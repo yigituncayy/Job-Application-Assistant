@@ -752,6 +752,27 @@ class ExternalLinkedInScanner:
         return base
 
 
+    def _blocked_company(self, company: str) -> str:
+        """The blocklist entry this employer matches, or "".
+
+        Shares ``local_fallback.skip_companies`` with the apply path so one
+        config list governs both gates. Haystack used to be hard-coded here and
+        was removed at the user's request; micro1 replaced it and is caught
+        again later by its page branding, since the LinkedIn listing for those
+        roles carries the client's name rather than micro1's.
+        """
+        value = " ".join(str(company or "").casefold().split())
+        if not value:
+            return ""
+        configured = self.config.get("local_fallback", {}).get("skip_companies")
+        if configured is None:
+            configured = ["micro1"]
+        for item in configured or []:
+            name = " ".join(str(item or "").casefold().split())
+            if name and name in value:
+                return name
+        return ""
+
     def _location_is_skipped(self, location: str) -> bool:
         value = " ".join(str(location or "").casefold().replace("ı", "i").split())
         if not value:
@@ -1122,13 +1143,18 @@ class ExternalLinkedInScanner:
                     continue
                 # The left LinkedIn card already exposes Easy Apply.  External
                 # mode should discard it HERE without selecting/opening the job.
-                company_norm = " ".join(str(card.get("company") or "").casefold().split())
-                if "haystack" in company_norm:
+                # Employer blocklist, read from external_config.json rather than
+                # hard-coded. This is the earlier of the two gates: skipping
+                # here costs no page load at all, while local_fallback also
+                # checks the opened page for employers that only identify
+                # themselves by their own branding.
+                blocked = self._blocked_company(str(card.get("company") or ""))
+                if blocked:
                     job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
                     self.db.upsert_job(job)
-                    self.db.set_status(job_id,"COMPANY_SKIPPED","Skipped company: Haystack")
+                    self.db.set_status(job_id,"COMPANY_SKIPPED",f"Skipped company: {blocked}")
                     stats.processed+=1
-                    print(f"[SKIP-COMPANY] Haystack — {job.title}")
+                    print(f"[SKIP-COMPANY] {blocked} — {job.title}")
                     continue
                 # Left-card Easy Apply text is only a hint. LinkedIn DOM can
                 # leak filter/neighbour-card text into card containers, so the

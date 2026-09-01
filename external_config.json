@@ -88,7 +88,10 @@
     "require_fixed_account_password": true,
     "active_security_challenge_only": true,
     "join_specialized_adapter": true,
-    "prefer_google_signin": true
+    "prefer_google_signin": true,
+    "skip_companies": [
+      "micro1"
+    ]
   },
   "salary_policy": {
     "turkiye": {

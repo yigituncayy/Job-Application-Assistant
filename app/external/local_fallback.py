@@ -1386,6 +1386,90 @@ class LocalFallbackProcessor:
             self._ai_maintenance_boundary()
         return completed
 
+    def _skip_companies(self) -> list[str]:
+        """Employers to refuse, from external_config.json.
+
+        Normalised to casefolded tokens so a config entry matches whatever the
+        listing, the URL or the page branding happens to use.
+        """
+        raw = self.local_cfg.get("skip_companies")
+        if raw is None:
+            raw = ["micro1"]
+        return [
+            " ".join(str(item).casefold().split())
+            for item in (raw if isinstance(raw, (list, tuple)) else [raw])
+            if str(item).strip()
+        ]
+
+    def _blocked_employer_name(self, *, company: str = "", url: str = "") -> str:
+        """Match the blocklist against what the LinkedIn listing already told us.
+
+        Cheap and runs before navigation, so a blocked employer costs no page
+        load at all. Not sufficient on its own: some employers only identify
+        themselves once the application page renders.
+        """
+        company_norm = " ".join(str(company or "").casefold().split())
+        url_norm = str(url or "").casefold()
+        for name in self._skip_companies():
+            if not name:
+                continue
+            if name in company_norm or name.replace(" ", "") in url_norm:
+                return name
+        return ""
+
+    def _blocked_employer_on_page(self, page: Any) -> str:
+        """Match the blocklist against the branding of the opened page.
+
+        micro1 is the case this exists for: the LinkedIn listing carries the
+        client's name, and the application page identifies itself only by the
+        wordmark in its top-left corner. By then the page is already open, so
+        this runs immediately after navigation and before any field is touched.
+
+        Restricted to the page's own identity -- title, og:site_name, and the
+        header/nav region -- so that a passing mention of the name in a job
+        description or footer cannot block an unrelated employer.
+        """
+        names = self._skip_companies()
+        if not names:
+            return ""
+        try:
+            found = page.evaluate(
+                r"""
+                (names) => {
+                  const norm = s => (s || '').toLowerCase()
+                      .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+                      .replace(/\s+/g, ' ').trim();
+                  const parts = [];
+                  parts.push(norm(document.title));
+                  const og = document.querySelector('meta[property="og:site_name"]');
+                  if (og) parts.push(norm(og.getAttribute('content')));
+                  // Only the page's own chrome: header/nav/banner and anything
+                  // that calls itself a logo, plus their image alt text.
+                  const sel = 'header,nav,[role="banner"],[class*="logo" i],[id*="logo" i],[class*="brand" i]';
+                  for (const el of [...document.querySelectorAll(sel)].slice(0, 12)) {
+                    const r = el.getBoundingClientRect();
+                    if (r.top > 400) continue;          // top of the page only
+                    parts.push(norm(el.innerText || el.textContent));
+                    for (const img of [...el.querySelectorAll('img,svg')].slice(0, 8)) {
+                      parts.push(norm(img.getAttribute('alt')));
+                      parts.push(norm(img.getAttribute('aria-label')));
+                      parts.push(norm(img.getAttribute('title')));
+                    }
+                  }
+                  const hay = parts.filter(Boolean).join(' | ');
+                  for (const n of names) {
+                    if (n && hay.includes(n)) return n;
+                  }
+                  return '';
+                }
+                """,
+                names,
+            )
+            return str(found or "").strip()
+        except Exception as _obs_exc:  # noqa: BLE001 - a blocklist probe must not fail a job
+            obs.swallowed(_obs_exc, "_blocked_employer_on_page")
+            return ""
+
     def _run_one(self, row: Any, page: Any = None) -> bool:
         # Install Ctrl+C only after cheap pre-job skip checks. Older builds
         # installed it before Haystack/location/title early returns, leaking a
@@ -1407,11 +1491,19 @@ class LocalFallbackProcessor:
         if not final_url.startswith(("http://", "https://")):
             raise RuntimeError("Geçerli external URL yok")
 
-        company_norm = " ".join(str(row["company"] or "").casefold().split())
-        url_norm = final_url.casefold()
-        if "haystack" in company_norm or "haystack.cv" in url_norm:
-            self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", "skipped company: Haystack")
-            print("Local ilan atlandı: Haystack başvuruları kullanıcı tercihiyle kapalı.")
+        # Employer blocklist. Previously one hard-coded Haystack check; the
+        # list now comes from external_config.json so adding or removing a
+        # company is a config edit, not a code change. Haystack was removed at
+        # the user's request and micro1 added.
+        blocked = self._blocked_employer_name(
+            company=str(row["company"] or ""), url=final_url
+        )
+        if blocked:
+            self.tracking_db.set_status(
+                job_id, "LOCAL_SKIPPED", f"skipped company: {blocked}"
+            )
+            obs.event("job.skipped_employer", employer=blocked, matched_on="listing")
+            print(f"Local ilan atlandı: {blocked} başvuruları kullanıcı tercihiyle kapalı.")
             return False
 
         title_norm = " ".join(str(row["title"] or "").casefold().split())
@@ -1487,6 +1579,30 @@ class LocalFallbackProcessor:
             page.wait_for_timeout(250)
             job.external_url = page.url
 
+            # The listing check above uses the client's name; some employers
+            # only identify themselves on the application page itself. micro1
+            # is the reported case: its wordmark sits in the top-left corner
+            # and appears nowhere in the LinkedIn listing.
+            branded = self._blocked_employer_on_page(page)
+            if branded:
+                memory_db.set_job_status(
+                    job_id, "LOCAL_SKIPPED", f"skipped company: {branded}"
+                )
+                self.tracking_db.set_status(
+                    str(job_id), "LOCAL_SKIPPED", f"skipped company: {branded}"
+                )
+                obs.event(
+                    "job.skipped_employer",
+                    employer=branded,
+                    matched_on="page_branding",
+                    url=str(page.url)[:200],
+                )
+                print(
+                    f"      ! Başvuru sayfası {branded} olarak markalanmış; "
+                    "kullanıcı tercihiyle atlanıyor."
+                )
+                return False
+
             # Easy Apply koruması: liste taraması bir ilanı External sanmış
             # olabilir. Gerçek kanıt ancak Apply'a basıldıktan SONRA ortaya
             # çıkıyor. Bu noktada LinkedIn'in kendi modalı açıksa External
@@ -1516,10 +1632,27 @@ class LocalFallbackProcessor:
             # V64: a recoverable/manual checkpoint owns the current tab until
             # success or an EXPLICIT user skip. Never silently advance to the
             # next job because a timer/manual-attempt counter expired.
+            # Receipts of what has already been answered live on the FormEngine,
+            # and this loop builds a NEW adapter on every retry. Measured on a
+            # live Greenhouse job: one field failed three times, the loop went
+            # round again, and every already-correct field - names, email,
+            # phone - was written a second time. Re-writing a correct answer is
+            # not free: it costs a pass and it is exactly what triggers the
+            # widget side effects the answer guard then has to repair.
+            carried_receipts: dict[str, str] = {}
             while True:
                 self._check_hot_skip()
                 _adapter_t0 = __import__("time").perf_counter()
                 adapter = build_adapter(page, job, memory_db, profile, app_config, self.debug)
+                if carried_receipts:
+                    try:
+                        adapter.form._completed_operations.update(carried_receipts)
+                        print(
+                            f"      [RECEIPTS] önceki geçişten {len(carried_receipts)} "
+                            "cevap taşındı; yeniden yazılmayacak"
+                        )
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "carry_receipts")
                 _adapter_ms = int((__import__("time").perf_counter() - _adapter_t0) * 1000)
                 if technical_attempt == 0 and manual_attempt == 0:
                     print(f"[PERF] adapter build: {_adapter_ms}ms")
@@ -1595,7 +1728,17 @@ class LocalFallbackProcessor:
                     obs.swallowed(_obs_exc, "_run_one")
                 memory_db.upsert_job(job)
                 try:
-                    result = adapter.run()
+                    try:
+                        result = adapter.run()
+                    finally:
+                        # Keep whatever this attempt managed to answer, however
+                        # it ended.
+                        try:
+                            carried_receipts.update(
+                                dict(adapter.form._completed_operations or {})
+                            )
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "save_receipts")
                     memory_db.set_job_status(job_id, result.status, result.message)
                     memory_db.record_submission(
                         job_id,
