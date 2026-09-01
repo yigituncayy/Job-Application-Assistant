@@ -31,6 +31,7 @@ from typing import Any, Callable
 from .agent import IncidentContext, RecoveryAgent, RecoveryOutcome, RecoveryResult
 from .budget import BudgetManager
 from .config import AIConfig
+from .escalation import CallBudget, accept, read_confidence
 from .executor import ActionExecutor, ExecutorPolicy, parse_action
 from .knowledge import KnowledgeStore
 from .learning import LearningEngine
@@ -927,6 +928,7 @@ class RecoveryCoordinator:
         factory = build_provider_factory(self.config, self._transport)
         min_conf = float(getattr(autopilot, "min_click_confidence", 0.78) or 0.78)
         decision: dict[str, Any] = {}
+        click_budget = CallBudget()
         for role in (
             "fast", "heavy", "deepseek", "gemini", "gemini_lite", "compound",
             "cloudflare", "local_backup",
@@ -955,21 +957,62 @@ class RecoveryCoordinator:
                 if not isinstance(data, dict):
                     raise ValueError("click response is not object")
                 decision = data
-                confidence = float(data.get("confidence") or 0.0)
-                self.log(f"[AI-CLICK] purpose={purpose} role={role} status={data.get('status')} conf={confidence:.2f}")
-                if str(data.get("status") or "") == "click" and confidence >= min_conf:
+                click_budget.spend()
+                stated = read_confidence(data)
+                status = str(data.get("status") or "")
+                self.log(
+                    f"[AI-CLICK] purpose={purpose} role={role} status={status} "
+                    f"conf={'n/a' if stated is None else format(stated, '.2f')}"
+                )
+                obs.event(
+                    "ai.click_decision",
+                    role=role,
+                    purpose=purpose,
+                    status=status,
+                    confidence=stated,
+                    confidence_stated=stated is not None,
+                    action_id=str(data.get("action_id") or "") or None,
+                    calls_used=click_budget.used,
+                )
+                # A model that named an action but omitted `confidence` has
+                # decided; it has not expressed doubt. Treating that as 0.0 both
+                # escalated needlessly and, below, discarded the click outright.
+                if status == "click" and accept(
+                    stated, min_conf, answer_is_complete=bool(data.get("action_id"))
+                ):
                     break
-                if str(data.get("status") or "") == "no_safe_action" and confidence >= min_conf:
+                if status == "no_safe_action" and accept(stated, min_conf):
                     return {"executed": False, "reason": str(data.get("short_reason") or "")}
+                if click_budget.exhausted:
+                    obs.event(
+                        "ai.escalation_capped",
+                        level="WARNING",
+                        where="autopilot_click",
+                        calls_used=click_budget.used,
+                        purpose=purpose,
+                    )
+                    break
             except ProviderError as exc:
                 self.log(f"[AI-CLICK] {role} unavailable: {getattr(exc, 'category', type(exc).__name__)}")
             except Exception as exc:  # noqa: BLE001
                 self.log(f"[AI-CLICK] {role} failed: {type(exc).__name__}: {exc}")
         if not decision or str(decision.get("status") or "") != "click":
             return {"executed": False, "reason": "no confident click decision"}
-        confidence = float(decision.get("confidence") or 0.0)
-        if confidence < min_conf:
+        stated = read_confidence(decision)
+        if not accept(stated, min_conf, answer_is_complete=bool(decision.get("action_id"))):
+            obs.event(
+                "ai.click_rejected",
+                level="WARNING",
+                purpose=purpose,
+                confidence=stated,
+                min_conf=min_conf,
+                reason="below threshold",
+            )
             return {"executed": False, "reason": "click confidence below threshold"}
+        # Downstream policy compares against its own thresholds, so an unstated
+        # confidence is passed as exactly the bar it had to clear rather than as
+        # a fabricated certainty.
+        confidence = stated if stated is not None else float(min_conf)
         action_id = str(decision.get("action_id") or "")
         observed = before.action_by_id(action_id)
         if observed is None:
@@ -1126,6 +1169,11 @@ class RecoveryCoordinator:
         )
         factory = build_provider_factory(self.config, self._transport)
         decision: dict[str, Any] = {}
+        # A primary and at most one escalation, which is the policy router.py
+        # already documents. Provider failures do not count against it: the
+        # budget bounds ANSWERS consulted, not attempts, so a rate-limited
+        # provider still lets the next one be tried.
+        budget = CallBudget()
         for role in (
             "fast", "heavy", "deepseek", "gemini", "gemini_lite", "compound",
             "cloudflare", "local_backup",
@@ -1148,22 +1196,55 @@ class RecoveryCoordinator:
                 data = response.json()
                 if not isinstance(data, dict):
                     raise ValueError("supervisor response is not object")
+                budget.spend()
                 page_type = str(data.get("page_type") or "unknown")
-                confidence = float(data.get("confidence") or 0.0)
+                stated = read_confidence(data)
+                next_action = str(data.get("next_action") or "recover")
                 decision = {
                     "page_type": page_type,
-                    "next_action": str(data.get("next_action") or "recover"),
+                    "next_action": next_action,
                     "target_text": str(data.get("target_text") or "")[:160],
-                    "confidence": confidence,
+                    "confidence": stated if stated is not None else 0.0,
+                    "confidence_stated": stated is not None,
                     "short_reason": str(data.get("short_reason") or "")[:220],
                     "cached": False,
                 }
                 self.log(
-                    f"[AI-SUPERVISOR] state={page_type} action={decision['next_action']} "
-                    f"target={decision['target_text'][:60]!r} conf={confidence:.2f}"
+                    f"[AI-SUPERVISOR] state={page_type} action={next_action} "
+                    f"target={decision['target_text'][:60]!r} "
+                    f"conf={'n/a' if stated is None else format(stated, '.2f')}"
+                )
+                obs.event(
+                    "ai.supervisor_decision",
+                    role=role,
+                    page_type=page_type,
+                    next_action=next_action,
+                    confidence=stated,
+                    confidence_stated=stated is not None,
+                    calls_used=budget.used,
                 )
                 # FAST is enough unless it explicitly says unknown/low confidence.
-                if page_type != "unknown" and confidence >= 0.62:
+                # A model that simply omitted `confidence` has not claimed to be
+                # unsure, and escalating on that alone was costing a duplicate
+                # call per decision and the rate limits that followed.
+                if accept(
+                    stated,
+                    0.62,
+                    answer_is_complete=(page_type != "unknown" and next_action != "recover"),
+                ):
+                    break
+                if budget.exhausted:
+                    self.log(
+                        f"[AI-SUPERVISOR] escalation budget spent ({budget.used} call(s)); "
+                        "using best answer so far"
+                    )
+                    obs.event(
+                        "ai.escalation_capped",
+                        level="WARNING",
+                        where="supervise_page",
+                        calls_used=budget.used,
+                        page_type=page_type,
+                    )
                     break
             except ProviderError as exc:
                 self.log(f"[AI-SUPERVISOR] {role} unavailable: {getattr(exc, 'category', type(exc).__name__)}")
@@ -1976,6 +2057,29 @@ class RecoveryCoordinator:
                     f"calls={self._field_calls_by_job[job_key]}/{field_limit} "
                     f"in={usage.input_tokens} out={usage.output_tokens} latency={usage.latency_ms}"
                 )
+                # Structured twin of the line above. Token cost and latency
+                # were the two things this project kept having to diagnose from
+                # screenshots; as an event they are queryable per run, per job
+                # and per model.
+                try:
+                    from .... import obs
+
+                    obs.event(
+                        "ai.call",
+                        role=role,
+                        model=str(usage.model or ""),
+                        route=usage.route,
+                        input_tokens=int(usage.input_tokens or 0),
+                        output_tokens=int(usage.output_tokens or 0),
+                        cached_tokens=int(usage.cached_tokens or 0),
+                        latency_ms=int(usage.latency_ms or 0),
+                        retries=int(usage.retries or 0),
+                        calls_for_job=int(self._field_calls_by_job[job_key]),
+                        call_limit=int(field_limit),
+                        field=str(getattr(field, "label", "") or "")[:120],
+                    )
+                except Exception:  # noqa: BLE001 - logging never breaks a run
+                    pass
                 if self.memory is not None:
                     try:
                         self.memory.record_usage(usage)
