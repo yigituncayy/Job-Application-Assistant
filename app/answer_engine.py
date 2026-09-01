@@ -935,8 +935,14 @@ class AnswerEngine:
 
         return answer
 
-    def _country_salary(self, job: JobContext, *, annual: bool) -> str:
-        """The pay figure for THIS role's country, in that country's currency.
+    def _country_salary(
+        self,
+        job: JobContext,
+        *,
+        annual: bool,
+        label: str = "",
+    ) -> str | None:
+        """The pay figure for THIS role's country, in the currency ASKED FOR.
 
         config.json held one EUR pair, so a Prague role and a Madrid role were
         both offered 34800 EUR. The external engine has had a per-country table
@@ -945,27 +951,84 @@ class AnswerEngine:
 
         A location that does not resolve to exactly one country keeps the
         config figures - nothing regresses where the country is unknown.
+
+        The table is denominated in each country's own currency, which is right
+        for a bare numeric field and wrong the moment the question names a
+        currency of its own. Observed: a Poland role asked for a monthly figure
+        "(in EUR)" and received 7500, the PLN policy number, which reads as
+        roughly four times the intended ask. When the question names a currency
+        the figure is converted; when it names one that cannot be converted,
+        this returns None so the question falls through to the AI or to the
+        user. Declining to answer costs one prompt. Answering in the wrong
+        currency misstates the applicant's terms to a real employer.
         """
         from app.country_pay import (
             annual_for,
+            convert,
             country_of,
+            currency_in_question,
             monthly_from_annual,
+            round_for_currency,
         )
+
+        wanted = currency_in_question(label)
 
         country = country_of(job.location)
         if not country:
-            return str(
-                self.rules[
-                    "salary_annual_eur" if annual else "salary_monthly_eur"
-                ]
+            amount = int(
+                self.rules["salary_annual_eur" if annual else "salary_monthly_eur"]
             )
+            currency = "EUR"  # the config keys are EUR by name
+        else:
+            amount, currency = annual_for(country)
+            if not annual:
+                amount = monthly_from_annual(amount, currency)
 
-        amount, currency = annual_for(country)
-        if not annual:
-            amount = monthly_from_annual(amount, currency)
+        if wanted and wanted != currency:
+            converted = convert(amount, currency, wanted)
+            if converted is None:
+                obs.event(
+                    "salary.currency_unsupported",
+                    level="WARNING",
+                    label=label,
+                    policy_amount=amount,
+                    policy_currency=currency,
+                    asked_currency=wanted,
+                )
+                print(
+                    f"      maaş: soru {wanted} istiyor, politika {currency}; "
+                    "çevrilemedi, cevap üretilmiyor"
+                )
+                return None
+            amount = round_for_currency(converted, wanted, monthly=not annual)
+            obs.event(
+                "salary.converted",
+                label=label,
+                country=country or "unknown",
+                policy_currency=currency,
+                asked_currency=wanted,
+                amount=amount,
+                period="annual" if annual else "monthly",
+            )
+            print(
+                "      maaş politikası: "
+                f"{country or 'varsayılan'} -> {amount} {wanted} "
+                f"({'yıllık' if annual else 'aylık'}; {currency}'den çevrildi)"
+            )
+            return str(amount)
+
+        obs.event(
+            "salary.answered",
+            label=label,
+            country=country or "unknown",
+            currency=currency,
+            amount=amount,
+            period="annual" if annual else "monthly",
+            asked_currency=wanted or None,
+        )
         print(
             "      maaş politikası: "
-            f"{country} -> {amount} {currency} "
+            f"{country or 'varsayılan'} -> {amount} {currency} "
             f"({'yıllık' if annual else 'aylık'})"
         )
         return str(amount)
@@ -988,6 +1051,7 @@ class AnswerEngine:
             return self._country_salary(
                 job,
                 annual=self._contains_any(q, self.SALARY_ANNUAL_MARKERS),
+                label=label,
             )
 
         if self._contains_any(q, ("english level", "english proficiency", "level of english", "proficiency in english", "english language proficiency", "englischkenntnisse")):
@@ -1517,6 +1581,23 @@ class AnswerEngine:
         key = normalize_text(question.label) or str(question.label or "")
         if not key or key in self._ai_attempted:
             return ""
+        # The model call is the one place in the Easy Apply flow that blocks on
+        # a network round trip, so it dominates per-question wall clock
+        # whenever it fires. `python tools/logs.py slow` ranks it against the
+        # DOM work.
+        _ai_timer = obs.timed("answer.ai_call", warn_ms=4000, label=question.label)
+        _ai_timer.__enter__()
+        try:
+            return self._ai_suggest_once_inner(question, job, key)
+        finally:
+            _ai_timer.__exit__(None, None, None)
+
+    def _ai_suggest_once_inner(
+        self,
+        question: Question,
+        job: JobContext,
+        key: str,
+    ) -> str:
         self._ai_attempted.add(key)
 
         print(f"    [EASY-AI] soruluyor: {str(question.label)[:70]}")

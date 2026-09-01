@@ -2,10 +2,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MANIFEST = ROOT / "easy_core_manifest.json"
+
+# Both result messages below contain Turkish characters, and Windows gives a
+# cp1252 stream whenever stdout is redirected. This gate is run by
+# ai/patch_manager.py through subprocess, i.e. always redirected, so it used to
+# die with UnicodeEncodeError on the very line reporting its verdict.
+for _stream in ("stdout", "stderr"):
+    _reconfigure = getattr(getattr(sys, _stream, None), "reconfigure", None)
+    if _reconfigure is not None:
+        try:
+            _reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 
 def sha256(path: Path) -> str:

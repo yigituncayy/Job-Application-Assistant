@@ -328,6 +328,82 @@ def cmd_job(args: argparse.Namespace) -> int:
     return 0
 
 
+def _render(record: dict[str, Any], *, with_step: bool = True) -> str:
+    level = record.get("level", "")
+    name = record.get("event", "")
+    bits = []
+    for key in (
+        "title", "company", "stage", "progress", "action", "stage_after",
+        "outcome", "reason", "resume", "detected_country", "label", "answer",
+        "source", "confirmed_by", "field_count", "kind", "attempt", "bundle",
+        "duration_s", "amount", "asked_currency",
+    ):
+        if record.get(key) is not None:
+            bits.append(f"{key}={record[key]}")
+    detail = " ".join(bits) or record.get("msg") or record.get("error") or ""
+    tag = record.get("tag")
+    prefix = f"[{tag}] " if tag else ""
+    step = record.get("step")
+    step_part = f" s{step}" if (with_step and step) else "   "
+    job = record.get("job_id")
+    job_part = f" {job}" if job else ""
+    return f"{str(record.get('time','?'))[11:]}{step_part}{job_part}  {level:<7} {name:<24} {prefix}{detail}"
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    """Follow the newest run file as it is written, like `tail -f`.
+
+    The sink already flushes every line, so a run killed with Ctrl+C mid
+    application has everything up to that point on disk. This is the reader
+    that lets you watch it arrive instead of waiting for the run to end.
+
+    It also rolls over: when the bot starts a new run (a new file appears in
+    the directory), this switches to it rather than sitting on a finished one.
+    """
+    import time as _time
+
+    engine = args.engine
+    current: Path | None = None
+    handle = None
+    print(f"Izleniyor: data/logs/{engine or '*'}  (durdurmak icin Ctrl+C)\n")
+    try:
+        while True:
+            newest = (run_files(engine, 1) or [None])[0]
+            if newest is not None and newest != current:
+                if handle is not None:
+                    handle.close()
+                current = newest
+                print(f"--- {current.parent.name}/{current.name} ---")
+                handle = current.open("r", encoding="utf-8", errors="replace")
+                if not args.all:
+                    handle.seek(0, 2)  # only what arrives from now on
+            if handle is None:
+                _time.sleep(1.0)
+                continue
+            line = handle.readline()
+            if not line:
+                _time.sleep(0.25)
+                continue
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except Exception:
+                continue
+            if args.level and record.get("level") != args.level.upper():
+                continue
+            if args.events and record.get("event") not in args.events.split(","):
+                continue
+            print(_render(record))
+    except KeyboardInterrupt:
+        print("\nIzleme durduruldu.")
+        return 0
+    finally:
+        if handle is not None:
+            handle.close()
+
+
 def cmd_tail(args: argparse.Namespace) -> int:
     files = run_files(args.engine, 1)
     if not files:
@@ -387,6 +463,12 @@ def main() -> int:
     p.add_argument("job_id")
     p.add_argument("--runs", type=int, default=50)
     p.set_defaults(func=cmd_job)
+
+    p = sub.add_parser("watch", help="CANLI izle; yeni calismaya kendi gecer")
+    p.add_argument("--all", action="store_true", help="bastan basla, sadece yenileri degil")
+    p.add_argument("--level", help="sadece bu seviye (ERROR, WARNING...)")
+    p.add_argument("--events", help="virgulle ayrilmis olay adlari")
+    p.set_defaults(func=cmd_watch)
 
     p = sub.add_parser("tail", help="son calismanin sonu")
     p.add_argument("--top", type=int, default=60)

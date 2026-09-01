@@ -287,6 +287,18 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "how did you find out about this opportunity",
         "how did you first find out", "where did you find this vacancy",
         "learn about this job", "referral source", "vacancy source",
+        # The Greenhouse wording matched none of the spellings above, so the
+        # one question whose answer is always known - the applicant arrived
+        # from LinkedIn - was handed to a model instead of the policy.
+        "where did you learn of", "where did you learn about",
+        "where did you hear about", "how did you learn of",
+        "how did you learn about", "how did you come across",
+        "comment avez-vous entendu", "comment avez-vous connu",
+        "como nos conociste", "donde encontraste esta oferta",
+        "hoe heb je ons gevonden", "hoe hoorde je over",
+        "onde encontrou esta vaga", "bizi nereden duydunuz",
+        "nereden haberdar oldunuz", "ilani nereden buldunuz",
+        "skad dowiedziales sie", "jak jste se o nas dozvedeli",
         "job source", "application source", "come hai saputo",
         "come sei venuto a conoscenza", "fonte candidatura",
         "wo sind sie auf unsere stelle aufmerksam geworden",
@@ -739,6 +751,18 @@ def classify_intent(
         "how did you find out about this opportunity",
         "how did you first find out", "where did you find this vacancy",
         "learn about this job", "referral source", "vacancy source",
+        # The Greenhouse wording matched none of the spellings above, so the
+        # one question whose answer is always known - the applicant arrived
+        # from LinkedIn - was handed to a model instead of the policy.
+        "where did you learn of", "where did you learn about",
+        "where did you hear about", "how did you learn of",
+        "how did you learn about", "how did you come across",
+        "comment avez-vous entendu", "comment avez-vous connu",
+        "como nos conociste", "donde encontraste esta oferta",
+        "hoe heb je ons gevonden", "hoe hoorde je over",
+        "onde encontrou esta vaga", "bizi nereden duydunuz",
+        "nereden haberdar oldunuz", "ilani nereden buldunuz",
+        "skad dowiedziales sie", "jak jste se o nas dozvedeli",
         "job source", "application source", "come hai saputo",
         "come sei venuto a conoscenza", "fonte candidatura",
         "wo sind sie auf unsere stelle aufmerksam geworden",
@@ -1216,6 +1240,8 @@ def _fact(facts: dict[str, Any], applicant: dict[str, Any], *keys: str) -> Any:
 # engine dependencies. The names below are unchanged - only their home moved.
 from app.country_pay import COUNTRY_ALIASES as _EUROPE_COUNTRY_ALIASES
 from app.country_pay import COUNTRY_ANNUAL_SALARY as _LOW_SALARY_ANNUAL
+from app.country_pay import convert as _convert_currency
+from app.country_pay import currency_in_question as _currency_in_question
 
 def _role_country_hint(job: dict[str, Any] | None, question: str = "") -> str:
     """Return a conservative role-country token for policy decisions.
@@ -1348,6 +1374,21 @@ def policy_action(
         value = full
     elif intent in profile_keys:
         value = str(_fact(facts, applicant, *profile_keys[intent]) or "").strip()
+        # A box headed "Current Location (City, Country)" is asking for both.
+        # Answering it with the city alone leaves a required field looking
+        # half-filled, and it is a single free-text control - there is nothing
+        # else on the form that would carry the country.
+        if intent == "PROFILE_CITY" and value:
+            wants_country = _contains_any(_text(question), (
+                "city, country", "city and country", "city/country",
+                "city, state", "location (city", "sehir, ulke",
+                "stadt, land", "ville, pays", "ciudad, pais", "citta, paese",
+            ))
+            country = str(
+                _fact(facts, applicant, "country_residence", "country") or ""
+            ).strip()
+            if wants_country and country and country.casefold() not in value.casefold():
+                value = f"{value}, {country}"
     else:
         value = ""
     if intent in _PROFILE_INTENTS:
@@ -1652,9 +1693,25 @@ def policy_action(
         # address/citizenship text that may be present in a broad form context.
         country = _role_country_hint(job, "")
         annual, currency = _LOW_SALARY_ANNUAL.get(country, (28_000, "EUR"))
-        salary_q = normalize_text(question)
-        if "usd" in salary_q or "us dollar" in salary_q:
-            annual, currency = 25_000, "USD"
+
+        # The pay table is denominated in each country's own currency, which is
+        # right for a bare numeric field and wrong the moment the question names
+        # a currency of its own. Observed on the Easy Apply side: a Poland role
+        # asked for a monthly figure "(in EUR)" and received 7500 -- the PLN
+        # number, about four times the intended ask. This path had the same
+        # defect, patched only for USD by swapping in a different policy figure
+        # rather than converting.
+        #
+        # An unconvertible currency returns None so the question falls through
+        # to the model or to the user. One extra prompt is cheap; misstating the
+        # applicant's terms to a real employer is not.
+        wanted = _currency_in_question(question)
+        if wanted and wanted != currency:
+            converted = _convert_currency(annual, currency, wanted)
+            if converted is None:
+                return None
+            annual, currency = converted, wanted
+
         amount, period = _salary_period_amount(annual, currency, question)
         if options:
             choice = _salary_range_option(options, amount)
@@ -2234,6 +2291,37 @@ def policy_action(
         if not value:
             return None
         if options:
+            # A "Country" control whose options are DIAL CODES is the left half
+            # of a phone widget, not a residence question. Writing a country
+            # name there fails, and the "Other" fallback below then puts the
+            # literal word "Other" on the form. Observed on Greenhouse: the
+            # 120-option Country picker took "Türkiye", failed, and the run
+            # stopped. Answer it with the applicant's dial code instead.
+            try:
+                from ..utils import dial_code_of, looks_like_dial_option_list
+
+                if looks_like_dial_option_list(options):
+                    wanted = str(
+                        _fact(facts, applicant, "phone_country_code") or ""
+                    ).strip()
+                    digits = "".join(ch for ch in wanted if ch.isdigit())
+                    if digits:
+                        for option in options:
+                            code = str(dial_code_of(option) or "")
+                            if "".join(c for c in code if c.isdigit()) == digits:
+                                return {
+                                    "status": "planned", "intent": intent,
+                                    "action": "select_option", "value": option,
+                                    "confidence": 0.99,
+                                    "grounding_keys": ["personal.phone_country_code"],
+                                    "short_reason": (
+                                        "dial-code picker; answer with the "
+                                        "applicant's phone country code"
+                                    ),
+                                }
+                    return None
+            except Exception:  # noqa: BLE001 - fall through to country matching
+                pass
             direct = _match_any(options, _country_aliases(value))
             if direct:
                 return {

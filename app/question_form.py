@@ -382,7 +382,8 @@ class QuestionFormRunner:
         return same_label[0] if same_label else None
 
     def extract(self, root: Locator) -> list[DetectedField]:
-        rows = root.evaluate(_EXTRACT_FIELDS_JS)
+        with obs.timed("dom.extract_questions", warn_ms=250):
+            rows = root.evaluate(_EXTRACT_FIELDS_JS)
         return [
             DetectedField(
                 key=str(row.get("key") or ""),

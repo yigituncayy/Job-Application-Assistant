@@ -192,3 +192,157 @@ def monthly_from_annual(annual: int, currency: str) -> int:
     else:
         step = 50
     return max(step, int(round((annual / 12) / step) * step))
+
+
+# ---------------------------------------------------------------------------
+# Currency requested by the question, which is not always the country's own
+# ---------------------------------------------------------------------------
+#
+# Observed failure: a Poland role asked "What is your expected monthly salary
+# (in EUR)?" and the engine answered 7500 -- the PLN policy figure -- into a
+# field labelled EUR. 7500 PLN is about 1750 EUR, so the application claimed a
+# figure over four times the intended one.
+#
+# The pay table is deliberately denominated in each country's own currency so
+# a numeric-only field stays executable. That is right for a field that does
+# not name a currency, and wrong the moment one does.
+
+#: Indicative units per 1 EUR. These are policy-grade, not live FX: the table
+#: exists to keep a converted figure in the right ORDER OF MAGNITUDE, which is
+#: the difference between a plausible ask and a nonsensical one. Rates drift;
+#: TRY especially, so revisit it if Turkish figures start looking wrong.
+EUR_RATES: dict[str, float] = {
+    "EUR": 1.0,
+    "USD": 1.08,
+    "GBP": 0.85,
+    "CHF": 0.95,
+    "PLN": 4.30,
+    "CZK": 25.0,
+    "HUF": 395.0,
+    "RON": 4.97,
+    "BGN": 1.9558,   # pegged
+    "BAM": 1.9558,   # pegged
+    "DKK": 7.46,     # pegged
+    "SEK": 11.3,
+    "NOK": 11.5,
+    "ISK": 150.0,
+    "RSD": 117.0,
+    "MKD": 61.5,
+    "ALL": 100.0,
+    "TRY": 38.0,
+    "UAH": 45.0,
+    "AMD": 420.0,
+    "AZN": 1.84,
+    "BYN": 3.50,
+    "GEL": 2.95,
+    "MDL": 19.5,
+}
+
+#: Symbols and local names that identify a currency inside a question label.
+#: Longest match wins, so "zl" cannot shadow "zloty".
+_CURRENCY_MARKERS: dict[str, tuple[str, ...]] = {
+    "EUR": ("eur", "euro", "euros", "€"),
+    "USD": ("usd", "dollar", "dollars", "us$", "$"),
+    "GBP": ("gbp", "pound", "pounds", "sterling", "£"),
+    "CHF": ("chf", "swiss franc", "franken"),
+    "PLN": ("pln", "zloty", "zlotych", "zl", "zł"),
+    "CZK": ("czk", "koruna", "korun", "kc", "kč"),
+    "HUF": ("huf", "forint", "ft"),
+    "RON": ("ron", "leu", "lei"),
+    "BGN": ("bgn", "lev", "leva"),
+    "DKK": ("dkk", "danish krone"),
+    "SEK": ("sek", "swedish krona", "kronor"),
+    "NOK": ("nok", "norwegian krone"),
+    "ISK": ("isk", "icelandic krona"),
+    "TRY": ("try", "tl", "lira", "turkish lira"),
+    "UAH": ("uah", "hryvnia"),
+    "GEL": ("gel", "lari"),
+    "MDL": ("mdl", "moldovan leu"),
+}
+
+
+#: Currencies outside Europe that a role may still quote in. They carry no
+#: rate on purpose for the rarer ones: the point is that the question is
+#: RECOGNISED as naming a currency, so an unconvertible one makes the caller
+#: decline instead of typing a European figure into it. Found by a Tokyo role
+#: asking "(in JPY)" and receiving 2900 -- the default EUR monthly figure,
+#: worth about 18 EUR once read as yen.
+_EXTRA_CODES: frozenset[str] = frozenset({
+    "JPY", "CAD", "AUD", "NZD", "CNY", "HKD", "SGD", "KRW", "INR", "IDR",
+    "MYR", "THB", "PHP", "VND", "TWD", "PKR", "BDT", "LKR", "NPR",
+    "RUB", "KZT", "UZS", "AED", "SAR", "QAR", "KWD", "BHD", "OMR", "JOD",
+    "ILS", "EGP", "MAD", "TND", "DZD", "NGN", "KES", "GHS", "ZAR", "ETB",
+    "BRL", "MXN", "ARS", "CLP", "COP", "PEN", "UYU", "CRC", "DOP",
+})
+
+
+def known_currency_codes() -> frozenset[str]:
+    """Every code the detector recognises, whether or not it has a rate."""
+    return frozenset(EUR_RATES) | _EXTRA_CODES | frozenset(_CURRENCY_MARKERS)
+
+
+def currency_in_question(text: str) -> str:
+    """The currency a question explicitly asks for, or "" when it names none.
+
+    Only an explicit mention counts. A bare "expected salary" field must stay
+    unconverted so the country's own denomination is used, which is what makes
+    a numeric-only ATS input executable in the first place.
+    """
+    probe = _normalize(text)
+    raw = str(text or "").casefold()
+    best_code, best_len = "", 0
+    for code, markers in _CURRENCY_MARKERS.items():
+        for marker in markers:
+            if marker in {"€", "$", "£", "zł", "kč"}:
+                hit = marker in raw
+            else:
+                hit = re.search(rf"(?:^|\s){re.escape(marker)}(?:$|\s)", probe) is not None
+            if hit and len(marker) > best_len:
+                best_code, best_len = code, len(marker)
+    if best_code:
+        return best_code
+
+    # No named marker matched. Fall back to a bare ISO code, checked against a
+    # known list so an ordinary three-letter word cannot be mistaken for one.
+    for token in re.findall(r"\b[A-Za-z]{3}\b", str(text or "")):
+        code = token.upper()
+        if code in _EXTRA_CODES or code in EUR_RATES:
+            return code
+    return ""
+
+
+def convert(amount: int, source: str, target: str) -> int | None:
+    """Convert between two table currencies, or None when either is unknown.
+
+    None is a deliberate outcome, not a failure to handle: the caller must
+    then decline to answer rather than typing an unconverted figure into a
+    field denominated in something else. Asking is cheap; a salary expectation
+    off by a factor of four is not.
+    """
+    source = (source or "").upper()
+    target = (target or "").upper()
+    if not source or not target:
+        return None
+    if source == target:
+        return int(amount)
+    source_rate = EUR_RATES.get(source)
+    target_rate = EUR_RATES.get(target)
+    if not source_rate or not target_rate:
+        return None
+    return int(round(amount / source_rate * target_rate))
+
+
+def round_for_currency(amount: int, currency: str, *, monthly: bool) -> int:
+    """Round a converted figure the way that currency is normally quoted."""
+    if monthly:
+        if currency in _COARSE_MONTHLY:
+            step = 5_000
+        elif currency in _MEDIUM_MONTHLY:
+            step = 100
+        else:
+            step = 50
+    else:
+        step = 50_000 if currency in _COARSE_MONTHLY else (
+            1_000 if currency in _MEDIUM_MONTHLY else 500
+        )
+    return max(step, int(round(amount / step) * step))

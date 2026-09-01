@@ -315,6 +315,7 @@ class LinkedInApplyBot:
             # Every record from here until the next iteration carries this
             # job_id, so `tools/logs.py job <id>` can replay one application
             # end to end without the caller threading the id through.
+            obs.clear_current("step", "field")
             obs.set_current(job_id=job_id, ats="linkedin_easy_apply")
             job_started_at = time.time()
             obs.event(

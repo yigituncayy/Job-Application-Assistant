@@ -1627,8 +1627,98 @@ class FormEngine:
             # Any country/dial write therefore invalidates an earlier accepted
             # phone number so the main loop writes it again.
             self._revalidate_phone_number_after(field)
+            # Same idea, every field: a write must not leave another answer
+            # that was already accepted in a worse state than it found it.
+            try:
+                self._reassert_damaged_answers(key)
+            except Exception as _obs_exc:  # noqa: BLE001 - never break a fill
+                obs.swallowed(_obs_exc, "reassert_damaged_answers")
         if field.kind == "file":
             self._file_upload_receipts[self._file_slot(field)] = Path(str(answer)).name
+
+    #: Controls a value can be forced back into without opening a widget.
+    _TEXT_LIKE_KINDS = {"text", "email", "tel", "url", "number", "textarea", "date"}
+
+    def _reassert_damaged_answers(self, current_key: str) -> int:
+        """Undo collateral damage a write did to an already-correct field.
+
+        The phone guard was this idea applied to one widget: choosing a country
+        rewrote the subscriber box and the number was lost. The same shape
+        happens elsewhere - a country answer leaking into "Current Location",
+        an option click resetting a neighbour - and the engine only found out
+        much later, if at all.
+
+        The rule is narrow on purpose: a field is only repaired when WE wrote
+        it, it was accepted, and its live value no longer matches what we
+        wrote. A field nobody has answered yet is never touched, and neither is
+        the field currently being worked on.
+        """
+        completed = getattr(self, "_completed_operations", None)
+        if not completed:
+            return 0
+        try:
+            fields = self.extract_fields()
+        except Exception:  # noqa: BLE001 - repair is best-effort
+            return 0
+
+        restored = 0
+        for field in fields:
+            key = self._operation_key(field)
+            if key == current_key:
+                continue
+            expected = completed.get(key)
+            if not expected:
+                continue
+            live = str(getattr(field, "value", "") or "")
+            if self._value_matches_expected(field, live, str(expected)):
+                continue
+
+            kind = str(field.kind or "").casefold()
+            if kind in self._TEXT_LIKE_KINDS:
+                # A text box can be written back deterministically.
+                if self._force_text_value(field, str(expected)):
+                    restored += 1
+                    print(
+                        f"      [ANSWER-GUARD] {field.label[:46]}: değer bozulmuştu "
+                        f"({live[:24]!r}); geri yazıldı"
+                    )
+                    continue
+            # A select/radio/combobox cannot be forced safely. Drop the receipt
+            # so the ordered pass answers it again through its own widget path.
+            completed.pop(key, None)
+            self._deferred_operations.discard(key)
+            print(
+                f"      [ANSWER-GUARD] {field.label[:46]}: değer bozulmuştu "
+                f"({live[:24]!r}); yeniden cevaplanacak"
+            )
+            restored += 1
+        return restored
+
+    def _force_text_value(self, field: DetectedField, value: str) -> bool:
+        """Write a value straight into a text-like control and confirm it."""
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return False
+            written = target.evaluate(
+                r"""
+                (el, wanted) => {
+                  if (el.disabled || el.readOnly) return false;
+                  const proto = el.tagName === 'TEXTAREA'
+                    ? window.HTMLTextAreaElement.prototype
+                    : window.HTMLInputElement.prototype;
+                  const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+                  setter.call(el, wanted);
+                  el.dispatchEvent(new Event('input', {bubbles: true}));
+                  el.dispatchEvent(new Event('change', {bubbles: true}));
+                  return String(el.value || '') === wanted;
+                }
+                """,
+                value,
+            )
+            return bool(written)
+        except Exception:  # noqa: BLE001
+            return False
 
     def _revalidate_phone_number_after(self, field: DetectedField) -> None:
         """Drop an accepted phone number the widget clobbered on country change."""
@@ -1663,10 +1753,71 @@ class FormEngine:
         # rewrite repeats that format instead of trying a worse variant.
         self._phone_fill_attempts.pop("phone:number", None)
         self._phone_country_ready = False
+
+        # Queueing the rewrite was not enough. Observed on a live Greenhouse
+        # form: the guard fired, the rewrite was queued - and then the country
+        # field itself failed twice and stopped the run, so the loop never came
+        # back and the number stayed "90" on a submitted-looking form.
+        #
+        # Restore it here instead. Writing the value back is deterministic and
+        # does not depend on the loop surviving whatever went wrong in the
+        # field that clobbered it; the queue flags above stay as a second
+        # chance if this direct write is refused.
+        restored = self._restore_phone_number(str(expected))
         print(
             f"      [PHONE-GUARD] {field.label[:50]}: country change wiped the "
-            "phone number; queued for rewrite"
+            f"phone number; {'restored immediately' if restored else 'queued for rewrite'}"
         )
+
+    def _restore_phone_number(self, expected: str) -> bool:
+        """Write the known-good number straight back into the subscriber box."""
+        wanted = re.sub(r"[^0-9]", "", str(expected))
+        if not wanted:
+            return False
+        try:
+            written = self._scope.evaluate(
+                r"""
+                (wanted) => {
+                  const nodes = [...document.querySelectorAll(
+                    'input[type="tel"],input[name*="phone" i],input[id*="phone" i]'
+                  )];
+                  let done = 0;
+                  for (const el of nodes) {
+                    if (el.disabled || el.readOnly) continue;
+                    const digits = String(el.value || '').replace(/[^0-9]/g, '');
+                    // Leave a box that already holds the number alone; repair
+                    // the one the widget reduced to a dial code or emptied.
+                    if (digits.endsWith(wanted.slice(-7))) continue;
+                    if (digits && digits.length > 4 && !wanted.endsWith(digits)) continue;
+                    const setter = Object.getOwnPropertyDescriptor(
+                      window.HTMLInputElement.prototype, 'value').set;
+                    setter.call(el, wanted);
+                    el.dispatchEvent(new Event('input', {bubbles: true}));
+                    el.dispatchEvent(new Event('change', {bubbles: true}));
+                    done++;
+                  }
+                  return done;
+                }
+                """,
+                wanted,
+            )
+        except Exception:  # noqa: BLE001 - the queued rewrite is the fallback
+            return False
+        if not written:
+            return False
+        # Only claim success when the value is actually there afterwards.
+        try:
+            live = self._scope.evaluate(
+                r"""
+                () => [...document.querySelectorAll(
+                  'input[type="tel"],input[name*="phone" i],input[id*="phone" i]'
+                )].map(el => String(el.value || ''))
+                """
+            )
+        except Exception:  # noqa: BLE001
+            return False
+        tail = wanted[-7:]
+        return any(tail in re.sub(r"[^0-9]", "", str(v)) for v in (live or []))
 
     def _queue_learning_candidate(
         self,
@@ -6449,9 +6600,14 @@ class FormEngine:
         if signature is not None and cached is not None and cached[0] == signature:
             return [self._copy_field(item) for item in cached[1]]
 
-        rows = self._scope.evaluate(
-            _browser_script("extract_fields.js")
-        )
+        # The comments above claim 113 ms for the browser script and ~340 ms
+        # for the whole extraction. Those numbers were written by hand and
+        # never measured in production; this makes them checkable with
+        # `python tools/logs.py slow`.
+        with obs.timed("dom.extract_fields.browser", warn_ms=250):
+            rows = self._scope.evaluate(
+                _browser_script("extract_fields.js")
+            )
 
         result: list[DetectedField] = []
         semantic_occurrences: dict[tuple[str, str, str], int] = {}
