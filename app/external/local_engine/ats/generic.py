@@ -1250,6 +1250,24 @@ class GenericAdapter(ATSAdapter):
                 last_dom_issues.extend(self.form.application_coverage_issues())
                 last_dom_issues = list(dict.fromkeys(x for x in last_dom_issues if x))
                 if last_dom_issues:
+                    # An already-finished application can still show required
+                    # fields: confirmation pages carry newsletter and
+                    # talent-pool forms of their own. Observed live - the page
+                    # said "Thanks for applying" while this gate stopped the
+                    # run over a marketing checkbox underneath it. Remaining
+                    # fields are only a blocker while the application is
+                    # unfinished, so ask the success detector first.
+                    evidence = self.success_evidence(submitted=submitted_once)
+                    if evidence.confirmed:
+                        print(
+                            "      [SUBMIT-GATE] başvuru zaten onaylanmış; "
+                            "sayfadaki diğer formun zorunlu alanları yok sayıldı: "
+                            + ", ".join(last_dom_issues[:4])
+                        )
+                        self._last_success_evidence = evidence
+                        return SubmissionResult(
+                            "SUBMITTED", "Başarı ekranı doğrulandı."
+                        )
                     raise ManualCheckpoint(
                         "Submit güvenlik kapısı: sayfada hâlâ zorunlu alan var: "
                         + ", ".join(last_dom_issues[:10]),
@@ -1296,6 +1314,14 @@ class GenericAdapter(ATSAdapter):
                 # instead of waiting for a long confirmation timeout or pressing
                 # Submit again against the same invalid form.
                 post_click_issues: list[str] = []
+                # This loop exists to catch a server-rendered rejection, and
+                # it breaks the moment one appears. When the submit actually
+                # WORKED there is nothing to find, so it used to run all eight
+                # turns - 1.4 s of sleeping plus eight security scans on every
+                # successful application. A navigation or an emptied form is
+                # proof the submit went through, so stop waiting for an error
+                # that cannot arrive.
+                before_url = str(getattr(submit_before, "url", "") or "")
                 for _ in range(8):
                     self.page.wait_for_timeout(180)
                     self.check_security()
@@ -1304,6 +1330,13 @@ class GenericAdapter(ATSAdapter):
                     except Exception:
                         post_click_issues = []
                     if post_click_issues:
+                        break
+                    try:
+                        moved = before_url and str(self.page.url or "") != before_url
+                        emptied = not self.form.extract_fields()
+                    except Exception:  # noqa: BLE001 - keep waiting if unsure
+                        moved = emptied = False
+                    if moved or emptied:
                         break
                 if not post_click_issues:
                     # One full hard-gate pass catches native invalid controls

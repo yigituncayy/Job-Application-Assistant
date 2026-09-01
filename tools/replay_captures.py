@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import threading
@@ -122,8 +123,20 @@ def extract_all(js: str, items: list[tuple[Path, dict]]) -> dict[str, tuple[list
             with sync_playwright() as play:
                 browser = play.chromium.launch()
                 try:
-                    page = browser.new_page()
-                    for html, _meta in items:
+                    page = None
+                    for index, (html, _meta) in enumerate(items):
+                        # A fresh page every capture. Measured: three captures
+                        # extracted 18/1/54 fields inside the long sequential
+                        # sweep but 0/0/56 on their own and in parallel - one
+                        # long-lived page carries state between unrelated saved
+                        # documents, and the gate was comparing contaminated
+                        # numbers. Page creation is a few milliseconds.
+                        if page is not None:
+                            try:
+                                page.close()
+                            except Exception:
+                                pass
+                        page = browser.new_page()
                         try:
                             # Determinism matters more than speed here.
                             # "domcontentloaded" returned before some saved
@@ -135,7 +148,13 @@ def extract_all(js: str, items: list[tuple[Path, dict]]) -> dict[str, tuple[list
                                 html.read_text(encoding="utf-8", errors="replace"),
                                 wait_until="load",
                             )
-                            page.wait_for_timeout(120)
+                            # A fixed pause is a bet on how much CPU this
+                            # page happens to get. Under parallel workers that
+                            # bet loses: three captures extracted a different
+                            # field count serially and in parallel. Wait for
+                            # the DOM to go quiet instead, so the result is the
+                            # same however loaded the machine is.
+                            _wait_until_settled(page)
                             # A capture is saved AFTER the engine has tagged the
                             # live page, so stale data-eaa-field attributes are
                             # baked into the HTML. Left in place they collide
@@ -220,12 +239,80 @@ def stable_field_count(js: str, capture_name: str, expected: int, tries: int = 3
     return True
 
 
+def _wait_until_settled(page, *, quiet_ms: int = 120, limit_ms: int = 2500) -> None:
+    """Block until the document stops mutating, or the budget runs out."""
+    page.evaluate(
+        r"""
+        () => {
+          if (window.__replayMut !== undefined) return;
+          window.__replayMut = 0;
+          try {
+            new MutationObserver(r => { window.__replayMut += r.length; })
+              .observe(document.documentElement,
+                       {childList: true, subtree: true, attributes: true,
+                        characterData: true});
+          } catch (e) { window.__replayMut = -1; }
+        }
+        """
+    )
+    waited = 0
+    last = None
+    while waited < limit_ms:
+        page.wait_for_timeout(quiet_ms)
+        waited += quiet_ms
+        try:
+            current = page.evaluate(
+                "() => [document.readyState, window.__replayMut || 0]"
+            )
+        except Exception:  # noqa: BLE001
+            return
+        if current[1] == -1:
+            page.wait_for_timeout(120)
+            return
+        if current[0] == "complete" and current == last:
+            return
+        last = current
+
+
+def _extract_chunk(payload):
+    """Worker entry point: one slice of the captures, its own browser."""
+    js, chunk = payload
+    return extract_all(js, chunk)
+
+
+def extract_all_parallel(js, items, jobs: int):
+    """Same result as extract_all, spread over worker processes.
+
+    330 captures through one browser took about 45 minutes, which is long
+    enough that the gate stops being run. Each capture is independent - it is
+    loaded, extracted and discarded - so the work splits cleanly. Playwright's
+    sync API is not shareable between threads, hence processes rather than a
+    thread pool.
+    """
+    if jobs <= 1 or len(items) < 8:
+        return extract_all(js, items)
+    from concurrent.futures import ProcessPoolExecutor
+
+    # Round-robin, so a slow cluster of big captures does not land in one worker.
+    chunks = [items[index::jobs] for index in range(jobs)]
+    chunks = [chunk for chunk in chunks if chunk]
+    merged: dict = {}
+    with ProcessPoolExecutor(max_workers=len(chunks)) as pool:
+        for result in pool.map(_extract_chunk, [(js, chunk) for chunk in chunks]):
+            merged.update(result)
+    return merged
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", default="", help="substring filter on url/filename")
     parser.add_argument("--save", action="store_true", help="write the baseline")
     parser.add_argument("--diff", action="store_true", help="compare against baseline")
     parser.add_argument("--verbose", action="store_true", help="list every field")
+    parser.add_argument(
+        "--jobs", type=int, default=0,
+        help="parallel worker processes (0 = auto: half the CPUs, max 8)",
+    )
     args = parser.parse_args()
 
     js = extraction_script()
@@ -238,7 +325,10 @@ def main() -> int:
     total_concerns = 0
 
     try:
-        extracted = extract_all(js, items)
+        jobs = args.jobs or min(8, max(1, (os.cpu_count() or 2) // 2))
+        if jobs > 1:
+            print(f"{len(items)} kayit, {jobs} paralel islemci")
+        extracted = extract_all_parallel(js, items, jobs)
     except Exception as exc:  # noqa: BLE001
         print(f"replay failed: {exc}")
         return 1

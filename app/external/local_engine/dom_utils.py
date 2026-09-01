@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from typing import Iterable, Pattern, Protocol
 
@@ -69,6 +70,7 @@ def find_clickable(
     min_y: float | None = None,
     max_y: float | None = None,
     prefer_bottom: bool = False,
+    skip_navigation: bool = False,
     selector: str = "button, a[href], input[type=submit], input[type=button], [role=button]",
 ) -> Locator | None:
     """Find a visible enabled clickable using text/aria/title/value separately.
@@ -126,8 +128,17 @@ def find_clickable(
                       if (c && !variants.includes(c)) variants.push(c);
                     }
                     if (!variants.length) continue;
+                    // Site navigation is not part of any one application.
+                    // Workday's header carries "Search for Jobs", "Sign In"
+                    // and "Introduce Yourself"; the engine kept pressing them
+                    // as if they were this job's Apply button. A sticky apply
+                    // bar lives in <header>, so only real nav landmarks count.
+                    const inNav = !!el.closest(
+                      'nav,[role="navigation"],[role="menubar"],footer,[role="contentinfo"]'
+                    );
                     out.push({
                       index: i, x: r.x, y: r.y, variants: variants,
+                      inNav: inNav,
                       isButton: el.tagName === 'BUTTON'
                                 || el.getAttribute('role') === 'button',
                     });
@@ -153,6 +164,8 @@ def find_clickable(
             if max_y is not None and box_y > max_y:
                 continue
 
+            if skip_navigation and row.get("inNav"):
+                continue
             variants = [str(v) for v in (row.get("variants") or [])]
             if not variants:
                 continue
@@ -365,7 +378,81 @@ def _captcha_solution_present(page: Page) -> bool:
     return False
 
 
+#: Verdict cache for has_security_challenge, keyed by page identity.
+#: (taken_at, signature, verdict)
+_SECURITY_CACHE: dict[int, tuple[float, tuple, str | None]] = {}
+
+#: How long a verdict may stand when the signature has not moved. Deliberately
+#: short: the point is to collapse the repeats inside one post-submit scan, not
+#: to remember a page state.
+_SECURITY_TTL_SECONDS = 0.4
+
+
+def _security_signature(page: Page) -> tuple | None:
+    """Cheap fingerprint of everything that could hide a challenge.
+
+    The frame list matters as much as the document. A reCAPTCHA challenge
+    arrives as a NEW IFRAME, and an iframe's own mutations never reach the top
+    document's observer - so a signature built only from the main document
+    would happily serve a stale "no challenge" while a puzzle was on screen.
+    """
+    try:
+        frames = tuple(sorted(str(getattr(f, "url", "") or "") for f in page.frames))
+    except Exception:
+        return None
+    try:
+        counter = page.evaluate(
+            r"""
+            () => {
+              if (window.__eaaSecMut === undefined) {
+                window.__eaaSecMut = 0;
+                try {
+                  new MutationObserver(r => { window.__eaaSecMut += r.length; })
+                    .observe(document.documentElement,
+                             {childList: true, subtree: true, attributes: true,
+                              attributeFilter: ['style', 'class', 'hidden',
+                                                'aria-hidden', 'src']});
+                } catch (e) { window.__eaaSecMut = -1; }
+              }
+              return [String(location.href), window.__eaaSecMut];
+            }
+            """
+        )
+    except Exception:
+        return None
+    if not isinstance(counter, list) or len(counter) != 2 or counter[1] == -1:
+        return None
+    return (str(counter[0]), int(counter[1]), frames)
+
+
 def has_security_challenge(page: Page) -> str | None:
+    # Measured at ~97 ms a call, and the post-submit validation scan in
+    # ats/generic.py runs it eight times in a row inside a 1.4 s loop - about
+    # 780 ms spent asking the same question of a page that has not changed.
+    # A hit reuses the verdict; anything that could hide a challenge (a new
+    # iframe, a DOM mutation, a navigation) moves the signature and forces a
+    # fresh look, and the TTL caps staleness either way.
+    key = id(page)
+    signature = _security_signature(page)
+    now = time.monotonic()
+    if signature is not None:
+        entry = _SECURITY_CACHE.get(key)
+        if (
+            entry is not None
+            and entry[1] == signature
+            and (now - entry[0]) < _SECURITY_TTL_SECONDS
+        ):
+            return entry[2]
+
+    verdict = _compute_security_challenge(page)
+    if signature is not None:
+        if len(_SECURITY_CACHE) > 32:
+            _SECURITY_CACHE.clear()
+        _SECURITY_CACHE[key] = (now, signature, verdict)
+    return verdict
+
+
+def _compute_security_challenge(page: Page) -> str | None:
     solved = _captcha_solution_present(page)
     active = _active_captcha_dom(page) and not solved
     # Read the visible text of both the top page and child frames.  Some drag

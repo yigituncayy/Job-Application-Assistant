@@ -420,8 +420,13 @@ class ATSAdapter(ABC):
                 r"indeed", r"xing", r"google", r"facebook",
                 r"jobindex", r"monster", r"stepstone",
                 r"single sign", r"sso", r"oauth",
+                # Workday/Phenom site chrome, not this job's application.
+                r"introduce yourself", r"search for jobs", r"job alert",
+                r"create alert", r"career menu", r"talent (?:community|network)",
+                r"join our talent", r"view all jobs", r"all openings",
             ),
             prefer_bottom=True,
+            skip_navigation=True,
         )
         if candidate is None or self._starter_is_inside_active_form(candidate):
             return None
