@@ -1821,7 +1821,50 @@ class LocalFallbackProcessor:
                                 linkedin_job_id=job_id,
                                 level="WARNING",
                             )
+                            # The success path captures a bundle and this one did
+                            # not, which is backwards: evidence is worth most
+                            # exactly where the outcome is uncertain. A real case
+                            # scored 30 on weak_thanks_after_submit alone and left
+                            # nothing behind to say whether the application
+                            # actually went through.
+                            #
+                            # LOCAL_UNCONFIRMED is not a terminal status, so this
+                            # job WILL be retried on a later run. That makes the
+                            # ambiguity expensive in both directions: a submit
+                            # that worked gets sent to the employer twice, and one
+                            # that failed looks handled. The capture is what lets
+                            # the scorer be tuned against real pages instead of
+                            # guesses.
+                            bundle = ""
+                            try:
+                                bundle = str(
+                                    self.debug.capture(
+                                        page,
+                                        job=job,
+                                        stage="submit_unconfirmed",
+                                        error=RuntimeError(message),
+                                        extra={
+                                            "score": score,
+                                            "reasons": reasons,
+                                            "threshold": 85,
+                                        },
+                                    )
+                                )
+                            except Exception as _obs_exc:  # noqa: BLE001
+                                obs.swallowed(_obs_exc, "_run_one.submit_unconfirmed")
+                            obs.event(
+                                "apply.submit_unconfirmed",
+                                level="WARNING",
+                                score=score,
+                                threshold=85,
+                                reasons=reasons,
+                                url=str(getattr(page, "url", ""))[:200],
+                                debug_bundle=bundle or None,
+                                retryable=True,
+                            )
                             print(f"[SUBMIT-VERIFY] REDDEDİLDİ — {message}")
+                            if bundle:
+                                print(f"      Kanıt: {bundle}")
                             return False
 
                         # Only this independently confirmed success screen may
@@ -1919,7 +1962,35 @@ class LocalFallbackProcessor:
                         continue
 
                     self.tracking_db.set_status(job_id, "LOCAL_UNCONFIRMED", result.message)
+                    # Second route to the same unresolved outcome, and it needs
+                    # the same evidence: the adapter finished without a verified
+                    # success screen, and the job stays retryable.
+                    bundle = ""
+                    try:
+                        bundle = str(
+                            self.debug.capture(
+                                page,
+                                job=job,
+                                stage="submit_unconfirmed_adapter",
+                                error=RuntimeError(result.message or result.status),
+                                extra={"status": result.status, "attempts": technical_attempt},
+                            )
+                        )
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_run_one.unconfirmed_adapter")
+                    obs.event(
+                        "apply.submit_unconfirmed",
+                        level="WARNING",
+                        source="adapter_result",
+                        status=result.status,
+                        reason=result.message,
+                        url=str(getattr(page, "url", ""))[:200],
+                        debug_bundle=bundle or None,
+                        retryable=True,
+                    )
                     print(f"LOCAL SONUÇ: {result.status} — {result.message}")
+                    if bundle:
+                        print(f"      Kanıt: {bundle}")
                     return False
 
                 except ManualCheckpoint as exc:

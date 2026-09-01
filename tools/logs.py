@@ -209,6 +209,48 @@ def cmd_slow(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_unconfirmed(args: argparse.Namespace) -> int:
+    """Submits the engine made but could not prove.
+
+    The most expensive outcome there is. LOCAL_UNCONFIRMED is not terminal, so
+    the job is retried on a later run: if the submit actually worked the
+    employer gets a second application, and if it did not the job looks
+    handled. Ranking the reasons is how the scorer gets tuned against real
+    pages rather than guesses.
+    """
+    files = run_files(args.engine, args.runs)
+    rows = []
+    reason_counts: Counter[str] = Counter()
+    for record in read_many(files):
+        if record.get("event") != "apply.submit_unconfirmed":
+            continue
+        reasons = record.get("reasons") or []
+        if isinstance(reasons, str):
+            reasons = [reasons]
+        for reason in reasons or [record.get("status") or "?"]:
+            reason_counts[str(reason)] += 1
+        rows.append(
+            (
+                str(record.get("time", "?"))[5:16],
+                record.get("job_id", "?"),
+                record.get("score", "-"),
+                " ".join(str(r) for r in reasons) or (record.get("reason") or "")[:40],
+                str(record.get("url", ""))[:52],
+            )
+        )
+    if not rows:
+        print("Dogrulanamayan gonderim kaydi yok.")
+        return 0
+    print(f"\nDogrulanamayan gonderimler  (esik=85)\n")
+    _table(rows[-args.top :], ("zaman", "ilan", "skor", "gerekce", "url"))
+    print("\n  Gerekce dagilimi:")
+    for reason, count in reason_counts.most_common(12):
+        print(f"    {count:>3}  {reason}")
+    print("\n  Her birinin .html kanitini `data/external_debug/local/` altinda bul;")
+    print("  dosya adi *_submit_unconfirmed.* ile biter.\n")
+    return 0
+
+
 def cmd_form(args: argparse.Namespace) -> int:
     """Print the detected form structure: every control, kind and option list."""
     files = run_files(args.engine, args.runs)
@@ -447,6 +489,11 @@ def main() -> int:
     p.add_argument("--top", type=int, default=25)
     p.add_argument("--runs", type=int, default=50)
     p.set_defaults(func=cmd_slow)
+
+    p = sub.add_parser("unconfirmed", help="gonderildi ama dogrulanamadi")
+    p.add_argument("--top", type=int, default=20)
+    p.add_argument("--runs", type=int, default=50)
+    p.set_defaults(func=cmd_unconfirmed)
 
     p = sub.add_parser("form", help="algilanan form yapisi: her alan, tipi, secenekleri")
     p.add_argument("job_id", nargs="?", help="sadece bu ilanin formlari")
