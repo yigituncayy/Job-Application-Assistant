@@ -209,6 +209,50 @@ def cmd_slow(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_form(args: argparse.Namespace) -> int:
+    """Print the detected form structure: every control, kind and option list."""
+    files = run_files(args.engine, args.runs)
+    shown = 0
+    for record in read_many(files):
+        if record.get("event") != "form.detected":
+            continue
+        if args.job_id and str(record.get("job_id", "")) != str(args.job_id):
+            continue
+        shown += 1
+        job = record.get("job_id", "?")
+        print(
+            f"\n{record.get('time','?')}  job={job}  "
+            f"alan={record.get('field_count')} zorunlu={record.get('required_count')} "
+            f"bos={record.get('unanswered_count')}"
+        )
+        if record.get("url"):
+            print(f"  {record['url']}")
+        for item in record.get("fields") or []:
+            flag = "*" if item.get("required") else " "
+            count = item.get("option_count") or 0
+            state = "dolu" if item.get("answered") else "BOS"
+            print(
+                f"  {flag} {str(item.get('kind','')):<14} {state:<4} "
+                f"{str(item.get('label',''))[:58]}"
+            )
+            options = item.get("options") or []
+            if options:
+                rendered = " | ".join(str(o) for o in options[:12])
+                more = f"  (+{count - 12})" if count > 12 else ""
+                print(f"      secenekler: {rendered}{more}")
+            if item.get("value"):
+                print(f"      mevcut deger: {str(item['value'])[:70]}")
+            if item.get("error"):
+                print(f"      HATA: {str(item['error'])[:90]}")
+        if shown >= args.top:
+            break
+    if not shown:
+        print("form.detected kaydi yok. Once bir basvuru calistir.")
+        return 1
+    print(f"\n{shown} form.")
+    return 0
+
+
 def cmd_questions(args: argparse.Namespace) -> int:
     """Which questions cost the most, and where each answer came from."""
     files = run_files(args.engine, args.runs)
@@ -327,6 +371,12 @@ def main() -> int:
     p.add_argument("--top", type=int, default=25)
     p.add_argument("--runs", type=int, default=50)
     p.set_defaults(func=cmd_slow)
+
+    p = sub.add_parser("form", help="algilanan form yapisi: her alan, tipi, secenekleri")
+    p.add_argument("job_id", nargs="?", help="sadece bu ilanin formlari")
+    p.add_argument("--top", type=int, default=5)
+    p.add_argument("--runs", type=int, default=50)
+    p.set_defaults(func=cmd_form)
 
     p = sub.add_parser("questions", help="cevap kaynaklari ve seni bloklayan sorular")
     p.add_argument("--top", type=int, default=25)

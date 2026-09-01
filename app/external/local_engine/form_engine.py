@@ -1552,7 +1552,67 @@ class FormEngine:
                 return False
         return True
 
+    @staticmethod
+    def _describe_field(field: DetectedField) -> dict[str, Any]:
+        """Log-shaped view of one control.
+
+        This is the answer to "what did the form actually look like": the
+        widget kind, whether it was required, what options it offered and what
+        was already in it. Without the option list a later
+        ``option not found`` line is unreadable, and without ``value`` there is
+        no way to tell a field the engine filled from one the site prefilled.
+        """
+        options = [str(option) for option in (field.options or [])][:30]
+        return {
+            "key": str(field.key or ""),
+            "kind": str(field.kind or ""),
+            "label": str(field.label or "")[:160],
+            "required": bool(field.required),
+            "option_count": len(field.options or []),
+            "options": options,
+            "value": str(field.value or "")[:120],
+            "answered": bool(field.answered),
+            "valid": bool(field.valid),
+            "error": str(field.error or "")[:200],
+            "frame": str(field.frame_url or "")[:120],
+        }
+
+    def _log_form_snapshot(self, fields: list[DetectedField]) -> None:
+        """Emit the whole visible form once per distinct shape.
+
+        ``extract_fields`` is called from 37 places, several inside the
+        per-field loop, so logging on every extraction would bury the file.
+        Keying on the fingerprint set means one record per real change of the
+        form -- which is exactly when the shape is worth reading.
+        """
+        try:
+            shape = tuple(sorted(str(item.fingerprint or item.key) for item in fields))
+            if shape == getattr(self, "_logged_form_shape", None):
+                return
+            self._logged_form_shape = shape
+            described = [self._describe_field(item) for item in fields]
+            obs.event(
+                "form.detected",
+                url=str(getattr(self.page, "url", ""))[:200],
+                field_count=len(described),
+                required_count=sum(1 for d in described if d["required"]),
+                unanswered_count=sum(1 for d in described if not d["answered"]),
+                kinds=sorted({d["kind"] for d in described}),
+                fields=described,
+            )
+        except Exception as _obs_exc:  # noqa: BLE001 - never break the fill loop
+            obs.swallowed(_obs_exc, "_log_form_snapshot")
+
     def _record_successful_operation(self, field: DetectedField, answer: str) -> None:
+        obs.event(
+            "field.filled",
+            field=str(field.key or ""),
+            kind=str(field.kind or ""),
+            label=str(field.label or "")[:160],
+            required=bool(field.required),
+            answer=str(answer)[:200],
+            option_count=len(field.options or []),
+        )
         key = self._operation_key(field)
         self._completed_operations[key] = str(answer)
         self._operation_attempts[key] = 0
@@ -2884,6 +2944,7 @@ class FormEngine:
                 else:
                     restored_fields.append(item)
             fields = restored_fields
+            self._log_form_snapshot(fields)
 
             if self._strongly_unsuitable_title(self.job.title) or self._guardian_required(fields):
                 raise SkipCurrentJob(
@@ -8095,6 +8156,18 @@ class FormEngine:
                 # mismatch, validation rejection, etc.) must be contained here
                 # rather than escaping and killing the job/run.
                 last_exc = exc
+                obs.event(
+                    "field.attempt_failed",
+                    level="WARNING",
+                    field=str(field.key or ""),
+                    kind=str(field.kind or ""),
+                    label=str(field.label or "")[:160],
+                    attempt=attempt + 1,
+                    attempt_limit=attempt_limit,
+                    answer=str(answer)[:120],
+                    error_type=type(exc).__name__,
+                    error=str(exc)[:300],
+                )
                 # A country write that FAILED can still have clobbered the
                 # subscriber number on the way: the widget rewrites it the
                 # moment its country changes, whether or not the change stuck.
@@ -8129,6 +8202,20 @@ class FormEngine:
                     except Exception as _obs_exc:
                         obs.swallowed(_obs_exc, "_fill_field_with_recovery")
                 continue
+        # Every retry strategy is spent. This is the record that explains a
+        # stalled application, so it carries the full control state, not just
+        # the message.
+        obs.error(
+            "field.unrecoverable",
+            exc=last_exc,
+            field=str(field.key or ""),
+            kind=str(field.kind or ""),
+            label=str(field.label or "")[:160],
+            required=bool(field.required),
+            answer=str(answer)[:120],
+            options=[str(o) for o in (field.options or [])][:30],
+            attempts=attempt_limit,
+        )
         raise _FieldUnrecoverable(str(last_exc)) from last_exc
 
     def fill_field(self, field: DetectedField, answer: str) -> None:

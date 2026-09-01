@@ -193,9 +193,14 @@ clear_current = _context.clear_current
 # lifecycle
 # --------------------------------------------------------------------------
 def _console_emit(stream_name: str, line: str) -> None:
+    # stderr is WARNING, not ERROR. Playwright's driver writes teardown noise
+    # there -- one real run produced nine "socket.send() raised exception."
+    # lines while shutting down cleanly, which showed up as nine errors in the
+    # run summary. Genuine failures arrive through obs.error() and
+    # process.uncaught, both of which are ERROR by construction.
     tag, message = split_tag(line)
     _emit(
-        "ERROR" if stream_name == "stderr" else "INFO",
+        "WARNING" if stream_name == "stderr" else "INFO",
         "console",
         {"stream": stream_name, "tag": tag or None, "msg": message},
     )

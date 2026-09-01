@@ -187,6 +187,17 @@ class ExternalDatabase:
             (status, error, now, applied_at, status, linkedin_job_id),
         )
         self.conn.commit()
+        # _run_one has more than a dozen exit points, but every terminal
+        # outcome passes through here. Logging once at this choke point gives
+        # the external engine the same job.end coverage the Easy Apply loop has
+        # without instrumenting each return.
+        obs.event(
+            "job.status",
+            level="WARNING" if error else "INFO",
+            job_id=linkedin_job_id,
+            status=status,
+            error=error,
+        )
 
     def set_resolution(
         self,

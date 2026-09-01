@@ -120,12 +120,53 @@ class QuestionFormRunner:
         self.mark_activity = mark_activity
         self.consent_detector = consent_detector
 
+    def _log_form_snapshot(self, fields: list[DetectedField]) -> None:
+        """Record the shape of the question panel once per distinct form.
+
+        The widget kind is the part that matters when reading a failure later:
+        a label alone does not say whether the site offered a radio group, a
+        native select or a virtualised combobox, and those fail in completely
+        different ways. Emitted once per fingerprint set, because `fill` calls
+        `extract` on every one of its up-to-80 iterations.
+        """
+        try:
+            shape = tuple(sorted(item.signature or item.key for item in fields))
+            if shape == getattr(self, "_logged_form_shape", None):
+                return
+            self._logged_form_shape = shape
+            described = [
+                {
+                    "key": item.key,
+                    "kind": item.kind,
+                    "label": item.label[:160],
+                    "required": bool(item.required),
+                    "option_count": len(item.options),
+                    "options": [str(o) for o in item.options][:30],
+                    "value": str(item.value or "")[:120],
+                    "answered": bool(item.answered),
+                    "valid": bool(item.valid),
+                    "error": str(item.error or "")[:200],
+                }
+                for item in fields
+            ]
+            obs.event(
+                "form.detected",
+                field_count=len(described),
+                required_count=sum(1 for d in described if d["required"]),
+                unanswered_count=sum(1 for d in described if not d["answered"]),
+                kinds=sorted({d["kind"] for d in described}),
+                fields=described,
+            )
+        except Exception as _obs_exc:  # noqa: BLE001 - never break the fill loop
+            obs.swallowed(_obs_exc, "_log_form_snapshot")
+
     def fill(self, root: Locator, job: JobContext) -> None:
         ignored_optional: set[str] = set()
 
         for question_no in range(1, 81):
             root = self.root_provider() or root
             fields = self.extract(root)
+            self._log_form_snapshot(fields)
             incomplete = [
                 field
                 for field in fields

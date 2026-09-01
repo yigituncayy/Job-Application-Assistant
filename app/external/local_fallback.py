@@ -4,6 +4,7 @@ import json
 import re
 import signal
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit
 from typing import Any
@@ -1392,6 +1393,17 @@ class LocalFallbackProcessor:
         hot_skip_previous = None
         job_id = str(row["linkedin_job_id"])
         final_url = str(row["final_url"] or row["external_url"] or "")
+        # Bind before the early skip checks below, so a job that never starts
+        # is still attributable in `tools/logs.py job <id>`.
+        obs.set_current(job_id=job_id, ats=str(row["ats"] or "") or "unknown")
+        job_started_at = time.time()
+        obs.event(
+            "job.start",
+            title=str(row["title"] or ""),
+            company=str(row["company"] or ""),
+            location=str(row["location"] or ""),
+            url=final_url,
+        )
         if not final_url.startswith(("http://", "https://")):
             raise RuntimeError("Geçerli external URL yok")
 
