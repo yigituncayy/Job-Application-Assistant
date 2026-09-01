@@ -129,3 +129,42 @@ def test_expand_all_matcher_is_narrow(label: str, should_expand: bool) -> None:
     )
     matched = bool(expand_all.match(label)) and not never.search(label)
     assert matched is should_expand
+
+
+@pytest.fixture(scope="module")
+def upload_menu_js(tmp_path_factory) -> Path:
+    js = extract_script(
+        ROOT / "app" / "external" / "local_engine" / "form_engine.py",
+        "_open_upload_menu",
+        "NEVER",
+    )
+    out = tmp_path_factory.mktemp("js") / "upload_menu.js"
+    out.write_text("module.exports = " + js + ";\n", encoding="utf-8")
+    return out
+
+
+def test_upload_menu_script_is_valid(upload_menu_js: Path) -> None:
+    result = subprocess.run(
+        ["node", "--check", str(upload_menu_js)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_opens_the_successfactors_upload_menu(upload_menu_js: Path) -> None:
+    """The "+" tile is not the input.
+
+    Clicking it opens a menu and the real input[type=file] is mounted only
+    afterwards, so the tagged element is detached by the time the fill runs.
+    Three identical "Alan DOM'dan kayboldu" failures in one run came from
+    retrying that same vanished key.
+    """
+    env = dict(os.environ, EAA_JS_UNDER_TEST=str(upload_menu_js))
+    result = subprocess.run(
+        ["node", str(JS_DIR / "test_upload_menu.js")],
+        capture_output=True,
+        text=True,
+        cwd=str(JS_DIR),
+        env=env,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "TUM KONTROLLER GECTI" in result.stdout

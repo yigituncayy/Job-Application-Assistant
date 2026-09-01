@@ -575,6 +575,15 @@ class FormEngine:
         "agosto", "septiembre", "octubre", "noviembre", "diciembre",
         "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
         "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre",
+        # Abbreviated forms. The captured failure that motivated this whole
+        # check reported `seçenekler=['Jan...`, so the full-name set alone did
+        # not match the very case it was written for. Most pickers render the
+        # short form; a few append a period.
+        "jan", "feb", "mar", "apr", "may", "jun",
+        "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+        "oca", "sub", "nis", "haz", "tem", "agu", "eyl", "eki", "kas", "ara",
+        "mrz", "mai", "okt", "dez",
+        "janv", "fevr", "avr", "juin", "juil", "aou", "dec",
     }
 
     @classmethod
@@ -8582,10 +8591,131 @@ class FormEngine:
         )
         raise _FieldUnrecoverable(str(last_exc)) from last_exc
 
+    #: Menu items that reveal a real file input. A "+" tile on SuccessFactors
+    #: opens a small menu and only then mounts the input; the tagged element the
+    #: engine was holding is gone by that point.
+    _UPLOAD_MENU_TEXT = (
+        "upload from device", "upload from computer", "upload a file",
+        "from device", "from computer", "browse", "choose file", "select file",
+        "cihazdan yukle", "dosya sec", "vom gerat hochladen", "datei auswahlen",
+        "telecharger depuis", "choisir un fichier", "subir desde", "elegir archivo",
+    )
+
+    def _recover_file_input(self, field: DetectedField, answer: str = ""):
+        """Find a usable file input after the tagged one disappeared.
+
+        Observed three times in one run against SuccessFactors::
+
+            kind=file label='CV / Resume'  RuntimeError: Alan DOM'dan kayboldu.
+
+        The "+" tile under "Upload a Resume" is not the input. Clicking it opens
+        a menu ("Upload from Device") and the real ``input[type=file]`` is
+        mounted only afterwards, so the element the extractor tagged is detached
+        by the time the fill runs. Retrying by the same key can never succeed,
+        which is why all three attempts failed identically.
+
+        Recovery looks for any file input the answer is actually allowed into,
+        rather than the one key that vanished. Hidden inputs are fine and are
+        the normal case: ``set_input_files`` does not require visibility, and
+        most ATS uploaders keep the real input off-screen behind a styled tile.
+        """
+        try:
+            inputs = self._scope.locator('input[type="file"]')
+            count = min(int(inputs.count()), 12)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_recover_file_input")
+            return None
+        if not count:
+            return None
+
+        wanted = Path(str(answer)) if answer else None
+        fallback = None
+        for index in range(count):
+            candidate = inputs.nth(index)
+            try:
+                if not candidate.count():
+                    continue
+                accept = str(candidate.get_attribute("accept") or "").casefold().strip()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_recover_file_input")
+                continue
+            if fallback is None:
+                fallback = candidate
+            # An uploader that declares `accept` is telling us which slot this
+            # file belongs in. A CV must not land in the cover-letter input just
+            # because that one came first in the DOM.
+            if wanted is not None and accept:
+                if self._file_allowed_by_accept(wanted, accept):
+                    return candidate
+                continue
+            return candidate
+        return fallback
+
+    def _open_upload_menu(self) -> bool:
+        """Click an "Upload from Device"-style menu item to mount a file input.
+
+        Only used when no file input exists at all. The text filter is
+        deliberately narrow and refuses anything that reads as submit/apply/
+        delete: a stray click here would send a half-filled application.
+        """
+        try:
+            result = self._scope.evaluate(
+                r"""
+                (wanted) => {
+                  const NEVER = /(submit|apply|save|send|delete|remove|withdraw|cancel|sign\s*out|log\s*out)/i;
+                  const vis = el => {
+                    if (!el) return false;
+                    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                    return r.width > 4 && r.height > 4 && s.display !== 'none' &&
+                           s.visibility !== 'hidden' && s.pointerEvents !== 'none';
+                  };
+                  const norm = s => (s || '').toLowerCase()
+                      .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+                      .replace(/\s+/g, ' ').trim();
+                  const nodes = [...document.querySelectorAll(
+                    'button,a,[role="button"],[role="menuitem"],li,span,div')].filter(vis);
+                  for (const el of nodes) {
+                    const t = norm(el.innerText || el.textContent || el.getAttribute('aria-label'));
+                    if (!t || t.length > 40 || NEVER.test(t)) continue;
+                    if (wanted.some(w => t === w || t.includes(w))) {
+                      el.click();
+                      return {clicked: true, text: t.slice(0, 50)};
+                    }
+                  }
+                  return {clicked: false};
+                }
+                """,
+                list(self._UPLOAD_MENU_TEXT),
+            ) or {}
+            if bool(result.get("clicked")):
+                obs.event("file.upload_menu_opened", text=str(result.get("text") or ""))
+                print(f"      [FILE-MENU] açıldı: {result.get('text')}")
+                self.page.wait_for_timeout(280)
+                return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_open_upload_menu")
+        return False
+
     def fill_field(self, field: DetectedField, answer: str) -> None:
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
         if not target.count():
-            raise RuntimeError("Alan DOM'dan kayboldu.")
+            # A vanished file control is recoverable: the widget replaced it,
+            # it did not disappear from the page. Every other kind is a genuine
+            # rerender and keeps the original behaviour.
+            recovered = None
+            if field.kind == "file":
+                recovered = self._recover_file_input(field, answer)
+                if recovered is None and self._open_upload_menu():
+                    recovered = self._recover_file_input(field, answer)
+            if recovered is None:
+                raise RuntimeError("Alan DOM'dan kayboldu.")
+            obs.event(
+                "file.input_recovered",
+                field=str(field.key or ""),
+                label=str(field.label or "")[:120],
+            )
+            print(f"      [FILE-RECOVER] {str(field.label)[:44]}: yeni file input bulundu")
+            target = recovered
 
         if field.kind in {"text", "email", "tel", "url", "password", "textarea", "number", "date"}:
             self._fill_textual(target, field, answer)

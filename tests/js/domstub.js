@@ -15,10 +15,10 @@ function El(o){
   e.click=()=>{e.clicked=true;};
   return e;
 }
-function run(elements){
+function run(elements, ...args){
   global.getComputedStyle=()=>({display:'block',visibility:'visible',pointerEvents:'auto'});
   global.document={querySelectorAll:()=>elements};
   const f = require(process.env.EAA_JS_UNDER_TEST);
-  return f();
+  return f(...args);
 }
 module.exports={El,run};
