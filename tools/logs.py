@@ -209,6 +209,47 @@ def cmd_slow(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_questions(args: argparse.Namespace) -> int:
+    """Which questions cost the most, and where each answer came from."""
+    files = run_files(args.engine, args.runs)
+    sources: Counter[str] = Counter()
+    blocked: Counter[str] = Counter()
+    rejected: Counter[str] = Counter()
+    unanswered: Counter[str] = Counter()
+
+    for record in read_many(files):
+        name = record.get("event")
+        label = str(record.get("label") or "")[:60]
+        if name == "answer.resolved":
+            sources[str(record.get("source") or "?")] += 1
+        elif name == "answer.blocked_on_human":
+            blocked[label] += 1
+        elif name == "answer.rejected_stored":
+            rejected[label] += 1
+        elif name == "question.unanswered":
+            unanswered[label] += 1
+
+    if not (sources or blocked or rejected or unanswered):
+        print("Henuz soru/cevap kaydi yok. Once birkac basvuru calistir.")
+        return 0
+
+    print(f"\nCevap kaynaklari  ({len(files)} calisma)\n")
+    _table([(n, s) for s, n in sources.most_common()], ("adet", "kaynak"))
+
+    print("\nAI cevaplayamadi, terminalde SANA soruldu  (en pahali durum)\n")
+    _table([(n, q) for q, n in blocked.most_common(args.top)], ("adet", "soru"))
+
+    if rejected:
+        print("\nDB'deki kayitli cevap soruya uymadi, atildi\n")
+        _table([(n, q) for q, n in rejected.most_common(args.top)], ("adet", "soru"))
+
+    if unanswered:
+        print("\nHic cevap uretilemedi\n")
+        _table([(n, q) for q, n in unanswered.most_common(args.top)], ("adet", "soru"))
+    print()
+    return 0
+
+
 def cmd_job(args: argparse.Namespace) -> int:
     files = run_files(args.engine, args.runs)
     found = 0
@@ -218,10 +259,24 @@ def cmd_job(args: argparse.Namespace) -> int:
         found += 1
         level = record.get("level", "")
         name = record.get("event", "")
-        detail = record.get("msg") or record.get("error") or record.get("field") or ""
+
+        # Render the lifecycle events with the fields that actually explain
+        # them, rather than falling back to the raw console line.
+        bits = []
+        for key in (
+            "title", "company", "location", "stage", "progress", "action",
+            "stage_after", "outcome", "reason", "resume", "detected_country",
+            "label", "answer", "source", "confirmed_by", "bundle",
+            "duration_s", "duration_ms",
+        ):
+            if record.get(key) is not None:
+                bits.append(f"{key}={record[key]}")
+        detail = " ".join(bits) or record.get("msg") or record.get("error") or ""
         tag = record.get("tag")
         prefix = f"[{tag}] " if tag else ""
-        print(f"{record.get('time','?')}  {level:<7} {name:<24} {prefix}{detail}")
+        step = record.get("step")
+        step_part = f" s{step}" if step else "   "
+        print(f"{record.get('time','?')}{step_part}  {level:<7} {name:<26} {prefix}{detail}")
     if not found:
         print(f"{args.job_id} icin kayit yok.")
         return 1
@@ -272,6 +327,11 @@ def main() -> int:
     p.add_argument("--top", type=int, default=25)
     p.add_argument("--runs", type=int, default=50)
     p.set_defaults(func=cmd_slow)
+
+    p = sub.add_parser("questions", help="cevap kaynaklari ve seni bloklayan sorular")
+    p.add_argument("--top", type=int, default=25)
+    p.add_argument("--runs", type=int, default=50)
+    p.set_defaults(func=cmd_questions)
 
     p = sub.add_parser("job", help="tek bir ilanin tum kaydi")
     p.add_argument("job_id")

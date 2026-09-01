@@ -185,6 +185,8 @@ def timed(name: str, *, warn_ms: int | None = None, **fields: Any) -> Iterator[d
 
 bind = _context.bind
 set_permanent = _context.set_permanent
+set_current = _context.set_current
+clear_current = _context.clear_current
 
 
 # --------------------------------------------------------------------------

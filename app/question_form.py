@@ -168,16 +168,37 @@ class QuestionFormRunner:
                 required=field.required,
             )
 
+            obs.set_current(field=field.key or field.signature)
             if _is_location_city_label(field.label):
                 # Location(city) is an autocomplete, not a free-text/boolean question.
                 # Always bypass stale learned DB values such as "skip"/"No".
                 answer = "Istanbul, Türkiye"
+                answer_source = "hardcoded_location"
             elif field.kind == "checkbox" and self.consent_detector(field.label):
                 answer = "Yes"
+                answer_source = "consent_detector"
             else:
-                answer = self.answer_engine.answer(question, job)
+                with obs.timed(
+                    "question.resolve",
+                    warn_ms=2000,
+                    label=field.label,
+                    kind=field.kind,
+                    required=field.required,
+                    option_count=len(options),
+                ) as measured:
+                    answer = self.answer_engine.answer(question, job)
+                    measured["resolved"] = answer is not None
+                answer_source = "answer_engine"
 
             if answer is None:
+                obs.event(
+                    "question.unanswered",
+                    level="WARNING",
+                    label=field.label,
+                    kind=field.kind,
+                    required=field.required,
+                    options=options[:20],
+                )
                 if field.required:
                     raise ManualIntervention(
                         f"Cevap üretilemeyen zorunlu soru: {field.label}"
@@ -199,6 +220,16 @@ class QuestionFormRunner:
                 normalized_label,
                 field.kind,
                 answer,
+            )
+            obs.event(
+                "question.answered",
+                question_no=question_no,
+                label=field.label,
+                kind=field.kind,
+                required=field.required,
+                answer=answer,
+                source=answer_source,
+                options=options[:20],
             )
             print(f"      ✓ {field.label}: {answer}")
             self.mark_activity(f"soru cevaplandı: {field.label}")

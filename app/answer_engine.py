@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .database import Database
+from . import obs
 
 
 _SOFT_ALERT_WAV: bytes | None = None
@@ -609,6 +610,7 @@ class AnswerEngine:
             question,
         )
         if fixed is not None:
+            obs.event("answer.resolved", source="fixed_global", label=label, answer=fixed)
             return fixed
 
         saved = self._find_scoped_answer(
@@ -619,6 +621,13 @@ class AnswerEngine:
         )
         if saved is not None:
             if self._stored_answer_fits(saved, label, question):
+                obs.event(
+                    "answer.resolved",
+                    source="saved_scoped",
+                    label=label,
+                    answer=saved,
+                    question_key=question_key,
+                )
                 return saved
             # A remembered answer that cannot satisfy this question is worse
             # than none: it gets typed in, the site rejects it in red, and the
@@ -627,6 +636,13 @@ class AnswerEngine:
             # Captured case: "Hany ev tapasztalatod van Oracle es Linux
             # teruleten?" (how many years) was answered from memory with "Yes"
             # and the form replied "Enter a decimal number larger than 0.0".
+            obs.event(
+                "answer.rejected_stored",
+                level="WARNING",
+                label=label,
+                rejected=saved,
+                reason="stored answer does not fit this question shape",
+            )
             print(
                 f"    DB cevabi yok sayildi (soruya uymuyor): "
                 f"{str(label)[:56]} <- {str(saved)[:32]!r}"
@@ -643,13 +659,20 @@ class AnswerEngine:
                 question,
             )
             if compatible is not None:
+                obs.event(
+                    "answer.resolved", source="preset", label=label, answer=compatible
+                )
                 return compatible
 
         if self._is_experience_question(label):
-            return self._experience_answer(
+            experience = self._experience_answer(
                 question,
                 job,
             )
+            obs.event(
+                "answer.resolved", source="experience", label=label, answer=experience
+            )
+            return experience
 
         # Eski tek-cevaplı tabloyu otomatik cevap olarak değil,
         # yalnızca öneri olarak kullan. Böylece eski son-cevap-kazanır
@@ -670,11 +693,25 @@ class AnswerEngine:
         ):
             return None
 
-        return self._ask_user(
+        # Reaching here means nothing deterministic matched and the run is
+        # about to block on a console prompt. That is the single most expensive
+        # outcome for the user, so it is worth a WARNING of its own.
+        obs.event(
+            "answer.asking_user",
+            level="WARNING",
+            label=label,
+            kind=question.field_type,
+            required=question.required,
+            suggested=suggested,
+            options=list(question.options or [])[:20],
+        )
+        asked = self._ask_user(
             question,
             job,
             suggested=suggested,
         )
+        obs.event("answer.resolved", source="ask_path", label=label, answer=asked)
+        return asked
 
     def _fixed_global_answer(
         self,
@@ -1527,7 +1564,21 @@ class AnswerEngine:
     ) -> str:
         ai_answer = self._ai_suggest_once(question, job)
         if ai_answer:
+            # The AI answered, so the run never stopped. Distinguishing this
+            # from the console path below is the whole point: an "ai" source
+            # costs nothing, a "human_console" source means the bot sat idle
+            # waiting for a keystroke.
+            obs.event("answer.ai_suggested", label=question.label, answer=ai_answer)
             return ai_answer
+
+        obs.event(
+            "answer.blocked_on_human",
+            level="WARNING",
+            label=question.label,
+            kind=question.field_type,
+            required=question.required,
+            options=list(question.options or [])[:20],
+        )
 
         print("\n" + "=" * 72)
         print("YENİ / BELİRSİZ SORU")

@@ -56,6 +56,29 @@ def set_permanent(**fields: Any) -> None:
         pass
 
 
+def set_current(**fields: Any) -> None:
+    """Replace ambient fields for the *current* unit of work.
+
+    For a sequential loop that handles one job at a time -- which is exactly
+    what ``LinkedInApplyBot.run`` is -- overwriting ``job_id`` on each
+    iteration is both correct and the only option that does not require
+    re-indenting the whole hundred-line body into a ``with`` block.
+
+    Use ``bind()`` instead wherever a scoped block is natural; use this only
+    at the top of a loop iteration.
+    """
+    set_permanent(**fields)
+
+
+def clear_current(*names: str) -> None:
+    """Drop ambient fields set by :func:`set_current`."""
+    for name in names:
+        try:
+            _PERMANENT.pop(name, None)
+        except Exception:
+            pass
+
+
 @contextmanager
 def bind(**fields: Any) -> Iterator[None]:
     """Scope correlation fields to a block.

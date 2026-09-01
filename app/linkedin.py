@@ -312,6 +312,19 @@ class LinkedInApplyBot:
             title = str(candidate.get("title") or "Pozisyon")
             company = str(candidate.get("company") or "")
             location = str(candidate.get("location") or "")
+            # Every record from here until the next iteration carries this
+            # job_id, so `tools/logs.py job <id>` can replay one application
+            # end to end without the caller threading the id through.
+            obs.set_current(job_id=job_id, ats="linkedin_easy_apply")
+            job_started_at = time.time()
+            obs.event(
+                "job.start",
+                title=title,
+                company=company,
+                location=location,
+                queue_position=completed + 1,
+                url=self._url_for_job(job_id),
+            )
             print("\n" + "#" * 72)
             print(f"İlan: {title}" + (f" — {company}" if company else ""))
 
@@ -341,6 +354,12 @@ class LinkedInApplyBot:
                 status = self._complete_easy_apply(job)
                 self.db.set_job_status(job_id, status)
                 completed += 1
+                obs.event(
+                    "job.end",
+                    outcome=status,
+                    duration_s=round(time.time() - job_started_at, 1),
+                    completed=completed,
+                )
                 print(f"Sonuç: {status}")
 
                 if status == "SUBMITTED":
@@ -350,10 +369,26 @@ class LinkedInApplyBot:
             except SkipCurrentJob as exc:
                 self.db.set_job_status(job_id, "SKIPPED", str(exc))
                 completed += 1
+                obs.event(
+                    "job.end",
+                    outcome="SKIPPED",
+                    reason=str(exc),
+                    duration_s=round(time.time() - job_started_at, 1),
+                    completed=completed,
+                )
                 print(f"İlan atlandı: {exc}")
                 self._close_apply_surface_if_open()
             except ManualIntervention as exc:
                 self.db.set_job_status(job_id, "NEEDS_REVIEW", str(exc))
+                # The single most useful record in the file: the bot stopped
+                # and is waiting for a human. The message carries the debug
+                # bundle path written by _save_debug.
+                obs.event(
+                    "job.manual_intervention",
+                    level="WARNING",
+                    reason=str(exc),
+                    duration_s=round(time.time() - job_started_at, 1),
+                )
                 print(f"Manuel müdahale gerekiyor: {exc}")
                 print(
                     "s=gönderildi, k=atla, d=dur, "
@@ -395,8 +430,10 @@ class LinkedInApplyBot:
                     break
                 else:
                     self._close_apply_surface_if_open()
+                obs.event("job.end", outcome="MANUAL", choice=choice or "timeout")
             except StopAutomation as exc:
                 self.db.set_job_status(job_id, "NEEDS_REVIEW", str(exc))
+                obs.event("job.end", outcome="STOPPED", level="WARNING", reason=str(exc))
                 print(f"Otomasyon durduruldu: {exc}")
                 break
             except Exception as exc:  # noqa: BLE001
@@ -404,6 +441,12 @@ class LinkedInApplyBot:
                 message = f"{type(exc).__name__}: {exc}; debug={bundle}"
                 self.db.set_job_status(job_id, "FAILED", message)
                 self.db.log_event("JOB_ERROR", message, job_id=job_id, level="ERROR")
+                obs.error(
+                    "job.failed",
+                    exc=exc,
+                    debug_bundle=str(bundle),
+                    duration_s=round(time.time() - job_started_at, 1),
+                )
                 print(f"Hata: {message}")
                 self._close_apply_surface_if_open()
 
@@ -918,17 +961,22 @@ class LinkedInApplyBot:
         )
 
         if self._already_applied():
+            obs.event("apply.skipped", reason="already_applied")
             return "ALREADY_APPLIED"
         button = self._find_easy_apply_button()
         if button is None:
+            obs.event("apply.skipped", reason="no_easy_apply_button")
             return "NOT_EASY_APPLY"
+        obs.event("apply.open", title=job.title, company=job.company)
         self._click(button, "LinkedIn Apply")
         self._mark_activity(
             "LinkedIn Apply açıldı"
         )
         root = self._wait_for_apply_root()
         if root is None:
-            raise RuntimeError(f"Easy Apply penceresi bulunamadı. Debug: {self._save_debug(job.job_id, 'apply_root_missing')}")
+            bundle = self._save_debug(job.job_id, "apply_root_missing")
+            obs.error("apply.root_missing", stage="open", debug_bundle=str(bundle))
+            raise RuntimeError(f"Easy Apply penceresi bulunamadı. Debug: {bundle}")
 
         last_stage_fingerprint = ""
 
@@ -958,6 +1006,13 @@ class LinkedInApplyBot:
                     f"{stage} ekranı %{progress}"
                 )
 
+            obs.set_current(step=step_no)
+            obs.event(
+                "apply.step",
+                stage=stage,
+                progress=progress,
+                fingerprint=fingerprint,
+            )
             print(
                 f"  Adım {step_no}: "
                 f"{stage} (%{progress})"
@@ -991,6 +1046,12 @@ class LinkedInApplyBot:
                     job.job_id,
                     resume_name=resume.filename,
                     resume_rule=resume.rule,
+                    detected_country=resume.detected_country,
+                )
+                obs.event(
+                    "apply.resume_selected",
+                    resume=resume.filename,
+                    rule=resume.rule,
                     detected_country=resume.detected_country,
                 )
                 print(f"    CV seçimi: {resume.filename} (ülke={resume.detected_country})")
@@ -2849,6 +2910,13 @@ class LinkedInApplyBot:
                     != before_fingerprint
                 )
             ):
+                obs.event(
+                    "apply.action",
+                    action=action,
+                    stage_before=before_stage,
+                    stage_after=new_stage,
+                    advanced=True,
+                )
                 self._mark_activity(
                     f"{before_stage} adımı ilerledi"
                 )
@@ -3301,6 +3369,8 @@ class LinkedInApplyBot:
                 f"{self._save_debug(job_id, 'submit_missing')}"
             )
 
+        obs.event("apply.submit_clicked")
+        submit_started_at = time.monotonic()
         self._click(
             button,
             "Sağ-alt mavi gönderim butonu",
@@ -3359,6 +3429,11 @@ class LinkedInApplyBot:
 
                 self.search_page = self.page
                 self._ensure_search_page()
+                obs.event(
+                    "apply.submit_confirmed",
+                    confirmed_by="post_apply_url" if post_apply_open else ("popup" if popup_open else "success_marker"),
+                    wait_ms=round((time.monotonic() - submit_started_at) * 1000),
+                )
                 print("    Başarı ekranı kapatıldı; sonraki ilana geçiliyor.")
                 return "SUBMITTED"
 
@@ -3837,4 +3912,15 @@ class LinkedInApplyBot:
             "time": datetime.now().isoformat(timespec="seconds"),
         }
         base.with_suffix(".json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Every one of the 12 call sites is a failure point -- an unrecognised
+        # stage, a vanished apply root, a submit that never confirmed. Logging
+        # here instead of at each `raise` covers all of them from one place and
+        # ties the JSONL record to the .png/.html bundle by path.
+        obs.event(
+            "apply.debug_capture",
+            level="WARNING",
+            reason=reason,
+            url=self.page.url,
+            bundle=str(base.with_suffix(".json")),
+        )
         return base.with_suffix(".json")
