@@ -90,7 +90,8 @@
     "join_specialized_adapter": true,
     "prefer_google_signin": true,
     "skip_companies": [
-      "micro1"
+      "micro1",
+      "haystack"
     ]
   },
   "salary_policy": {

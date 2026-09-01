@@ -168,3 +168,50 @@ def test_opens_the_successfactors_upload_menu(upload_menu_js: Path) -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "TUM KONTROLLER GECTI" in result.stdout
+
+
+EXTRACT_JS = ROOT / "app" / "external" / "local_engine" / "js" / "extract_fields.js"
+
+
+def test_group_labels_route_through_the_guard():
+    """Both group fallbacks must use usableLabelText, not raw container text.
+
+    A run stopped for manual intervention with a 1112-character label -- the
+    entire form's text -- attached to a two-option consent checkbox group:
+
+        Profil değeri bu alanın görünür seçeneklerinde yok:
+        First name* Last name* Email* Phone* Prefix Number Your resume* ...
+
+    The radio and checkbox group paths both fell back to
+    ``clean(container.innerText).split('\n')[0]``. clean() collapses every
+    whitespace run into a single space, so that split never split anything and
+    the expression returned the whole container. usableLabelText exists to
+    refuse exactly that shape and neither path called it.
+    """
+    source = EXTRACT_JS.read_text(encoding="utf-8")
+    assert "clean(container?.innerText).split" not in source, (
+        "unguarded group-label fallback is back"
+    )
+    assert source.count("usableLabelText(container?.innerText") == 2, (
+        "radio and checkbox group fallbacks must both use the guard"
+    )
+
+
+def test_label_guard_rejects_the_captured_form_blob() -> None:
+    """Runs the real usableLabelText against the label that stopped the run."""
+    result = subprocess.run(
+        ["node", str(JS_DIR / "test_label_guard.js")],
+        capture_output=True,
+        text=True,
+        cwd=str(JS_DIR),
+        env=dict(os.environ, EAA_JS_SOURCE=str(EXTRACT_JS)),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "TUM KONTROLLER GECTI" in result.stdout
+
+
+def test_extract_script_is_syntactically_valid() -> None:
+    result = subprocess.run(
+        ["node", "--check", str(EXTRACT_JS)], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr

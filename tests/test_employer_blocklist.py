@@ -27,11 +27,22 @@ JS_DIR = Path(__file__).resolve().parent / "js"
 # ---------------------------------------------------------------------------
 # configuration
 # ---------------------------------------------------------------------------
-def test_config_blocks_micro1_and_not_haystack():
+def test_blocklist_is_configured_as_a_list():
+    """Shape, not membership.
+
+    An earlier version of this test asserted Haystack was absent. That encoded
+    a preference as an invariant, and it broke the moment the user changed
+    their mind and asked for Haystack back -- which is exactly the kind of edit
+    the config list exists to make free. Who is on the list is the user's call;
+    the test's job is that the mechanism works.
+    """
     cfg = json.loads((ROOT / "external_config.json").read_text(encoding="utf-8"))
     names = cfg["local_fallback"]["skip_companies"]
-    assert "micro1" in names
-    assert not any("haystack" in str(n).casefold() for n in names)
+    assert isinstance(names, list)
+    assert all(isinstance(n, str) and n.strip() for n in names)
+    assert all(n == n.strip() and n == n.casefold() for n in names), (
+        "entries are matched casefolded; store them that way"
+    )
 
 
 def test_no_hardcoded_company_skip_remains():

@@ -105,6 +105,46 @@
               const visible = node => rawVisible(node)
                 && (!applicationRoot || applicationRoot.contains(node))
                 && !excludedRegion(node);
+
+              // V111 STYLED CHOICE CONTROLS.
+              //
+              // Modern CSS hides the native radio/checkbox (opacity:0) and
+              // paints the visible control on the linked <label> or a wrapping
+              // span. Ashby does exactly this: all 15 language-skill radios and
+              // the required "I agree" consent box reported opacity 0 with no
+              // ancestor <label>, so rawVisible() rejected every one of them and
+              // the extractor returned 5 fields for a form that asked 7
+              // questions. The application was submitted with both required
+              // choice questions blank.
+              //
+              // Visibility for a choice control is therefore decided on the node
+              // the applicant can actually SEE: the linked label, an ancestor
+              // label, or the nearest painted wrapper. A control inside a
+              // display:none branch still fails, because its label collapses to
+              // a zero box as well.
+              const choiceProxy = node => {
+                if (!node) return null;
+                if (rawVisible(node)) return node;
+                const candidates = [];
+                const ownLabel = node.closest?.('label');
+                if (ownLabel) candidates.push(ownLabel);
+                if (node.id) {
+                  try {
+                    const linked = document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+                    if (linked) candidates.push(linked);
+                  } catch (err) { /* unusable id */ }
+                }
+                let parent = node.parentElement;
+                for (let depth = 0; parent && depth < 3; depth += 1) {
+                  candidates.push(parent);
+                  parent = parent.parentElement;
+                }
+                return candidates.find(rawVisible) || null;
+              };
+              const choiceVisible = node => {
+                const proxy = choiceProxy(node);
+                return Boolean(proxy) && visible(proxy);
+              };
               const placeholderRx = /^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz)\s*[-–—_:]*\s*$/i;
               const marketingRx = /(follow .*page|stay up to date|newsletter|marketing|promotional|job alerts|job notifications|email updates|receive emails|send me emails|email me|email communications|sms updates|text messages)/i;
               const resumeRx = /\.(pdf|docx?|rtf)\b/i;
@@ -654,6 +694,32 @@
                 if (node?.required || node?.getAttribute?.('aria-required') === 'true' || explicitLabelRequired) {
                   return true;
                 }
+                // V111 CSS-DRAWN REQUIRED MARKER.
+                //
+                // Ashby paints the red asterisk with a ::after rule attached to
+                // a CSS-module class (`_required_f7cvd_91`) on the question
+                // heading. The label text carries no `*` and the input carries
+                // neither `required` nor `aria-required`, so every question on
+                // the captured Enpal form reported required=false - including
+                // the two language questions the applicant was obliged to
+                // answer. A `required` CLASS TOKEN is an explicit author marker
+                // rather than leaked neighbour text, so unlike the visual-star
+                // rule below it is safe to honour on a multi-control group.
+                // Verified on that form: the seven real questions carry the
+                // token and the optional self-ID question does not.
+                try {
+                  const requiredToken = /(^|[\s_-])required([\s_-]|$)/i;
+                  const optionalToken = /(^|[\s_-])(optional|not[-_]?required)([\s_-]|$)/i;
+                  const classMarked = element => {
+                    const tokens = String(element?.className || '');
+                    return Boolean(tokens)
+                      && requiredToken.test(tokens)
+                      && !optionalToken.test(tokens);
+                  };
+                  if (classMarked(container) || classMarked(container?.querySelector?.('label,legend'))) {
+                    return true;
+                  }
+                } catch (_) { /* className may be an SVGAnimatedString */ }
                 // Only inherit a container-level aria-required marker when this
                 // container belongs to a single control. A large ATS row may
                 // contain multiple fields and previously made every neighbour
@@ -741,8 +807,7 @@
               // Radio groups are grouped by native name first, then by nearest fieldset/group.
               const radioGroups = new Map();
               for (const radio of document.querySelectorAll('input[type="radio"], [role="radio"]')) {
-                const clickable = radio.closest('label') || radio;
-                if (!visible(radio) && !visible(clickable)) continue;
+                if (!choiceVisible(radio)) continue;
                 if (isMediaControl(radio)) continue;
                 const container = fieldContainer(radio);
                 const identity = radio.getAttribute('name')
@@ -762,7 +827,17 @@
                   ? Boolean(control.checked)
                   : control.getAttribute('aria-checked') === 'true');
                 const label = groupQuestionLabelFor(controls, entry.container)
-                  || clean(container?.innerText).split(/\n/)[0];
+                  // usableLabelText, not the raw container text. clean()
+                  // collapses every whitespace run into a single space, so
+                  // the .split() that followed never split anything and this
+                  // returned the WHOLE container. On a form whose consent
+                  // boxes sit in a wrapper spanning the page, the group's
+                  // label became 'First name* Last name* Email* Phone*
+                  // Your resume* ...', which failed option matching and
+                  // stopped the run for manual intervention. usableLabelText
+                  // exists to refuse exactly that shape; this path never
+                  // called it.
+                  || usableLabelText(container?.innerText || '');
                 const context = contextFor(container);
                 const rect = container.getBoundingClientRect();
                 const key = keyFor(container);
@@ -882,8 +957,7 @@
               // or a common non-empty name. This avoids combining unrelated consent boxes.
               const checkboxGroups = new Map();
               for (const checkbox of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) {
-                const clickable = checkbox.closest('label') || checkbox;
-                if (!visible(checkbox) && !visible(clickable)) continue;
+                if (!choiceVisible(checkbox)) continue;
                 const explicitGroup = checkbox.closest('fieldset, [role="group"]');
                 const name = checkbox.getAttribute('name') || '';
                 const identity = explicitGroup || (name ? `name:${name}` : null);
@@ -904,7 +978,17 @@
                   ? Boolean(control.checked)
                   : control.getAttribute('aria-checked') === 'true');
                 const label = groupLabelFor(container)
-                  || clean(container?.innerText).split(/\n/)[0];
+                  // usableLabelText, not the raw container text. clean()
+                  // collapses every whitespace run into a single space, so
+                  // the .split() that followed never split anything and this
+                  // returned the WHOLE container. On a form whose consent
+                  // boxes sit in a wrapper spanning the page, the group's
+                  // label became 'First name* Last name* Email* Phone*
+                  // Your resume* ...', which failed option matching and
+                  // stopped the run for manual intervention. usableLabelText
+                  // exists to refuse exactly that shape; this path never
+                  // called it.
+                  || usableLabelText(container?.innerText || '');
                 const context = contextFor(container);
                 const rect = container.getBoundingClientRect();
                 const key = keyFor(container);
@@ -1015,7 +1099,11 @@
                   && node.options?.length > 1
                   && container
                   && visible(container);
-                if (!visible(node) && type !== 'file' && !hiddenNativeSelect) continue;
+                // A lone consent checkbox is styled the same way as a radio
+                // group member (opacity:0 native input + painted label), so it
+                // needs the same surrogate before it can be dropped.
+                const styledChoice = type === 'checkbox' && choiceVisible(node);
+                if (!visible(node) && type !== 'file' && !hiddenNativeSelect && !styledChoice) continue;
                 const label = labelFor(node, container);
                 const containerText = clean(container?.innerText);
                 const preliminaryError = errorFor(node, container);
