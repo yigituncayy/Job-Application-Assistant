@@ -561,6 +561,77 @@ class FormEngine:
                 print(f"      [FORM-AGENT] live options discovered: {field.label[:80]} -> {len(merged)}")
         return merged[:120]
 
+    #: Month names in the languages these forms use, normalised.
+    _MONTH_NAMES = {
+        "january", "february", "march", "april", "may", "june", "july",
+        "august", "september", "october", "november", "december",
+        "januar", "februar", "marz", "april", "mai", "juni", "juli",
+        "august", "september", "oktober", "november", "dezember",
+        "ocak", "subat", "mart", "nisan", "mayis", "haziran", "temmuz",
+        "agustos", "eylul", "ekim", "kasim", "aralik",
+        "janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet",
+        "aout", "septembre", "octobre", "novembre", "decembre",
+        "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+        "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+        "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
+        "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre",
+    }
+
+    @classmethod
+    def _is_calendar_part(cls, options: list[str]) -> str:
+        """Return "month", "year" or "" for a date-picker's own control.
+
+        A calendar renders its month and year pickers as ordinary selects. The
+        engine saw one of them as the question's answer control and wrote
+        "Immediately" into a list of month names - the question itself ("When
+        are you available to start working with us?") is answered by clicking a
+        day, not by typing into the widget's furniture.
+        """
+        values = [normalize_text(str(x)) for x in (options or []) if str(x).strip()]
+        if len(values) < 4:
+            return ""
+        months = sum(1 for value in values if value in cls._MONTH_NAMES)
+        if months >= max(4, int(len(values) * 0.6)):
+            return "month"
+        years = sum(
+            1 for value in values
+            if value.isdigit() and 1900 <= int(value) <= 2100
+        )
+        if years >= max(4, int(len(values) * 0.8)):
+            return "year"
+        return ""
+
+    def _dial_option_plan(self, intent: str, options: list[str]) -> dict[str, Any] | None:
+        """Answer a dial-code picker with the applicant's own calling code."""
+        try:
+            from .utils import dial_code_of, looks_like_dial_option_list
+
+            if not looks_like_dial_option_list(options):
+                return None
+            personal = dict(self.profile_data.get("personal") or {}) if self.profile_data else {}
+            wanted = "".join(
+                ch for ch in str(personal.get("phone_country_code") or "") if ch.isdigit()
+            )
+            if not wanted:
+                return None
+            for option in options:
+                code = "".join(ch for ch in str(dial_code_of(option) or "") if ch.isdigit())
+                if code and code == wanted:
+                    print(
+                        f"      [DIAL-PICKER] ülke kutusu dial kodu listesi; "
+                        f"seçilen: {option[:40]}"
+                    )
+                    return {
+                        "status": "planned", "intent": intent,
+                        "action": "select_option", "value": option,
+                        "confidence": 0.99,
+                        "grounding_keys": ["personal.phone_country_code"],
+                        "short_reason": "dial-code picker answered with the applicant's code",
+                    }
+        except Exception:  # noqa: BLE001 - fall back to the country path
+            return None
+        return None
+
     def _agent_prepare_field(self, field: DetectedField) -> DetectedField:
         # Oracle/Hermes and several legacy ATSs put our extraction marker on a
         # visual wrapper while the actual native <select> lives just inside it.
@@ -823,6 +894,44 @@ class FormEngine:
             # authoritative profile value and let the executor type/filter it;
             # the live suggestion click + committed-state check remains the
             # acceptance boundary.
+            # A "Country" combobox whose LIVE options are dial codes is the
+            # left half of a phone widget, not a residence question. The
+            # virtual-list branch below deliberately passes options=[] and
+            # writes the profile country, which is right for a real country
+            # picker and wrong here: Greenhouse took "Türkiye", refused it,
+            # and the run stopped every single time. The options were already
+            # discovered a few lines above - use them.
+            # A calendar's own month/year select is not the question. Writing a
+            # semantic answer into it corrupts the widget and leaves the real
+            # question unanswered.
+            calendar_part = self._is_calendar_part(policy_options)
+            if calendar_part:
+                today = date.today()
+                wanted = (
+                    str(today.year) if calendar_part == "year"
+                    else today.strftime("%B")
+                )
+                match = find_option(wanted, policy_options)
+                if match:
+                    print(
+                        f"      [CALENDAR] {policy_field.label[:44]}: takvim "
+                        f"{calendar_part} kutusu; bugün seçiliyor ({match})"
+                    )
+                    return {
+                        "status": "planned", "intent": "START_AVAILABILITY",
+                        "action": "select_option", "value": match,
+                        "confidence": 0.97, "grounding_keys": [],
+                        "short_reason": "calendar month/year control set to today",
+                    }
+                return None
+            if (
+                plan is None
+                and policy_options
+                and intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY"}
+            ):
+                dial_plan = self._dial_option_plan(intent, policy_options)
+                if dial_plan is not None:
+                    plan = dial_plan
             if plan is None and policy_field.kind == "combobox" and intent in {
                 "RESIDENCE_COUNTRY", "RESIDENCE_COUNTRY_DETAIL",
                 "CITIZENSHIP_COUNTRY", "CITIZENSHIP_COUNTRY_DETAIL",
@@ -3070,6 +3179,7 @@ class FormEngine:
         repeat_counts: dict[str, int] = {}
         fallback_rescue_passes = 0
         progressive_scroll_passes = 0
+        section_expand_passes = 0
         first_snapshot = list(initial_fields) if initial_fields is not None else None
         for iteration in range(max_fields):
             self._check_cancelled()
@@ -3189,6 +3299,19 @@ class FormEngine:
                 # user scrolls the same page (lazy/virtualized forms). Preserve
                 # strict order: reveal at most one lower viewport, rescan, and
                 # only then run fallback rescues/return.
+                # Scrolling reveals nothing when the remaining fields sit inside
+                # a collapsed accordion, so open those first. Bounded by its own
+                # pass counter: each expansion mounts new controls, and the loop
+                # must go back through the ordered cursor rather than expanding
+                # everything up front.
+                if section_expand_passes < 4:
+                    expanded = self._expand_collapsed_sections()
+                    if int(expanded.get("clicked") or 0):
+                        section_expand_passes += 1
+                        self.page.wait_for_timeout(320)
+                        self._invalidate_dom_generation("collapsed section expanded")
+                        continue
+
                 if progressive_scroll_passes < 8:
                     try:
                         reveal = self._progressive_reveal_more_fields()
@@ -7610,6 +7733,91 @@ class FormEngine:
         if total:
             self.page.wait_for_timeout(90)
         return total
+
+    def _expand_collapsed_sections(self) -> dict[str, Any]:
+        """Open collapsed accordion panels so their fields can be filled.
+
+        ``_progressive_reveal_more_fields`` only scrolls, which reveals nothing
+        on a form whose remaining fields live inside collapsed panels. A
+        SuccessFactors application does exactly that: "My Documents" is open
+        while "Profile Information" and "Job-Specific Information" are shut, so
+        the engine saw a three-control form and considered it finished.
+
+        Two strategies, cheapest first:
+
+        1. An explicit "Expand all sections" control, which that page offers and
+           which opens everything in one click.
+        2. Otherwise individual headers carrying ``aria-expanded="false"``.
+
+        Both are restricted to controls that are plausibly section headers, and
+        anything whose text looks like submit / apply / save / delete / sign-out
+        is refused outright -- a wrong click here submits a half-filled
+        application, so the pass declines rather than guesses.
+        """
+        self._scope = self._select_scope()
+        try:
+            result = self._scope.evaluate(
+                r"""
+                () => {
+                  const NEVER = /(submit|apply|save|send|delete|remove|sign\s*out|log\s*out|cancel|withdraw|collapse|back|previous|gonder|kaydet|sil|iptal|geri)/i;
+                  const EXPAND_ALL = /^\s*[+\-]?\s*(expand all( sections)?|alle (bereiche )?(ein|auf)klappen|tout d(e|é)velopper|expandir todo|espandi tutto|tumunu genislet|tümünü genişlet)\s*$/i;
+                  const vis = el => {
+                    if (!el) return false;
+                    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                    return r.width > 8 && r.height > 8 && s.display !== 'none' &&
+                           s.visibility !== 'hidden' && s.pointerEvents !== 'none';
+                  };
+                  const label = el => (el.innerText || el.textContent ||
+                                       el.getAttribute('aria-label') || '').trim();
+
+                  const clickable = [...document.querySelectorAll(
+                    'button,a[href],[role="button"],summary,[aria-expanded]')].filter(vis);
+
+                  // 1. an explicit expand-all control
+                  for (const el of clickable) {
+                    const t = label(el).replace(/\s+/g, ' ');
+                    if (t.length <= 40 && EXPAND_ALL.test(t) && !NEVER.test(t)) {
+                      el.click();
+                      return {clicked: 1, strategy: 'expand_all', text: t.slice(0, 60)};
+                    }
+                  }
+
+                  // 2. individual collapsed headers
+                  let clicked = 0; const texts = [];
+                  for (const el of clickable) {
+                    if (clicked >= 6) break;
+                    if ((el.getAttribute('aria-expanded') || '') !== 'false') continue;
+                    const t = label(el).replace(/\s+/g, ' ');
+                    if (!t || t.length > 80 || NEVER.test(t)) continue;
+                    // A header opens a panel; it does not itself hold inputs.
+                    if (el.querySelector('input,textarea,select')) continue;
+                    // A combobox/listbox toggle also uses aria-expanded and must
+                    // not be opened here -- the field pipeline owns those.
+                    const role = (el.getAttribute('role') || '').toLowerCase();
+                    if (role === 'combobox' || role === 'listbox' || role === 'option') continue;
+                    if (el.closest('[role="combobox"],[role="listbox"]')) continue;
+                    el.click(); clicked++; texts.push(t.slice(0, 40));
+                  }
+                  return {clicked, strategy: 'headers', text: texts.join(' | ')};
+                }
+                """
+            ) or {}
+            result = dict(result)
+            if int(result.get("clicked") or 0):
+                obs.event(
+                    "form.sections_expanded",
+                    strategy=str(result.get("strategy") or ""),
+                    clicked=int(result.get("clicked") or 0),
+                    sections=str(result.get("text") or "")[:200],
+                )
+                print(
+                    f"      [SECTION-EXPAND] {result.get('strategy')} "
+                    f"clicked={result.get('clicked')} {str(result.get('text') or '')[:70]}"
+                )
+            return result
+        except Exception as _obs_exc:  # noqa: BLE001 - reveal must never break the loop
+            obs.swallowed(_obs_exc, "_expand_collapsed_sections")
+            return {"clicked": 0}
 
     def _progressive_reveal_more_fields(self) -> dict[str, Any]:
         """Scroll one bounded viewport to trigger lazy same-page form controls.
