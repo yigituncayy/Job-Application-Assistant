@@ -22,3 +22,9 @@ graphify-out/
 # replacement for all three. They stay on disk, just untracked.
 *.rar
 *.bak
+
+# Failure-capture screenshots. The .html + .json of each capture ARE the test
+# corpus (tools/replay_captures.py replays them and the intent classifier is
+# measured against all 356), but no code ever reads the .png -- they were only
+# ever for eyeballing, and they were 145 MB of the 460 MB capture directory.
+data/**/*.png
