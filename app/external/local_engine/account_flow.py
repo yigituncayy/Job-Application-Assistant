@@ -1,0 +1,1113 @@
+from __future__ import annotations
+
+import re
+from typing import Callable
+
+from playwright.sync_api import Page
+
+from .credential_vault import CredentialVault
+from .dom_utils import find_clickable, page_text, safe_click
+from .exceptions import ManualCheckpoint
+from .utils import normalize_text
+from ... import obs
+
+
+class AccountFlowManager:
+    """Navigate mandatory login/account gates without blocking the whole run.
+
+    Guest/manual application is preferred when available.  If an ATS truly
+    requires an account, the manager first reuses the configured applicant
+    credentials, then creates the account when login proves unavailable.  It
+    never bypasses CAPTCHA/MFA/email verification.
+
+    Important invariant: a click/filled auth form is NOT proof of progress.
+    Login/registration state is re-read from the live DOM before the flow is
+    considered handled.
+    """
+
+    GUEST_PATTERNS = (
+        r"apply as guest", r"continue as guest", r"continue without (?:an )?account",
+        r"apply manually", r"guest application",
+        r"als gast", r"ohne konto", r"ohne account", r"manuell bewerben",
+        r"candidati come utente guest", r"continua come ospite",
+        r"postuler sans compte", r"continuer sans compte",
+        r"solliciteren zonder account", r"doorgaan als gast",
+        r"continuar como invitado", r"sin crear cuenta",
+    )
+
+    CREATE_PATTERNS = (
+        r"create account", r"create an account", r"register", r"sign up",
+        r"konto erstellen", r"account erstellen", r"registrieren", r"neu registrieren",
+        r"creer un compte", r"créer un compte", r"s'inscrire",
+        r"crea account", r"crea un account", r"registrati",
+        r"crear una cuenta", r"registrarse",
+        r"maak een account", r"registreren",
+        r"utworz konto", r"utwórz konto", r"zarejestruj",
+    )
+
+    LOGIN_PATTERNS = (
+        r"^sign in$", r"^log in$", r"^login$", r"anmelden", r"einloggen",
+        r"se connecter", r"accedi", r"iniciar sesion", r"iniciar sesión", r"inloggen",
+    )
+
+    SUBMIT_CREATE_PATTERNS = (
+        r"^create account$", r"^register$", r"^sign up$",
+        r"konto erstellen", r"registrieren", r"creer un compte", r"créer un compte",
+        r"crea account", r"registrati", r"crear una cuenta", r"registrarse",
+        r"maak een account", r"registreren",
+    )
+
+    ACCEPT_PATTERNS = (
+        r"^accept$", r"^i accept$", r"accept and continue", r"^agree$", r"^i agree$",
+        r"akzeptieren", r"zustimmen", r"accepter", r"j'accepte", r"aceptar",
+        r"acepto", r"accetta", r"acconsento",
+    )
+
+    EMAIL_VERIFY_MARKERS = (
+        "verification code", "check your email", "verify your email",
+        "email verification", "bestatigen sie ihre e mail", "bestatigungscode",
+        "verifica la tua email", "verifiez votre e mail", "verifique su correo",
+    )
+
+    AUTH_FAILURE_MARKERS = (
+        "invalid email or password", "incorrect email or password",
+        "invalid username or password", "incorrect username or password",
+        "account not found", "user not found", "no account found",
+        "wrong password", "credentials are invalid", "authentication failed",
+        "ungultige anmeldedaten", "ungültige anmeldedaten",
+    )
+
+    ACCOUNT_EXISTS_MARKERS = (
+        "account already exists", "already registered", "already have an account",
+        "email address already in use", "email is already in use",
+        "email address is already registered", "user already exists",
+        "konto existiert bereits", "bereits registriert",
+    )
+
+    def __init__(self, page: Page, profile, config, vault: CredentialVault) -> None:
+        self.page = page
+        self.profile = profile
+        self.config = config
+        self.vault = vault
+
+    def _has_password(self) -> bool:
+        try:
+            return self.page.locator('input[type="password"]:visible').count() > 0
+        except Exception:
+            return False
+
+    def _text(self) -> str:
+        return normalize_text(page_text(self.page, limit=30_000))
+
+    def _form_shape(self) -> dict[str, int | bool]:
+        """Cheap structural auth-state probe; labels/text are only secondary."""
+        try:
+            return dict(self.page.evaluate(
+                r"""
+                () => {
+                  const visible=el=>{
+                    if(!el) return false;
+                    const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                    return r.width>0 && r.height>0
+                      && s.display!=='none' && s.visibility!=='hidden';
+                  };
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
+                  const controls=[...document.querySelectorAll('input,select,textarea')].filter(visible);
+                  const passwords=controls.filter(el=>String(el.type||'').toLowerCase()==='password');
+                  const emails=controls.filter(el=>{
+                    const t=String(el.type||'').toLowerCase();
+                    const hint=clean([
+                      el.name,el.id,el.placeholder,el.getAttribute('autocomplete'),
+                      el.getAttribute('aria-label')
+                    ].filter(Boolean).join(' '));
+                    return t==='email' || /email|e-mail|mail address/.test(hint);
+                  });
+                  const hintOf=el=>clean([
+                    el.name,el.id,el.placeholder,el.getAttribute('autocomplete'),
+                    el.getAttribute('aria-label'),el.closest('label')?.innerText
+                  ].filter(Boolean).join(' '));
+                  const first=controls.some(el=>/first.?name|given.?name|vorname|prenom|prénom/.test(hintOf(el)));
+                  const last=controls.some(el=>/last.?name|family.?name|surname|nachname|nom de famille/.test(hintOf(el)));
+                  const retype=controls.some(el=>/retype|repeat|confirm|again|verify/.test(hintOf(el)));
+                  return {
+                    visible_controls:controls.length,
+                    password_count:passwords.length,
+                    email_count:emails.length,
+                    has_first:first,
+                    has_last:last,
+                    has_retype:retype,
+                  };
+                }
+                """
+            ) or {})
+        except Exception:
+            return {
+                "visible_controls": 0,
+                "password_count": 0,
+                "email_count": 0,
+                "has_first": False,
+                "has_last": False,
+                "has_retype": False,
+            }
+
+    def _registration_form_visible(self) -> bool:
+        shape = self._form_shape()
+        passwords = int(shape.get("password_count") or 0)
+        has_identity = bool(shape.get("has_first")) and bool(shape.get("has_last"))
+        has_retype = bool(shape.get("has_retype"))
+        if passwords >= 2 or (passwords >= 1 and has_identity and has_retype):
+            return True
+        text = self._text()
+        return bool(
+            passwords >= 1
+            and has_identity
+            and any(marker in text for marker in (
+                "create an account", "create account", "register", "sign up",
+                "konto erstellen", "registrieren",
+            ))
+        )
+
+    def _login_form_visible(self) -> bool:
+        shape = self._form_shape()
+        passwords = int(shape.get("password_count") or 0)
+        if passwords != 1 or self._registration_form_visible():
+            return False
+        if find_clickable(self.page, self.LOGIN_PATTERNS) is not None:
+            return True
+        text = self._text()
+        return any(marker in text for marker in (
+            "sign in", "log in", "login", "already have an account",
+            "already a registered user", "anmelden",
+        ))
+
+    def _looks_like_account_gate(self) -> bool:
+        if self._registration_form_visible() or self._login_form_visible():
+            return True
+        guest = find_clickable(self.page, self.GUEST_PATTERNS)
+        create = find_clickable(self.page, self.CREATE_PATTERNS)
+        login = find_clickable(self.page, self.LOGIN_PATTERNS)
+        if guest is None and create is None and login is None:
+            return False
+        try:
+            visible_inputs = self.page.locator(
+                'input:not([type="hidden"]):visible, select:visible, textarea:visible'
+            ).count()
+        except Exception:
+            visible_inputs = 0
+        return visible_inputs <= 3 or guest is not None
+
+    def _credentials(self) -> dict[str, str]:
+        """Use the configured fixed ATS credential first; never log the password."""
+        try:
+            values = self.profile.credentials_for(self.page.url)
+            if values.get("email") and values.get("password"):
+                return {
+                    "email": str(values["email"]),
+                    "password": str(values["password"]),
+                    "status": str(values.get("status") or "profile"),
+                }
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_credentials")
+
+        existing = self.vault.get(self.page.url)
+        if existing.get("email") and existing.get("password"):
+            return existing
+
+        email = str(self.profile.personal.get("email") or "").strip()
+        require_fixed = bool(self.config.get("runtime", "require_fixed_account_password", False))
+        return self.vault.get_or_create(
+            self.page.url,
+            email,
+            require_default_password=require_fixed,
+        )
+
+    def _fill_first(self, selectors: tuple[str, ...], value: str) -> bool:
+        if not value:
+            return False
+        for selector in selectors:
+            try:
+                loc = self.page.locator(selector).first
+                if not loc.count() or not loc.is_visible() or not loc.is_enabled():
+                    continue
+                current = ""
+                try:
+                    current = loc.input_value()
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_fill_first")
+                if not current.strip():
+                    loc.fill(value)
+                return True
+            except Exception:
+                continue
+        return False
+
+    def _fill_all(self, selector: str, value: str, *, max_items: int = 6) -> int:
+        if not value:
+            return 0
+        total = 0
+        try:
+            locs = self.page.locator(selector)
+            for index in range(min(locs.count(), max_items)):
+                loc = locs.nth(index)
+                try:
+                    if not loc.is_visible() or not loc.is_enabled():
+                        continue
+                    current = ""
+                    try:
+                        current = loc.input_value()
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_fill_all")
+                    if current.strip() != value:
+                        loc.fill(value)
+                    total += 1
+                except Exception:
+                    continue
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_fill_all")
+        return total
+
+    def _select_registration_countries(self) -> int:
+        """Set registration country/dial/residence selects to Türkiye in one DOM pass."""
+        try:
+            return int(self.page.evaluate(
+                r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).normalize('NFKD')
+                    .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  const visible=el=>{
+                    if(!el) return false;
+                    const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                    return r.width>0 && r.height>0
+                      && s.display!=='none' && s.visibility!=='hidden';
+                  };
+                  const turkey=/turkey|turkiye|turquia|turkei|turquie|turchia/;
+                  let changed=0;
+                  for(const sel of [...document.querySelectorAll('select')].filter(visible)){
+                    const id=sel.id||'';
+                    const explicit=id ? document.querySelector(`label[for="${CSS.escape(id)}"]`) : null;
+                    const wrapper=sel.closest('tr,fieldset,[class*="field" i],[class*="form" i],div');
+                    const label=norm([
+                      explicit?.innerText, sel.getAttribute('aria-label'),
+                      sel.name, sel.id, wrapper?.querySelector('label')?.innerText,
+                      wrapper?.innerText
+                    ].filter(Boolean).join(' ')).slice(0,1000);
+                    if(!/country|region|residence|calling|dial|phone code/.test(label)) continue;
+                    const opts=[...(sel.options||[])];
+                    let wanted=opts.find(o=>turkey.test(norm(o.text)));
+                    if(!wanted && /calling|dial|phone code|country.?region code/.test(label)){
+                      wanted=opts.find(o=>/(^|\D)\+?\s*90(\D|$)/.test(clean(o.text)));
+                    }
+                    if(!wanted) continue;
+                    const current=sel.options?.[sel.selectedIndex];
+                    if(current?.value===wanted.value) continue;
+                    sel.value=wanted.value;
+                    wanted.selected=true;
+                    sel.dispatchEvent(new Event('input',{bubbles:true}));
+                    sel.dispatchEvent(new Event('change',{bubbles:true}));
+                    changed++;
+                  }
+                  return changed;
+                }
+                """
+            ) or 0)
+        except Exception:
+            return 0
+
+    def _apply_registration_checkbox_policy_legacy(self) -> int:
+        """Legacy native-only policy retained for reference; not used."""
+        try:
+            return int(self.page.evaluate(
+                r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).normalize('NFKD')
+                    .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  const visible=el=>{
+                    if(!el) return false;
+                    const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                    return r.width>0 && r.height>0
+                      && s.display!=='none' && s.visibility!=='hidden';
+                  };
+                  const legal=/(privacy|terms|data processing|personal data|consent|datenschutz|nutzungsbedingungen)/;
+                  const marketing=/(notification|job posting notification|newsletter|marketing|promotional|job alerts|email updates|sms)/;
+                  const future=/(future job|future role|other suitable role|other suitable position|talent pool|talent community|contacted regarding other)/;
+                  const setChecked=(box,want)=>{
+                    if(Boolean(box.checked)===want) return false;
+                    const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'checked')?.set;
+                    setter?.call(box,want);
+                    box.dispatchEvent(new Event('input',{bubbles:true}));
+                    box.dispatchEvent(new Event('change',{bubbles:true}));
+                    return Boolean(box.checked)===want;
+                  };
+                  let changed=0;
+                  for(const box of [...document.querySelectorAll('input[type="checkbox"]')]){
+                    const id=box.id||'';
+                    const explicit=id ? document.querySelector(`label[for="${CSS.escape(id)}"]`) : null;
+                    const wrapper=box.closest('tr,label,fieldset,[class*="field" i],div,li');
+                    const text=norm([
+                      explicit?.innerText, box.getAttribute('aria-label'),
+                      wrapper?.innerText, wrapper?.textContent
+                    ].filter(Boolean).join(' ')).slice(0,1600);
+                    const required=Boolean(box.required)
+                      || box.getAttribute('aria-required')==='true'
+                      || /\*/.test(text);
+                    let want=null;
+                    if(marketing.test(text) && !future.test(text)) want=false;
+                    if(future.test(text)) want=true;
+                    if(required && legal.test(text)) want=true;
+                    if(want!==null && setChecked(box,want)) changed++;
+                  }
+                  return changed;
+                }
+                """
+            ) or 0)
+        except Exception:
+            return 0
+
+    def _accept_registration_privacy_action(self) -> bool:
+        """Handle 'Read and accept privacy statement' style registration gates."""
+        try:
+            candidates = self.page.locator('a:visible, button:visible')
+            for index in range(min(candidates.count(), 80)):
+                node = candidates.nth(index)
+                try:
+                    text = normalize_text(
+                        " ".join(filter(None, [
+                            node.inner_text(timeout=300),
+                            node.get_attribute("aria-label"),
+                            node.get_attribute("title"),
+                        ]))
+                    )
+                except Exception:
+                    continue
+                if not text:
+                    continue
+                if not (
+                    "read and accept" in text
+                    or ("privacy" in text and "accept" in text)
+                    or ("data privacy statement" in text and "read" in text)
+                ):
+                    continue
+                href = str(node.get_attribute("href") or "").strip().casefold()
+                role = str(node.get_attribute("role") or "").casefold()
+                # Avoid navigating away to a plain policy document. Inline/
+                # javascript/modal actions are safe to activate automatically.
+                if href and not (
+                    href.startswith("#") or href.startswith("javascript:")
+                    or role == "button"
+                ):
+                    continue
+                before_url = str(self.page.url or "")
+                safe_click(node, timeout=4_000)
+                self.page.wait_for_timeout(250)
+                accept = find_clickable(self.page, self.ACCEPT_PATTERNS, prefer_bottom=True)
+                if accept is not None:
+                    safe_click(accept, timeout=4_000)
+                    self.page.wait_for_timeout(200)
+                if str(self.page.url or "") != before_url and not self._registration_form_visible():
+                    return True
+                return True
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_accept_registration_privacy_action")
+        return False
+
+    @staticmethod
+    def _registration_semantic_key(hint: str, *, kind: str = "") -> str:
+        """Classify account-registration controls by meaning, not CSS names.
+
+        Account pages are just another form surface.  The old implementation
+        maintained a second, selector-specific mini form engine (type=email,
+        name*=email, etc.), so Workday-style data-automation/label controls were
+        invisible even though the main FormEngine could understand them.
+        """
+        text = normalize_text(hint)
+        confirm = any(token in text for token in (
+            "retype", "repeat", "confirm", "confirmation", "verify", "again",
+            "wiederholen", "bestatigen", "bestätigen",
+        ))
+        if any(token in text for token in ("email", "e mail", "e-mail", "mail address", "courriel")):
+            return "confirm_email" if confirm else "email"
+        if "password" in text or "passwort" in text or "mot de passe" in text:
+            return "confirm_password" if confirm else "password"
+        if any(token in text for token in ("first name", "given name", "vorname", "prenom", "prénom")):
+            return "first_name"
+        if any(token in text for token in ("last name", "family name", "surname", "nachname", "nom de famille")):
+            return "last_name"
+        if any(token in text for token in ("phone", "telephone", "mobile", "telefon", "telefono", "teléfono")):
+            if any(token in text for token in ("country code", "region code", "calling code", "dial code", "prefix")):
+                return "phone_country"
+            return "phone"
+        if any(token in text for token in ("country", "region", "residence", "land", "pays", "paese")):
+            return "country"
+        return ""
+
+    def _registration_control_inventory(self) -> list[dict]:
+        """Return live registration controls with stable semantic labels.
+
+        Each actionable node is tagged for a subsequent Playwright fill.  This
+        is deliberately framework-neutral and understands Workday-style
+        ``data-automation-id`` controls as well as ordinary HTML forms.
+        """
+        try:
+            rows = self.page.evaluate(
+                r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const visible=el=>{
+                    if(!el) return false;
+                    const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                    return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
+                  };
+                  const labelFor=node=>{
+                    const bits=[];
+                    if(node.id){
+                      const l=document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+                      if(l) bits.push(l.innerText||l.textContent||'');
+                    }
+                    const ids=clean(node.getAttribute?.('aria-labelledby')).split(' ').filter(Boolean);
+                    for(const id of ids){
+                      const el=document.getElementById(id); if(el) bits.push(el.innerText||el.textContent||'');
+                    }
+                    bits.push(
+                      node.getAttribute?.('aria-label')||'',
+                      node.getAttribute?.('placeholder')||'',
+                      node.getAttribute?.('data-automation-id')||'',
+                      node.getAttribute?.('data-testid')||'',
+                      node.getAttribute?.('name')||'',
+                      node.getAttribute?.('autocomplete')||''
+                    );
+                    const own=node.closest?.('label');
+                    if(own) bits.push(own.innerText||own.textContent||'');
+                    const wrap=node.closest?.(
+                      '[data-automation-id*=formField i],[data-automation-id*=field i],fieldset,'+
+                      '[class*=field i],[class*=form i],div,li,tr'
+                    );
+                    const local=wrap?.querySelector?.(
+                      'label,legend,[data-automation-id*=label i],[data-testid*=label i],[class*=label i]'
+                    );
+                    if(local) bits.push(local.innerText||local.textContent||'');
+                    return clean(bits.filter(Boolean).join(' ')).slice(0,900);
+                  };
+                  const errorFor=node=>{
+                    const ids=clean(node.getAttribute?.('aria-describedby')).split(' ').filter(Boolean);
+                    const direct=ids.map(id=>document.getElementById(id)).filter(Boolean)
+                      .map(el=>clean(el.innerText||el.textContent||'')).filter(Boolean);
+                    if(direct.length) return clean(direct.join(' '));
+                    const wrap=node.closest?.('[data-automation-id*=field i],[class*=field i],fieldset,div,li,tr');
+                    const err=wrap?.querySelector?.('[role=alert],[class*=error i],[class*=invalid i],[aria-live]');
+                    return clean(err?.innerText||err?.textContent||'');
+                  };
+                  const nodes=[...document.querySelectorAll(
+                    'input:not([type=hidden]):not([type=submit]):not([type=button]),textarea,select,'+
+                    '[role=checkbox],[role=combobox],[aria-haspopup=listbox]'
+                  )].filter(visible);
+                  return nodes.map((node,index)=>{
+                    node.setAttribute('data-eaa-auth-control',String(index));
+                    const tag=String(node.tagName||'').toLowerCase();
+                    const type=String(node.type||'').toLowerCase();
+                    const role=String(node.getAttribute?.('role')||'').toLowerCase();
+                    const label=labelFor(node);
+                    let value='';
+                    if(type==='checkbox'||role==='checkbox'){
+                      value=(node.checked||node.getAttribute?.('aria-checked')==='true')?'Yes':'';
+                    }else if(tag==='select'){
+                      const opt=node.options?.[node.selectedIndex];
+                      value=clean(opt?.text||opt?.value||'');
+                    }else{
+                      value=clean(node.value||node.getAttribute?.('aria-valuetext')||node.getAttribute?.('data-value')||node.innerText||'');
+                    }
+                    let nativeValid=true; try{nativeValid=node.checkValidity();}catch(_){}
+                    const error=errorFor(node);
+                    const required=!!node.required||node.getAttribute?.('aria-required')==='true'||/\*/.test(label);
+                    return {index,tag,type,role,label,value,required,
+                      valid:Boolean(nativeValid&&node.getAttribute?.('aria-invalid')!=='true'&&!error),
+                      error};
+                  });
+                }
+                """
+            ) or []
+            return [dict(row) for row in rows]
+        except Exception:
+            return []
+
+    def _fill_semantic_registration_fields(self, credentials: dict[str, str]) -> int:
+        """Fill canonical registration fields without starving later controls.
+
+        A framework may report a password control as temporarily ``invalid``
+        until the rest of the form is complete.  Re-filling that already-correct
+        password on every rescan used to starve First/Last Name forever on
+        SuccessFactors.  V70 treats an exact live value match as completed for
+        the *fill* phase, then lets the final validation gate decide whether a
+        real constraint still remains.
+        """
+        personal = self.profile.personal
+        email = str(credentials.get("email") or "").strip()
+        password = str(credentials.get("password") or "")
+        phone_digits = re.sub(r"\D", "", str(personal.get("phone") or ""))
+        dial_digits = re.sub(r"\D", "", str(personal.get("phone_country_code") or "+90")) or "90"
+        if phone_digits.startswith(dial_digits) and len(phone_digits) > 10:
+            full_phone = "+" + phone_digits
+        else:
+            local = phone_digits[1:] if len(phone_digits) == 11 and phone_digits.startswith("0") else phone_digits
+            local = local[-10:] if len(local) >= 10 else local
+            full_phone = f"+{dial_digits}{local}" if local else ""
+        values = {
+            "email": email,
+            "confirm_email": email,
+            "password": password,
+            "confirm_password": password,
+            "first_name": str(personal.get("first_name") or ""),
+            "last_name": str(personal.get("last_name") or ""),
+            "phone": full_phone,
+        }
+
+        changed = 0
+        attempts: dict[str, int] = {}
+        for _ in range(20):
+            inventory = self._registration_control_inventory()
+            candidates: list[tuple[int, dict, str, str]] = []
+            for info in inventory:
+                key = self._registration_semantic_key(
+                    f"{info.get('label','')} {info.get('type','')} {info.get('role','')}",
+                    kind=str(info.get("type") or info.get("role") or ""),
+                )
+                wanted = values.get(key, "")
+                if not wanted or key in {"country", "phone_country"}:
+                    continue
+                if str(info.get("type") or "") == "checkbox" or str(info.get("role") or "") == "checkbox":
+                    continue
+                current = str(info.get("value") or "")
+                # An exact value match is complete for population purposes even
+                # when React/browser validity is temporarily false. This is the
+                # key anti-loop invariant for password/confirmation pairs.
+                if current == wanted:
+                    continue
+                fingerprint = f"{key}:{int(info.get('index') or 0)}"
+                if attempts.get(fingerprint, 0) >= 2:
+                    continue
+                # Blank fields first, then genuinely mismatched values. This
+                # ensures First/Last Name are not starved by an earlier control.
+                priority = 0 if not current.strip() else 1
+                candidates.append((priority, info, wanted, fingerprint))
+
+            if not candidates:
+                break
+            candidates.sort(key=lambda row: (row[0], int(row[1].get("index") or 0)))
+            _, target_info, target_value, fingerprint = candidates[0]
+            attempts[fingerprint] = attempts.get(fingerprint, 0) + 1
+            try:
+                loc = self.page.locator(
+                    f'[data-eaa-auth-control="{int(target_info["index"])}"]'
+                ).first
+                if not loc.count() or not loc.is_visible() or not loc.is_enabled():
+                    continue
+                try:
+                    loc.fill(target_value, timeout=1_500)
+                except Exception:
+                    # Controlled React/legacy fallback: native setter + full
+                    # input/change/blur event sequence, never keystroke spam.
+                    loc.evaluate(
+                        """(el,value)=>{
+                          const proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
+                          const setter=Object.getOwnPropertyDescriptor(proto,'value')?.set;
+                          setter?.call(el,value);
+                          el.dispatchEvent(new Event('input',{bubbles:true}));
+                          el.dispatchEvent(new Event('change',{bubbles:true}));
+                          el.dispatchEvent(new Event('blur',{bubbles:true}));
+                        }""",
+                        target_value,
+                    )
+                try:
+                    loc.press("Tab", timeout=400)
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_fill_semantic_registration_fields")
+                changed += 1
+                self.page.wait_for_timeout(45)
+            except Exception:
+                continue
+        return changed
+
+    def _apply_registration_checkbox_policy(self) -> int:
+        """Verified native/custom checkbox policy for account registration.
+
+        Legal/privacy required YES; future-role retention YES; marketing/job
+        notifications NO.  A click is never success unless live state changes.
+        """
+        try:
+            return int(self.page.evaluate(
+                r"""
+                async () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  const visible=el=>{if(!el)return false;const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+                  const legal=/(privacy|terms|data processing|personal data|consent|privacy statement|datenschutz|nutzungsbedingungen)/;
+                  const strongLegal=/(i\s+(?:have\s+)?(?:read|agree|accept|consent)|i\s+confirm|privacy statement|privacy policy|terms of use|terms and conditions)/;
+                  const marketing=/(notification|job posting notification|newsletter|marketing|promotional|job alerts|email updates|sms)/;
+                  const future=/(future job|future role|other suitable role|other suitable position|talent pool|talent community|contacted regarding other)/;
+                  const stateOf=el=>!!(el?.checked||el?.getAttribute?.('aria-checked')==='true'||['checked','on','true','selected'].includes(norm(el?.getAttribute?.('data-state')||'')));
+                  const textFor=el=>{
+                    const bits=[]; const id=el.id||'';
+                    if(id){const l=document.querySelector(`label[for="${CSS.escape(id)}"]`);if(l)bits.push(l.innerText||l.textContent||'');}
+                    const ids=clean(el.getAttribute?.('aria-labelledby')).split(' ').filter(Boolean);
+                    for(const x of ids){const n=document.getElementById(x);if(n)bits.push(n.innerText||n.textContent||'');}
+                    bits.push(el.getAttribute?.('aria-label')||'',el.closest?.('label')?.innerText||'');
+                    const wrap=el.closest?.('[data-automation-id*=field i],[class*=field i],fieldset,div,li,tr');
+                    const local=wrap?.querySelector?.('label,legend,[data-automation-id*=label i],[class*=label i]');
+                    bits.push(local?.innerText||local?.textContent||'',wrap?.innerText||'');
+                    return norm(bits.filter(Boolean).join(' ')).slice(0,1800);
+                  };
+                  let changed=0;
+                  const boxes=[...document.querySelectorAll('input[type=checkbox],[role=checkbox]')].filter(visible);
+                  for(const box of boxes){
+                    const text=textFor(box);
+                    const required=!!box.required||box.getAttribute?.('aria-required')==='true'||/\*/.test(text)||strongLegal.test(text);
+                    let want=null;
+                    if(marketing.test(text)&&!future.test(text)) want=false;
+                    if(future.test(text)) want=true;
+                    if(required&&legal.test(text)) want=true;
+                    if(want===null||stateOf(box)===want) continue;
+                    const before=stateOf(box);
+                    try{box.click();}catch(_){}
+                    await new Promise(r=>setTimeout(r,40));
+                    if(stateOf(box)===want){changed++;continue;}
+                    if(box.matches?.('input[type=checkbox]')){
+                      const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'checked')?.set;
+                      setter?.call(box,want);
+                      box.dispatchEvent(new Event('input',{bubbles:true}));
+                      box.dispatchEvent(new Event('change',{bubbles:true}));
+                      await new Promise(r=>setTimeout(r,20));
+                    }else{
+                      const id=box.id||'';
+                      const label=id?document.querySelector(`label[for="${CSS.escape(id)}"]`):box.closest?.('label');
+                      try{label?.click();}catch(_){}
+                      await new Promise(r=>setTimeout(r,30));
+                    }
+                    if(stateOf(box)===want) changed++;
+                  }
+                  return changed;
+                }
+                """
+            ) or 0)
+        except Exception:
+            return 0
+
+    def _apply_registration_radio_policy(self) -> int:
+        """Resolve deterministic account-registration radio groups.
+
+        SuccessFactors exposes required profile-visibility choices during
+        account creation.  These are not application questions and should not
+        consume an LLM call.  Choose the least-broad recruiter visibility that
+        still allows the current application: recruiters managing jobs applied
+        to -> country/region -> worldwide.
+        """
+        try:
+            result = self.page.evaluate(
+                r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  const visible=el=>{if(!el)return false;const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+                  const radios=[...document.querySelectorAll('input[type=radio],[role=radio]')].filter(visible);
+                  const groups=new Map();
+                  const groupKey=(el,i)=>el.getAttribute('name')||el.getAttribute('data-automation-id')||`anon-${i}`;
+                  radios.forEach((el,i)=>{const k=groupKey(el,i);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(el);});
+                  const textFor=el=>{
+                    const bits=[];
+                    if(el.id){const l=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);if(l)bits.push(l.innerText||l.textContent||'');}
+                    bits.push(el.getAttribute('aria-label')||'',el.closest('label')?.innerText||'');
+                    return clean(bits.filter(Boolean).join(' '));
+                  };
+                  let changed=0;
+                  for(const els of groups.values()){
+                    if(!els.length||els.some(x=>x.checked||x.getAttribute('aria-checked')==='true')) continue;
+                    let root=els[0].parentElement;
+                    for(let depth=0;root&&depth<7;depth++,root=root.parentElement){
+                      const inside=els.every(x=>root.contains(x));
+                      const t=norm(root.innerText||'');
+                      if(inside&&t.length<2600&&/(make my profile visible|profile visible|visible to)/.test(t)) break;
+                    }
+                    const context=norm(root?.innerText||'');
+                    if(!/(make my profile visible|profile visible|visible to)/.test(context)) continue;
+                    const ranked=els.map(el=>({el,text:norm(textFor(el))})).sort((a,b)=>{
+                      const score=x=>/only.*recruiter.*(?:jobs?|positions?).*(?:apply|applied)/.test(x)?0:
+                        /recruiter.*(?:country|region)/.test(x)?1:
+                        /worldwide|any company recruiter/.test(x)?2:9;
+                      return score(a.text)-score(b.text);
+                    });
+                    const pick=ranked.find(x=>/only.*recruiter.*(?:jobs?|positions?).*(?:apply|applied)/.test(x.text)) ||
+                               ranked.find(x=>/recruiter.*(?:country|region)/.test(x.text)) ||
+                               ranked.find(x=>/worldwide|any company recruiter/.test(x.text));
+                    if(!pick) continue;
+                    try{pick.el.click();}catch(_){
+                      if(pick.el.matches('input[type=radio]')){
+                        const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'checked')?.set;
+                        setter?.call(pick.el,true);
+                        pick.el.dispatchEvent(new Event('input',{bubbles:true}));
+                        pick.el.dispatchEvent(new Event('change',{bubbles:true}));
+                      }
+                    }
+                    if(pick.el.checked||pick.el.getAttribute('aria-checked')==='true') changed++;
+                  }
+                  return changed;
+                }
+                """
+            ) or 0
+            if result:
+                self.page.wait_for_timeout(60)
+            return int(result)
+        except Exception:
+            return 0
+
+    def _registration_required_radio_issues(self) -> list[str]:
+        """Return required account radio groups that still have no selection."""
+        try:
+            rows = self.page.evaluate(
+                r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const visible=el=>{if(!el)return false;const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+                  const radios=[...document.querySelectorAll('input[type=radio],[role=radio]')].filter(visible);
+                  const groups=new Map();
+                  radios.forEach((el,i)=>{const k=el.getAttribute('name')||`anon-${i}`;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(el);});
+                  const out=[];
+                  for(const els of groups.values()){
+                    if(!els.length||els.some(x=>x.checked||x.getAttribute('aria-checked')==='true')) continue;
+                    let root=els[0].parentElement,best=null;
+                    for(let depth=0;root&&depth<7;depth++,root=root.parentElement){
+                      if(!els.every(x=>root.contains(x))) continue;
+                      const text=clean(root.innerText||'');
+                      if(text&&text.length<2600) best={root,text};
+                      if(root.matches?.('fieldset,[role=radiogroup],[role=group]')) break;
+                    }
+                    const text=best?.text||'';
+                    const required=els.some(x=>x.required||x.getAttribute('aria-required')==='true') ||
+                      /\*/.test(text) || /required/i.test(text);
+                    if(!required) continue;
+                    const firstLine=clean(text.split(/\n/)[0]||'required choice');
+                    out.push(firstLine.slice(0,220)||'required choice');
+                  }
+                  return out;
+                }
+                """
+            ) or []
+            return [str(x) for x in rows if str(x).strip()][:8]
+        except Exception:
+            return []
+
+    def _registration_required_issues(self) -> list[str]:
+        """Extractor-independent account pre-submit gate."""
+        issues: list[str] = []
+        for info in self._registration_control_inventory():
+            label = str(info.get("label") or "required field").strip()
+            key = self._registration_semantic_key(label, kind=str(info.get("type") or info.get("role") or ""))
+            value = str(info.get("value") or "").strip()
+            required = bool(info.get("required"))
+            text = normalize_text(label)
+            strong_legal = any(token in text for token in (
+                "i have read", "i agree", "privacy statement", "privacy policy",
+                "terms of use", "terms and conditions", "personal data",
+            ))
+            marketing = any(token in text for token in (
+                "notification", "newsletter", "marketing", "job alert", "email update", "sms",
+            ))
+            future = any(token in text for token in (
+                "future job", "future role", "other suitable", "talent pool", "talent community",
+            ))
+            is_checkbox = str(info.get("type") or "") == "checkbox" or str(info.get("role") or "") == "checkbox"
+            if strong_legal and not marketing and not future:
+                required = True
+            if required:
+                if is_checkbox and normalize_text(value) not in {"yes", "true", "1", "checked"}:
+                    issues.append(label)
+                    continue
+                if not is_checkbox and not value:
+                    issues.append(label)
+                    continue
+                if not bool(info.get("valid", True)):
+                    # Wrapper-level error text on legacy/SuccessFactors pages
+                    # often bleeds from the *next* empty field into an already
+                    # correct email/password/name control.  Do not loop on a
+                    # populated canonical identity/credential field here; the
+                    # confirmation checks below and the site's own submit
+                    # validation remain authoritative.
+                    if key in {"email", "confirm_email", "password", "confirm_password", "first_name", "last_name", "phone"} and value:
+                        continue
+                    issues.append(label)
+                    continue
+        # Required radio groups are a separate semantic surface.  In
+        # particular SuccessFactors profile-visibility controls are not present
+        # in the ordinary input/select inventory.
+        issues.extend(self._registration_required_radio_issues())
+
+        # Confirmation values must match, independent of native validity timing.
+        try:
+            vals = self.page.evaluate(
+                r"""
+                () => [...document.querySelectorAll('input:not([type=hidden])')]
+                  .filter(el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';})
+                  .map(el=>({type:String(el.type||'').toLowerCase(),value:String(el.value||''),hint:[el.name,el.id,el.getAttribute('data-automation-id'),el.getAttribute('aria-label'),el.placeholder].filter(Boolean).join(' ')}))
+                """
+            ) or []
+            emails=[]; passwords=[]
+            for row in vals:
+                hint=normalize_text(str(row.get("hint") or ""))
+                typ=str(row.get("type") or "")
+                val=str(row.get("value") or "")
+                if typ=="email" or "email" in hint or "e mail" in hint:
+                    emails.append(val)
+                if typ=="password":
+                    passwords.append(val)
+            if len([x for x in emails if x]) >= 2 and len(set(x for x in emails if x)) > 1:
+                issues.append("Email confirmation")
+            if len([x for x in passwords if x]) >= 2 and len(set(x for x in passwords if x)) > 1:
+                issues.append("Password confirmation")
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_registration_required_issues")
+        out=[]; seen=set()
+        for item in issues:
+            key=normalize_text(item)
+            if key and key not in seen:
+                seen.add(key); out.append(item)
+        return out[:12]
+
+    def _fill_registration(self, credentials: dict[str, str]) -> None:
+        # One semantic account-form engine for every ATS. CSS/name selectors are
+        # only fallbacks; labels/data-automation attributes are the primary truth.
+        self._fill_semantic_registration_fields(credentials)
+
+        # Native country/residence/dial selects are cheap to normalize in one
+        # DOM pass. Custom variants are handled by semantic controls/validation.
+        self._select_registration_countries()
+        self._apply_registration_radio_policy()
+        self._apply_registration_checkbox_policy()
+        self._accept_registration_privacy_action()
+        self._apply_registration_radio_policy()
+        self._apply_registration_checkbox_policy()
+
+        # Legacy structural fallbacks cover extremely old forms with no usable
+        # label/automation metadata, but are no longer the primary mechanism.
+        personal = self.profile.personal
+        email = str(credentials.get("email") or "").strip()
+        password = str(credentials.get("password") or "")
+        self._fill_all(
+            'input[type="email"], input[name*="email" i], input[id*="email" i], '
+            'input[autocomplete="username"]',
+            email, max_items=6,
+        )
+        self._fill_all('input[type="password"]', password, max_items=4)
+        self._fill_first((
+            'input[name*="first" i]', 'input[id*="first" i]', 'input[autocomplete="given-name"]'
+        ), str(personal.get("first_name") or ""))
+        self._fill_first((
+            'input[name*="last" i]', 'input[id*="last" i]', 'input[autocomplete="family-name"]'
+        ), str(personal.get("last_name") or ""))
+
+    def _login_with_stored(self, credentials: dict[str, str]) -> bool:
+        if not credentials:
+            return False
+        email = str(credentials.get("email") or "").strip()
+        password = str(credentials.get("password") or "")
+        if not email or not password:
+            return False
+
+        self._fill_first(
+            (
+                'input[type="email"]', 'input[name*="email" i]',
+                'input[autocomplete="username"]',
+            ),
+            email,
+        )
+        self._fill_first(('input[type="password"]',), password)
+        login = find_clickable(self.page, self.LOGIN_PATTERNS)
+        if login is None:
+            return False
+
+        before_url = str(self.page.url or "")
+        safe_click(login, timeout=5_000)
+        self.page.wait_for_timeout(750)
+
+        post = self._text()
+        if any(marker in post for marker in self.AUTH_FAILURE_MARKERS):
+            return False
+        if not self._login_form_visible():
+            return True
+        if str(self.page.url or "") != before_url and not self._login_form_visible():
+            return True
+        return False
+
+    def _wait_for_registration_form(self, seconds: float = 5.0) -> bool:
+        loops = max(1, int(seconds / 0.2))
+        for _ in range(loops):
+            if self._registration_form_visible():
+                return True
+            self.page.wait_for_timeout(200)
+        return self._registration_form_visible()
+
+    def handle_if_needed(self, click_and_wait: Callable | None = None) -> bool:
+        if not self._looks_like_account_gate():
+            return False
+
+        guest = find_clickable(self.page, self.GUEST_PATTERNS)
+        if guest is not None:
+            if click_and_wait is not None:
+                click_and_wait(guest, "guest/manual application")
+            else:
+                safe_click(guest)
+                self.page.wait_for_timeout(500)
+            return True
+
+        auto_create = bool(self.config.get("runtime", "auto_create_mandatory_accounts", True))
+        credentials = self._credentials()
+        if not credentials.get("email") or not credentials.get("password"):
+            raise ManualCheckpoint(
+                "External ATS hesap bilgileri kullanılamıyor.",
+                code="credentials_unavailable",
+                recoverable=False,
+            )
+
+        # Registration form is already open: never bounce back through login.
+        if not self._registration_form_visible() and self._login_form_visible():
+            # One bounded login attempt avoids duplicate accounts when the user
+            # already registered this ATS previously.
+            if self._login_with_stored(credentials):
+                return True
+
+            if not auto_create:
+                raise ManualCheckpoint(
+                    "Bu site hesap oluşturmayı zorunlu tutuyor.",
+                    code="account_required",
+                    recoverable=False,
+                )
+
+            create_button = find_clickable(self.page, self.CREATE_PATTERNS)
+            if create_button is None:
+                raise ManualCheckpoint(
+                    "Giriş başarısız ve Create account/Register bağlantısı bulunamadı.",
+                    code="account_create_action_not_found",
+                    recoverable=True,
+                )
+            if click_and_wait is not None:
+                click_and_wait(create_button, "create account")
+            else:
+                safe_click(create_button, timeout=5_000)
+            if not self._wait_for_registration_form(5.0):
+                raise ManualCheckpoint(
+                    "Create account tıklandı ancak kayıt formu açılmadı.",
+                    code="account_gate_unknown",
+                    recoverable=True,
+                )
+
+        elif not self._registration_form_visible():
+            if not auto_create:
+                raise ManualCheckpoint(
+                    "Bu site hesap oluşturmayı zorunlu tutuyor.",
+                    code="account_required",
+                    recoverable=False,
+                )
+            create_button = find_clickable(self.page, self.CREATE_PATTERNS)
+            if create_button is not None:
+                if click_and_wait is not None:
+                    click_and_wait(create_button, "create account")
+                else:
+                    safe_click(create_button, timeout=5_000)
+                if not self._wait_for_registration_form(5.0):
+                    raise ManualCheckpoint(
+                        "Hesap oluşturma formu açılmadı.",
+                        code="account_gate_unknown",
+                        recoverable=True,
+                    )
+
+        if not self._registration_form_visible():
+            return False
+
+        # Bounded registration repair: fill -> submit -> if validation keeps the
+        # same form open, fill/consent once more and submit one final time.
+        for attempt in range(3):
+            self._fill_registration(credentials)
+
+            # Never press Create Account while live required controls are still
+            # blank/invalid. This catches Workday Email/Privacy before server
+            # validation and repairs the actual semantic field instead of blindly
+            # repeating the same selectors.
+            issues = self._registration_required_issues()
+            if issues:
+                if attempt < 2:
+                    print("      [ACCOUNT-GATE] repairing required registration fields: " + ", ".join(issues[:6]))
+                    self.page.wait_for_timeout(120)
+                    continue
+                raise ManualCheckpoint(
+                    "Hesap kayıt formunda doldurulamayan zorunlu alanlar: "
+                    + ", ".join(issues[:8]),
+                    code="account_registration_required_fields",
+                    recoverable=True,
+                )
+
+            submit = find_clickable(self.page, self.SUBMIT_CREATE_PATTERNS, prefer_bottom=True)
+            if submit is None:
+                raise ManualCheckpoint(
+                    "Hesap formu dolduruldu ancak Create/Register butonu bulunamadı.",
+                    code="account_create_action_not_found",
+                    recoverable=True,
+                )
+
+            safe_click(submit, timeout=6_000)
+            self.page.wait_for_timeout(900)
+            post = self._text()
+
+            # Create-first ATS flows (notably Workday) may reveal that this
+            # email already owns an account only AFTER submit. Treat that as a
+            # state transition, not a registration failure: switch to Sign In
+            # and reuse the same configured credentials.
+            if any(marker in post for marker in self.ACCOUNT_EXISTS_MARKERS):
+                sign_in = find_clickable(self.page, self.LOGIN_PATTERNS, prefer_bottom=True)
+                if sign_in is not None:
+                    safe_click(sign_in, timeout=5_000)
+                    self.page.wait_for_timeout(500)
+                    if self._login_form_visible() and self._login_with_stored(credentials):
+                        return True
+
+            if any(marker in post for marker in self.EMAIL_VERIFY_MARKERS):
+                self.vault.mark_status(self.page.url, "verification_required")
+                manual_continue = str(
+                    self.config.get("runtime", "account_verification_mode", "manual_continue")
+                ).casefold() == "manual_continue"
+                raise ManualCheckpoint(
+                    "Hesap oluşturuldu; e-posta doğrulaması gerekiyor. "
+                    "Doğrulamayı tarayıcı/e-posta üzerinden manuel tamamlayıp ENTER ile devam edebilirsin.",
+                    code="account_email_verification",
+                    recoverable=manual_continue,
+                )
+
+            if not self._registration_form_visible():
+                self.vault.mark_status(self.page.url, "created")
+                # Some SuccessFactors tenants return to Sign In after creation.
+                if self._login_form_visible():
+                    if self._login_with_stored(credentials):
+                        return True
+                return True
+
+            if attempt < 2:
+                self.page.wait_for_timeout(200)
+                continue
+
+        errors = ""
+        try:
+            errors = normalize_text(self.page.evaluate(
+                r"""
+                () => [...document.querySelectorAll(
+                  '[role="alert"],[class*="error" i],[class*="invalid" i],.errorMessage'
+                )].filter(el=>{
+                  const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                  return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
+                }).map(el=>el.innerText||el.textContent||'').join(' | ').slice(0,1800)
+                """
+            ) or "")
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "handle_if_needed")
+        raise ManualCheckpoint(
+            "Hesap kayıt formu doğrulamayı geçemedi"
+            + (f": {errors[:500]}" if errors else "."),
+            code="account_registration_validation",
+            recoverable=True,
+        )

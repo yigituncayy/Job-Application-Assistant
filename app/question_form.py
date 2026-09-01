@@ -1,0 +1,1172 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from playwright.sync_api import Locator, Page
+
+from .answer_engine import (
+    AnswerEngine,
+    JobContext,
+    ManualIntervention,
+    Question,
+    find_option,
+    normalize_text,
+)
+from .database import Database
+from . import obs
+
+
+@dataclass(slots=True)
+class DetectedField:
+    key: str
+    signature: str
+    kind: str
+    label: str
+    options: list[str]
+    required: bool
+    value: str
+    valid: bool
+    error: str
+    order: int
+
+    @property
+    def answered(self) -> bool:
+        value = normalize_text(
+            self.value
+        )
+
+        placeholders = {
+            "select",
+            "select an option",
+            "select option",
+            "please select",
+            "choose an option",
+            "selecteer een optie",
+            "kies een optie",
+            "selecionar opção",
+            "selecione uma opção",
+            "sélectionner une option",
+            "choisir une option",
+            "auswählen",
+            "bitte wählen",
+            "seleziona un opzione",
+            "scegli un opzione",
+            "seleccione una opción",
+            "bir seçenek seç",
+            "seçiniz",
+        }
+
+        if not value:
+            return False
+
+        if value in placeholders:
+            return False
+
+        # A live validation message means the site rejected what is in the box,
+        # so the question is not answered however full it looks. Choice controls
+        # keep their exemption below: LinkedIn leaves a stale red warning on
+        # them for a moment after a real selection.
+        if self.error and self.kind not in {"radio", "select", "combobox", "checkbox"}:
+            return False
+
+        # LinkedIn bazen seçim yapıldıktan sonra eski kırmızı uyarıyı
+        # kısa süre DOM'da tutuyor. Radio/select gerçekten seçiliyse,
+        # stale validation mesajı yüzünden aynı soruda bekleme.
+        if self.kind in {
+            "radio",
+            "select",
+            "combobox",
+            "checkbox",
+        }:
+            return True
+
+        if self.kind == "number":
+            try:
+                float(
+                    value.replace(
+                        ",",
+                        ".",
+                    )
+                )
+            except ValueError:
+                return False
+
+        return self.valid
+
+
+
+
+class QuestionFormRunner:
+    """LinkedIn/Workable soru alanlarını DOM sırasıyla güvenli şekilde işler."""
+
+    def __init__(
+        self,
+        *,
+        page: Page,
+        db: Database,
+        answer_engine: AnswerEngine,
+        root_provider: Callable[[], Locator | None],
+        scroll_field: Callable[[Locator, str], None],
+        mark_activity: Callable[[str], None],
+        consent_detector: Callable[[str], bool],
+    ) -> None:
+        self.page = page
+        self.db = db
+        self.answer_engine = answer_engine
+        self.root_provider = root_provider
+        self.scroll_field = scroll_field
+        self.mark_activity = mark_activity
+        self.consent_detector = consent_detector
+
+    def fill(self, root: Locator, job: JobContext) -> None:
+        ignored_optional: set[str] = set()
+
+        for question_no in range(1, 81):
+            root = self.root_provider() or root
+            fields = self.extract(root)
+            incomplete = [
+                field
+                for field in fields
+                if not field.answered and field.signature not in ignored_optional
+            ]
+
+            if not incomplete:
+                missing = self.missing_required(root)
+                if missing:
+                    names = ", ".join(field.label or field.signature for field in missing)
+                    raise ManualIntervention(
+                        "Zorunlu sorular hâlâ boş veya geçersiz: " + names
+                    )
+                print("    Sorular tamamlandı ve doğrulandı.")
+                return
+
+            field = incomplete[0]
+            if not field.label:
+                if field.required:
+                    raise ManualIntervention(
+                        f"{question_no}. zorunlu sorunun metni okunamadı "
+                        f"(alan={field.signature})"
+                    )
+                ignored_optional.add(field.signature)
+                continue
+
+            self.scroll_field(root, field.key)
+            options = list(field.options)
+            if field.kind == "combobox" and not options:
+                options = self._read_combobox_options(root, field.key)
+
+            print(f"      {question_no}. soru: {field.label}")
+            if options:
+                print("        Seçenekler: " + " | ".join(options))
+
+            question = Question(
+                label=field.label,
+                field_type=field.kind,
+                options=options,
+                required=field.required,
+            )
+
+            if _is_location_city_label(field.label):
+                # Location(city) is an autocomplete, not a free-text/boolean question.
+                # Always bypass stale learned DB values such as "skip"/"No".
+                answer = "Istanbul, Türkiye"
+            elif field.kind == "checkbox" and self.consent_detector(field.label):
+                answer = "Yes"
+            else:
+                answer = self.answer_engine.answer(question, job)
+
+            if answer is None:
+                if field.required:
+                    raise ManualIntervention(
+                        f"Cevap üretilemeyen zorunlu soru: {field.label}"
+                    )
+                ignored_optional.add(field.signature)
+                continue
+
+            self._fill_and_verify(
+                root=root,
+                field=field,
+                answer=answer,
+                options=options,
+            )
+
+            normalized_label = normalize_text(field.label)
+            self.db.save_application_answer(
+                job.job_id,
+                field.label,
+                normalized_label,
+                field.kind,
+                answer,
+            )
+            print(f"      ✓ {field.label}: {answer}")
+            self.mark_activity(f"soru cevaplandı: {field.label}")
+
+        raise ManualIntervention("Bir başvuruda 80'den fazla cevaplanmamış alan bulundu")
+
+    def missing_required(self, root: Locator) -> list[DetectedField]:
+        return [field for field in self.extract(root) if field.required and not field.answered]
+
+    def _fill_and_verify(
+        self,
+        *,
+        root: Locator,
+        field: DetectedField,
+        answer: str,
+        options: list[str],
+    ) -> None:
+        last_error = ""
+        current_field = field
+
+        for attempt in range(2):
+            current_root = self.root_provider() or root
+            if attempt:
+                refreshed = self.extract(current_root)
+                matched = self._match_field(refreshed, field)
+                if matched is None:
+                    return
+                current_field = matched
+                self.scroll_field(current_root, current_field.key)
+
+            try:
+                self._fill_field(
+                    root=current_root,
+                    field=current_field,
+                    answer=answer,
+                    options=options or current_field.options,
+                )
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+                continue
+
+            self.page.wait_for_timeout(
+                260
+            )
+            verify_root = (
+                self.root_provider()
+                or current_root
+            )
+            refreshed = self.extract(
+                verify_root
+            )
+            matched = self._match_field(
+                refreshed,
+                field,
+            )
+
+            if (
+                matched is None
+                or matched.answered
+            ):
+                return
+
+            # React state geç güncellenebiliyor; bir kısa yeniden okuma.
+            self.page.wait_for_timeout(
+                220
+            )
+            verify_root = (
+                self.root_provider()
+                or verify_root
+            )
+            refreshed = self.extract(
+                verify_root
+            )
+            matched = self._match_field(
+                refreshed,
+                field,
+            )
+
+            if (
+                matched is None
+                or matched.answered
+            ):
+                return
+
+            last_error = (
+                matched.error
+                or "alan seçili/dolu görünmedi"
+            )
+
+        raise ManualIntervention(
+            f"Sorunun cevabı form tarafından kabul edilmedi: {field.label}"
+            + (f" — {last_error}" if last_error else "")
+        )
+
+    @staticmethod
+    def _match_field(
+        fields: list[DetectedField],
+        original: DetectedField,
+    ) -> DetectedField | None:
+        exact = [field for field in fields if field.signature == original.signature]
+        if exact:
+            return exact[0]
+        same_label = [
+            field
+            for field in fields
+            if field.kind == original.kind
+            and normalize_text(field.label) == normalize_text(original.label)
+        ]
+        return same_label[0] if same_label else None
+
+    def extract(self, root: Locator) -> list[DetectedField]:
+        rows = root.evaluate(_EXTRACT_FIELDS_JS)
+        return [
+            DetectedField(
+                key=str(row.get("key") or ""),
+                signature=str(row.get("signature") or ""),
+                kind=str(row.get("kind") or "text"),
+                label=str(row.get("label") or "").strip(),
+                options=[str(item) for item in row.get("options", [])],
+                required=bool(row.get("required")),
+                value=str(row.get("value") or ""),
+                valid=bool(row.get("valid", True)),
+                error=str(row.get("error") or ""),
+                order=int(row.get("order") or 0),
+            )
+            for row in (rows or [])
+            if not row.get("skip")
+        ]
+
+    def _fill_field(
+        self,
+        *,
+        root: Locator,
+        field: DetectedField,
+        answer: str,
+        options: list[str],
+    ) -> None:
+        if field.kind == "radio":
+            self._fill_radio(root, field, answer, options)
+            return
+
+        target = root.locator(f'[data-yaa-field="{field.key}"]').first
+        if not target.count():
+            raise RuntimeError(f"Form alanı bulunamadı: {field.label}")
+
+        if _is_location_city_label(field.label):
+            self._fill_location_city(target)
+            return
+
+        if field.kind in {"text", "textarea"}:
+            target.fill(answer)
+            target.press("Tab")
+            return
+
+        if field.kind == "number":
+            value = answer.strip().replace(",", ".")
+            float(value)
+            target.fill(value)
+            target.press("Tab")
+            return
+
+        if field.kind == "select":
+            choice = find_option(answer, options or field.options)
+            if choice is None:
+                raise RuntimeError(
+                    f"Seçenek eşleşmedi: {answer}; seçenekler={options or field.options}"
+                )
+            target.select_option(label=choice)
+            return
+
+        if field.kind == "checkbox":
+            yes = _boolean_value(answer) == "yes"
+            try:
+                checked = target.is_checked()
+            except Exception:
+                checked = target.get_attribute("aria-checked") == "true"
+            if checked != yes:
+                target.click(force=True)
+            return
+
+        if field.kind == "combobox":
+            self._fill_combobox(target, answer, options)
+            return
+
+        raise RuntimeError(f"Desteklenmeyen alan türü: {field.kind}")
+
+    def _fill_radio(
+        self,
+        root: Locator,
+        field: DetectedField,
+        answer: str,
+        options: list[str],
+    ) -> None:
+        available = (
+            options
+            or field.options
+        )
+        choice = find_option(
+            answer,
+            available,
+        )
+
+        if choice is None:
+            raise RuntimeError(
+                f"Radio eşleşmedi: {answer}; "
+                f"seçenekler={available}"
+            )
+
+        result = root.evaluate(
+            r"""
+            (el, args) => {
+                const {
+                    fieldKey,
+                    wanted,
+                } = args;
+
+                const clean = value =>
+                    String(value || '')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+
+                const norm = value =>
+                    clean(value)
+                        .toLowerCase()
+                        .normalize('NFKD')
+                        .replace(
+                            /[\u0300-\u036f]/g,
+                            ''
+                        );
+
+                const booleanValue = value => {
+                    const normalized =
+                        norm(value);
+
+                    if (
+                        [
+                            'yes',
+                            'evet',
+                            'ja',
+                            'oui',
+                            'si',
+                            'sim',
+                            'true',
+                            '1'
+                        ].includes(normalized)
+                    ) {
+                        return 'yes';
+                    }
+
+                    if (
+                        [
+                            'no',
+                            'hayir',
+                            'nee',
+                            'nein',
+                            'non',
+                            'nao',
+                            'false',
+                            '0'
+                        ].includes(normalized)
+                    ) {
+                        return 'no';
+                    }
+
+                    return '';
+                };
+
+                const radios = [
+                    ...el.querySelectorAll(
+                        `[data-yaa-radio-group="${CSS.escape(fieldKey)}"]`
+                    )
+                ];
+
+                const wantedNorm =
+                    norm(wanted);
+                const wantedBool =
+                    booleanValue(wanted);
+
+                let selected = null;
+
+                for (const radio of radios) {
+                    const optionText = clean(
+                        radio.getAttribute(
+                            'data-yaa-option-text'
+                        )
+                        || radio.getAttribute(
+                            'aria-label'
+                        )
+                        || radio.value
+                        || radio.innerText
+                    );
+
+                    if (
+                        norm(optionText)
+                        === wantedNorm
+                        || (
+                            wantedBool
+                            && booleanValue(
+                                optionText
+                            )
+                            === wantedBool
+                        )
+                    ) {
+                        selected = {
+                            radio,
+                            optionText,
+                        };
+                        break;
+                    }
+                }
+
+                if (!selected) {
+                    return {
+                        ok: false,
+                        selected: '',
+                        options:
+                            radios.map(
+                                radio =>
+                                    clean(
+                                        radio.getAttribute(
+                                            'data-yaa-option-text'
+                                        )
+                                        || radio.getAttribute(
+                                            'aria-label'
+                                        )
+                                        || radio.value
+                                        || radio.innerText
+                                    )
+                            ),
+                    };
+                }
+
+                const radio =
+                    selected.radio;
+
+                let clickable = radio;
+
+                if (radio.id) {
+                    clickable =
+                        document.querySelector(
+                            `label[for="${CSS.escape(radio.id)}"]`
+                        )
+                        || radio;
+                } else {
+                    clickable =
+                        radio.closest('label')
+                        || radio;
+                }
+
+                // Önce gerçek kullanıcı click akışı.
+                clickable.click();
+
+                if (
+                    radio.matches(
+                        'input[type="radio"]'
+                    )
+                    && !radio.checked
+                ) {
+                    const descriptor =
+                        Object.getOwnPropertyDescriptor(
+                            HTMLInputElement.prototype,
+                            'checked'
+                        );
+
+                    descriptor?.set?.call(
+                        radio,
+                        true
+                    );
+
+                    radio.dispatchEvent(
+                        new Event(
+                            'input',
+                            {bubbles: true}
+                        )
+                    );
+                    radio.dispatchEvent(
+                        new Event(
+                            'change',
+                            {bubbles: true}
+                        )
+                    );
+                }
+
+                if (
+                    radio.getAttribute('role')
+                    === 'radio'
+                    && radio.getAttribute(
+                        'aria-checked'
+                    )
+                    !== 'true'
+                ) {
+                    radio.setAttribute(
+                        'aria-checked',
+                        'true'
+                    );
+                    radio.dispatchEvent(
+                        new Event(
+                            'change',
+                            {bubbles: true}
+                        )
+                    );
+                }
+
+                radio.dispatchEvent(
+                    new FocusEvent(
+                        'blur',
+                        {bubbles: true}
+                    )
+                );
+
+                const checked =
+                    radio.matches(
+                        'input[type="radio"]'
+                    )
+                        ? Boolean(
+                            radio.checked
+                        )
+                        : radio.getAttribute(
+                            'aria-checked'
+                        )
+                        === 'true';
+
+                return {
+                    ok: checked,
+                    selected:
+                        selected.optionText,
+                    options:
+                        radios.map(
+                            item =>
+                                clean(
+                                    item.getAttribute(
+                                        'data-yaa-option-text'
+                                    )
+                                    || item.getAttribute(
+                                        'aria-label'
+                                    )
+                                    || item.value
+                                    || item.innerText
+                                )
+                        ),
+                };
+            }
+            """,
+            {
+                "fieldKey": field.key,
+                "wanted": choice,
+            },
+        )
+
+        if not result.get("ok"):
+            raise RuntimeError(
+                f"Radio seçilemedi: {answer}; "
+                f"seçenekler="
+                f"{result.get('options', [])}"
+            )
+
+        self.page.wait_for_timeout(
+            220
+        )
+
+    def _fill_location_city(self, target: Locator) -> None:
+        """Fill LinkedIn/Workable Location (city) autocomplete reliably.
+
+        The field is frequently rendered as a plain text input even though the
+        backend requires choosing an autocomplete suggestion. A typed value
+        alone therefore fails with "Please enter a valid answer".
+
+        Strategy:
+        1) type Istanbul and wait for suggestions;
+        2) click the best visible Istanbul/Türkiye or Istanbul/Turkey option;
+        3) fall back to keyboard ArrowDown+Enter for portal-based typeaheads;
+        4) retry with alternate query spellings;
+        5) verify the field contains Istanbul and is not aria-invalid.
+        """
+        queries = (
+            "Istanbul",
+            "İstanbul",
+            "Istanbul, Turkey",
+            "Istanbul, Türkiye",
+        )
+
+        try:
+            target.scroll_into_view_if_needed(timeout=2_500)
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_fill_location_city")
+
+        last_value = ""
+        last_error = ""
+
+        for query in queries:
+            try:
+                target.click(force=True, timeout=3_000)
+                try:
+                    target.press("Control+A")
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_fill_location_city")
+                target.fill(query, timeout=3_000)
+                self.page.wait_for_timeout(650)
+
+                rows = self._visible_location_options()
+                selected = False
+                for locator, text in rows:
+                    normalized = normalize_text(text)
+                    if "istanbul" not in normalized:
+                        continue
+                    # Prefer a country-qualified Istanbul option when possible.
+                    if (
+                        "turkey" in normalized
+                        or "turkiye" in normalized
+                        or "türkiye" in text.casefold()
+                    ):
+                        locator.click(force=True, timeout=3_000)
+                        selected = True
+                        break
+
+                if not selected:
+                    for locator, text in rows:
+                        if "istanbul" in normalize_text(text):
+                            locator.click(force=True, timeout=3_000)
+                            selected = True
+                            break
+
+                if not selected:
+                    # Workable/LinkedIn may render the dropdown in a portal that
+                    # does not use standard option selectors. Keyboard selection
+                    # is the most reliable fallback for those typeaheads.
+                    try:
+                        target.press("ArrowDown")
+                        self.page.wait_for_timeout(120)
+                        target.press("Enter")
+                        selected = True
+                    except Exception as exc:  # noqa: BLE001
+                        last_error = str(exc)
+
+                self.page.wait_for_timeout(450)
+                try:
+                    value = str(target.input_value(timeout=2_000) or "")
+                except Exception:
+                    value = str(
+                        target.get_attribute("value")
+                        or target.get_attribute("aria-valuetext")
+                        or ""
+                    )
+                last_value = value
+
+                aria_invalid = str(target.get_attribute("aria-invalid") or "").casefold()
+                if "istanbul" in normalize_text(value) and aria_invalid != "true":
+                    return
+
+                # Some widgets update validation only after blur.
+                try:
+                    target.press("Tab")
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_fill_location_city")
+                self.page.wait_for_timeout(300)
+                aria_invalid = str(target.get_attribute("aria-invalid") or "").casefold()
+                try:
+                    value = str(target.input_value(timeout=1_500) or value)
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_fill_location_city")
+                last_value = value
+                if "istanbul" in normalize_text(value) and aria_invalid != "true":
+                    return
+            except Exception as exc:  # noqa: BLE001
+                last_error = str(exc)
+
+        raise RuntimeError(
+            "Location (city) autocomplete seçilemedi"
+            + (f"; son değer={last_value!r}" if last_value else "")
+            + (f"; hata={last_error}" if last_error else "")
+        )
+
+    def _visible_location_options(self) -> list[tuple[Locator, str]]:
+        """Return visible autocomplete candidates from page-level portals."""
+        selectors = (
+            '[role="option"], '
+            '[role="listbox"] li, '
+            '[data-test-listbox-option], '
+            '.basic-typeahead__selectable, '
+            '.artdeco-typeahead__result, '
+            '[class*="typeahead"] [role="option"], '
+            '[class*="autocomplete"] [role="option"], '
+            '[class*="autocomplete"] li, '
+            '[class*="suggestion"]'
+        )
+        items = self.page.locator(selectors)
+        rows: list[tuple[Locator, str]] = []
+        seen: set[str] = set()
+
+        count = min(items.count(), 80)
+        for index in range(count):
+            item = items.nth(index)
+            try:
+                if not item.is_visible():
+                    continue
+                if item.get_attribute("aria-disabled") == "true":
+                    continue
+                text = re.sub(r"\s+", " ", item.inner_text()).strip()
+                normalized = normalize_text(text)
+                if (
+                    not text
+                    or normalized in seen
+                    or _is_placeholder(text)
+                    or "istanbul" not in normalized
+                ):
+                    continue
+                seen.add(normalized)
+                rows.append((item, text))
+            except Exception:
+                continue
+
+        # Country-qualified values first.
+        rows.sort(
+            key=lambda row: (
+                0
+                if any(
+                    token in normalize_text(row[1])
+                    for token in ("turkey", "turkiye")
+                )
+                else 1,
+                len(row[1]),
+            )
+        )
+        return rows
+
+    def _read_combobox_options(self, root: Locator, key: str) -> list[str]:
+        target = root.locator(f'[data-yaa-field="{key}"]').first
+        target.click(force=True)
+        self.page.wait_for_timeout(250)
+        options = self._visible_option_rows()
+        try:
+            self.page.keyboard.press("Escape")
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_read_combobox_options")
+        return [text for _, text in options]
+
+    def _fill_combobox(
+        self,
+        target: Locator,
+        answer: str,
+        options: list[str],
+    ) -> None:
+        target.click(force=True)
+        self.page.wait_for_timeout(250)
+        rows = self._visible_option_rows()
+        available = [text for _, text in rows] or options
+        choice = find_option(answer, available)
+        if choice is None:
+            try:
+                self.page.keyboard.press("Escape")
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_fill_combobox")
+            raise RuntimeError(f"Dropdown eşleşmedi: {answer}; seçenekler={available}")
+
+        for locator, text in rows:
+            if normalize_text(text) == normalize_text(choice):
+                locator.click(force=True)
+                return
+        raise RuntimeError(f"Dropdown seçeneği tıklanamadı: {choice}")
+
+    def _visible_option_rows(self) -> list[tuple[Locator, str]]:
+        items = self.page.locator(
+            '[role="option"], [role="listbox"] li, [data-test-listbox-option]'
+        )
+        rows: list[tuple[Locator, str]] = []
+        for index in range(items.count()):
+            item = items.nth(index)
+            try:
+                if not item.is_visible() or item.get_attribute("aria-disabled") == "true":
+                    continue
+                text = re.sub(r"\s+", " ", item.inner_text()).strip()
+                if text and not _is_placeholder(text):
+                    rows.append((item, text))
+            except Exception:
+                continue
+        return rows
+
+
+def _is_location_city_label(value: str) -> bool:
+    normalized = normalize_text(value)
+    # Labels are sometimes duplicated by Workable:
+    # "Location (city) Location (city)".
+    compact = re.sub(r"[^a-z0-9]+", " ", normalized).strip()
+    if not compact:
+        return False
+    return (
+        "location city" in compact
+        or compact == "city"
+        or compact.startswith("city ")
+        or compact.endswith(" city")
+        or "şehir" in value.casefold()
+        or "sehir" in compact
+    )
+
+
+def _boolean_value(value: str) -> str:
+    normalized = normalize_text(value)
+    yes = {"yes", "evet", "ja", "oui", "si", "sí", "sì", "sim", "true", "1"}
+    no = {"no", "hayir", "hayır", "nee", "nein", "non", "não", "nao", "false", "0"}
+    if normalized in yes:
+        return "yes"
+    if normalized in no:
+        return "no"
+    return ""
+
+
+def _is_placeholder(value: str) -> bool:
+    normalized = normalize_text(value)
+    return normalized in {
+        "select",
+        "select an option",
+        "please select",
+        "choose an option",
+        "selecteer een optie",
+        "kies een optie",
+        "selecionar opção",
+        "selecione uma opção",
+        "sélectionner une option",
+        "choisir une option",
+        "auswählen",
+        "bitte wählen",
+        "seleziona un opzione",
+        "scegli un opzione",
+        "seleccione una opción",
+        "bir seçenek seç",
+        "seçiniz",
+    }
+
+
+_EXTRACT_FIELDS_JS = r"""
+root => {
+    const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+    const norm = value => clean(value).toLowerCase();
+    const visible = node => {
+        if (!node) return false;
+        const style = getComputedStyle(node);
+        const rect = node.getBoundingClientRect();
+        return style.display !== 'none'
+            && style.visibility !== 'hidden'
+            && rect.width > 0
+            && rect.height > 0;
+    };
+    const placeholderRx = /^(select|choose|please select|selecteer|kies|selecionar|selecione|sélectionner|choisir|auswählen|bitte wählen|seleziona|scegli|seleccione|elegir|bir seçenek seç|seçiniz|select an option|selecionar opção|selecteer een optie)$/i;
+    const followRx = /(follow .* to stay up to date|follow company|stay up to date with their page|takip et|suivre .* page|folgen|segui .* pagina|volgen)/i;
+    const resumeRx = /\.pdf\b/i;
+    const numericRx = /(number|numeric|decimal|digit|número|numero|numérico|numerico|nombre|chiffre|zahl|getal|cijfer)/i;
+
+    root.querySelectorAll('[data-yaa-field],[data-yaa-radio-group]').forEach(node => {
+        node.removeAttribute('data-yaa-field');
+        node.removeAttribute('data-yaa-radio-group');
+        node.removeAttribute('data-yaa-option-text');
+    });
+
+    const allNodes = [...root.querySelectorAll('*')];
+    const orderMap = new Map(allNodes.map((node, index) => [node, index]));
+    let keyCounter = 0;
+    const nextKey = prefix => `${prefix}${keyCounter++}`;
+
+    const containerFor = node => node.closest(
+        'fieldset,[role="radiogroup"],.fb-dash-form-element,'
+        + '.jobs-easy-apply-form-section__grouping,[data-test-form-element],'
+        + '[class*="form-element"],[class*="question"]'
+    ) || node.parentElement;
+
+    const directLabel = (node, container, optionLabels = []) => {
+        const ignored = new Set(optionLabels.map(norm));
+        const values = [];
+        const push = value => {
+            const text = clean(value).replace(/\s+required\s*$/i, '').replace(/\s*\*\s*$/, '').trim();
+            if (!text || ignored.has(norm(text)) || placeholderRx.test(text)) return;
+            if (!values.some(item => norm(item) === norm(text))) values.push(text);
+        };
+
+        if (node.id) {
+            const label = root.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+            if (label) push(label.innerText);
+        }
+        const ids = clean(node.getAttribute('aria-labelledby')).split(' ').filter(Boolean);
+        ids.forEach(id => push(document.getElementById(id)?.innerText));
+        push(node.getAttribute('aria-label'));
+        push(container?.querySelector(':scope > legend')?.innerText);
+        push(container?.querySelector('.fb-dash-form-element__label')?.innerText);
+        push(container?.querySelector('.jobs-easy-apply-form-element__label')?.innerText);
+        push(container?.querySelector('[data-test-form-element-label]')?.innerText);
+
+        if (!values.length) {
+            let anchor = container;
+            for (let level = 0; anchor && level < 4; level++, anchor = anchor.parentElement) {
+                let sibling = anchor.previousElementSibling;
+                for (let step = 0; sibling && step < 4; step++, sibling = sibling.previousElementSibling) {
+                    push(sibling.innerText);
+                    if (values.length) break;
+                }
+                if (values.length) break;
+            }
+        }
+
+        if (!values.length && container) {
+            for (const child of container.children) {
+                if (child.querySelector('input,select,textarea,[role="radio"],[role="combobox"]')) continue;
+                push(child.innerText);
+                if (values.length) break;
+            }
+        }
+
+        const question = values.find(value => value.includes('?'));
+        return question || values[0] || '';
+    };
+
+    const errorFor = container => {
+        if (!container) return '';
+        const messages = [];
+        for (const selector of ['[role="alert"]','.artdeco-inline-feedback--error','.fb-dash-form-element__error','[class*="error"]']) {
+            for (const node of container.querySelectorAll(selector)) {
+                if (!visible(node)) continue;
+                const text = clean(node.innerText);
+                if (text && !messages.includes(text)) messages.push(text);
+            }
+        }
+        return clean(messages.join(' '));
+    };
+
+    const optionText = radio => {
+        if (radio.id) {
+            const label = document.querySelector(`label[for="${CSS.escape(radio.id)}"]`);
+            if (label && clean(label.innerText)) return clean(label.innerText);
+        }
+        return clean(radio.getAttribute('aria-label') || radio.closest('label')?.innerText || radio.innerText || radio.value);
+    };
+
+    const commonAncestor = nodes => {
+        if (!nodes.length) return null;
+        let candidate = nodes[0];
+        while (candidate && !nodes.every(node => candidate.contains(node))) {
+            candidate = candidate.parentElement;
+        }
+        return candidate;
+    };
+
+    const rows = [];
+    const radios = [...root.querySelectorAll('input[type="radio"],[role="radio"]')];
+    const groups = new Map();
+    const objectIds = new WeakMap();
+    let objectCounter = 0;
+    const objectKey = node => {
+        if (!objectIds.has(node)) objectIds.set(node, `obj${objectCounter++}`);
+        return objectIds.get(node);
+    };
+
+    for (const radio of radios) {
+        const name = clean(radio.getAttribute('name'));
+        const groupNode = radio.closest('[role="radiogroup"],fieldset');
+        const fallback = containerFor(radio);
+        const token = name ? `name:${name}` : `node:${objectKey(groupNode || fallback)}`;
+        if (!groups.has(token)) groups.set(token, []);
+        groups.get(token).push(radio);
+    }
+
+    for (const [token, groupRadios] of groups.entries()) {
+        const options = groupRadios.map(optionText).filter(Boolean);
+        const first = groupRadios[0];
+        const fieldContainer = containerFor(first);
+        const groupContainer = first.closest('[role="radiogroup"],fieldset')
+            || commonAncestor(groupRadios)
+            || fieldContainer;
+        const fullText = clean(groupContainer?.innerText || fieldContainer?.innerText || '');
+        if (resumeRx.test(fullText) || options.some(option => resumeRx.test(option))) continue;
+
+        const label = directLabel(
+            groupContainer || first,
+            groupContainer || fieldContainer,
+            options
+        );
+        const required = groupRadios.some(radio => radio.required || radio.getAttribute('aria-required') === 'true')
+            || groupContainer?.getAttribute('aria-required') === 'true'
+            || /\*\s*$/.test(clean(label));
+        const selected = groupRadios.find(radio => radio.matches('input') ? Boolean(radio.checked) : radio.getAttribute('aria-checked') === 'true');
+        const error = errorFor(groupContainer || fieldContainer);
+        const key = nextKey('r');
+        groupRadios.forEach(radio => {
+            radio.setAttribute('data-yaa-radio-group', key);
+            radio.setAttribute('data-yaa-option-text', optionText(radio));
+        });
+        const stable = clean(first.getAttribute('name') || groupContainer?.id || label || token);
+        rows.push({
+            key,
+            signature: `radio:${norm(stable)}:${options.map(norm).join('|')}`,
+            kind: 'radio',
+            label,
+            options,
+            required,
+            value: selected ? optionText(selected) : '',
+            valid: !required || Boolean(selected),
+            error,
+            order: Math.min(...groupRadios.map(radio => orderMap.get(radio) ?? 999999)),
+            skip: false
+        });
+    }
+
+    const handledRadioSet = new Set(radios);
+    for (const node of root.querySelectorAll('input,textarea,select,[role="combobox"]')) {
+        const type = norm(node.getAttribute('type'));
+        const role = norm(node.getAttribute('role'));
+        if (handledRadioSet.has(node)) continue;
+        if (['hidden','file','submit','radio'].includes(type)) continue;
+        if (type === 'button' && role !== 'combobox') continue;
+        if (!visible(node)) continue;
+
+        const container = containerFor(node);
+        const containerText = clean(container?.innerText || '');
+        if (type === 'checkbox' && followRx.test(containerText)) continue;
+        if (resumeRx.test(containerText) && type !== 'checkbox') continue;
+
+        const error = errorFor(container);
+        const inputMode = norm(node.getAttribute('inputmode'));
+        let kind = 'text';
+        if (node.tagName === 'TEXTAREA') kind = 'textarea';
+        else if (node.tagName === 'SELECT') kind = 'select';
+        else if (role === 'combobox') kind = 'combobox';
+        else if (type === 'checkbox') kind = 'checkbox';
+        else if (type === 'number' || ['numeric','decimal'].includes(inputMode) || node.hasAttribute('step') || node.hasAttribute('min') || node.hasAttribute('max') || numericRx.test(error)) kind = 'number';
+
+        let options = [];
+        let value = '';
+        if (kind === 'select') {
+            const optionRows = [...node.options].map(option => ({
+                text: clean(option.text),
+                value: clean(option.value),
+                selected: Boolean(option.selected),
+                disabled: Boolean(option.disabled)
+            }));
+            options = optionRows.filter(option => option.text && option.value && !option.disabled && !placeholderRx.test(option.text)).map(option => option.text);
+            const selected = optionRows.find(option => option.selected);
+            value = selected && selected.value && !selected.disabled && !placeholderRx.test(selected.text) ? selected.text : '';
+        } else if (kind === 'checkbox') {
+            value = node.checked ? 'Yes' : '';
+        } else if (kind === 'combobox') {
+            const displayed = clean(node.getAttribute('aria-valuetext') || node.getAttribute('data-value') || node.value || node.innerText);
+            value = placeholderRx.test(displayed) ? '' : displayed;
+        } else {
+            value = clean(node.value);
+        }
+
+        const label = directLabel(node, container, options);
+        const required = Boolean(node.required) || node.getAttribute('aria-required') === 'true' || /\*\s*$/.test(clean(label));
+        let valid = node.getAttribute('aria-invalid') !== 'true';
+        try { if (typeof node.checkValidity === 'function') valid = valid && node.checkValidity(); } catch (_) {}
+        if (error) valid = false;
+
+        const key = nextKey('f');
+        node.setAttribute('data-yaa-field', key);
+        const stable = clean(node.getAttribute('name') || node.id || label || key);
+        rows.push({
+            key,
+            signature: `${kind}:${norm(stable)}:${options.map(norm).join('|')}`,
+            kind,
+            label,
+            options,
+            required,
+            value,
+            valid,
+            error,
+            order: orderMap.get(node) ?? 999999,
+            skip: false
+        });
+    }
+
+    rows.sort((a, b) => a.order - b.order);
+    return rows;
+}
+"""

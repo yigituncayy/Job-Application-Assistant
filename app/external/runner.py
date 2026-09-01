@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+from playwright.sync_api import sync_playwright
+from app.browser import launch_browser
+from .database import ExternalDatabase
+from .linkedin_scanner import ExternalLinkedInScanner, ScanStats
+from .. import obs
+
+
+class ExternalRunner:
+    def __init__(self, config: dict[str, Any], project_root: Path) -> None:
+        self.config=config; self.project_root=project_root
+        self.db_path=project_root/"data"/"external_apply.db"
+        self.external_cfg=config.get("external",{})
+
+    def run(self) -> int:
+        db=ExternalDatabase(self.db_path)
+        shortlist_enabled = bool(self.config.get("shortlist", {}).get("enabled", False))
+        bridge = None
+        if shortlist_enabled:
+            from .shortlist_bridge import ShortlistBridge
+            bridge = ShortlistBridge(self.config, db, self.project_root)
+        else:
+            print("[SHORTLIST] DISABLED — yalnızca Local ATS kullanılacak.")
+        session=None; processor=None
+        try:
+            with sync_playwright() as playwright:
+                session=launch_browser(playwright,self.config,self.project_root)
+                page=session.context.pages[-1] if session.context.pages else session.context.new_page()
+                if bool(self.config.get("local_fallback", {}).get("enabled", True)):
+                    from .local_fallback import LocalFallbackProcessor
+                    processor=LocalFallbackProcessor(
+                        session.context, db, self.config, self.project_root
+                    )
+                # V59 ROOT FIX: keep reading the legacy config for backward
+                # compatibility/diagnostics, but DO NOT let it suppress the menu.
+                # The actual runtime choice is always asked on every External run.
+                source_mode = str(
+                    self.external_cfg.get("source_mode", "linkedin_scan")
+                ).strip().casefold()
+                if source_mode not in {"linkedin_scan", "open_tabs", "ask"}:
+                    source_mode = "linkedin_scan"
+                source_mode = self._ask_source_mode()
+
+                if source_mode == "open_tabs":
+                    if processor is None:
+                        print("Local ATS motoru kapalı; açık sekme modu çalışamaz.")
+                        return 2
+                    # V57: kullanıcı sekmeleri External'ı başlatmadan önce açar.
+                    # İkinci bir ENTER kapısı yok; başlangıç snapshot'ı doğrudan
+                    # alınır ve yalnız o root sekmeler işlenir.
+                    processor.process_open_tabs()
+                    return 0
+
+                scanner=ExternalLinkedInScanner(
+                    page,
+                    db,
+                    bridge,
+                    self.config,
+                    self.project_root,
+                    local_handler=(
+                        processor.process_job if processor is not None else None
+                    ),
+                )
+                scanner.open_start_page(); scanner.wait_for_user_setup()
+                total=ScanStats()
+                while True:
+                    page_no=scanner.current_page_number()
+                    page_stats=scanner.scan_current_page(); self._merge_stats(total,page_stats)
+                    self._print_page_stats(page_no,page_stats)
+                    if shortlist_enabled and bridge is not None:
+                        self._process_shortlist_page(bridge,db)
+                    # IMPORTANT: do not drain LOCAL_PENDING from the database here.
+                    # External jobs are processed immediately from the LinkedIn card that
+                    # the scanner is currently visiting.  Draining the DB at page-end
+                    # caused the browser to leave the LinkedIn list and walk stale/backlog
+                    # jobs that the user never asked to process in this pass.
+                    print(f"\nLinkedIn sayfa {page_no} pipeline tamamlandı. Local backlog çalıştırılmıyor.")
+                    if scanner.advance_to_next_results_page():
+                        continue
+                    if not bool(self.external_cfg.get("continuous_until_stopped",True)):
+                        break
+                    wait=max(30,int(self.external_cfg.get("end_of_results_wait_seconds",180)))
+                    print(f"\nSon sonuç sayfası. Program açık kalacak; {wait} sn sonra aynı filtreler yeniden taranacak. Ctrl+C ile durdur.")
+                    self._wait(scanner,wait); scanner.reset_to_first_results_page()
+                self._print_stats(total,db); return 0
+        except KeyboardInterrupt:
+            print("\nExternal Apply durduruldu."); return 130
+        except Exception as exc:
+            print(f"\nEXTERNAL PROGRAM HATASI: {type(exc).__name__}: {exc}"); return 1
+        finally:
+            if processor is not None:
+                try: processor.close()
+                except Exception as _obs_exc: obs.swallowed(_obs_exc, "run")
+            if bridge is not None:
+                bridge.close()
+            if session is not None: session.close()
+            db.close()
+
+    def _process_shortlist_page(self,bridge,db):
+        if bridge is None:
+            return
+        queued=db.list_by_status("SHORTLIST_QUEUED","SHORTLIST_PREFILL_FAILED")
+        if queued and bool(self.external_cfg.get("prefill_after_each_page",True)):
+            print(f"\n--- SHORTLIST PAGE PIPELINE: {len(queued)} queue/retry ---")
+            try: print(f"Prefill tamamlandı: {bridge.prefill_pending()}")
+            except Exception as exc: print(f"Shortlist prefill hatası: {exc}")
+        prefilled=db.list_by_status("SHORTLIST_PREFILLED")
+        if not prefilled or not bool(self.external_cfg.get("review_after_each_page",True)): return
+        if bool(self.external_cfg.get("shortlist_auto_approve", True)):
+            print(f"\n--- SHORTLIST AUTO REVIEW: {len(prefilled)} prefill ---")
+            approved=bridge.auto_approve_prefilled()
+        else:
+            approved=self._review_menu(bridge,len(prefilled))
+        if approved and bool(self.external_cfg.get("start_shortlist_after_page_approval",True)):
+            bridge.start_and_monitor()
+
+    def _process_local_page(self, context, db, processor):
+        """Deprecated safety-net: intentionally does NOT drain LOCAL_PENDING.
+
+        Local ATS jobs are handled immediately by ExternalLinkedInScanner via
+        local_handler while the corresponding LinkedIn card is active.
+        """
+        return processor
+
+    @staticmethod
+    def _wait(scanner,seconds):
+        left=seconds
+        while left>0:
+            if scanner.search_page is None or scanner.search_page.is_closed(): raise KeyboardInterrupt
+            chunk=min(5,left); time.sleep(chunk); left-=chunk
+
+    @staticmethod
+    def _ask_source_mode() -> str:
+        """Her çalıştırmada kullanıcıya sor."""
+        print("\n" + "=" * 64)
+        print(" EXTERNAL APPLY — KAYNAK SEÇ")
+        print("=" * 64)
+        print("[1] Mevcut LinkedIn External Apply")
+        print("    LinkedIn aramasını mevcut V56 sistemiyle tarar.")
+        print("[2] Açık Sekmeler")
+        print("    Önceden açtığın ilan/başvuru sekmelerini soldan sağa işler.")
+        while True:
+            try:
+                choice = input("\nSeçim [1/2]: ").strip()
+            except EOFError:
+                return "linkedin_scan"
+            if choice in {"", "1"}:
+                return "linkedin_scan"
+            if choice == "2":
+                return "open_tabs"
+            print("Geçersiz seçim.")
+
+    @staticmethod
+    def _merge_stats(total,page):
+        # Called as self._merge_stats(...); keep this explicitly static so the
+        # runner instance is never injected as a third positional argument.
+        for field in total.__dataclass_fields__:
+            setattr(total,field,getattr(total,field)+getattr(page,field))
+
+    @staticmethod
+    def _review_menu(bridge,count):
+        print("\n"+"="*72); print(f"{count} PREFILL HAZIR — BU LINKEDIN SAYFASI")
+        print("[1] Tek tek göster/onayla\n[2] Güvenli ise hepsini onayla\n[3] Şimdilik onaylama")
+        while True:
+            c=input("Seçim: ").strip()
+            if c=="1": return bridge.review_and_approve()
+            if c=="2":
+                ok=input("Tüm güvenli prefill'leri onayla? [e/H]: ").strip().casefold()
+                return bridge.approve_all_prefilled() if ok in {"e","evet","y","yes"} else 0
+            if c=="3": return 0
+            print("1 / 2 / 3")
+
+    @staticmethod
+    def _print_page_stats(n,stats):
+        print("\n"+"="*72); print(f"LINKEDIN SAYFA {n} TARAMA ÖZETİ"); print("="*72)
+        print(f"İşlenen:{stats.processed} | Shortlist:{stats.shortlist_queued} | Local:{stats.local_pending} | Easy skip:{stats.easy_skipped} | Failed:{stats.failed}")
+
+    @staticmethod
+    def _print_stats(stats,db):
+        print("\n"+"="*72); print("EXTERNAL OTURUM ÖZETİ"); print("="*72)
+        print(f"İşlenen:{stats.processed} | Shortlist:{stats.shortlist_queued} | Local:{stats.local_pending} | Failed:{stats.failed}")
+        for status,n in db.summary(): print(f"  {status:<32} {n}")

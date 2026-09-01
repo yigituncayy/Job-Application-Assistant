@@ -1,0 +1,6 @@
+# This repo carries easy_core_manifest.json, a byte-for-byte SHA256 baseline
+# over the Easy Apply core files. Any line-ending translation by git would
+# invalidate it on every checkout, so keep every file exactly as committed.
+# The tree is deliberately mixed LF/CRLF; that is the existing state, not a
+# defect to normalize.
+* -text

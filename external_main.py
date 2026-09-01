@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from app.external.runner import ExternalRunner
+from app import obs
+
+
+ROOT = Path(__file__).resolve().parent
+
+
+def _deep_merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for key, value in extra.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(dict(out[key]), value)
+        else:
+            out[key] = value
+    return out
+
+
+def main() -> int:
+    obs.setup("external")
+    base = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    external_path = ROOT / "external_config.json"
+    external = json.loads(external_path.read_text(encoding="utf-8")) if external_path.exists() else {}
+    config = _deep_merge(base, external)
+
+    version_path = ROOT / "VERSION.txt"
+    version = version_path.read_text(encoding="utf-8").strip() if version_path.exists() else "3.2.0"
+    print(f"LinkedIn Apply Assistant v{version} — EXTERNAL APPLY")
+    print("Easy Apply modülü bu proseste import edilmez.")
+    print("External DB: data\\external_apply.db")
+    return ExternalRunner(config, ROOT).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

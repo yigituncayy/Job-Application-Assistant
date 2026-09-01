@@ -1,0 +1,1198 @@
+() => {
+              const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+              const norm = value => clean(value).toLowerCase();
+              const rawVisible = node => {
+                if (!node) return false;
+                const style = getComputedStyle(node);
+                const rect = node.getBoundingClientRect();
+                return style.display !== 'none'
+                  && style.visibility !== 'hidden'
+                  && style.opacity !== '0'
+                  && rect.width > 0
+                  && rect.height > 0;
+              };
+
+              // V91 APPLICATION ROOT OWNERSHIP. Careers pages often carry a
+              // second newsletter/account form in the footer. A document-wide
+              // scan can fill that smaller form while the actual application
+              // above remains empty. Score bounded roots by application proof,
+              // required controls and the real submit action; heavily penalise
+              // newsletter/login/footer regions. The rest of this extraction
+              // pass sees controls only inside the winning root.
+              document.querySelectorAll('[data-eaa-application-root]').forEach(
+                node => node.removeAttribute('data-eaa-application-root')
+              );
+              const controlSelector = 'input:not([type="hidden"]):not([type="button"]):not([type="submit"]),textarea,select,[role="combobox"],[contenteditable="true"]';
+              const submitRx = /\b(submit(?: application)?|send application|apply(?: now| for this job)?|solliciteer|verstuur sollicitatie|bewerbung absenden|envoyer (?:la )?candidature|invia candidatura)\b/i;
+              const applicationRx = /\b(application|applicant|candidate|candidature|sollicitatie|bewerbung|resume|curriculum vitae|work experience|employment history|education history)\b/i;
+              const badRootRx = /\b(newsletter|subscribe|subscription|job alerts?|marketing|promotional|sign[ -]?in|log[ -]?in|create account|member login)\b/i;
+              const rootCandidates = new Set();
+              document.querySelectorAll('form,[role="form"]').forEach(root => {
+                if (rawVisible(root)) rootCandidates.add(root);
+              });
+              // Framework pages frequently implement the real application as
+              // a div/section while the only native <form> belongs to a footer
+              // newsletter. Seed bounded ancestors around strong application
+              // controls as candidates as well.
+              for (const marker of document.querySelectorAll(
+                'input[type="file"],input[type="email"],input[type="tel"],'
+                +'input[required],textarea[required],select[required],'
+                +'[aria-required="true"],[data-automation-id*="application" i]'
+              )) {
+                if (!rawVisible(marker)) continue;
+                let node = marker.parentElement;
+                for (let depth = 0; node && depth < 9; depth += 1, node = node.parentElement) {
+                  const count = node.querySelectorAll?.(controlSelector)?.length || 0;
+                  if (count >= 3 && count <= 120) rootCandidates.add(node);
+                  if (node.matches?.('main,article,[role="main"]')) break;
+                }
+              }
+              for (const action of document.querySelectorAll('button,input[type="submit"],[role="button"],a')) {
+                if (!rawVisible(action)) continue;
+                const actionText = clean(action.innerText || action.value || action.getAttribute('aria-label') || '');
+                if (!submitRx.test(actionText)) continue;
+                const explicit = action.closest('form,[role="form"]');
+                if (explicit) rootCandidates.add(explicit);
+                let node = action.parentElement;
+                for (let depth = 0; node && depth < 8; depth += 1, node = node.parentElement) {
+                  const count = node.querySelectorAll?.(controlSelector)?.length || 0;
+                  if (count >= 2 && count <= 100) rootCandidates.add(node);
+                  if (node.matches?.('main,article,section')) break;
+                }
+              }
+              const scoreRoot = root => {
+                const controls = [...root.querySelectorAll(controlSelector)].filter(rawVisible);
+                if (!controls.length) return -999;
+                const text = clean(root.innerText || root.textContent || '').slice(0,12000);
+                const actions = [...root.querySelectorAll('button,input[type="submit"],[role="button"],a')]
+                  .filter(rawVisible)
+                  .map(node => clean(node.innerText || node.value || node.getAttribute('aria-label') || ''));
+                let score = Math.min(36, controls.length * 2);
+                score += Math.min(30, controls.filter(node => node.required || node.getAttribute('aria-required') === 'true').length * 4);
+                if (root.querySelector('input[type="file"]')) score += 24;
+                if (/\b(resume|curriculum vitae|cv upload|cover letter)\b/i.test(text)) score += 18;
+                if (applicationRx.test(text)) score += 18;
+                if (actions.some(value => submitRx.test(value))) score += 32;
+                if (controls.some(node => node.matches('input[type="tel"]') || /phone|mobile|telephone/i.test([node.name,node.id,node.getAttribute('autocomplete'),node.getAttribute('aria-label')].join(' ')))) score += 8;
+                if (badRootRx.test(text)) score -= 55;
+                if (root.closest('footer,[role="contentinfo"]')) score -= 100;
+                if (root.querySelector('input[type="password"]')) score -= 55;
+                if (controls.length > 80) score -= 20;
+                return score;
+              };
+              let applicationRoot = null;
+              let applicationScore = 24;
+              for (const root of rootCandidates) {
+                const score = scoreRoot(root);
+                if (score > applicationScore
+                    || (score === applicationScore && applicationRoot
+                        && root.querySelectorAll(controlSelector).length < applicationRoot.querySelectorAll(controlSelector).length)) {
+                  applicationRoot = root;
+                  applicationScore = score;
+                }
+              }
+              if (applicationRoot) applicationRoot.setAttribute('data-eaa-application-root', '1');
+              const excludedRegion = node => {
+                if (!node) return true;
+                if (node.closest?.('footer,[role="contentinfo"]')) return true;
+                let owner=node.closest?.('form,[role="form"],[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
+                if (!owner || owner===applicationRoot) return false;
+                const text=clean(owner.innerText||owner.textContent||'').slice(0,4000);
+                const strong=/\b(resume|curriculum vitae|cover letter|work experience|education|application questions?|candidate information)\b/i.test(text)
+                  || !!owner.querySelector('input[type="file"]');
+                return badRootRx.test(text) && !strong;
+              };
+              const visible = node => rawVisible(node)
+                && (!applicationRoot || applicationRoot.contains(node))
+                && !excludedRegion(node);
+              const placeholderRx = /^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz)\s*[-–—_:]*\s*$/i;
+              const marketingRx = /(follow .*page|stay up to date|newsletter|marketing|promotional|job alerts|job notifications|email updates|receive emails|send me emails|email me|email communications|sms updates|text messages)/i;
+              const resumeRx = /\.(pdf|docx?|rtf)\b/i;
+
+              document.querySelectorAll('[data-eaa-field]').forEach(node => node.removeAttribute('data-eaa-field'));
+              document.querySelectorAll('[data-eaa-radio-group]').forEach(node => node.removeAttribute('data-eaa-radio-group'));
+              document.querySelectorAll('[data-eaa-choice-group]').forEach(node => node.removeAttribute('data-eaa-choice-group'));
+              document.querySelectorAll('[data-eaa-checkbox-group]').forEach(node => node.removeAttribute('data-eaa-checkbox-group'));
+
+              let counter = 0;
+              const keyFor = node => {
+                const key = `e${counter++}`;
+                node.setAttribute('data-eaa-field', key);
+                return key;
+              };
+
+              const fieldContainer = node => node.closest(
+                'fieldset, [role="radiogroup"], [role="group"], .form-group, .field, '
+                + '[data-automation-id*="formField"], [class*="form-field"], '
+                + '[class*="question"], [class*="input-container"], [class*="formElement"]'
+              ) || node.parentElement;
+
+              const sectionContainer = node => node.closest(
+                'section, article, fieldset, [role="group"], [class*="card"], '
+                + '[class*="section"], [data-automation-id*="section"]'
+              ) || fieldContainer(node);
+
+              const precedingQuestionText = (node, stopContainer) => {
+                // Several custom ATS pages (including MyCompas) render the
+                // question as a paragraph/div immediately BEFORE a bare select
+                // instead of using <label for=>. Walk backwards through a few
+                // DOM levels and capture the nearest visible text block.
+                let current = node;
+                for (let depth = 0; current && depth < 5; depth += 1) {
+                  let sibling = current.previousElementSibling;
+                  let checked = 0;
+                  while (sibling && checked < 5) {
+                    checked += 1;
+                    if (visible(sibling)) {
+                      const hasControl = Boolean(sibling.querySelector?.(
+                        'input:not([type="hidden"]), textarea, select, [role="combobox"], [role="radio"], [role="checkbox"]'
+                      ));
+                      const text = clean(sibling.innerText || sibling.textContent || '');
+                      if (text && !hasControl && text.length <= 2200) return text;
+                    }
+                    sibling = sibling.previousElementSibling;
+                  }
+                  if (current === stopContainer) break;
+                  current = current.parentElement;
+                  if (current === stopContainer?.parentElement) break;
+                }
+                return '';
+              };
+
+              const usableLabelText = value => {
+                const text = clean(value);
+                if (!text) return '';
+                if (/^(required|verplicht|erforderlich|obligatoire|obbligatorio|obrigatorio|requerido|wymagane|\*)$/i.test(text)) return '';
+                // A few legacy forms wrap the entire application in one label-ish
+                // container. Never use a concatenation of Name/Email/Phone/CV/etc
+                // as the label for every single field.
+                const fieldWords = [/'?name'?/i,/email/i,/phone|telephone/i,/cv|resume/i,/eligib/i,/address/i];
+                const hits = fieldWords.filter(rx => rx.test(text)).length;
+                if (text.length > 320 || (text.length > 140 && hits >= 3)) return '';
+                return text;
+              };
+
+              // V65 PERFORMANCE: geometry fallback used to rebuild and measure
+              // every label/p/span/div candidate separately for EVERY input. On
+              // large careers pages that becomes O(fields × DOM) layout work and
+              // can stall before the first [ORDERED] log. Snapshot candidates
+              // once per extraction pass and reuse their measured rectangles.
+              let geometryTextCache = null;
+              const geometryTextCandidates = () => {
+                if (geometryTextCache) return geometryTextCache;
+                geometryTextCache = [...document.querySelectorAll(
+                  'label, legend, p, h1, h2, h3, h4, h5, h6, span, div'
+                )]
+                  .filter(visible)
+                  .map(el => ({
+                    el,
+                    rect: el.getBoundingClientRect(),
+                    text: usableLabelText(el.innerText || el.textContent || ''),
+                    hasControl: Boolean(el.querySelector?.(
+                      'input, textarea, select, button, [role=button], [role=combobox]'
+                    )),
+                  }))
+                  .filter(item => item.text && item.text.length <= 420);
+                return geometryTextCache;
+              };
+
+              const ownedControlCount = container => {
+                if (!container?.querySelectorAll) return 0;
+                try {
+                  return [...container.querySelectorAll(
+                    'input:not([type="hidden"]), textarea, select, '
+                    + '[role="combobox"], [role="radio"], [role="checkbox"], '
+                    + '[contenteditable="true"]'
+                  )].filter(visible).length;
+                } catch (_) {
+                  return 0;
+                }
+              };
+
+              const geometricLabelFor = node => {
+                try {
+                  const nr = node.getBoundingClientRect();
+                  const candidates = geometryTextCandidates()
+                    .filter(item => item.el !== node && !item.el.contains?.(node))
+                    .filter(item => {
+                      if (item.hasControl) return false;
+                      // Ignore icon-only adornments such as the @/phone glyph
+                      // immediately beside an input. They are closer than the
+                      // real row label but carry no field semantics.
+                      if (item.text.replace(/[^A-Za-z0-9\u00c0-\u024f]/g, '').length < 2) return false;
+                      const verticalOverlap = Math.min(nr.bottom, item.rect.bottom)
+                        - Math.max(nr.top, item.rect.top);
+                      const centerDelta = Math.abs(
+                        (nr.top + nr.bottom) / 2 - (item.rect.top + item.rect.bottom) / 2
+                      );
+                      const leftGap = nr.left - item.rect.right;
+                      const sameRow = (verticalOverlap > 0 || centerDelta <= 24)
+                        && leftGap >= -12 && leftGap <= 380;
+                      const aboveGap = nr.top - item.rect.bottom;
+                      const horizontalOverlap = Math.min(nr.right, item.rect.right)
+                        - Math.max(nr.left, item.rect.left);
+                      const directlyAbove = aboveGap >= -4 && aboveGap <= 180
+                        && horizontalOverlap > Math.min(40, nr.width * 0.25);
+                      return sameRow || directlyAbove;
+                    })
+                    .map(item => {
+                      const verticalOverlap = Math.min(nr.bottom, item.rect.bottom)
+                        - Math.max(nr.top, item.rect.top);
+                      const centerDelta = Math.abs(
+                        (nr.top + nr.bottom) / 2 - (item.rect.top + item.rect.bottom) / 2
+                      );
+                      const leftGap = nr.left - item.rect.right;
+                      const sameRow = (verticalOverlap > 0 || centerDelta <= 24)
+                        && leftGap >= -12 && leftGap <= 380;
+                      const semanticTag = item.el.matches?.('label,legend') ? 0 : 30;
+                      const score = sameRow
+                        ? semanticTag + centerDelta * 3 + Math.abs(leftGap)
+                        : semanticTag + 500 + Math.abs(nr.top - item.rect.bottom);
+                      return {...item, score};
+                    })
+                    .sort((a, b) => a.score - b.score);
+                  return candidates[0]?.text || '';
+                } catch (_) {
+                  return '';
+                }
+              };
+
+              const labelFor = (node, container) => {
+                if (node.id) {
+                  const direct = document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+                  if (direct && usableLabelText(direct.innerText)) return usableLabelText(direct.innerText);
+                }
+                const wrappingLabel = node.closest?.('label');
+                if (
+                  wrappingLabel
+                  && ownedControlCount(wrappingLabel) <= 1
+                  && usableLabelText(wrappingLabel.innerText)
+                ) return usableLabelText(wrappingLabel.innerText);
+                const labelledIds = clean(node.getAttribute('aria-labelledby')).split(' ').filter(Boolean);
+                const labelled = labelledIds
+                  .map(id => usableLabelText(document.getElementById(id)?.innerText))
+                  .filter(Boolean)
+                  .join(' ');
+                if (labelled) return labelled;
+
+                // A .field/.input wrapper may actually contain an entire form
+                // section. Its first label belongs to the first control, not to
+                // every descendant. Only borrow a container label when the
+                // container owns exactly this one visible data-entry control.
+                if (ownedControlCount(container) <= 1) {
+                  const selectors = [
+                    'legend',
+                    ':scope > label',
+                    '[data-automation-id*="label"]',
+                    '[data-testid*="label"]',
+                    '[class*="label"]'
+                  ];
+                  for (const selector of selectors) {
+                    try {
+                      const item = container?.querySelector(selector);
+                      if (item && usableLabelText(item.innerText)) return usableLabelText(item.innerText);
+                    } catch (_) {}
+                  }
+                }
+
+                // V98 DANGLING <label for="...">.
+                //
+                // Many ATS templates point the group label at an id that does
+                // not exist (Keka: <label for="phone"> next to
+                // #mobilePhone.number). The `label[for=]` lookup above misses,
+                // and the container borrow above refuses to help because the
+                // group legitimately owns two controls (dial-code select +
+                // number input). The control we actually fill then falls
+                // through to the widget's own placeholder text and is labelled
+                // "Select" — meaningless to the answering engine, to the answer
+                // memory key, and to _match_field() during verification.
+                //
+                // A label whose `for` target does not exist is unambiguous: it
+                // names this container. Borrow it when the container owns
+                // exactly one such dangling label.
+                if (container) {
+                  let dangling = [];
+                  try {
+                    dangling = [...container.querySelectorAll('label[for]')].filter(item => {
+                      const target = clean(item.getAttribute('for'));
+                      if (!target) return false;
+                      if (!usableLabelText(item.innerText)) return false;
+                      try { return !document.getElementById(target); } catch (_) { return false; }
+                    });
+                  } catch (_) { dangling = []; }
+                  const named = [];
+                  for (const item of dangling) {
+                    const text = usableLabelText(item.innerText);
+                    if (text && !named.includes(text)) named.push(text);
+                  }
+                  if (named.length === 1) return named[0];
+                }
+
+                // Geometry is evaluated before the broad preceding-sibling
+                // fallback. It covers both modern labels above the control and
+                // legacy two-column rows where the label is to the LEFT. This
+                // prevents a previous row's Name label from being assigned to
+                // the current Email input.
+                const geometric = usableLabelText(geometricLabelFor(node));
+                if (geometric) return geometric;
+
+                const preceding = precedingQuestionText(node, container);
+                if (usableLabelText(preceding)) return usableLabelText(preceding);
+
+                return clean(
+                  node.getAttribute('aria-label')
+                  || node.getAttribute('placeholder')
+                  || node.getAttribute('name')
+                  || ''
+                );
+              };
+
+              const groupLabelFor = container => {
+                if (!container) return '';
+                const legend = container.querySelector('legend');
+                if (legend && clean(legend.innerText)) return clean(legend.innerText);
+                const labelledIds = clean(container.getAttribute?.('aria-labelledby')).split(' ').filter(Boolean);
+                const labelled = labelledIds
+                  .map(id => clean(document.getElementById(id)?.innerText))
+                  .filter(Boolean)
+                  .join(' ');
+                if (labelled) return labelled;
+                for (const selector of [
+                  ':scope > label',
+                  ':scope > [class*="label"]',
+                  ':scope > h1', ':scope > h2', ':scope > h3', ':scope > h4',
+                  ':scope > p'
+                ]) {
+                  try {
+                    const item = container.querySelector(selector);
+                    if (item && clean(item.innerText)) return clean(item.innerText);
+                  } catch (_) {}
+                }
+                return '';
+              };
+
+              const commonAncestorFor = controls => {
+                const nodes = (controls || []).filter(Boolean);
+                if (!nodes.length) return null;
+                let current = nodes[0];
+                while (current && !nodes.every(node => current.contains(node))) {
+                  current = current.parentElement;
+                }
+                return current || nodes[0].parentElement;
+              };
+
+              const groupQuestionLabelFor = (controls, fallbackContainer) => {
+                const common = commonAncestorFor(controls) || fallbackContainer;
+                const optionLabels = new Set(
+                  (controls || []).map(control => clean(optionText(control))).filter(Boolean)
+                );
+
+                const direct = usableLabelText(groupLabelFor(common));
+                if (direct && !optionLabels.has(direct) && direct.length <= 180) {
+                  return direct;
+                }
+
+                const stop = sectionContainer(common || controls?.[0]);
+                const preceding = usableLabelText(
+                  precedingQuestionText(common || controls?.[0], stop)
+                );
+                if (preceding) {
+                  const lines = preceding
+                    .split(/\n|\|/)
+                    .map(value => usableLabelText(value))
+                    .filter(Boolean)
+                    .filter(value => !optionLabels.has(value));
+                  if (lines.length) return lines[lines.length - 1];
+                }
+
+                try {
+                  const first = controls?.[0];
+                  if (first) {
+                    const rr = first.getBoundingClientRect();
+                    const candidates = geometryTextCandidates()
+                      .filter(item => {
+                        if (!item.text || optionLabels.has(item.text) || item.text.length > 180) return false;
+                        if (item.hasControl) return false;
+                        const overlap = Math.min(rr.bottom, item.rect.bottom) - Math.max(rr.top, item.rect.top);
+                        const gap = rr.left - item.rect.right;
+                        return overlap > -10 && gap >= -30 && gap < 360;
+                      })
+                      .sort((a,b) => Math.abs(rr.left-a.rect.right) - Math.abs(rr.left-b.rect.right));
+                    if (candidates.length) return candidates[0].text;
+                  }
+                } catch (_) {}
+
+                return usableLabelText(groupLabelFor(fallbackContainer)) || '';
+              };
+
+              const contextFor = node => {
+                const section = sectionContainer(node);
+                if (!section) return '';
+                const headings = [...section.querySelectorAll('h1,h2,h3,h4,h5,h6,legend')]
+                  .filter(visible)
+                  .map(item => clean(item.innerText))
+                  .filter(Boolean)
+                  .slice(0, 4);
+                const text = clean(section.innerText).slice(0, 1400);
+                return clean([...headings, text].join(' | '));
+              };
+
+              const errorFor = (node, container) => {
+                if (!container) return '';
+
+                // Prefer errors explicitly associated with THIS control.
+                // Some ATS layouts wrap several controls in one large .field
+                // container; using every visible "Required" message from that
+                // container made a valid First Name look invalid because a
+                // neighbouring Citizenship field was still empty.
+                const described = clean(node?.getAttribute?.('aria-describedby'))
+                  .split(' ').filter(Boolean)
+                  .map(id => document.getElementById(id))
+                  .filter(Boolean)
+                  .filter(visible)
+                  .map(item => clean(item.innerText))
+                  .filter(Boolean);
+                if (described.length) return clean(described.join(' '));
+
+                const controls = [...container.querySelectorAll(
+                  'input:not([type="hidden"]), textarea, select, [role="combobox"], [aria-haspopup="listbox"]'
+                )].filter(item => visible(item) || item === node);
+                if (controls.length > 1) return '';
+
+                return clean([...container.querySelectorAll(
+                  '[role="alert"], [aria-live="assertive"], [class*="error"], [class*="invalid"]'
+                )]
+                  .filter(visible)
+                  .map(item => clean(item.innerText))
+                  .filter(Boolean)
+                  .join(' '));
+              };
+
+              const optionText = control => {
+                if (control.id) {
+                  const label = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
+                  if (label && clean(label.innerText)) return clean(label.innerText);
+                }
+                return clean(
+                  control.getAttribute('data-automation-label')
+                  || control.getAttribute('aria-label')
+                  || control.closest('label')?.innerText
+                  || control.value
+                  || control.innerText
+                );
+              };
+
+              const semanticChoiceSelected = control => {
+                if (!control) return false;
+                if (control.matches?.('input[type="radio"],input[type="checkbox"]')) {
+                  return Boolean(control.checked);
+                }
+                const truthy = value => ['true','checked','selected','on','active'].includes(norm(value));
+                if (truthy(control.getAttribute?.('aria-checked'))) return true;
+                if (truthy(control.getAttribute?.('aria-pressed'))) return true;
+                if (truthy(control.getAttribute?.('data-selected'))) return true;
+                if (truthy(control.getAttribute?.('data-checked'))) return true;
+                if (truthy(control.getAttribute?.('data-state'))) return true;
+                const stateClasses = [...(control.classList || [])];
+                return stateClasses.some(token =>
+                  token === 'active'
+                  || /(^|[-_])(selected|checked|chosen|pressed)([-_]|$)/i.test(token)
+                );
+              };
+
+              const visuallySelectedChoice = controls => {
+                // Ashby-style segmented buttons can expose selection only by a
+                // changed fill colour. Semantic state always wins; visual
+                // contrast is used only when exactly one choice differs clearly
+                // from the shared parent background.
+                const explicit = controls.filter(semanticChoiceSelected);
+                if (explicit.length === 1) return explicit[0];
+                const rgb = value => {
+                  const nums = String(value || '').match(/[\d.]+/g) || [];
+                  return nums.length >= 3 ? nums.slice(0,3).map(Number) : [255,255,255];
+                };
+                const effectiveBackground = node => {
+                  let current = node;
+                  while (current) {
+                    const raw = getComputedStyle(current).backgroundColor;
+                    const nums = String(raw || '').match(/[\d.]+/g) || [];
+                    const transparent = String(raw).includes('rgba') && Number(nums[3] || 0) === 0;
+                    if (raw && raw !== 'transparent' && !transparent) return rgb(raw);
+                    current = current.parentElement;
+                  }
+                  return [255,255,255];
+                };
+                const parentRgb = effectiveBackground(controls[0]?.parentElement || document.body);
+                const scored = controls.map(control => {
+                  const style = getComputedStyle(control);
+                  const bg = rgb(style.backgroundColor);
+                  const distance = Math.sqrt(bg.reduce((sum, part, index) => sum + ((part-parentRgb[index]) ** 2), 0));
+                  const shadow = style.boxShadow && style.boxShadow !== 'none' ? 8 : 0;
+                  return {control, score: distance + shadow};
+                }).sort((a,b) => b.score-a.score);
+                if (scored.length && scored[0].score >= 55 && scored[0].score-(scored[1]?.score || 0) >= 28) {
+                  return scored[0].control;
+                }
+                return null;
+              };
+
+              const identityFor = (node, label, kind, context, extra='') => {
+                // RERENDER-STABLE identity.  Context text contains current
+                // values/errors and changes after every React/Workday render;
+                // raw ids are also frequently generated.  Neither belongs in
+                // a logical field identity.  Prefer semantic DOM attributes
+                // that ATS frameworks keep stable across rerenders.
+                const stableAttrs = [
+                  node?.getAttribute?.('data-automation-id') || '',
+                  node?.getAttribute?.('data-testid') || '',
+                  node?.getAttribute?.('name') || '',
+                  node?.getAttribute?.('autocomplete') || '',
+                  node?.getAttribute?.('aria-labelledby') || '',
+                  node?.getAttribute?.('aria-label') || '',
+                  node?.getAttribute?.('role') || '',
+                ].map(clean).filter(Boolean);
+                return clean([kind, ...stableAttrs, label, extra].join('|'));
+              };
+
+
+              const selectedValueFor = (node, container) => {
+                // V99 WORKDAY OPAQUE CONTROL VALUE.
+                //
+                // Workday renders a committed choice as
+                //   <button value="c2e3bac5bbbb47b29dfc6e8b56a1586e"
+                //           aria-label="Country Turkiye Required">Turkiye</button>
+                // where .value is an internal GUID and the DISPLAY is the button
+                // text. Reading `node.value || node.innerText` short-circuits on
+                // the non-empty GUID, so verification compared "c2e3bac5..." with
+                // "Turkiye", judged the selection uncommitted, and answered the
+                // same field over and over ("selected ok but not accepted").
+                //
+                // For a <button> the text IS the value; .value is a submission
+                // detail. An opaque hash/UUID is never a display value either.
+                const _tagName = String(node?.tagName || '').toLowerCase();
+                const _rawValue = clean(node?.value);
+                const _opaque = /^[0-9a-f]{16,}$/i.test(_rawValue)
+                  || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(_rawValue);
+                const _displayText = clean(node?.innerText || node?.textContent || '');
+                const _preferDisplay = (_tagName === 'button' || _opaque) && _displayText;
+                const direct = clean(
+                  node?.getAttribute?.('aria-valuetext')
+                  || node?.getAttribute?.('data-value')
+                  || (_preferDisplay ? _displayText : '')
+                  || node?.value
+                  || node?.innerText
+                  || ''
+                );
+                if (direct && !placeholderRx.test(direct)) return direct;
+
+                // ARIA-compliant custom comboboxes: the selected/active option
+                // may live in a controlled listbox rather than on the button/input.
+                const ids = clean(
+                  `${node?.getAttribute?.('aria-controls') || ''} ${node?.getAttribute?.('aria-owns') || ''}`
+                ).split(' ').filter(Boolean);
+                for (const id of ids) {
+                  const owned = document.getElementById(id);
+                  if (!owned) continue;
+                  const selected = owned.querySelector?.(
+                    '[aria-selected="true"],[data-selected="true"],[data-state="checked"],[data-state="selected"]'
+                  );
+                  const text = clean(selected?.innerText || selected?.textContent || '');
+                  if (text && !placeholderRx.test(text)) return text;
+                }
+                const activeId = node?.getAttribute?.('aria-activedescendant');
+                if (activeId) {
+                  const active = document.getElementById(activeId);
+                  const text = clean(active?.innerText || active?.textContent || '');
+                  if (text && !placeholderRx.test(text)) return text;
+                }
+
+                // Framework-specific renderers (Workday/React/Material/etc.)
+                // commonly expose the chosen display value in a sibling node.
+                // Restrict to value/selected/prompt INPUT-ish nodes and never use
+                // all option text from the open listbox.
+                const local = container?.querySelectorAll?.(
+                  '[data-automation-id*="selected" i],'
+                  + '[data-automation-id*="value" i],'
+                  + '[data-automation-id="promptInput"],'
+                  + '[data-testid*="selected" i],'
+                  + '[class*="selected-value" i],'
+                  + '[class*="single-value" i]'
+                ) || [];
+                for (const el of local) {
+                  if (el.closest?.('[role="listbox"],[role="menu"]')) continue;
+                  const text = clean(el.value || el.innerText || el.textContent || '');
+                  if (text && !placeholderRx.test(text)) return text;
+                }
+                return '';
+              };
+
+              const collectionEditorFor = (node, label, container) => {
+                // Search/typeahead inputs inside repeatable collections are EDITORS,
+                // not the logical answer themselves. Workday's "Type to Add Skills"
+                // is a common example: aria-required may be inherited by the search
+                // input even when the Skills collection is optional. Treat these as
+                // optional until the collection itself exposes an explicit star or a
+                // field-specific validation error.
+                const hint = norm([
+                  label,
+                  node?.getAttribute?.('placeholder') || '',
+                  node?.getAttribute?.('aria-label') || '',
+                  node?.getAttribute?.('data-automation-id') || '',
+                  container?.querySelector?.('label,legend,h1,h2,h3,h4')?.innerText || ''
+                ].join(' '));
+                return /\b(type|search|find)\b.{0,30}\b(add|skills?|languages?|experience|education|certifications?|websites?)\b/.test(hint)
+                  || /\btype to add\b/.test(hint)
+                  || /\badd skills?\b/.test(hint);
+              };
+
+              const requiredFor = (node, label, container, errorText='') => {
+                const explicitLabelRequired = /\*/.test(label);
+                const editor = collectionEditorFor(node, label, container);
+                if (editor && !explicitLabelRequired && !clean(errorText)) {
+                  return false;
+                }
+                if (node?.required || node?.getAttribute?.('aria-required') === 'true' || explicitLabelRequired) {
+                  return true;
+                }
+                // Only inherit a container-level aria-required marker when this
+                // container belongs to a single control. A large ATS row may
+                // contain multiple fields and previously made every neighbour
+                // appear required/invalid.
+                try {
+                  const controls = [...(container?.querySelectorAll?.(
+                    'input:not([type="hidden"]), textarea, select, [role="combobox"], [role="radio"], [role="checkbox"]'
+                  ) || [])];
+                  if (controls.length <= 1) {
+                    if (Boolean(container?.querySelector?.('[aria-required="true"]'))) return true;
+                    // V58: eRecruiter/Recruitee can render the red asterisk in a
+                    // sibling label node while the input itself has neither
+                    // required nor aria-required. Only inherit this visual star
+                    // from a SINGLE-control container to avoid leaking one
+                    // neighbour's required state to the whole row.
+                    const visual = clean(container?.innerText || container?.textContent || '');
+                    if (/\*/.test(visual) || /\b(required|wymagane|obligatoire|erforderlich)\b/i.test(visual)) {
+                      return true;
+                    }
+                  }
+                  return false;
+                } catch (_) {
+                  return false;
+                }
+              };
+
+              const rows = [];
+              // V105 MEDIA CONTROLS - ONE SHARED TEST.
+              //
+              // A careers page that embeds a culture video exposes the player's
+              // seek bar and volume slider as real controls, and the seek bar's
+              // label becomes the running timestamp:
+              //   [FORM-COVERAGE] AI analysis required for: 0:00 / 2:19
+              // ...so the application never reached Apply.
+              //
+              // V102 added this test to the MAIN candidate loop only. The
+              // radio/checkbox group passes run FIRST and claim their nodes via
+              // handledControls, so a player control collected as a "radio
+              // group" never reached the guard and was still extracted. The
+              // test therefore lives here now and every path calls it.
+              const isMediaControl = el => {
+                if (!el) return false;
+                if (el.closest?.('video,audio')) return true;
+                // Walk up rather than trusting the NEAREST player-ish ancestor:
+                // the video often sits in a sibling subtree, so the closest
+                // element matching the player selector may hold no media at all
+                // and the check silently failed.
+                //
+                // An ancestor counts as a player only when it CONTAINS media and
+                // owns NO form controls. That second half is what keeps a page
+                // wrapper - which contains both the video and the application -
+                // from swallowing the whole form.
+                let node = el.parentElement;
+                for (let depth = 0; node && depth < 8; depth += 1, node = node.parentElement) {
+                  if (!node.querySelector?.('video,audio')) continue;
+                  if (node.querySelector?.('input,select,textarea')) return false;
+                  return true;
+                }
+                return false;
+              };
+
+              const handledControls = new Set();
+
+              // Stable form order independent of scrolling/sticky layouts.
+              const orderedControls = [...document.querySelectorAll(
+                'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], '
+                + '[contenteditable="true"], [role="radio"], [role="checkbox"], '
+                + 'button, [role="button"]'
+              )];
+              const orderMap = new Map();
+              orderedControls.forEach((node, index) => orderMap.set(node, index));
+              const domOrderFor = node => {
+                if (!node) return Number.MAX_SAFE_INTEGER;
+                if (orderMap.has(node)) return orderMap.get(node);
+                const descendant = node.querySelector?.(
+                  'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], '
+                  + '[contenteditable="true"], [role="radio"], [role="checkbox"], '
+                  + 'button, [role="button"]'
+                );
+                return descendant && orderMap.has(descendant)
+                  ? orderMap.get(descendant)
+                  : Number.MAX_SAFE_INTEGER;
+              };
+
+              // Radio groups are grouped by native name first, then by nearest fieldset/group.
+              const radioGroups = new Map();
+              for (const radio of document.querySelectorAll('input[type="radio"], [role="radio"]')) {
+                const clickable = radio.closest('label') || radio;
+                if (!visible(radio) && !visible(clickable)) continue;
+                if (isMediaControl(radio)) continue;
+                const container = fieldContainer(radio);
+                const identity = radio.getAttribute('name')
+                  ? `name:${radio.getAttribute('name')}`
+                  : radio.closest('[role="radiogroup"]') || container;
+                if (!radioGroups.has(identity)) radioGroups.set(identity, {container, controls: []});
+                radioGroups.get(identity).controls.push(radio);
+              }
+
+              for (const entry of radioGroups.values()) {
+                const controls = entry.controls;
+                const container = commonAncestorFor(controls) || entry.container;
+                const options = controls.map(optionText).filter(Boolean);
+                if (!options.length || options.some(option => resumeRx.test(option))) continue;
+                controls.forEach(control => handledControls.add(control));
+                const selected = controls.find(control => control.matches('input')
+                  ? Boolean(control.checked)
+                  : control.getAttribute('aria-checked') === 'true');
+                const label = groupQuestionLabelFor(controls, entry.container)
+                  || clean(container?.innerText).split(/\n/)[0];
+                const context = contextFor(container);
+                const rect = container.getBoundingClientRect();
+                const key = keyFor(container);
+                controls.forEach(control => control.setAttribute('data-eaa-radio-group', key));
+                rows.push({
+                  key,
+                  kind: 'radio',
+                  label,
+                  options,
+                  required: controls.some(control => requiredFor(control, label, container)),
+                  value: selected ? optionText(selected) : '',
+                  valid: Boolean(selected),
+                  error: errorFor(null, container),
+                  context_text: context,
+                  identity: identityFor(controls[0], label, 'radio', context, controls.map(c => c.getAttribute('name') || '').join(',')),
+                  top: rect.top,
+                  dom_order: domOrderFor(controls[0] || container)
+                });
+              }
+
+              // V74 CUSTOM CHOICE GROUPS. Frameworks such as Ashby render
+              // required Yes/No and card choices as ordinary buttons, without
+              // input[type=radio] or role=radio. Group only sibling option
+              // buttons with a real nearby question; navigation, submit and
+              // upload actions are explicitly excluded.
+              const customChoiceGroups = new Map();
+              const actionButtonRx = /^(submit|submit application|apply|apply now|next|continue|back|previous|cancel|close|save|upload|replace|choose file|browse|add|remove|search|overview|application|job description)$/i;
+              const boolChoiceRx = /^(yes|no|true|false|evet|hayir|hayır|ja|nein|oui|non|si|sí|sim|nao|não|nee|nej|tak|ano|da|nu)$/i;
+              const choiceSelector = 'button:not([type="submit"]):not([type="reset"]),[role="button"],input[type="button"]';
+              for (const control of document.querySelectorAll(choiceSelector)) {
+                if (!visible(control) || control.disabled || control.getAttribute('aria-disabled') === 'true') continue;
+                if (control.matches('[role="radio"],[role="checkbox"]')) continue;
+                if (control.querySelector?.('input[type="radio"],input[type="checkbox"]')) continue;
+                if (control.closest('nav,header,footer,[role="navigation"],[role="tablist"],[role="menu"],[role="listbox"]')) continue;
+                if (control.getAttribute('role') === 'tab') continue;
+                const text = optionText(control);
+                if (!text || text.length > 160 || actionButtonRx.test(text)) continue;
+                const parent = control.parentElement;
+                if (!parent) continue;
+                if (!customChoiceGroups.has(parent)) customChoiceGroups.set(parent, []);
+                customChoiceGroups.get(parent).push(control);
+              }
+
+              for (const [parent, rawControls] of customChoiceGroups.entries()) {
+                const controls = [...new Set(rawControls)].filter(visible);
+                if (controls.length < 2 || controls.length > 12) continue;
+                const options = controls.map(optionText).filter(Boolean);
+                if (options.length !== controls.length || new Set(options.map(norm)).size !== options.length) continue;
+                if (options.some(option => resumeRx.test(option) || actionButtonRx.test(option))) continue;
+                const fieldRoot = fieldContainer(parent) || parent.parentElement || parent;
+                const label = groupQuestionLabelFor(controls, fieldRoot);
+                if (!label || options.map(norm).includes(norm(label)) || label.length > 260) continue;
+
+                // V91: a numeric stepper is one number control with two action
+                // buttons; it is not a radio group whose answers are '-' / '+'.
+                // Treating those buttons as choices made the first write appear
+                // successful, then the verification rescan reconstructed a radio
+                // field and rejected values such as 0/3/40. Leave the buttons
+                // unhandled so the ordinary input pass owns the editable value.
+                const stepperToken = value => norm(value).replace(/\s+/g, '');
+                const stepperActions = new Set([
+                  '-', '−', '–', '—', '+', '＋',
+                  'minus', 'plus', 'decrement', 'increment', 'decrease', 'increase'
+                ]);
+                const stepperPair = options.length === 2
+                  && options.every(option => stepperActions.has(stepperToken(option)))
+                  && Boolean(
+                    fieldRoot.querySelector?.(
+                      'input[type="number"], input[inputmode="numeric"], input[inputmode="decimal"], '
+                      + 'input[min], input[max], input[step]'
+                    )
+                    || (
+                      /hours? per week|hourly rate|in days|how soon|start (?:the )?work|weekly hours|expected rate/i.test(label)
+                      && fieldRoot.querySelector?.(
+                        'input:not([type="hidden"]):not([type="button"]):not([type="submit"])'
+                      )
+                    )
+                  );
+                if (stepperPair) continue;
+                const stateful = controls.some(control =>
+                  control.hasAttribute('aria-pressed')
+                  || control.hasAttribute('aria-checked')
+                  || control.hasAttribute('data-state')
+                  || control.hasAttribute('data-selected')
+                  || control.hasAttribute('data-checked')
+                );
+                const allBoolean = options.every(option => boolChoiceRx.test(option));
+                const questionLike = /[?*]/.test(label)
+                  || /question|field|form/i.test(String(fieldRoot.className || ''));
+                if (!allBoolean && !stateful && !questionLike) continue;
+
+                const selected = visuallySelectedChoice(controls);
+                const context = contextFor(fieldRoot);
+                const rect = parent.getBoundingClientRect();
+                const key = keyFor(parent);
+                controls.forEach(control => {
+                  handledControls.add(control);
+                  control.setAttribute('data-eaa-choice-group', key);
+                });
+                rows.push({
+                  key,
+                  kind: 'radio',
+                  label,
+                  options,
+                  required: controls.some(control => requiredFor(control, label, fieldRoot)),
+                  value: selected ? optionText(selected) : '',
+                  valid: Boolean(selected),
+                  error: errorFor(null, fieldRoot),
+                  context_text: context,
+                  identity: identityFor(controls[0], label, 'radio', context, options.join(',')),
+                  top: rect.top,
+                  dom_order: domOrderFor(controls[0] || parent)
+                });
+              }
+
+              // Checkbox groups: only group checkboxes that share a real fieldset/group
+              // or a common non-empty name. This avoids combining unrelated consent boxes.
+              const checkboxGroups = new Map();
+              for (const checkbox of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) {
+                const clickable = checkbox.closest('label') || checkbox;
+                if (!visible(checkbox) && !visible(clickable)) continue;
+                const explicitGroup = checkbox.closest('fieldset, [role="group"]');
+                const name = checkbox.getAttribute('name') || '';
+                const identity = explicitGroup || (name ? `name:${name}` : null);
+                if (!identity) continue;
+                if (!checkboxGroups.has(identity)) {
+                  checkboxGroups.set(identity, {container: explicitGroup || fieldContainer(checkbox), controls: []});
+                }
+                checkboxGroups.get(identity).controls.push(checkbox);
+              }
+
+              for (const {container, controls} of checkboxGroups.values()) {
+                if (controls.length < 2) continue;
+                const options = controls.map(optionText).filter(Boolean);
+                const groupRequired = controls.some(control => requiredFor(control, optionText(control), container));
+                if (options.length < 2 || (options.some(option => marketingRx.test(option)) && !groupRequired)) continue;
+                controls.forEach(control => handledControls.add(control));
+                const checked = controls.filter(control => control.matches('input')
+                  ? Boolean(control.checked)
+                  : control.getAttribute('aria-checked') === 'true');
+                const label = groupLabelFor(container)
+                  || clean(container?.innerText).split(/\n/)[0];
+                const context = contextFor(container);
+                const rect = container.getBoundingClientRect();
+                const key = keyFor(container);
+                controls.forEach(control => control.setAttribute('data-eaa-checkbox-group', key));
+                rows.push({
+                  key,
+                  kind: 'checkbox_group',
+                  label,
+                  options,
+                  required: groupRequired || controls.some(control => requiredFor(control, label, container)),
+                  value: checked.map(optionText).join('||'),
+                  valid: true,
+                  error: errorFor(null, container),
+                  context_text: context,
+                  identity: identityFor(controls[0], label, 'checkbox_group', context, controls.map(c => c.getAttribute('name') || '').join(',')),
+                  top: rect.top,
+                  dom_order: domOrderFor(controls[0] || container)
+                });
+              }
+
+              for (const node of document.querySelectorAll(
+                'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], [contenteditable="true"], [role="textbox"]'
+              )) {
+                if (handledControls.has(node)) continue;
+                // A disabled dependent control is not an unanswered question.
+                // It may become active after its parent is selected; the strict
+                // re-observation loop will then discover it in the right order.
+                if (node.disabled || node.getAttribute('aria-disabled') === 'true') continue;
+                const type = norm(node.getAttribute('type'));
+                const role = norm(node.getAttribute('role'));
+                const hasListbox = norm(node.getAttribute('aria-haspopup')) === 'listbox';
+                if (['hidden','submit','button','radio','image','reset'].includes(type) && role !== 'combobox' && !hasListbox) continue;
+
+                // V98 ARIA-READONLY PRESENTATION SURROGATE.
+                //
+                // Select2/Chosen render the chosen option into a
+                //   <span role="textbox" aria-readonly="true">+90</span>
+                // that sits next to the REAL native <select>. It is a display
+                // node: it cannot be typed into and it duplicates a control we
+                // already extract. Worse, being first in the container it wins
+                // labelFor() and STEALS the group's <label>, so the field the
+                // engine actually fills is left labelled with the widget's
+                // placeholder ("Select"). Verification then re-binds the
+                // semantic label to this span, reads "Select"/"+90" instead of
+                // the value we just wrote, and reports a correctly filled field
+                // as unanswered -> false MANUAL_REQUIRED on the whole form.
+                if (
+                  node.tagName !== 'INPUT'
+                  && node.tagName !== 'TEXTAREA'
+                  && node.tagName !== 'SELECT'
+                  && norm(node.getAttribute('aria-readonly')) === 'true'
+                  && norm(node.getAttribute('contenteditable')) !== 'true'
+                ) {
+                  node.setAttribute('data-eaa-aux-display','aria-readonly-surrogate');
+                  continue;
+                }
+
+                // V103 FRAMEWORK FIELD WRAPPER.
+                //
+                // Vuetify (and MUI/Vue-form relatives) put role="combobox" on
+                // BOTH the wrapper and the real input inside it:
+                //
+                //   <div class="v-field" role="combobox" aria-haspopup="menu">
+                //     <label>Code*</label>
+                //     <div class="v-field__input">
+                //       <input role="combobox" type="number">
+                //
+                // Extracting both produced a PHANTOM combobox that inherited
+                // the group label "Phone number*". The engine then tried to
+                // pick the subscriber number out of a dropdown:
+                //   Dropdown eslesmedi/secilemedi: 5301234566; secenekler=[]
+                // ...which is exactly the captured skeeled failure.
+                //
+                // A non-native node that CONTAINS a native control is a
+                // wrapper, never the control itself. Genuine custom widgets
+                // (a div with no inner input) are untouched.
+                if (
+                  node.tagName !== 'INPUT'
+                  && node.tagName !== 'TEXTAREA'
+                  && node.tagName !== 'SELECT'
+                  && node.querySelector?.(
+                    'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),'
+                    + 'textarea,select'
+                  )
+                ) {
+                  node.setAttribute('data-eaa-aux-display','framework-field-wrapper');
+                  continue;
+                }
+
+                // V102 MEDIA PLAYER CONTROLS.
+                //
+                // A careers page that embeds a culture video exposes the
+                // player's seek bar and volume slider as real <input> elements.
+                // They were extracted as form fields and the seek bar's
+                // geometric label became the running timestamp, so the engine
+                // reported an unanswerable required field:
+                //   [FORM-COVERAGE] AI analysis required for: 0:00 / 2:19
+                // ...and the application never reached the Apply button.
+                //
+                // Nothing inside a media player is part of an application.
+                if (isMediaControl(node)) {
+                  node.setAttribute('data-eaa-aux-display','media-player-control');
+                  continue;
+                }
+
+                const container = fieldContainer(node);
+                const hiddenNativeSelect = node.tagName === 'SELECT'
+                  && node.options?.length > 1
+                  && container
+                  && visible(container);
+                if (!visible(node) && type !== 'file' && !hiddenNativeSelect) continue;
+                const label = labelFor(node, container);
+                const containerText = clean(container?.innerText);
+                const preliminaryError = errorFor(node, container);
+                const numericErrorRx = /(number|numeric|decimal|digit|greater than|more than|numero|nombre|zahl|getal|cijfer|maggiore di|superior a|meer dan|groesser als)/i;
+                if (type === 'checkbox' && marketingRx.test(containerText)) {
+                  // Optional marketing/talent-pool opt-ins stay out of the
+                  // question flow. Required consent checkboxes must NEVER be
+                  // discarded merely because their privacy text mentions
+                  // future opportunities or data retention.
+                  const checkboxLabel = labelFor(node, container);
+                  if (!requiredFor(node, checkboxLabel, container)) continue;
+                }
+
+                const semanticHint = norm([
+                  label,
+                  node.getAttribute('name'),
+                  node.getAttribute('id'),
+                  node.getAttribute('autocomplete'),
+                  node.getAttribute('placeholder'),
+                  node.getAttribute('aria-label'),
+                  node.getAttribute('data-testid'),
+                  node.getAttribute('data-qa'),
+                  node.getAttribute('data-field'),
+                  node.getAttribute('data-automation-id')
+                ].filter(Boolean).join(' '));
+
+                // intl-tel-input/vue-tel-input style components frequently keep
+                // a hidden 200-country native SELECT next to the real TEL input.
+                // It is implementation detail, not a second application field.
+                // The Python phone prepass owns it. Keep genuinely visible
+                // country-code selects (Ricoh-style) in the normal field map.
+                if (node.tagName === 'SELECT' && !visible(node) && node.options?.length >= 8) {
+                  const dialTexts = [...node.options].map(opt => clean(opt.text));
+                  const dialCount = dialTexts.filter(text => /\+\s*\d{1,4}\b/.test(text)).length;
+                  let phoneRoot = node.closest('[class*="phone" i], [class*="tel" i], [class*="iti" i], [class*="mobile" i]');
+                  if (!phoneRoot) phoneRoot = container;
+                  const relatedTel = phoneRoot?.querySelector?.(
+                    'input[type="tel"], input[autocomplete="tel"], input[autocomplete="tel-national"], input[name*="phone" i], input[id*="phone" i]'
+                  );
+                  if (relatedTel && dialCount >= 8) {
+                    node.setAttribute('data-eaa-phone-aux', 'dial-select');
+                    continue;
+                  }
+                }
+
+                // V70 GENERAL HIDDEN-SURROGATE GUARD.  Modern ATS widgets often
+                // keep a hidden native SELECT beside the visible React/search
+                // combobox. Extracting both creates a phantom second required
+                // field (RecruitCRM surfaced it as "Province / State") that the
+                // user cannot even see. If a genuinely visible surrogate exists
+                // in the SAME local field container, the hidden native control
+                // is implementation detail and must not enter the ordered queue.
+                if (node.tagName === 'SELECT' && !visible(node) && container) {
+                  const surrogates=[...container.querySelectorAll(
+                    '[role="combobox"],[aria-haspopup="listbox"],input:not([type="hidden"]),button[aria-haspopup="listbox"]'
+                  )].filter(el=>el!==node && visible(el));
+                  if (surrogates.length) {
+                    node.setAttribute('data-eaa-aux-select','surrogate-backed');
+                    continue;
+                  }
+                }
+
+                const emailHintRx = /(^|\b)(e-?mail|emailadresse|e-mail-adresse|courriel|correo electronico|correo electrónico|posta elettronica|adres e-mail|e-mailadres)(\b|$)/i;
+                const telHintRx = /(^|\b)(phone|telephone|telefon|telefono|téléphone|mobile|mobil|gsm|telefono cellulare|num[eé]ro de t[eé]l[eé]phone)(\b|$)/i;
+                const urlHintRx = /(^|\b)(url|website|web site|linkedin|portfolio|homepage|profil url|profile url)(\b|$)/i;
+                const postalHintRx = /(^|\b)(postal code|postcode|post code|zip code|zip|plz|postleitzahl|code postal|codice postale|c[oó]digo postal|codigo postal|kod pocztowy|poštovní směrovací číslo|psc|postnummer|postinumero|pasta indekss|pašto kodas|pasto kodas)(\b|$)/i;
+                const dateHintRx = /(^|\b)(date of birth|birth date|birthday|dob|geburtsdatum|fecha de nacimiento|date de naissance|data di nascita|geboortedatum|mm\s*\/\s*dd\s*\/\s*yyyy|dd\s*\/\s*mm\s*\/\s*yyyy)(\b|$)/i;
+
+                let kind = 'text';
+                if (type === 'password') kind = 'password';
+                else if (type === 'file') kind = 'file';
+                else if (node.tagName === 'TEXTAREA' || norm(node.getAttribute('contenteditable')) === 'true' || role === 'textbox') kind = 'textarea';
+                else if (node.tagName === 'SELECT') kind = 'select';
+                else if (role === 'combobox' || hasListbox) kind = 'combobox';
+                else if (type === 'checkbox' || role === 'checkbox') kind = 'checkbox';
+
+                // Strong DOM/semantic types MUST win before every numeric
+                // heuristic. This prevents email/tel/url/date/postal fields
+                // from being routed into float conversion merely because a
+                // pattern, min/max, or validation message contains digits.
+                else if (type === 'email' || emailHintRx.test(semanticHint)) kind = 'email';
+                else if (type === 'tel' || telHintRx.test(semanticHint)) kind = 'tel';
+                else if (type === 'url' || urlHintRx.test(semanticHint)) kind = 'url';
+                else if (dateHintRx.test(semanticHint)) kind = 'date';
+                else if (type === 'date' || type === 'month') kind = 'date';
+
+                // Postal/ZIP codes are identifiers, not quantities. Keep them
+                // string-like even when the site uses inputmode=numeric or a
+                // digits-only validation pattern, so leading zeroes survive.
+                else if (postalHintRx.test(semanticHint)) kind = 'text';
+
+                else if (
+                  type === 'number'
+                  || ['numeric','decimal'].includes(norm(node.getAttribute('inputmode')))
+                  || Boolean(node.getAttribute('min') || node.getAttribute('max') || node.getAttribute('step'))
+                  || (() => {
+                      const pattern = clean(node.getAttribute('pattern')) || '';
+                      if (!pattern) return false;
+                      const hasDigitToken = /\d|\[0-9\]|\\d/.test(pattern);
+                      const withoutDigitTokens = pattern
+                        .replace(/\\d/g, '')
+                        .replace(/[0-9\[\]\-+.,{}()^$\s]/g, '');
+                      return hasDigitToken && withoutDigitTokens.length === 0;
+                    })()
+                  || numericErrorRx.test(preliminaryError)
+                ) kind = 'number';
+
+                let options = [];
+                let value = '';
+                if (kind === 'select') {
+                  const optionRows = [...node.options].map(option => ({
+                    text: clean(option.text),
+                    value: clean(option.value),
+                    disabled: Boolean(option.disabled),
+                    selected: Boolean(option.selected)
+                  }));
+                  options = optionRows
+                    .filter(option => option.value && !option.disabled && !placeholderRx.test(option.text))
+                    .map(option => option.text);
+                  const selected = optionRows.find(option => option.selected);
+                  value = selected && selected.value && !placeholderRx.test(selected.text) ? selected.text : '';
+                } else if (kind === 'checkbox') {
+                  const checked = node.matches('input') ? Boolean(node.checked) : node.getAttribute('aria-checked') === 'true';
+                  value = checked ? 'Yes' : '';
+                } else if (kind === 'file') {
+                  value = node.files?.length ? node.files[0].name : '';
+                  if (!value) {
+                    // Many ATS uploaders reset the native input after upload.
+                    // A visible nearby filename is strong evidence the upload
+                    // actually persisted.
+                    const nearby = clean(container?.innerText || '');
+                    const fileMatch = nearby.match(/[^\s]+\.(?:pdf|docx?|rtf|txt|jpg|jpeg|png)/i);
+                    if (fileMatch) value = fileMatch[0];
+                  }
+                } else if (kind === 'combobox') {
+                  value = selectedValueFor(node, container);
+                } else {
+                  value = clean(node.value || node.innerText);
+                }
+
+                const ariaInvalid = node.getAttribute('aria-invalid') === 'true';
+                let nativeValid = true;
+                try { nativeValid = node.checkValidity(); } catch (_) {}
+                let valid = !ariaInvalid && nativeValid;
+                let error = preliminaryError;
+                // Some custom ATS controls expose a shared aria-describedby
+                // containing the neighbour field's literal "Required" text.
+                // A non-empty control that passes its own native validity must
+                // not be marked invalid solely by that generic shared message.
+                const genericRequiredRx = /^(required|verplicht|erforderlich|obligatoire|obbligatorio|obrigatorio|requerido|wymagane)$/i;
+                const currentValue = kind === 'combobox' ? selectedValueFor(node, container) : clean(node.value || node.getAttribute('aria-valuetext') || node.getAttribute('data-value') || node.innerText);
+                if (error && genericRequiredRx.test(error) && currentValue && nativeValid && !ariaInvalid) {
+                  error = '';
+                }
+                if (error) valid = false;
+                const context = contextFor(container);
+                const rect = node.getBoundingClientRect();
+                rows.push({
+                  key: keyFor(node),
+                  kind,
+                  label,
+                  options,
+                  required: requiredFor(node, label, container, preliminaryError),
+                  value,
+                  valid,
+                  error,
+                  context_text: context,
+                  identity: identityFor(node, label, kind, context),
+                  semantic_hint: semanticHint,
+                  top: rect.top,
+                  dom_order: domOrderFor(node)
+                });
+              }
+
+              return rows.sort((a, b) => {
+                const ao = Number.isFinite(a.dom_order) ? a.dom_order : Number.MAX_SAFE_INTEGER;
+                const bo = Number.isFinite(b.dom_order) ? b.dom_order : Number.MAX_SAFE_INTEGER;
+                return ao - bo;
+              });
+            }

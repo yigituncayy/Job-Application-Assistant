@@ -1,0 +1,731 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+import time
+import unicodedata
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Any, Callable, Iterable
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from ... import obs
+
+YES_WORDS = {
+    "yes", "y", "true", "1", "evet", "ja", "oui", "si", "sim", "ano",
+    "tak", "da", "igen", "kylla", "kull", "jestem", "affirmative",
+}
+NO_WORDS = {
+    "no", "n", "false", "0", "hayir", "nee", "nein", "non", "nao",
+    "nie", "ne", "ei", "nej", "nei", "nem", "nu", "negative",
+}
+
+LEVEL_CANONICAL: dict[str, set[str]] = {
+    "none": {
+        "none", "no proficiency", "not applicable", "n a", "geen", "keine",
+        "aucun", "nessuno", "ninguno", "brak", "zadna", "ziadne",
+    },
+    "basic": {
+        "basic", "beginner", "elementary", "limited working", "a1", "a2",
+        "basis", "grundkenntnisse", "anfanger", "anfänger",
+        "elementare kenntnisse", "debutant", "debutante", "principiante",
+        "basico", "básico", "base", "grundlaggande", "grunnleggende",
+        "podstawowy", "zakladni", "incepator",
+    },
+    "conversational": {
+        "conversational", "intermediate", "working proficiency", "b1", "b2",
+        "konversationssicher", "gesprachssicher", "gesprächssicher",
+        "gute kenntnisse", "mittelstufe", "courant intermediaire",
+        "intermediaire", "intermédiaire", "intermedio", "intermediario",
+        "conversazione", "conversacional", "gemiddeld", "medelniva",
+        "medelnivå", "keskitaso", "sredniozaawansowany", "stredne pokrocily",
+    },
+    "professional": {
+        "professional", "advanced", "full professional", "business fluent", "c1",
+        "professionell", "fortgeschritten", "sehr gute kenntnisse",
+        "verhandlungssicher", "fliessend", "fließend", "professionnel",
+        "courant", "professionale", "avanzato", "fluente", "profesional",
+        "avanzado", "alto lo hablo con fluidez", "vloeiend", "professioneel",
+        "flytande", "professionell niva", "flytende", "flydende", "sujuva",
+        "biegly", "biegły", "zaawansowany", "pokrocily", "pokročilý",
+        "avansat",
+    },
+    "native": {
+        "native", "native or bilingual", "bilingual", "mother tongue", "c2",
+        "moedertaal", "muttersprache", "langue maternelle", "madrelingua",
+        "nativo bilingue", "nativo / bilingue", "nativo o bilingue",
+        "modersmal", "modersmål", "morsmal", "morsmål", "aidinkieli",
+        "ojczysty", "rodily mluvci", "rodny jazyk",
+    },
+}
+
+
+SALUTATION_CANONICAL: dict[str, set[str]] = {
+    "male": {
+        "mr", "mr.", "mister", "herr", "monsieur", "m.", "signor", "signore",
+        "senor", "señor", "dhr", "de heer", "pan", "pán",
+        # Abbreviated and Turkish forms. An Italian form offers "Sig." /
+        # "Sig.ra" and a Turkish one "Bay" / "Bayan"; without these the
+        # salutation policy found no matching option and left the field empty.
+        "sig", "sig.", "sr", "sr.", "bay", "hr", "hr.", "meneer",
+    },
+    "female": {
+        "mrs", "mrs.", "ms", "ms.", "frau", "madame", "mme", "signora",
+        "senora", "señora", "mevrouw", "mevr", "pani", "paní",
+        "sig.ra", "sigra", "sra", "sra.", "bayan", "fru", "frk",
+    },
+    "none": {
+        "prefer not to say", "no answer", "no indication", "ohne angabe",
+        "keine angabe", "non precise", "non précisé", "preferisco non dirlo",
+        "prefiero no decirlo", "geen antwoord",
+    },
+}
+
+GENDER_CANONICAL: dict[str, set[str]] = {
+    "male": {
+        "male", "man", "m", "mannlich", "männlich", "herr", "homme",
+        "uomo", "hombre", "masculino", "mannelijk", "karl", "mann",
+        "mand", "mies", "mezczyzna", "mężczyzna", "muz", "muž",
+        "barbat", "bărbat", "ferfi", "férfi",
+    },
+    "female": {
+        "female", "woman", "f", "weiblich", "frau", "femme", "donna",
+        "mujer", "femenino", "vrouw", "kvinna", "kvinne", "kvinde",
+        "nainen", "kobieta", "zena", "žena", "femeie",
+    },
+    "none": {
+        "prefer not to say", "not specified", "no information", "diverse",
+        "divers", "keine angabe", "ohne angabe", "non precise",
+        "non précisé", "prefiero no decirlo", "geen antwoord",
+    },
+}
+
+COUNTRY_OPTION_CANONICAL: dict[str, set[str]] = {
+    "turkiye": {
+        "turkiye", "türkiye", "turkey", "turkei", "turquie", "turchia",
+        "turquia", "turquía", "turkije", "turcja", "turecko", "turkiet",
+        "tyrkiet", "turkki", "türgi", "turcija", "turkija",
+    },
+}
+
+
+def canonical_salutation(value: str) -> str | None:
+    normalized = normalize_text(value)
+    for canonical, aliases in SALUTATION_CANONICAL.items():
+        if normalized == canonical or normalized in {normalize_text(x) for x in aliases}:
+            return canonical
+    return None
+
+
+def canonical_gender(value: str) -> str | None:
+    normalized = normalize_text(value)
+    for canonical, aliases in GENDER_CANONICAL.items():
+        normalized_aliases = {normalize_text(x) for x in aliases}
+        if normalized == canonical or normalized in normalized_aliases:
+            return canonical
+    return None
+
+
+def canonical_country_option(value: str) -> str | None:
+    normalized = normalize_text(value)
+    for canonical, aliases in COUNTRY_OPTION_CANONICAL.items():
+        if normalized == canonical or normalized in {normalize_text(x) for x in aliases}:
+            return canonical
+    return None
+
+
+
+def normalize_text(value: str) -> str:
+    value = unicodedata.normalize("NFKD", str(value or ""))
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    # NFKD does not decompose several common European letters (ø, ł, æ...).
+    # Transliterate them before the ASCII-oriented tokenizer.
+    value = value.translate(str.maketrans({
+        "ø": "o", "Ø": "O", "ł": "l", "Ł": "L",
+        "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
+        "ð": "d", "Ð": "D", "þ": "th", "Þ": "TH", "ß": "ss",
+        # Turkish dotless i is not decomposed by NFKD. Without this mapping
+        # "Hayır" became "hay r" and even an exact No option could not match.
+        "ı": "i", "İ": "I",
+    }))
+    value = value.casefold()
+    # Greek and Cyrillic survive the fold. Before this, the ASCII-only class
+    # erased them completely: a Greek "Ονομα" or a Bulgarian "Име" normalised
+    # to the empty string, so no rule could ever see a label from those
+    # markets. Latin text is unaffected - these ranges are purely additive.
+    value = re.sub(
+        r"[^a-z0-9+.#/&:_ Ͱ-Ͽἀ-῿Ѐ-ӿ-]+", " ", value
+    )
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def canonical_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", normalize_text(value)).strip("_")
+
+
+def stable_hash(*values: str, length: int = 20) -> str:
+    raw = "\x1f".join(str(value or "") for value in values)
+    return hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:length]
+
+
+def options_signature(options: Iterable[str]) -> str:
+    normalized = sorted({normalize_text(item) for item in options if str(item).strip()})
+    return stable_hash(json.dumps(normalized, ensure_ascii=False, separators=(",", ":")))
+
+
+def bool_value(value: str) -> bool | None:
+    normalized = normalize_text(value)
+    if normalized in YES_WORDS:
+        return True
+    if normalized in NO_WORDS:
+        return False
+    return None
+
+
+def canonical_level(value: str) -> str | None:
+    normalized = normalize_text(value)
+    for canonical, aliases in LEVEL_CANONICAL.items():
+        if normalized == canonical or normalized in aliases:
+            return canonical
+    return None
+
+
+
+def semantic_search_terms(value: str) -> list[str]:
+    """Return short, high-value typeahead/search variants for a semantic answer.
+
+    This is intentionally UI-agnostic: native selects, React comboboxes,
+    virtualized lists and searchable dropdowns can all consume the same terms.
+    The list is bounded so a hard field never turns into a long typing loop.
+    """
+    raw = str(value or "").strip()
+    result: list[str] = []
+
+    def add(*values: str) -> None:
+        for item in values:
+            text = str(item or "").strip()
+            if text and text not in result:
+                result.append(text)
+
+    add(raw)
+
+    country = canonical_country_option(raw)
+    if country == "turkiye":
+        # English first because most international ATS option datasets use it,
+        # followed by local/common European spellings.
+        add(
+            "Turkey", "Türkiye", "Turkiye", "Turkei", "Turquie",
+            "Turchia", "Turquía", "Turquia", "Turkije", "Turcja",
+        )
+
+    boolean = bool_value(raw)
+    if boolean is True:
+        add("Yes", "Ja", "Oui", "Sí", "Si", "Sì", "Sim", "Tak", "Ano", "Evet")
+    elif boolean is False:
+        add("No", "Nein", "Non", "Nee", "Nej", "Nie", "Hayır", "Hayir")
+
+    gender = canonical_gender(raw)
+    if gender == "male":
+        add("Male", "Männlich", "Mann", "Hombre", "Homme", "Uomo", "Man")
+    elif gender == "female":
+        add("Female", "Weiblich", "Frau", "Mujer", "Femme", "Donna", "Vrouw")
+
+    salutation = canonical_salutation(raw)
+    if salutation == "male":
+        add("Mr", "Herr", "Monsieur", "Signor", "Señor", "Dhr", "Pan")
+    elif salutation == "female":
+        add("Ms", "Mrs", "Frau", "Madame", "Signora", "Señora", "Mevrouw", "Pani")
+
+    raw_level = normalize_text(raw)
+    level = canonical_level(raw)
+    if raw_level == "b1":
+        add("B1", "Intermediate", "Conversational", "Limited working proficiency")
+    elif raw_level == "b2":
+        add("B2", "Upper intermediate", "Professional working proficiency", "Intermediate")
+    elif level == "professional":
+        add("Professional", "Advanced", "Fluent", "C1", "Fließend", "Fliessend", "Courant", "Avanzado")
+    elif level == "conversational":
+        add("B1", "Conversational", "Intermediate", "Gute Kenntnisse", "Intermedio")
+    elif level == "basic":
+        add("Basic", "Beginner", "A2", "A1", "Grundkenntnisse")
+    elif level == "native":
+        add("Native", "Bilingual", "C2", "Mother tongue", "Muttersprache")
+
+    # Numeric controls and dial-code widgets often reject '+' in their input
+    # but typeahead successfully filters when only the digits are typed.
+    compact = re.sub(r"\s+", "", raw)
+    if re.fullmatch(r"\+?\d+(?:[.,]\d+)?", compact):
+        add(compact.lstrip("+"), "+" + compact.lstrip("+"))
+
+    return result[:12]
+
+
+def semantically_equivalent(left: str, right: str) -> bool:
+    """Compare two rendered answers by meaning rather than display spelling."""
+    a = str(left or "").strip()
+    b = str(right or "").strip()
+    if not a or not b:
+        return False
+    if normalize_text(a) == normalize_text(b):
+        return True
+
+    a_bool, b_bool = bool_value(a), bool_value(b)
+    if a_bool is not None and b_bool is not None:
+        return a_bool == b_bool
+
+    for canonicalizer in (
+        canonical_level,
+        canonical_salutation,
+        canonical_gender,
+        canonical_country_option,
+    ):
+        ca, cb = canonicalizer(a), canonicalizer(b)
+        if ca is not None and cb is not None:
+            return ca == cb
+
+    # Pure numeric equivalence: +90 == 90, 3167 == 3167.0. Do not apply this
+    # to arbitrary text containing numbers (dates, addresses, phone strings).
+    ca = re.sub(r"\s+", "", a).replace(",", ".")
+    cb = re.sub(r"\s+", "", b).replace(",", ".")
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", ca) and re.fullmatch(r"[+-]?\d+(?:\.\d+)?", cb):
+        try:
+            return float(ca) == float(cb)
+        except ValueError as _obs_exc:
+            obs.swallowed(_obs_exc, "semantically_equivalent")
+
+    return False
+
+
+def looks_like_country_option_list(options: Iterable[str]) -> bool:
+    """Heuristic for repairing a dropdown mislabeled as City/Region by DOM wrappers."""
+    country_words = {
+        "austria", "belgium", "bulgaria", "croatia", "cyprus", "czech republic",
+        "denmark", "estonia", "finland", "france", "germany", "greece", "hungary",
+        "ireland", "italy", "latvia", "lithuania", "luxembourg", "malta",
+        "netherlands", "norway", "poland", "portugal", "romania", "slovakia",
+        "slovenia", "spain", "sweden", "switzerland", "turkey", "turkiye",
+        "united kingdom", "united states", "canada", "australia", "india",
+    }
+    normalized = [normalize_text(x) for x in options if str(x or "").strip()]
+    hits = sum(1 for item in normalized if item in country_words)
+    return hits >= 5 or (len(normalized) >= 20 and hits >= 3)
+
+def canonicalize_answer(value: str, options: list[str] | None = None) -> str:
+    value = str(value or "").strip()
+    if not value:
+        return "text:"
+
+    if "||" in value:
+        parts = [part.strip() for part in value.split("||") if part.strip()]
+        canonical = [canonicalize_answer(part, options) for part in parts]
+        return "multi:" + json.dumps(canonical, ensure_ascii=False, separators=(",", ":"))
+
+    boolean = bool_value(value)
+    if boolean is not None:
+        return "bool:true" if boolean else "bool:false"
+
+    level = canonical_level(value)
+    if level is not None:
+        return f"level:{level}"
+
+    normalized_number = value.replace(" ", "").replace(",", ".")
+    if re.fullmatch(r"[-+]?\d+(?:\.\d+)?", normalized_number):
+        number = float(normalized_number)
+        formatted = str(int(number)) if number.is_integer() else str(number)
+        return f"number:{formatted}"
+
+    return "text:" + value
+
+
+def _similarity(left: str, right: str) -> float:
+    a = normalize_text(left)
+    b = normalize_text(right)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    if a in b or b in a:
+        return 0.92
+    return SequenceMatcher(None, a, b).ratio()
+
+
+# The PLUS is required. Without it a bare numeric option ("1", "2", "3"
+# from a years-of-experience dropdown) was read as a dial code, the whole
+# list was classified as a phone-country picker, and find_option() took the
+# dial branch -- which returns None for anything that is not a dial match
+# and so skipped the bool/level/fuzzy resolution those questions need.
+_DIAL_TOKEN_RX = re.compile(r"[(]?\s*\+\s*(\d{1,4})\s*[)]?\s*$")
+
+
+def dial_code_of(option: str) -> str:
+    """Return the trailing international dial code of a picker option.
+
+    Country pickers render entries as "Tunisia +216" / "Turkiye +90" /
+    "Germany (+49)". The dial code is the only unambiguous key in such a list:
+    names collide across languages and spellings, and a bare substring search
+    matches the WRONG row ("90" is inside "Tokelau +690").
+    """
+    text = re.sub(r"\s+", " ", str(option or "")).strip()
+    match = _DIAL_TOKEN_RX.search(text)
+    return match.group(1) if match else ""
+
+
+def strip_dial_code(option: str) -> str:
+    """The option text without its trailing dial code."""
+    text = re.sub(r"\s+", " ", str(option or "")).strip()
+    return _DIAL_TOKEN_RX.sub("", text).strip(" -\u2013(),")
+
+
+def looks_like_dial_option_list(options) -> bool:
+    """True only for a phone-country picker, never for a numeric bucket list.
+
+    A real picker either names its countries ("Turkiye +90") or is long enough
+    that nothing else looks like it (~200 rows). A short list of bare "+1000"
+    style values is a salary/amount control and must keep normal matching.
+    """
+    values = [str(x) for x in options if str(x or "").strip()]
+    if len(values) < 5:
+        return False
+    coded = sum(1 for item in values if dial_code_of(item))
+    if coded < max(5, int(len(values) * 0.6)):
+        return False
+    named = sum(1 for item in values if any(ch.isalpha() for ch in item))
+    return len(values) >= 20 or named >= len(values) * 0.5
+
+
+# Words that carry no identity of their own inside a proper-noun option.
+# "Anadolu University" and "Arcadia University" are 83% similar as raw strings
+# purely because of the shared " University" tail, which is exactly how a
+# fuzzy match once selected a school the applicant never attended.
+_GENERIC_OPTION_WORDS = {
+    "university", "universite", "universitesi", "universitat", "universite",
+    "universidad", "universita", "universiteit", "uniwersytet", "univerzita",
+    "college", "school", "schule", "hochschule", "institute", "institut",
+    "instituto", "academy", "akademi", "polytechnic", "faculty", "fakultesi",
+    "campus", "centre", "center", "department", "dept",
+    "company", "corporation", "corp", "inc", "llc", "ltd", "limited", "gmbh",
+    "sa", "sas", "bv", "nv", "as", "a s", "plc", "group", "holding", "holdings",
+    "technologies", "technology", "solutions", "systems", "services",
+    "of", "the", "and", "de", "del", "della", "di", "du", "des", "da", "do",
+    "van", "von", "der", "den", "el", "la", "le", "les", "ve",
+    "state", "national", "international", "global",
+}
+
+
+def distinctive_tokens(value: str) -> set[str]:
+    """Identity-bearing words of an option label.
+
+    Generic words ("University", "GmbH", "of") are removed because they are
+    shared by unrelated entries and would otherwise dominate a similarity
+    score. Short tokens are dropped for the same reason.
+    """
+    tokens = {
+        token for token in re.split(r"[^a-z0-9]+", normalize_text(value))
+        if len(token) >= 3 and token not in _GENERIC_OPTION_WORDS
+    }
+    return tokens
+
+
+def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> str | None:
+    if not options:
+        return answer
+
+    # V100 DIAL-CODE PICKERS.
+    #
+    # A phone country picker is matched by its DIAL CODE, never by fuzzy text.
+    # Observed failure: the engine wanted +90 and the form ended up on
+    # "Tunisia +216", producing "+216 5301234566" and a "Gecersiz numara"
+    # rejection. A bare "90" also used to match "Tokelau +690" by substring.
+    raw_answer = str(answer or "").strip()
+    if looks_like_dial_option_list(options):
+        wanted_dial = ""
+        digits_only = re.fullmatch(r"[+(]?(\d{1,4})[)]?", raw_answer)
+        if digits_only:
+            wanted_dial = digits_only.group(1)
+        else:
+            wanted_dial = dial_code_of(raw_answer)
+        if wanted_dial:
+            for option in options:
+                if dial_code_of(option) == wanted_dial:
+                    return option
+            return None
+        # A country NAME against a dial list: compare the name part only, so
+        # "Turkey" still resolves "Turkiye +90".
+        wanted_name = canonical_country_option(raw_answer) or normalize_text(raw_answer)
+        if wanted_name:
+            for option in options:
+                bare = strip_dial_code(option)
+                if (canonical_country_option(bare) or normalize_text(bare)) == wanted_name:
+                    return option
+
+
+    raw = str(answer or "")
+    canonical = canonicalize_answer(raw, options)
+
+    if canonical.startswith("bool:"):
+        wanted = canonical.endswith("true")
+        for option in options:
+            option_bool = bool_value(option)
+            if option_bool is wanted:
+                return option
+
+    if canonical.startswith("level:"):
+        wanted_level = canonical.split(":", 1)[1]
+        for option in options:
+            if canonical_level(option) == wanted_level:
+                return option
+
+    if canonical.startswith("number:"):
+        wanted_number = canonical.split(":", 1)[1]
+        for option in options:
+            option_number = canonicalize_answer(option)
+            if option_number == f"number:{wanted_number}":
+                return option
+
+    wanted_salutation = canonical_salutation(raw)
+    if wanted_salutation:
+        for option in options:
+            if canonical_salutation(option) == wanted_salutation:
+                return option
+
+    wanted_gender = canonical_gender(raw)
+    if wanted_gender:
+        for option in options:
+            if canonical_gender(option) == wanted_gender:
+                return option
+
+    wanted_country = canonical_country_option(raw)
+    if wanted_country:
+        for option in options:
+            if canonical_country_option(option) == wanted_country:
+                return option
+
+    normalized = normalize_text(raw)
+    exact = {normalize_text(option): option for option in options}
+    if normalized in exact:
+        return exact[normalized]
+
+    # V101 PROPER-NOUN GUARD.
+    #
+    # A fuzzy winner must still SHARE AN IDENTITY WORD with what was asked for.
+    # Measured failure: "Anadolu University" scored 0.833 against "Arcadia
+    # University" (shared " University" tail) and was selected with confidence,
+    # putting a school the applicant never attended on a real application.
+    #
+    # When the answer carries distinctive words, an option that shares none of
+    # them is not a near-miss, it is a different entity. Refusing is correct:
+    # the caller escalates instead of committing a wrong proper noun.
+    wanted_tokens = distinctive_tokens(raw)
+
+    def acceptable(option: str) -> bool:
+        if not wanted_tokens:
+            return True
+        option_tokens = distinctive_tokens(option)
+        if not option_tokens:
+            return True
+        if wanted_tokens & option_tokens:
+            return True
+        # Allow a prefix/substring relationship ("Istanbul" vs "Istanbulkart"),
+        # which is a real near-miss rather than an unrelated entry.
+        normalized_option = normalize_text(option)
+        return any(
+            token in normalized_option or normalized_option in token
+            for token in wanted_tokens
+        )
+
+    scored = sorted(
+        (
+            (_similarity(raw, option), option)
+            for option in options
+            if acceptable(option)
+        ),
+        key=lambda item: item[0],
+        reverse=True,
+    )
+    if scored and scored[0][0] >= threshold:
+        return scored[0][1]
+    return None
+
+
+def materialize_canonical_answer(canonical: str, options: list[str]) -> str | None:
+    canonical = str(canonical or "")
+    if canonical.startswith("multi:"):
+        try:
+            parts = json.loads(canonical.split(":", 1)[1])
+        except (ValueError, json.JSONDecodeError):
+            return None
+        resolved: list[str] = []
+        for part in parts:
+            value = materialize_canonical_answer(str(part), options)
+            if value and value not in resolved:
+                resolved.append(value)
+        return "||".join(resolved) if resolved else None
+
+    if canonical.startswith("bool:"):
+        return find_option("Yes" if canonical.endswith("true") else "No", options)
+    if canonical.startswith("level:"):
+        return find_option(canonical.split(":", 1)[1], options)
+    if canonical.startswith("number:"):
+        value = canonical.split(":", 1)[1]
+        return find_option(value, options) if options else value
+    if canonical.startswith("text:"):
+        value = canonical.split(":", 1)[1]
+        return find_option(value, options) if options else value
+    return find_option(canonical, options) if options else canonical
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def resolve_path(project_root: Path, value: str) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else (project_root / path).resolve()
+
+
+def remove_query_key(url: str, key_name: str) -> str:
+    parts = urlsplit(url)
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key.casefold() != key_name.casefold()
+    ]
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(query, doseq=True), parts.fragment)
+    )
+
+
+def set_query_value(url: str, key_name: str, value: str) -> str:
+    base = remove_query_key(url, key_name)
+    parts = urlsplit(base)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    query.append((key_name, value))
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(query, doseq=True), parts.fragment)
+    )
+
+
+def timed_console_input(
+    prompt: str,
+    timeout_seconds: int,
+    cancel_check: Callable[[], None] | None = None,
+) -> str | None:
+    print(prompt, end="", flush=True)
+    deadline = time.monotonic() + max(1, timeout_seconds)
+
+    if cancel_check is not None:
+        cancel_check()
+
+    if sys.platform.startswith("win"):
+        try:
+            import msvcrt
+        except ImportError:
+            msvcrt = None
+        if msvcrt is not None:
+            chars: list[str] = []
+            while time.monotonic() < deadline:
+                if cancel_check is not None:
+                    cancel_check()
+                if not msvcrt.kbhit():
+                    time.sleep(0.05)
+                    continue
+                char = msvcrt.getwch()
+                if char in ("\x00", "\xe0"):
+                    if msvcrt.kbhit():
+                        msvcrt.getwch()
+                    continue
+                if char == "\x03":
+                    print()
+                    raise KeyboardInterrupt
+                if char in ("\r", "\n"):
+                    print()
+                    return "".join(chars)
+                if char == "\b":
+                    if chars:
+                        chars.pop()
+                        print("\b \b", end="", flush=True)
+                    continue
+                if char.isprintable():
+                    chars.append(char)
+                    print(char, end="", flush=True)
+            print()
+            return None
+
+    try:
+        import select
+
+        # Poll in short slices so a current-job cancellation is not trapped
+        # behind a long blocking console wait.
+        remaining = float(max(1, timeout_seconds))
+        ready = []
+        while remaining > 0 and not ready:
+            if cancel_check is not None:
+                cancel_check()
+            slice_seconds = min(0.25, remaining)
+            ready, _, _ = select.select([sys.stdin], [], [], slice_seconds)
+            remaining -= slice_seconds
+        if not ready:
+            print()
+            return None
+        return sys.stdin.readline().rstrip("\r\n")
+    except Exception:
+        if cancel_check is not None:
+            cancel_check()
+        return input().strip()
+
+
+#: Turkish place names as their own forms spell them. The profile stores the
+#: ASCII spelling, but a Turkish site lists the native one, and a search for
+#: "Istanbul" then matches nothing in a widget showing "İstanbul".
+_TURKISH_PLACES = {
+    "istanbul": "İstanbul", "izmir": "İzmir", "izmit": "İzmit",
+    "isparta": "Isparta", "icel": "İçel", "igdir": "Iğdır",
+    "sanliurfa": "Şanlıurfa", "urfa": "Şanlıurfa", "diyarbakir": "Diyarbakır",
+    "mugla": "Muğla", "nigde": "Niğde", "canakkale": "Çanakkale",
+    "kutahya": "Kütahya", "usak": "Uşak", "balikesir": "Balıkesir",
+    "kirklareli": "Kırklareli", "corum": "Çorum", "cankiri": "Çankırı",
+    "gumushane": "Gümüşhane", "sirnak": "Şırnak", "aydin": "Aydın",
+    "elazig": "Elazığ", "bingol": "Bingöl", "duzce": "Düzce",
+    "kirsehir": "Kırşehir", "nevsehir": "Nevşehir", "tekirdag": "Tekirdağ",
+    "agri": "Ağrı", "mus": "Muş", "bartin": "Bartın", "karabuk": "Karabük",
+    "kirikkale": "Kırıkkale", "eskisehir": "Eskişehir", "kahramanmaras": "Kahramanmaraş",
+    "malatya": "Malatya", "sirnak_": "Şırnak", "bilecik": "Bilecik",
+    "turkiye": "Türkiye", "turkey": "Türkiye",
+}
+
+
+def turkish_spelling_variants(text: str) -> list[str]:
+    """Native Turkish spellings of ``text``, for widgets that list them.
+
+    The profile holds "Istanbul"; a Turkish site offers "İstanbul, TUR". Typing
+    the ASCII form finds nothing there, so the native spelling has to be tried
+    as well. Only additions are returned - the caller keeps the original first.
+    """
+    source = str(text or "").strip()
+    if not source:
+        return []
+
+    out: list[str] = []
+
+    def add(value: str) -> None:
+        candidate = str(value or "").strip()
+        if candidate and candidate != source and candidate not in out:
+            out.append(candidate)
+
+    # Whole-word replacement, so "Istanbul, Turkey" becomes "İstanbul, Türkiye".
+    replaced = source
+    for part in re.split(r"([^\w])", source):
+        native = _TURKISH_PLACES.get(normalize_text(part))
+        if native:
+            replaced = re.sub(
+                rf"\b{re.escape(part)}\b", native, replaced, count=1
+            )
+    add(replaced)
+
+    # A leading ASCII "I" is a dotted capital in Turkish; this covers the place
+    # names the table above does not list.
+    if re.search(r"\bI(?=[a-zçğıöşü])", source):
+        add(re.sub(r"\bI(?=[a-zçğıöşü])", "İ", source))
+
+    return out

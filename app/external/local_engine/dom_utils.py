@@ -1,0 +1,386 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Iterable, Pattern, Protocol
+
+from playwright.sync_api import Frame, Locator, Page
+
+from .utils import normalize_text
+from ... import obs
+
+
+class LocatorScope(Protocol):
+    url: str
+
+    def locator(self, selector: str) -> Locator: ...
+
+
+@dataclass(slots=True)
+class ClickableMatch:
+    locator: Locator
+    name: str
+    score: float
+    frame_url: str
+
+
+def iter_scopes(page: Page) -> list[Page | Frame]:
+    scopes: list[Page | Frame] = [page]
+    scopes.extend(frame for frame in page.frames if frame is not page.main_frame)
+    return scopes
+
+
+def _variants(locator: Locator) -> list[str]:
+    values: list[str] = []
+    for getter in (
+        lambda: locator.inner_text(timeout=500),
+        lambda: locator.get_attribute("aria-label"),
+        lambda: locator.get_attribute("title"),
+        lambda: locator.get_attribute("value"),
+        lambda: locator.get_attribute("name"),
+    ):
+        try:
+            value = getter()
+        except Exception:
+            value = None
+        if value:
+            cleaned = re.sub(r"\s+", " ", str(value)).strip()
+            if cleaned and cleaned not in values:
+                values.append(cleaned)
+    return values
+
+
+def _compile_patterns(patterns: str | Pattern[str] | Iterable[str | Pattern[str]]) -> list[Pattern[str]]:
+    if isinstance(patterns, (str, re.Pattern)):
+        patterns = [patterns]
+    result: list[Pattern[str]] = []
+    for pattern in patterns:
+        result.append(re.compile(pattern, re.I) if isinstance(pattern, str) else pattern)
+    return result
+
+
+def find_clickable(
+    page: Page,
+    patterns: str | Pattern[str] | Iterable[str | Pattern[str]],
+    *,
+    exclude: Iterable[str | Pattern[str]] = (),
+    min_x_ratio: float | None = None,
+    max_x_ratio: float | None = None,
+    min_y: float | None = None,
+    max_y: float | None = None,
+    prefer_bottom: bool = False,
+    selector: str = "button, a[href], input[type=submit], input[type=button], [role=button]",
+) -> Locator | None:
+    """Find a visible enabled clickable using text/aria/title/value separately.
+
+    This intentionally does not concatenate inner text and aria-label. LinkedIn
+    frequently renders text="Apply" with aria-label="Apply to <company>"; joining
+    them produces the broken string "Apply Apply to ...".
+    """
+
+    include_patterns = _compile_patterns(patterns)
+    exclude_patterns = _compile_patterns(exclude)
+    viewport = page.viewport_size or {
+        "width": int(page.evaluate("() => innerWidth")),
+        "height": int(page.evaluate("() => innerHeight")),
+    }
+    width = max(1, int(viewport["width"]))
+
+    matches: list[ClickableMatch] = []
+    for scope in iter_scopes(page):
+        # ONE round trip per scope, not six per element.
+        #
+        # This loop used to call is_visible(), is_enabled(), bounding_box(),
+        # five attribute getters and an evaluate() on every candidate, up to
+        # 600 candidates per frame. Each of those is a separate call into the
+        # browser, so a CMP-heavy careers page with a few iframes spent over
+        # twelve seconds here - measured in a live run as
+        # "landing cookie/security precheck: 12663ms".
+        #
+        # The DOM read is now a single script that returns exactly the same
+        # facts, and every filtering and scoring decision below is unchanged.
+        try:
+            rows = scope.evaluate(
+                r"""
+                (args) => {
+                  const [selector, limit] = args;
+                  const out = [];
+                  const nodes = document.querySelectorAll(selector);
+                  for (let i = 0; i < nodes.length && i < limit; i++) {
+                    const el = nodes[i];
+                    const style = getComputedStyle(el);
+                    if (style.display === 'none' || style.visibility === 'hidden'
+                        || style.opacity === '0') continue;
+                    if (el.disabled) continue;
+                    if (el.getAttribute('aria-disabled') === 'true') continue;
+                    const r = el.getBoundingClientRect();
+                    if (!(r.width > 0 && r.height > 0)) continue;
+                    const clean = v => String(v == null ? '' : v)
+                      .replace(/\s+/g, ' ').trim();
+                    const variants = [];
+                    for (const v of [el.innerText, el.getAttribute('aria-label'),
+                                     el.getAttribute('title'),
+                                     el.getAttribute('value'),
+                                     el.getAttribute('name')]) {
+                      const c = clean(v);
+                      if (c && !variants.includes(c)) variants.push(c);
+                    }
+                    if (!variants.length) continue;
+                    out.push({
+                      index: i, x: r.x, y: r.y, variants: variants,
+                      isButton: el.tagName === 'BUTTON'
+                                || el.getAttribute('role') === 'button',
+                    });
+                  }
+                  return out;
+                }
+                """,
+                [selector, 600],
+            )
+        except Exception:
+            rows = []
+
+        for row in rows or []:
+            box_x = float(row.get("x") or 0.0)
+            box_y = float(row.get("y") or 0.0)
+            x_ratio = box_x / width
+            if min_x_ratio is not None and x_ratio < min_x_ratio:
+                continue
+            if max_x_ratio is not None and x_ratio > max_x_ratio:
+                continue
+            if min_y is not None and box_y < min_y:
+                continue
+            if max_y is not None and box_y > max_y:
+                continue
+
+            variants = [str(v) for v in (row.get("variants") or [])]
+            if not variants:
+                continue
+            if any(pattern.search(value) for pattern in exclude_patterns for value in variants):
+                continue
+
+            best_score = -1.0
+            best_name = ""
+            for value in variants:
+                for pattern in include_patterns:
+                    match = pattern.search(value)
+                    if not match:
+                        continue
+                    exact = match.start() == 0 and match.end() == len(value)
+                    visible_text_bonus = 35 if value == variants[0] else 0
+                    exact_bonus = 60 if exact else 25
+                    role_bonus = 15 if row.get("isButton") else 0
+                    position_bonus = box_y / 100 if prefer_bottom else -box_y / 1000
+                    score = 100 + visible_text_bonus + exact_bonus + role_bonus + position_bonus
+                    if score > best_score:
+                        best_score = score
+                        best_name = value
+
+            if best_score >= 0:
+                matches.append(
+                    ClickableMatch(
+                        locator=scope.locator(selector).nth(int(row.get("index") or 0)),
+                        name=best_name,
+                        score=best_score,
+                        frame_url=getattr(scope, "url", ""),
+                    )
+                )
+
+    matches.sort(key=lambda item: item.score, reverse=True)
+    return matches[0].locator if matches else None
+
+
+def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
+    locator.scroll_into_view_if_needed(timeout=timeout)
+    try:
+        locator.click(timeout=timeout)
+        return
+    except Exception as _obs_exc:
+        obs.swallowed(_obs_exc, "safe_click")
+    locator.click(timeout=timeout, force=True)
+
+
+def page_text(page: Page, *, limit: int = 120_000) -> str:
+    try:
+        text = page.locator("body").inner_text(timeout=4_000)
+    except Exception:
+        return ""
+    return text[:limit]
+
+
+def classify_security_challenge_text(text: str, *, active_captcha: bool = False) -> str | None:
+    """Classify an actual blocking security challenge.
+
+    Passive legal notices such as "This page is protected by reCAPTCHA" must
+    NOT be treated as a CAPTCHA.  Many Join.com job pages render that notice on
+    every page even though no challenge is active.
+    """
+    normalized = normalize_text(text)
+
+    email_markers = (
+        "verification code", "check your email", "email verification",
+        "verify your email", "dogrulama kodu", "bestatigungscode",
+        "bestatigen sie ihre e mail", "e mail bestatigen",
+        "verifiez votre e mail", "verifica la tua email",
+        "verifique su correo", "controleer uw e mail",
+        "bekraeft din e mail", "bekræft din e mail",
+        "verifiera din e post", "vahvista sahkopostisi",
+    )
+    if any(marker in normalized for marker in email_markers):
+        return "email_verification"
+
+    two_factor_markers = (
+        "two factor", "2fa", "authenticator code", "one time password",
+        "zwei faktor", "zweistufige verifizierung",
+        "code d authentification", "codice di autenticazione",
+        "codigo de autenticacion", "verificatiecode",
+    )
+    if any(marker in normalized for marker in two_factor_markers):
+        return "two_factor"
+
+    strong_captcha_markers = (
+        "verify you are human", "prove you are human", "i am not a robot",
+        "i'm not a robot", "complete the captcha", "security challenge",
+        "drag the slider", "slide to verify", "drag the puzzle piece",
+        "complete the puzzle", "move the slider", "verification puzzle",
+        "please drag the element", "drag the element to the place",
+        "move the element to the place",
+        "robot olmadiginizi", "ich bin kein roboter", "bestatigen sie dass sie ein mensch",
+        "je ne suis pas un robot", "non sono un robot", "no soy un robot",
+    )
+    if active_captcha or any(marker in normalized for marker in strong_captcha_markers):
+        return "captcha"
+    return None
+
+
+def _active_captcha_dom(page: Page) -> bool:
+    """Return True only for a visible interactive challenge, not a badge/legal notice."""
+    selectors = (
+        'iframe[src*="recaptcha/api2/anchor" i], '
+        'iframe[src*="recaptcha/api2/bframe" i], '
+        'iframe[src*="recaptcha/enterprise/anchor" i], '
+        'iframe[src*="recaptcha/enterprise/bframe" i], '
+        'iframe[src*="hcaptcha.com/captcha" i], '
+        'iframe[src*="challenges.cloudflare.com" i], '
+        'iframe[src*="arkoselabs" i], '
+        'iframe[src*="funcaptcha" i], '
+        'iframe[src*="captcha-delivery.com" i], '
+        'iframe[src*="friendlycaptcha" i], '
+        'iframe[src*="geetest" i], '
+        'iframe[src*="captcha" i], iframe[src*="challenge" i], '
+        'iframe[title*="captcha" i], iframe[title*="verification" i], '
+        'iframe[title*="challenge" i], '
+        '[role="checkbox"][aria-label*="robot" i], '
+        '[data-testid*="captcha" i], [data-qa*="captcha" i], '
+        '[class*="geetest" i], [id*="geetest" i], '
+        '[class*="slider-captcha" i], [class*="sliderCaptcha" i], '
+        '[class*="captcha-slider" i], '
+        '.h-captcha iframe, .cf-turnstile iframe'
+    )
+    # Challenge vendors frequently mount the interactive control inside a
+    # child iframe.  Inspect every Playwright scope instead of only the top
+    # document; passive reCAPTCHA legal text remains excluded by the size and
+    # visibility gate below.
+    for scope in iter_scopes(page):
+        try:
+            loc = scope.locator(selectors)
+            for i in range(min(loc.count(), 20)):
+                item = loc.nth(i)
+                try:
+                    if not item.is_visible():
+                        continue
+                    # V111 reCAPTCHA v3 BADGE IS NOT A CHALLENGE.
+                    #
+                    # The invisible-reCAPTCHA badge in the page corner is an
+                    # iframe whose src contains "recaptcha/api2/anchor" - the
+                    # same pattern the v2 checkbox uses - and it measures about
+                    # 256x60, so it sailed through the size gate. Any Greenhouse
+                    # page carrying the badge was reported as
+                    #   [SECURITY-HOLD] live challenge promoted: captcha
+                    # and stopped for a challenge the applicant could not see
+                    # because there was none to solve.
+                    #
+                    # Google wraps the badge in .grecaptcha-badge; the real v2
+                    # checkbox and every challenge popup are never inside it.
+                    if item.evaluate(
+                        "el => !!el.closest('.grecaptcha-badge')"
+                    ):
+                        continue
+                    box = item.bounding_box()
+                    if box and float(box.get("width", 0)) >= 40 and float(box.get("height", 0)) >= 35:
+                        return True
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    return False
+
+
+def _captcha_solution_present(page: Page) -> bool:
+    """Return True when a challenge widget has issued a live solution token.
+
+    reCAPTCHA/hCaptcha/Turnstile keep their iframe mounted after the user sees
+    the green check.  Treating iframe visibility as the challenge state traps
+    the runner in SECURITY-HOLD forever.  The response token is the vendor-
+    neutral state owned by the surrounding form and is cleared by the widget
+    again if the solution expires.
+    """
+    selectors = (
+        'textarea[name="g-recaptcha-response"], '
+        'input[name="g-recaptcha-response"], '
+        'textarea[name="h-captcha-response"], '
+        'input[name="h-captcha-response"], '
+        'textarea[name="cf-turnstile-response"], '
+        'input[name="cf-turnstile-response"], '
+        'textarea[name*="captcha-response" i], '
+        'input[name*="captcha-response" i]'
+    )
+    for scope in iter_scopes(page):
+        try:
+            tokens = scope.locator(selectors)
+            for index in range(min(tokens.count(), 20)):
+                try:
+                    value = str(tokens.nth(index).input_value(timeout=250) or "").strip()
+                except Exception:
+                    try:
+                        value = str(tokens.nth(index).get_attribute("value") or "").strip()
+                    except Exception:
+                        value = ""
+                if len(value) >= 10:
+                    return True
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_captcha_solution_present")
+        # reCAPTCHA's checkbox frame exposes this state even on integrations
+        # that deliver the token only through a JavaScript callback.
+        try:
+            checked = scope.locator(
+                '#recaptcha-anchor[aria-checked="true"], '
+                '.recaptcha-checkbox-checked, '
+                '[data-testid="recaptcha-checkbox"][aria-checked="true"]'
+            )
+            if checked.count() and checked.first.is_visible():
+                return True
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_captcha_solution_present")
+    return False
+
+
+def has_security_challenge(page: Page) -> str | None:
+    solved = _captcha_solution_present(page)
+    active = _active_captcha_dom(page) and not solved
+    # Read the visible text of both the top page and child frames.  Some drag
+    # challenges expose their only strong marker ("Please drag the element")
+    # inside the challenge frame, so page_text(page) alone misses them.
+    for scope in iter_scopes(page):
+        try:
+            text = scope.locator("body").inner_text(timeout=1_200)[:120_000]
+        except Exception:
+            text = ""
+        kind = classify_security_challenge_text(text, active_captcha=active)
+        if kind == "captcha" and solved:
+            # The iframe can still say "I'm not a robot" after the checkbox is
+            # green.  A non-empty live response token is stronger evidence.
+            continue
+        if kind:
+            return kind
+    return "captcha" if active else None

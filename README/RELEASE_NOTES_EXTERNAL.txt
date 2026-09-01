@@ -1,0 +1,29 @@
+LinkedIn Apply Assistant v3.2.0 — Hybrid External Release
+=========================================================
+
+Core design:
+- main.py is a tiny launcher only.
+- Easy Apply and External Apply run in separate Python subprocesses.
+- Easy Apply core was not edited.
+- External has its own DB and module tree.
+
+External pipeline:
+LinkedIn filtered results
+ -> external URL resolver (disposable tab)
+ -> ATS router
+    -> Shortlist MCP: Ashby / Lever / SmartRecruiters / Workable
+    -> isolated local fallback: Workday / Greenhouse / SuccessFactors / Siemens / generic
+ -> DB/status tracking
+ -> review/approval
+
+Shortlist runtime:
+- direct MCP over mcp-remote
+- no Continue/Groq dependency
+- supports both direct and aggregate Shortlist tool layouts
+
+Safety/stability:
+- Easy Apply is process-isolated.
+- local fallback is lazy-imported inside External mode.
+- LinkedIn security checkpoints are not bypassed.
+- Shortlist final applying requires explicit approval/start confirmation.
+- unknown generic ATS final submit stays manual by default.

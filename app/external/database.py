@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .models import ExternalJob
+from .sqlite_recovery import (
+    assert_sqlite_integrity,
+    is_sqlite_corruption,
+    open_recovering_sqlite,
+    quarantine_sqlite,
+)
+from .. import obs
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class ExternalDatabase:
+    """Completely separate DB from Easy Apply.
+
+    Nothing in this class touches data/linkedin_apply.db.
+    """
+
+    TERMINAL_STATUSES = {
+        "ALREADY_APPLIED",
+        "EASY_APPLY_SKIPPED",
+        "SHORTLIST_QUEUED",
+        "SHORTLIST_PREFILLING",
+        "SHORTLIST_PREFILLED",
+        "SHORTLIST_APPROVED",
+        "SHORTLIST_APPLY_STARTED",
+        "SHORTLIST_BATCH_FINISHED",
+        "SHORTLIST_APPLIED",
+        "LOCAL_PENDING",
+        "LOCAL_SUBMITTED",
+        "LOCAL_SKIPPED",
+        "MANUAL_REVIEW",
+        "SKIPPED",
+    }
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn, _ = open_recovering_sqlite(
+            self.path, timeout=30, label="external_apply.db"
+        )
+        self._configure_and_init()
+
+    def _configure_and_init(self) -> None:
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.execute("PRAGMA busy_timeout=5000")
+        self._init_schema()
+
+    def ensure_healthy(self) -> bool:
+        """Recover a DB that became corrupt after process startup.
+
+        Returns ``True`` when the existing connection was healthy and ``False``
+        when a clean replacement had to be created.
+        """
+        try:
+            assert_sqlite_integrity(self.conn)
+            return True
+        except sqlite3.DatabaseError as exc:
+            if not is_sqlite_corruption(exc):
+                raise
+            try:
+                self.conn.close()
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "ensure_healthy")
+            quarantine_sqlite(self.path)
+            self.conn, _ = open_recovering_sqlite(
+                self.path, timeout=30, label="external_apply.db"
+            )
+            self._configure_and_init()
+            print("[DB-RECOVERY] external_apply.db temiz şemayla yeniden açıldı.")
+            return False
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def _init_schema(self) -> None:
+        self.conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS external_jobs (
+                linkedin_job_id TEXT PRIMARY KEY,
+                linkedin_url TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                company TEXT NOT NULL DEFAULT '',
+                location TEXT NOT NULL DEFAULT '',
+                external_url TEXT NOT NULL DEFAULT '',
+                final_url TEXT NOT NULL DEFAULT '',
+                ats TEXT NOT NULL DEFAULT 'unknown',
+                route TEXT NOT NULL DEFAULT 'manual',
+                status TEXT NOT NULL DEFAULT 'DISCOVERED',
+                shortlist_id TEXT NOT NULL DEFAULT '',
+                shortlist_prefill TEXT NOT NULL DEFAULT '',
+                attempt_count INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT,
+                discovered_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                applied_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS external_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                linkedin_job_id TEXT,
+                level TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_external_status
+                ON external_jobs(status);
+            CREATE INDEX IF NOT EXISTS idx_external_route
+                ON external_jobs(route);
+            CREATE INDEX IF NOT EXISTS idx_external_ats
+                ON external_jobs(ats);
+            """
+        )
+        self.conn.commit()
+
+    def upsert_job(self, job: ExternalJob, *, status: str | None = None) -> None:
+        now = utc_now()
+        initial_status = status or "DISCOVERED"
+        self.conn.execute(
+            """
+            INSERT INTO external_jobs (
+                linkedin_job_id, linkedin_url, title, company, location,
+                external_url, final_url, ats, route, status,
+                discovered_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(linkedin_job_id) DO UPDATE SET
+                linkedin_url=excluded.linkedin_url,
+                title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE external_jobs.title END,
+                company=CASE WHEN excluded.company<>'' THEN excluded.company ELSE external_jobs.company END,
+                location=CASE WHEN excluded.location<>'' THEN excluded.location ELSE external_jobs.location END,
+                external_url=CASE WHEN excluded.external_url<>'' THEN excluded.external_url ELSE external_jobs.external_url END,
+                final_url=CASE WHEN excluded.final_url<>'' THEN excluded.final_url ELSE external_jobs.final_url END,
+                ats=CASE WHEN excluded.ats<>'unknown' THEN excluded.ats ELSE external_jobs.ats END,
+                route=CASE WHEN excluded.route<>'' THEN excluded.route ELSE external_jobs.route END,
+                updated_at=excluded.updated_at
+            """,
+            (
+                job.linkedin_job_id,
+                job.linkedin_url,
+                job.title,
+                job.company,
+                job.location,
+                job.external_url,
+                job.final_url,
+                job.ats,
+                job.route,
+                initial_status,
+                now,
+                now,
+            ),
+        )
+        self.conn.commit()
+
+    def get_job(self, linkedin_job_id: str) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM external_jobs WHERE linkedin_job_id=?",
+            (linkedin_job_id,),
+        ).fetchone()
+
+    def should_skip(self, linkedin_job_id: str) -> bool:
+        row = self.get_job(linkedin_job_id)
+        return bool(row and str(row["status"]) in self.TERMINAL_STATUSES)
+
+    def set_status(self, linkedin_job_id: str, status: str, error: str | None = None) -> None:
+        now = utc_now()
+        applied_at = now if status in {"SHORTLIST_APPLIED", "LOCAL_SUBMITTED"} else None
+        self.conn.execute(
+            """
+            UPDATE external_jobs
+            SET status=?, last_error=?, updated_at=?,
+                applied_at=COALESCE(?, applied_at),
+                attempt_count=attempt_count + CASE WHEN ? IN ('URL_RESOLVING','SHORTLIST_QUEUEING','SHORTLIST_PREFILLING') THEN 1 ELSE 0 END
+            WHERE linkedin_job_id=?
+            """,
+            (status, error, now, applied_at, status, linkedin_job_id),
+        )
+        self.conn.commit()
+
+    def set_resolution(
+        self,
+        linkedin_job_id: str,
+        *,
+        external_url: str,
+        final_url: str,
+        ats: str,
+        route: str,
+    ) -> None:
+        self.conn.execute(
+            """
+            UPDATE external_jobs
+            SET external_url=?, final_url=?, ats=?, route=?, updated_at=?
+            WHERE linkedin_job_id=?
+            """,
+            (external_url, final_url, ats, route, utc_now(), linkedin_job_id),
+        )
+        self.conn.commit()
+
+    def set_shortlist_id(self, linkedin_job_id: str, shortlist_id: str) -> None:
+        self.conn.execute(
+            "UPDATE external_jobs SET shortlist_id=?, updated_at=? WHERE linkedin_job_id=?",
+            (shortlist_id, utc_now(), linkedin_job_id),
+        )
+        self.conn.commit()
+
+    def set_prefill(self, linkedin_job_id: str, text: str) -> None:
+        self.conn.execute(
+            "UPDATE external_jobs SET shortlist_prefill=?, updated_at=? WHERE linkedin_job_id=?",
+            (text, utc_now(), linkedin_job_id),
+        )
+        self.conn.commit()
+
+    def list_by_status(self, *statuses: str) -> list[sqlite3.Row]:
+        if not statuses:
+            return list(self.conn.execute("SELECT * FROM external_jobs ORDER BY discovered_at DESC"))
+        q = ",".join("?" for _ in statuses)
+        return list(
+            self.conn.execute(
+                f"SELECT * FROM external_jobs WHERE status IN ({q}) ORDER BY discovered_at ASC",
+                statuses,
+            )
+        )
+
+    def list_all(self, limit: int = 500) -> list[sqlite3.Row]:
+        return list(
+            self.conn.execute(
+                "SELECT * FROM external_jobs ORDER BY discovered_at DESC LIMIT ?",
+                (limit,),
+            )
+        )
+
+    def summary(self) -> list[tuple[str, int]]:
+        rows = self.conn.execute(
+            "SELECT status, COUNT(*) AS n FROM external_jobs GROUP BY status ORDER BY n DESC"
+        ).fetchall()
+        return [(str(row["status"]), int(row["n"])) for row in rows]
+
+    def log_event(
+        self,
+        event_type: str,
+        message: str,
+        *,
+        linkedin_job_id: str | None = None,
+        level: str = "INFO",
+    ) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO external_events (linkedin_job_id, level, event_type, message, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (linkedin_job_id, level, event_type, message, utc_now()),
+        )
+        self.conn.commit()
+
+    def reset_job(self, linkedin_job_id: str) -> None:
+        self.conn.execute(
+            """
+            UPDATE external_jobs
+            SET status='DISCOVERED', last_error=NULL, shortlist_prefill='', updated_at=?
+            WHERE linkedin_job_id=?
+            """,
+            (utc_now(), linkedin_job_id),
+        )
+        self.conn.commit()

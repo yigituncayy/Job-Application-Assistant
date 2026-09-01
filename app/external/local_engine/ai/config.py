@@ -1,0 +1,648 @@
+"""AI configuration. Spec section 6.
+
+Parsed from the ``ai`` section of ``external_config.json``. That file is not
+hash-protected, unlike ``config.json``, so it is the correct home for this.
+
+The API key is read from the environment only. It is never accepted from
+config, never stored, and never echoed back in ``describe()``.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass(slots=True)
+class TriggerConfig:
+    deterministic_retries_before_ai: int = 2
+    stall_seconds: int = 20
+    same_state_limit: int = 2
+
+
+@dataclass(slots=True)
+class BudgetConfig:
+    max_ai_calls_per_job: int = 0
+    max_field_answer_calls_per_job: int = 0
+    max_page_supervisor_calls_per_job: int = 0
+    max_ai_calls_per_incident: int = 3
+    max_provider_retry_per_call: int = 1
+    max_short_retry_after_seconds: float = 4.0
+    max_fast_calls_per_incident: int = 1
+    max_vision_calls_per_incident: int = 1
+    max_heavy_calls_per_incident: int = 1
+    max_gemini_calls_per_incident: int = 1
+    max_gemini_lite_calls_per_incident: int = 1
+    max_deepseek_calls_per_incident: int = 1
+    max_compound_calls_per_incident: int = 1
+    max_cloudflare_calls_per_incident: int = 1
+    max_profile_calls_per_incident: int = 1
+    max_local_calls_per_incident: int = 1
+    max_postmortem_calls_per_incident: int = 1
+    max_actions_per_incident: int = 4
+    max_input_chars: int = 16_000
+    max_observed_fields: int = 24
+    max_visible_actions: int = 20
+    max_recent_events: int = 10
+    max_options_per_field: int = 12
+    max_screenshot_width: int = 1600
+    jpeg_quality: int = 70
+
+
+@dataclass(slots=True)
+class ModelConfig:
+    name: str = ""
+    provider: str = "openai_compatible"
+    base_url: str = ""
+    api_key_env: str = ""
+    model: str = ""
+    # Provider quotas are not necessarily shared by every model on one API
+    # origin.  Keeping the bucket explicit prevents a Qwen 429 from blocking
+    # GPT-OSS/Compound just because all three use api.groq.com.
+    rate_limit_group: str = ""
+    temperature: float = 0.1
+    max_completion_tokens: int = 240
+    supports_vision: bool = False
+    #: Opt-in only. Default False so Windows/corporate system proxies are
+    #: inherited, which is required on networks where the proxy is the only
+    #: route out.
+    disable_system_proxy: bool = False
+    supports_reasoning: bool = False
+    reasoning_format: str = "hidden"
+    timeout_seconds: float = 20.0
+    response_mode: str = "json_object"
+    reasoning_effort: str = ""
+    reasoning_effort_normal: str = ""
+    reasoning_effort_difficult: str = ""
+    reasoning_effort_recovery: str = ""
+    reasoning_effort_patch: str = ""
+    connect_timeout: float = 8.0
+    read_timeout: float = 40.0
+
+    @property
+    def api_key(self) -> str:
+        """Resolved at call time from the environment, never cached."""
+        if not self.api_key_env:
+            return ""
+        return os.environ.get(self.api_key_env, "")
+
+    @property
+    def key_available(self) -> bool:
+        return bool(self.api_key) or not self.api_key_env
+
+    def describe(self) -> str:
+        state = "key:ok" if self.key_available else f"key:MISSING({self.api_key_env})"
+        return f"{self.name} model={self.model} {state}"
+
+
+@dataclass(slots=True)
+class AutopilotConfig:
+    """Proactive AI supervision for live application forms.
+
+    The model may reason about the whole form and may click ONLY ephemeral
+    observed DOM actions through ActionExecutor. It never receives arbitrary
+    selector/XPath authority. Security/account-sensitive controls stay blocked.
+    """
+
+    enabled: bool = False
+    proactive_form_audit: bool = True
+    preflight_before_transition: bool = True
+    validation_repair_audit: bool = True
+    allow_observed_clicks: bool = True
+    allow_final_submit_after_preflight: bool = True
+    max_audit_calls_per_job: int = 0
+    max_click_calls_per_job: int = 0
+    max_repair_rounds_per_step: int = 2
+    min_audit_confidence: float = 0.68
+    min_click_confidence: float = 0.78
+
+
+@dataclass(slots=True)
+class VisionConfig:
+    enabled: bool = True
+    only_after_text_failure: bool = True
+    prefer_problem_crop: bool = True
+    annotate_ephemeral_ids: bool = True
+    full_page_screenshot: bool = False
+    retain_debug_screenshots: bool = False
+    min_confidence_for_visual_click: float = 0.85
+
+
+@dataclass(slots=True)
+class LearningConfig:
+    enabled: bool = True
+    repair_memory: bool = True
+    knowledge_rules: bool = True
+    answer_overrides: bool = True
+    source_patching: bool = False
+    auto_promote_verified_runtime_rules: bool = True
+    auto_promote_safe_knowledge_rules: bool = True
+    source_self_repair_enabled: bool = True
+    source_auto_promote_medium_risk: bool = True
+    source_patch_max_changed_lines: int = 160
+    source_patch_requires_reproduction_test: bool = True
+    source_patch_requires_full_external_tests: bool = True
+    source_patch_requires_easy_integrity: bool = True
+    max_patch_attempts_per_fingerprint: int = 2
+    dry_run: bool = False
+
+
+@dataclass(slots=True)
+class SourceRepairConfig:
+    """Stage 5 source self-repair. Two independent kill switches."""
+
+    enabled: bool = False
+    auto_promote_medium_risk: bool = False
+    maintenance_enabled: bool = False
+    max_candidates_per_boundary: int = 1
+    max_target_files: int = 4
+    max_changed_lines: int = 160
+    max_source_context_chars: int = 30_000
+    max_patch_output_tokens: int = 1600
+    max_patch_planner_calls_per_candidate: int = 1
+    require_reproduction_test: bool = True
+    require_full_external_tests: bool = True
+    require_all_ai_tests: bool = True
+    require_easy_integrity: bool = True
+    auto_rollback_on_verified_regression: bool = False
+    artifact_dir: str = "data/ai_patch_artifacts"
+    backup_dir: str = "data/ai_patch_backups"
+    staging_dir: str = "data/ai_patch_staging"
+
+
+@dataclass(slots=True)
+class AIConfig:
+    enabled: bool = False
+    repair_db: str = "data/ai_repair.db"
+    trigger: TriggerConfig = field(default_factory=TriggerConfig)
+    budget: BudgetConfig = field(default_factory=BudgetConfig)
+    vision: VisionConfig = field(default_factory=VisionConfig)
+    autopilot: AutopilotConfig = field(default_factory=AutopilotConfig)
+    learning: LearningConfig = field(default_factory=LearningConfig)
+    source_repair: SourceRepairConfig = field(
+        default_factory=SourceRepairConfig
+    )
+    routing: dict[str, str] = field(default_factory=dict)
+    models: dict[str, ModelConfig] = field(default_factory=dict)
+
+    #: Offline-safe regression modules. Browser-dependent modules are excluded
+    #: deliberately: a missing Playwright browser is an environment condition,
+    #: not a patch regression, and letting it block every promotion would
+    #: deadlock self-repair on any machine without browsers installed.
+    regression_modules: list[str] = field(
+        default_factory=lambda: [
+            "tests/test_external_core.py",
+            "tests/test_external_field_hardening_v40.py",
+            "tests/test_location_city_v37.py",
+            "tests/test_salary_policy.py",
+            "tests/test_v39_resilience.py",
+            "tests/test_v42_missing_form_answers.py",
+            "tests/test_v42_pipeline_recovery.py",
+            "tests/test_v43_success_accounts.py",
+            "tests/test_v44_resilience.py",
+        ]
+    )
+
+    def model_for(self, route: str) -> ModelConfig | None:
+        key = self.routing.get(route, "")
+        return self.models.get(key)
+
+    def preflight(self) -> list[str]:
+        """Configuration problems that should be reported loudly at startup.
+
+        A wrong model id or an unset key otherwise shows up as a 404 or 401 on
+        every recovery attempt, which reads like a broken recovery layer rather
+        than a broken config.
+        """
+        problems: list[str] = []
+        if not self.enabled:
+            return problems
+        cloudflare_account = str(
+            os.environ.get("CLOUDFLARE_ACCOUNT_ID") or ""
+        ).strip()
+        cloudflare_token = str(
+            os.environ.get("CLOUDFLARE_API_TOKEN")
+            or os.environ.get("CLOUDFLARE_API_KEY")
+            or ""
+        ).strip()
+        if bool(cloudflare_account) != bool(cloudflare_token):
+            problems.append(
+                "Cloudflare fallback needs both CLOUDFLARE_ACCOUNT_ID and "
+                "CLOUDFLARE_API_TOKEN"
+            )
+        elif cloudflare_account and not re.fullmatch(
+            r"[A-Za-z0-9_-]{8,128}", cloudflare_account
+        ):
+            problems.append("CLOUDFLARE_ACCOUNT_ID has an invalid format")
+        for route, key in self.routing.items():
+            # An empty route is an explicit provider opt-out, not a broken
+            # configuration. V88 uses this for the disabled local fallback.
+            if not str(key or "").strip():
+                continue
+            model = self.models.get(key)
+            if model is None:
+                problems.append(f"routing.{route} -> unknown model '{key}'")
+                continue
+            if not model.model:
+                problems.append(f"models.{key}.model is empty")
+            if not model.base_url:
+                problems.append(f"models.{key}.base_url is empty")
+            if "REPLACE" in model.base_url or "REPLACE" in model.model:
+                problems.append(
+                    f"models.{key} still contains a REPLACE placeholder"
+                )
+            if model.api_key_env and not model.api_key:
+                problems.append(
+                    f"models.{key} needs env var {model.api_key_env} "
+                    "(set it as a user environment variable, then open a new terminal)"
+                )
+        return problems
+
+
+def _as_bool(value: Any, default: bool) -> bool:
+    return bool(value) if isinstance(value, bool) else default
+
+
+def _env_enabled(name: str, default: bool = True) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return str(raw).strip().casefold() not in {"0", "false", "no", "off", "disabled"}
+
+
+def _ollama_openai_base_url(value: str) -> str:
+    base = str(value or "http://127.0.0.1:11434/v1").strip().rstrip("/")
+    return base if base.casefold().endswith("/v1") else f"{base}/v1"
+
+
+def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
+    """Build an AIConfig from the ``ai`` section, tolerating partial config."""
+    section = dict(raw or {})
+    config = AIConfig()
+    config.enabled = _as_bool(section.get("enabled"), False)
+    config.repair_db = str(section.get("repair_db") or config.repair_db)
+
+    trigger = dict(section.get("trigger") or {})
+    for name in TriggerConfig.__slots__:
+        if name in trigger:
+            setattr(config.trigger, name, int(trigger[name]))
+
+    budget = dict(section.get("budget") or {})
+    for name in BudgetConfig.__slots__:
+        if name in budget:
+            current = getattr(config.budget, name)
+            setattr(
+                config.budget,
+                name,
+                float(budget[name]) if isinstance(current, float)
+                else int(budget[name]),
+            )
+
+    autopilot = dict(section.get("autopilot") or {})
+    for name in AutopilotConfig.__slots__:
+        if name in autopilot:
+            current = getattr(config.autopilot, name)
+            setattr(
+                config.autopilot,
+                name,
+                float(autopilot[name]) if isinstance(current, float)
+                else int(autopilot[name]) if isinstance(current, int) and not isinstance(current, bool)
+                else _as_bool(autopilot[name], current),
+            )
+
+    vision = dict(section.get("vision") or {})
+    for name in VisionConfig.__slots__:
+        if name in vision:
+            current = getattr(config.vision, name)
+            setattr(
+                config.vision,
+                name,
+                float(vision[name])
+                if isinstance(current, float)
+                else _as_bool(vision[name], current),
+            )
+
+    learning = dict(section.get("learning") or {})
+    for name in LearningConfig.__slots__:
+        if name in learning:
+            current = getattr(config.learning, name)
+            setattr(
+                config.learning,
+                name,
+                int(learning[name])
+                if isinstance(current, int) and not isinstance(current, bool)
+                else _as_bool(learning[name], current),
+            )
+
+    source = dict(section.get("source_repair") or {})
+    for name in SourceRepairConfig.__slots__:
+        if name in source:
+            current = getattr(config.source_repair, name)
+            setattr(
+                config.source_repair,
+                name,
+                _as_bool(source[name], current) if isinstance(current, bool)
+                else int(source[name]) if isinstance(current, int)
+                else str(source[name]),
+            )
+
+    config.routing = {
+        str(k): str(v) for k, v in dict(section.get("routing") or {}).items()
+    }
+
+    for key, entry in dict(section.get("models") or {}).items():
+        entry = dict(entry or {})
+        model = ModelConfig(name=str(key))
+        for name in ModelConfig.__slots__:
+            if name in ("name", "api_key", "key_available"):
+                continue
+            if name in entry:
+                current = getattr(model, name)
+                value = entry[name]
+                if isinstance(current, bool):
+                    value = _as_bool(value, current)
+                elif isinstance(current, int) and not isinstance(current, bool):
+                    value = int(value)
+                elif isinstance(current, float):
+                    value = float(value)
+                else:
+                    value = str(value)
+                setattr(model, name, value)
+        config.models[str(key)] = model
+
+    # V76 compatibility upgrade. Existing installations already contain the
+    # Groq key/base URL but naturally do not yet have a Compound route. Inject
+    # a text-only last resort without replacing user configuration. An
+    # explicitly present empty ``routing.compound`` remains an opt-out.
+    # V97: Compound artık OTOMATİK enjekte edilmiyor.
+    #
+    # Kullanılmayan bir rota her çalıştırmada model listesini şişiriyor,
+    # router'a ölü dal ekliyor ve hata ayıklamayı zorlaştırıyordu. Gerçekten
+    # istenirse external_config.json'da routing.compound açıkça yazılır.
+    if os.environ.get("ENABLE_GROQ_COMPOUND") == "1" and "compound" not in config.routing:
+        groq_source = next(
+            (
+                model
+                for model in config.models.values()
+                if "api.groq.com" in str(model.base_url or "").casefold()
+            ),
+            None,
+        )
+        if groq_source is not None:
+            key = "groq_compound"
+            if key not in config.models:
+                config.models[key] = ModelConfig(
+                    name=key,
+                    provider="openai_compatible",
+                    base_url=groq_source.base_url,
+                    api_key_env=groq_source.api_key_env or "GROQ_API_KEY",
+                    model="groq/compound",
+                    rate_limit_group="groq/compound",
+                    temperature=0.1,
+                    max_completion_tokens=900,
+                    supports_vision=False,
+                    supports_reasoning=False,
+                    timeout_seconds=max(40.0, float(groq_source.timeout_seconds or 0.0)),
+                    response_mode="json_object",
+                    connect_timeout=groq_source.connect_timeout,
+                    read_timeout=max(60.0, float(groq_source.read_timeout or 0.0)),
+                )
+            config.routing["compound"] = key
+
+    # V77/V78 compatibility upgrade. Gemini is an independent multimodal fallback,
+    # so a Groq quota incident cannot suppress it. It is injected only when the
+    # process actually has a Gemini key; existing config files are never
+    # rewritten and an explicitly present empty route remains an opt-out.
+    if "gemini" not in config.routing and os.environ.get("GEMINI_API_KEY", ""):
+        gemini_source = next(
+            (
+                (key, model)
+                for key, model in config.models.items()
+                if "generativelanguage.googleapis.com" in
+                str(model.base_url or "").casefold()
+            ),
+            None,
+        )
+        if gemini_source is not None:
+            config.routing["gemini"] = gemini_source[0]
+        else:
+            key = "google_gemini_flash"
+            config.models[key] = ModelConfig(
+                name=key,
+                provider="openai_compatible",
+                base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+                api_key_env="GEMINI_API_KEY",
+                model=(
+                    str(os.environ.get("GEMINI_MODEL") or "gemini-3.7-flash")
+                    .strip()
+                ),
+                rate_limit_group=(
+                    str(os.environ.get("GEMINI_MODEL") or "gemini-3.7-flash")
+                    .strip()
+                ),
+                temperature=0.1,
+                max_completion_tokens=1400,
+                supports_vision=True,
+                supports_reasoning=True,
+                reasoning_format="",
+                # Gemini 3 always reasons internally.  A low effort still uses
+                # the strong model while preserving enough completion budget
+                # for the small structured JSON response.
+                reasoning_effort_normal="low",
+                reasoning_effort_difficult="low",
+                timeout_seconds=45.0,
+                response_mode="strict_json_schema",
+                connect_timeout=10.0,
+                read_timeout=60.0,
+            )
+            config.routing["gemini"] = key
+
+    # V78: a second, model-specific Google quota bucket.  The strong model is
+    # always tried first; Flash-Lite is only an outage/quota/invalid-response
+    # fallback and uses the same environment-only key.  An explicit empty
+    # route remains an opt-out and no config file is rewritten.
+    if "gemini_lite" not in config.routing and os.environ.get("GEMINI_API_KEY", ""):
+        key = "google_gemini_flash_lite"
+        lite_model = (
+            str(os.environ.get("GEMINI_LITE_MODEL") or "gemini-3.1-flash-lite")
+            .strip()
+        )
+        if key not in config.models:
+            strong = config.model_for("gemini")
+            config.models[key] = ModelConfig(
+                name=key,
+                provider="openai_compatible",
+                base_url=(
+                    strong.base_url if strong is not None
+                    else "https://generativelanguage.googleapis.com/v1beta/openai"
+                ),
+                api_key_env="GEMINI_API_KEY",
+                model=lite_model,
+                rate_limit_group=lite_model,
+                temperature=0.1,
+                max_completion_tokens=1200,
+                supports_vision=True,
+                supports_reasoning=True,
+                reasoning_format="",
+                reasoning_effort_normal="low",
+                reasoning_effort_difficult="low",
+                timeout_seconds=45.0,
+                response_mode="strict_json_schema",
+                connect_timeout=(strong.connect_timeout if strong is not None else 10.0),
+                read_timeout=(strong.read_timeout if strong is not None else 60.0),
+            )
+        config.routing["gemini_lite"] = key
+
+    # Normalize V77 in-memory Gemini definitions without rewriting the user's
+    # external_config.json.  This is limited to Google's endpoint and preserves
+    # explicit route opt-outs, model ids, keys, URLs and timeouts.
+    for route_name in ("gemini", "gemini_lite"):
+        google_model = config.model_for(route_name)
+        if google_model is None or "generativelanguage.googleapis.com" not in str(
+            google_model.base_url or ""
+        ).casefold():
+            continue
+        if google_model.response_mode in {"", "json_object"}:
+            google_model.response_mode = "strict_json_schema"
+        google_model.reasoning_format = ""
+        google_model.reasoning_effort_normal = "low"
+        google_model.reasoning_effort_difficult = "low"
+
+    # V86: optional independent high-capacity fallback. DeepSeek's API is
+    # OpenAI-compatible and credentials stay environment-only. Existing
+    # external_config.json files are not rewritten; an explicit empty route is
+    # still an opt-out. JSON object mode is deliberately used instead of a
+    # provider-coupled strict schema so a valid one-field decision is not lost
+    # to structured-output generation errors.
+    # V97: DeepSeek de yalnızca açıkça istenirse. Sadece anahtarın ortamda
+    # bulunması, o sağlayıcıyı kullanmak istendiği anlamına gelmez.
+    if (
+        os.environ.get("ENABLE_DEEPSEEK") == "1"
+        and "deepseek" not in config.routing
+        and os.environ.get("DEEPSEEK_API_KEY", "")
+    ):
+        key = "deepseek_v4_flash"
+        model_id = str(
+            os.environ.get("DEEPSEEK_MODEL") or "deepseek-v4-flash"
+        ).strip()
+        if key not in config.models:
+            config.models[key] = ModelConfig(
+                name=key,
+                provider="openai_compatible",
+                base_url=str(
+                    os.environ.get("DEEPSEEK_BASE_URL")
+                    or "https://api.deepseek.com"
+                ).strip().rstrip("/"),
+                api_key_env="DEEPSEEK_API_KEY",
+                model=model_id,
+                rate_limit_group=model_id,
+                temperature=0.1,
+                max_completion_tokens=700,
+                supports_vision=False,
+                supports_reasoning=False,
+                timeout_seconds=45.0,
+                response_mode="json_object",
+                connect_timeout=10.0,
+                read_timeout=60.0,
+            )
+        config.routing["deepseek"] = key
+
+    # V80: Cloudflare Workers AI has an independent quota/cooldown boundary.
+    # Credentials remain environment-only and the user's JSON is never
+    # rewritten.  CLOUDFLARE_API_KEY is accepted as a compatibility alias for
+    # users who named their API Token that way; the preferred name is TOKEN.
+    cloudflare_account = str(
+        os.environ.get("CLOUDFLARE_ACCOUNT_ID") or ""
+    ).strip()
+    cloudflare_token_env = (
+        "CLOUDFLARE_API_TOKEN"
+        if os.environ.get("CLOUDFLARE_API_TOKEN")
+        else "CLOUDFLARE_API_KEY"
+    )
+    cloudflare_token = str(os.environ.get(cloudflare_token_env) or "").strip()
+    if (
+        "cloudflare" not in config.routing
+        and cloudflare_account
+        and cloudflare_token
+        and re.fullmatch(r"[A-Za-z0-9_-]{8,128}", cloudflare_account)
+    ):
+        key = "cloudflare_workers_ai"
+        model_id = str(
+            os.environ.get("CLOUDFLARE_MODEL")
+            or "@cf/meta/llama-3.1-8b-instruct-fast"
+        ).strip()
+        config.models[key] = ModelConfig(
+            name=key,
+            provider="openai_compatible",
+            base_url=(
+                "https://api.cloudflare.com/client/v4/accounts/"
+                f"{cloudflare_account}/ai/v1"
+            ),
+            api_key_env=cloudflare_token_env,
+            model=model_id,
+            rate_limit_group="cloudflare-workers-ai",
+            temperature=0.1,
+            max_completion_tokens=900,
+            supports_vision=False,
+            supports_reasoning=False,
+            timeout_seconds=45.0,
+            response_mode="json_object",
+            connect_timeout=10.0,
+            read_timeout=60.0,
+        )
+        config.routing["cloudflare"] = key
+
+    # V88: the local model is a deliberate opt-in, never an automatic last
+    # resort.  Small CPU/GPU Ollama models can hold the ordered form loop for
+    # 90 seconds and still return lower-quality answers.  Require TWO explicit
+    # switches so an old persistent LOCAL_AI_ENABLED=1 left by V80 does not
+    # silently reactivate it after this update.
+    local_ai_requested = (
+        _env_enabled("LOCAL_AI_ENABLED", False)
+        and _env_enabled("LOCAL_AI_ALLOW_SLOW_FALLBACK", False)
+    )
+    if local_ai_requested:
+        configured_local_route = "local_backup" in config.routing
+        configured_local_key = str(config.routing.get("local_backup") or "").strip()
+        revive_disabled_route = not configured_local_route or not configured_local_key
+        local_key = configured_local_key or "local_qwen"
+        local_model = config.models.get(local_key)
+        unusable = (
+            local_model is None
+            or not str(local_model.base_url or "").strip()
+            or not str(local_model.model or "").strip()
+            or "replace_me" in str(local_model.base_url or "").casefold()
+            or "replace_me" in str(local_model.model or "").casefold()
+        )
+        if revive_disabled_route and unusable:
+            config.models[local_key] = ModelConfig(
+                name=local_key,
+                provider="ollama",
+                base_url=_ollama_openai_base_url(
+                    str(os.environ.get("OLLAMA_BASE_URL") or "")
+                ),
+                api_key_env="",
+                model=str(os.environ.get("OLLAMA_MODEL") or "auto").strip(),
+                rate_limit_group="local-ollama",
+                temperature=0.1,
+                max_completion_tokens=700,
+                supports_vision=False,
+                supports_reasoning=False,
+                disable_system_proxy=True,
+                timeout_seconds=90.0,
+                response_mode="json_object",
+                connect_timeout=2.0,
+                read_timeout=90.0,
+            )
+        if revive_disabled_route:
+            config.routing["local_backup"] = local_key
+    else:
+        config.routing["local_backup"] = ""
+
+    modules = section.get("regression_modules")
+    if isinstance(modules, list) and modules:
+        config.regression_modules = [str(m) for m in modules]
+
+    return config

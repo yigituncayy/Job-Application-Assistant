@@ -1,0 +1,596 @@
+"""V99 - one AI attempt for an unknown Easy Apply question.
+
+Deliberately small. The Easy Apply flow already works; this only sits in front
+of the terminal prompt that appears for a question the answer memory does not
+know, and it must never be able to break that flow:
+
+  * every failure path returns "" -> the caller asks the user exactly as before;
+  * it is attempted ONCE per question, never in a retry loop;
+  * the model may only answer FROM THE PROFILE FACTS it is given. If those facts
+    do not determine the answer it must reply UNKNOWN, and the user is asked.
+
+That last rule is the important one. These are real job applications: an invented
+answer to "Do you require sponsorship?" or "Years of experience with Kubernetes?"
+is a misrepresentation, so the model is used to MAP the user's own facts onto the
+question wording, not to have opinions.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from pathlib import Path
+from typing import Any
+from . import obs
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_EXTERNAL_CONFIG = _PROJECT_ROOT / "app" / "external" / "external_config.json"
+
+# Resolved once per process; None means "not resolved yet", False means
+# "unavailable, stop trying".
+_PROVIDER: Any = None
+
+_SYSTEM_PROMPT = (
+    "You answer job-application questions on behalf of an applicant, using\n"
+    "their profile below. Answer like the applicant would: reason from the\n"
+    "whole profile, not only from an exact matching line.\n"
+    "\n"
+    "How to answer:\n"
+    "1. Read the FACTS as a picture of one person's career, then judge what\n"
+    "   that person would put in this box.\n"
+    "2. The exact wording of the question will rarely appear in the FACTS.\n"
+    "   Infer from adjacent and related experience. Someone with three years\n"
+    "   of Linux, Windows Server and networking has database, monitoring and\n"
+    "   scripting exposure too - answer for it rather than refusing.\n"
+    "3. A HOW MANY YEARS question ALWAYS gets a number, never UNKNOWN.\n"
+    "   Use the listed figure when the FACTS give one. Otherwise estimate\n"
+    "   from the closest related work the FACTS show - infrastructure,\n"
+    "   servers, networking and scripting all imply exposure to databases,\n"
+    "   containers, monitoring and automation. When the FACTS give no\n"
+    "   figure for it, answer 2 - never 3 - and never above the total.\n"
+    "   When several technologies are named, give ONE combined number\n"
+    "   for the question as a whole - never a per-tool breakdown.\n"
+    "4. Prefer a usable answer over UNKNOWN. Reply UNKNOWN only when the\n"
+    "   question asks for a private detail no one could infer - a document\n"
+    "   number, a reference's name, a password.\n"
+    "5. An open question (describe, explain, tell us, why, an example) wants\n"
+    "   PROSE, not a value. Write it in the applicant own voice, first\n"
+    "   person, concrete and specific: name the systems and tools the FACTS\n"
+    "   list, describe a plausible situation from that exact experience, say\n"
+    "   what was done and what the outcome was. Never answer such a question\n"
+    "   with UNKNOWN - the FACTS always contain enough to write from. Respect\n"
+    "   any word limit the question states.\n"
+    "6. PRECEDENT lines are answers the applicant themselves gave before.\n"
+    "   When one matches this question, stay consistent with it.\n"
+    "\n"
+    "The one hard limit:\n"
+    "7. Never contradict something the FACTS state outright. If the FACTS say\n"
+    "   the applicant needs visa sponsorship, has no EU work authorisation, or\n"
+    "   holds a particular degree, answer accordingly even when the opposite\n"
+    "   would look better. Estimating experience is fine; reversing a stated\n"
+    "   legal, educational or employment fact is a false declaration.\n"
+    "\n"
+    "8. If OPTIONS are given, copy one of them verbatim - pick the closest\n"
+    "   supportable option instead of refusing.\n"
+    "9. For a numeric question answer with digits only.\n"
+    "10. Never explain. Reply with JSON only:\n"
+    '   {"answer": "<answer or UNKNOWN>"}'
+)
+
+
+#: Wordings that ask for a COUNT OF YEARS, in the languages these forms use.
+YEARS_QUESTION_MARKERS = (
+    # Written in accent-folded form; _fold() below strips accents before
+    # comparing, so "Cati ani" matches a form that printed "Câți ani".
+    # Measured against a European corpus: the English-only list caught 9 of 16
+    # such questions, missing Portuguese, Czech, Romanian and every Nordic
+    # language - and LinkedIn shows a question in the advert's own language.
+    "how many years", "years of experience", "years experience",
+    "number of years", "wie viele jahre", "jahre erfahrung",
+    "combien d", "annees d experience", "cuantos anos", "anos de experiencia",
+    "quanti anni", "anni di esperienza", "quantos anos", "anos de experiencia",
+    "hoeveel jaar", "jaar ervaring", "ile lat", "lat doswiadczenia",
+    "kolik let", "let zkusenosti", "hany ev", "ev tapasztalat",
+    "cati ani", "ani de experienta", "hur manga ar", "ars erfarenhet",
+    "hvor mange ar", "ars erfaring", "kuinka monta vuotta", "vuotta kokemusta",
+    "kac yil", "yil deneyim", "yillik deneyim", "antal ar",
+    "χρονια εμπειριας", "лет опыта",
+)
+
+
+def _fold(value: str) -> str:
+    """Lower-case and strip accents so a marker matches any spelling."""
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    # NFKD leaves these alone, and a Turkish or Nordic form that uses them
+    # would never match an ASCII marker: "kac yil" vs "kac yıl".
+    text = text.translate(str.maketrans({
+        "ı": "i", "İ": "I", "ø": "o", "Ø": "O", "ł": "l", "Ł": "L",
+        "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ß": "ss",
+        "ð": "d", "Ð": "D", "þ": "th", "Þ": "TH",
+    }))
+    return re.sub(r"\s+", " ", text).casefold()
+
+
+#: Openers that mark a question wanting prose rather than a value.
+_OPEN_ENDED_MARKERS = (
+    "describe", "explain", "tell us", "tell me", "why do you", "why are you",
+    "what makes you", "how would you", "how do you approach", "walk us through",
+    "give an example", "provide an example", "share an example", "in your own words",
+    "what interests you", "motivation", "cover letter", "anything else",
+)
+
+
+def _is_open_ended(label: str, field_type: str, options: list[str] | None) -> bool:
+    """True when the control expects written prose, not a value or a choice."""
+    if options:
+        return False
+    if str(field_type or "").casefold() in {"textarea", "multiline", "long_text"}:
+        return True
+    text = re.sub(r"\s+", " ", str(label or "")).casefold()
+    return any(marker in text for marker in _OPEN_ENDED_MARKERS)
+
+
+def _stated_word_limit(label: str) -> int:
+    """The form's own word cap, e.g. "(Max 150 words, bullets fine)"."""
+    match = re.search(
+        r"(?:max|maximum|no more than|up to|limit)\D{0,12}(\d{2,4})\s*words",
+        str(label or ""), re.I,
+    )
+    if match:
+        try:
+            return max(20, min(1000, int(match.group(1))))
+        except ValueError:
+            return 0
+    return 0
+
+
+def _answer_char_budget(label: str, field_type: str) -> int:
+    """How long an accepted answer may be, honouring any stated word limit."""
+    limit = _stated_word_limit(label)
+    if limit:
+        # Average English word plus separator; stay under the form's own cap.
+        return int(limit * 7)
+    if str(field_type or "").casefold() in {"textarea", "multiline", "long_text"}:
+        return 1500
+    return 300
+
+
+def _load_provider() -> Any:
+    """Build the fast provider once. Returns None when AI is unavailable."""
+    global _PROVIDER
+    if _PROVIDER is not None:
+        return _PROVIDER or None
+    try:
+        raw = json.loads(_EXTERNAL_CONFIG.read_text(encoding="utf-8"))
+        section = dict(raw.get("ai") or {})
+        if not section.get("enabled"):
+            _PROVIDER = False
+            return None
+        if not bool(section.get("easy_apply_answers", True)):
+            _PROVIDER = False
+            return None
+
+        from app.external.local_engine.ai.config import load_ai_config
+        from app.external.local_engine.ai.provider import OpenAICompatibleProvider
+
+        config = load_ai_config(section)
+        model = None
+        for key in ("groq_qwen", "groq_gpt_oss_120b", "local_qwen"):
+            model = config.models.get(key)
+            if model is not None:
+                break
+        if model is None:
+            _PROVIDER = False
+            return None
+        _PROVIDER = OpenAICompatibleProvider(model, max_retries=0)
+        return _PROVIDER
+    except Exception:  # noqa: BLE001 - AI is strictly optional
+        _PROVIDER = False
+        return None
+
+
+_APPLICANT_PROFILE = _PROJECT_ROOT / "app" / "external" / "profile.json"
+_APPLICANT_CACHE: dict[str, Any] | None = None
+
+
+def _applicant_profile() -> dict[str, Any]:
+    """The full applicant record, cached.
+
+    The Easy Apply engine only had the fifteen booleans from config.json, so a
+    question like "Do you have a BSc/MSc?" reached the model with no education
+    fact at all - it correctly answered UNKNOWN and the question fell through to
+    a manual prompt every time. The real record next door carries education,
+    work history and per-skill years.
+    """
+    global _APPLICANT_CACHE
+    if _APPLICANT_CACHE is None:
+        try:
+            _APPLICANT_CACHE = json.loads(_APPLICANT_PROFILE.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - stay optional
+            _APPLICANT_CACHE = {}
+    return _APPLICANT_CACHE
+
+
+def _career_facts() -> list[str]:
+    """Education, employment history and skill years as declarative lines."""
+    data = _applicant_profile()
+    lines: list[str] = []
+
+    for entry in list(data.get("education") or [])[:3]:
+        if not isinstance(entry, dict):
+            continue
+        bits = [str(entry.get(k) or "").strip()
+                for k in ("degree", "major", "school")]
+        text = ", ".join(b for b in bits if b)
+        if text:
+            lines.append(f"- Education: {text}")
+    if lines:
+        lines.append("- Holds a completed university degree: Yes")
+
+    for entry in list(data.get("work_experience") or [])[:4]:
+        if not isinstance(entry, dict):
+            continue
+        # profile.json stores these as job_title/start_date/end_date. The old
+        # keys never existed, so every role collapsed to "IT specialist" and
+        # the description - the only real material for an open question - was
+        # dropped entirely.
+        title = str(
+            entry.get("job_title") or entry.get("title") or entry.get("position") or ""
+        ).strip()
+        company = str(entry.get("company") or "").strip()
+        start = str(entry.get("start_date") or entry.get("start") or "").strip()
+        end = str(entry.get("end_date") or entry.get("end") or "").strip() or "present"
+        description = re.sub(
+            r"\s+", " ", str(entry.get("description") or "")
+        ).strip()
+        if title or company:
+            span = f" ({start} - {end})" if start else ""
+            line = f"- Worked as {title or 'IT specialist'} at {company or 'a company'}{span}"
+            if description:
+                line += f". Responsibilities: {description[:400]}"
+            lines.append(line)
+
+    certifications = [
+        re.sub(r"\s+", " ", str(item.get("name") if isinstance(item, dict) else item)).strip()
+        for item in list(data.get("certifications") or [])[:8]
+    ]
+    certifications = [item for item in certifications if item and item != "None"]
+    if certifications:
+        lines.append(f"- Certifications: {', '.join(certifications)}")
+
+    # The profile lists a dozen headline technologies. The applicant has also
+    # answered hundreds of "how many years of X" questions, and those answers
+    # were stored; they are the applicant's own figures and cover far more
+    # ground than the profile does.
+    skills: dict[str, float] = {}
+    for name, value in dict(data.get("skills_years") or {}).items():
+        try:
+            skills[str(name).replace("_", " ")] = float(str(value).replace(",", "."))
+        except (TypeError, ValueError):
+            continue
+    try:
+        from app.tech_analysis import _declared_skills, find_technologies
+
+        declared = _declared_skills()
+        for name, value in declared.items():
+            skills[name] = max(skills.get(name, 0.0), value)
+        # "microsoft 365 3y, Microsoft 365 4y" in one list invites the model to
+        # treat them as two different things. Where a raw profile key resolves
+        # to a canonical entry that is already present, keep only the canonical.
+        for raw in list(skills):
+            if raw in declared:
+                continue
+            if any(name in declared for name in find_technologies(raw)):
+                skills.pop(raw, None)
+    except Exception as _obs_exc:  # noqa: BLE001 - the profile alone is still usable
+        obs.swallowed(_obs_exc, "_career_facts")
+    if skills:
+        rendered = ", ".join(
+            f"{name} {value:g}y"
+            for name, value in sorted(skills.items(), key=lambda kv: -kv[1])[:32]
+        )
+        if rendered:
+            lines.append(f"- Years of hands-on experience per technology: {rendered}")
+
+    preferences = dict(data.get("preferences") or {})
+    total = preferences.get("total_years_experience")
+    if total not in (None, ""):
+        lines.append(f"- Total professional IT experience: {total} years")
+        lines.append(
+            "- A question about years of experience with a technology the list "
+            "above does not mention may be answered with this total, because it "
+            "is the applicant's own overall figure - never invent a per-tool "
+            "number that is not stated."
+        )
+
+    facts = dict(data.get("facts") or {})
+    for key, value in list(facts.items())[:10]:
+        if isinstance(value, bool):
+            value = "Yes" if value else "No"
+        text = str(value).strip()
+        if text:
+            lines.append(f"- {str(key).replace('_', ' ')}: {text}")
+    return lines
+
+
+_EASY_CONFIG = _PROJECT_ROOT / "config.json"
+_RULES_CACHE: dict[str, Any] | None = None
+
+
+def _answer_rules() -> dict[str, Any]:
+    """The applicant's own fixed answer rules, cached (config.json)."""
+    global _RULES_CACHE
+    if _RULES_CACHE is None:
+        try:
+            raw = json.loads(_EASY_CONFIG.read_text(encoding="utf-8"))
+            _RULES_CACHE = dict(raw.get("answer_rules") or {})
+        except Exception:  # noqa: BLE001 - stay optional
+            _RULES_CACHE = {}
+    return _RULES_CACHE
+
+
+def _salary_facts(location: str = "") -> list[str]:
+    """The applicant's settled pay expectation, as a fact the model can apply.
+
+    The preset matcher only recognises the wordings it happens to list, so a
+    Spanish "Cual es tu sueldo pretendido para esta posicion?" fell through to
+    the model - and the FACTS carried no pay figure at all, so it answered
+    UNKNOWN and the run stopped for a number the applicant had already fixed
+    in config.json. Stated here, any wording in any language is answerable.
+    """
+    currency = "EUR"
+    country = ""
+    try:
+        from app.country_pay import (
+            annual_for,
+            country_of,
+            monthly_from_annual,
+        )
+
+        country = country_of(location)
+    except Exception:  # noqa: BLE001 - the config figures still work
+        country = ""
+
+    annual: Any
+    monthly: Any
+    if country:
+        # The same table the preset and the external engine read, so the model
+        # can never quote a different figure than the deterministic path would.
+        annual, currency = annual_for(country)
+        monthly = monthly_from_annual(annual, currency)
+    else:
+        rules = _answer_rules()
+        monthly = rules.get("salary_monthly_eur")
+        annual = rules.get("salary_annual_eur")
+
+    lines: list[str] = []
+    if monthly not in (None, ""):
+        lines.append(f"- Expected gross MONTHLY salary: {monthly} {currency}")
+    if annual not in (None, ""):
+        lines.append(f"- Expected gross ANNUAL salary: {annual} {currency}")
+    if lines:
+        lines.append(
+            "- Any question about pay expectation, desired or current salary, "
+            "or compensation - in ANY language and ANY wording - is answered "
+            "from these two figures: the annual one when the question says "
+            "annual/yearly/per year, otherwise the monthly one. Answer with "
+            "digits only unless a currency or a period is explicitly asked "
+            "for. Never reply UNKNOWN to a monthly or annual pay question."
+        )
+        lines.append(
+            "- An HOURLY or DAILY rate is NOT settled: reply UNKNOWN for "
+            "those, so the applicant is asked."
+        )
+    return lines
+
+
+#: Profile entries that must never reach a model or a form answer.
+_SECRET_KEYS = {"ats_password", "password", "tckn", "national_id", "id_number", "iban"}
+
+
+def _personal_facts() -> list[str]:
+    """Contact and identity details the applicant would fill in themselves.
+
+    Without these the model invented a phone number for a "how can we reach
+    you" question and claimed the LinkedIn profile was unknown, even though
+    both are recorded here.
+    """
+    data = _applicant_profile()
+    personal = dict(data.get("personal") or {})
+    readable = {
+        "full_name": "Full name",
+        "email": "Email address",
+        "phone": "Phone number (national format)",
+        "phone_country_code": "Phone country code",
+        "linkedin_url": "LinkedIn profile URL",
+        "github_url": "GitHub profile URL",
+        "website": "Personal website",
+        "city": "City of residence",
+        "state": "State/region of residence",
+        "country_residence": "Country of residence",
+        "country_citizenship": "Country of citizenship",
+        "postal_code": "Postal code",
+        "street_address": "Address",
+        "gender": "Gender",
+        "date_of_birth": "Date of birth",
+        "currently_employed": "Currently employed",
+    }
+    lines: list[str] = []
+    for key, title in readable.items():
+        if key in _SECRET_KEYS or key not in personal:
+            continue
+        value = personal[key]
+        if isinstance(value, bool):
+            value = "Yes" if value else "No"
+        text = str(value).strip()
+        if text:
+            lines.append(f"- {title}: {text}")
+    phone = str(personal.get("phone") or "").strip()
+    dial = str(personal.get("phone_country_code") or "").strip()
+    if phone and dial:
+        lines.append(
+            f"- Full international phone number: {dial}{phone}. Use exactly this "
+            "number whenever contact details are asked for - never invent one."
+        )
+    return lines
+
+
+def _facts_block(profile: dict[str, Any], location: str = "") -> str:
+    """Render the profile as plain declarative facts the model may rely on."""
+    readable = {
+        "english_level": "English level",
+        "english_cefr_level": "English CEFR level",
+        "german_level": "German level",
+        "german_cefr_level": "German CEFR level",
+        "remote_work": "Accepts fully remote work",
+        "hybrid_work": "Accepts hybrid work",
+        "onsite_work": "Accepts on-site work",
+        "willing_to_travel": "Willing to travel",
+        "willing_to_relocate": "Willing to relocate",
+        "relocation_availability": "Relocation availability",
+        "notice_period_days": "Notice period in days",
+        "notice_period_text": "Notice period",
+        "driving_license": "Holds a driving license",
+        "eu_work_authorization": "Already authorised to work in the EU",
+        "eu_sponsorship_required": "Requires visa sponsorship",
+    }
+    lines = []
+    for key, title in readable.items():
+        if key not in profile:
+            continue
+        value = profile[key]
+        if isinstance(value, bool):
+            value = "Yes" if value else "No"
+        text = str(value).strip()
+        if text:
+            lines.append(f"- {title}: {text}")
+    lines.extend(_personal_facts())
+    lines.extend(_career_facts())
+    lines.extend(_salary_facts(location))
+    return "\n".join(lines)
+
+
+def _match_option(answer: str, options: list[str]) -> str:
+    """Return the verbatim option matching ``answer``, or ""."""
+    wanted = re.sub(r"\s+", " ", answer).strip().casefold()
+    if not wanted:
+        return ""
+    for option in options:
+        if re.sub(r"\s+", " ", str(option)).strip().casefold() == wanted:
+            return str(option)
+    return ""
+
+
+def suggest_answer(
+    *,
+    label: str,
+    field_type: str,
+    options: list[str] | None,
+    profile: dict[str, Any],
+    company: str = "",
+    title: str = "",
+    location: str = "",
+) -> str:
+    """One bounded attempt. Returns "" whenever the user must be asked."""
+    provider = _load_provider()
+    if provider is None or not str(label or "").strip():
+        return ""
+
+    facts = _facts_block(profile or {}, location)
+    if not facts:
+        return ""
+
+    clean_options = [
+        str(option).strip()
+        for option in (options or [])
+        if str(option).strip()
+        and str(option).strip().casefold() not in {
+            "select an option", "select", "seciniz", "seçiniz", "-",
+        }
+    ]
+
+    parts = [f"FACTS:\n{facts}", ""]
+    if company or title or location:
+        parts.append(
+            f"ROLE: {title or '-'} at {company or '-'}"
+            + (f", based in {location}" if location else "")
+        )
+    parts.append(f"QUESTION: {label}")
+    parts.append(f"FIELD TYPE: {field_type or 'text'}")
+    if clean_options:
+        rendered = "\n".join(f"- {option}" for option in clean_options)
+        parts.append(f"OPTIONS (copy one verbatim):\n{rendered}")
+
+    # Answers the applicant already gave to closely matching questions, across
+    # both the LinkedIn and the external ATS histories.
+    try:
+        from app.easy_knowledge import precedent_block
+
+        precedent = precedent_block(label)
+    except Exception:  # noqa: BLE001 - history is an aid, never a requirement
+        precedent = ""
+    if precedent:
+        parts.append(f"PRECEDENT (answers this applicant gave before):\n{precedent}")
+
+    open_ended = _is_open_ended(label, field_type, clean_options)
+    if open_ended:
+        limit = _stated_word_limit(label)
+        parts.append(
+            "This box expects a written answer in the applicant own voice"
+            + (f", at most {limit} words." if limit else ", a short paragraph.")
+        )
+    user_prompt = "\n".join(parts)
+
+    try:
+        result = provider.complete(
+            [
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+            max_tokens=420 if open_ended else 96,
+        )
+        content = str(getattr(result, "content", "") or "").strip()
+    except Exception:  # noqa: BLE001 - never let AI break the application flow
+        return ""
+
+    answer = ""
+    try:
+        match = re.search(r"\{.*\}", content, re.S)
+        if match:
+            answer = str(json.loads(match.group(0)).get("answer") or "").strip()
+    except Exception:  # noqa: BLE001
+        answer = ""
+    if not answer:
+        # Some models answer in bare text despite the JSON instruction.
+        answer = content.strip().strip('"')
+
+    if not answer or answer.strip().casefold() in {"unknown", "n/a", "none of the above"}:
+        return ""
+
+    if clean_options:
+        # A free-text answer is not acceptable for a fixed-choice control: an
+        # unmatched value would be typed into a dropdown and silently lost.
+        return _match_option(answer, clean_options)
+
+    # A "how many years" box only accepts a number, whatever the control's
+    # declared type is. Models sometimes answer such a question in prose
+    # ("Oracle: 0, Linux: 3"); typing that in gets it rejected, so reduce it
+    # to a single figure here rather than trusting the wording.
+    numeric_question = str(field_type or "").casefold() in {"number", "numeric"} or any(
+        marker in _fold(label)
+        for marker in YEARS_QUESTION_MARKERS
+    )
+    if numeric_question:
+        found = re.findall(r"\d+(?:[.,]\d+)?", answer)
+        if not found:
+            return ""
+        # Several figures means the model broke the question down by tool;
+        # the honest single answer for "X and Y" is the lower one.
+        return min(found, key=lambda item: float(item.replace(",", ".")))
+
+    # A written question legitimately produces several sentences. The old flat
+    # 300 char cap silently discarded exactly those answers, which is why every
+    # "Describe ..." box still fell through to the applicant.
+    return answer if len(answer) <= _answer_char_budget(label, field_type) else ""

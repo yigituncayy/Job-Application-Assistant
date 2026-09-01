@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+FieldKind = Literal[
+    "text",
+    "email",
+    "tel",
+    "url",
+    "password",
+    "textarea",
+    "number",
+    "date",
+    "file",
+    "select",
+    "combobox",
+    "radio",
+    "checkbox",
+    "checkbox_group",
+]
+
+
+
+@dataclass(slots=True)
+class JobContext:
+    job_id: str
+    title: str = ""
+    company: str = ""
+    location: str = ""
+    description: str = ""
+    linkedin_url: str = ""
+    external_url: str = ""
+    ats_name: str = "generic"
+
+
+@dataclass(slots=True)
+class DetectedField:
+    key: str
+    fingerprint: str
+    kind: FieldKind
+    label: str
+    options: list[str] = field(default_factory=list)
+    required: bool = False
+    value: str = ""
+    valid: bool = True
+    error: str = ""
+    context_text: str = ""
+    top: float = 0.0
+    frame_url: str = ""
+
+    @property
+    def answered(self) -> bool:
+        value = " ".join(str(self.value or "").casefold().split())
+        placeholders = {
+            "",
+            "select",
+            "select an option",
+            "select one",
+            "choose one",
+            "please choose",
+            "choose an option",
+            "please select",
+            "selecteer een optie",
+            "kies een optie",
+            "selecionar opcao",
+            "selecione uma opcao",
+            "selectionner une option",
+            "choisir une option",
+            "auswahlen",
+            "bitte wahlen",
+            "seleziona un opzione",
+            "scegli un opzione",
+            "seleccione una opcion",
+            "bir secenek sec",
+            "seciniz",
+        }
+        if value in placeholders:
+            return False
+        if self.kind == "number":
+            try:
+                float(value.replace(",", "."))
+            except ValueError:
+                # A numeric control containing non-numeric text is NOT safely
+                # answered. Treat it as unresolved so recovery/validation can
+                # handle the field instead of masking a classifier/answer bug.
+                return False
+        if self.kind == "checkbox":
+            # An unchecked optional checkbox is a valid final state. Required
+            # checkboxes must be checked to count as answered.
+            return value in {"yes", "true", "1", "checked"} or not self.required
+        if self.kind == "checkbox_group":
+            return bool(value) or not self.required
+        if self.kind in {"radio", "select", "combobox", "file"}:
+            return bool(value)
+        return bool(value) and self.valid
+
+
+@dataclass(slots=True)
+class AnswerRequest:
+    label: str
+    field_type: FieldKind
+    options: list[str]
+    required: bool
+    context_text: str = ""
+
+
+@dataclass(slots=True)
+class SubmissionResult:
+    status: str
+    message: str = ""
+    confirmation: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class FileBundle:
+    resume: Path
+    cover_letter_text: Path
+    cover_letter_file: Path | None
+    rule: str
+    detected_country: str
+
+
+@dataclass(slots=True)
+class ProgressSnapshot:
+    url: str
+    title: str
+    body_hash: str
+    field_count: int
+    unanswered_required: int
+    timestamp: float

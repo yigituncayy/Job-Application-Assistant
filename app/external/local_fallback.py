@@ -1,0 +1,2374 @@
+from __future__ import annotations
+
+import json
+import re
+import signal
+import threading
+from pathlib import Path
+from urllib.parse import urlparse, urlsplit
+from typing import Any
+
+from playwright.sync_api import BrowserContext, Page
+
+from .database import ExternalDatabase
+from .models import ExternalJob
+from .manual_tabs import (
+    TAB_ATS_APPLICATION,
+    TAB_CAREER_JOB,
+    TAB_IGNORE,
+    TAB_LINKEDIN_JOB,
+    TAB_UNKNOWN,
+    canonical_job_url,
+    inspect_open_tab,
+    linkedin_job_id,
+)
+from .manual_pause import ManualPauseController
+from .ats_router import detect_ats
+from .local_engine.answer_engine import play_soft_alert
+from .local_engine.ats.router import build_adapter
+from .local_engine.config import AppConfig
+from .local_engine.database import Database as LocalMemoryDatabase
+from .local_engine.utils import normalize_text, stable_hash
+from .local_engine.ai.config import load_ai_config
+from .local_engine.ai.runtime import RecoveryCoordinator, RecoveryRequest
+from .local_engine.debug_capture import DebugCapture
+from .local_engine.dom_utils import has_security_challenge
+from .local_engine.exceptions import (
+    ApplicationTimeout,
+    HotSkip,
+    ManualCheckpoint,
+    SkipCurrentJob,
+)
+from .local_engine.models import JobContext
+from .local_engine.manual_security import (
+    SECURITY_CHECKPOINT_CODES,
+    wait_for_security_clearance,
+)
+from .local_engine.profile import ProfileStore
+from .local_engine.submission_state import SubmissionSuccessDetector
+from .local_engine.utils import timed_console_input
+from .. import obs
+
+
+DEFAULT_COVER_LETTER = """Dear Hiring Manager,
+
+I am applying for the {{position}} opportunity at {{company}}. I am a Computer Engineer with hands-on experience in systems administration, network infrastructure, virtualization, Microsoft 365, Azure, cybersecurity, and technical support.
+
+In my recent and previous roles, I worked with Windows and Linux environments, Active Directory, Microsoft 365, VMware, Proxmox, server hardware, networking, firewalls, VPNs, endpoint security, monitoring tools, backup systems, and infrastructure automation. I am comfortable taking ownership of technical tasks from investigation through resolution, documenting solutions, and coordinating with internal teams and external providers.
+
+I am based in Türkiye and am actively seeking opportunities in Europe. I am willing to relocate, available to start immediately, and for roles outside Türkiye I would require employer support for the relevant visa and work-permit process. I am open to on-site, hybrid, and remote working arrangements.
+
+Thank you for considering my application.
+
+Kind regards,
+{{full_name}}
+"""
+
+
+class LocalFallbackProcessor:
+    """Isolated local ATS fallback for jobs Shortlist cannot handle.
+
+    The implementation is deliberately contained below app.external.local_engine.
+    It has its own answer-memory DB and never imports the Easy Apply state machine.
+    The main external tracking DB remains data/external_apply.db.
+    """
+
+    def __init__(
+        self,
+        context: BrowserContext,
+        tracking_db: ExternalDatabase,
+        config: dict[str, Any],
+        project_root: Path,
+    ) -> None:
+        self.context = context
+        self.tracking_db = tracking_db
+        self.config = config
+        self.project_root = project_root
+        self.local_cfg = dict(config.get("local_fallback", {}))
+        self.manual_tab_cfg = dict(config.get("manual_tabs", {}))
+        self.runtime_dir = project_root / "data" / "external_local_runtime"
+        self.runtime_dir.mkdir(parents=True, exist_ok=True)
+        self.debug = DebugCapture(project_root / "data" / "external_debug" / "local")
+        self._memory_db: LocalMemoryDatabase | None = None
+        self._last_capture_path = ""
+        self._hot_skip_event = threading.Event()
+        self._manual_pause = ManualPauseController()
+        if self._manual_pause.start():
+            print(
+                f"[MANUAL] {self._manual_pause.HOTKEY_LABEL}: "
+                "otomasyonu durdur / devam ettir (tarayıcı odaktayken de çalışır)"
+            )
+        elif self._manual_pause.error:
+            print(f"[MANUAL] global pause hotkey unavailable: {self._manual_pause.error}")
+        # Pages opened for the CURRENT job. The watchdog closes these to break
+        # a blocked Playwright call; a blocked sync call cannot be interrupted
+        # by a signal, but closing its target makes it raise immediately.
+        self._job_pages: list[Any] = []
+        self._watchdog: threading.Thread | None = None
+        self._watchdog_stop = threading.Event()
+        # AI recovery is entirely opt-in: with no "ai" config section this is
+        # disabled and every code path below behaves exactly as before.
+        self._ai = RecoveryCoordinator(
+            load_ai_config(config.get("ai")),
+            project_root=project_root,
+        )
+        print(
+            f"[AI] runtime {'ENABLED' if self._ai.enabled else 'DISABLED'} "
+            f"(config: {project_root / 'external_config.json'})"
+        )
+
+    def _return_to_linkedin_search(self) -> None:
+        """Bring the locked LinkedIn jobs search tab back to the foreground.
+
+        Local applications always run in a separate tab.  Returning focus here
+        prevents a successful ATS submission from leaving the scanner stranded
+        on the external confirmation page.
+        """
+        try:
+            candidates = []
+            for candidate in self.context.pages:
+                try:
+                    url = str(candidate.url or "").casefold()
+                    if not candidate.is_closed() and "linkedin.com/jobs/search" in url:
+                        candidates.append(candidate)
+                except Exception:
+                    continue
+            if candidates:
+                candidates[-1].bring_to_front()
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_return_to_linkedin_search")
+
+    def _abort_external_page(self, page: Any) -> None:
+        """Close every external page spawned by the current job and refocus LinkedIn.
+
+        ATS flows can replace the original tab, open OAuth/popups, or navigate
+        through an intermediate page.  Closing only the original ``page``
+        reference made Ctrl+C *look* handled in the console while the visible
+        application tab stayed open.  Hot-skip now closes all non-LinkedIn
+        pages in this browser context, then brings the locked Jobs search tab
+        back to the foreground.
+        """
+        pages = []
+        try:
+            pages = list(self.context.pages)
+        except Exception:
+            pages = [page] if page is not None else []
+
+        # Close the explicit job page first, then any popup/redirect pages that
+        # belong to the external application. Preserve all LinkedIn tabs.
+        ordered = []
+        if page is not None:
+            ordered.append(page)
+        ordered.extend(candidate for candidate in pages if candidate is not page)
+        for candidate in ordered:
+            try:
+                if candidate is None or candidate.is_closed():
+                    continue
+                url = str(candidate.url or '').casefold()
+                if 'linkedin.com/' in url:
+                    continue
+                try:
+                    candidate.close(run_before_unload=False)
+                except TypeError:
+                    candidate.close()
+                except Exception:
+                    try:
+                        candidate.close()
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_abort_external_page")
+            except Exception:
+                continue
+        self._return_to_linkedin_search()
+
+    def _install_hot_skip_handler(self):
+        """Install a Windows-safe current-job Ctrl+C cancellation handler.
+
+        Playwright's sync API is backed by greenlets and is NOT thread-safe.
+        Older builds tried to close Playwright Page objects from a watchdog
+        thread; that produced ``greenlet.error: cannot switch to a different
+        thread`` and left the scanner stranded between jobs.
+
+        The signal handler therefore does one thing only: set an Event.  The
+        main Playwright thread observes that Event at bounded poll points and
+        raises ``HotSkip`` (a BaseException), then performs all tab cleanup on
+        the same thread that owns Playwright.
+        """
+        self._hot_skip_event.clear()
+        self._job_pages = []
+        if threading.current_thread() is not threading.main_thread():
+            return None
+        try:
+            previous = signal.getsignal(signal.SIGINT)
+
+            def _hot_skip(_signum, _frame):
+                if not self._hot_skip_event.is_set():
+                    self._hot_skip_event.set()
+                    print("\n[HOT-SKIP] Ctrl+C alındı — mevcut ilan iptal ediliyor...")
+
+            signal.signal(signal.SIGINT, _hot_skip)
+            return previous
+        except Exception:
+            return None
+
+    def _start_watchdog(self) -> None:
+        # Kept as a compatibility no-op.  Never touch Playwright from a thread.
+        self._watchdog = None
+
+    def _force_close_job_pages(self) -> None:
+        # Main-thread only.  Callers use this from the HotSkip unwind path.
+        self._abort_external_page(None)
+
+    def _track_job_page(self, page: Any) -> None:
+        if page is not None and page not in self._job_pages:
+            self._job_pages.append(page)
+
+    def _check_hot_skip(self) -> int:
+        """Poll current-job cancellation and cooperatively honor manual pause.
+
+        The returned generation is ignored by adapters but consumed by
+        FormEngine.  A generation change means the user may have edited the
+        page while paused, so cached field/option observations are stale.
+        """
+        if self._hot_skip_event.is_set():
+            raise HotSkip()
+        while self._manual_pause.paused:
+            if self._hot_skip_event.is_set():
+                raise HotSkip()
+            self._manual_pause.wait(0.08)
+        return self._manual_pause.generation
+
+    def _stop_watchdog(self) -> None:
+        self._watchdog = None
+        self._job_pages = []
+
+    def _restore_hot_skip_handler(self, previous) -> None:
+        self._stop_watchdog()
+        if previous is None or threading.current_thread() is not threading.main_thread():
+            return
+        try:
+            signal.signal(signal.SIGINT, previous)
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_restore_hot_skip_handler")
+
+    def _ai_maintenance_boundary(self) -> None:
+        """Between-jobs boundary for source-repair maintenance.
+
+        Deliberately AFTER a job reaches a terminal state, never mid-form:
+        gating runs a full pytest sweep and must not block a live application.
+        """
+        try:
+            self._ai.run_maintenance()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[PATCH] maintenance boundary error: {type(exc).__name__}")
+
+    def _ai_recover(
+        self,
+        page: Any,
+        adapter: Any,
+        job: Any,
+        job_id: str,
+        *,
+        trigger: str,
+        status: str,
+        message: str,
+        attempts: int,
+        exception_name: str = "",
+    ) -> bool:
+        """Active AI recovery boundary with fresh-page re-observation.
+
+        V64 changes the recovery model from a single late model call into a
+        bounded *active page agent*. Each round observes the CURRENT DOM again,
+        can use vision after text ambiguity, executes only verified ephemeral
+        controls, and stops immediately once real progress is confirmed.
+        Security/MFA/CAPTCHA remain human-only.
+        """
+        if not getattr(self._ai, "enabled", False):
+            return False
+        try:
+            form = getattr(adapter, "form", None)
+            from urllib.parse import urlparse
+            current_url = str(getattr(page, "url", "") or "")
+            active_rounds = max(1, min(4, int(self.local_cfg.get("active_ai_recovery_rounds", 3))))
+            full_page_triggers = {
+                "required_fields_remaining",
+                "hard_required_fields_remaining",
+                "validation_error",
+                "ai_preflight_blocked",
+                "action_not_found",
+            }
+            for round_no in range(1, active_rounds + 1):
+                self._check_hot_skip()
+                request = RecoveryRequest(
+                    job_id=str(job_id),
+                    host=str(urlparse(current_url).hostname or ""),
+                    ats=str(getattr(job, "ats_name", "") or ""),
+                    stage=str(getattr(adapter, "stage", "") or ""),
+                    url=current_url,
+                    trigger=trigger,
+                    failure_message=message,
+                    adapter_status=status,
+                    exception_name=exception_name,
+                    deterministic_attempts=max(int(attempts), 2),
+                    # Validation/custom-widget incidents need the complete form
+                    # inventory, not only fields the extractor already believes
+                    # are unresolved. This is how Ashby-style custom radios and
+                    # location comboboxes become visible to the recovery agent.
+                    suspect_stored_answer=trigger in full_page_triggers,
+                    visual_ambiguity=trigger in full_page_triggers,
+                    known_facts=self._ai_known_facts(),
+                    allowed_fact_keys=None,
+                    recent_events=[
+                        f"active_recovery_round={round_no}/{active_rounds}",
+                        f"trigger={trigger}",
+                    ],
+                )
+                print(f"[ACTIVE-AI] round {round_no}/{active_rounds} trigger={trigger}; live page re-observed")
+                report = self._ai.attempt(
+                    page,
+                    form,
+                    request,
+                    adapter_can_resume=None,
+                )
+                print(
+                    f"[ACTIVE-AI] outcome={getattr(report, 'outcome', '')} "
+                    f"resumed={bool(getattr(report, 'resumed', False))}"
+                )
+                if bool(report.resumed):
+                    return True
+                outcome = str(getattr(report, "outcome", "") or "").casefold()
+                if outcome in {"not_triggered", "budget_exhausted", "manual_required"}:
+                    break
+                try:
+                    page.wait_for_timeout(250)
+                except Exception:
+                    break
+            return False
+        except Exception as exc:  # noqa: BLE001
+            # Recovery must never convert a recoverable failure into a crash.
+            print(f"[AI] recovery boundary error: {type(exc).__name__}: {exc}")
+            return False
+
+    def _ai_known_facts(self) -> dict[str, Any]:
+        """Return a deliberately bounded, flat set of applicant facts for AI.
+
+        ``_profile_data`` is nested under ``personal``/``preferences``.  The
+        previous implementation looked for preference names at the top level,
+        which meant the AI received an empty fact map in real applications.
+        Keep this flat and explicit: enough to reason about application fields,
+        but never credentials, phone/e-mail, street address or other secrets.
+        """
+        try:
+            profile = self._profile_data()
+        except Exception:  # noqa: BLE001
+            return {}
+
+        personal = dict(profile.get("personal") or {})
+        prefs = dict(profile.get("preferences") or {})
+        facts: dict[str, Any] = {}
+
+        personal_keys = (
+            "first_name", "last_name", "full_name",
+            "country_citizenship", "country_residence", "city", "state",
+            "current_position_title", "current_company", "current_employer",
+        )
+        preference_keys = (
+            "english_level", "english_cefr", "german_level", "german_cefr",
+            "remote_work", "hybrid_work", "onsite_work",
+            "willing_to_travel", "willing_to_relocate",
+            "permanent_employment", "start_availability",
+            "notice_period_days", "total_years_experience",
+            "driving_license", "salary_europe_annual_eur",
+            "eu_work_authorized", "requires_visa_sponsorship",
+            "nato_eu_security_clearance", "application_privacy_consent",
+            "future_opportunities_consent", "talent_pool_consent",
+            "marketing_opt_in", "marketing_consent",
+            "turkiye_work_authorized", "local_work_authorized",
+        )
+        for key in personal_keys:
+            value = personal.get(key)
+            if value not in (None, ""):
+                facts[key] = value
+        for key in preference_keys:
+            value = prefs.get(key)
+            if value not in (None, ""):
+                facts[key] = value
+
+        # Canonical aliases used by PROFILE/intent routing.  Values still come
+        # from the local profile; the model can only cite the key, never invent
+        # or rewrite the value.
+        if "willing_to_relocate" in facts:
+            facts["relocation_availability"] = facts["willing_to_relocate"]
+        if "start_availability" in facts:
+            facts["notice_period_text"] = facts["start_availability"]
+
+        # Current-employment truth is derived from dated work history, not from
+        # stale convenience keys. A former employer/title must never leak into
+        # a field labelled "Current company" or "Current title".
+        work_rows = list(profile.get("work_experience") or [])
+        current_rows = [row for row in work_rows if isinstance(row, dict) and bool(row.get("is_current"))]
+        facts["currently_employed"] = bool(current_rows)
+        if current_rows:
+            current = current_rows[0]
+            company = str(current.get("company") or "").strip()
+            title = str(current.get("job_title") or current.get("title") or "").strip()
+            if company:
+                facts["current_company"] = company
+                facts["current_employer"] = company
+            if title:
+                facts["current_position_title"] = title
+        else:
+            facts.pop("current_company", None)
+            facts.pop("current_employer", None)
+            facts.pop("current_position_title", None)
+
+        history_locations: list[str] = []
+        for row in [*work_rows, *list(profile.get("education") or [])]:
+            if not isinstance(row, dict):
+                continue
+            loc = str(row.get("location") or "").strip()
+            if loc and loc not in history_locations:
+                history_locations.append(loc)
+        if history_locations:
+            facts["history_locations"] = " | ".join(history_locations[:16])
+
+        # Skills/years are ordinary application facts and are useful for the
+        # most common unknown required questions. Keep them flat/bounded so the
+        # field resolver can map "years with VMware/Azure/etc." without seeing
+        # the whole CV.
+        skills = dict(profile.get("skills_years") or {})
+        for raw_key, value in list(skills.items())[:40]:
+            key = "years_" + str(raw_key).strip().casefold().replace(" ", "_")[:60]
+            if value not in (None, ""):
+                facts[key] = value
+
+        # V66 application-policy facts. Explicit profile values always win; the
+        # derived defaults reflect this project's established application policy
+        # and keep legal/consent decisions available even during provider outages.
+        residence = str(personal.get("country_residence") or "").casefold()
+        if residence in {"türkiye", "turkiye", "turkey"}:
+            facts.setdefault("turkiye_work_authorized", True)
+            facts.setdefault("eu_work_authorized", False)
+            facts.setdefault("requires_visa_sponsorship", True)
+        facts.setdefault("future_opportunities_consent", True)
+        facts.setdefault("marketing_opt_in", False)
+        return facts
+
+    def _career_knowledge_data(self) -> dict[str, Any]:
+        """Load optional local career evidence used for role-specific free text.
+
+        This is intentionally local-first. The application runner should not
+        depend on SharePoint/Drive/network availability just to answer a form.
+        A user can keep ``career_knowledge.json`` next to local_fallback.py or
+        at the project root; when absent, the normal profile/work history still
+        works unchanged.
+        """
+        candidates = [
+            Path(__file__).with_name("career_knowledge.json"),
+            self.project_root / "career_knowledge.json",
+        ]
+        for path in candidates:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                continue
+        return {}
+
+    def _ai_applicant_context(self) -> dict[str, Any]:
+        """Rich but credential-free applicant context for semantic answers."""
+        try:
+            profile = self._profile_data()
+        except Exception:  # noqa: BLE001
+            return {}
+        personal = dict(profile.get("personal") or {})
+        # Contact values are deterministic form facts and unnecessary for LLM
+        # reasoning; omit them from the semantic context.
+        for key in (
+            "email", "phone", "phone_country_code", "street_address",
+            "ats_password", "password", "gender",
+        ):
+            personal.pop(key, None)
+        context = {
+            "personal": personal,
+            "preferences": dict(profile.get("preferences") or {}),
+            "skills_years": dict(profile.get("skills_years") or {}),
+            "work_experience": list(profile.get("work_experience") or [])[:8],
+            "education": list(profile.get("education") or [])[:5],
+            "certifications": list(profile.get("certifications") or [])[:20],
+        }
+        career_knowledge = self._career_knowledge_data()
+        if career_knowledge:
+            context["career_knowledge"] = career_knowledge
+        return context
+
+    #: LinkedIn'in KENDİ Easy Apply modalının imzaları. External motor bunu
+    #: asla doldurmamalı: Easy Apply ayrı, izole bir prosestir.
+    _EASY_APPLY_MARKERS = (
+        "div[data-test-modal][role='dialog']",
+        ".jobs-easy-apply-modal",
+        "div.jobs-easy-apply-content",
+        "[data-test-modal-id='easy-apply-modal']",
+        ".jobs-linkedin-apply-modal",
+        "[class*='linkedin-apply'][role='dialog']",
+        "[class*='linkedin-apply'][aria-modal='true']",
+        "button[aria-label*='Easy Apply' i]",
+        "button[aria-label*='LinkedIn Apply' i]",
+    )
+
+    def _linkedin_easy_apply_detected(self, page: Any) -> str:
+        """Post-click guard for LinkedIn's native application experience.
+
+        This is intentionally independent from the scanner classifier.  If the
+        selected CTA was misclassified and LinkedIn stays on linkedin.com, the
+        External engine must prove that no native application UI opened before
+        it is allowed to build an ATS adapter.
+        """
+        try:
+            url = str(getattr(page, "url", "") or "")
+        except Exception:
+            return ""
+        host = urlparse(url).hostname or ""
+        if "linkedin.com" not in host.casefold():
+            return ""
+
+        # Give a newly opened React modal a short bounded hydration window.
+        for _ in range(4):
+            for selector in self._EASY_APPLY_MARKERS:
+                try:
+                    locator = page.locator(selector).first
+                    if locator.count() and locator.is_visible(timeout=180):
+                        return selector
+                except Exception:
+                    continue
+
+            try:
+                evidence = page.evaluate(
+                    r"""
+                    () => {
+                        const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                        const visible=el=>{
+                            if(!el) return false;
+                            const s=getComputedStyle(el), r=el.getBoundingClientRect();
+                            return s.display!=='none' && s.visibility!=='hidden'
+                                && r.width>40 && r.height>30;
+                        };
+
+                        // New LinkedIn Apply branding may keep old internal
+                        // classes, use new classes, or expose only a generic
+                        // Artdeco dialog. Detect the FORM CONTRACT, not a single
+                        // CSS name.
+                        const dialogs=[...document.querySelectorAll(
+                            '[role="dialog"],[aria-modal="true"],.artdeco-modal'
+                        )].filter(visible);
+
+                        for(const dialog of dialogs){
+                            const text=clean(dialog.innerText||'');
+                            const html=String(dialog.outerHTML||'').slice(0,120000);
+                            const branded=
+                                /linkedin\s+apply|easy\s+apply/i.test(text+' '+html);
+                            const applyInternals=
+                                /jobs[-_].*apply|easy[-_]?apply|linkedin[-_]?apply/i.test(html);
+                            const hasForm=!!dialog.querySelector(
+                                'input,textarea,select,[role="combobox"],form'
+                            );
+                            const hasFlowButton=[...dialog.querySelectorAll(
+                                'button,[role="button"]'
+                            )].some(btn=>
+                                /^(?:next|review|continue|submit(?: application)?|ileri|devam|gönder)$/i
+                                    .test(clean(btn.innerText||btn.getAttribute('aria-label')||''))
+                            );
+                            const applicationText=
+                                /contact info|resume|curriculum vitae|cover letter|additional questions|review your application/i
+                                    .test(text);
+                            if(
+                                branded
+                                || applyInternals
+                                || (hasForm && hasFlowButton && applicationText)
+                            ){
+                                return 'native-apply-dialog';
+                            }
+                        }
+
+                        // Last-resort post-click signal: if LinkedIn did not
+                        // navigate away and the selected job still exposes a
+                        // CTA explicitly branded LinkedIn Apply, External mode
+                        // must not touch the page.
+                        const rightApply=[...document.querySelectorAll(
+                            'button,a,[role="button"]'
+                        )].find(el=>{
+                            if(!visible(el)) return false;
+                            const r=el.getBoundingClientRect();
+                            if((r.left+r.width/2)<innerWidth*.47) return false;
+                            const t=clean([
+                                el.innerText,
+                                el.getAttribute('aria-label'),
+                                el.getAttribute('title')
+                            ].filter(Boolean).join(' '));
+                            return /\blinkedin\s+apply\b|\beasy\s+apply\b/i.test(t);
+                        });
+                        return rightApply ? 'native-apply-cta' : '';
+                    }
+                    """
+                )
+                if evidence:
+                    return str(evidence)
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_linkedin_easy_apply_detected")
+
+            try:
+                page.wait_for_timeout(120)
+            except Exception:
+                break
+        return ""
+
+
+    def _dismiss_easy_apply_modal(self, page: Any) -> None:
+        """Modalı kapat ki sıradaki ilan temiz bir sayfada başlasın."""
+        for selector in (
+            "button[aria-label*='Dismiss' i]",
+            "button[aria-label*='Kapat' i]",
+            "button[data-test-modal-close-btn]",
+        ):
+            try:
+                button = page.locator(selector).first
+                if button.count() and button.is_visible(timeout=300):
+                    button.click(timeout=1500)
+                    page.wait_for_timeout(200)
+                    break
+            except Exception:
+                continue
+        try:
+            page.keyboard.press("Escape")
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_dismiss_easy_apply_modal")
+
+    def _database_health_boundary(self) -> None:
+        """Check every External DB at a safe between-fields/jobs boundary.
+
+        A learning/audit database is never allowed to make a browser tab fail.
+        The DAO classes preserve a corrupt DB/WAL/SHM set and reopen a clean
+        schema.  Existing object references remain valid after recovery.
+        """
+        try:
+            self.tracking_db.ensure_healthy()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[DB-RECOVERY] tracking health check failed: {type(exc).__name__}: {exc}")
+        if self._memory_db is not None:
+            try:
+                self._memory_db.ensure_healthy()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[DB-RECOVERY] answer-memory health check failed: {type(exc).__name__}: {exc}")
+        ai_memory = getattr(self._ai, "memory", None)
+        if ai_memory is not None:
+            try:
+                ai_memory.ensure_healthy()
+            except Exception as exc:  # noqa: BLE001
+                # Learning is auxiliary. The form continues even if this
+                # diagnostic check itself cannot complete.
+                print(f"[DB-RECOVERY] AI-learning health check failed: {type(exc).__name__}: {exc}")
+
+    def _ai_resolve_form(
+        self, fields: Any, job: Any, job_id: str, page: Any
+    ) -> dict:
+        """Tüm görünür formu tek AI çağrısıyla cevapla."""
+        if not getattr(self._ai, "enabled", False):
+            return {}
+        try:
+            return self._ai.resolve_form_answers(
+                list(fields or []),
+                job_id=str(job_id),
+                ats=str(getattr(job, "ats_name", "") or ""),
+                host=str(urlparse(str(getattr(page, "url", "") or "")).hostname or ""),
+                known_facts=self._ai_known_facts(),
+                applicant_context=self._ai_applicant_context(),
+                job_context={
+                    "title": str(getattr(job, "title", "") or ""),
+                    "company": str(getattr(job, "company", "") or ""),
+                    "location": str(getattr(job, "location", "") or ""),
+                    "description": str(getattr(job, "description", "") or "")[:6000],
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[AI-BATCH] toplu cevap atlandı: {type(exc).__name__}: {exc}")
+            return {}
+
+    def _ai_resolve_field_action(
+        self, field: Any, form_state: dict[str, Any], job: Any, job_id: str, page: Any
+    ) -> dict[str, Any] | None:
+        """V66 full-form semantic planner -> one current-field action."""
+        if not getattr(self._ai, "enabled", False):
+            return None
+        try:
+            from urllib.parse import urlparse
+            url = str(getattr(page, "url", "") or "")
+            return self._ai.resolve_field_action(
+                field,
+                form_state,
+                job_id=str(job_id),
+                ats=str(getattr(job, "ats_name", "") or ""),
+                host=str(urlparse(url).hostname or ""),
+                known_facts=self._ai_known_facts(),
+                applicant_context=self._ai_applicant_context(),
+                job_context={
+                    "title": str(getattr(job, "title", "") or ""),
+                    "company": str(getattr(job, "company", "") or ""),
+                    "location": str(getattr(job, "location", "") or ""),
+                    "description": str(getattr(job, "description", "") or "")[:6000],
+                },
+                allowed_fact_keys=None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[FORM-AGENT] boundary error: {type(exc).__name__}: {exc}")
+            return None
+
+    def _record_manual_form_corrections(
+        self,
+        adapter: Any,
+        before_fields: list[Any],
+        job: Any,
+        job_id: str,
+        page: Any,
+    ) -> int:
+        """Learn only exact fields the user changed and the form now accepts."""
+        try:
+            after_fields = list(adapter.form.extract_fields())
+        except Exception:
+            return 0
+
+        def identity(field: Any) -> tuple[str, str]:
+            return (
+                normalize_text(str(getattr(field, "label", "") or "")),
+                str(getattr(field, "kind", "") or "").casefold(),
+            )
+
+        before_by_key = {identity(field): field for field in before_fields if identity(field)[0]}
+        learned = 0
+        host = str(urlparse(str(getattr(page, "url", "") or "")).hostname or "")
+        ats = str(getattr(job, "ats_name", "") or "")
+        from .local_engine.ai.form_agent_v2 import classify_intent
+
+        for current in after_fields:
+            prior = before_by_key.get(identity(current))
+            if prior is None or not bool(getattr(current, "answered", False)):
+                continue
+            if not bool(getattr(current, "valid", True)) or str(getattr(current, "error", "") or "").strip():
+                continue
+            old_value = str(getattr(prior, "value", "") or "").strip()
+            new_value = str(getattr(current, "value", "") or "").strip()
+            if not new_value or normalize_text(old_value) == normalize_text(new_value):
+                continue
+            # Only a previously blank/invalid/error field is a correction; do
+            # not treat unrelated browser autofill churn as human feedback.
+            if bool(getattr(prior, "answered", False)) and bool(getattr(prior, "valid", True)) and not str(getattr(prior, "error", "") or "").strip():
+                continue
+            if str(getattr(current, "kind", "") or "") in {
+                "select", "combobox", "radio", "checkbox", "checkbox_group"
+            }:
+                try:
+                    if not adapter.form._live_field_matches(current, new_value):
+                        continue
+                except Exception:
+                    continue
+            intent = classify_intent(
+                str(getattr(current, "label", "") or ""),
+                str(getattr(current, "context_text", "") or ""),
+                kind=str(getattr(current, "kind", "") or ""),
+                options=list(getattr(current, "options", []) or []),
+            )
+            try:
+                adapter.form.answer_engine.remember_verified_answer(
+                    label=str(getattr(current, "label", "") or ""),
+                    field_type=str(getattr(current, "kind", "") or ""),
+                    options=list(getattr(current, "options", []) or []),
+                    answer=new_value,
+                    context_text=str(getattr(current, "context_text", "") or ""),
+                    job=job,
+                    canonical_intent=intent,
+                    source="MANUAL_CORRECTION",
+                    confidence=1.0,
+                    evidence_level="MANUAL_CONFIRMED",
+                )
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_record_manual_form_corrections")
+            try:
+                self._ai.record_accepted_answer(
+                    current, new_value,
+                    {
+                        "source": "MANUAL_CORRECTION",
+                        "intent": intent,
+                        "confidence": 1.0,
+                        "evidence_level": "MANUAL_CONFIRMED",
+                    },
+                    job_id=str(job_id), host=host, ats=ats,
+                )
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_record_manual_form_corrections")
+            learned += 1
+        if learned:
+            print(f"[MANUAL-LEARN] accepted corrections persisted: {learned}")
+        return learned
+
+    def _ai_resolve_field(self, field: Any, job: Any, job_id: str, page: Any) -> str | None:
+        """Field-specific semantic AI: question -> known fact -> DOM answer.
+
+        This runs inside FormEngine before the generic page-recovery agent.
+        It means the model sees the actual question/options, not an unrelated
+        missing navigation button.
+        """
+        if not getattr(self._ai, "enabled", False):
+            return None
+        try:
+            from urllib.parse import urlparse
+            url = str(getattr(page, "url", "") or "")
+            return self._ai.resolve_field_answer(
+                field,
+                job_id=str(job_id),
+                ats=str(getattr(job, "ats_name", "") or ""),
+                host=str(urlparse(url).hostname or ""),
+                known_facts=self._ai_known_facts(),
+                applicant_context=self._ai_applicant_context(),
+                job_context={
+                    "title": str(getattr(job, "title", "") or ""),
+                    "company": str(getattr(job, "company", "") or ""),
+                    "location": str(getattr(job, "location", "") or ""),
+                    "description": str(getattr(job, "description", "") or "")[:6000],
+                },
+                allowed_fact_keys=None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[AI-FIELD] boundary error: {type(exc).__name__}: {exc}")
+            return None
+
+    def _ai_preflight_form(
+        self, page: Any, adapter: Any, job: Any, job_id: str, purpose: str
+    ) -> dict[str, Any]:
+        if not getattr(self._ai, "enabled", False):
+            return {"ready": True, "skipped": True}
+        try:
+            return self._ai.audit_form(
+                page, getattr(adapter, "form", None),
+                job_id=str(job_id),
+                ats=str(getattr(job, "ats_name", "") or ""),
+                stage=str(getattr(adapter, "stage", "") or ""),
+                purpose=str(purpose or "preflight"),
+                known_facts=self._ai_known_facts(),
+                applicant_context=self._ai_applicant_context(),
+                job_context={
+                    "title": str(getattr(job, "title", "") or ""),
+                    "company": str(getattr(job, "company", "") or ""),
+                    "location": str(getattr(job, "location", "") or ""),
+                    "description": str(getattr(job, "description", "") or "")[:6000],
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[AI-AUDIT] boundary error: {type(exc).__name__}: {exc}")
+            return {"ready": True, "error": str(exc)}
+
+    def _ai_click_page(
+        self, page: Any, adapter: Any, job: Any, job_id: str,
+        purpose: str, allow_final_submit: bool
+    ) -> dict[str, Any]:
+        if not getattr(self._ai, "enabled", False):
+            return {"executed": False}
+        try:
+            return self._ai.autopilot_click(
+                page, getattr(adapter, "form", None),
+                job_id=str(job_id),
+                ats=str(getattr(job, "ats_name", "") or ""),
+                stage=str(getattr(adapter, "stage", "") or ""),
+                purpose=str(purpose or "transition"),
+                allow_final_submit=bool(allow_final_submit),
+                known_facts=self._ai_known_facts(),
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[AI-CLICK] boundary error: {type(exc).__name__}: {exc}")
+            return {"executed": False, "reason": str(exc)}
+
+    def _ai_supervise_page(self, page: Any, adapter: Any, job: Any, job_id: str) -> dict[str, Any]:
+        if not getattr(self._ai, "enabled", False):
+            return {}
+        try:
+            return self._ai.supervise_page(
+                page,
+                getattr(adapter, "form", None),
+                job_id=str(job_id),
+                ats=str(getattr(job, "ats_name", "") or ""),
+                stage=str(getattr(adapter, "stage", "") or ""),
+                known_facts=self._ai_known_facts(),
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[AI-SUPERVISOR] boundary error: {type(exc).__name__}: {exc}")
+            return {}
+
+    def close(self) -> None:
+        try:
+            self._manual_pause.stop()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "close")
+        try:
+            self._ai.close()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "close")
+        if self._memory_db is not None:
+            self._memory_db.close()
+            self._memory_db = None
+
+    def process_job(self, linkedin_job_id: str) -> bool:
+        """Process exactly one LOCAL_PENDING job immediately."""
+        row = self.tracking_db.get_job(str(linkedin_job_id))
+        if row is None:
+            return False
+        status = str(row["status"] or "")
+        if status not in {"LOCAL_PENDING", "LOCAL_FAILED"}:
+            return status == "LOCAL_SUBMITTED"
+
+        title = str(row["title"] or "-")
+        company = str(row["company"] or "-")
+        print(f"\n[LOCAL NOW] {title} — {company}")
+
+        try:
+            return bool(self._run_one(row))
+        except (HotSkip, KeyboardInterrupt):
+            self.tracking_db.set_status(str(linkedin_job_id), "LOCAL_SKIPPED", "user hot-skip (Ctrl+C)")
+            print("\n[HOT-SKIP] Ctrl+C — mevcut ilan atlandı, sıradaki ilana geçiliyor.")
+            return False
+        except Exception as exc:  # noqa: BLE001
+            capture_path = self._last_capture_path
+            self._last_capture_path = ""
+            self.tracking_db.set_status(str(linkedin_job_id), "LOCAL_FAILED", str(exc))
+            self.tracking_db.log_event(
+                "local_unhandled_error",
+                f"{type(exc).__name__}: {exc}"
+                + (f" | debug={capture_path}" if capture_path else ""),
+                linkedin_job_id=str(linkedin_job_id),
+                level="ERROR",
+            )
+            print(f"Local hata: {type(exc).__name__}: {exc}")
+            if capture_path:
+                print(f"Debug: {capture_path}")
+            return False
+
+    def _confirm_tab_order(self, targets: list) -> list:
+        """Let the operator fix the processing order before anything is filled.
+
+        WHY THIS EXISTS (measured, not assumed):
+
+          context.pages          -> tab CREATION order
+          CDP /json/list         -> MOST-RECENTLY-USED order
+          tab-strip (visual) idx -> not exposed by CDP at all
+
+        Verified against Chromium: four tabs created AAA,BBB,CCC,DDD list as
+        DDD,CCC,BBB,AAA and reorder to DDD,BBB,CCC,AAA after focusing BBB then
+        DDD. Neither source is the left-to-right order the operator sees, and
+        dragging a tab changes the visual order without touching either one.
+
+        So the visual order cannot be derived - it has to be supplied. The
+        listing above is numbered; one keypress accepts it, otherwise the
+        operator types the real left-to-right order. Set
+        ``manual_tabs.order_prompt`` to false to always accept the listing.
+        """
+        if len(targets) < 2:
+            return targets
+        if not bool(self.manual_tab_cfg.get("order_prompt", True)):
+            return targets
+
+        print(
+            "\nSIRA: yukarıdaki liste sekme OLUŞTURMA sırasıdır; "
+            "tarayıcıdaki soldan-sağa sırayla aynı olmak zorunda değil."
+        )
+        print(
+            "  ENTER = listedeki sıra | r = ters | g = sekmeleri sırayla göster | "
+            "örn. 3,1,2 = kendi sıran (yazmadıkların sona eklenir)"
+        )
+        raw = ""
+        for _ in range(4):
+            try:
+                raw = input("Sıra: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print("[TAB] sıra girişi yok; listedeki sıra kullanılıyor.")
+                return targets
+            if raw.casefold() not in {"g", "goster", "göster", "show", "p"}:
+                break
+            # The tab-strip index is not exposed by CDP, so the operator cannot
+            # map "[3]" to a tab by reading the list alone. Flashing each tab in
+            # listed order makes the mapping visible in about a second per tab.
+            print("[TAB] sekmeler listedeki sırayla öne getiriliyor...")
+            for index, item in enumerate(targets, 1):
+                page = getattr(item, "page", None)
+                if page is None or page.is_closed():
+                    continue
+                try:
+                    page.bring_to_front()
+                except Exception:
+                    continue
+                print(f"   -> [{index}] {(item.title or item.url)[:80]}")
+                try:
+                    page.wait_for_timeout(900)
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_confirm_tab_order")
+
+        if not raw:
+            return targets
+        if raw.casefold() in {"r", "rev", "ters", "reverse"}:
+            print("[TAB] sıra TERS çevrildi.")
+            return list(reversed(targets))
+
+        picked: list = []
+        seen: set[int] = set()
+        for chunk in re.split(r"[\s,;]+", raw):
+            if not chunk:
+                continue
+            try:
+                index = int(chunk)
+            except ValueError:
+                print(f"[TAB] '{chunk}' sayı değil; yok sayıldı.")
+                continue
+            if not 1 <= index <= len(targets):
+                print(f"[TAB] {index} aralık dışı (1-{len(targets)}); yok sayıldı.")
+                continue
+            if index in seen:
+                continue
+            seen.add(index)
+            picked.append(targets[index - 1])
+
+        if not picked:
+            print("[TAB] geçerli sıra okunamadı; listedeki sıra kullanılıyor.")
+            return targets
+
+        # Never silently drop a tab the operator did not mention.
+        rest = [item for i, item in enumerate(targets, 1) if i not in seen]
+        ordered = picked + rest
+        print("[TAB] uygulanan sıra:")
+        for index, item in enumerate(ordered, 1):
+            print(f"   {index}. {(item.title or item.url)[:88]}")
+        return ordered
+
+    def process_open_tabs(self, *, close_when_done: bool | None = None) -> int:
+        """V57 MANUAL TAB BATCH.
+
+        Only the pages that existed when the mode started are root jobs. Pages
+        opened later by an ATS/OAuth flow belong to that root job and are never
+        rediscovered as another application.
+        """
+        if close_when_done is None:
+            close_when_done = bool(
+                self.manual_tab_cfg.get("close_successful_tabs", True)
+            )
+
+        # SEKME SIRASI.
+        #
+        # Playwright görsel sekme sırasını doğrudan vermez; context.pages
+        # OLUŞTURMA sırasını verir. Kullanıcı sekmeleri soldan sağa açtığı
+        # sürece bu ikisi aynıdır ve pratikte istenen davranış budur.
+        # Sıra yine de açıkça yazdırılır ki beklentiyle uyuşmazsa görülsün;
+        # tersi istenirse manual_tabs.tab_order = "right_to_left".
+        roots = [p for p in list(self.context.pages) if not p.is_closed()]
+        if str(self.manual_tab_cfg.get("tab_order", "left_to_right")).casefold() in {
+            "right_to_left", "rtl", "reverse"
+        }:
+            roots = list(reversed(roots))
+        root_set = set(roots)
+        inspected = []
+        for page in roots:
+            try:
+                target = inspect_open_tab(page)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[TAB] sınıflandırma hatası: {type(exc).__name__}: {exc}")
+                continue
+            inspected.append(target)
+
+        targets = [x for x in inspected if x.processable]
+        ignored = [x for x in inspected if x.kind == TAB_IGNORE]
+        unknown = [x for x in inspected if x.kind == TAB_UNKNOWN]
+
+        print("\n" + "=" * 76)
+        print("AÇIK SEKME MODU — V57")
+        print("Yalnız başlangıç snapshot'ındaki ilanlar işlenecek.")
+        print(f"Başvuru hedefi: {len(targets)} | Atlanan: {len(ignored)} | Belirsiz: {len(unknown)}")
+        print("=" * 76)
+
+        if targets:
+            for index, item in enumerate(targets, 1):
+                region = "TR" if item.region == "TURKIYE" else "?"
+                print(
+                    f"[{index}/{len(targets)}] {item.kind:<15} [{region}] "
+                    f"{(item.title or item.url)[:92]}"
+                )
+            targets = self._confirm_tab_order(targets)
+        if unknown:
+            print("\n[TAB] Pozitif başvuru kanıtı olmayan sekmeler güvenlik için işlenmeyecek:")
+            for item in unknown[:12]:
+                print(f"  - {item.url[:110]} ({item.reason})")
+
+        if not targets:
+            print("\nİşlenebilir ilan/başvuru sekmesi bulunamadı.")
+            return 0
+
+        completed = 0
+        for index, item in enumerate(targets, 1):
+            self._database_health_boundary()
+            page = item.page
+            if page.is_closed():
+                continue
+
+            print("\n" + "-" * 76)
+            print(f"[{index}/{len(targets)}] {item.url[:115]}")
+            print(f"[TAB] kind={item.kind} reason={item.reason} region={item.region}")
+            try:
+                page.bring_to_front()
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "process_open_tabs")
+
+            before_job_pages = set(self.context.pages)
+            success = False
+            try:
+                if item.kind == TAB_LINKEDIN_JOB:
+                    if not bool(self.manual_tab_cfg.get("include_linkedin_job_tabs", True)):
+                        print("[TAB] LinkedIn job tabs config ile kapalı — SKIP")
+                        continue
+                    success = self._process_linkedin_open_tab(item)
+                else:
+                    location = "Türkiye" if item.region == "TURKIYE" else ""
+                    success = self.process_open_tab(
+                        page,
+                        location=location,
+                        source_url=item.url,
+                        canonical_url=item.canonical_url,
+                    )
+
+                if success:
+                    completed += 1
+                    if bool(self.manual_tab_cfg.get("close_success_children", True)):
+                        self._close_owned_child_pages(before_job_pages, root_set)
+                    if close_when_done and not page.is_closed() and len(self.context.pages) > 1:
+                        try:
+                            page.close()
+                        except Exception as _obs_exc:
+                            obs.swallowed(_obs_exc, "process_open_tabs")
+                else:
+                    print("[TAB] Tamamlanmadı; sekme manuel kontrol için açık bırakıldı.")
+
+            except (HotSkip, KeyboardInterrupt):
+                print("\n[HOT-SKIP] Ctrl+C — bu root sekme atlandı, sıradakine geçiliyor.")
+            except Exception as exc:  # noqa: BLE001
+                print(f"Sekme hatası: {type(exc).__name__}: {exc}")
+
+            self._ai_maintenance_boundary()
+
+        print(f"\nAçık sekme modu tamamlandı. Başarılı: {completed}/{len(targets)}")
+        if unknown:
+            print(f"Belirsiz bırakılan sekme: {len(unknown)}")
+        return completed
+
+    def _process_linkedin_open_tab(self, target: Any) -> bool:
+        """Resolve exactly one user-selected LinkedIn job tab through V56 rules.
+
+        V56's positive-evidence invariant remains authoritative: a plain/unknown
+        Apply control is NEVER handed to the External ATS engine.
+        """
+        from .linkedin_scanner import ExternalLinkedInScanner
+
+        page = target.page
+        url = str(target.url or page.url or "")
+        job_id = linkedin_job_id(url) or f"manual_{stable_hash(canonical_job_url(url))[:16]}"
+
+        scanner = ExternalLinkedInScanner(
+            page,
+            self.tracking_db,
+            None,
+            self.config,
+            self.project_root,
+            local_handler=None,
+        )
+        scanner.search_page = page
+        # Empty template tells the V57 resolver to restore this exact user-owned
+        # tab URL if LinkedIn performs the external handoff in the same tab.
+        scanner.search_template_url = ""
+
+        info = scanner._detail_apply_snapshot()
+        kind = str(info.get("kind") or "none")
+        print(
+            f"[TAB-LI] CTA kind={kind} reason={info.get('reason') or '-'} "
+            f"text={info.get('text') or '-'}"
+        )
+        if kind != "external":
+            print("[TAB-LI] LinkedIn native/unknown Apply — External motor dokunmayacak.")
+            return False
+
+        resolved = scanner._resolve_external_from_selected_detail(job_id)
+        if not resolved:
+            print("[TAB-LI] External URL çözülemedi — sekme açık bırakıldı.")
+            return False
+
+        ats_page = self.context.new_page()
+        try:
+            ats_page.goto(
+                resolved,
+                wait_until="domcontentloaded",
+                timeout=min(int(self.local_cfg.get("navigation_timeout_ms", 15_000)), 12_000),
+            )
+            ats_page.wait_for_timeout(250)
+            region = "Türkiye" if target.region == "TURKIYE" else ""
+            success = self.process_open_tab(
+                ats_page,
+                location=region,
+                source_url=url,
+                canonical_url=canonical_job_url(url),
+            )
+            if success:
+                try:
+                    scanner._mark_linkedin_did_apply_yes()
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_process_linkedin_open_tab")
+                if bool(self.manual_tab_cfg.get("close_success_children", True)):
+                    try:
+                        if not ats_page.is_closed():
+                            ats_page.close()
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_process_linkedin_open_tab")
+            return bool(success)
+        except Exception:
+            # Failure/manual state stays visible for the user.
+            try:
+                ats_page.bring_to_front()
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_process_linkedin_open_tab")
+            raise
+
+    def _close_owned_child_pages(self, before_job_pages: set[Any], root_set: set[Any]) -> None:
+        """Close only pages created during a SUCCESSFUL root job.
+
+        On failures/manual checkpoints children remain open so the user can
+        inspect or finish the application. Pre-existing tabs are never touched.
+        """
+        for child in list(self.context.pages):
+            if child in before_job_pages or child in root_set:
+                continue
+            try:
+                if child.is_closed():
+                    continue
+                host = (urlparse(str(child.url or "")).hostname or "").casefold()
+                if "linkedin.com" in host:
+                    continue
+                child.close()
+            except Exception:
+                continue
+
+    def process_open_tab(
+        self,
+        page: Any,
+        *,
+        location: str = "",
+        source_url: str = "",
+        canonical_url: str = "",
+    ) -> bool:
+        """Process one root tab through the SAME Local ATS engine as LinkedIn mode."""
+        url = str(page.url or "")
+        canonical = canonical_url or canonical_job_url(source_url or url) or url
+        job_id = f"tab_{stable_hash(canonical)[:16]}"
+        try:
+            title = str(page.title() or "")[:180]
+        except Exception:
+            title = ""
+        host = urlparse(url).hostname or ""
+        try:
+            ats_name = str(detect_ats(url) or "generic")
+        except Exception:
+            ats_name = "generic"
+
+        try:
+            self.tracking_db.upsert_job(
+                ExternalJob(
+                    linkedin_job_id=job_id,
+                    linkedin_url=str(source_url or url),
+                    title=title or host,
+                    company=host,
+                    location=str(location or ""),
+                    external_url=url,
+                    final_url=url,
+                    ats=ats_name,
+                    route="manual_tab",
+                ),
+                status="LOCAL_PENDING",
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"      (tracking kaydı atlandı: {type(exc).__name__})")
+
+        # V60: direct/manual ATS tabs used to have an empty job description.
+        # That starved role-specific questions (why this role, troubleshooting
+        # examples, relevant experience) of the only job/page context available
+        # when the tab was opened directly rather than through LinkedIn.
+        try:
+            page_context = inspect_open_tab(page).body_preview
+        except Exception:
+            page_context = ""
+
+        row = {
+            "linkedin_job_id": job_id,
+            "linkedin_url": str(source_url or url),
+            "title": title or host,
+            "company": host,
+            "location": str(location or ""),
+            "ats": ats_name,
+            "final_url": url,
+            "external_url": url,
+            "description": str(page_context or "")[:6000],
+        }
+        return bool(self._run_one(row, page=page))
+
+    @classmethod
+    def _is_application_tab(cls, page: Any) -> bool:
+        """Compatibility wrapper retained for older tests/callers."""
+        try:
+            return bool(inspect_open_tab(page).processable)
+        except Exception:
+            return False
+
+    def process_pending(self, *, process_all: bool = False) -> int:
+        rows = self.tracking_db.list_by_status("LOCAL_PENDING", "LOCAL_MANUAL_REQUIRED", "LOCAL_FAILED")
+        if not rows:
+            return 0
+
+        print("\n" + "=" * 76)
+        print(f"LOCAL ATS FALLBACK — {len(rows)} ilan")
+        print("Bu motor Shortlist tarafından desteklenmeyen ATS'leri ayrı kodla işler.")
+        print("Easy Apply kodu bu aşamada import edilmez.")
+
+        completed = 0
+        for index, row in enumerate(rows, 1):
+            job_id = str(row["linkedin_job_id"])
+            title = str(row["title"] or "-")
+            company = str(row["company"] or "-")
+            ats = str(row["ats"] or "unknown")
+            url = str(row["final_url"] or row["external_url"] or "")
+
+            print("\n" + "-" * 76)
+            print(f"[{index}/{len(rows)}] {title} — {company}")
+            print(f"ATS: {ats} | URL: {url}")
+
+            if not process_all:
+                choice = input("[a] otomatik işle  [s] atla  [q] local kuyruğu bitir: ").strip().casefold()
+                if choice in {"q", "quit", "exit"}:
+                    break
+                if choice not in {"a", "apply", "e", "evet", "y", "yes"}:
+                    print("Atlandı; LOCAL_PENDING olarak kalıyor.")
+                    continue
+
+            try:
+                result = self._run_one(row)
+                if result:
+                    completed += 1
+            except (HotSkip, KeyboardInterrupt):
+                self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", "user hot-skip (Ctrl+C)")
+                print("\n[HOT-SKIP] Ctrl+C — mevcut ilan atlandı, sıradaki ilana geçiliyor.")
+                continue
+            except Exception as exc:  # noqa: BLE001 - one bad job must never
+                # stop the batch. _run_one captures the browser state BEFORE
+                # closing the page; here we only persist/report that artifact.
+                capture_path = self._last_capture_path
+                self._last_capture_path = ""
+                self.tracking_db.set_status(job_id, "LOCAL_FAILED", str(exc))
+                self.tracking_db.log_event(
+                    "local_unhandled_error",
+                    f"{type(exc).__name__}: {exc}" + (f" | debug={capture_path}" if capture_path else ""),
+                    linkedin_job_id=job_id,
+                    level="ERROR",
+                )
+                print(f"Local hata: {type(exc).__name__}: {exc}")
+                if capture_path:
+                    print(f"Debug: {capture_path}")
+
+            # Safe boundary: this job has reached a terminal state and no form
+            # call stack is live, so queued source-repair candidates may be
+            # gated here without stalling an application.
+            self._ai_maintenance_boundary()
+        return completed
+
+    def _run_one(self, row: Any, page: Any = None) -> bool:
+        # Install Ctrl+C only after cheap pre-job skip checks. Older builds
+        # installed it before Haystack/location/title early returns, leaking a
+        # stale SIGINT handler into later jobs.
+        hot_skip_previous = None
+        job_id = str(row["linkedin_job_id"])
+        final_url = str(row["final_url"] or row["external_url"] or "")
+        if not final_url.startswith(("http://", "https://")):
+            raise RuntimeError("Geçerli external URL yok")
+
+        company_norm = " ".join(str(row["company"] or "").casefold().split())
+        url_norm = final_url.casefold()
+        if "haystack" in company_norm or "haystack.cv" in url_norm:
+            self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", "skipped company: Haystack")
+            print("Local ilan atlandı: Haystack başvuruları kullanıcı tercihiyle kapalı.")
+            return False
+
+        title_norm = " ".join(str(row["title"] or "").casefold().split())
+        strong_skip = (
+            "schnupperpraktikum",
+            "schülerpraktikum",
+            "schulerpraktikum",
+            "schulpraktikum",
+            "school internship",
+            "pupil internship",
+            "ausbildung",
+            "auszubildende",
+            "apprenticeship",
+            "lehrstelle",
+        )
+        location_norm = " ".join(str(row["location"] or "").casefold().split())
+        if any(marker in location_norm for marker in ("greece", "yunanistan", "ελλάδα", "bulgaria", "bulgaristan", "българия")):
+            self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"skipped location: {row['location']}")
+            print(f"Local ilan atlandı: {row['location']} başvuruları kullanıcı tercihiyle kapalı.")
+            return False
+
+        if any(marker in title_norm for marker in strong_skip):
+            self.tracking_db.set_status(
+                job_id,
+                "LOCAL_SKIPPED",
+                "school/apprenticeship style role",
+            )
+            print(
+                "Local ilan atlandı: okul/çıraklık tipi başvuru hedef profile uygun değil."
+            )
+            return False
+
+        app_config, profile = self._build_runtime()
+        memory_db = self._get_memory_db(app_config)
+        self._database_health_boundary()
+        job = JobContext(
+            job_id=job_id,
+            title=str(row["title"] or ""),
+            company=str(row["company"] or ""),
+            location=str(row["location"] or ""),
+            linkedin_url=str(row["linkedin_url"] or ""),
+            external_url=final_url,
+            ats_name=str(row["ats"] or "generic"),
+        )
+        memory_db.upsert_job(job)
+        self.tracking_db.set_status(job_id, "LOCAL_IN_PROGRESS")
+
+        # Manuel sekme modunda sayfa ZATEN açık ve doğru ilanı gösteriyor:
+        # yeni sekme açıp yeniden gezinmek hem yavaş hem de kullanıcının
+        # oturum/çerez durumunu kaybettirir.
+        supplied_page = page is not None and not page.is_closed()
+        page = page if supplied_page else self.context.new_page()
+        self._last_capture_path = ""
+        # Track the page before the first navigation so the watchdog can close
+        # it: page.goto is the single longest blocking call in the whole job.
+        self._track_job_page(page)
+        hot_skip_previous = self._install_hot_skip_handler()
+        self._check_hot_skip()
+        page.set_default_timeout(min(int(self.local_cfg.get("action_timeout_ms", 12_000)), 3_000))
+        try:
+            if not supplied_page:
+                page.goto(
+                    final_url,
+                    wait_until="domcontentloaded",
+                    # 60s left Ctrl+C dead for a full minute on a slow ATS. A
+                    # bounded wait plus the watchdog keeps the worst case short;
+                    # genuinely slow pages still get the technical retry.
+                    timeout=min(
+                        int(self.local_cfg.get("navigation_timeout_ms", 15_000)),
+                        7_000,
+                    ),
+                )
+            page.wait_for_timeout(250)
+            job.external_url = page.url
+
+            # Easy Apply koruması: liste taraması bir ilanı External sanmış
+            # olabilir. Gerçek kanıt ancak Apply'a basıldıktan SONRA ortaya
+            # çıkıyor. Bu noktada LinkedIn'in kendi modalı açıksa External
+            # motor onu doldurmaya çalışmamalı; Easy Apply ayrı prosestir.
+            easy_marker = self._linkedin_easy_apply_detected(page)
+            if easy_marker:
+                print(
+                    f"      ! LinkedIn Easy Apply modalı tespit edildi "
+                    f"({easy_marker}); External işlem yapmayacak."
+                )
+                self._dismiss_easy_apply_modal(page)
+                memory_db.set_job_status(
+                    job_id, "NOT_EASY_APPLY",
+                    "LinkedIn Easy Apply modal detected after Apply click",
+                )
+                self.tracking_db.set_status(
+                    str(job_id), "NOT_EASY_APPLY",
+                    "Easy Apply — External motor atladı",
+                )
+                return False
+
+            self._ai.start_job(job_id)
+            max_technical = int(self.local_cfg.get("technical_retry_attempts", 2))
+            manual_attempt = 0
+            technical_attempt = 0
+
+            # V64: a recoverable/manual checkpoint owns the current tab until
+            # success or an EXPLICIT user skip. Never silently advance to the
+            # next job because a timer/manual-attempt counter expired.
+            while True:
+                self._check_hot_skip()
+                _adapter_t0 = __import__("time").perf_counter()
+                adapter = build_adapter(page, job, memory_db, profile, app_config, self.debug)
+                _adapter_ms = int((__import__("time").perf_counter() - _adapter_t0) * 1000)
+                if technical_attempt == 0 and manual_attempt == 0:
+                    print(f"[PERF] adapter build: {_adapter_ms}ms")
+                try:
+                    adapter.cancel_check = self._check_hot_skip
+                    # Manuel sekme modunda sayfa kullanıcı tarafından hazırlandı:
+                    # form açıksa Apply araması atlanır.
+                    adapter.assume_form_open = bool(supplied_page)
+                    adapter.form.cancel_check = self._check_hot_skip
+                    # Close the read side of the feedback loop. Adapters create
+                    # AnswerEngine before the AI coordinator is injected; wire
+                    # the verified knowledge/override stores explicitly so the
+                    # next matching form can use them with zero model calls.
+                    adapter.form.answer_engine.ai_knowledge = self._ai.knowledge
+                    adapter.form.answer_engine.ai_memory = self._ai.memory
+                    adapter.page_supervisor = (
+                        lambda _adapter=adapter, _job=job, _job_id=job_id, _page=page:
+                        self._ai_supervise_page(_page, _adapter, _job, _job_id)
+                    ) if self._ai.enabled else None
+                    adapter.ai_preflight = (
+                        lambda purpose="preflight", _adapter=adapter, _job=job, _job_id=job_id, _page=page:
+                        self._ai_preflight_form(_page, _adapter, _job, _job_id, purpose)
+                    ) if self._ai.enabled else None
+                    adapter.ai_action = (
+                        lambda purpose="transition", allow_final_submit=False, _adapter=adapter, _job=job, _job_id=job_id, _page=page:
+                        self._ai_click_page(_page, _adapter, _job, _job_id, purpose, allow_final_submit)
+                    ) if self._ai.enabled else None
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_run_one")
+                # Unknown required questions should reach the bounded AI layer
+                # before we stop for terminal/manual input. Deterministic known
+                # answers are still filled first by FormEngine.
+                try:
+                    adapter.form.defer_unknown_required_to_ai = bool(self._ai.enabled)
+                    adapter.form.ai_field_resolver = (
+                        lambda field, _job=job, _job_id=job_id, _page=page:
+                        self._ai_resolve_field(field, _job, _job_id, _page)
+                    ) if self._ai.enabled else None
+                    adapter.form.ai_answer_meta_provider = (
+                        lambda: dict(self._ai.last_answer_meta or {})
+                    ) if self._ai.enabled else None
+                    # V66: AI sees the whole form but plans exactly one current
+                    # field action. Old batch-answer execution is deliberately off.
+                    adapter.form.ai_form_resolver = None
+                    adapter.form.ai_field_action_resolver = (
+                        lambda field, form_state, _job=job, _job_id=job_id, _page=page:
+                        self._ai_resolve_field_action(field, form_state, _job, _job_id, _page)
+                    ) if self._ai.enabled else None
+                    # Reddedilen cevapları AI katmanına bildir (negatif kanıt).
+                    adapter.form.ai_reject_reporter = (
+                        lambda field, answer, error, _job=job, _job_id=job_id, _page=page:
+                        self._ai.record_rejected_answer(
+                            field, answer, error,
+                            job_id=str(_job_id),
+                            host=str(urlparse(str(getattr(_page, "url", "") or "")).hostname or ""),
+                            ats=str(getattr(_job, "ats_name", "") or ""),
+                        )
+                    ) if self._ai.enabled else None
+                    adapter.form.ai_accept_reporter = (
+                        lambda field, answer, meta, _job=job, _job_id=job_id, _page=page:
+                        self._ai.record_accepted_answer(
+                            field, answer, meta,
+                            job_id=str(_job_id),
+                            host=str(urlparse(str(getattr(_page, "url", "") or "")).hostname or ""),
+                            ats=str(getattr(_job, "ats_name", "") or ""),
+                        )
+                    ) if self._ai.enabled else None
+                    # V70: repeatable collections (Language/Proficiency, etc.) need
+                    # the same canonical profile object as the AI/policy layer.
+                    # Keep this deterministic and local; no LLM call is needed.
+                    adapter.form.profile_data = self._profile_data()
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_run_one")
+                memory_db.upsert_job(job)
+                try:
+                    result = adapter.run()
+                    memory_db.set_job_status(job_id, result.status, result.message)
+                    memory_db.record_submission(
+                        job_id,
+                        result.status,
+                        result.message,
+                        result.confirmation,
+                        result.metadata,
+                    )
+
+                    if result.status == "REDIRECTED":
+                        new_url = str(result.metadata.get("url") or page.url or "").strip()
+                        if new_url.startswith(("http://", "https://")):
+                            job.external_url = new_url
+                            job.ats_name = detect_ats(new_url)
+                            self.tracking_db.set_resolution(
+                                job_id,
+                                external_url=new_url,
+                                final_url=new_url,
+                                ats=job.ats_name,
+                                route="local_pending",
+                            )
+                            print(f"Local handoff -> {job.ats_name}: {new_url}")
+
+                            # REDIRECTED used to update only the DB/job object and
+                            # immediately rebuild the adapter while the actual
+                            # browser page could still be LinkedIn.  That made the
+                            # rebuild fall straight back into LinkedInHandoff and
+                            # appear to hang on a visibly-present Apply button.
+                            try:
+                                current_host = (urlsplit(str(page.url or "")).hostname or "").casefold()
+                                target_host = (urlsplit(new_url).hostname or "").casefold()
+                            except Exception:
+                                current_host = ""
+                                target_host = ""
+                            if (
+                                target_host
+                                and "linkedin.com" not in target_host
+                                and (current_host != target_host or "linkedin.com" in current_host)
+                            ):
+                                self._check_hot_skip()
+                                page.goto(
+                                    new_url,
+                                    wait_until="domcontentloaded",
+                                    timeout=min(int(self.local_cfg.get("navigation_timeout_ms", 15_000)), 7_000),
+                                )
+                                page.wait_for_timeout(500)
+                                self._check_hot_skip()
+                            technical_attempt = 0
+                            continue
+
+                    if result.status == "SUBMITTED":
+                        # Adapter/AI saying SUBMITTED is not enough.  Persist an
+                        # application only when the CURRENT ATS page itself shows
+                        # strong success/confirmation evidence.  This prevents
+                        # Apply clicks, navigation, pending screens or optimistic
+                        # AI classifications from poisoning the applied-job DB.
+                        try:
+                            evidence = SubmissionSuccessDetector.assess_page(
+                                page,
+                                submitted=True,
+                            )
+                        except Exception as verify_exc:
+                            evidence = None
+                            print(
+                                "[SUBMIT-VERIFY] success-screen verification failed: "
+                                f"{type(verify_exc).__name__}: {verify_exc}"
+                            )
+
+                        if evidence is None or not evidence.confirmed:
+                            reasons = [] if evidence is None else list(evidence.reasons)
+                            score = -1 if evidence is None else int(evidence.score)
+                            message = (
+                                "Adapter SUBMITTED dedi fakat ATS başarı ekranı "
+                                f"doğrulanmadı (score={score}, reasons={reasons})."
+                            )
+                            self.tracking_db.set_status(job_id, "LOCAL_UNCONFIRMED", message)
+                            self.tracking_db.log_event(
+                                "submitted_rejected_without_success_screen",
+                                message,
+                                linkedin_job_id=job_id,
+                                level="WARNING",
+                            )
+                            print(f"[SUBMIT-VERIFY] REDDEDİLDİ — {message}")
+                            return False
+
+                        # Only this independently confirmed success screen may
+                        # promote answers staged during local DOM fills.  The
+                        # filler itself cannot distinguish a merely displayed
+                        # value from an ATS-accepted application.
+                        try:
+                            promoted = adapter.form.confirm_application_accepted()
+                            if promoted:
+                                print(f"[FEEDBACK] submission proof promoted={promoted}")
+                        except Exception as learn_exc:
+                            print(
+                                "[FEEDBACK] submission promotion skipped: "
+                                f"{type(learn_exc).__name__}: {learn_exc}"
+                            )
+
+                        # V104. Keep the DOM of a CONFIRMED success too, not
+                        # only of failures. Every capture is a regression
+                        # fixture: the Keka/Workday/skeeled defects were all
+                        # diagnosed by replaying saved HTML, and a corpus of
+                        # forms that DID work is what proves a change did not
+                        # break them.
+                        try:
+                            self.debug.capture(
+                                page,
+                                job=job,
+                                stage="submitted_ok",
+                                extra={"score": getattr(evidence, "score", None)},
+                            )
+                        except Exception as _obs_exc:
+                            obs.swallowed(_obs_exc, "_run_one")
+                        verified_message = result.message or "ATS başarı ekranı doğrulandı"
+                        # V109. This called mark_verified_submitted(), which
+                        # ExternalDatabase has never had. A CONFIRMED submission
+                        # therefore crashed on the way to being recorded:
+                        #   [SUBMIT-VERIFY] EARLY SUCCESS - score=310
+                        #   AttributeError: 'ExternalDatabase' object has no
+                        #   attribute 'mark_verified_submitted'
+                        # The job stayed unmarked, the runner fell into its
+                        # exception-recovery path and re-analysed a page whose
+                        # application was already sent - which is why submitted
+                        # applications were never recognised as submitted.
+                        #
+                        # set_status() is the real API and already stamps
+                        # applied_at for LOCAL_SUBMITTED.
+                        self.tracking_db.set_status(job_id, "LOCAL_SUBMITTED")
+                        self.tracking_db.log_event(
+                            "local_submitted",
+                            verified_message
+                            + f" | score={evidence.score} reasons={evidence.reasons}",
+                            linkedin_job_id=job_id,
+                        )
+                        print(
+                            "[SUBMIT-VERIFY] ONAYLANDI — "
+                            f"score={evidence.score} reasons={evidence.reasons}"
+                        )
+                        print(f"LOCAL SONUÇ: SUBMITTED — {verified_message}")
+                        return True
+
+                    if result.status in {"UNCONFIRMED", "FAILED"} and technical_attempt < max_technical:
+                        technical_attempt += 1
+                        try:
+                            capture = self.debug.capture(
+                                page,
+                                job=job,
+                                stage="technical_result_retry",
+                                error=RuntimeError(result.message or result.status),
+                                extra={"technical_attempt": technical_attempt, "status": result.status},
+                            )
+                            print(
+                                f"Local teknik recovery {technical_attempt}/{max_technical}: "
+                                f"{result.status}; yeniden analiz ediliyor. Debug: {capture}"
+                            )
+                        except Exception:
+                            print(
+                                f"Local teknik recovery {technical_attempt}/{max_technical}: "
+                                f"{result.status}; yeniden analiz ediliyor."
+                            )
+                        page.wait_for_timeout(700)
+                        continue
+
+                    if self._ai_recover(
+                        page,
+                        adapter,
+                        job,
+                        job_id,
+                        trigger="adapter_unconfirmed",
+                        status=result.status,
+                        message=result.message or "",
+                        attempts=technical_attempt,
+                    ):
+                        # Verified progress on the SAME live page: rebuild the
+                        # adapter and let deterministic automation continue.
+                        technical_attempt = 0
+                        continue
+
+                    self.tracking_db.set_status(job_id, "LOCAL_UNCONFIRMED", result.message)
+                    print(f"LOCAL SONUÇ: {result.status} — {result.message}")
+                    return False
+
+                except ManualCheckpoint as exc:
+                    checkpoint_code = str(getattr(exc, "code", "manual_required") or "manual_required")
+
+                    # A CAPTCHA may mount between the adapter's last DOM read
+                    # and this exception.  Promote any live challenge before
+                    # action_not_found/navigation recovery can refresh, rescan
+                    # or close the user-owned ATS tab.
+                    try:
+                        live_security = str(has_security_challenge(page) or "").strip()
+                    except Exception:
+                        live_security = ""
+                    if live_security and checkpoint_code not in SECURITY_CHECKPOINT_CODES:
+                        exc = ManualCheckpoint(
+                            "CAPTCHA/güvenlik doğrulamasını aynı tarayıcı sekmesinde manuel tamamla.",
+                            code=live_security,
+                            recoverable=False,
+                        )
+                        checkpoint_code = live_security
+                        print(f"[SECURITY-HOLD] live challenge promoted: {live_security}")
+
+                    # Some FormEngine failures are surfaced as ManualCheckpoint only
+                    # because deterministic field recovery is exhausted.  They are
+                    # technical/DOM recovery opportunities, not human/security
+                    # checkpoints.  Give the bounded AI recovery layer one chance
+                    # BEFORE falling back to the existing manual workflow.
+                    # Security/MFA/CAPTCHA/missing-fact checkpoints never enter here.
+                    navigation_checkpoint_codes = {
+                        "action_not_found",
+                        "siemens_apply_not_found",
+                        "siemens_action_not_found",
+                        "siemens_continue_missing",
+                        "join_apply_not_found",
+                        "linkedin_external_control_not_found",
+                        "linkedin_external_redirect_not_resolved",
+                        "account_gate_unknown",
+                        "account_create_action_not_found",
+                    }
+                    # When the LinkedIn scanner could not resolve the external URL,
+                    # the handoff page itself is the unknown obstacle.  Do not burn
+                    # two blind DOM retries: let page-level AI inspect/click it now.
+                    immediate_ai_navigation_codes = {
+                        "linkedin_external_control_not_found",
+                        "linkedin_external_redirect_not_resolved",
+                    }
+                    if (
+                        checkpoint_code in immediate_ai_navigation_codes
+                        and getattr(exc, "recoverable", True)
+                        and self._ai_recover(
+                            page, adapter, job, job_id,
+                            trigger=checkpoint_code,
+                            status="MANUAL_CHECKPOINT",
+                            message=str(exc),
+                            attempts=max_technical,
+                            exception_name=type(exc).__name__,
+                        )
+                    ):
+                        print(f"[AI] {checkpoint_code} immediate recovery verified; adapter yeniden analiz ediliyor.")
+                        technical_attempt = 0
+                        continue
+
+                    # Other navigation controls can still get bounded local retries.
+                    if checkpoint_code in navigation_checkpoint_codes and technical_attempt < max_technical:
+                        technical_attempt += 1
+                        print(
+                            f"Local navigation recovery {technical_attempt}/{max_technical}: "
+                            f"{checkpoint_code}; DOM yeniden taranıyor."
+                        )
+                        page.wait_for_timeout(700)
+                        continue
+
+                    ai_recoverable_codes = {
+                        # Field/semantic blockers.
+                        "field_unrecoverable",
+                        "semantic_field_unknown",
+                        "required_fields_remaining",
+                        "hard_required_fields_remaining",
+                        "validation_error",
+                        "ai_preflight_blocked",
+                        # Navigation / custom-component blockers.
+                        "action_not_found",
+                        "siemens_apply_not_found",
+                        "siemens_required_fields",
+                        "siemens_action_not_found",
+                        "siemens_resume_input_missing",
+                        "siemens_continue_missing",
+                        "join_apply_not_found",
+                        "linkedin_external_control_not_found",
+                        "linkedin_external_redirect_not_resolved",
+                        "account_gate_unknown",
+                        "account_create_action_not_found",
+                    }
+                    if (
+                        checkpoint_code in ai_recoverable_codes
+                        and getattr(exc, "recoverable", True)
+                        and self._ai_recover(
+                            page,
+                            adapter,
+                            job,
+                            job_id,
+                            trigger=checkpoint_code,
+                            status="MANUAL_CHECKPOINT",
+                            message=str(exc),
+                            # FormEngine has already exhausted its own deterministic
+                            # per-field recovery.  Mark the outer deterministic budget
+                            # exhausted so RecoveryCoordinator does not reject the call.
+                            attempts=max(max_technical, technical_attempt),
+                            exception_name=type(exc).__name__,
+                        )
+                    ):
+                        print(f"[AI] {checkpoint_code} recovery verified; deterministic adapter yeniden analiz ediliyor.")
+                        technical_attempt = 0
+                        continue
+
+                    # Unknown future recoverable checkpoints should not become
+                    # automatic job skips merely because their code is absent from a
+                    # static list. Security/auth verification stays human-only; other
+                    # recoverable DOM/account failures get bounded retry + AI first.
+                    manual_only_codes = set(SECURITY_CHECKPOINT_CODES) | {
+                        "fixed_password_not_configured",
+                    }
+                    if (
+                        getattr(exc, "recoverable", True)
+                        and checkpoint_code not in manual_only_codes
+                        and checkpoint_code not in ai_recoverable_codes
+                    ):
+                        if technical_attempt < max_technical:
+                            technical_attempt += 1
+                            print(
+                                f"Local generic recovery {technical_attempt}/{max_technical}: "
+                                f"{checkpoint_code}; aynı ilan yeniden analiz ediliyor."
+                            )
+                            page.wait_for_timeout(500)
+                            continue
+                        if self._ai_recover(
+                            page, adapter, job, job_id,
+                            trigger=checkpoint_code,
+                            status="MANUAL_CHECKPOINT",
+                            message=str(exc),
+                            attempts=max_technical,
+                            exception_name=type(exc).__name__,
+                        ):
+                            print(f"[AI] {checkpoint_code} generic recovery verified; aynı ilan devam ediyor.")
+                            technical_attempt = 0
+                            continue
+
+                    capture = self.debug.capture(
+                        page,
+                        job=job,
+                        stage=f"manual_{checkpoint_code}",
+                        error=exc,
+                        extra={"attempt": manual_attempt, "technical_attempt": technical_attempt},
+                    )
+                    self.tracking_db.set_status(job_id, "LOCAL_MANUAL_REQUIRED", str(exc))
+                    print(f"Manuel müdahale gerekiyor: {exc}")
+                    print(f"Debug: {capture}")
+                    # Human-assist mode is sticky. CAPTCHA/MFA/security stays
+                    # on THIS tab until the live challenge clears or the user
+                    # explicitly types :skip. Other manual fields retain their
+                    # bounded re-analysis loop below.
+                    play_soft_alert()
+                    if checkpoint_code in SECURITY_CHECKPOINT_CODES:
+                        cleared = wait_for_security_clearance(
+                            lambda: has_security_challenge(page),
+                            timeout_seconds=int(
+                                self.local_cfg.get("manual_security_wait_seconds", 3600)
+                            ),
+                            cancel_check=self._check_hot_skip,
+                        )
+                        if not cleared:
+                            return False
+                        technical_attempt = 0
+                        manual_attempt += 1
+                        continue
+                    try:
+                        manual_before_fields = list(adapter.form.extract_fields())
+                    except Exception:
+                        manual_before_fields = []
+                    recheck_seconds = max(10, min(60, int(self.local_cfg.get("manual_auto_recheck_seconds", 20))))
+                    raw = timed_console_input(
+                        "Tarayıcıda düzelt. ENTER=hemen yeniden analiz, :skip=bu ilanı atla "
+                        f"({recheck_seconds}s sonra otomatik yeniden analiz): ",
+                        recheck_seconds,
+                        cancel_check=self._check_hot_skip,
+                    )
+                    if raw is not None and raw.strip().casefold() == ":skip":
+                        print("[MANUAL-ASSIST] explicit :skip received; current job skipped.")
+                        return False
+                    if raw is None:
+                        print("[MANUAL-ASSIST] timeout => SKIP DEĞİL; aynı ilan canlı DOM ile yeniden analiz ediliyor.")
+                    else:
+                        print("[MANUAL-ASSIST] user requested re-analysis; same job continues.")
+                        manual_attempt += 1
+                    if manual_before_fields:
+                        self._record_manual_form_corrections(
+                            adapter, manual_before_fields, job, str(job_id), page
+                        )
+                    technical_attempt = 0
+                    continue
+
+                except SkipCurrentJob as exc:
+                    status = "LOCAL_TIMEOUT" if isinstance(exc, ApplicationTimeout) else "LOCAL_SKIPPED"
+                    memory_db.set_job_status(job_id, status, str(exc))
+                    self.tracking_db.set_status(job_id, status, str(exc))
+                    print(f"Local ilan atlandı: {exc}")
+                    self._abort_external_page(page)
+                    return False
+
+                except Exception as exc:  # noqa: BLE001
+                    message = str(exc).casefold()
+                    closed = False
+                    try:
+                        closed = page.is_closed()
+                    except Exception:
+                        closed = True
+                    if closed or "target page, context or browser has been closed" in message or "targetclosederror" in message:
+                        self.tracking_db.set_status(
+                            job_id,
+                            "LOCAL_SKIPPED",
+                            "application tab/browser was closed",
+                        )
+                        memory_db.set_job_status(
+                            job_id,
+                            "LOCAL_SKIPPED",
+                            "application tab/browser was closed",
+                        )
+                        print("Local ilan atlandı: başvuru sekmesi/tarayıcı kapatıldı.")
+                        return False
+
+                    if technical_attempt < max_technical:
+                        technical_attempt += 1
+                        try:
+                            capture = self.debug.capture(
+                                page,
+                                job=job,
+                                stage="technical_exception_retry",
+                                error=exc,
+                                extra={
+                                    "technical_attempt": technical_attempt,
+                                    "max_technical": max_technical,
+                                },
+                            )
+                            print(
+                                f"Local hata recovery {technical_attempt}/{max_technical}: "
+                                f"{type(exc).__name__}: {exc}. Debug: {capture}"
+                            )
+                        except Exception:
+                            print(
+                                f"Local hata recovery {technical_attempt}/{max_technical}: "
+                                f"{type(exc).__name__}: {exc}"
+                            )
+                        # Do not reload and destroy already-entered form data.
+                        # Rebuild the adapter against the current live DOM first.
+                        page.wait_for_timeout(800)
+                        continue
+
+                    if self._ai_recover(
+                        page,
+                        adapter,
+                        job,
+                        job_id,
+                        trigger="adapter_exception",
+                        status="EXCEPTION",
+                        message=f"{type(exc).__name__}: {exc}",
+                        attempts=technical_attempt,
+                        exception_name=type(exc).__name__,
+                    ):
+                        technical_attempt = 0
+                        continue
+                    raise
+
+            return False
+        except (HotSkip, KeyboardInterrupt):
+            self._hot_skip_event.set()
+            try:
+                memory_db.set_job_status(job_id, "LOCAL_SKIPPED", "user hot-skip (Ctrl+C)")
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_run_one")
+            try:
+                self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", "user hot-skip (Ctrl+C)")
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_run_one")
+            if supplied_page:
+                # Mode 2 owns a fixed snapshot of user-opened tabs. Ctrl+C is
+                # a cursor movement, not a destructive close operation.
+                print("\n[HOT-SKIP] Ctrl+C — bu ilan atlandı; sekme açık bırakıldı ve sıradaki root sekmeye geçiliyor.")
+            else:
+                self._abort_external_page(page)
+                print("\n[HOT-SKIP] Ctrl+C — external sekme kapatıldı, LinkedIn'e dönüldü; sıradaki ilana geçiliyor.")
+            return False
+        except SkipCurrentJob as exc:
+            try:
+                memory_db.set_job_status(job_id, "LOCAL_SKIPPED", str(exc))
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_run_one")
+            self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", str(exc))
+            self._abort_external_page(page)
+            print(f"\n[HOT-SKIP] {exc} — external sekme kapatıldı, LinkedIn'e dönüldü; sıradaki ilana geçiliyor.")
+            return False
+        except Exception as exc:  # noqa: BLE001
+            # Capture while the page is still open. Capturing only in the outer
+            # batch loop is too late because this method's finally closes the
+            # page before the exception reaches process_pending().
+            try:
+                self._last_capture_path = str(
+                    self.debug.capture(
+                        page,
+                        job=job,
+                        stage="local_unhandled_error",
+                        error=exc,
+                        extra={
+                            "job_id": job_id,
+                            "ats": job.ats_name,
+                            "url": page.url if not page.is_closed() else final_url,
+                        },
+                    )
+                )
+            except Exception:
+                self._last_capture_path = ""
+            raise
+        finally:
+            # Manuel sekme modunda sekmenin sahibi çağıran taraftır: burada
+            # kapatmak, sonucu raporlamadan önce sayfayı yok ederdi. Aynı
+            # nedenle LinkedIn'e dönüş de yapılmaz; LinkedIn taraması o modda
+            # zaten çalışmıyor.
+            if not supplied_page:
+                try:
+                    if not page.is_closed():
+                        page.close()
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_run_one")
+                self._return_to_linkedin_search()
+            self._restore_hot_skip_handler(hot_skip_previous)
+
+    def _get_memory_db(self, app_config: AppConfig) -> LocalMemoryDatabase:
+        if self._memory_db is None:
+            self._memory_db = LocalMemoryDatabase(app_config.path("database"))
+        return self._memory_db
+
+    def _build_runtime(self) -> tuple[AppConfig, ProfileStore]:
+        # One CV policy: every country / ATS receives the same normal resume.
+        # The old International/no-photo branching is intentionally disabled.
+        resume = self._find_resume("Candidate_CV.pdf")
+        if resume is None:
+            raise FileNotFoundError(
+                "Local ATS fallback için CV bulunamadı: Candidate_CV.pdf. "
+                "Dosyayı proje köküne, assets klasörüne veya Desktop'a koy."
+            )
+
+        cover_text = self.runtime_dir / "Cover_Letter_General.txt"
+        if not cover_text.exists():
+            cover_text.write_text(DEFAULT_COVER_LETTER, encoding="utf-8")
+
+        raw: dict[str, Any] = {
+            "browser": {},
+            "runtime": {
+                "answer_timeout_seconds": int(self.local_cfg.get("answer_timeout_seconds", 120)),
+                "inactivity_timeout_seconds": int(self.local_cfg.get("inactivity_timeout_seconds", 120)),
+                "action_timeout_ms": min(int(self.local_cfg.get("action_timeout_ms", 12_000)), 8_000),
+                "navigation_timeout_ms": int(self.local_cfg.get("navigation_timeout_ms", 15_000)),
+                "max_jobs_per_run": int(self.local_cfg.get("max_jobs_per_run", 50)),
+                "max_result_pages": 1,
+                "max_steps_per_application": int(self.local_cfg.get("max_steps_per_application", 30)),
+                "deep_action_scroll_passes": min(int(self.local_cfg.get("deep_action_scroll_passes", 14)), 6),
+                "deep_action_scroll_pause_ms": min(int(self.local_cfg.get("deep_action_scroll_pause_ms", 400)), 180),
+                "manual_resume_attempts": int(self.local_cfg.get("manual_resume_attempts", 3)),
+                "post_submit_confirmation_seconds": int(self.local_cfg.get("post_submit_confirmation_seconds", 24)),
+                "auto_create_mandatory_accounts": bool(self.local_cfg.get("auto_create_mandatory_accounts", True)),
+                "require_fixed_account_password": bool(self.local_cfg.get("require_fixed_account_password", True)),
+                "account_verification_mode": str(self.local_cfg.get("account_verification_mode", "manual_continue")),
+                "technical_retry_attempts": int(self.local_cfg.get("technical_retry_attempts", 2)),
+                "auto_submit_supported_sites": bool(self.local_cfg.get("auto_submit_known_ats", True)),
+                "auto_submit_unknown_sites": bool(self.local_cfg.get("auto_submit_unknown_sites", False)),
+                "auto_accept_required_consents": True,
+                "close_external_tab_after_job": True,
+                "linkedin_discovery_timeout_ms": 15_000,
+            },
+            "files": {
+                # Keep both legacy config keys pointed at the SAME file so old
+                # consumers cannot accidentally select an International CV.
+                "photo_resume": str(resume),
+                "international_resume": str(resume),
+                "cover_letter_text": str(cover_text),
+                "cover_letter_file": str(self.runtime_dir / "Cover_Letter_General.pdf"),
+            },
+            "resume_rules": {
+                "no_photo_countries": [],
+            },
+            "cover_letters": {
+                "search_paths": [
+                    str(self.project_root / "assets" / "cover_letters"),
+                    str(Path.home() / "Desktop"),
+                    str(Path.home() / "OneDrive" / "Desktop"),
+                    *[str(x) for x in self.local_cfg.get("cover_letter_search_paths", [])],
+                ],
+                "files": dict(self.local_cfg.get("cover_letter_files", {})),
+                "fallback_category": str(self.local_cfg.get("cover_letter_fallback_category", "systems_infrastructure")),
+            },
+            "salary_policy": dict(self.config.get("salary_policy", {})),
+            "paths": {
+                "profile": str(self.runtime_dir / "profile.json"),
+                "secrets": str(self.runtime_dir / "secrets.json"),
+                "database": str(self.project_root / "data" / "external_local_memory.db"),
+                "debug": str(self.project_root / "data" / "external_debug" / "local"),
+                "logs": str(self.project_root / "data" / "external_logs" / "local"),
+                "browser_profile": str(self.project_root / "data" / "browser_profile"),
+                "credential_vault": str(self.project_root / "data" / "external_runtime" / "credential_vault.json"),
+            },
+        }
+        app_config = AppConfig(project_root=self.project_root, raw=raw)
+        app_config.validate()
+
+        profile_data = self._profile_data()
+        (self.runtime_dir / "profile.json").write_text(
+            json.dumps(profile_data, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        return app_config, ProfileStore(config=app_config, data=profile_data, secrets={})
+
+    def _find_resume(self, filename: str) -> Path | None:
+        configured = self.local_cfg.get("resume_search_paths", [])
+        candidates: list[Path] = [
+            self.project_root / filename,
+            self.project_root / "assets" / filename,
+            Path.home() / "Desktop" / filename,
+            Path.home() / "OneDrive" / "Desktop" / filename,
+        ]
+        if isinstance(configured, list):
+            candidates.extend(Path(str(folder)).expanduser() / filename for folder in configured)
+        for path in candidates:
+            try:
+                resolved = path.resolve()
+            except Exception:
+                resolved = path
+            if resolved.exists() and resolved.is_file():
+                return resolved
+        return None
+
+    @staticmethod
+    def _sanitize_employment_profile(data: dict[str, Any]) -> dict[str, Any]:
+        """Align CURRENT employment shortcuts with dated work history.
+
+        Historical companies remain available as career evidence, but when no
+        work row is explicitly ``is_current`` stale current-company/title keys
+        are removed. This prevents a former employer from being submitted as a
+        present employer.
+        """
+        import copy
+        clean = copy.deepcopy(data)
+        personal = dict(clean.get("personal") or {})
+        rows = [row for row in list(clean.get("work_experience") or []) if isinstance(row, dict)]
+        current = next((row for row in rows if bool(row.get("is_current"))), None)
+        if current is None:
+            for key in ("current_company", "current_employer", "current_position_title", "current_job_title"):
+                personal.pop(key, None)
+            personal["currently_employed"] = False
+        else:
+            company = str(current.get("company") or "").strip()
+            title = str(current.get("job_title") or current.get("title") or "").strip()
+            if company:
+                personal["current_company"] = company
+                personal["current_employer"] = company
+            if title:
+                personal["current_position_title"] = title
+            personal["currently_employed"] = True
+        history_locations: list[str] = []
+        for row in [*rows, *[x for x in list(clean.get("education") or []) if isinstance(x, dict)]]:
+            loc = str(row.get("location") or "").strip()
+            if loc and loc not in history_locations:
+                history_locations.append(loc)
+        if history_locations:
+            personal["history_locations"] = " | ".join(history_locations[:16])
+        clean["personal"] = personal
+        return clean
+
+    @classmethod
+    def _profile_data(cls) -> dict[str, Any]:
+        """Load one canonical External applicant profile.
+
+        Older builds duplicated the same profile both in ``profile.json`` and
+        in this function.  That caused every job start to silently recreate old
+        values (Kadikoy / 45000) even after the user updated the profile.  The
+        checked-in ``app/external/profile.json`` is now the source of truth;
+        the literal below is only an emergency fallback when that file is
+        missing/corrupt.
+        """
+        canonical = Path(__file__).with_name("profile.json")
+        try:
+            data = json.loads(canonical.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("personal"), dict):
+                # V70 explicit applicant facts supplied in chat.  Keep these
+                # runtime defaults separate from professional/current-title
+                # semantics: ``title`` here is only honorific/salutation.
+                personal = data.setdefault("personal", {})
+                personal.setdefault("gender", "Male")
+                personal.setdefault("title", "Mr")
+                return cls._sanitize_employment_profile(data)
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_profile_data")
+        fallback = {
+            "personal": {
+                "title": "Mr",
+                "first_name": "Yigit",
+                "last_name": "Tuncay",
+                "full_name": "Yigit Tuncay",
+                "email": "candidate@example.com",
+                "phone": "5301234566",
+                "phone_country_code": "+90",
+                "linkedin_url": "https://www.linkedin.com/in/candidate-handle",
+                "website": "https://www.linkedin.com/in/candidate-handle",
+                "country_citizenship": "Türkiye",
+                "country_residence": "Türkiye",
+                "state": "Istanbul",
+                "city": "Istanbul",
+                "street_address": "Kadikoy, Istanbul, Türkiye",
+                "postal_code": "34000",
+                "current_position_title": "System & Network Assistant Specialist",
+                "gender": "Male",
+                "ats_password": "REDACTED",
+                "photo_file": "assets/profile_photo.jpg",
+            },
+            "preferences": {
+                "english_level": "Professional",
+                "english_cefr": "C1",
+                "german_level": "Conversational",
+                "german_cefr": "B1",
+                "dutch_level": "None",
+                "french_level": "None",
+                "italian_level": "None",
+                "spanish_level": "None",
+                "portuguese_level": "None",
+                "polish_level": "None",
+                "remote_work": True,
+                "hybrid_work": True,
+                "onsite_work": True,
+                "willing_to_travel": True,
+                "willing_to_relocate": True,
+                "permanent_employment": True,
+                "start_availability": "Immediately",
+                "notice_period_days": 0,
+                "total_years_experience": 3,
+                "driving_license": True,
+                "salary_turkiye_monthly_try": 100000,
+                "salary_europe_annual_eur": 38000,
+                "salary_europe_monthly_eur": 3167,
+            },
+            "certifications": [],
+            "work_experience": [
+                {
+                    "job_title": "System & Network Assistant Specialist",
+                    "company": "NORTHWIND IT and Software A.Ş.",
+                    "description": "End-to-end IT infrastructure ownership covering networks, servers, Microsoft 365/Azure, virtualization, backup, firewalls, VPN, endpoint security, automation and technical support.",
+                    "location": "İstanbul, Türkiye",
+                    "start_date": "April 2025",
+                    "end_date": "May 2026",
+                    "is_current": False,
+                },
+                {
+                    "job_title": "System Engineering Intern",
+                    "company": "Contoso",
+                    "description": "Supported VMware and Proxmox infrastructure, Linux administration, Terraform/Ansible, monitoring, server firmware projects, Active Directory and enterprise data-center operations.",
+                    "location": "İstanbul, Türkiye",
+                    "start_date": "April 2024",
+                    "end_date": "February 2025",
+                    "is_current": False,
+                },
+                {
+                    "job_title": "Cyber Security & Network Intern",
+                    "company": "Fabrikam",
+                    "description": "Cloud security, SOC/SIEM, Azure Sentinel, incident response and practical security labs across Azure, AWS and GCP.",
+                    "location": "İstanbul, Türkiye",
+                    "start_date": "July 2023",
+                    "end_date": "September 2023",
+                    "is_current": False,
+                },
+            ],
+            "education": [
+                {
+                    "school": "Anadolu University",
+                    "degree": "B.Sc.",
+                    "major": "Computer Engineering",
+                    "description": "",
+                    "location": "İstanbul, Türkiye",
+                    "start_date": "01/01/2020",
+                    "end_date": "01/01/2025",
+                    "is_current": False,
+                }
+            ],
+            "skills_years": {
+                "microsoft_365": 3,
+                "active_directory": 3,
+                "windows_server": 3,
+                "linux": 3,
+                "vmware": 2,
+                "proxmox": 2,
+                "networking": 3,
+                "firewalls": 2,
+                "azure": 2,
+                "help_desk": 3,
+                "monitoring": 2,
+                "backup_recovery": 2,
+                "powershell": 3,
+                "python": 2,
+                "terraform": 1,
+            },
+        }
+        return cls._sanitize_employment_profile(fallback)

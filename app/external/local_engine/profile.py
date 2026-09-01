@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from .config import AppConfig
+from .models import FileBundle
+from .credential_vault import CredentialVault
+from .cover_letter import CoverLetterSelector, extract_docx_text
+from .utils import load_json, normalize_text
+from ... import obs
+
+COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
+    "netherlands": ("netherlands", "nederland", "holland"),
+    "belgium": ("belgium", "belgie", "belgique", "belgien"),
+    "ireland": ("ireland", "eire"),
+    "united kingdom": ("united kingdom", "uk", "england", "scotland", "wales"),
+    "germany": ("germany", "deutschland"),
+    "austria": ("austria", "osterreich"),
+    "switzerland": ("switzerland", "schweiz", "suisse", "svizzera"),
+    "france": ("france",),
+    "sweden": ("sweden", "sverige"),
+    "norway": ("norway", "norge"),
+    "denmark": ("denmark", "danmark"),
+    "finland": ("finland", "suomi"),
+    "italy": ("italy", "italia"),
+    "spain": ("spain", "espana", "españa"),
+    "portugal": ("portugal",),
+    "poland": ("poland", "polska"),
+    "czechia": ("czechia", "czech republic", "cesko"),
+    "turkiye": ("turkiye", "turkey", "türkiye"),
+}
+
+
+@dataclass(slots=True)
+class ProfileStore:
+    config: AppConfig
+    data: dict[str, Any]
+    secrets: dict[str, Any]
+
+    @classmethod
+    def load(cls, config: AppConfig) -> "ProfileStore":
+        profile_path = config.path("profile")
+        data = load_json(profile_path)
+        secrets_path = config.path("secrets")
+        secrets: dict[str, Any] = {}
+        if secrets_path.exists():
+            try:
+                secrets = load_json(secrets_path)
+            except (OSError, ValueError, json.JSONDecodeError):
+                secrets = {}
+        return cls(config=config, data=data, secrets=secrets)
+
+    @property
+    def personal(self) -> dict[str, Any]:
+        return dict(self.data.get("personal", {}))
+
+    @property
+    def preferences(self) -> dict[str, Any]:
+        return dict(self.data.get("preferences", {}))
+
+    @property
+    def work_experience(self) -> list[dict[str, Any]]:
+        return list(self.data.get("work_experience", []))
+
+    @property
+    def education(self) -> list[dict[str, Any]]:
+        return list(self.data.get("education", []))
+
+    @property
+    def certifications(self) -> list[str]:
+        return [str(item) for item in self.data.get("certifications", [])]
+
+    def seed_skills(self) -> dict[str, float]:
+        return {
+            str(key): float(value)
+            for key, value in self.data.get("skills_years", {}).items()
+        }
+
+    def country_from_text(self, value: str) -> str:
+        normalized = normalize_text(value)
+        for canonical, aliases in COUNTRY_ALIASES.items():
+            if any(normalize_text(alias) in normalized for alias in aliases):
+                return canonical
+        return ""
+
+    def _cover_letter_selector(self) -> CoverLetterSelector:
+        raw = self.config.raw.get("cover_letters", {})
+        search_paths = raw.get("search_paths") or [
+            self.config.project_root / "assets" / "cover_letters",
+            Path.home() / "Desktop",
+            Path.home() / "OneDrive" / "Desktop",
+        ]
+        files = raw.get("files") or {}
+        return CoverLetterSelector(
+            search_paths=search_paths,
+            files={str(k): str(v) for k, v in dict(files).items()},
+            fallback_category=str(raw.get("fallback_category") or "systems_infrastructure"),
+        )
+
+    def cover_letter_choice(self, *, title: str = "", description: str = ""):
+        return self._cover_letter_selector().choose(title=title, description=description)
+
+    def files_for_job(self, location: str, *, title: str = "", description: str = "") -> FileBundle:
+        # One CV for every country and ATS. Country detection is retained only
+        # as metadata; it no longer changes which resume is uploaded.
+        country = self.country_from_text(location)
+        resume = self.config.file_path("photo_resume")
+        rule = "default_resume"
+        # A Turkish advert gets the Turkish CV; everything else keeps the
+        # standard one. The decision is the advert's language, not its country,
+        # so a Turkish posting hosted abroad is still handled correctly.
+        turkish = self._turkish_resume()
+        if turkish is not None:
+            try:
+                from app.lang_detect import is_turkish
+
+                if is_turkish(description):
+                    resume = turkish
+                    rule = "turkish_description"
+            except Exception as _obs_exc:  # noqa: BLE001 - never block on the detector
+                obs.swallowed(_obs_exc, "files_for_job")
+        choice = self.cover_letter_choice(title=title, description=description)
+        return FileBundle(
+            resume=resume,
+            cover_letter_text=self.config.file_path("cover_letter_text"),
+            cover_letter_file=choice.path,
+            rule=rule,
+            detected_country=country or "unknown",
+        )
+
+    def _turkish_resume(self):
+        """The Turkish CV, from config or sitting beside the standard one."""
+        from pathlib import Path
+
+        try:
+            configured = str(self.config.files.get("turkish_resume") or "").strip()
+        except Exception:  # noqa: BLE001
+            configured = ""
+        if configured:
+            candidate = Path(configured)
+            if candidate.is_file():
+                return candidate
+        try:
+            beside = Path(self.config.file_path("photo_resume")).with_name(
+                "Candidate_CV_TR.pdf"
+            )
+            if beside.is_file():
+                return beside
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_turkish_resume")
+        return None
+
+    def files_for_location(self, location: str) -> FileBundle:
+        # Backward-compatible wrapper for older adapters/tests.
+        return self.files_for_job(location)
+
+    def credentials_for(self, url: str) -> dict[str, str]:
+        # Current user-maintained fixed password wins over older generated
+        # per-host vault entries.
+        email = str(self.personal.get("email") or "").strip()
+        fixed_password = str(self.personal.get("ats_password") or "").strip()
+        if email and fixed_password:
+            return {
+                "email": email,
+                "password": fixed_password,
+                "status": "profile_fixed",
+            }
+
+        try:
+            vault = CredentialVault(self.config.path("credential_vault"))
+            generated = vault.get(url)
+            if generated.get("email") and generated.get("password"):
+                return generated
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "credentials_for")
+
+        host = urlsplit(url).netloc.casefold()
+        credentials = self.secrets.get("credentials", {})
+        if not isinstance(credentials, dict):
+            return {}
+        for pattern, values in credentials.items():
+            if str(pattern).casefold() not in host or not isinstance(values, dict):
+                continue
+            cleaned = {
+                str(key): str(value).strip()
+                for key, value in values.items()
+                if str(value).strip() and str(value).strip().casefold() not in {"replace-me", "changeme"}
+            }
+            return cleaned if cleaned.get("email") and cleaned.get("password") else {}
+
+        return {}
+
+    def cover_letter_text(self, *, company: str = "", title: str = "", description: str = "") -> str:
+        choice = self.cover_letter_choice(title=title, description=description)
+        if choice.path is not None and choice.path.suffix.casefold() == ".docx":
+            text = extract_docx_text(choice.path)
+            if text:
+                return text
+
+        template = self.config.file_path("cover_letter_text").read_text(encoding="utf-8")
+        return (
+            template.replace("{{company}}", company or "your company")
+            .replace("{{position}}", title or "this position")
+            .replace("{{full_name}}", str(self.personal.get("full_name", "Yiğit Tuncay")))
+        )

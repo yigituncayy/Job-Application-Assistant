@@ -1,0 +1,1000 @@
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+from abc import ABC, abstractmethod
+
+from playwright.sync_api import Page
+
+from ..answer_engine import AnswerEngine
+from ..config import AppConfig
+from ..database import Database
+from ..debug_capture import DebugCapture
+from ..dom_utils import find_clickable, has_security_challenge, page_text, safe_click
+from ..exceptions import ApplicationTimeout, ManualCheckpoint
+from ..form_engine import FormEngine
+from ..account_flow import AccountFlowManager
+from ..credential_vault import CredentialVault
+from ..submission_state import SubmissionSuccessDetector, SuccessEvidence
+from ..models import JobContext, ProgressSnapshot, SubmissionResult
+from ..profile import ProfileStore
+from .... import obs
+
+
+class ATSAdapter(ABC):
+    name = "generic"
+    success_patterns = re.compile(
+        r"thank you for applying|application submitted|application received|"
+        r"successfully applied|your application has been sent|we have received your application|"
+        r"vielen dank (?:fur|für) ihre bewerbung|bewerbung (?:wurde )?(?:erfolgreich )?(?:gesendet|eingereicht)|"
+        r"ihre bewerbung ist eingegangen|candidatura (?:inviata|ricevuta)|grazie per (?:la )?candidatura|"
+        r"candidature (?:envoyee|envoyée|recue|reçue)|merci pour votre candidature|"
+        r"sollicitatie (?:verzonden|ontvangen)|bedankt voor (?:uw|je) sollicitatie|"
+        r"solicitud (?:enviada|recibida)|gracias por (?:tu|su) solicitud|"
+        r"candidatura (?:enviada|recebida)|obrigado pela candidatura|"
+        r"aplikacja (?:wyslana|wysłana|otrzymana)|dziekujemy za aplikacje|dziękujemy za aplikację",
+        re.I,
+    )
+
+    def __init__(
+        self,
+        page: Page,
+        job: JobContext,
+        db: Database,
+        profile: ProfileStore,
+        config: AppConfig,
+        debug: DebugCapture,
+    ) -> None:
+        self.page = page
+        # V104. Which part of the application flow we are in. Read by the AI
+        # runtime and written into every incident row. It was never assigned by
+        # any adapter, so all 29 recorded incidents carried stage="" and the
+        # data could not answer "where does this actually break?".
+        self.stage = "start"
+        self.job = job
+        self.db = db
+        self.profile = profile
+        self.config = config
+        self.debug = debug
+        try:
+            description_hint = page_text(page, limit=24_000)
+        except Exception:
+            description_hint = job.description or ""
+        self.files = profile.files_for_job(
+            job.location,
+            title=job.title,
+            description=description_hint or job.description,
+        )
+        self.answer_engine = AnswerEngine(
+            db,
+            profile,
+            int(config.get("runtime", "answer_timeout_seconds", 120)),
+            auto_accept_required_consents=bool(
+                config.get("runtime", "auto_accept_required_consents", True)
+            ),
+        )
+        self.form = FormEngine(
+            page,
+            self.answer_engine,
+            db,
+            job,
+            self.files,
+            self.name,
+        )
+        vault_path = config.path("credential_vault")
+        self.credential_vault = CredentialVault(vault_path)
+        self.account_flow = AccountFlowManager(
+            page, profile, config, self.credential_vault
+        )
+        self.success_detector = SubmissionSuccessDetector()
+        self._last_success_evidence = SuccessEvidence()
+        self._last_progress = self._snapshot()
+        # The outer processor installs its current-job cancellation callback
+        # immediately after adapter construction.  Keep the contract on the
+        # common adapter base so every adapter can poll it safely, including
+        # before a FormEngine operation begins.
+        self.cancel_check = None
+        # Manuel sekme modunda True: form zaten açık kabul edilir.
+        self.assume_form_open = False
+        # Optional AI hooks are installed by LocalFallbackProcessor after the
+        # adapter is built.  They are deliberately optional: deterministic ATS
+        # operation must remain valid when AI is disabled or unavailable.
+        self.page_supervisor = None
+        self.ai_preflight = None
+        self.ai_action = None
+
+    @abstractmethod
+    def run(self) -> SubmissionResult:
+        raise NotImplementedError
+
+    def check_cancelled(self) -> None:
+        """Run the optional current-job cancellation callback.
+
+        Missing callbacks are a normal state for standalone adapter tests and
+        integrations.  Exceptions from an installed callback intentionally
+        propagate so HotSkip/current-job cancellation remains immediate.
+        """
+        callback = getattr(self, "cancel_check", None)
+        if callable(callback):
+            callback()
+
+    def supervisor_state(self) -> dict:
+        """Return page-supervisor state without making AI a runtime dependency."""
+        callback = getattr(self, "page_supervisor", None)
+        if callable(callback):
+            try:
+                result = callback()
+                if isinstance(result, dict) and result:
+                    return result
+            except Exception as exc:
+                print(f"[AI-SUPERVISOR] optional hook failed: {type(exc).__name__}: {exc}")
+
+        # Fail over to live structure.  This fallback intentionally does not
+        # claim submission/security success; those have separate hard gates.
+        try:
+            fields = list(self.form.extract_fields())
+        except Exception:
+            fields = []
+        if fields:
+            return {
+                "page_type": "application_form",
+                "next_action": "run_form",
+                "target_text": "",
+                "confidence": 1.0,
+                "deterministic": True,
+            }
+        return {
+            "page_type": "landing",
+            "next_action": "unknown",
+            "target_text": "",
+            "confidence": 0.0,
+            "deterministic": True,
+        }
+
+    def ai_preflight_state(self, purpose: str = "preflight") -> dict:
+        """Run the optional form audit; provider failure is a safe soft miss."""
+        callback = getattr(self, "ai_preflight", None)
+        if not callable(callback):
+            return {"ready": True, "skipped": True, "provider_unavailable": True}
+        try:
+            result = callback(str(purpose or "preflight"))
+        except Exception as exc:
+            print(f"[AI-AUDIT] optional hook failed: {type(exc).__name__}: {exc}")
+            return {
+                "ready": True,
+                "provider_unavailable": True,
+                "reason": str(exc),
+            }
+        if not isinstance(result, dict):
+            return {
+                "ready": True,
+                "provider_unavailable": True,
+                "reason": "invalid_preflight_response",
+            }
+        return result
+
+    def ai_click_state(
+        self,
+        purpose: str = "transition",
+        *,
+        allow_final_submit: bool = False,
+    ) -> dict:
+        """Delegate one observed click to AI when the optional hook is live."""
+        callback = getattr(self, "ai_action", None)
+        if not callable(callback):
+            return {"executed": False, "reason": "ai_action_unavailable"}
+        try:
+            result = callback(
+                str(purpose or "transition"),
+                allow_final_submit=bool(allow_final_submit),
+            )
+        except TypeError:
+            # Compatibility with positional callback implementations.
+            try:
+                result = callback(
+                    str(purpose or "transition"), bool(allow_final_submit)
+                )
+            except Exception as exc:
+                print(f"[AI-CLICK] optional hook failed: {type(exc).__name__}: {exc}")
+                return {"executed": False, "reason": str(exc)}
+        except Exception as exc:
+            print(f"[AI-CLICK] optional hook failed: {type(exc).__name__}: {exc}")
+            return {"executed": False, "reason": str(exc)}
+        return result if isinstance(result, dict) else {
+            "executed": False,
+            "reason": "invalid_ai_action_response",
+        }
+
+    def application_form_already_open(self, min_controls: int = 3) -> bool:
+        """Sayfada ZATEN gerçek bir başvuru formu açık mı?
+
+        Manuel sekme modunda kullanıcı formu kendisi açıp hazırlıyor; motorun
+        yeniden "Apply" araması hem zaman kaybı hem de riskli: sticky header'daki
+        bir Apply'a basmak formu sıfırlayabiliyor ya da başka sekmeye
+        götürebiliyor.
+
+        Karar yapısal: görünür kontrol sayısı + başvuru semantiği. Bir landing
+        sayfasındaki "hızlı iletişim" kutusu bu eşiği geçmez.
+        """
+        try:
+            return bool(self.page.evaluate(
+                r"""
+                (minControls) => {
+                  const visible=node=>{
+                    if(!node) return false;
+                    const s=getComputedStyle(node), r=node.getBoundingClientRect();
+                    return s.display!=='none' && s.visibility!=='hidden'
+                      && r.width>1 && r.height>1 && !node.disabled;
+                  };
+                  const controls=[...document.querySelectorAll(
+                    'input:not([type=hidden]):not([type=submit]):not([type=button]),'
+                    +'textarea,select,[role=combobox],[role=radio],[role=checkbox]'
+                  )].filter(visible);
+                  if(controls.length < minControls) return false;
+                  const semantic=[
+                    document.body?.innerText||'',
+                    ...controls.map(node=>[
+                      node.name,node.id,node.type,node.placeholder,
+                      node.getAttribute('aria-label'),node.getAttribute('autocomplete')
+                    ].filter(Boolean).join(' '))
+                  ].join(' ').toLowerCase();
+                  return /(first.?name|last.?name|given.?name|family.?name|e.?mail|phone|resume|cv\b|curriculum|cover.?letter|work authorization|sponsor|education|experience|ad[ıi]n[ıi]z|soyad|e.?posta|telefon|özgeçmiş)/.test(semantic);
+                }
+                """,
+                int(min_controls),
+            ))
+        except Exception:
+            return False
+
+    def _starter_is_inside_active_form(self, locator) -> bool:
+        """Reject landing-CTA candidates that actually belong to a live form."""
+        try:
+            return bool(locator.evaluate(
+                r"""
+                el => {
+                  const form=el && el.closest ? el.closest('form') : null;
+                  if(!form) return false;
+                  const visible=node=>{
+                    if(!node) return false;
+                    const s=getComputedStyle(node), r=node.getBoundingClientRect();
+                    return s.display!=='none' && s.visibility!=='hidden'
+                      && r.width>1 && r.height>1 && !node.disabled;
+                  };
+                  const controls=[...form.querySelectorAll(
+                    'input:not([type=hidden]):not([type=submit]):not([type=button]),textarea,select,[role=combobox],[role=radio],[role=checkbox]'
+                  )].filter(visible);
+                  if(!controls.length) return false;
+                  const semantic=[
+                    form.innerText,
+                    ...controls.map(node=>[
+                      node.name,node.id,node.type,node.placeholder,
+                      node.getAttribute('aria-label'),node.getAttribute('autocomplete')
+                    ].filter(Boolean).join(' '))
+                  ].join(' ').toLowerCase();
+                  const applicationEvidence=/(first.?name|last.?name|e.?mail|phone|resume|curriculum|cover.?letter|linkedin|work authorization|sponsor|salary|education|experience)/.test(semantic);
+                  return applicationEvidence || controls.length>=3;
+                }
+                """
+            ))
+        except Exception:
+            return False
+
+    def _fast_visible_application_field_count(self) -> int:
+        """Return the current structural form-control count without AI."""
+        probe = getattr(self, "_fast_post_starter_probe", None)
+        if callable(probe):
+            try:
+                return max(0, int((probe() or {}).get("field_count") or 0))
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_fast_visible_application_field_count")
+        try:
+            return len(self.form.extract_fields())
+        except Exception:
+            return 0
+
+    def click_application_starter_fast(self, locator, stage: str) -> None:
+        """Click a verified starter using the normal navigation/popup guard."""
+        try:
+            locator.evaluate(
+                "el => el.setAttribute('data-eaa-application-starter-clicked','1')"
+            )
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "click_application_starter_fast")
+        self.click_and_wait(locator, stage)
+
+    def _dialog_application_choice(self):
+        """The right button inside an open "start your application" dialog.
+
+        A modal covers the page's own Apply button, so pressing that again only
+        re-opens the same dialog - which is exactly how a Workday run spun on
+        one URL forever. Ranking is done here rather than through the shared
+        text matcher, because the order between "Apply Manually" and a bare
+        "Apply" has to be exact, and "Use My Last Application" (which submits a
+        stale application) must never win.
+        """
+        try:
+            found = self.page.evaluate(
+                r"""
+                () => {
+                  const clean = v => String(v || '')
+                    .replace(/\s+/g, ' ').trim().toLowerCase();
+                  const visible = el => {
+                    const r = el.getBoundingClientRect();
+                    const s = getComputedStyle(el);
+                    return r.width > 1 && r.height > 1
+                      && s.display !== 'none' && s.visibility !== 'hidden'
+                      && s.opacity !== '0';
+                  };
+                  const dialogs = [...document.querySelectorAll(
+                    '[role="dialog"],[aria-modal="true"],dialog[open]'
+                  )].filter(el => {
+                    const r = el.getBoundingClientRect();
+                    return visible(el) && r.width > 120 && r.height > 80;
+                  });
+                  if (!dialogs.length) return null;
+
+                  const RANK = [
+                    /^apply manually$/, /^apply as guest$/, /^continue as guest$/,
+                    /^continue without (?:an )?account$/,
+                    /^continue to application$/, /^continue application$/,
+                    /^start(?: your)? application$/, /^apply(?: now)?$/,
+                  ];
+                  const DENY = /autofill|last application|previous application|upload|resume|cv|sign in|log in|create account|privacy|terms|cookie|policy/;
+
+                  let best = null, bestRank = RANK.length;
+                  for (const dialog of dialogs) {
+                    for (const el of dialog.querySelectorAll(
+                      'button, a[href], [role="button"], input[type=submit], input[type=button]'
+                    )) {
+                      if (!visible(el) || el.disabled) continue;
+                      if (el.hasAttribute('data-eaa-application-starter-clicked')) continue;
+                      const label = clean(
+                        el.innerText || el.textContent || el.getAttribute('aria-label')
+                        || el.getAttribute('title') || el.value || ''
+                      );
+                      if (!label || DENY.test(label)) continue;
+                      for (let i = 0; i < RANK.length; i++) {
+                        if (i < bestRank && RANK[i].test(label)) {
+                          best = el; bestRank = i; break;
+                        }
+                      }
+                    }
+                  }
+                  if (!best) return null;
+                  document.querySelectorAll('[data-eaa-dialog-choice]')
+                    .forEach(el => el.removeAttribute('data-eaa-dialog-choice'));
+                  best.setAttribute('data-eaa-dialog-choice', '1');
+                  best.setAttribute('data-eaa-application-starter-clicked', '1');
+                  return clean(best.innerText || best.textContent || '');
+                }
+                """
+            )
+        except Exception:  # noqa: BLE001
+            return None
+        if not found:
+            return None
+        locator = self.page.locator('[data-eaa-dialog-choice="1"]').first
+        if not locator.count():
+            return None
+        print(f"      [DIALOG] açık pencerede seçildi: {found[:60]}")
+        return locator
+
+    def find_application_starter(self):
+        """Find only an application-entry CTA, never a final in-form Submit.
+
+        An open modal owns the page: its buttons are searched first, because
+        the CTA behind it can no longer make progress.
+        """
+        inside = self._dialog_application_choice()
+        if inside is not None and not self._starter_is_inside_active_form(inside):
+            return inside
+
+        candidate = find_clickable(
+            self.page,
+            (
+                r"^apply(?: now)?$", r"^apply for this job$", r"^apply to this job$",
+                r"^start(?: your)? application$", r"^begin application$",
+                r"^apply manually$", r"^apply as guest$",
+                # Some boards offer the application only behind a channel
+                # choice: "Apply with E-mail" next to "Apply with LinkedIn"
+                # and "Apply with <partner>". The e-mail/direct route is the
+                # one that leads to a form we can fill; the others are
+                # third-party logins and are excluded below.
+                r"^apply with e-?mail", r"^apply by e-?mail",
+                r"^apply directly", r"^apply without",
+                r"^bewerben mit e-?mail", r"^postuler par e-?mail",
+                r"^solicitar por correo", r"^candidati via e-?mail",
+                r"^ansok med e-?post", r"^ansog med e-?mail",
+                r"^continue application$", r"^continue as guest$",
+                r"^jetzt bewerben$", r"^online bewerben$", r"^bewerben$",
+                r"^postuler(?: maintenant)?$", r"^candidati(?: ora)?$",
+                r"^solliciteren$", r"^solliciteer(?: nu)?$",
+                r"^solicitar$", r"^candidatar(?:-se)?$", r"^aplikuj(?: teraz)?$",
+                r"^ans[oö]k$", r"^s[oø]k$", r"^ans[oø]g$",
+            ),
+            exclude=(
+                r"privacy", r"terms", r"legal", r"cookie", r"policy",
+                r"linkedin", r"sign in", r"log in", r"create account",
+                # Channel buttons that hand the applicant to a third party.
+                r"indeed", r"xing", r"google", r"facebook",
+                r"jobindex", r"monster", r"stepstone",
+                r"single sign", r"sso", r"oauth",
+            ),
+            prefer_bottom=True,
+        )
+        if candidate is None or self._starter_is_inside_active_form(candidate):
+            return None
+        try:
+            candidate.evaluate(
+                "el => el.setAttribute('data-eaa-application-starter-clicked','1')"
+            )
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "find_application_starter")
+        return candidate
+
+    def find_revealed_application_choice(self):
+        """Find a second-stage Apply dropdown/menu item after the first CTA."""
+        candidate = find_clickable(
+            self.page,
+            (
+                r"^apply(?: now)?$", r"^apply manually$", r"^apply as guest$",
+                r"^continue to application$", r"^continue application$",
+                r"^continue as guest$", r"^start application$",
+                r"^jetzt bewerben$", r"^bewerben$", r"^postuler$",
+                r"^candidati$", r"^solliciteren$", r"^solicitar$",
+            ),
+            exclude=(r"linkedin", r"sign in", r"log in", r"create account"),
+            prefer_bottom=True,
+            selector=(
+                '[role="menuitem"]:not([data-eaa-application-starter-clicked]), '
+                '[role="option"]:not([data-eaa-application-starter-clicked]), '
+                'button:not([data-eaa-application-starter-clicked]), '
+                'a[href]:not([data-eaa-application-starter-clicked]), '
+                '[role="button"]:not([data-eaa-application-starter-clicked])'
+            ),
+        )
+        if candidate is None or self._starter_is_inside_active_form(candidate):
+            return None
+        return candidate
+
+    def _handle_cookie_banner_once(self) -> None:
+        """Dismiss the cookie banner once per page, not once per loop turn.
+
+        The landing loop can run this several times on one URL. Each pass walks
+        every frame and costs well over a second, and after the first pass
+        there is nothing left to dismiss - that repetition was most of the
+        "landing cookie/security precheck" figure in the log. The security
+        check still runs every turn, because a challenge can appear later.
+        """
+        try:
+            url = str(self.page.url or "")
+        except Exception:  # noqa: BLE001
+            url = ""
+        seen = getattr(self, "_cookie_banner_done", None)
+        if seen is not None and seen[0] == url and (time.monotonic() - seen[1]) < 45.0:
+            return
+        self.handle_cookie_banner()
+        self._cookie_banner_done = (url, time.monotonic())
+
+    def handle_cookie_banner(self) -> None:
+        """Dismiss common CMP overlays across European career sites.
+
+        Prefer reject/non-essential-off.  Fall back to accept-all only when a
+        banner blocks the application.  This runs repeatedly because SPAs can
+        inject the CMP after navigation.
+        """
+        # Fast-path common CMP vendor selectors. find_clickable below also
+        # searches iframes, but vendor IDs are more reliable when available.
+        reject_selectors = (
+            '#onetrust-reject-all-handler',
+            '#CybotCookiebotDialogBodyButtonDecline',
+            '#didomi-notice-disagree-button',
+            '[data-testid="uc-deny-all-button"]',
+            '[data-action="reject-all"]',
+        )
+        accept_selectors = (
+            '#onetrust-accept-btn-handler',
+            '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll',
+            '#didomi-notice-agree-button',
+            '[data-testid="uc-accept-all-button"]',
+            '[data-action="accept-all"]',
+        )
+
+        def click_selector(selectors: tuple[str, ...]) -> bool:
+            for scope in [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]:
+                for selector in selectors:
+                    try:
+                        loc = scope.locator(selector).first
+                        if loc.count() and loc.is_visible() and loc.is_enabled():
+                            safe_click(loc, timeout=3_000)
+                            self.page.wait_for_timeout(250)
+                            return True
+                    except Exception:
+                        continue
+            return False
+
+        if click_selector(reject_selectors):
+            return
+
+        reject = find_clickable(
+            self.page,
+            (
+                # English / German / French / Italian / Spanish / Portuguese / Dutch / Polish
+                r"^reject all$", r"^only necessary$", r"^essential only$",
+                r"^reject optional$", r"^refuse all$", r"^alle ablehnen$",
+                r"^tout refuser$", r"^rifiuta(?: tutto)?$", r"^rechazar todo$",
+                r"^cookies ablehnen, die nicht notwendig sind$", r"^nur notwendige cookies(?: verwenden)?$",
+                r"^nur erforderliche cookies$", r"^solo necessari$", r"^solo cookie necessari$",
+                r"^odrzu[cć] wszystkie$", r"^alleen noodzakelijke cookies$", r"^alles weigeren$",
+                # Danish / Swedish / Norwegian / Finnish
+                r"^afvis alle ikke[- ]n[oø]dvendige cookies$", r"^afvis alle$", r"^kun n[oø]dvendige cookies$",
+                r"^avvisa alla$", r"^endast n[oö]dv[aä]ndiga$", r"^avvis alle$", r"^kun n[oø]dvendige$",
+                r"^hylk[aä][aä] kaikki$", r"^vain v[aä]ltt[aä]m[aä]tt[oö]m[aä]t$",
+                # Czech / Baltics
+                r"^odm[ií]tnout v[sš]e$", r"^pouze nezbytn[eé]$",
+                r"^keeldu k[oõ]igist$", r"^ainult vajalikud$",
+                r"^noraid[iī]t visus$", r"^tikai nepiecie[sš]am[aā]s$",
+                r"^atmesti visus$", r"^tik b[uū]tini$",
+            ),
+        )
+        if reject is not None:
+            try:
+                safe_click(reject, timeout=3_000)
+                self.page.wait_for_timeout(300)
+                return
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "handle_cookie_banner")
+
+        if click_selector(accept_selectors):
+            return
+
+        accept = find_clickable(
+            self.page,
+            (
+                r"^accept all(?: cookies)?$", r"^allow all(?: cookies)?$",
+                r"^accept cookies$", r"^alle akzeptieren$", r"^tout accepter$",
+                r"^accetta tutt[io]$", r"^aceptar todo$", r"^alles accepteren$",
+                r"^alle cookies akzeptieren$", r"^accepter tous les cookies$",
+                r"^aceitar todos$", r"^zaakceptuj wszystkie$",
+                # Screenshot-relevant Danish and other Nordics
+                r"^accepter alle cookies$", r"^accepter alle$", r"^godkend alle$",
+                r"^acceptera alla(?: cookies)?$", r"^godk[aä]nn alla$",
+                r"^godta alle(?: informasjonskapsler)?$", r"^aksepter alle$",
+                r"^hyv[aä]ksy kaikki(?: ev[aä]steet)?$",
+                # Czech / Baltics
+                r"^p[rř]ijmout v[sš]e$", r"^souhlasit se v[sš]emi$",
+                r"^n[oõ]ustu k[oõ]igiga$", r"^pie[nņ]emt visus$", r"^priimti visus$",
+            ),
+        )
+        if accept is not None:
+            try:
+                safe_click(accept, timeout=3_000)
+                self.page.wait_for_timeout(300)
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "handle_cookie_banner")
+
+    def check_security(self, *, defer_if_form_unfinished: bool = False) -> None:
+        challenge = has_security_challenge(self.page)
+        if challenge == "captcha" and defer_if_form_unfinished:
+            # Inline CAPTCHA widgets are often rendered at the bottom before
+            # the application is filled.  They are not an immediate blocker at
+            # that stage: stopping here prevents Name/CV/Salary/etc. from ever
+            # being reached.  Defer only while another real required field is
+            # unfinished; pre-submit and post-submit calls remain fail-closed.
+            try:
+                unresolved = []
+                for field in self.form.extract_fields():
+                    hint = f"{field.label} {field.context_text}".casefold()
+                    if any(token in hint for token in (
+                        "captcha", "recaptcha", "hcaptcha", "not a robot",
+                        "verify you are human", "security challenge",
+                    )):
+                        continue
+                    required_pending = bool(field.required and not field.answered)
+                    policy_correction = False
+                    try:
+                        policy_correction = bool(
+                            self.form._should_correct_prefilled(field)
+                        )
+                    except Exception:
+                        policy_correction = False
+                    if required_pending or policy_correction:
+                        unresolved.append(field.label or field.kind)
+                visible_form_surface = False
+                if not unresolved:
+                    scopes = [self.page]
+                    try:
+                        scopes.extend(
+                            frame for frame in self.page.frames
+                            if frame is not self.page.main_frame
+                        )
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "check_security")
+                    for scope in scopes:
+                        try:
+                            visible_form_surface = bool(scope.evaluate(r"""
+                                () => {
+                                  const visible=el=>{
+                                    const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                                    return r.width>1&&r.height>1&&s.display!=='none'
+                                      && s.visibility!=='hidden'&&Number(s.opacity||1)>0;
+                                  };
+                                  return [...document.querySelectorAll(
+                                    'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]),'
+                                    +'textarea,select,[role="combobox"],[contenteditable="true"]'
+                                  )].some(el=>{
+                                    if(!visible(el)||el.disabled||el.getAttribute('aria-disabled')==='true') return false;
+                                    const hint=String([
+                                      el.name,el.id,el.getAttribute('aria-label'),el.getAttribute('title')
+                                    ].filter(Boolean).join(' ')).toLowerCase();
+                                    return !/captcha|recaptcha|hcaptcha|turnstile/.test(hint);
+                                  });
+                                }
+                            """))
+                        except Exception:
+                            visible_form_surface = False
+                        if visible_form_surface:
+                            break
+                if unresolved or visible_form_surface:
+                    print(
+                        "[SECURITY-DEFER] inline CAPTCHA retained until form-ready; "
+                        f"pending_fields={len(unresolved)} raw_form={visible_form_surface}"
+                    )
+                    return
+            except Exception as _obs_exc:
+                # Probe failure does not weaken security; fall through to the
+                # normal sticky manual checkpoint.
+                obs.swallowed(_obs_exc, "check_security")
+        if challenge:
+            raise ManualCheckpoint(
+                "CAPTCHA / e-posta doğrulaması / 2FA manuel tamamlanmalı.",
+                code=challenge,
+                recoverable=False,
+            )
+
+    def success_evidence(
+        self,
+        *,
+        before: ProgressSnapshot | None = None,
+        submitted: bool = False,
+    ) -> SuccessEvidence:
+        after_fields = None
+        if not self.page.is_closed():
+            try:
+                after_fields = len(self.form.extract_fields())
+            except Exception:
+                after_fields = None
+        evidence = self.success_detector.assess_page(
+            self.page,
+            before_url=before.url if before else "",
+            before_field_count=before.field_count if before else 0,
+            after_field_count=after_fields,
+            submitted=submitted,
+        )
+        # ATS-specific success patterns remain useful, but are now only one
+        # signal inside a broader multilingual detector.
+        if not self.page.is_closed():
+            try:
+                if self.success_patterns.search(page_text(self.page)):
+                    evidence.score += 100
+                    evidence.reasons.append("ats_specific_confirmation")
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "success_evidence")
+        evidence.confirmed = evidence.score >= 85
+        evidence.probable = evidence.confirmed or evidence.score >= 60
+        self._last_success_evidence = evidence
+        return evidence
+
+    def is_success(self) -> bool:
+        return self.success_evidence().confirmed
+
+    def wait_for_submission_outcome(
+        self,
+        before: ProgressSnapshot,
+        *,
+        timeout_seconds: float = 24.0,
+    ) -> SuccessEvidence:
+        import time as _time
+
+        deadline = _time.monotonic() + max(3.0, float(timeout_seconds))
+        last = SuccessEvidence()
+        while _time.monotonic() < deadline:
+            if self.page.is_closed():
+                return self.success_evidence(before=before, submitted=True)
+            self.page.wait_for_timeout(350)
+            # A challenge rendered after Submit is an outcome of that click,
+            # not a missing confirmation. Interrupt immediately so GenericAdapter
+            # cannot loop around and submit the same form again.
+            self.check_security()
+            last = self.success_evidence(before=before, submitted=True)
+            if last.confirmed:
+                return last
+            # If a validation/server error is visible, do not waste the full
+            # post-submit timeout. GenericAdapter can re-enter form filling.
+            if "visible_error" in last.reasons:
+                return last
+        return last
+
+    def _action_patterns(self, *, submit_only: bool = False) -> tuple[str, ...]:
+        submit = (
+            r"\bsubmit(?: application)?\b", r"\bsend application\b", r"\bfinish\b",
+            r"\bsubmit (?:my|your|this) application\b",
+            r"\bsend (?:my|your|this) application\b",
+            r"\bconfirm and submit\b", r"\bcomplete and submit\b",
+            r"\bcomplete application\b", r"\bfinali[sz]e application\b",
+            r"^complete$", r"^done$",
+            r"\bbewerbung (?:absenden|einreichen|senden|abschicken)\b", r"^absenden$", r"^einreichen$",
+            r"^senden$", r"^abschicken$",
+            r"\bcandidatura (?:inviare|inviata|invia)\b", r"\binvia candidatura\b",
+            r"\benvoyer (?:ma |votre )?candidature\b", r"\bvalider ma candidature\b",
+            r"\bsollicitatie (?:versturen|verzenden)\b", r"\bverstuur sollicitatie\b",
+            r"\benviar (?:solicitud|candidatura|aplicacion)\b",
+            r"\benviar candidatura\b", r"\bwy(?:s|ś)lij (?:aplikacje|aplikację)\b",
+            r"\bodeslat (?:zadost|žádost|prihlasku|přihlášku)\b",
+        )
+        if submit_only:
+            return submit
+        return (
+            r"\bcontinue(?: as guest)?\b", r"\bnext\b", r"\breview\b", r"\bsave and continue\b",
+            r"\bstart(?: your)? (?:application|experience)\b", r"\bbegin application\b",
+            r"\bapply now\b", r"^apply$", r"\bapply manually\b", r"\bapply as guest\b",
+            r"\bcontinue without (?:an )?account\b",
+            # German
+            r"\bjetzt bewerben\b", r"\bonline bewerben\b", r"^bewerben$", r"\bhier bewerben\b",
+            r"\bdirekt bewerben\b", r"\bbewerbung starten\b", r"\bbewerbung fortsetzen\b",
+            r"\bzur bewerbung\b", r"\bweiter zur bewerbung\b", r"\bzum bewerbungsformular\b",
+            r"\bnachster schritt\b", r"\bnächster schritt\b", r"^weiter$", r"^fortfahren$",
+            # Italian
+            r"^continua$", r"^continuare$", r"^avanti$", r"^prosegui$", r"^procedi$",
+            r"^candidati(?: ora)?$", r"\binizia (?:la )?candidatura\b",
+            # French
+            r"^postuler(?: maintenant)?$", r"^continuer$", r"^suivant$", r"\bcommencer (?:ma |la )?candidature\b",
+            # Dutch
+            r"^solliciteren$", r"^solliciteer(?: nu)?$", r"^doorgaan$", r"^volgende$",
+            # Spanish
+            r"^solicitar$", r"^postularme$", r"^inscribirme$", r"^continuar$", r"^siguiente$",
+            # Portuguese
+            r"^candidatar(?:-se)?$", r"^continuar$", r"^proximo$", r"^próximo$",
+            # Polish / Czech / Nordic
+            r"^aplikuj(?: teraz)?$", r"^dalej$", r"^kontynuuj$", r"^pokračovat$",
+            r"^ansok$", r"^ansök$", r"^ansog(?: om dette job)?$", r"^ansøg(?: om dette job)?$",
+            r"^sok$", r"^søk$", r"^sog$", r"^søg$", r"^sok jobbet$", r"^søk jobben$",
+            *submit,
+        )
+
+    def _find_action_once(
+        self,
+        *,
+        submit_only: bool = False,
+        exclude: tuple[str, ...] = (),
+    ):
+        return find_clickable(
+            self.page,
+            self._action_patterns(submit_only=submit_only),
+            exclude=(
+                r"\bback\b", r"\bcancel\b", r"\bremove\b", r"\badd another\b",
+                r"\bzuruck\b", r"\bzurück\b", r"\babbrechen\b", r"\bstornieren\b",
+                r"apply with linkedin", r"continue with linkedin", r"apply later", r"sp[aä]ter bewerben",
+                r"sign in", r"log in", r"create account",
+                r"mit linkedin", r"anmelden", r"einloggen", r"konto erstellen",
+                *exclude,
+            ),
+            prefer_bottom=True,
+        )
+
+    def _find_strong_application_href(self):
+        """Fallback for icon/generic-text CTAs whose href reveals application intent."""
+        selectors = (
+            'a[href*="apply" i], a[href*="application" i], a[href*="bewerb" i], '
+            'a[href*="candidat" i], a[href*="sollicit" i], a[href*="postul" i]'
+        )
+        candidates = self.page.locator(selectors)
+        current = str(self.page.url or "")
+        best = None
+        best_score = -1
+        count = min(candidates.count(), 250)
+        for index in range(count):
+            loc = candidates.nth(index)
+            try:
+                if not loc.is_visible() or not loc.is_enabled():
+                    continue
+                href = str(loc.get_attribute("href") or "")
+                if not href or href == current:
+                    continue
+                low = href.casefold()
+                if any(bad in low for bad in ("privacy", "terms", "login", "signin", "register", "newsletter")):
+                    continue
+                text = " ".join(
+                    x for x in (
+                        str(loc.inner_text(timeout=500) or "").strip(),
+                        str(loc.get_attribute("aria-label") or "").strip(),
+                        href,
+                    ) if x
+                )
+                score = 0
+                for token, points in (
+                    ("bewerb", 70), ("application", 65), ("apply", 60),
+                    ("candidat", 55), ("sollicit", 55), ("postul", 55),
+                ):
+                    if token in text.casefold():
+                        score += points
+                box = loc.bounding_box()
+                if box:
+                    score += min(30, int(float(box.get("y", 0)) / 100))
+                if score > best_score:
+                    best, best_score = loc, score
+            except Exception:
+                continue
+        return best
+
+    def _scroll_lazy_content_once(self) -> bool:
+        try:
+            result = self.page.evaluate(
+                """() => {
+                  const changed = [];
+                  const scrollOne = (el, delta) => {
+                    if (!el) return;
+                    const before = el.scrollTop || 0;
+                    const max = Math.max(0, (el.scrollHeight || 0) - (el.clientHeight || 0));
+                    if (max <= before + 2) return;
+                    el.scrollTop = Math.min(max, before + delta);
+                    if ((el.scrollTop || 0) > before + 2) changed.push(true);
+                  };
+                  const root = document.scrollingElement || document.documentElement;
+                  scrollOne(root, Math.max(520, Math.floor(window.innerHeight * 0.72)));
+
+                  const candidates = [...document.querySelectorAll('main, section, div')]
+                    .filter(el => {
+                      const st = getComputedStyle(el);
+                      return (st.overflowY === 'auto' || st.overflowY === 'scroll')
+                        && el.scrollHeight > el.clientHeight + 240
+                        && el.clientHeight > 180;
+                    })
+                    .sort((a,b) => (b.clientWidth*b.clientHeight) - (a.clientWidth*a.clientHeight))
+                    .slice(0, 3);
+                  for (const el of candidates) scrollOne(el, Math.max(420, Math.floor(el.clientHeight * 0.7)));
+                  return changed.length > 0;
+                }"""
+            )
+            return bool(result)
+        except Exception:
+            return False
+
+    def find_action(
+        self,
+        *,
+        submit_only: bool = False,
+        exclude: tuple[str, ...] = (),
+    ):
+        action = self._find_action_once(submit_only=submit_only, exclude=exclude)
+        if action is not None:
+            return action
+
+        # Many company career pages lazy-load the CTA only after the user scrolls.
+        # Keep looking instead of immediately handing the job back for manual work.
+        passes = max(1, int(self.config.get("runtime", "deep_action_scroll_passes", 12)))
+        pause_ms = max(120, int(self.config.get("runtime", "deep_action_scroll_pause_ms", 350)))
+        no_progress = 0
+        for _ in range(passes):
+            moved = self._scroll_lazy_content_once()
+            self.page.wait_for_timeout(pause_ms)
+            self.handle_cookie_banner()
+            action = self._find_action_once(submit_only=submit_only, exclude=exclude)
+            if action is not None:
+                return action
+            if moved:
+                no_progress = 0
+            else:
+                no_progress += 1
+                if no_progress >= 2:
+                    break
+
+        # Last chance: an application link can have generic/icon-only text but a
+        # strong /apply, /application or /bewerbung URL.
+        if not submit_only:
+            return self._find_strong_application_href()
+        return None
+
+    def click_and_wait(self, locator, stage: str) -> None:
+        before = self._snapshot()
+        before_pages = set(self.page.context.pages)
+        direct_href = ""
+        try:
+            tag = (locator.evaluate("el => el.tagName.toLowerCase()") or "").casefold()
+            href = locator.get_attribute("href") or ""
+            target = (locator.get_attribute("target") or "").casefold()
+            if tag == "a" and href and target in {"_blank", "blank"}:
+                direct_href = href
+        except Exception:
+            direct_href = ""
+
+        if direct_href:
+            try:
+                self.page.goto(direct_href, wait_until="domcontentloaded", timeout=60_000)
+            except Exception:
+                safe_click(locator)
+        else:
+            safe_click(locator)
+
+        deadline = time.monotonic() + min(20, int(self.config.get("runtime", "inactivity_timeout_seconds", 120)))
+        while time.monotonic() < deadline:
+            self.page.wait_for_timeout(250)
+            new_pages = [p for p in self.page.context.pages if p not in before_pages and not p.is_closed()]
+            if new_pages and not self.page.is_closed():
+                popup = new_pages[-1]
+                try:
+                    popup.wait_for_load_state("domcontentloaded", timeout=8_000)
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "click_and_wait")
+                try:
+                    popup_url = str(popup.url or "")
+                except Exception:
+                    popup_url = ""
+                if popup_url and popup_url != "about:blank":
+                    try: popup.close()
+                    except Exception as _obs_exc: obs.swallowed(_obs_exc, "click_and_wait")
+                    try: self.page.goto(popup_url, wait_until="domcontentloaded", timeout=60_000)
+                    except Exception as _obs_exc: obs.swallowed(_obs_exc, "click_and_wait")
+            if self.page.is_closed():
+                return
+            after = self._snapshot()
+            if self._changed(before, after):
+                self._last_progress = after
+                return
+        self._assert_not_stalled(stage)
+
+    def _snapshot(self) -> ProgressSnapshot:
+        if self.page.is_closed():
+            return ProgressSnapshot("closed", "", "", 0, 0, time.monotonic())
+        try:
+            title = self.page.title()
+        except Exception:
+            title = ""
+        try:
+            text = page_text(self.page, limit=35_000)
+        except Exception:
+            text = ""
+        try:
+            fields = self.form.extract_fields()
+            field_count = len(fields)
+            required = sum(1 for field in fields if field.required and not field.answered)
+        except Exception:
+            field_count = 0
+            required = 0
+        body_hash = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:20]
+        return ProgressSnapshot(
+            url=self.page.url,
+            title=title,
+            body_hash=body_hash,
+            field_count=field_count,
+            unanswered_required=required,
+            timestamp=time.monotonic(),
+        )
+
+    @staticmethod
+    def _changed(before: ProgressSnapshot, after: ProgressSnapshot) -> bool:
+        return any(
+            (
+                before.url != after.url,
+                before.title != after.title,
+                before.body_hash != after.body_hash,
+                before.field_count != after.field_count,
+                before.unanswered_required != after.unanswered_required,
+            )
+        )
+
+    def mark_progress(self) -> None:
+        self._last_progress = self._snapshot()
+
+    def _assert_not_stalled(self, stage: str) -> None:
+        timeout = int(self.config.get("runtime", "inactivity_timeout_seconds", 120))
+        if time.monotonic() - self._last_progress.timestamp >= timeout:
+            raise ApplicationTimeout(
+                f"Başvuru {timeout} saniye ilerlemedi ({stage})."
+            )
+
+    def clear_marketing(self) -> None:
+        changed = self.form.clear_marketing_opt_ins()
+        if changed:
+            print(f"    {changed} pazarlama/takip seçeneği kapatıldı.")

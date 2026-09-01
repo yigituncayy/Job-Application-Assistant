@@ -1,0 +1,403 @@
+{
+  "external": {
+    "max_jobs_per_run": 1000000000,
+    "results_page_size": 25,
+    "max_result_pages": 250,
+    "url_resolve_timeout_ms": 25000,
+    "prefill_after_scan": false,
+    "review_after_prefill": false,
+    "prefill_after_each_page": false,
+    "review_after_each_page": false,
+    "start_shortlist_after_page_approval": false,
+    "process_local_after_each_page": false,
+    "continuous_until_stopped": true,
+    "end_of_results_wait_seconds": 180,
+    "shortlist_auto_approve": true,
+    "local_apply_immediately": true,
+    "retry_manual_local_after_page": false,
+    "skip_locations": [
+      "Greece",
+      "Bulgaria"
+    ],
+    "shortlist_runtime_disabled": true,
+    "source_mode": "ask"
+  },
+  "shortlist": {
+    "mcp_url": "https://shortlist.jobs/mcp",
+    "supported_ats": [
+      "ashby",
+      "lever",
+      "smartrecruiters",
+      "workable",
+      "greenhouse",
+      "workday"
+    ],
+    "progress_poll_seconds": 8,
+    "progress_max_minutes": 20,
+    "global_default_salary": 38000,
+    "dynamic_profile_before_prefill": true,
+    "restore_europe_profile_after_prefill": true,
+    "prefill_lock_timeout_seconds": 45,
+    "profile_policy": {
+      "turkiye": {
+        "authorizedWork": true,
+        "requireSponsorship": false
+      },
+      "outside_turkiye": {
+        "authorizedWork": false,
+        "requireSponsorship": true
+      }
+    },
+    "approve_retry_attempts": 2,
+    "approve_singleton_fallback": true,
+    "local_fallback_on_server_5xx": true,
+    "local_handoff_on_scrape_failure": true,
+    "enabled": false
+  },
+  "local_fallback": {
+    "enabled": true,
+    "answer_timeout_seconds": 120,
+    "inactivity_timeout_seconds": 120,
+    "action_timeout_ms": 12000,
+    "navigation_timeout_ms": 60000,
+    "max_jobs_per_run": 1000000000,
+    "max_steps_per_application": 30,
+    "manual_resume_attempts": 3,
+    "auto_submit_known_ats": true,
+    "auto_submit_unknown_sites": true,
+    "resume_search_paths": [
+      "C:\\Users\\me\\Desktop"
+    ],
+    "deep_action_scroll_passes": 14,
+    "deep_action_scroll_pause_ms": 400,
+    "skip_school_apprenticeship_roles": true,
+    "max_blank_answer_attempts": 2,
+    "post_submit_confirmation_seconds": 24,
+    "auto_create_mandatory_accounts": true,
+    "account_verification_mode": "manual_continue",
+    "credential_vault": "data/external_runtime/credential_vault.json",
+    "cover_letter_search_paths": [
+      "C:\\Users\\me\\Desktop"
+    ],
+    "cover_letter_files": {
+      "cloud_devops": "Candidate_CL_Cloud_DevOps.docx",
+      "it_support": "Candidate_CL_IT_Support.docx",
+      "systems_infrastructure": "Candidate_CL_Systems_Infrastructure.docx"
+    },
+    "cover_letter_fallback_category": "systems_infrastructure",
+    "technical_retry_attempts": 2,
+    "require_fixed_account_password": true,
+    "active_security_challenge_only": true,
+    "join_specialized_adapter": true,
+    "prefer_google_signin": true
+  },
+  "salary_policy": {
+    "turkiye": {
+      "monthly": 100000,
+      "annual": 1200000,
+      "currency": "TRY"
+    },
+    "europe_default": {
+      "annual": 38000,
+      "monthly": 3167,
+      "currency": "EUR",
+      "annual_range": [
+        35000,
+        40000
+      ]
+    },
+    "ambiguous_period": {
+      "turkiye": "monthly",
+      "outside_turkiye": "annual"
+    },
+    "unsupported_currency": "ask"
+  },
+  "browser": {
+    "preferred": "brave",
+    "executable_path": "",
+    "profile_dir": "data/browser_profile_external",
+    "headless": false,
+    "remote_debugging_port": 9331,
+    "slow_mo_ms": 0
+  },
+  "shortlist_search": {
+    "default_date_posted": "month",
+    "default_remote": false,
+    "default_employment_type": "",
+    "max_pages_per_search": 3,
+    "auto_prefill_after_queue": false
+  },
+  "shortlist_autopilot": {
+    "enabled": true,
+    "continuous_until_stopped": true,
+    "cycle_sleep_seconds": 1800,
+    "date_posted": "month",
+    "employment_type": "fulltime",
+    "locations": [
+      "Germany",
+      "Netherlands",
+      "Belgium",
+      "Austria",
+      "Ireland",
+      "Poland",
+      "Czech Republic",
+      "Portugal",
+      "Spain",
+      "Denmark",
+      "Sweden",
+      "Finland",
+      "Norway",
+      "Estonia",
+      "Latvia",
+      "Lithuania",
+      "Remote"
+    ],
+    "queries": [
+      "System Administrator",
+      "Network Engineer",
+      "Infrastructure Engineer",
+      "IT Support Engineer",
+      "Technical Support Engineer",
+      "Cloud Support Engineer",
+      "Microsoft 365 Administrator",
+      "SOC Analyst"
+    ],
+    "max_pages_per_query": 1,
+    "max_matches_per_location": 8,
+    "max_queued_per_cycle": 30,
+    "apply_batch_size": 10,
+    "min_match_score": 72,
+    "search_pause_seconds": 0.25,
+    "auto_approve": true,
+    "auto_start_applying": true,
+    "progress_poll_seconds": 8,
+    "progress_max_minutes": 20,
+    "skip_risky_prefills": true,
+    "risky_keywords": [
+      "security clearance",
+      "government clearance",
+      "citizenship required",
+      "must be a citizen",
+      "nationality requirement",
+      "polygraph",
+      "fluent german required",
+      "fluent dutch required",
+      "fluent french required"
+    ],
+    "unsupported_salary_currencies": [
+      "GBP",
+      "USD",
+      "CHF",
+      "SEK",
+      "NOK",
+      "DKK",
+      "PLN",
+      "CZK"
+    ],
+    "no_photo_resume_countries": [],
+    "photo_resume_name": "Candidate_CV.pdf",
+    "international_resume_name": "Candidate_CV.pdf",
+    "restore_default_resume_after_prefill": true,
+    "print_rejected": false,
+    "max_no_match_queries_per_location": 6,
+    "location_time_budget_seconds": 35,
+    "max_searches_per_location": 8,
+    "stop_on_repeated_page": true
+  },
+  "ai": {
+    "enabled": true,
+    "easy_apply_answers": true,
+    "repair_db": "data/ai_repair.db",
+    "trigger": {
+      "deterministic_retries_before_ai": 2,
+      "same_state_limit": 2,
+      "stall_seconds": 20
+    },
+    "budget": {
+      "max_ai_calls_per_job": 0,
+      "max_ai_calls_per_incident": 3,
+      "max_fast_calls_per_incident": 1,
+      "max_vision_calls_per_incident": 1,
+      "max_heavy_calls_per_incident": 1,
+      "max_profile_calls_per_incident": 1,
+      "max_provider_retry_per_call": 1,
+      "max_short_retry_after_seconds": 4,
+      "max_field_answer_calls_per_job": 0,
+      "max_page_supervisor_calls_per_job": 0
+    },
+    "routing": {
+      "fast": "groq_qwen",
+      "vision": "groq_qwen",
+      "heavy": "groq_gpt_oss_120b",
+      "profile": "groq_gpt_oss_20b",
+      "deepseek": "openrouter_minimax",
+      "gemini": "gemini_flash",
+      "gemini_lite": "gemini_flash_lite",
+      "compound": "openrouter_nemotron",
+      "cloudflare": "",
+      "local_backup": "",
+      "patch_planner": "groq_gpt_oss_120b"
+    },
+    "models": {
+      "groq_qwen": {
+        "provider": "openai_compatible",
+        "base_url": "https://api.groq.com/openai/v1",
+        "api_key_env": "GROQ_API_KEY",
+        "model": "qwen/qwen3.6-27b",
+        "rate_limit_group": "qwen/qwen3.6-27b",
+        "supports_vision": true,
+        "supports_reasoning": true,
+        "reasoning_format": "hidden",
+        "response_mode": "json_object",
+        "reasoning_effort_normal": "none",
+        "reasoning_effort_difficult": "default",
+        "timeout_seconds": 20,
+        "disable_system_proxy": false
+      },
+      "groq_gpt_oss_120b": {
+        "provider": "openai_compatible",
+        "base_url": "https://api.groq.com/openai/v1",
+        "api_key_env": "GROQ_API_KEY",
+        "model": "openai/gpt-oss-120b",
+        "rate_limit_group": "openai/gpt-oss-120b",
+        "supports_vision": false,
+        "supports_reasoning": true,
+        "reasoning_format": "",
+        "response_mode": "strict_json_schema",
+        "reasoning_effort_normal": "low",
+        "reasoning_effort_difficult": "medium",
+        "timeout_seconds": 30,
+        "disable_system_proxy": false
+      },
+      "local_qwen": {
+        "provider": "openai_compatible",
+        "base_url": "REPLACE_ME",
+        "api_key_env": "",
+        "model": "REPLACE_ME",
+        "supports_vision": false,
+        "response_mode": "json_object",
+        "timeout_seconds": 15
+      },
+      "groq_gpt_oss_20b": {
+        "provider": "openai_compatible",
+        "base_url": "https://api.groq.com/openai/v1",
+        "api_key_env": "GROQ_API_KEY",
+        "model": "openai/gpt-oss-20b",
+        "rate_limit_group": "openai/gpt-oss-20b",
+        "supports_vision": false,
+        "supports_reasoning": true,
+        "reasoning_format": "",
+        "response_mode": "json_object",
+        "reasoning_effort_normal": "low",
+        "reasoning_effort_difficult": "medium",
+        "timeout_seconds": 25,
+        "disable_system_proxy": false
+      },
+      "gemini_flash": {
+        "provider": "openai_compatible",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_key_env": "GEMINI_API_KEY",
+        "model": "gemini-flash-lite-latest",
+        "rate_limit_group": "google_flash_lite_latest",
+        "supports_vision": true,
+        "supports_reasoning": false,
+        "response_mode": "strict_json_schema",
+        "timeout_seconds": 25,
+        "disable_system_proxy": false
+      },
+      "gemini_flash_lite": {
+        "provider": "openai_compatible",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "api_key_env": "GEMINI_API_KEY",
+        "model": "gemini-3.5-flash-lite",
+        "rate_limit_group": "google_flash_lite_35",
+        "supports_vision": true,
+        "supports_reasoning": false,
+        "response_mode": "strict_json_schema",
+        "timeout_seconds": 25,
+        "disable_system_proxy": false
+      },
+      "openrouter_minimax": {
+        "provider": "openai_compatible",
+        "base_url": "https://openrouter.ai/api/v1",
+        "api_key_env": "OPENROUTER_API_KEY",
+        "model": "minimax/minimax-m3:free",
+        "rate_limit_group": "openrouter",
+        "supports_vision": false,
+        "supports_reasoning": false,
+        "response_mode": "strict_json_schema",
+        "timeout_seconds": 45,
+        "disable_system_proxy": false
+      },
+      "openrouter_nemotron": {
+        "provider": "openai_compatible",
+        "base_url": "https://openrouter.ai/api/v1",
+        "api_key_env": "OPENROUTER_API_KEY",
+        "model": "nvidia/nemotron-3-super-120b-a12b:free",
+        "rate_limit_group": "openrouter",
+        "supports_vision": false,
+        "supports_reasoning": false,
+        "response_mode": "strict_json_schema",
+        "timeout_seconds": 50,
+        "disable_system_proxy": false
+      }
+    },
+    "vision": {
+      "enabled": true,
+      "only_after_text_failure": true,
+      "retain_debug_screenshots": false
+    },
+    "learning": {
+      "enabled": true,
+      "repair_memory": true,
+      "knowledge_rules": true,
+      "answer_overrides": true,
+      "source_patching": true
+    },
+    "source_repair": {
+      "enabled": false,
+      "auto_promote_medium_risk": true,
+      "maintenance_enabled": true,
+      "max_candidates_per_boundary": 1,
+      "max_target_files": 4,
+      "max_changed_lines": 160,
+      "max_source_context_chars": 30000,
+      "max_patch_output_tokens": 1600,
+      "max_patch_planner_calls_per_candidate": 1,
+      "require_reproduction_test": true,
+      "require_full_external_tests": true,
+      "require_all_ai_tests": true,
+      "require_easy_integrity": true,
+      "artifact_dir": "data/ai_patch_artifacts",
+      "backup_dir": "data/ai_patch_backups",
+      "staging_dir": "data/ai_patch_staging",
+      "auto_rollback_on_verified_regression": false
+    },
+    "autopilot": {
+      "enabled": true,
+      "proactive_form_audit": true,
+      "preflight_before_transition": true,
+      "validation_repair_audit": true,
+      "allow_observed_clicks": true,
+      "allow_final_submit_after_preflight": true,
+      "max_audit_calls_per_job": 0,
+      "max_click_calls_per_job": 0,
+      "max_repair_rounds_per_step": 2,
+      "min_audit_confidence": 0.68,
+      "min_click_confidence": 0.78
+    }
+  },
+  "runtime": {
+    "technical_retry_attempts": 4
+  },
+  "manual_tabs": {
+    "include_linkedin_job_tabs": true,
+    "close_successful_tabs": true,
+    "close_success_children": true,
+    "unknown_policy": "skip",
+    "region_detection": true,
+    "tab_order": "left_to_right",
+    "order_prompt": true,
+    "assume_form_open": true
+  }
+}

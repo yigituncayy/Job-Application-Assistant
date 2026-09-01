@@ -1,0 +1,1332 @@
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from playwright.sync_api import BrowserContext, Page
+
+from .ats_router import ATSRouter
+from .database import ExternalDatabase
+from .models import ExternalJob
+from .shortlist_bridge import ShortlistBridge
+from .. import obs
+
+
+SEARCH_PREFIXES = (
+    "https://www.linkedin.com/jobs/search/",
+    "https://linkedin.com/jobs/search/",
+    "http://www.linkedin.com/jobs/search/",
+    "http://linkedin.com/jobs/search/",
+)
+
+EASY_APPLY_RX = re.compile(
+    r"linkedin\s+apply|easy\s+apply|kolay başvuru|einfach bewerben|"
+    r"candidature simplifi|solicitud sencilla",
+    re.I,
+)
+APPLIED_RX = re.compile(
+    r"(?:^|\b)(?:applied|başvuruldu|başvurdun|application submitted|you applied|bewerbung gesendet|"
+    r"candidature envoyée|candidature envoyee|solicitud enviada|candidatura inviata|"
+    r"sollicitatie verzonden|gesolliciteerd|postulé|postule)(?:\b|$)",
+    re.I,
+)
+
+
+@dataclass(slots=True)
+class ScanStats:
+    processed: int = 0
+    shortlist_queued: int = 0
+    easy_skipped: int = 0
+    already_applied: int = 0
+    local_pending: int = 0
+    manual_review: int = 0
+    failed: int = 0
+
+
+class ExternalLinkedInScanner:
+    """LinkedIn discovery for External Apply mode only.
+
+    This class intentionally does not import or call app.linkedin.LinkedInApplyBot.
+    It uses its own search-page scanner and never opens Easy Apply forms.
+    """
+
+    def __init__(
+        self,
+        page: Page,
+        db: ExternalDatabase,
+        bridge: ShortlistBridge,
+        config: dict[str, Any],
+        project_root: Path,
+        local_handler: Callable[[str], bool] | None = None,
+    ) -> None:
+        self.page = page
+        self.context: BrowserContext = page.context
+        self.db = db
+        self.bridge = bridge
+        self.config = config
+        self.project_root = project_root
+        self.external_cfg = config.get("external", {})
+        self.router = ATSRouter(config)
+        # External URL pre-resolution is disabled by design. Opening a probe
+        # tab per job to unwrap the LinkedIn redirect cost one extra
+        # navigation, was the most fragile step in the scan, and produced
+        # nothing the LinkedIn handoff adapter cannot do itself. Every job now
+        # goes straight to the Local ATS engine starting from the LinkedIn
+        # detail page, which finds and clicks the real external CTA in the same
+        # tab it already controls.
+        self.search_page: Page | None = None
+        self.search_template_url = ""
+        self.list_scroll_top = 0
+        # LinkedIn rate-limit guard.  A 429 from any jobs/search XHR or
+        # navigation sets a bounded cooldown instead of hammering the same
+        # endpoint until LinkedIn escalates the throttle.
+        self._li_429_count = 0
+        self._li_rate_limit_until = 0.0
+        self._li_last_429_url = ""
+        self._li_response_guard_installed = False
+        self.results_page_size = int(self.external_cfg.get("results_page_size", 25))
+        self.max_result_pages = int(self.external_cfg.get("max_result_pages", 40))
+        self.max_jobs = int(self.external_cfg.get("max_jobs_per_run", 100))
+        self.debug_dir = project_root / "data" / "external_debug"
+        self.debug_dir.mkdir(parents=True, exist_ok=True)
+        self.processed_ids: set[str] = set()
+        self.local_handler = local_handler
+
+    def _install_rate_limit_guard(self) -> None:
+        """No-op.
+
+        The old V40 client-side 6/12/24/45 second LinkedIn cooldown is disabled.
+        We keep navigation deduplication, which is the important protection:
+        the scanner no longer refreshes the same /jobs/search page per card.
+        """
+        self._li_response_guard_installed = True
+
+    def _respect_linkedin_rate_limit(self) -> None:
+        """No artificial client-side cooldown."""
+        return
+
+    def _safe_linkedin_goto(
+        self,
+        url: str,
+        *,
+        timeout: int = 45_000,
+        wait_until: str = "domcontentloaded",
+    ) -> None:
+        current = self.without_current_job(str(self.page.url or ""))
+        target = self.without_current_job(str(url or ""))
+
+        # Preserve the optimization that fixed the original LinkedIn request
+        # burst: never reload the exact same jobs/search state.
+        if current == target and self.is_search_url(current):
+            return
+
+        self.page.goto(url, wait_until=wait_until, timeout=timeout)
+
+    @staticmethod
+    def is_search_url(url: str) -> bool:
+        value = str(url or "").casefold()
+        return any(value.startswith(prefix) for prefix in SEARCH_PREFIXES)
+
+    @staticmethod
+    def without_current_job(url: str) -> str:
+        parts = urlsplit(str(url))
+        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.casefold() != "currentjobid"]
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query, doseq=True), parts.fragment))
+
+    @staticmethod
+    def without_easy_apply_filter(url: str) -> str:
+        parts = urlsplit(str(url))
+        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.casefold() != "f_al"]
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query, doseq=True), parts.fragment))
+
+    def url_for_job(self, job_id: str) -> str:
+        parts = urlsplit(self.search_template_url)
+        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k.casefold() != "currentjobid"]
+        query.append(("currentJobId", job_id))
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query, doseq=True), parts.fragment))
+
+    def open_start_page(self) -> None:
+        start_url = str(self.config.get("linkedin", {}).get("start_url") or "https://www.linkedin.com/jobs/search/")
+        if not self.page.url or self.page.url == "about:blank" or "linkedin.com" not in self.page.url.casefold():
+            self._safe_linkedin_goto(start_url, wait_until="domcontentloaded", timeout=60_000)
+
+    def wait_for_user_setup(self) -> None:
+        print("\nEXTERNAL APPLY MODU")
+        print("1. Gerekirse LinkedIn hesabına giriş yap.")
+        print("2. Jobs sayfasında istediğin keyword/location/date/experience filtrelerini ayarla.")
+        print("3. External ilanları görebilmek için Easy Apply filtresi KAPALI olmalı.")
+        print("4. /jobs/search/ sekmesini açık bırak.")
+        input("Hazır olduğunda ENTER'a bas: ")
+
+        page = self._find_search_page()
+        if page is None:
+            raise RuntimeError("Açık LinkedIn /jobs/search/ sekmesi bulunamadı")
+        self.search_page = page
+        self.page = page
+        self.page.set_default_timeout(10_000)
+        self.page.bring_to_front()
+        self._install_rate_limit_guard()
+
+        current = self.without_current_job(self.page.url)
+        query = {k.casefold(): v.casefold() for k, v in parse_qsl(urlsplit(current).query, keep_blank_values=True)}
+        if query.get("f_al") == "true":
+            # External mode only: preserve every other user filter and remove only
+            # LinkedIn's Easy Apply filter, otherwise external jobs are hidden.
+            current = self.without_easy_apply_filter(current)
+            print("Easy Apply filtresi External modda kaldırılıyor; diğer LinkedIn filtrelerin korunuyor.")
+            self._safe_linkedin_goto(current, wait_until="domcontentloaded", timeout=45_000)
+            self.page.wait_for_timeout(800)
+
+        self.search_template_url = self.without_current_job(self.page.url)
+        self._scan_visible_cards()
+        try:
+            self.list_scroll_top = int(
+                self.page.evaluate("() => Number(document.querySelector('[data-yaa-ext-list-root=\"active\"]')?.scrollTop || 0)") or 0
+            )
+        except Exception:
+            self.list_scroll_top = 0
+
+        print("\nEXTERNAL SEARCH KİLİTLENDİ")
+        print(f"URL: {self.search_template_url}")
+        print("Easy Apply ilanları External modda atlanır; çalışan Easy Apply koduna dokunulmaz.")
+
+    def _find_search_page(self) -> Page | None:
+        candidates: list[Page] = []
+        for page in self.context.pages:
+            try:
+                if not page.is_closed() and self.is_search_url(page.url):
+                    candidates.append(page)
+            except Exception:
+                continue
+        if not candidates:
+            return None
+        for page in reversed(candidates):
+            try:
+                if page.evaluate("() => document.visibilityState === 'visible' && document.hasFocus()"):
+                    return page
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_find_search_page")
+        return candidates[-1]
+
+    def _ensure_search_page(self) -> None:
+        if self.search_page is None or self.search_page.is_closed():
+            raise RuntimeError("External modun kilitlediği LinkedIn Search sekmesi kapatıldı")
+        self.page = self.search_page
+        self.page.bring_to_front()
+        if not self.is_search_url(self.page.url) or "/post-apply/" in self.page.url.casefold():
+            self._safe_linkedin_goto(self.search_template_url, wait_until="domcontentloaded", timeout=45_000)
+            self.page.wait_for_timeout(700)
+        self._stop_on_security_page()
+
+    def _capture_job_text(self, job_id: str) -> None:
+        """Store the advert body for the skills-gap report. Never raises."""
+        try:
+            from app import job_corpus
+
+            total = job_corpus.capture_from_page(self.page, str(job_id))
+            if not total:
+                return
+            report = job_corpus.maybe_refresh(total)
+            if report is not None:
+                print(f"[TEKNOLOJI] analiz guncellendi ({total} ilan): {report}")
+        except Exception as _obs_exc:  # noqa: BLE001 - analysis must never block scanning
+            obs.swallowed(_obs_exc, "_capture_job_text")
+
+    def _stop_on_security_page(self) -> None:
+        value = str(self.page.url or "").casefold()
+        if any(token in value for token in ("/checkpoint/", "/challenge/", "/uas/login")):
+            raise RuntimeError("LinkedIn güvenlik/doğrulama ekranı açıldı. Otomasyon durduruldu; doğrulamayı manuel tamamla.")
+
+    def _scan_visible_cards(self) -> list[dict[str, Any]]:
+        self._respect_linkedin_rate_limit()
+        result = self.page.evaluate(
+            r"""
+            () => {
+                const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+                const visible = el => {
+                    if (!el) return false;
+                    const s=getComputedStyle(el), r=el.getBoundingClientRect();
+                    return s.display!=='none' && s.visibility!=='hidden' && r.width>20 && r.height>8
+                        && r.left<innerWidth*.56 && r.top>125 && r.bottom>145 && r.top<innerHeight-5;
+                };
+                const idFrom = value => {
+                    const text=String(value||'');
+                    for(const rx of [/\/jobs\/view\/(\d+)/i,/[?&](?:currentJobId|jobId)=(\d+)/i,/jobPosting:(\d+)/i]){
+                        const m=text.match(rx); if(m) return m[1];
+                    }
+                    return '';
+                };
+                document.querySelectorAll('[data-yaa-ext-list-root]').forEach(el=>el.removeAttribute('data-yaa-ext-list-root'));
+                const links=[...document.querySelectorAll('a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]')]
+                    .filter(a=>visible(a)&&clean(a.innerText).length>=3&&clean(a.innerText).length<180);
+                const seen=new Set(), rows=[];
+                for(const a of links){
+                    const href=a.getAttribute('href')||'';
+                    let card=a.closest('li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id]');
+                    if(!card){
+                        let node=a.parentElement;
+                        for(let i=0;node&&i<8;i++,node=node.parentElement){
+                            const r=node.getBoundingClientRect();
+                            if(r.left<innerWidth*.56&&r.width>280&&r.height>65&&r.height<330){card=node;break;}
+                        }
+                    }
+                    if(!card||!visible(card)) continue;
+                    const cr=card.getBoundingClientRect();
+                    const values=[href,card.getAttribute('data-job-id'),card.getAttribute('data-occludable-job-id'),card.getAttribute('data-entity-urn')];
+                    let id=''; for(const v of values){id=idFrom(v);if(id)break;}
+                    if(!id||seen.has(id))continue;seen.add(id);
+                    const lines=String(card.innerText||'').split(/\n+/).map(clean).filter(Boolean);
+                    const rawTitle=clean(a.querySelector('[aria-hidden="true"]')?.innerText||lines[0]||a.innerText);
+                    const title=rawTitle.replace(/\s+with verification.*$/i,'').trim()||rawTitle;
+                    const ignore=/easy apply|linkedin apply|viewed|applied|actively reviewing|promoted|save|dismiss|not interested|applicant|company review time/i;
+                    const salary=/(?:€|£|\$)|\b(?:per annum|per year|\/yr|salary)\b/i;
+                    const titleNorm=title.toLowerCase();
+                    const meta=lines.filter(x=>{const n=x.toLowerCase();if(ignore.test(x)||salary.test(x)||/^\d+\s+(day|week|month|hour)s?\s+ago/i.test(x))return false;if(n===titleNorm||n.includes('with verification')||titleNorm.includes(n))return false;return true;});
+                    const locationRx=/\((?:remote|hybrid|on[- ]?site)\)|,|\b(?:ireland|germany|italy|belgium|netherlands|united kingdom|france|spain|poland|czechia|austria|switzerland|denmark|sweden|norway|finland|portugal|romania|hungary|luxembourg|greece|bulgaria|türkiye|turkey)\b/i;
+                    const location=meta.find(x=>locationRx.test(x))||meta[1]||'';
+                    const company=meta.find(x=>x!==location)||'';
+                    const appliedRx=/(?:^|\b)(?:applied|başvuruldu|başvurdun|application submitted|you applied|bewerbung gesendet|candidature envoyée|candidature envoyee|solicitud enviada|candidatura inviata|sollicitatie verzonden|gesolliciteerd|postulé|postule)(?:\b|$)/i;
+                    // LinkedIn "Easy Apply" -> "LinkedIn Apply" olarak yeniden adlandırdı.
+                    const easyRx=/easy apply|linkedin apply|kolay başvuru|einfach bewerben|candidature simplifi|solicitud sencilla/i;
+                    rows.push({job_id:id,title,company,location,applied:lines.some(x=>appliedRx.test(x)),easy_apply:lines.some(x=>easyRx.test(x)),top:cr.top});
+                }
+                rows.sort((a,b)=>a.top-b.top);
+                const firstLink=links[0];
+                const firstCard=firstLink?.closest('li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id]');
+                for(let node=firstCard?.parentElement;node&&node!==document.body;node=node.parentElement){
+                    const s=getComputedStyle(node),r=node.getBoundingClientRect();
+                    if(node.scrollHeight>node.clientHeight+40&&/auto|scroll|overlay/.test(s.overflowY)&&r.left<innerWidth*.56&&r.width>280&&r.height>300){node.setAttribute('data-yaa-ext-list-root','active');break;}
+                }
+                return rows;
+            }
+            """
+        )
+        return list(result or [])
+
+    def _scroll_list_once(self) -> dict[str, Any]:
+        value = self.page.evaluate(
+            r"""
+            () => {
+                const root=document.querySelector('[data-yaa-ext-list-root="active"]');
+                if(!root)return {moved:false,at_bottom:false};
+                const before=root.scrollTop;
+                root.scrollTop=Math.min(root.scrollTop+Math.max(320,root.clientHeight*.72),root.scrollHeight);
+                const after=root.scrollTop;
+                return {moved:after>before+2,at_bottom:after+root.clientHeight>=root.scrollHeight-8,scroll_top:after};
+            }
+            """
+        )
+        state=dict(value or {})
+        self.list_scroll_top=int(state.get("scroll_top") or self.list_scroll_top)
+        return state
+
+    def _go_to_next_results_page(self, processed_ids: set[str]) -> bool:
+        parts=urlsplit(self.search_template_url)
+        query_items=parse_qsl(parts.query,keep_blank_values=True)
+        current_start=0
+        base=[]
+        for key,value in query_items:
+            low=key.casefold()
+            if low=="start":
+                try: current_start=int(value)
+                except ValueError: current_start=0
+                continue
+            if low=="currentjobid": continue
+            base.append((key,value))
+        current_page=current_start//max(1,self.results_page_size)+1
+        next_page=current_page+1
+        if next_page>self.max_result_pages:
+            return False
+        base.append(("start",str(current_start+max(1,self.results_page_size))))
+        next_url=urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(base,doseq=True),parts.fragment))
+        print(f"Sonuç sayfası {current_page} tamamlandı; {next_page}. sayfaya geçiliyor...")
+        self._safe_linkedin_goto(next_url,wait_until="domcontentloaded",timeout=45_000)
+        self.page.wait_for_timeout(900)
+        self.search_template_url=self.without_current_job(self.page.url)
+        self.list_scroll_top=0
+        deadline=time.monotonic()+8
+        cards=[]
+        while time.monotonic()<deadline:
+            cards=self._scan_visible_cards()
+            if cards: break
+            self.page.wait_for_timeout(250)
+        if not cards: return False
+        new_ids={str(c.get("job_id") or "") for c in cards if str(c.get("job_id") or "")}
+        return not (new_ids and new_ids.issubset(processed_ids))
+
+    def _select_job(self, job_id: str) -> None:
+        """Select a LinkedIn job with a fast in-place card click when possible.
+
+        Full navigation to ?currentJobId=... is only a fallback. This preserves
+        the left-list state and avoids the old fixed 650ms wait on every job.
+        """
+        self._respect_linkedin_rate_limit()
+        started = time.monotonic()
+        try:
+            self.list_scroll_top = int(
+                self.page.evaluate(
+                    "() => Number(document.querySelector('[data-yaa-ext-list-root=\"active\"]')?.scrollTop || 0)"
+                )
+                or self.list_scroll_top
+            )
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_select_job")
+
+        clicked = False
+        try:
+            clicked = bool(
+                self.page.evaluate(
+                    r"""
+                    jobId => {
+                        const idFrom = value => {
+                            const text=String(value||'');
+                            for(const rx of [
+                                /\/jobs\/view\/(\d+)/i,
+                                /[?&](?:currentJobId|jobId)=(\d+)/i,
+                                /jobPosting:(\d+)/i
+                            ]){
+                                const m=text.match(rx); if(m) return m[1];
+                            }
+                            return '';
+                        };
+                        const visible = el => {
+                            if(!el) return false;
+                            const s=getComputedStyle(el), r=el.getBoundingClientRect();
+                            return s.display!=='none'
+                                && s.visibility!=='hidden'
+                                && r.width>20 && r.height>8;
+                        };
+                        const links=[...document.querySelectorAll(
+                            'a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]'
+                        )];
+                        const a=links.find(el=>{
+                            if(!visible(el)) return false;
+                            const href=el.getAttribute('href')||'';
+                            const card=el.closest(
+                                'li,[role="listitem"],article,.job-card-container,'
+                                +'[data-job-id],[data-occludable-job-id],[data-entity-urn]'
+                            );
+                            const vals=[
+                                href,
+                                card?.getAttribute('data-job-id'),
+                                card?.getAttribute('data-occludable-job-id'),
+                                card?.getAttribute('data-entity-urn')
+                            ];
+                            return vals.some(v=>idFrom(v)===String(jobId));
+                        });
+                        if(!a) return false;
+                        a.scrollIntoView({block:'nearest',inline:'nearest'});
+                        a.click();
+                        return true;
+                    }
+                    """,
+                    str(job_id),
+                )
+            )
+        except Exception:
+            clicked = False
+
+        if clicked:
+            # Wait only for the selected detail panel to hydrate.
+            deadline = time.monotonic() + 1.8
+            while time.monotonic() < deadline:
+                self._stop_on_security_page()
+                try:
+                    ready = bool(
+                        self.page.evaluate(
+                            r"""
+                            jobId => {
+                                const url=String(location.href||'');
+                                if(new RegExp('[?&]currentJobId='+jobId+'(?:&|$)','i').test(url)) return true;
+                                const roots=[...document.querySelectorAll(
+                                    '.jobs-search__job-details--container,.jobs-details,.job-view-layout'
+                                )];
+                                return roots.some(root=>{
+                                    const r=root.getBoundingClientRect();
+                                    return r.width>300 && r.height>200;
+                                });
+                            }
+                            """,
+                            str(job_id),
+                        )
+                    )
+                    if ready:
+                        break
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_select_job")
+                self.page.wait_for_timeout(80)
+            print(f"[PERF-LI] card select fast: {int((time.monotonic()-started)*1000)}ms")
+        else:
+            target = self.url_for_job(job_id)
+            self._safe_linkedin_goto(target, wait_until="domcontentloaded", timeout=20_000)
+            self.page.wait_for_timeout(180)
+            print(
+                f"[PERF-LI] card select fallback navigation: "
+                f"{int((time.monotonic()-started)*1000)}ms"
+            )
+
+        self._stop_on_security_page()
+        self._capture_job_text(job_id)
+        self._scan_visible_cards()
+        if self.list_scroll_top:
+            try:
+                self.page.evaluate(
+                    "v=>{const r=document.querySelector('[data-yaa-ext-list-root=\"active\"]');if(r)r.scrollTop=v;}",
+                    self.list_scroll_top,
+                )
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_select_job")
+
+    def _detail_text(self) -> str:
+        try:
+            value=self.page.evaluate(
+                r"""
+                () => {
+                    const selectors=['.jobs-search__job-details--container','.jobs-details','.job-view-layout','main'];
+                    for(const s of selectors){const n=document.querySelector(s);if(n&&n.innerText&&n.getBoundingClientRect().width>300)return n.innerText;}
+                    return document.body?.innerText||'';
+                }
+                """
+            )
+            return str(value or "")
+        except Exception:
+            return ""
+
+    def _read_metadata(self, card: dict[str, Any]) -> tuple[str,str,str]:
+        raw=self.page.evaluate(
+            r"""
+            () => {
+                const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                const right=[...document.querySelectorAll('h1,h2,a,span,div')].filter(e=>{const r=e.getBoundingClientRect();return r.left>innerWidth*.35&&r.top>90&&r.top<innerHeight*.65&&r.width>80&&r.height>10;});
+                const h1=[...document.querySelectorAll('h1')].find(e=>e.getBoundingClientRect().left>innerWidth*.32);
+                const title=clean(h1?.innerText||'');
+                const lines=String((h1?.closest('main,section,div')||document.body).innerText||'').split(/\n+/).map(clean).filter(Boolean).slice(0,30);
+                return {title,lines};
+            }
+            """
+        ) or {}
+        title=str(raw.get("title") or card.get("title") or "")
+        company=str(card.get("company") or "")
+        location=str(card.get("location") or "")
+        return title,company,location
+
+    def _detail_apply_snapshot(self) -> dict[str, Any]:
+        """Return one authoritative classification of the selected detail CTA.
+
+        External mode has an asymmetric safety contract: it may click an Apply
+        control only after POSITIVE external evidence.  A missing/unknown
+        classification is never treated as external.
+
+        The old V55 implementation had two independent classifiers:
+        ``_detail_apply_kind`` correctly knew about LinkedIn Apply, while
+        ``_resolve_external_from_selected_detail`` rediscovered any text
+        containing "Apply" and could still click the native LinkedIn Apply CTA.
+        This single snapshot is now the source of truth for BOTH classification
+        and clicking.
+        """
+        try:
+            raw = self.page.evaluate(
+                r"""
+                () => {
+                    const clean = v => String(v || '')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+                    const visible = el => {
+                        if (!el) return false;
+                        const s = getComputedStyle(el);
+                        const r = el.getBoundingClientRect();
+                        return (
+                            s.display !== 'none'
+                            && s.visibility !== 'hidden'
+                            && r.width > 28
+                            && r.height > 18
+                            && r.bottom > 125
+                            && r.top < innerHeight - 8
+                        );
+                    };
+                    const textOf = el => clean([
+                        el.innerText,
+                        el.getAttribute?.('aria-label'),
+                        el.getAttribute?.('title'),
+                        el.getAttribute?.('data-control-name'),
+                        el.getAttribute?.('data-tracking-control-name'),
+                        el.getAttribute?.('data-test-id'),
+                    ].filter(Boolean).join(' '));
+
+                    // Remove stale tags from a previous selected job.
+                    document.querySelectorAll('[data-yaa-external-cta]')
+                        .forEach(el => el.removeAttribute('data-yaa-external-cta'));
+
+                    // Do not depend on one LinkedIn wrapper class.  The wrapper
+                    // has changed repeatedly while the visual contract remains
+                    // stable: the selected job action is in the RIGHT half of
+                    // the two-pane jobs layout.
+                    const candidates = [
+                        ...document.querySelectorAll(
+                            'button,a[href],[role="button"],[data-control-name]'
+                        )
+                    ].filter(el => {
+                        if (!visible(el)) return false;
+                        const r = el.getBoundingClientRect();
+                        const centerX = r.left + r.width / 2;
+                        if (centerX < innerWidth * 0.47) return false;
+                        if (r.top < 150 || r.top > Math.min(innerHeight * 0.72, 720)) {
+                            return false;
+                        }
+                        const t = textOf(el);
+                        return /\bapply\b|\bbaşvur|\bbewerb|\bcandidature\b|\bsolicit|\bsollicit|\bcandidat/i.test(t);
+                    });
+
+                    const rightText = clean(
+                        [...document.querySelectorAll(
+                            '.jobs-search__job-details--container,.jobs-details,'
+                            +'.job-view-layout,[data-job-details],'
+                            +'[class*="job-details"],main'
+                        )]
+                        .filter(el => {
+                            if (!visible(el)) return false;
+                            const r = el.getBoundingClientRect();
+                            return (r.left + r.width / 2) > innerWidth * 0.48;
+                        })
+                        .map(el => el.innerText || '')
+                        .join(' ')
+                    );
+                    const offLinkedIn =
+                        /responses?\s+(?:are\s+)?managed\s+off\s+linkedin/i.test(rightText)
+                        || /applications?\s+(?:are\s+)?managed\s+off\s+linkedin/i.test(rightText);
+
+                    const iconEvidence = el => {
+                        const descendants = [el, ...el.querySelectorAll('*')];
+                        let linkedin = false;
+                        let external = false;
+                        for (const node of descendants.slice(0, 80)) {
+                            const attrs = clean([
+                                node.getAttribute?.('class'),
+                                node.getAttribute?.('type'),
+                                node.getAttribute?.('data-test-icon'),
+                                node.getAttribute?.('aria-label'),
+                                node.getAttribute?.('href'),
+                                node.getAttribute?.('xlink:href'),
+                            ].filter(Boolean).join(' ')).toLowerCase();
+                            if (
+                                /linkedin[-_\s]?bug|linkedin[-_\s]?logo/.test(attrs)
+                                || /#linkedin/.test(attrs)
+                            ) linkedin = true;
+                            if (
+                                /link[-_\s]?external|external[-_\s]?link|open[-_\s]?in[-_\s]?new/.test(attrs)
+                                || /#.*external/.test(attrs)
+                            ) external = true;
+                        }
+                        return {linkedin, external};
+                    };
+
+                    const classify = el => {
+                        const t = textOf(el);
+                        const href = String(el.getAttribute?.('href') || '').trim();
+                        const icons = iconEvidence(el);
+
+                        const brandedNative =
+                            /\blinkedin\s+apply\b|\beasy\s+apply\b/i.test(t)
+                            || /kolay başvuru|einfach bewerben|candidature simplifi|solicitud sencilla/i.test(t);
+                        if (brandedNative) {
+                            return {kind:'easy', reason:'native-brand', text:t, href};
+                        }
+                        if (icons.linkedin) {
+                            return {kind:'easy', reason:'linkedin-icon', text:t, href};
+                        }
+
+                        // A direct non-LinkedIn href is the strongest external
+                        // signal and does not require a click to resolve.
+                        if (/^https?:\/\//i.test(href)) {
+                            try {
+                                const host = new URL(href, location.href).hostname.toLowerCase();
+                                if (host && !/(^|\.)linkedin\.com$/.test(host)) {
+                                    return {kind:'external', reason:'offsite-href', text:t, href};
+                                }
+                            } catch (_) {}
+                        }
+
+                        if (icons.external) {
+                            return {kind:'external', reason:'external-icon', text:t, href};
+                        }
+                        if (
+                            /\bapply\s+on\s+(?:company|employer)\s+(?:website|site)\b/i.test(t)
+                            || /\bapply\s+externally\b/i.test(t)
+                            || /↗|→|›|»/.test(t)
+                        ) {
+                            return {kind:'external', reason:'external-text', text:t, href};
+                        }
+                        if (offLinkedIn) {
+                            return {kind:'external', reason:'off-linkedin-notice', text:t, href};
+                        }
+
+                        // Plain "Apply" with no external proof is native/unknown,
+                        // never external.  This is intentional: External mode
+                        // must not click LinkedIn's own application modal.
+                        if (/^\s*apply(?:\s+to\b.*)?\s*$/i.test(t)) {
+                            return {kind:'easy', reason:'plain-apply-safe-default', text:t, href};
+                        }
+                        return {kind:'none', reason:'no-positive-proof', text:t, href};
+                    };
+
+                    let bestEasy = null;
+                    let bestExternal = null;
+                    for (const el of candidates) {
+                        const verdict = classify(el);
+                        const r = el.getBoundingClientRect();
+                        const score =
+                            (r.top < innerHeight * .60 ? 10 : 0)
+                            + (r.width > 90 ? 4 : 0)
+                            + (/^apply\b/i.test(clean(el.innerText || '')) ? 3 : 0);
+                        const item = {...verdict, score, el};
+                        if (verdict.kind === 'easy') {
+                            if (!bestEasy || score > bestEasy.score) bestEasy = item;
+                        } else if (verdict.kind === 'external') {
+                            if (!bestExternal || score > bestExternal.score) bestExternal = item;
+                        }
+                    }
+
+                    // Native evidence wins on ambiguity.  It is safer to skip
+                    // one external job than to feed LinkedIn's own modal into
+                    // the External ATS engine.
+                    const chosen = bestEasy || bestExternal;
+                    if (!chosen) {
+                        return {
+                            kind:'none',
+                            reason:'no-apply-cta',
+                            text:'',
+                            href:'',
+                            off_linkedin:offLinkedIn,
+                            candidates:candidates.length,
+                        };
+                    }
+
+                    if (chosen.kind === 'external') {
+                        chosen.el.setAttribute('data-yaa-external-cta', '1');
+                    }
+                    return {
+                        kind:chosen.kind,
+                        reason:chosen.reason,
+                        text:chosen.text,
+                        href:chosen.href,
+                        off_linkedin:offLinkedIn,
+                        candidates:candidates.length,
+                    };
+                }
+                """
+            )
+            data = dict(raw or {})
+        except Exception:
+            data = {}
+
+        kind = str(data.get("kind") or "none").strip().casefold()
+        if kind not in {"easy", "external", "none"}:
+            kind = "none"
+        data["kind"] = kind
+        return data
+
+    def _detail_apply_kind(self) -> str:
+        """Compatibility wrapper around the shared CTA source of truth."""
+        return str(self._detail_apply_snapshot().get("kind") or "none")
+
+
+    def _easy_apply_visible(self) -> bool:
+        """Compatibility wrapper for older tests/callers."""
+        return self._detail_apply_kind() == "easy"
+
+    def _save_debug(self, job_id: str, reason: str) -> Path:
+        stamp=datetime.now().strftime("%Y%m%d_%H%M%S")
+        base=self.debug_dir/f"external_{job_id}_{stamp}_{reason}"
+        try:self.page.screenshot(path=str(base.with_suffix('.png')),full_page=False)
+        except Exception as _obs_exc:obs.swallowed(_obs_exc, "_save_debug")
+        try:base.with_suffix('.html').write_text(self.page.content(),encoding='utf-8',errors='replace')
+        except Exception as _obs_exc:obs.swallowed(_obs_exc, "_save_debug")
+        try:base.with_suffix('.txt').write_text(f"url={self.page.url}\nreason={reason}\n",encoding='utf-8')
+        except Exception as _obs_exc:obs.swallowed(_obs_exc, "_save_debug")
+        return base
+
+
+    def _location_is_skipped(self, location: str) -> bool:
+        value = " ".join(str(location or "").casefold().replace("ı", "i").split())
+        if not value:
+            return False
+        configured = self.external_cfg.get("skip_locations", ["Greece", "Bulgaria"])
+        aliases = {
+            "greece": ("greece", "greek", "yunanistan", "ellada", "ελλάδα"),
+            "bulgaria": ("bulgaria", "bulgarian", "bulgaristan", "българия"),
+        }
+        for item in configured or []:
+            key = str(item or "").casefold().strip()
+            tokens = aliases.get(key, (key,))
+            if any(token and token in value for token in tokens):
+                return True
+        return False
+
+    def _apply_local_immediately(self, job_id: str) -> bool:
+        if not bool(self.external_cfg.get("local_apply_immediately", True)):
+            print("Local fallback LOCAL_PENDING olarak bırakıldı.")
+            return False
+        if self.local_handler is None:
+            print("Local fallback kuyruğa alındı (immediate handler yok).")
+            return False
+
+        print("Local ATS -> başvuru hemen başlatılıyor...")
+        try:
+            return bool(self.local_handler(job_id))
+        except Exception as exc:  # noqa: BLE001
+            self.db.set_status(
+                job_id,
+                "LOCAL_FAILED",
+                f"Immediate local handler: {exc}",
+            )
+            print(f"Immediate local hata: {type(exc).__name__}: {exc}")
+            return False
+
+
+    def _resolve_external_from_selected_detail(self, job_id: str) -> str:
+        """Resolve the selected LinkedIn external Apply CTA quickly.
+
+        Candidate discovery is a single browser-side JS pass. We do not probe
+        100+ nodes via individual Playwright inner_text/attribute calls.
+        """
+        started = time.monotonic()
+
+        info = self._detail_apply_snapshot()
+        if str(info.get("kind") or "") != "external":
+            print(
+                f"[PERF-LI] External click REFUSED: "
+                f"kind={info.get('kind') or 'none'} "
+                f"reason={info.get('reason') or '-'} "
+                f"target={info.get('text') or '-'}"
+            )
+            return ""
+
+        direct_href = str(info.get("href") or "").strip()
+        direct_host = (urlsplit(direct_href).hostname or "").casefold()
+        if (
+            direct_href.startswith(("http://", "https://"))
+            and direct_host
+            and "linkedin.com" not in direct_host
+        ):
+            print(
+                f"[PERF-LI] Apply direct href: "
+                f"{int((time.monotonic()-started)*1000)}ms "
+                f"({info.get('text') or 'Apply'})"
+            )
+            return direct_href
+
+        action = self.page.locator('[data-yaa-external-cta="1"]').first
+        try:
+            if not action.is_visible():
+                return ""
+        except Exception:
+            return ""
+
+        before_pages = set(self.context.pages)
+        before_url = str(self.page.url or "")
+        click_started = time.monotonic()
+        try:
+            action.click(timeout=2_500)
+        except Exception:
+            try:
+                action.scroll_into_view_if_needed(timeout=700)
+                action.click(timeout=2_500, force=True)
+            except Exception:
+                print(
+                    f"[PERF-LI] Apply click FAILED: "
+                    f"{int((time.monotonic()-started)*1000)}ms"
+                )
+                return ""
+
+        print(
+            f"[PERF-LI] Apply click: "
+            f"{int((time.monotonic()-click_started)*1000)}ms "
+            f"target={info.get('text') or 'Apply'}"
+        )
+
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline:
+            try:
+                self.page.wait_for_timeout(90)
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_resolve_external_from_selected_detail")
+
+            try:
+                new_pages = [
+                    p for p in self.context.pages
+                    if p not in before_pages and not p.is_closed()
+                ]
+            except Exception:
+                new_pages = []
+
+            for popup in reversed(new_pages):
+                try:
+                    url = str(popup.url or "").strip()
+                except Exception:
+                    url = ""
+                if not url or url == "about:blank":
+                    try:
+                        popup.wait_for_load_state("domcontentloaded", timeout=900)
+                        url = str(popup.url or "").strip()
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_resolve_external_from_selected_detail")
+                host = (urlsplit(url).hostname or "").casefold()
+                if (
+                    url.startswith(("http://", "https://"))
+                    and host
+                    and "linkedin.com" not in host
+                ):
+                    try:
+                        popup.close()
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_resolve_external_from_selected_detail")
+                    print(
+                        f"[PERF-LI] external popup captured: "
+                        f"{int((time.monotonic()-started)*1000)}ms"
+                    )
+                    return url
+
+            try:
+                current = str(self.page.url or "").strip()
+            except Exception:
+                current = ""
+            host = (urlsplit(current).hostname or "").casefold()
+            if (
+                current != before_url
+                and current.startswith(("http://", "https://"))
+                and host
+                and "linkedin.com" not in host
+            ):
+                resolved = current
+                # V57 manual-tab mode may call this resolver from a user-owned
+                # LinkedIn job tab instead of the scanner's /jobs/search/ loop.
+                # In that case search_template_url is intentionally empty and
+                # the exact pre-click URL is the only safe restore target.
+                restore_url = (
+                    self.url_for_job(job_id)
+                    if self.search_template_url
+                    else before_url
+                )
+                try:
+                    self.page.goto(
+                        restore_url,
+                        wait_until="domcontentloaded",
+                        timeout=8_000,
+                    )
+                    self.page.wait_for_timeout(120)
+                except Exception:
+                    if self.search_template_url:
+                        try:
+                            self.page.goto(
+                                self.search_template_url,
+                                wait_until="domcontentloaded",
+                                timeout=8_000,
+                            )
+                        except Exception as _obs_exc:
+                            obs.swallowed(_obs_exc, "_resolve_external_from_selected_detail")
+                print(
+                    f"[PERF-LI] external same-tab captured: "
+                    f"{int((time.monotonic()-started)*1000)}ms"
+                )
+                return resolved
+
+        print(
+            f"[PERF-LI] Apply clicked but external URL timeout: "
+            f"{int((time.monotonic()-started)*1000)}ms"
+        )
+        return ""
+
+    def _mark_linkedin_did_apply_yes(self) -> None:
+        """Click LinkedIn's post-apply Yes only after verified ATS submission."""
+        try:
+            self._ensure_search_page()
+            body=(self._detail_text() or "").casefold()
+            if "did you apply" not in body:
+                return
+            prompt=self.page.get_by_text(re.compile(r"did you apply\?",re.I))
+            count=min(prompt.count(),6)
+            for i in range(count):
+                node=prompt.nth(i)
+                try:
+                    if not node.is_visible(): continue
+                    container=node.locator("xpath=ancestor::*[.//button][1]")
+                    yes=container.get_by_role("button",name=re.compile(r"^\s*yes\s*$",re.I))
+                    if yes.count() and yes.first.is_visible():
+                        yes.first.click(timeout=3000)
+                        print("LinkedIn: Did you apply? -> Yes")
+                        return
+                except Exception:
+                    continue
+        except Exception:
+            return
+
+    def _dismiss_linkedin_job_after_verified_success(self, job_id: str) -> bool:
+        """Dismiss exactly the submitted LinkedIn card and verify the result.
+
+        This is intentionally downstream of ``LOCAL_SUBMITTED``.  A button
+        click, a filled form or an AI ``submitted`` hint is not sufficient:
+        the external ATS success detector must already have confirmed the
+        application before this method is called.
+        """
+        try:
+            self._ensure_search_page()
+            result = dict(self.page.evaluate(
+                r"""
+                jobId => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).toLowerCase();
+                  const visible=el=>{
+                    if(!el) return false;
+                    const s=getComputedStyle(el),r=el.getBoundingClientRect();
+                    return s.display!=='none' && s.visibility!=='hidden'
+                      && r.width>4 && r.height>4;
+                  };
+                  const idFrom=value=>{
+                    const text=String(value||'');
+                    for(const rx of [
+                      /\/jobs\/view\/(\d+)/i,
+                      /[?&](?:currentJobId|jobId)=(\d+)/i,
+                      /jobPosting:(\d+)/i
+                    ]){ const m=text.match(rx); if(m) return m[1]; }
+                    return '';
+                  };
+                  const cardFor=()=>{
+                    const links=[...document.querySelectorAll(
+                      'a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]'
+                    )];
+                    for(const a of links){
+                      const card=a.closest(
+                        'li,[role="listitem"],article,.job-card-container,'
+                        +'[data-job-id],[data-occludable-job-id],[data-entity-urn]'
+                      );
+                      if(!card) continue;
+                      const vals=[a.getAttribute('href'),card.getAttribute('data-job-id'),
+                        card.getAttribute('data-occludable-job-id'),card.getAttribute('data-entity-urn')];
+                      if(vals.some(v=>idFrom(v)===String(jobId))) return card;
+                    }
+                    return null;
+                  };
+                  const card=cardFor();
+                  if(!card) return {found:false,clicked:false,already:false};
+                  card.scrollIntoView({block:'nearest',inline:'nearest'});
+                  const state=norm(card.innerText||'');
+                  if(/won.?t show you this job again|job hidden|ilan.*gosterilmeyecek/.test(state)){
+                    return {found:true,clicked:false,already:true};
+                  }
+                  const cr=card.getBoundingClientRect();
+                  let best=null,bestScore=-1;
+                  const blocked=/\b(undo|restore|save|apply|more|options|menu|share|yes|no)\b/i;
+                  const explicit=/(dismiss|not interested|remove (?:this )?job|hide (?:this )?job|close (?:this )?job|discard)/i;
+                  const candidates=[...card.querySelectorAll('button,[role="button"]')].filter(visible);
+                  for(const el of candidates){
+                    const r=el.getBoundingClientRect();
+                    const variants=[el.getAttribute('aria-label'),el.getAttribute('title'),
+                      el.getAttribute('data-control-name'),el.innerText,el.textContent]
+                      .map(clean).filter(Boolean);
+                    const text=variants.join(' ');
+                    if(blocked.test(text)) continue;
+                    let score=-1;
+                    if(explicit.test(text)) score=200;
+                    else {
+                      const topRight=r.left>=cr.right-95 && r.top<=cr.top+70;
+                      const compact=r.width<=64 && r.height<=64;
+                      const iconOnly=clean(el.innerText||'').length<=3;
+                      if(topRight && compact && iconOnly) score=50;
+                    }
+                    if(score>bestScore){best=el;bestScore=score;}
+                  }
+                  if(!best || bestScore<0) return {found:true,clicked:false,already:false};
+                  best.click();
+                  return {found:true,clicked:true,already:false,score:bestScore};
+                }
+                """,
+                str(job_id),
+            ) or {})
+        except Exception:
+            return False
+
+        if result.get("already"):
+            return True
+        if not result.get("clicked"):
+            print("LinkedIn: doğrulanmış başvuru kartı bulundu fakat güvenilir çarpı bulunamadı.")
+            return False
+
+        # Verify the mutation instead of treating click dispatch as success.
+        deadline = time.monotonic() + 2.8
+        while time.monotonic() < deadline:
+            self.page.wait_for_timeout(120)
+            try:
+                verified = bool(self.page.evaluate(
+                    r"""
+                    jobId => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
+                      const idFrom=value=>{
+                        const text=String(value||'');
+                        for(const rx of [/\/jobs\/view\/(\d+)/i,/[?&](?:currentJobId|jobId)=(\d+)/i,/jobPosting:(\d+)/i]){
+                          const m=text.match(rx); if(m) return m[1];
+                        }
+                        return '';
+                      };
+                      const links=[...document.querySelectorAll(
+                        'a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]'
+                      )];
+                      let card=null;
+                      for(const a of links){
+                        const c=a.closest('li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id],[data-entity-urn]');
+                        if(!c) continue;
+                        const vals=[a.getAttribute('href'),c.getAttribute('data-job-id'),c.getAttribute('data-occludable-job-id'),c.getAttribute('data-entity-urn')];
+                        if(vals.some(v=>idFrom(v)===String(jobId))){card=c;break;}
+                      }
+                      if(!card) return true;
+                      const state=clean(card.innerText||'');
+                      if(/won.?t show you this job again|job hidden|ilan.*gosterilmeyecek/.test(state)) return true;
+                      return [...card.querySelectorAll('button,[role="button"]')].some(el=>
+                        /\b(undo|restore)\b/i.test([
+                          el.getAttribute('aria-label'),el.getAttribute('title'),el.innerText
+                        ].filter(Boolean).join(' '))
+                      );
+                    }
+                    """,
+                    str(job_id),
+                ))
+            except Exception:
+                verified = False
+            if verified:
+                print("LinkedIn: doğrulanmış başarılı ilan sonuç listesinden gizlendi.")
+                return True
+        print("LinkedIn: çarpı tıklandı fakat gizleme sonucu doğrulanamadı.")
+        return False
+
+    def scan_current_page(self) -> ScanStats:
+        if self.search_page is None:
+            raise RuntimeError("wait_for_user_setup önce çağrılmalı")
+        stats=ScanStats()
+        empty_rounds=0
+        print(f"\nEXTERNAL TARAMA — LINKEDIN SAYFA {self.current_page_number()}")
+
+        while stats.processed<self.max_jobs:
+            self._ensure_search_page()
+            cards=self._scan_visible_cards()
+            candidate=None
+            for card in cards:
+                job_id=str(card.get("job_id") or "")
+                if not job_id or job_id in self.processed_ids: continue
+                self.processed_ids.add(job_id)
+                if self.db.should_skip(job_id):
+                    continue
+                # The left LinkedIn card already exposes Easy Apply.  External
+                # mode should discard it HERE without selecting/opening the job.
+                company_norm = " ".join(str(card.get("company") or "").casefold().split())
+                if "haystack" in company_norm:
+                    job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
+                    self.db.upsert_job(job)
+                    self.db.set_status(job_id,"COMPANY_SKIPPED","Skipped company: Haystack")
+                    stats.processed+=1
+                    print(f"[SKIP-COMPANY] Haystack — {job.title}")
+                    continue
+                # Left-card Easy Apply text is only a hint. LinkedIn DOM can
+                # leak filter/neighbour-card text into card containers, so the
+                # selected right-side detail CTA is authoritative.
+                if self._location_is_skipped(str(card.get("location") or "")):
+                    job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
+                    self.db.upsert_job(job)
+                    self.db.set_status(job_id,"LOCATION_SKIPPED",f"Skipped location: {job.location}")
+                    stats.processed+=1
+                    print(f"[SKIP-LOCATION] {job.location} — {job.title}")
+                    continue
+                if bool(card.get("applied")):
+                    job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
+                    self.db.upsert_job(job)
+                    self.db.set_status(job_id,"ALREADY_APPLIED")
+                    stats.already_applied+=1; stats.processed+=1
+                    print(f"[SKIP] Already Applied — {job.title}")
+                    continue
+                candidate=card;break
+
+            if candidate is None:
+                state=self._scroll_list_once()
+                if state.get("moved"):
+                    empty_rounds=0; self.page.wait_for_timeout(350); continue
+                empty_rounds+=1
+                if state.get("at_bottom") or empty_rounds>=3:
+                    break
+                self.page.wait_for_timeout(400);continue
+
+            empty_rounds=0
+            job_id=str(candidate["job_id"])
+            job=ExternalJob(
+                linkedin_job_id=job_id,
+                linkedin_url=self.url_for_job(job_id),
+                title=str(candidate.get("title") or ""),
+                company=str(candidate.get("company") or ""),
+                location=str(candidate.get("location") or ""),
+            )
+            self.db.upsert_job(job)
+            self.db.set_status(job_id,"URL_RESOLVING")
+            print("\n"+"#"*72)
+            print(f"{job.title}"+(f" — {job.company}" if job.company else ""))
+
+            try:
+                self._select_job(job_id)
+                title,company,location=self._read_metadata(candidate)
+                job.title=title or job.title;job.company=company or job.company;job.location=location or job.location
+                self.db.upsert_job(job)
+                if self._location_is_skipped(job.location):
+                    self.db.set_status(job_id,"LOCATION_SKIPPED",f"Skipped location: {job.location}")
+                    stats.processed+=1
+                    print(f"Sonuç: LOCATION_SKIPPED — {job.location}")
+                    continue
+                detail_text=self._detail_text()
+                if APPLIED_RX.search(detail_text):
+                    self.db.set_status(job_id,"ALREADY_APPLIED")
+                    stats.already_applied+=1;stats.processed+=1
+                    print("Sonuç: ALREADY_APPLIED")
+                    continue
+
+                # External/Easy classification is based ONLY on the selected
+                # right-side detail panel. Left-card Easy Apply text is not
+                # authoritative.
+                apply_kind = self._detail_apply_kind()
+                if apply_kind == "none":
+                    self.page.wait_for_timeout(120)
+                    apply_kind = self._detail_apply_kind()
+
+                if apply_kind == "easy":
+                    self.db.set_status(job_id,"EASY_APPLY_SKIPPED")
+                    stats.easy_skipped+=1;stats.processed+=1
+                    print("Sonuç: EASY_APPLY_SKIPPED (selected detail CTA)")
+                    continue
+
+                # CRITICAL EXTERNAL INVARIANT:
+                # only POSITIVELY CONFIRMED external CTAs may be clicked.
+                # V55 allowed "none" to fall through into the resolver, whose
+                # separate naive Apply finder could click LinkedIn Apply.
+                if apply_kind != "external":
+                    debug = self._save_debug(job_id, "apply_kind_unknown")
+                    self.db.set_status(
+                        job_id,
+                        "APPLY_KIND_UNKNOWN_SKIPPED",
+                        f"External CTA not positively confirmed; debug={debug}",
+                    )
+                    stats.manual_review += 1
+                    stats.processed += 1
+                    print(
+                        "Sonuç: APPLY_KIND_UNKNOWN_SKIPPED "
+                        "(external kanıt yok; Apply tıklanmadı)"
+                    )
+                    continue
+
+                if bool(candidate.get("easy_apply")) and apply_kind != "easy":
+                    print(
+                        "[LI] card Easy Apply hint ignored; "
+                        f"selected detail says {apply_kind}."
+                    )
+
+                # Resolve the external CTA while this exact LinkedIn card/detail
+                # is selected.  This avoids reopening LinkedIn in a second page
+                # and rediscovering an Apply button that is already visible here.
+                resolved_url = self._resolve_external_from_selected_detail(job_id)
+                if resolved_url:
+                    decision = self.router.route(resolved_url)
+                    job.external_url = resolved_url
+                    job.final_url = resolved_url
+                    job.ats = decision.ats
+                    job.route = "local_pending"
+                    self.db.upsert_job(job)
+                    self.db.set_resolution(
+                        job_id,
+                        external_url=resolved_url,
+                        final_url=resolved_url,
+                        ats=decision.ats,
+                        route="local_pending",
+                    )
+                    self.db.set_status(job_id,"LOCAL_PENDING","LinkedIn detail Apply resolved")
+                    print(f"External URL: {resolved_url}")
+                else:
+                    # Rare fallback: Local engine can still use its LinkedIn
+                    # handoff adapter if this detail layout defeated the scanner.
+                    detail_url=self.url_for_job(job_id)
+                    job.external_url=detail_url; job.final_url=detail_url
+                    job.ats="linkedin_handoff"; job.route="local_pending"
+                    self.db.upsert_job(job)
+                    self.db.set_resolution(job_id,external_url=detail_url,final_url=detail_url,ats="linkedin_handoff",route="local_pending")
+                    self.db.set_status(job_id,"LOCAL_PENDING","scanner Apply resolve failed -> local handoff")
+                    print("LOCAL ATS -> LinkedIn handoff (scanner Apply resolve fallback)")
+
+                stats.local_pending += 1
+                stats.processed += 1
+                submitted=self._apply_local_immediately(job_id)
+                if submitted:
+                    self._mark_linkedin_did_apply_yes()
+                    self._dismiss_linkedin_job_after_verified_success(job_id)
+                else:
+                    # A hot-skip/manual failure must resume from the SAME
+                    # LinkedIn results list, not leave the detail panel or a
+                    # stale external tab as the active scanner page.  The job
+                    # id was already added to processed_ids, so after restoring
+                    # the list the next loop iteration selects the next card.
+                    self._ensure_search_page()
+                    self._scan_visible_cards()
+                    if self.list_scroll_top:
+                        try:
+                            self.page.evaluate(
+                                "v=>{const r=document.querySelector('[data-yaa-ext-list-root=\"active\"]');if(r)r.scrollTop=v;}",
+                                self.list_scroll_top,
+                            )
+                        except Exception as _obs_exc:
+                            obs.swallowed(_obs_exc, "scan_current_page")
+                    try:
+                        self.page.wait_for_timeout(250)
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "scan_current_page")
+                    print("[LINKEDIN] mevcut ilan tamamlanmadı/atlandı — sıradaki karta geçiliyor.")
+                continue
+
+            except Exception as exc:
+                debug=self._save_debug(job_id,"unhandled")
+                self.db.set_status(job_id,"FAILED",f"{type(exc).__name__}: {exc}; debug={debug}")
+                self.db.log_event("EXTERNAL_JOB_FAILED",str(exc),linkedin_job_id=job_id,level="ERROR")
+                stats.failed+=1;stats.processed+=1
+                print(f"Hata: {type(exc).__name__}: {exc}")
+
+            self._ensure_search_page()
+            self.page.wait_for_timeout(250)
+
+        return stats
+
+    def current_page_number(self) -> int:
+        parts=urlsplit(self.search_template_url or self.page.url)
+        start=0
+        for key,value in parse_qsl(parts.query,keep_blank_values=True):
+            if key.casefold()=="start":
+                try:start=int(value)
+                except ValueError:start=0
+        return start//max(1,self.results_page_size)+1
+
+    def advance_to_next_results_page(self) -> bool:
+        return self._go_to_next_results_page(self.processed_ids)
+
+    def reset_to_first_results_page(self) -> None:
+        parts=urlsplit(self.search_template_url or self.page.url)
+        base=[(k,v) for k,v in parse_qsl(parts.query,keep_blank_values=True) if k.casefold() not in {"start","currentjobid"}]
+        first=urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(base,doseq=True),parts.fragment))
+        self._safe_linkedin_goto(first,wait_until="domcontentloaded",timeout=45_000)
+        self.page.wait_for_timeout(900)
+        self.search_template_url=self.without_current_job(self.page.url)
+        self.list_scroll_top=0
+
+    def run(self) -> ScanStats:
+        total=ScanStats()
+        while True:
+            page_stats=self.scan_current_page()
+            for field in total.__dataclass_fields__:
+                setattr(total,field,getattr(total,field)+getattr(page_stats,field))
+            if not self.advance_to_next_results_page():
+                break
+        return total

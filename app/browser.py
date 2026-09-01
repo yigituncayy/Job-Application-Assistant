@@ -1,0 +1,251 @@
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from playwright.sync_api import Browser, BrowserContext, Playwright
+from . import obs
+
+
+FOCUS_TRACKER = r"""
+(() => {
+    const mark = () => { window.__yaaLastFocus = Date.now(); };
+    if (!window.__yaaFocusTrackerInstalled) {
+        window.__yaaFocusTrackerInstalled = true;
+        window.__yaaLastFocus = Date.now();
+        window.addEventListener('focus', mark, true);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') mark();
+        }, true);
+        document.addEventListener('pointerdown', mark, true);
+        document.addEventListener('keydown', mark, true);
+    }
+})();
+"""
+
+
+@dataclass(slots=True)
+class BrowserSession:
+    """The Brave process and Playwright CDP connection owned by this run."""
+
+    browser: Browser
+    context: BrowserContext
+    process: subprocess.Popen[Any] | None
+    endpoint: str
+    launched_by_us: bool
+
+    def close(self) -> None:
+        # We launched this dedicated Brave profile, so closing the CDP browser is
+        # expected when the user finishes the run. If Brave was already listening
+        # on the configured port, only disconnect from it.
+        try:
+            if self.launched_by_us:
+                self.browser.close()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "close")
+
+        if self.launched_by_us and self.process is not None:
+            try:
+                self.process.wait(timeout=5)
+            except Exception:  # noqa: BLE001
+                try:
+                    self.process.terminate()
+                    self.process.wait(timeout=3)
+                except Exception:  # noqa: BLE001
+                    try:
+                        self.process.kill()
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "close")
+
+
+def _brave_candidates() -> list[Path]:
+    roots = [
+        os.environ.get("PROGRAMFILES"),
+        os.environ.get("PROGRAMFILES(X86)"),
+        os.environ.get("LOCALAPPDATA"),
+    ]
+    candidates: list[Path] = []
+    for root in roots:
+        if root:
+            candidates.append(
+                Path(root) / "BraveSoftware" / "Brave-Browser" / "Application" / "brave.exe"
+            )
+    return candidates
+
+
+def _find_brave(configured_path: str | None) -> Path:
+    candidates = [Path(configured_path)] if configured_path else _brave_candidates()
+    for path in candidates:
+        if path and path.exists():
+            return path
+    raise FileNotFoundError(
+        "Brave bulunamadı. config.json içindeki browser.executable_path alanına "
+        "brave.exe yolunu yaz."
+    )
+
+
+def _prepare_context(context: BrowserContext) -> BrowserContext:
+    context.add_init_script(FOCUS_TRACKER)
+    for page in list(context.pages):
+        try:
+            page.evaluate(FOCUS_TRACKER)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_prepare_context")
+    return context
+
+
+def _endpoint_url(port: int) -> str:
+    return f"http://127.0.0.1:{port}"
+
+
+def _read_cdp_version(port: int, timeout: float = 0.6) -> dict[str, Any] | None:
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"{_endpoint_url(port)}/json/version", timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8", errors="replace"))
+            return payload if isinstance(payload, dict) else None
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+
+
+def _port_in_use(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.25)
+        return sock.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _choose_debug_port(preferred: int) -> tuple[int, bool]:
+    """Return (port, reusable_cdp_endpoint).
+
+    Reuse an existing CDP endpoint on the requested port. If another non-CDP
+    program owns the port, choose the next free port instead of attaching to the
+    wrong application.
+    """
+    for port in range(preferred, preferred + 20):
+        if _read_cdp_version(port) is not None:
+            return port, True
+        if not _port_in_use(port):
+            return port, False
+    raise RuntimeError(f"{preferred}-{preferred + 19} aralığında boş debug portu bulunamadı")
+
+
+def _launch_brave_debug(
+    executable: Path,
+    profile_dir: Path,
+    port: int,
+    start_url: str,
+) -> subprocess.Popen[Any]:
+    args = [
+        str(executable),
+        f"--remote-debugging-port={port}",
+        "--remote-debugging-address=127.0.0.1",
+        f"--user-data-dir={profile_dir}",
+        "--profile-directory=Default",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-mode",
+        "--start-maximized",
+        start_url,
+    ]
+    creationflags = 0
+    if os.name == "nt":
+        creationflags = int(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    return subprocess.Popen(  # noqa: S603
+        args,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+        creationflags=creationflags,
+    )
+
+
+def _wait_for_cdp(port: int, process: subprocess.Popen[Any] | None, timeout: float = 25.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        version = _read_cdp_version(port)
+        if version is not None:
+            return version
+        if process is not None and process.poll() is not None:
+            raise RuntimeError(
+                "Brave debug penceresi açılmadan kapandı. Aynı profile ait eski Brave "
+                "pencerelerini kapatıp tekrar çalıştır."
+            )
+        time.sleep(0.25)
+    raise RuntimeError(
+        f"Brave açıldı fakat CDP endpoint hazır olmadı: {_endpoint_url(port)}. "
+        "Aynı otomasyon profilini kullanan eski Brave pencerelerini kapatıp tekrar dene."
+    )
+
+
+def launch_browser(
+    playwright: Playwright,
+    config: dict[str, Any],
+    project_root: Path,
+) -> BrowserSession:
+    """Launch Brave with a real remote-debugging port and attach via CDP.
+
+    This intentionally does not use launch_persistent_context. The Brave window
+    the user sees and the browser Playwright controls are now provably the same
+    process and the same tabs.
+    """
+    browser_cfg = config["browser"]
+    preferred = str(browser_cfg.get("preferred", "brave")).casefold()
+    if preferred != "brave":
+        raise RuntimeError("Bu sürüm Brave remote-debugging bağlantısı için yapılandırıldı")
+
+    executable = _find_brave(str(browser_cfg.get("executable_path") or "") or None)
+    profile_dir = project_root / browser_cfg.get("profile_dir", "data/browser_profile")
+    profile_dir = profile_dir.resolve()
+    profile_dir.mkdir(parents=True, exist_ok=True)
+
+    requested_port = int(browser_cfg.get("remote_debugging_port", 9222))
+    port, reusable = _choose_debug_port(requested_port)
+    endpoint = _endpoint_url(port)
+    start_url = str(config.get("linkedin", {}).get("start_url", "https://www.linkedin.com/jobs/"))
+
+    process: subprocess.Popen[Any] | None = None
+    if reusable:
+        print(f"Mevcut Brave debug oturumu kullanılacak: {endpoint}")
+    else:
+        print(f"Brave debug modunda başlatılıyor: {executable}")
+        print(f"CDP endpoint: {endpoint}")
+        print(f"Profil: {profile_dir}")
+        process = _launch_brave_debug(executable, profile_dir, port, start_url)
+
+    version = _wait_for_cdp(port, process)
+    browser_name = str(version.get("Browser") or "Chromium")
+    print(f"Debug bağlantısı hazır: {browser_name} @ {endpoint}")
+
+    slow_mo = float(browser_cfg.get("slow_mo_ms", 80))
+    browser = playwright.chromium.connect_over_cdp(
+        endpoint,
+        timeout=30_000,
+        slow_mo=slow_mo,
+    )
+    if not browser.contexts:
+        try:
+            browser.close()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "launch_browser")
+        raise RuntimeError("Brave debug bağlantısında varsayılan browser context bulunamadı")
+
+    context = _prepare_context(browser.contexts[0])
+    if not context.pages:
+        page = context.new_page()
+        page.goto(start_url, wait_until="domcontentloaded", timeout=60_000)
+
+    return BrowserSession(
+        browser=browser,
+        context=context,
+        process=process,
+        endpoint=endpoint,
+        launched_by_us=not reusable,
+    )

@@ -1,0 +1,50 @@
+{
+  "browser": {
+    "preferred": "brave",
+    "executable_path": "",
+    "profile_dir": "data/browser_profile",
+    "headless": false,
+    "remote_debugging_port": 9231,
+    "slow_mo_ms": 0
+  },
+  "linkedin": {
+    "start_url": "https://www.linkedin.com/jobs/search/",
+    "max_jobs_per_run": 100,
+    "follow_company": false,
+    "auto_submit": true,
+    "resumes": {
+      "default_filename": "Candidate_CV.pdf",
+      "international_filename": "Candidate_CV_International.pdf",
+      "international_countries": [
+        "Netherlands",
+        "United Kingdom",
+        "Ireland",
+        "Belgium"
+      ]
+    }
+  },
+  "profile": {
+    "english_level": "Professional",
+    "german_level": "Conversational",
+    "remote_work": true,
+    "hybrid_work": true,
+    "onsite_work": true,
+    "willing_to_travel": true,
+    "willing_to_relocate": true,
+    "relocation_availability": "Immediately",
+    "notice_period_days": 0,
+    "notice_period_text": "Immediately",
+    "driving_license": true,
+    "eu_work_authorization": false,
+    "eu_sponsorship_required": true,
+    "english_cefr_level": "C1",
+    "german_cefr_level": "A1"
+  },
+  "answer_rules": {
+    "salary_monthly_eur": 2900,
+    "salary_annual_eur": 34800,
+    "salary_plain_number": true,
+    "experience_source": "ask_first_then_save",
+    "unknown_question_action": "ask_in_terminal"
+  }
+}

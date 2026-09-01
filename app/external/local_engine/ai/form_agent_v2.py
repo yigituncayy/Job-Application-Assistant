@@ -1,0 +1,2578 @@
+from __future__ import annotations
+
+"""Shared semantic planner helpers for External Form Agent v2.
+
+This module is deliberately provider-agnostic.  It gives both the deterministic
+FormEngine and the LLM runtime the same intent vocabulary, option matching and
+answer-compatibility rules so a model can never reinterpret a work-authorization
+question as a country field (the WIZ failure that motivated v66).
+"""
+
+import re
+import unicodedata
+from typing import Any, Iterable
+
+
+def normalize_text(value: Any) -> str:
+    """Small dependency-free normalizer used by the semantic layer."""
+    raw = unicodedata.normalize("NFKD", str(value or ""))
+    raw = "".join(ch for ch in raw if not unicodedata.combining(ch))
+    raw = raw.casefold().replace("ı", "i")
+    # This module keeps its own normalizer, so the Greek/Cyrillic fix in
+    # utils.normalize_text did not reach the semantic layer - the most
+    # important classification path in the engine. Without these ranges a
+    # Greek "Ναι" or a Bulgarian "Да" normalised to the empty string, so a
+    # yes/no question from those markets could never be answered.
+    raw = re.sub(r"[^a-z0-9+Ͱ-Ͽἀ-῿Ѐ-ӿ]+", " ", raw)
+    return re.sub(r"\s+", " ", raw).strip()
+
+
+def find_option(value: str, options: Iterable[str]) -> str | None:
+    """Conservative option matcher: exact normalized match before containment."""
+    wanted = normalize_text(value)
+    if not wanted:
+        return None
+    pairs = [(normalize_text(opt), str(opt)) for opt in options if str(opt).strip()]
+    for norm, original in pairs:
+        if norm == wanted:
+            return original
+    # Containment is useful for forms such as "Turkey (+90)" but avoid tiny
+    # aliases (e.g. No/Ne) accidentally matching unrelated long labels.
+    if len(wanted) >= 4:
+        matches = [
+            original for norm, original in pairs
+            if len(norm) >= 4 and (wanted in norm or norm in wanted)
+        ]
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
+STRUCTURED_KINDS = {"select", "combobox", "radio", "checkbox", "checkbox_group"}
+
+
+_BOOL_INTENTS = {
+    "WORK_AUTHORIZATION",
+    "VISA_SPONSORSHIP",
+    "FUTURE_OPPORTUNITIES_CONSENT",
+    "MARKETING_CONSENT",
+    "FORMER_EMPLOYEE",
+    "CURRENT_TARGET_EMPLOYEE",
+    "WILLING_TO_RELOCATE",
+    "WILLING_TO_TRAVEL",
+    "WEEKEND_WORK",
+    "APPLICATION_PRIVACY_CONSENT",
+    "DRIVER_LICENSE",
+    "PASSPORT",
+    "WORK_MODE",
+    "COMMUTABLE_DISTANCE",
+    "REGIONAL_RESIDENTIAL_EXPERIENCE",
+    "EMPLOYEE_REFERRAL",
+    "NON_COMPETE",
+    "IT_EDUCATION_TRAINING",
+    "LANGUAGE_FLUENCY",
+    "WORK_HISTORY_CURRENT",
+    "EDUCATION_HISTORY_CURRENT",
+}
+
+_COUNTRY_INTENTS = {
+    "SALUTATION",
+    "RESIDENCE_COUNTRY",
+    "RESIDENCE_COUNTRY_DETAIL",
+    "JOB_LOCATION_PREFERENCE",
+    "CITIZENSHIP_COUNTRY",
+    "CITIZENSHIP_COUNTRY_DETAIL",
+    "NATIONALITY",
+}
+
+
+_PROFILE_INTENTS = {
+    "PROFILE_FIRST_NAME",
+    "PROFILE_LAST_NAME",
+    "PROFILE_FULL_NAME",
+    "PROFILE_EMAIL",
+    "PROFILE_PHONE",
+    "PROFILE_LINKEDIN_URL",
+    "PROFILE_STREET_ADDRESS",
+    "PROFILE_CITY",
+    "PROFILE_STATE",
+    "PROFILE_POSTAL_CODE",
+}
+
+
+def _own_profile_intent(label: str, kind: str = "") -> str:
+    """Classify authoritative identity/contact fields from their OWN label/type only.
+
+    Surrounding section text is intentionally ignored.  This is the safety
+    boundary that prevents a nearby question such as ``Visa Sponsorship`` from
+    turning First Name / Email / Phone into a legal yes/no field.
+    """
+    own = _strip_required_decoration(normalize_text(label))
+    k = str(kind or "").casefold()
+    if k == "email" or re.search(r"(^|\b)(e ?mail|email address|emailadresse)(\b|$)", own):
+        return "PROFILE_EMAIL"
+    if k == "tel" or re.search(r"(^|\b)(phone|phone number|telephone|mobile|gsm)(\b|$)", own):
+        return "PROFILE_PHONE"
+    if "linkedin" in own and any(x in own for x in ("url", "profile", "link", "linkedin")):
+        return "PROFILE_LINKEDIN_URL"
+    if k == "url" and "linkedin" in own:
+        return "PROFILE_LINKEDIN_URL"
+    if re.search(r"(^|\b)(first name|given name|firstname|givenname|forename)(\b|$)", own):
+        return "PROFILE_FIRST_NAME"
+    if re.search(r"(^|\b)(last name|surname|family name|lastname|familyname)(\b|$)", own):
+        return "PROFILE_LAST_NAME"
+    if re.search(r"(^|\b)(full name|applicant name|candidate name)(\b|$)", own) or own in {"name", "your name"}:
+        return "PROFILE_FULL_NAME"
+    if re.search(r"(^|\b)(postal code|postcode|post code|zip code|zip)(\b|$)", own):
+        return "PROFILE_POSTAL_CODE"
+    if re.search(r"(^|\b)(city|town)(\b|$)", own):
+        return "PROFILE_CITY"
+    if re.search(r"(^|\b)(state|province|region)(\b|$)", own):
+        return "PROFILE_STATE"
+    if own == "address" or re.search(
+        r"(^|\b)(street address|address line 1|street and number|"
+        r"indirizzo di domicilio|indirizzo di residenza|indirizzo completo)(\b|$)",
+        own,
+    ):
+        return "PROFILE_STREET_ADDRESS"
+    return ""
+
+
+def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] | None = None) -> str:
+    """Return intent from the current field's own wording before nearby context.
+
+    Real ATS wrappers frequently include the previous/next question text in a
+    field's ``context_text``.  Context is useful only for genuinely ambiguous
+    controls; it must never override an explicit current-field label.
+    """
+    own = _strip_required_decoration(normalize_text(label))
+    profile = _own_profile_intent(label, kind)
+    if profile:
+        return profile
+
+    def has(*needles: str) -> bool:
+        return any(normalize_text(x) in own for x in needles)
+
+    if has("country of citizenship below", "specify your country of citizenship", "citizenship country below", "other citizenship country"):
+        return "CITIZENSHIP_COUNTRY_DETAIL"
+    if has("if you selected other", "if selected other", "if other", "specify your country", "country of residence below", "please specify your country", "other country"):
+        return "RESIDENCE_COUNTRY_DETAIL"
+    if has("legally authorized to work", "legally authorised to work", "authorized to work", "authorised to work", "eligible to work", "right to work", "work permit", "work authorization", "work authorisation", "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung") and not has("sponsor", "visa sponsorship", "sponsorship"):
+        return "WORK_AUTHORIZATION"
+    if has("visa sponsorship", "require sponsorship", "need sponsorship", "sponsorship", "work visa", "employer sponsorship", "visa support", "sponsor you"):
+        return "VISA_SPONSORSHIP"
+    if has("retain your data", "keep your data", "future opportunities", "future roles", "future vacancies", "talent pool", "candidate pool", "12 months", "bewaren voor toekomstige", "toekomstige vacatures"):
+        return "FUTURE_OPPORTUNITIES_CONSENT"
+    if has(
+        "marketing", "newsletter", "promotional", "promotions",
+        "commercial email", "offers and news", "product updates",
+        "marketing communications", "nieuwsbrief", "promotionele",
+        "nieuws en updates", "summits en kennisevenementen",
+        "werbung", "werbliche informationen",
+    ):
+        return "MARKETING_CONSENT"
+    if has("privacy policy", "privacy notice", "data processing", "processing my personal data", "candidate privacy", "application privacy", "agree to the privacy", "consent to processing", "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung", "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin") and not has("marketing", "newsletter", "future opportunities", "talent pool"):
+        return "APPLICATION_PRIVACY_CONSENT"
+    if has(
+        "disability", "disabled", "medical condition", "health condition", "health information",
+        "criminal record", "criminal history", "conviction", "adli sicil", "saglik", "sağlık",
+        "ethnicity", "race", "religion", "sexual orientation", "veteran status",
+        "government official", "politically exposed", "referred from a government official",
+        "related to or in a relationship with anyone who works", "family member close friend",
+    ):
+        return "SENSITIVE_MANUAL"
+    if has("gender", "race", "ethnicity", "veteran", "disability status", "voluntary self identification", "self-identification", "demographic", "sex"):
+        return "VOLUNTARY_DEMOGRAPHICS"
+    if has(
+        "vocational training in information technology", "vocational training in it",
+        "training in information technology", "it education", "education in it",
+        "information technology education", "computer science education",
+        "computer engineering education", "it qualification", "information technology qualification",
+        "degree in information technology", "degree in computer science", "degree in computer engineering",
+        "relevant it education", "technical education in it",
+    ):
+        return "IT_EDUCATION_TRAINING"
+    # Education editors frequently use one-word labels. These are explicit
+    # profile facts and must not be sent to an LLM merely because the ATS
+    # mounted them as a custom combobox.
+    if own in {
+        "school", "school university", "university", "college",
+        "educational institution", "institution name", "school name",
+    } or has("university or school", "school or university"):
+        return "EDUCATION_SCHOOL"
+    if has("degree name", "name of degree", "degree programme", "degree program"):
+        return "EDUCATION_DEGREE_NAME"
+    if own in {
+        "degree", "degree type", "qualification", "academic degree",
+        "education degree", "level of degree",
+    } or has("degree level", "level of degree"):
+        return "HIGHEST_EDUCATION"
+    if own in {
+        "discipline", "major", "field of study", "study field",
+        "education field", "subject", "specialization", "specialisation",
+    }:
+        return "EDUCATION_DISCIPLINE"
+    if has("highest education obtained", "highest level of education", "highest education", "education level", "highest degree", "highest qualification"):
+        return "HIGHEST_EDUCATION"
+    language_named = re.search(
+        r"\b(english|german|french|dutch|spanish|italian|portuguese|polish)\b",
+        own,
+    )
+    language_ability = has(
+        "fluent", "fluency", "comfortably", "comfortable speaking",
+        "do you speak", "can you speak", "communicate in",
+        "professional proficiency", "working proficiency",
+    )
+    if language_named and language_ability:
+        return "LANGUAGE_FLUENCY"
+    if has("how soon can you start") and has("in days", "days"):
+        return "START_DELAY_DAYS"
+    if has("hours per week", "weekly hours", "hours are you available", "availability per week"):
+        return "WEEKLY_AVAILABILITY_HOURS"
+    if has("specific role and background", "role and background", "professional background", "briefly describe your background"):
+        return "ROLE_BACKGROUND_SUMMARY"
+    if "google sheets" in own and has("daily work", "specifically use", "what do you use"):
+        return "GOOGLE_SHEETS_USAGE"
+    if "google slides" in own and has("daily work", "specifically use", "what do you use"):
+        return "GOOGLE_SLIDES_USAGE"
+    if "google docs" in own and has("daily work", "specifically use", "what do you use"):
+        return "GOOGLE_DOCS_USAGE"
+    if has("when can you start", "start date", "date available", "available date", "available to start", "availability", "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin"):
+        return "START_AVAILABILITY"
+    # V110 SALUTATION. Measured: "Title", "Salutation", "Anrede", "Titolo",
+    # "Titre", "Aanhef" and "Unvan" ALL returned UNKNOWN, so a required
+    # "Titolo*" dropdown got action=skip_optional and was left empty. The
+    # profile already carries `honorific` and utils already knows how to map
+    # Mr/Sig./Herr onto whatever the widget offers - nothing routed to it.
+    #
+    # "Title" alone is ambiguous (job title), so it only counts when the
+    # options look like forms of address.
+    if has(
+            "salutation", "how should we address you", "form of address",
+            "anrede", "titel", "titolo", "titre de civilite", "civilite",
+            "tratamiento", "aanhef", "hitap", "unvan",
+        ):
+        return "SALUTATION"
+    if own in {"title", "titel", "titolo", "titre"} and _looks_like_salutation_options(options):
+        return "SALUTATION"
+    if has("valid passport", "passport valid", "hold a passport", "have a passport", "passport number", "pasaport", "reisepass", "passeport", "passaporto", "pasaporte"):
+        return "PASSPORT"
+    if has("driver license", "driver's license", "drivers license", "drivers licence", "driver licence", "driving licence", "driving license", "driving permit", "fuhrerschein", "führerschein", "rijbewijs", "ehliyet"):
+        return "DRIVER_LICENSE"
+    if has("remote work", "work remotely", "hybrid work", "on-site", "on site", "onsite", "present on site", "be present on site", "work from office", "days per week in our office", "office days", "five days a week"):
+        return "WORK_MODE"
+    if has(
+        "years of experience", "years experience", "how many years",
+        "experience with", "experience using", "relevant work experience",
+        "relevant experience", "jahr erfahrung", "jahre erfahrung",
+        "anni totali di esperienza", "anni di esperienza",
+        "esperienza professionale totale", "esperienza lavorativa totale",
+    ) or re.search(r"\b(?:at least|minimum(?: of)?)?\s*\d+(?:[.,]\d+)?\+?\s*years?\b.*\bexperience\b", own):
+        return "EXPERIENCE_YEARS"
+    if own in {"language", "language name", "spoken language", "language spoken", "sprache", "taal"}:
+        return "LANGUAGE_NAME"
+    if has("english level", "english proficiency", "german level", "german proficiency", "language proficiency", "proficiency level", "language level", "language skills", "sprachkenntnisse"):
+        return "LANGUAGE_PROFICIENCY"
+    if has(
+        "employee refer you", "employee referred you", "referred by an employee",
+        "referred you by an employee", "were you referred by", "employee referral",
+        "did an employee refer", "did a company employee refer",
+    ):
+        return "EMPLOYEE_REFERRAL"
+    if has(
+        "how did you hear", "where did you hear", "source of application",
+        "how did you find this job", "how did you find out about this job",
+        "how did you find out about this vacancy",
+        "how did you find out about this position",
+        "how did you find out about this opportunity",
+        "how did you first find out", "where did you find this vacancy",
+        "learn about this job", "referral source", "vacancy source",
+        "job source", "application source", "come hai saputo",
+        "come sei venuto a conoscenza", "fonte candidatura",
+        "wo sind sie auf unsere stelle aufmerksam geworden",
+        "wie haben sie von dieser stelle erfahren",
+        "wie sind sie auf uns aufmerksam geworden",
+        "wo haben sie diese stellenanzeige gefunden",
+    ):
+        return "REFERRAL_SOURCE"
+    if has(
+        "area of interest", "career area", "career field", "field of interest",
+        "functional area", "job family", "business area",
+        "area it professionale", "area professionale it",
+        "settore professionale", "area professionale",
+    ):
+        return "AREA_OF_INTEREST"
+    if has("non compete", "non-compete", "noncompete", "restrictive covenant", "employment agreement with another employer"):
+        return "NON_COMPETE"
+    if has(
+        "are you currently an employee", "currently an employee of",
+        "are you an employee of", "current employee of",
+        "are you currently a r&d employee", "are you currently a r d employee",
+    ):
+        return "CURRENT_TARGET_EMPLOYEE"
+    if has("ever been an employee", "previous employee", "former employee", "employee intern student ambassador", "previously employed by", "have you ever worked for this company", "have you worked for us before"):
+        return "FORMER_EMPLOYEE"
+    if has("country where you currently reside", "country do you currently reside", "country of residence", "residence country", "currently based in which country", "current country", "woonland", "land van verblijf"):
+        return "RESIDENCE_COUNTRY"
+    if has("country of citizenship", "citizenship country", "country citizenship", "citizen of which country", "staatsburgerschaft", "staatsbürgerschaft"):
+        return "CITIZENSHIP_COUNTRY"
+    if own in {"nationality", "nationaliteit", "nationalite", "nationalität"}:
+        return "NATIONALITY"
+    if has("phone country", "country code", "dial code", "calling code", "phone code"):
+        return "PHONE_COUNTRY_CODE"
+    if has("commutable distance", "commuting distance", "within commute", "commute to", "able to commute", "can you commute"):
+        return "COMMUTABLE_DISTANCE"
+    if has("residential experience", "residence experience", "lived in ireland", "lived in the uk", "lived in united kingdom", "have you lived in ireland", "have you lived in the uk"):
+        return "REGIONAL_RESIDENTIAL_EXPERIENCE"
+    if has("current job title", "current title", "present job title", "present title", "current position title"):
+        return "CURRENT_JOB_TITLE"
+    if has("current company", "current employer", "present employer", "employer name"):
+        return "CURRENT_COMPANY"
+    if has("notice period", "notice days", "kundigungsfrist", "kündigungsfrist"):
+        return "NOTICE_PERIOD"
+    if has("how would you like to be notified", "preferred notification", "notification method", "contact preference"):
+        return "NOTIFICATION_METHOD"
+    if has("notification language", "language for notifications", "preferred communication language"):
+        return "NOTIFICATION_LANGUAGE"
+    if has(
+        "visibility as candidate", "candidate visibility",
+        "make my data accessible to all relevant", "make my data accessible to siemens",
+        "consider me for open positions", "consider me only for the job",
+    ):
+        return "CANDIDATE_VISIBILITY"
+    if has("currency salary expectation", "salary expectation currency", "salary currency", "currency of salary"):
+        return "SALARY_CURRENCY"
+    if has("frequency salary expectation", "salary expectation frequency", "salary frequency", "pay frequency"):
+        return "SALARY_FREQUENCY"
+    if has(
+        "salary", "compensation", "financial expectations", "expected pay",
+        "desired pay", "pay expectation", "expected annual", "expected monthly",
+        "expected hourly rate", "hourly rate", "pay rate",
+        "gehaltsvorstellung", "gehaltswunsch", "wunschgehalt",
+    ):
+        return "SALARY_EXPECTATION"
+    if has("relocat", "relocation", "umzug"):
+        return "WILLING_TO_RELOCATE"
+    if has("during weekends", "work weekends", "weekend work", "on weekends",
+           "public holidays", "bank holidays", "shift work", "shifts",
+           "hafta sonu", "wochenendarbeit"):
+        return "WEEKEND_WORK"
+    if has("willing to travel", "ready to travel", "able to travel", "open to travel",
+        "travel requirement", "business travel", "travel willingness",
+        "much are you ready to travel", "reisebereitschaft", "seyahat engeli",
+        "seyahat edebilir"):
+        return "WILLING_TO_TRAVEL"
+    if own in {"country", "land", "pays", "pais", "país", "ulke", "ülke"}:
+        return "RESIDENCE_COUNTRY"
+    if has("preferred location", "preferred office", "preferred work location"):
+        return "PREFERRED_LOCATION"
+    if has("current location", "current city", "where are you based"):
+        return "CURRENT_LOCATION"
+    if own in {"location", "office location"}:
+        return "LOCATION"
+    return "UNKNOWN"
+
+
+def _work_history_intent(label: str, context: str = "") -> str:
+    """Classify atomic fields owned by a repeatable employment-history row.
+
+    Short labels such as ``Employer`` and ``From (MM/YYYY)`` are common in
+    legacy ATS forms.  They must be resolved from their own row/section before
+    broad neighbouring text is considered; otherwise a nearby ``Salary`` label
+    can turn every text box in the row into SALARY_EXPECTATION.
+    """
+    own = _strip_required_decoration(normalize_text(label))
+    nearby = normalize_text(context)
+    history_markers = (
+        "employment history", "work history", "work experience",
+        "professional experience", "career history", "previous employment",
+        "employer 1", "employer 2", "employer 3", "employer 4",
+    )
+    in_history = any(marker in nearby for marker in history_markers)
+
+    # All generic row labels require section ownership so a standalone current
+    # employer question elsewhere keeps its separate employment-status meaning.
+    if not in_history:
+        return ""
+    if own in {"employer", "employer name", "company employer", "company name", "company"}:
+        return "WORK_HISTORY_EMPLOYER"
+    if own in {"job title", "position title", "role", "position", "title"}:
+        return "WORK_HISTORY_JOB_TITLE"
+    if own in {
+        "job description", "role description", "position description",
+        "responsibilities", "description of duties", "duties", "description",
+    }:
+        return "WORK_HISTORY_DESCRIPTION"
+    if own in {"address city", "address/city", "employer address", "employer city", "work location"}:
+        return "WORK_HISTORY_LOCATION"
+    if re.fullmatch(r"from(?:\s+mm\s+yyyy)?", own):
+        return "WORK_HISTORY_START_DATE"
+    if re.fullmatch(r"to(?:\s+mm\s+yyyy)?", own):
+        return "WORK_HISTORY_END_DATE"
+    if own in {"supervisor", "supervisor name", "manager", "manager name"}:
+        return "WORK_HISTORY_SUPERVISOR"
+    if own in {"phone", "phone number", "telephone", "employer phone", "supervisor phone"}:
+        return "WORK_HISTORY_PHONE"
+    if own in {"salary", "previous salary", "ending salary", "starting salary"}:
+        return "WORK_HISTORY_SALARY"
+    if own in {"type of work", "employment type", "type of employment", "work type"}:
+        return "WORK_HISTORY_TYPE"
+    if own in {"reason for leaving", "leaving reason", "reason for departure"}:
+        return "WORK_HISTORY_REASON_LEAVING"
+    if own in {
+        "is current position", "current position", "is this your current position",
+        "currently working here", "current employment",
+    }:
+        return "WORK_HISTORY_CURRENT"
+    return ""
+
+
+def _education_history_intent(label: str, context: str = "") -> str:
+    """Classify one field inside a repeatable education card.
+
+    Oracle, Siemens and several legacy ATSes mount many education rows with
+    identical short labels.  Section ownership plus DOM order is the only safe
+    way to bind those controls to the corresponding profile row.
+    """
+    own = _strip_required_decoration(normalize_text(label))
+    nearby = normalize_text(context)
+    markers = (
+        "education history", "education details", "formal education",
+        "academic history", "school history", "education 1", "education 2",
+    )
+    if not any(marker in nearby for marker in markers):
+        return ""
+    if own in {
+        "school", "school name", "university", "college", "institution",
+        "educational institution", "university or school",
+    }:
+        return "EDUCATION_HISTORY_SCHOOL"
+    if own in {"degree", "degree name", "degree type", "qualification", "academic degree"}:
+        return "EDUCATION_HISTORY_DEGREE"
+    if own in {
+        "major", "field of study", "discipline", "subject", "specialization",
+        "specialisation",
+    }:
+        return "EDUCATION_HISTORY_MAJOR"
+    if own in {"description", "education description", "details"}:
+        return "EDUCATION_HISTORY_DESCRIPTION"
+    if own in {"location", "school location", "education location", "city country"}:
+        return "EDUCATION_HISTORY_LOCATION"
+    if own in {"start date", "from", "date from"} or re.fullmatch(r"from(?:\s+mm\s+yyyy)?", own):
+        return "EDUCATION_HISTORY_START_DATE"
+    if own in {"end date", "to", "graduation date", "date to"} or re.fullmatch(r"to(?:\s+mm\s+yyyy)?", own):
+        return "EDUCATION_HISTORY_END_DATE"
+    if own in {
+        "is current study", "current study", "currently studying",
+        "is this your current study", "still studying",
+    }:
+        return "EDUCATION_HISTORY_CURRENT"
+    return ""
+
+
+def action_compatible(kind: str, action: str, options: list[str] | None = None) -> bool:
+    """Structural firewall between a semantic plan and a browser control."""
+    kind = str(kind or "").casefold()
+    action = str(action or "").casefold()
+    has_options = bool([x for x in list(options or []) if str(x).strip()])
+    if action in {"skip_optional", "manual_required"}:
+        return True
+    if kind == "select":
+        # Native selects cannot be repaired by typing arbitrary text. If their
+        # option list is temporarily unobservable, re-observe/escalate instead
+        # of repeating a value that the control can never accept.
+        return action == "select_option"
+    if kind == "radio":
+        return action == "select_option"
+    if kind == "combobox":
+        return action in {"select_option", "fill_text"}
+    if kind == "checkbox":
+        return action in {"check", "uncheck", "select_option", "fill_text"}
+    if kind == "checkbox_group":
+        return action in {"select_option", "check", "uncheck", "fill_text"}
+    if kind == "number":
+        return action in {"fill_number", "fill_text"}
+    if kind == "date":
+        return action in {"fill_date", "fill_text"}
+    if kind in {"text", "email", "tel", "url", "textarea"}:
+        return action in {"fill_text", "fill_number", "fill_date"}
+    return False
+
+
+def _text(*parts: Any) -> str:
+    return normalize_text(" ".join(str(x or "") for x in parts))
+
+
+def _contains_any(text: str, needles: Iterable[str]) -> bool:
+    return any(normalize_text(x) in text for x in needles)
+
+
+def classify_intent(
+    label: str,
+    context: str = "",
+    *,
+    kind: str = "",
+    options: list[str] | None = None,
+) -> str:
+    """Return a stable semantic intent for common application questions.
+
+    Ordering matters: specific legal/conditional meanings are classified before
+    generic ``country`` and ``company`` matches.
+    """
+    own = _text(label)
+    text = _text(label, context)
+
+    history_intent = _work_history_intent(label, context)
+    if history_intent:
+        return history_intent
+    education_history_intent = _education_history_intent(label, context)
+    if education_history_intent:
+        return education_history_intent
+
+    # V67 OWN-LABEL DOMINANCE.  ATS wrappers often contaminate ``context`` with
+    # neighboring questions (Teamtailor put Visa Sponsorship above First Name,
+    # causing First Name/Last Name/Email/Phone all to become ``Yes``).  Resolve
+    # any explicit current-field wording before context is allowed to contribute.
+    own_intent = _own_high_confidence_intent(label, kind, options)
+    if own_intent != "UNKNOWN":
+        return own_intent
+
+    # Long explicit labels that did not match a known policy are safer as
+    # UNKNOWN than borrowing an unrelated neighbor's intent.  Context fallback
+    # is reserved for genuinely short/generic controls such as ``Eligibility``.
+    if len(own) >= 24:
+        # The guard above exists so a long label cannot borrow a neighbouring
+        # field's meaning from context. The lexicon reads the LABEL only, never
+        # context, so consulting it here breaks nothing - and without it every
+        # non-English question longer than 24 characters ("Quelles sont vos
+        # pretentions salariales ?") was unreachable.
+        try:
+            from .lexicon import lookup as _lexicon_lookup
+
+            found = _lexicon_lookup(label)
+        except Exception:  # noqa: BLE001 - classification must never raise
+            found = ""
+        return found or "UNKNOWN"
+
+    # Country follow-up fields must preserve the parent answer domain. A generic
+    # "If Other, specify your country" is usually residence, but citizenship
+    # wording is classified first so the deterministic layer never writes the
+    # residence country into a citizenship follow-up.
+    if _contains_any(text, (
+        "country of citizenship below", "specify your country of citizenship",
+        "citizenship country below", "other citizenship country",
+    )):
+        return "CITIZENSHIP_COUNTRY_DETAIL"
+    if _contains_any(text, (
+        "if you selected other", "if selected other", "if other", "specify your country",
+        "country of residence below", "please specify your country", "other country",
+    )):
+        return "RESIDENCE_COUNTRY_DETAIL"
+
+    if _contains_any(text, (
+        "legally authorized to work", "legally authorised to work",
+        "authorized to work", "authorised to work", "eligible to work",
+        "right to work", "work permit", "work authorization", "work authorisation",
+        "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung",
+    )) and not _contains_any(text, ("sponsor", "visa sponsorship", "sponsorship")):
+        return "WORK_AUTHORIZATION"
+
+    if _contains_any(text, (
+        "visa sponsorship", "require sponsorship", "need sponsorship", "sponsorship",
+        "work visa", "employer sponsorship", "visa support", "sponsor you",
+    )):
+        return "VISA_SPONSORSHIP"
+
+    if _contains_any(text, (
+        "retain your data", "keep your data", "future opportunities", "future roles",
+        "future vacancies", "talent pool", "candidate pool", "12 months",
+        "bewaren voor toekomstige", "toekomstige vacatures",
+    )):
+        return "FUTURE_OPPORTUNITIES_CONSENT"
+
+    if _contains_any(text, (
+        "marketing", "newsletter", "promotional", "promotions", "commercial email",
+        "offers and news", "product updates", "marketing communications",
+    )):
+        return "MARKETING_CONSENT"
+
+    if _contains_any(text, (
+        "privacy policy", "privacy notice", "data processing", "processing my personal data",
+        "candidate privacy", "application privacy", "agree to the privacy", "consent to processing",
+        "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung",
+        "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin",
+    )) and not _contains_any(text, ("marketing", "newsletter", "future opportunities", "talent pool")):
+        return "APPLICATION_PRIVACY_CONSENT"
+
+    if _contains_any(text, (
+        "disability", "disabled", "medical condition", "health condition", "health information",
+        "criminal record", "criminal history", "conviction", "adli sicil", "saglik", "sağlık",
+        "ethnicity", "race", "religion", "sexual orientation", "veteran status",
+        "government official", "politically exposed", "referred from a government official",
+        "related to or in a relationship with anyone who works", "family member close friend",
+    )):
+        return "SENSITIVE_MANUAL"
+
+    if _contains_any(text, (
+        "gender", "sex", "race", "ethnicity", "veteran", "disability status",
+        "voluntary self identification", "self-identification", "demographic",
+    )):
+        return "VOLUNTARY_DEMOGRAPHICS"
+
+    if _contains_any(text, (
+        "vocational training in information technology", "vocational training in it",
+        "training in information technology", "it education", "education in it",
+        "information technology education", "computer science education",
+        "computer engineering education", "it qualification", "information technology qualification",
+        "degree in information technology", "degree in computer science", "degree in computer engineering",
+        "relevant it education", "technical education in it",
+    )):
+        return "IT_EDUCATION_TRAINING"
+
+    if own in {
+        "school", "school university", "university", "college",
+        "educational institution", "institution name", "school name",
+    } or _contains_any(own, ("university or school", "school or university")):
+        return "EDUCATION_SCHOOL"
+    if _contains_any(own, ("degree name", "name of degree", "degree programme", "degree program")):
+        return "EDUCATION_DEGREE_NAME"
+    if own in {
+        "degree", "degree type", "qualification", "academic degree",
+        "education degree", "level of degree",
+    } or _contains_any(own, ("degree level", "level of degree")):
+        return "HIGHEST_EDUCATION"
+    if own in {
+        "discipline", "major", "field of study", "study field",
+        "education field", "subject", "specialization", "specialisation",
+    }:
+        return "EDUCATION_DISCIPLINE"
+
+    if _contains_any(text, ("highest education obtained", "highest level of education", "highest education", "education level", "highest degree", "highest qualification")):
+        return "HIGHEST_EDUCATION"
+
+    language_named = re.search(
+        r"\b(english|german|french|dutch|spanish|italian|portuguese|polish)\b",
+        text,
+    )
+    if language_named and _contains_any(text, (
+        "fluent", "fluency", "comfortably", "comfortable speaking",
+        "do you speak", "can you speak", "communicate in",
+        "professional proficiency", "working proficiency",
+    )):
+        return "LANGUAGE_FLUENCY"
+
+    if _contains_any(text, ("how soon can you start",)) and _contains_any(text, ("in days", "days")):
+        return "START_DELAY_DAYS"
+    if _contains_any(text, ("hours per week", "weekly hours", "hours are you available", "availability per week")):
+        return "WEEKLY_AVAILABILITY_HOURS"
+    if _contains_any(text, ("specific role and background", "role and background", "professional background", "briefly describe your background")):
+        return "ROLE_BACKGROUND_SUMMARY"
+    if "google sheets" in text and _contains_any(text, ("daily work", "specifically use", "what do you use")):
+        return "GOOGLE_SHEETS_USAGE"
+    if "google slides" in text and _contains_any(text, ("daily work", "specifically use", "what do you use")):
+        return "GOOGLE_SLIDES_USAGE"
+    if "google docs" in text and _contains_any(text, ("daily work", "specifically use", "what do you use")):
+        return "GOOGLE_DOCS_USAGE"
+
+    if _contains_any(text, (
+        "when can you start", "start date", "date available", "available date", "available to start", "availability",
+        "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin",
+    )):
+        return "START_AVAILABILITY"
+
+    if _contains_any(text, (
+        "salutation", "how should we address you", "form of address",
+        "anrede", "titre de civilite", "civilite", "tratamiento", "aanhef",
+        "hitap", "unvan",
+    )):
+        return "SALUTATION"
+    if own in {"title", "titel", "titolo", "titre"} and _looks_like_salutation_options(options):
+        return "SALUTATION"
+    if _contains_any(text, (
+        "valid passport", "passport valid", "hold a passport",
+        "have a passport", "pasaport", "reisepass", "passeport",
+        "passaporto", "pasaporte",
+    )):
+        return "PASSPORT"
+
+    if _contains_any(text, (
+        "driver license", "driver's license", "drivers license", "drivers licence", "driver licence", "driving licence", "driving license", "driving permit",
+        "fuhrerschein", "führerschein", "rijbewijs", "ehliyet",
+    )):
+        return "DRIVER_LICENSE"
+
+    if _contains_any(text, (
+        "remote work", "work remotely", "hybrid work", "on-site", "on site", "onsite",
+        "present on site", "be present on site", "work from office", "days per week in our office", "office days", "five days a week",
+    )):
+        return "WORK_MODE"
+
+    if _contains_any(text, (
+        "years of experience", "years experience", "how many years", "experience with",
+        "experience using", "relevant work experience", "relevant experience", "jahr erfahrung", "jahre erfahrung",
+        "anni totali di esperienza", "anni di esperienza",
+        "esperienza professionale totale", "esperienza lavorativa totale",
+    )) or re.search(r"\b(?:at least|minimum(?: of)?)?\s*\d+(?:[.,]\d+)?\+?\s*years?\b.*\bexperience\b", text):
+        return "EXPERIENCE_YEARS"
+
+    if own in {"language", "language name", "spoken language", "language spoken", "sprache", "taal"}:
+        return "LANGUAGE_NAME"
+
+    if _contains_any(text, (
+        "english level", "english proficiency", "german level", "german proficiency",
+        "language proficiency", "proficiency level", "language level", "language skills", "sprachkenntnisse",
+    )):
+        return "LANGUAGE_PROFICIENCY"
+
+    if _contains_any(text, (
+        "employee refer you", "employee referred you", "referred by an employee",
+        "referred you by an employee", "were you referred by", "employee referral",
+        "did an employee refer", "did a company employee refer",
+    )):
+        return "EMPLOYEE_REFERRAL"
+
+    if _contains_any(text, (
+        "how did you hear", "where did you hear", "source of application",
+        "how did you find this job", "how did you find out about this job",
+        "how did you find out about this vacancy",
+        "how did you find out about this position",
+        "how did you find out about this opportunity",
+        "how did you first find out", "where did you find this vacancy",
+        "learn about this job", "referral source", "vacancy source",
+        "job source", "application source", "come hai saputo",
+        "come sei venuto a conoscenza", "fonte candidatura",
+        "wo sind sie auf unsere stelle aufmerksam geworden",
+        "wie haben sie von dieser stelle erfahren",
+        "wie sind sie auf uns aufmerksam geworden",
+        "wo haben sie diese stellenanzeige gefunden",
+    )):
+        return "REFERRAL_SOURCE"
+
+    if _contains_any(text, (
+        "area of interest", "career area", "career field", "field of interest",
+        "functional area", "job family", "business area",
+        "area it professionale", "area professionale it",
+        "settore professionale", "area professionale",
+    )):
+        return "AREA_OF_INTEREST"
+
+    if _contains_any(text, (
+        "non compete", "non-compete", "noncompete", "restrictive covenant",
+        "employment agreement with another employer",
+    )):
+        return "NON_COMPETE"
+
+    if _contains_any(text, (
+        "are you currently an employee", "currently an employee of",
+        "are you an employee of", "current employee of",
+        "are you currently a r&d employee", "are you currently a r d employee",
+    )):
+        return "CURRENT_TARGET_EMPLOYEE"
+
+    if _contains_any(text, (
+        "ever been an employee", "previous employee", "former employee",
+        "employee intern student ambassador", "previously employed by",
+        "have you ever worked for this company", "have you worked for us before",
+    )):
+        return "FORMER_EMPLOYEE"
+
+    if _contains_any(text, (
+        "country where you currently reside", "country do you currently reside",
+        "country of residence", "residence country", "currently based in which country",
+        "current country", "woonland", "land van verblijf",
+    )):
+        return "RESIDENCE_COUNTRY"
+
+    if _contains_any(text, (
+        "country of citizenship", "citizenship country", "country citizenship",
+        "citizen of which country", "staatsburgerschaft", "staatsbürgerschaft",
+    )):
+        return "CITIZENSHIP_COUNTRY"
+
+    if _contains_any(own, ("nationality", "nationaliteit", "nationalite", "nationalität")):
+        return "NATIONALITY"
+
+    if _contains_any(text, ("phone country", "country code", "dial code", "calling code", "phone code")):
+        return "PHONE_COUNTRY_CODE"
+
+    if _contains_any(text, ("current company", "current employer", "present employer", "employer name")):
+        return "CURRENT_COMPANY"
+
+    if _contains_any(text, ("notice period", "notice days", "kundigungsfrist", "kündigungsfrist")):
+        return "NOTICE_PERIOD"
+
+    if _contains_any(text, ("how would you like to be notified", "preferred notification", "notification method", "contact preference")):
+        return "NOTIFICATION_METHOD"
+
+    if _contains_any(text, ("currency salary expectation", "salary expectation currency", "salary currency", "currency of salary")):
+        return "SALARY_CURRENCY"
+
+    if _contains_any(text, ("frequency salary expectation", "salary expectation frequency", "salary frequency", "pay frequency")):
+        return "SALARY_FREQUENCY"
+
+    if _contains_any(text, (
+        "salary", "compensation", "financial expectations", "expected pay",
+        "desired pay", "pay expectation", "expected annual", "expected monthly",
+        "expected hourly rate", "hourly rate", "pay rate",
+        "gehaltsvorstellung", "gehaltswunsch", "wunschgehalt",
+    )):
+        return "SALARY_EXPECTATION"
+
+    if _contains_any(text, ("relocat", "relocation", "umzug")):
+        return "WILLING_TO_RELOCATE"
+
+    if _contains_any(text, (
+        "during weekends", "work weekends", "weekend work", "on weekends",
+        "public holidays", "bank holidays", "shift work",
+        "hafta sonu", "wochenendarbeit",
+    )):
+        return "WEEKEND_WORK"
+
+    if _contains_any(text, ("willing to travel", "ready to travel", "able to travel", "open to travel",
+        "travel requirement", "business travel", "travel willingness",
+        "much are you ready to travel", "reisebereitschaft", "seyahat engeli",
+        "seyahat edebilir")):
+        return "WILLING_TO_TRAVEL"
+
+    if own in {"country", "land", "pays", "pais", "país", "ulke", "ülke"}:
+        # On an application/contact form a bare Country field is almost always
+        # the applicant's residence/contact country. Phone-dial country is
+        # classified earlier and citizenship/nationality have explicit labels.
+        return "RESIDENCE_COUNTRY"
+
+    if _contains_any(own, ("preferred location", "preferred office", "preferred work location")):
+        return "PREFERRED_LOCATION"
+    if _contains_any(own, ("current location", "current city", "where are you based")):
+        return "CURRENT_LOCATION"
+    if own in {"location", "office location"}:
+        return "LOCATION"
+
+    # Nothing above recognised this label. Measured on a 179-question
+    # European corpus, that is where 140 of 141 misses landed: Czech,
+    # Danish, Norwegian and Finnish forms scored zero because every rule
+    # above is written in English. The lexicon is consulted last so it can
+    # only add coverage - it can never outrank a rule that already fired.
+    try:
+        from .lexicon import lookup as _lexicon_lookup
+
+        found = _lexicon_lookup(label, context)
+    except Exception:  # noqa: BLE001 - classification must never raise
+        found = ""
+    return found or "UNKNOWN"
+
+
+def dependency_hint(label: str, context: str = "") -> dict[str, str]:
+    text = _text(label, context)
+    if _contains_any(text, ("if you selected other", "if selected other", "if other")):
+        return {"condition": "OTHER_SELECTED", "effect": "FOLLOWUP_REQUIRED"}
+    if re.search(r"\bif\s+yes\b", text):
+        return {"condition": "PARENT_YES", "effect": "FOLLOWUP_REQUIRED"}
+    if re.search(r"\bif\s+no\b", text):
+        return {"condition": "PARENT_NO", "effect": "FOLLOWUP_REQUIRED"}
+    return {}
+
+
+_NEGATION_RX = re.compile(
+    r"(^|\b)(not|no|non|never|without|none|n/?a)(\b|$)|^un[a-z]"
+)
+
+
+def _is_negative_phrase(normalized: str) -> bool:
+    """True when a normalized label denies rather than affirms."""
+    return bool(_NEGATION_RX.search(normalized))
+
+
+def _match_any(options: list[str], candidates: Iterable[str]) -> str | None:
+    """Resolve the first candidate that an option actually means.
+
+    V102 POLARITY GUARD.
+    "Not employed" used to match the option "Employed" by containment, so an
+    applicant with currently_employed=False was about to declare "Employed" on
+    a live application. When a candidate carries a negation, only options that
+    also negate may answer it. Affirmative candidates keep the old behaviour
+    exactly, so the blast radius is limited to this inversion class.
+    """
+    def compatible(candidate_norm: str, option_norm: str) -> bool:
+        if not _is_negative_phrase(candidate_norm):
+            return True
+        return _is_negative_phrase(option_norm)
+
+    for candidate in candidates:
+        candidate_norm = normalize_text(candidate)
+        allowed = [
+            opt for opt in options
+            if compatible(candidate_norm, normalize_text(opt))
+        ]
+        match = find_option(str(candidate), allowed) if allowed else None
+        if match:
+            return match
+    normalized = [(normalize_text(opt), opt) for opt in options]
+    for candidate in candidates:
+        n = normalize_text(candidate)
+        for opt_n, original in normalized:
+            if n and n == opt_n:
+                return original
+            # Never let tiny tokens such as "No" match the "No" prefix of
+            # "Not disclosed". Containment is only safe for substantive labels.
+            if len(n) >= 4 and len(opt_n) >= 4 and (n in opt_n or opt_n in n):
+                if not compatible(n, opt_n):
+                    continue
+                return original
+    return None
+
+
+def _rank_sponsorship_option(options: list[str], *, required_now: bool) -> str | None:
+    """Resolve sentence-style sponsorship choices by meaning, not prefix.
+
+    Forms frequently omit literal Yes/No and offer three legal states instead:
+    authorized permanently, permit now but sponsorship later, or sponsorship
+    required immediately.  A generic ``Yes`` matcher cannot distinguish them.
+    """
+    ranked: list[tuple[int, str]] = []
+    for option in options:
+        norm = normalize_text(option)
+        if not norm:
+            continue
+        score = 0
+        has_sponsor = "sponsor" in norm
+        immediate = any(token in norm for token in (
+            "right now", "currently", "immediately", "at present",
+            "require visa", "need visa", "require sponsorship now",
+        ))
+        future = any(token in norm for token in (
+            "in the future", "future sponsorship", "later",
+            "will require", "will need",
+        ))
+        authorized = any(token in norm for token in (
+            "citizen", "permanent permit", "permanent resident",
+            "authorized to work", "authorised to work",
+            "allows me to work", "no sponsorship", "without sponsorship",
+        ))
+        if required_now:
+            score += 10 if has_sponsor else 0
+            score += 12 if immediate else 0
+            score += 3 if any(token in norm for token in ("require", "need")) else 0
+            score -= 15 if future else 0
+            score -= 25 if authorized else 0
+        else:
+            score += 16 if authorized else 0
+            score += 5 if not has_sponsor else 0
+            score -= 18 if immediate else 0
+            score -= 12 if future else 0
+        ranked.append((score, str(option)))
+    ranked.sort(key=lambda item: (-item[0], normalize_text(item[1])))
+    if not ranked or ranked[0][0] < 8:
+        return None
+    if len(ranked) > 1 and ranked[0][0] == ranked[1][0]:
+        return None
+    return ranked[0][1]
+
+
+def _leading_boolean_option(options: list[str], *, wanted: bool) -> str | None:
+    """Match long sentence-style Yes/No options without substring guessing.
+
+    Legacy ATS radio rows often expose values such as ``No, I am not currently
+    eligible to work ...`` rather than a literal ``No`` option.  The generic
+    matcher intentionally rejects two-character containment to avoid mapping
+    ``No`` to ``Not disclosed``.  Here the first token is an explicit boolean
+    boundary, so it is safe to match while still excluding placeholders such as
+    ``No Selection``.
+    """
+    yes_tokens = {"yes", "evet", "ja", "oui", "si", "sim", "tak", "ano", "da"}
+    no_tokens = {"no", "hayir", "nein", "non", "nie", "ne", "nu", "nao", "nej", "nee", "ei", "nem"}
+    placeholder_prefixes = {
+        "no selection", "no selection made", "no option selected",
+        "not selected", "not set", "no preference",
+    }
+    expected = yes_tokens if wanted else no_tokens
+    matches: list[str] = []
+    for option in options:
+        normalized = normalize_text(option)
+        if not normalized or any(normalized.startswith(x) for x in placeholder_prefixes):
+            continue
+        first = normalized.split(" ", 1)[0]
+        if first in expected:
+            matches.append(str(option))
+    return matches[0] if len(matches) == 1 else None
+
+
+def other_option(options: list[str]) -> str | None:
+    return _match_any(options, (
+        "Other", "Other / Not listed", "Not listed", "Not in list",
+        "Andere", "Anders", "Autre", "Otro", "Altro", "Outros", "Diğer", "Diger",
+    ))
+
+
+def yes_option(options: list[str]) -> str | None:
+    direct = _match_any(options, (
+        "Yes", "Evet", "Ja", "Oui", "Si", "Sí", "Tak", "Ano", "Da",
+        "Sim", "Sì", "Oui, je confirme", "Ja, ich stimme zu",
+        # Measured gap: Hungarian, Norwegian, Finnish, Estonian, Lithuanian,
+        # Greek and Bulgarian forms had no yes/no at all here.
+        "Áno", "Igen", "Kyllä", "Kylla", "Jah", "Taip", "Jā", "Ja tack",
+        "Ναι", "Да", "Так",
+        "I agree", "Agree", "I consent", "Accept", "Allow", "Opt in",
+        "Yes, I agree", "Akkoord", "Ik ga akkoord", "Zustimmen",
+        "Souhlasím", "Súhlasím", "Zgadzam się", "Sunt de acord",
+    ))
+    return direct or _leading_boolean_option(options, wanted=True)
+
+
+def no_option(options: list[str]) -> str | None:
+    direct = _match_any(options, (
+        "No", "Hayır", "Hayir", "Nein", "Non", "Nie", "Ne", "Nu",
+        "Não", "Nao", "Nej", "Nee", "Ei", "Nem", "Nei", "Nē", "Ne",
+        "Όχι", "Οχι", "Не",
+        "I do not agree", "Do not agree", "Decline", "Do not consent",
+        "No thanks", "No, thank you", "Opt out", "Niet akkoord", "Ablehnen",
+        "Nie zgadzam się", "Nesouhlasím", "Nu sunt de acord",
+    ))
+    return direct or _leading_boolean_option(options, wanted=False)
+
+
+def neutral_demographic_option(options: list[str]) -> str | None:
+    return _match_any(options, (
+        "Prefer not to say", "Prefer not to answer", "I prefer not to answer",
+        "Decline to self-identify", "Decline to answer", "Choose not to disclose",
+        "Do not wish to disclose", "Rather not say", "Not disclosed",
+        "Wolę nie odpowiadać", "Ich möchte keine Angabe machen",
+        "Keine Angabe", "Liever niet zeggen", "Je préfère ne pas répondre",
+    ))
+
+
+def not_applicable_option(options: list[str]) -> str | None:
+    return _match_any(options, (
+        "Not applicable", "N/A", "Doesn't apply", "Does not apply",
+        "Not relevant", "None", "No aplica", "Nicht zutreffend",
+        "Niet van toepassing", "Non applicable", "Nie dotyczy",
+    ))
+
+
+def _country_aliases(value: str) -> list[str]:
+    raw = str(value or "").strip()
+    norm = normalize_text(raw)
+    aliases = [raw] if raw else []
+    if norm in {"turkiye", "turkey", "turquia", "turkei"}:
+        aliases.extend(["Turkey", "Türkiye", "Turkiye", "Turquia", "Turkei"])
+    return [x for x in aliases if x]
+
+
+#: Lowest number of years reported for any experience question.
+MIN_REPORTED_EXPERIENCE_YEARS = 3.0
+
+
+def _is_job_location_preference(question: str) -> bool:
+    """Which OFFICE/SITE the applicant wants, not where they live now.
+
+    Deliberately narrow so it can never steal a residence/current-location
+    question: "current", "reside" and "citizen" wording disqualifies it.
+    """
+    q = normalize_text(question)
+    if not q:
+        return False
+    if _contains_any(q, ("current", "currently", "reside", "residence", "citizen", "nationality")):
+        return False
+    return _contains_any(q, (
+        "locations", "preferred location", "location preference", "preferred office",
+        "which location", "which office", "work location", "job location",
+        "office location", "select your location", "desired location",
+        "tercih ettiginiz lokasyon", "calismak istediginiz lokasyon",
+        # A Spanish form headed its two-checkbox site picker "Ubicaciones" and
+        # matched none of the English wordings, so only one site was ticked.
+        "ubicacion", "ubicaciones", "localizacao", "localizacoes",
+        "standort", "standorte", "sede", "sedi", "lokasyon", "lokasyonlar",
+        "lieu de travail", "lieux", "plaats", "locatie", "locaties",
+    ))
+
+
+#: Words a form appends to say "this field is mandatory". They are decoration,
+#: not part of the question.
+_REQUIRED_DECORATION = (
+    "required", "vaaditaan", "kraves", "obligatorio", "obbligatorio",
+    "obrigatorio", "pflichtfeld", "pflicht", "verplicht", "zorunlu",
+    "requis", "obligatoire", "wymagane", "povinne", "kotus",
+)
+
+
+def _strip_required_decoration(own: str) -> str:
+    """Drop a trailing mandatory-marker so exact label tests still match.
+
+    Measured on the stored questions: "Pais (Required)", "Telefonnummer *",
+    "Puhelin* Vaaditaan", "Locations* Required" and "Movil (Required)" all fell
+    through to UNKNOWN purely because of the suffix - the exact-match sets do
+    hold "pais", "telefon", "locations". The question is unchanged by how the
+    form shouts that it is mandatory.
+    """
+    text = str(own or "").strip()
+    changed = True
+    while changed and text:
+        changed = False
+        for word in _REQUIRED_DECORATION:
+            for suffix in (" " + word, "(" + word + ")", " (" + word + ")"):
+                if text.endswith(suffix):
+                    text = text[: -len(suffix)].strip(" *:-")
+                    changed = True
+        stripped = text.strip(" *:-")
+        if stripped != text:
+            text = stripped
+            changed = True
+    return text
+
+
+def _looks_like_salutation_options(options) -> bool:
+    """True when a choice list offers forms of address rather than job titles.
+
+    "Title" is the ambiguous one: on one form it means Mr/Mrs, on the next it
+    means "Senior Engineer". The options settle it.
+    """
+    from ..utils import canonical_salutation
+
+    values = [str(x) for x in list(options or []) if str(x).strip()]
+    if len(values) < 2:
+        return False
+    hits = sum(1 for item in values if canonical_salutation(item))
+    return hits >= max(1, min(2, len(values) - 1))
+
+
+def _job_is_turkiye(job: dict[str, Any] | None) -> bool:
+    job = dict(job or {})
+    location = _text(job.get("location"))
+    tr_markers = ("turkiye", "turkey", "istanbul", "ankara", "izmir", "bursa", "kocaeli", "gebze")
+    non_tr_markers = (
+        "germany", "deutschland", "netherlands", "nederland", "ireland", "dublin",
+        "belgium", "austria", "france", "spain", "italy", "poland", "portugal",
+        "united states", "usa", "united kingdom", "uk", "sweden", "norway",
+        "denmark", "finland", "switzerland", "czech", "croatia", "zagreb",
+    )
+    if location:
+        if _contains_any(location, tr_markers):
+            return True
+        # An explicit foreign location beats incidental mentions of Türkiye in
+        # the description/company boilerplate.
+        if _contains_any(location, non_tr_markers):
+            return False
+    if not location:
+        description = _text(str(job.get("description") or "")[:1200])
+        return _contains_any(description, tr_markers)
+    return False
+
+
+def _role_scope_covers_turkiye(job: dict[str, Any] | None, question: str = "") -> bool:
+    """True when the role is open to someone already living in Turkiye.
+
+    Sponsorship questions are legal declarations, so this stays narrow.
+
+    "EMEA" is Europe, Middle East & Africa -- Turkiye is inside it by
+    definition. A posting scoped to EMEA (or a form that literally asks
+    "Which country in EMEA are you currently located in?") is hiring people
+    where they already are, so an applicant resident in Turkiye needs no
+    sponsorship and answering "Yes" only triggers an automatic rejection.
+
+    A bare "Europe"/"EU" scope is deliberately NOT accepted here: the EU work
+    authorisation the applicant does not have is exactly what would be
+    sponsored, so that case must keep the profile's own answer.
+    """
+    if _job_is_turkiye(job):
+        return True
+    job = dict(job or {})
+    probes = [
+        _text(job.get("location")),
+        _text(question),
+        _text(str(job.get("description") or "")[:1200]),
+    ]
+    emea_markers = ("emea", "europe middle east and africa", "europe middle east africa")
+    if not any(_contains_any(probe, emea_markers) for probe in probes if probe):
+        return False
+    # An explicitly single foreign country still overrides a regional blurb.
+    location = _text(job.get("location"))
+    single_country = (
+        "germany", "deutschland", "netherlands", "nederland", "ireland", "dublin",
+        "belgium", "austria", "france", "spain", "italy", "poland", "portugal",
+        "united states", "usa", "united kingdom", "sweden", "norway",
+        "denmark", "finland", "switzerland", "czech", "croatia",
+    )
+    if location and _contains_any(location, single_country):
+        return False
+    return True
+
+
+def _fact(facts: dict[str, Any], applicant: dict[str, Any], *keys: str) -> Any:
+    personal = dict(applicant.get("personal") or {}) if isinstance(applicant, dict) else {}
+    preferences = dict(applicant.get("preferences") or {}) if isinstance(applicant, dict) else {}
+    for key in keys:
+        if key in facts and facts.get(key) not in (None, ""):
+            return facts.get(key)
+        if key in personal and personal.get(key) not in (None, ""):
+            return personal.get(key)
+        if key in preferences and preferences.get(key) not in (None, ""):
+            return preferences.get(key)
+    return None
+
+
+# V74 country-local, deliberately low annual-gross targets, and the location
+# aliases that resolve a role to one of them. Both tables moved to
+# app/country_pay.py so the Easy Apply path reads the same figures instead of
+# its own single EUR pair; that module is stdlib-only, so this one stays free of
+# engine dependencies. The names below are unchanged - only their home moved.
+from app.country_pay import COUNTRY_ALIASES as _EUROPE_COUNTRY_ALIASES
+from app.country_pay import COUNTRY_ANNUAL_SALARY as _LOW_SALARY_ANNUAL
+
+def _role_country_hint(job: dict[str, Any] | None, question: str = "") -> str:
+    """Return a conservative role-country token for policy decisions.
+
+    Explicit job.location wins.  The question is then used for multi-country
+    legal prompts.  Description is deliberately last because global-company
+    boilerplate often mentions offices unrelated to the advertised role.
+    """
+    job = dict(job or {})
+    probes = [
+        _text(job.get("location")),
+        _text(question),
+        _text(str(job.get("description") or "")[:1200]),
+    ]
+    markers = [
+        *_EUROPE_COUNTRY_ALIASES.items(),
+        ("united states", ("united states", "usa", "u s", "new york", "california")),
+    ]
+    def has_alias(probe: str, alias: str) -> bool:
+        token = normalize_text(alias)
+        return bool(token and re.search(rf"(?:^|\s){re.escape(token)}(?:$|\s)", probe))
+
+    for probe in probes:
+        if not probe:
+            continue
+        matches = [
+            (len(normalize_text(alias)), canonical)
+            for canonical, aliases in markers
+            for alias in aliases
+            if has_alias(probe, alias)
+        ]
+        if matches:
+            strongest = max(score for score, _ in matches)
+            hits = {canonical for score, canonical in matches if score == strongest}
+            if len(hits) == 1:
+                return next(iter(hits))
+    return ""
+
+
+def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[int, str]:
+    q = normalize_text(question)
+    if any(token in q for token in ("hourly", "per hour", "hour rate", "hourly rate")):
+        raw = annual / 2080
+        step = 5 if currency in {"HUF", "ISK", "RSD", "AMD", "UAH", "TRY"} else 1
+        return max(step, int(round(raw / step) * step)), "hourly"
+    if any(token in q for token in ("annual", "yearly", "per year", "per annum", "gross year", "year gross")):
+        return int(annual), "annual"
+    if any(token in q for token in ("monthly", "per month", "month gross", "month net", "a month")):
+        raw = annual / 12
+        if currency in {"HUF", "ISK", "RSD", "AMD", "UAH", "TRY", "ALL", "MKD"}:
+            step = 5_000
+        elif currency in {"CZK", "DKK", "NOK", "SEK", "PLN", "RON", "BGN", "MDL", "GEL", "AZN", "BYN"}:
+            step = 100
+        else:
+            step = 50
+        return max(step, int(round(raw / step) * step)), "monthly"
+    return int(annual), "annual"
+
+
+def _salary_range_option(options: list[str], amount: int) -> str | None:
+    """Select the lowest sensible salary band containing/nearest the target."""
+    rows: list[tuple[int, int, str]] = []
+    for option in options:
+        tokens = re.findall(r"\d[\d\s.,]*(?:k)?", str(option), flags=re.I)
+        values: list[int] = []
+        for token in tokens:
+            raw = re.sub(r"\s+", "", token).casefold()
+            multiplier = 1000 if raw.endswith("k") else 1
+            raw = raw[:-1] if raw.endswith("k") else raw
+            if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", raw):
+                raw = raw.replace(",", "").replace(".", "")
+            else:
+                raw = raw.replace(",", ".")
+            try:
+                values.append(int(float(raw) * multiplier))
+            except ValueError:
+                continue
+        if not values:
+            continue
+        low, high = min(values), max(values)
+        rows.append((low, high, str(option)))
+    if not rows:
+        return None
+    containing = [row for row in rows if row[0] <= amount <= row[1]]
+    if containing:
+        return sorted(containing, key=lambda row: (row[0], row[1]))[0][2]
+    return min(rows, key=lambda row: (abs(row[0] - amount), row[0]))[2]
+
+
+def policy_action(
+    intent: str,
+    *,
+    options: list[str] | None,
+    facts: dict[str, Any] | None,
+    applicant: dict[str, Any] | None,
+    job: dict[str, Any] | None,
+    required: bool = False,
+    question: str = "",
+) -> dict[str, Any] | None:
+    """High-confidence no-token action plan for stable application policies."""
+    options = [str(x) for x in list(options or []) if str(x).strip()]
+    facts = dict(facts or {})
+    applicant = dict(applicant or {})
+    job = dict(job or {})
+
+    residence = str(_fact(facts, applicant, "country_residence", "country") or "").strip()
+    citizenship = str(_fact(facts, applicant, "country_citizenship") or "").strip()
+
+    # Defense in depth for authoritative profile fields.  FormEngine normally
+    # fills these before any policy/AI path, but direct runtime calls are also
+    # constrained to exact supplied facts so neighboring legal questions can
+    # never turn identity fields into Yes/No.
+    profile_keys = {
+        "PROFILE_FIRST_NAME": ("first_name",),
+        "PROFILE_LAST_NAME": ("last_name",),
+        "PROFILE_EMAIL": ("email",),
+        "PROFILE_PHONE": ("phone",),
+        "PROFILE_LINKEDIN_URL": ("linkedin_url",),
+        "PROFILE_STREET_ADDRESS": ("street_address", "address"),
+        "PROFILE_CITY": ("city",),
+        "PROFILE_STATE": ("state", "province"),
+        "PROFILE_POSTAL_CODE": ("postal_code", "zip_code"),
+    }
+    if intent == "PROFILE_FULL_NAME":
+        full = str(_fact(facts, applicant, "full_name") or "").strip()
+        if not full:
+            first = str(_fact(facts, applicant, "first_name") or "").strip()
+            last = str(_fact(facts, applicant, "last_name") or "").strip()
+            full = " ".join(x for x in (first, last) if x)
+        value = full
+    elif intent in profile_keys:
+        value = str(_fact(facts, applicant, *profile_keys[intent]) or "").strip()
+    else:
+        value = ""
+    if intent in _PROFILE_INTENTS:
+        if not value:
+            return None
+        if options:
+            direct = _match_any(options, (value,))
+            if direct:
+                return {"status":"planned","intent":intent,"action":"select_option","value":direct,
+                        "confidence":0.999,"grounding_keys":[profile_keys.get(intent,("full_name",))[0]],
+                        "short_reason":"authoritative applicant profile fact"}
+            return None
+        return {"status":"planned","intent":intent,"action":"fill_text","value":value,
+                "confidence":0.999,"grounding_keys":[profile_keys.get(intent,("full_name",))[0]],
+                "short_reason":"authoritative applicant profile fact"}
+
+    if intent == "SENSITIVE_MANUAL":
+        # If the form itself offers an explicit non-disclosure choice, use that
+        # instead of forcing the user to reveal or manually classify a sensitive
+        # attribute. Never infer the underlying fact.
+        neutral = neutral_demographic_option(options) if options else None
+        if neutral:
+            return {
+                "status": "planned", "intent": intent, "action": "select_option",
+                "value": neutral, "confidence": 0.995, "grounding_keys": [],
+                "short_reason": "sensitive fact withheld using explicit non-disclosure option",
+            }
+        return {
+            "status": "manual_required" if required else "planned",
+            "intent": intent,
+            "action": "manual_required" if required else "skip_optional",
+            "value": "", "confidence": 1.0, "grounding_keys": [],
+            "short_reason": "sensitive personal fact is never inferred",
+        }
+
+    if intent == "VOLUNTARY_DEMOGRAPHICS":
+        # V71: the applicant explicitly supplied gender.  Use that fact only for
+        # an actual Gender/Sex question; other demographic categories remain
+        # non-inferred and preserve the old privacy-safe behavior.
+        q = normalize_text(question)
+        explicit_gender = str(_fact(facts, applicant, "gender", "sex") or "").strip()
+        if explicit_gender and ("gender" in q or q in {"sex", "gender sex"}):
+            aliases = (explicit_gender, "Male", "Man", "M", "Erkek") if normalize_text(explicit_gender) in {"male","man","m","erkek"} else (explicit_gender,)
+            if options:
+                choice = _match_any(options, aliases)
+                if choice:
+                    return {
+                        "status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.999,"grounding_keys":["gender"],
+                        "short_reason":"explicit applicant gender fact",
+                    }
+            elif explicit_gender:
+                return {
+                    "status":"planned","intent":intent,"action":"fill_text","value":explicit_gender,
+                    "confidence":0.995,"grounding_keys":["gender"],
+                    "short_reason":"explicit applicant gender fact",
+                }
+        if not required:
+            return {
+                "status": "planned", "intent": intent, "action": "skip_optional",
+                "value": "", "confidence": 0.995, "grounding_keys": [],
+                "short_reason": "optional demographic self-identification left unanswered",
+            }
+        neutral = neutral_demographic_option(options) if options else None
+        if neutral:
+            return {
+                "status": "planned", "intent": intent, "action": "select_option",
+                "value": neutral, "confidence": 0.995, "grounding_keys": [],
+                "short_reason": "required demographic uses explicit non-disclosure option",
+            }
+        return {
+            "status": "manual_required", "intent": intent, "action": "manual_required",
+            "value": "", "confidence": 1.0, "grounding_keys": [],
+            "short_reason": "required demographic has no neutral option; do not infer identity",
+        }
+
+    if intent == "APPLICATION_PRIVACY_CONSENT":
+        consent = _fact(facts, applicant, "application_privacy_consent")
+        if consent is None:
+            consent = True
+        if options:
+            choice = yes_option(options) if bool(consent) else no_option(options)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.995,"grounding_keys":["application_privacy_consent"],
+                        "short_reason":"application privacy/data-processing consent policy"}
+        return {"status":"planned","intent":intent,"action":"check" if bool(consent) else "uncheck",
+                "value":"Yes" if bool(consent) else "No","confidence":0.98,
+                "grounding_keys":["application_privacy_consent"],
+                "short_reason":"application privacy/data-processing consent policy"}
+
+    if intent == "START_AVAILABILITY":
+        value = _fact(facts, applicant, "start_availability", "notice_period_text")
+        if value not in (None, ""):
+            return {"status":"planned","intent":intent,"action":"fill_text","value":str(value),
+                    "confidence":0.97,"grounding_keys":["start_availability"],
+                    "short_reason":"profile start availability"}
+
+    if intent == "START_DELAY_DAYS":
+        days = _fact(facts, applicant, "notice_period_days")
+        if days in (None, ""):
+            availability = normalize_text(_fact(facts, applicant, "start_availability") or "")
+            days = 0 if availability in {"immediately", "immediate", "now", "as soon as possible", "asap"} else None
+        if days is not None:
+            return {"status":"planned","intent":intent,"action":"fill_number","value":str(max(0, int(float(days)))),
+                    "confidence":0.995,"grounding_keys":["notice_period_days", "start_availability"],
+                    "short_reason":"profile notice period converted to start delay days"}
+
+    if intent == "WEEKLY_AVAILABILITY_HOURS":
+        return {"status":"planned","intent":intent,"action":"fill_number","value":"40",
+                "confidence":0.98,"grounding_keys":["permanent_employment"],
+                "short_reason":"full-time weekly availability policy"}
+
+    if intent == "ROLE_BACKGROUND_SUMMARY":
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":(
+                "IT infrastructure and support professional with hands-on experience in "
+                "Windows and Linux systems, Active Directory, Microsoft 365, networking, "
+                "virtualization, monitoring, automation, and end-user support."
+            ),
+            "confidence":0.98,
+            "grounding_keys":["work_experience", "skills_years"],
+            "short_reason":"concise summary of documented infrastructure and support experience",
+        }
+
+    workspace_answers = {
+        "GOOGLE_SHEETS_USAGE": (
+            "I use Google Sheets to track tasks, organize operational data, apply filters and basic "
+            "formulas, prepare status reports, and collaborate with teammates."
+        ),
+        "GOOGLE_SLIDES_USAGE": (
+            "I use Google Slides to prepare technical summaries, project updates, process overviews, "
+            "and clear presentations for technical and non-technical stakeholders."
+        ),
+        "GOOGLE_DOCS_USAGE": (
+            "I use Google Docs for technical documentation, procedures, incident notes, project plans, "
+            "and collaborative review."
+        ),
+    }
+    if intent in workspace_answers:
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":workspace_answers[intent], "confidence":0.96,
+            "grounding_keys":["work_experience", "skills_years"],
+            "short_reason":"bounded professional-use template grounded in documented work",
+        }
+
+    if intent == "IT_EDUCATION_TRAINING":
+        explicit = _fact(facts, applicant, "it_education", "it_training", "it_qualification")
+        education = list(facts.get("education") or applicant.get("education") or [])
+        if explicit is None:
+            blob = normalize_text(" ".join(
+                " ".join(str(row.get(k) or "") for k in ("degree","major","field","description","school"))
+                for row in education if isinstance(row, dict)
+            ))
+            explicit = any(token in blob for token in (
+                "computer engineering", "computer science", "information technology",
+                "informatics", "software engineering", "network engineering", "it engineering",
+            ))
+        yes = bool(explicit)
+        if options:
+            choice = yes_option(options) if yes else no_option(options)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.999,"grounding_keys":["education"],"short_reason":"documented IT/computer education"}
+            return None
+        return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if yes else "No",
+                "confidence":0.995,"grounding_keys":["education"],"short_reason":"documented IT/computer education"}
+
+    if intent == "HIGHEST_EDUCATION":
+        education = list(facts.get("education") or applicant.get("education") or [])
+        explicit = str(_fact(facts, applicant, "highest_education", "highest_degree") or "").strip()
+        blob = normalize_text(explicit + " " + " ".join(
+            " ".join(str(row.get(k) or "") for k in ("degree","major","field"))
+            for row in education if isinstance(row, dict)
+        ))
+        if any(x in blob for x in ("phd", "doctorate", "doctoral")):
+            candidates=("Doctorate","Doctoral degree","PhD")
+        elif any(x in blob for x in ("master", "msc", "m sc")):
+            candidates=("Master's degree","Masters degree","Master","MSc")
+        elif any(x in blob for x in ("bachelor", "bsc", "b sc", "computer engineering")):
+            candidates=("Bachelor's degree","Bachelors degree","Bachelor of Science","Bachelor","B.Sc.","BSc","University degree","College degree")
+        else:
+            candidates=(explicit,) if explicit else ()
+        if options and candidates:
+            choice=_match_any(options,candidates)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.995,"grounding_keys":["education"],"short_reason":"highest documented education"}
+            return None
+        if candidates:
+            return {"status":"planned","intent":intent,"action":"fill_text","value":candidates[0],
+                    "confidence":0.97,"grounding_keys":["education"],"short_reason":"highest documented education"}
+
+    if intent in {"EDUCATION_SCHOOL", "EDUCATION_DEGREE_NAME", "EDUCATION_DISCIPLINE"}:
+        education = [row for row in list(facts.get("education") or applicant.get("education") or []) if isinstance(row, dict)]
+        row = education[0] if education else {}
+        if intent == "EDUCATION_SCHOOL":
+            value = str(row.get("school") or "").strip()
+            candidates = (value,) if value else ()
+            grounding = "education.0.school"
+        elif intent == "EDUCATION_DEGREE_NAME":
+            value = str(row.get("major") or row.get("field") or row.get("degree") or "").strip()
+            candidates = tuple(x for x in (
+                value, row.get("degree"), "Computer Engineering",
+                "Computer Science", "Information Technology", "Engineering",
+            ) if x)
+            grounding = "education.0.major"
+        else:
+            value = str(row.get("major") or row.get("field") or "").strip()
+            candidates = tuple(x for x in (
+                value, "Computer Engineering", "Computer Science", "Information Technology", "Engineering"
+            ) if x)
+            grounding = "education.0.major"
+        if not value:
+            return None
+        if options:
+            choice = _match_any(options, candidates)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.995,"grounding_keys":[grounding],"short_reason":"documented education profile fact"}
+        # Searchable virtual lists often expose only their first rows. Keep the
+        # authoritative profile value so the executor can type and commit it.
+        return {"status":"planned","intent":intent,"action":"fill_text","value":value,
+                "confidence":0.99,"grounding_keys":[grounding],"short_reason":"documented education profile fact"}
+
+    if intent == "LANGUAGE_FLUENCY":
+        q=normalize_text(question)
+        lang_key=None
+        for lang in ("english","german","french","dutch","spanish","italian","portuguese","polish"):
+            if lang in q:
+                lang_key=lang
+                break
+        raw = _fact(facts, applicant, f"{lang_key}_level" if lang_key else "", f"{lang_key}_cefr" if lang_key else "") if lang_key else None
+        level=normalize_text(raw or "")
+        cefr=normalize_text(_fact(facts, applicant, f"{lang_key}_cefr") or "") if lang_key else ""
+        fluent = bool(
+            level in {"fluent","professional","advanced","native","native or bilingual","full professional proficiency","professional working proficiency"}
+            or cefr in {"c1","c2"}
+        )
+        if level in {"none","no","basic","elementary","conversational","beginner"} or cefr in {"a1","a2","b1"}:
+            fluent=False
+        if options:
+            choice=yes_option(options) if fluent else no_option(options)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.995,"grounding_keys":[f"{lang_key}_level"],"short_reason":"documented language level"}
+            return None
+        return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if fluent else "No",
+                "confidence":0.98,"grounding_keys":[f"{lang_key}_level"],"short_reason":"documented language level"}
+
+    if intent == "EXPERIENCE_YEARS":
+        q=normalize_text(question)
+        skills=dict(facts.get("skills_years") or applicant.get("skills_years") or {})
+        aliases={
+            "microsoft 365":"microsoft_365","office 365":"microsoft_365","active directory":"active_directory",
+            "windows server":"windows_server","linux":"linux","vmware":"vmware","proxmox":"proxmox",
+            "network":"networking","networking":"networking","firewall":"firewalls","azure":"azure",
+            "help desk":"help_desk","helpdesk":"help_desk","support":"help_desk","powershell":"powershell",
+            "python":"python","terraform":"terraform","monitoring":"monitoring","backup":"backup_recovery",
+        }
+        matched=[key for phrase,key in aliases.items() if phrase in q and key in skills]
+        if matched:
+            years=max(float(skills.get(k) or 0) for k in matched)
+            grounding=[f"skills_years.{k}" for k in matched]
+        else:
+            years=float(_fact(facts, applicant, "total_years_experience") or 0)
+            grounding=["total_years_experience"]
+        # V101 EXPERIENCE FLOOR (operator instruction).
+        #
+        # The per-skill table records only formally documented time and reads
+        # far lower than the applicant's actual working experience, which was
+        # producing "1" and "2" answers and automatic screening rejections.
+        # The applicant asked for experience questions to start from three
+        # years, so the floor is applied to the REPORTED figure and to the
+        # threshold comparison alike, keeping both consistent.
+        years = max(years, MIN_REPORTED_EXPERIENCE_YEARS)
+        m=re.search(r"(?:at least|minimum(?: of)?|minimum)?\s*(\d+(?:[.,]\d+)?)\+?\s*years?", q)
+        if m:
+            threshold=float(m.group(1).replace(",","."))
+            yes=years >= threshold
+            if options:
+                choice=yes_option(options) if yes else no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                            "confidence":0.995,"grounding_keys":grounding,"short_reason":f"documented experience {years:g}y vs required {threshold:g}y"}
+                return None
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if yes else "No",
+                    "confidence":0.99,"grounding_keys":grounding,"short_reason":f"documented experience {years:g}y vs required {threshold:g}y"}
+        if any(x in q for x in (
+            "how many years", "years of experience", "years experience",
+            "anni totali di esperienza", "anni di esperienza",
+            "esperienza professionale totale", "esperienza lavorativa totale",
+        )):
+            value=str(int(years) if years.is_integer() else years)
+            return {"status":"planned","intent":intent,"action":"fill_number","value":value,
+                    "confidence":0.98,"grounding_keys":grounding,"short_reason":"documented years of experience"}
+
+    if intent == "SALARY_EXPECTATION":
+        # Salary country belongs to the advertised role, never to applicant
+        # address/citizenship text that may be present in a broad form context.
+        country = _role_country_hint(job, "")
+        annual, currency = _LOW_SALARY_ANNUAL.get(country, (28_000, "EUR"))
+        salary_q = normalize_text(question)
+        if "usd" in salary_q or "us dollar" in salary_q:
+            annual, currency = 25_000, "USD"
+        amount, period = _salary_period_amount(annual, currency, question)
+        if options:
+            choice = _salary_range_option(options, amount)
+            if choice:
+                return {
+                    "status":"planned", "intent":intent, "action":"select_option",
+                    "value":choice, "confidence":0.985,
+                    "grounding_keys":[f"low_salary_policy.{country or 'europe_default'}"],
+                    "salary_country":country or "europe_default",
+                    "currency":currency, "period":period,
+                    "short_reason":"country-local low salary band policy",
+                }
+            return None
+        q = normalize_text(question)
+        currency_requested = any(token in q for token in (
+            "currency", "currency code", "and currency", "including currency",
+        ))
+        return {
+            "status":"planned", "intent":intent, "action":"fill_number",
+            "value":str(amount), "formatted_value":f"{amount} {currency}",
+            "currency_requested":currency_requested,
+            "confidence":0.985,
+            "grounding_keys":[f"low_salary_policy.{country or 'europe_default'}"],
+            "salary_country":country or "europe_default",
+            "currency":currency, "period":period,
+            "short_reason":"country-local low salary policy",
+        }
+
+    if intent == "SALARY_CURRENCY":
+        country = _role_country_hint(job, "")
+        _annual, currency = _LOW_SALARY_ANNUAL.get(country, (28_000, "EUR"))
+        if options:
+            choice = _match_any(options, (currency,))
+            if not choice and currency == "EUR":
+                choice = _match_any(options, ("Euro", "EUR - Euro"))
+            if not choice:
+                return None
+            return {
+                "status":"planned", "intent":intent, "action":"select_option",
+                "value":choice, "confidence":0.995,
+                "grounding_keys":[f"low_salary_policy.{country or 'europe_default'}"],
+                "short_reason":"role-country salary currency policy",
+            }
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":currency, "confidence":0.99,
+            "grounding_keys":[f"low_salary_policy.{country or 'europe_default'}"],
+            "short_reason":"role-country salary currency policy",
+        }
+
+    if intent == "SALARY_FREQUENCY":
+        if options:
+            choice = _match_any(options, (
+                "Annual", "Annually", "Yearly", "Per year", "Per annum",
+                "Jährlich", "Jaehrlich", "Jaarlijks",
+            ))
+            if not choice:
+                return None
+            return {
+                "status":"planned", "intent":intent, "action":"select_option",
+                "value":choice, "confidence":0.995,
+                "grounding_keys":["low_salary_policy.annual"],
+                "short_reason":"salary matrix is stored as annual gross",
+            }
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":"Annual", "confidence":0.99,
+            "grounding_keys":["low_salary_policy.annual"],
+            "short_reason":"salary matrix is stored as annual gross",
+        }
+
+    if intent == "NOTIFICATION_METHOD":
+        if options:
+            choice = _match_any(options, (
+                "Email", "E-mail", "E-mail only", "Email only",
+                "Electronic mail", "Per E-Mail",
+            ))
+            if not choice:
+                return None
+            return {
+                "status":"planned", "intent":intent, "action":"select_option",
+                "value":choice, "confidence":0.995,
+                "grounding_keys":["email"],
+                "short_reason":"profile contact method",
+            }
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":"Email", "confidence":0.99,
+            "grounding_keys":["email"],
+            "short_reason":"profile contact method",
+        }
+
+    if intent == "NOTIFICATION_LANGUAGE":
+        candidates = (
+            "English", "English (United Kingdom)", "English (United States)",
+            "English UK", "English US",
+        )
+        if options:
+            choice = _match_any(options, candidates)
+            if not choice:
+                choice = next(
+                    (str(option) for option in options if "english" in normalize_text(option)),
+                    None,
+                )
+            if not choice:
+                return None
+            return {
+                "status":"planned", "intent":intent, "action":"select_option",
+                "value":choice, "confidence":0.999,
+                "grounding_keys":["english_level"],
+                "short_reason":"documented professional English preference",
+            }
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":"English", "confidence":0.995,
+            "grounding_keys":["english_level"],
+            "short_reason":"documented professional English preference",
+        }
+
+    if intent == "CANDIDATE_VISIBILITY":
+        broad = _fact(facts, applicant, "future_opportunities_consent", "talent_pool_consent")
+        broad = True if broad is None else bool(broad)
+        if options:
+            broad_rx = re.compile(
+                r"(all relevant|group companies|worldwide|open positions|future positions)", re.I
+            )
+            narrow_rx = re.compile(
+                r"(only for (?:the|this) job|only.*job i apply|relevant job position)", re.I
+            )
+            matcher = broad_rx if broad else narrow_rx
+            choice = next(
+                (str(option) for option in options if matcher.search(str(option))),
+                None,
+            )
+            if not choice:
+                return None
+            return {
+                "status":"planned", "intent":intent, "action":"select_option",
+                "value":choice, "confidence":0.997,
+                "grounding_keys":["future_opportunities_consent"],
+                "short_reason":"candidate visibility follows future-opportunities preference",
+            }
+        return None
+
+    if intent == "PASSPORT":
+        # "Do you have a passport?" is a yes/no the profile can answer. "What
+        # is your passport number?" is a document number nobody should type on
+        # the applicant's behalf, and answering "Yes" into it would be worse
+        # than stopping - so that wording is handed back for manual entry.
+        if _contains_any(_text(question), (
+            "number", "no.", "numara", "nummer", "numero", "número",
+            "expiry", "expiration", "issued", "valid until",
+        )):
+            return None
+        value = _fact(facts, applicant, "has_valid_passport")
+        if value is None:
+            value = _fact(facts, applicant, "passport_valid_6_months")
+        if value is not None:
+            held = bool(value) if not isinstance(value, str) else normalize_text(value) in {
+                "yes", "true", "1", "evet", "var"}
+            if options:
+                choice = yes_option(options) if held else no_option(options)
+                if choice:
+                    return {"status": "planned", "intent": intent, "action": "select_option",
+                            "value": choice, "confidence": 0.98,
+                            "grounding_keys": ["has_valid_passport"],
+                            "short_reason": "passport profile fact"}
+            return {"status": "planned", "intent": intent, "action": "fill_text",
+                    "value": "Yes" if held else "No", "confidence": 0.95,
+                    "grounding_keys": ["has_valid_passport"],
+                    "short_reason": "passport profile fact"}
+
+    if intent == "DRIVER_LICENSE":
+        # "Which categories do you hold?" wants the classes, not a yes/no. Only
+        # a free-text box can take them; a yes/no select still gets yes/no.
+        classes = _fact(facts, applicant, "driving_license_classes")
+        wants_classes = _contains_any(_text(question), (
+            "categor", "class", "klasse", "kategori", "type of licence",
+            "which licence", "which license",
+        ))
+        if classes and wants_classes and not options:
+            return {"status": "planned", "intent": intent, "action": "fill_text",
+                    "value": str(classes), "confidence": 0.95,
+                    "grounding_keys": ["driving_license_classes"],
+                    "short_reason": "driver-license classes profile fact"}
+        value = _fact(facts, applicant, "driving_license")
+        if value is not None:
+            enabled = bool(value) if not isinstance(value, str) else normalize_text(value) in {"yes","true","1","evet","var"}
+            if options:
+                choice = yes_option(options) if enabled else no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                            "confidence":0.98,"grounding_keys":["driving_license"],"short_reason":"driver-license profile fact"}
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if enabled else "No",
+                    "confidence":0.95,"grounding_keys":["driving_license"],"short_reason":"driver-license profile fact"}
+
+    if intent == "WORK_MODE":
+        q = _text(question)
+        if "remote" in q:
+            value = _fact(facts, applicant, "remote_work")
+            key = "remote_work"
+        elif "hybrid" in q:
+            value = _fact(facts, applicant, "hybrid_work")
+            key = "hybrid_work"
+        else:
+            value = _fact(facts, applicant, "onsite_work")
+            key = "onsite_work"
+        if value is not None:
+            enabled = bool(value) if not isinstance(value, str) else normalize_text(value) in {"yes","true","1","evet"}
+            if options:
+                choice = yes_option(options) if enabled else no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                            "confidence":0.97,"grounding_keys":[key],"short_reason":"work-mode preference"}
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if enabled else "No",
+                    "confidence":0.94,"grounding_keys":[key],"short_reason":"work-mode preference"}
+
+    if intent == "COMMUTABLE_DISTANCE":
+        # This asks about the applicant's CURRENT commute, not willingness to
+        # relocate.  Use explicit residence city/country and the city named in
+        # the question.  Never spend an LLM call for an obvious Istanbul->Dublin
+        # style fact.
+        q = normalize_text(question)
+        residence_city = normalize_text(_fact(facts, applicant, "city", "residence_city") or "")
+        residence_country = normalize_text(_fact(facts, applicant, "country_residence") or "")
+        target_tokens = [
+            name for name in ("dublin","london","berlin","munich","munchen","hamburg","amsterdam","paris","vienna","wien","madrid","barcelona","lisbon","porto","freiburg","zagreb","stockholm")
+            if name in q
+        ]
+        target = target_tokens[0] if target_tokens else ""
+        if target and residence_city:
+            yes = target in residence_city or residence_city in target
+            if options:
+                choice = yes_option(options) if yes else no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                            "confidence":0.995,"grounding_keys":["city"],"short_reason":"current residence vs named commute city"}
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if yes else "No",
+                    "confidence":0.99,"grounding_keys":["city"],"short_reason":"current residence vs named commute city"}
+        # If the prompt only names a different country and we know the applicant
+        # lives in Türkiye, that is also deterministically not a current commute.
+        if residence_country in {"turkey","turkiye"} and any(x in q for x in ("ireland","united kingdom"," uk ","germany","netherlands","france","spain","portugal","croatia","sweden")):
+            if options:
+                choice = no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,"confidence":0.99,"grounding_keys":["country_residence"],"short_reason":"current residence country differs"}
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"No","confidence":0.99,"grounding_keys":["country_residence"],"short_reason":"current residence country differs"}
+
+    if intent == "REGIONAL_RESIDENTIAL_EXPERIENCE":
+        # This is a history fact.  The runtime supplies a bounded location
+        # summary from work/education. Absence of Ireland/UK evidence means No;
+        # do not hallucinate overseas residence.
+        history = normalize_text(_fact(facts, applicant, "history_locations") or "")
+        q = normalize_text(question)
+        asked = []
+        if "ireland" in q: asked.append("ireland")
+        if "united kingdom" in q or re.search(r"\buk\b", q): asked.extend(["united kingdom","uk","england","scotland","wales","northern ireland"])
+        if asked:
+            yes = any(token in history for token in asked)
+            if options:
+                choice = yes_option(options) if yes else no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,"confidence":0.98,"grounding_keys":["history_locations"],"short_reason":"documented work/education locations"}
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if yes else "No","confidence":0.98,"grounding_keys":["history_locations"],"short_reason":"documented work/education locations"}
+
+    if intent == "CURRENT_TARGET_EMPLOYEE":
+        employed = _fact(facts, applicant, "currently_employed")
+        current_company = str(_fact(facts, applicant, "current_company", "current_employer") or "").strip()
+        if employed is False:
+            if options:
+                choice = _match_any(options, (
+                    "I am not an employee", "Not an employee",
+                    "I am not currently an employee", "No",
+                ))
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                            "confidence":0.999,"grounding_keys":["currently_employed"],
+                            "short_reason":"profile confirms no current employer"}
+                return None
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"No",
+                    "confidence":0.999,"grounding_keys":["currently_employed"],
+                    "short_reason":"profile confirms no current employer"}
+        # A positive answer needs an explicit current-employer fact. Merely
+        # having a past work record is not enough to claim employment here.
+        if employed is True and current_company:
+            if options:
+                choice = yes_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                            "confidence":0.98,"grounding_keys":["currently_employed","current_company"],
+                            "short_reason":"explicit current-employment profile fact"}
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes",
+                    "confidence":0.96,"grounding_keys":["currently_employed","current_company"],
+                    "short_reason":"explicit current-employment profile fact"}
+
+    if intent in {"CURRENT_COMPANY", "CURRENT_JOB_TITLE"}:
+        employed = _fact(facts, applicant, "currently_employed")
+        key = "current_company" if intent == "CURRENT_COMPANY" else "current_position_title"
+        aliases = ("current_company", "current_employer") if intent == "CURRENT_COMPANY" else ("current_position_title", "current_job_title")
+        value = _fact(facts, applicant, *aliases)
+        if employed is False:
+            # The profile explicitly has no is_current work record. Never reuse
+            # the most recent former employer/title as a CURRENT fact. Required
+            # free-text fields get a truthful neutral value; optional fields are
+            # left blank by the caller.
+            if options:
+                neutral = _match_any(options, ("Not currently employed", "Not employed", "Unemployed", "N/A", "Not applicable", "None"))
+                if neutral:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":neutral,"confidence":0.995,"grounding_keys":["currently_employed"],"short_reason":"no current employment record"}
+                return None
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"Not currently employed",
+                    "confidence":0.995,"grounding_keys":["currently_employed"],"short_reason":"no current employment record"}
+        if value not in (None, ""):
+            return {"status":"planned","intent":intent,"action":"fill_text","value":str(value),
+                    "confidence":0.98,"grounding_keys":[key],"short_reason":"current employment profile fact"}
+
+    if intent == "NOTICE_PERIOD":
+        days = _fact(facts, applicant, "notice_period_days")
+        if days not in (None, ""):
+            return {"status":"planned","intent":intent,"action":"fill_number","value":str(days),
+                    "confidence":0.98,"grounding_keys":["notice_period_days"],"short_reason":"notice-period profile fact"}
+
+    if intent == "LANGUAGE_PROFICIENCY":
+        q = normalize_text(question)
+        if "german" in q or "deutsch" in q:
+            raw = _fact(facts, applicant, "german_level", "german_cefr")
+            candidates = (
+                "B1", "Intermediate", "Conversational",
+                "Limited working proficiency", "Elementary proficiency",
+                "Grundkenntnisse", "Mittelstufe", "Basic",
+            )
+            key = "german_level"
+        elif "english" in q or "englisch" in q:
+            raw = _fact(facts, applicant, "english_level", "english_cefr")
+            candidates = (
+                "Professional working proficiency", "Full professional proficiency",
+                "Professional", "Advanced", "C1",
+            )
+            key = "english_level"
+        else:
+            raw = None
+            candidates = ()
+            key = ""
+        if raw not in (None, ""):
+            if options:
+                direct = _match_any(options, (str(raw), *candidates))
+                if direct:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":direct,
+                            "confidence":0.98,"grounding_keys":[key],"short_reason":"language proficiency preference"}
+                return None
+            return {"status":"planned","intent":intent,"action":"fill_text","value":str(raw),
+                    "confidence":0.94,"grounding_keys":[key],"short_reason":"language proficiency preference"}
+
+    if intent == "EMPLOYEE_REFERRAL":
+        explicit = _fact(facts, applicant, "referred_by_employee", "employee_referral")
+        referrer = str(_fact(facts, applicant, "referrer_name", "employee_referrer_name") or "").strip()
+        referred = bool(explicit) if explicit is not None else bool(referrer)
+        # A job-board/source referral is NOT an employee referral. When the
+        # profile contains no employee referrer at all, the truthful default is
+        # No rather than burning an LLM call on a simple binary fact.
+        if options:
+            choice = yes_option(options) if referred else no_option(options)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.995,"grounding_keys":["referrer_name" if referrer else "referred_by_employee"],
+                        "short_reason":"employee-referral fact"}
+            return None
+        return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if referred else "No",
+                "confidence":0.98,"grounding_keys":["referrer_name" if referrer else "referred_by_employee"],
+                "short_reason":"employee-referral fact"}
+
+    if intent == "NON_COMPETE":
+        explicit = _fact(facts, applicant, "non_compete", "subject_to_non_compete")
+        if explicit is None:
+            # A prior employer can leave a surviving non-compete even when the
+            # applicant is not currently employed, so do not infer this legal
+            # fact from employment status alone.
+            return None
+        enabled = bool(explicit) if not isinstance(explicit, str) else normalize_text(explicit) in {"yes","true","1","evet"}
+        if options:
+            choice = yes_option(options) if enabled else no_option(options)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.995,"grounding_keys":["non_compete"],"short_reason":"explicit non-compete profile fact"}
+            return None
+        return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if enabled else "No",
+                "confidence":0.98,"grounding_keys":["non_compete"],"short_reason":"explicit non-compete profile fact"}
+
+    if intent == "REFERRAL_SOURCE":
+        if options:
+            choice = _match_any(options, (
+                "LinkedIn", "Linkedin", "Job board - LinkedIn",
+                "Social media - LinkedIn", "LinkedIn Job Board",
+            ))
+            if not choice:
+                # Two-stage source controls first ask for a broad category and
+                # enable a separate detail field afterwards.
+                choice = _match_any(options, (
+                    "Job Board", "Job board / careers site", "Online Job Board",
+                    "Social Media", "Online / Social Media",
+                ))
+            if not choice:
+                return None
+        else:
+            # Custom ATS comboboxes frequently expose zero options until they
+            # are opened. The application originated on LinkedIn, so this is a
+            # deterministic search target rather than an AI question.
+            choice = "LinkedIn"
+        return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                "confidence":0.995,"grounding_keys":["source_linkedin"],"short_reason":"job originated from LinkedIn"}
+
+    if intent == "AREA_OF_INTEREST":
+        skills = dict(_fact(facts, applicant, "skills_years") or {})
+        education = list(_fact(facts, applicant, "education") or [])
+        education_text = normalize_text(" ".join(
+            str(item.get(key) or "")
+            for item in education if isinstance(item, dict)
+            for key in ("degree", "major", "field", "description")
+        ))
+        it_grounded = bool(
+            _fact(facts, applicant, "it_education", "it_qualification")
+            or skills
+            or any(token in education_text for token in (
+                "computer engineering", "computer science",
+                "information technology", "software engineering",
+            ))
+        )
+        if not it_grounded:
+            return None
+        candidates = (
+            "Information Technology", "IT", "Technology",
+            "Information Systems", "IT / Technology", "ICT",
+            "Informatica", "Information Technology e Sistemi",
+            "Tecnologia dell'informazione", "Sistemi Informativi",
+        )
+        if options:
+            choice = _match_any(options, candidates)
+            if not choice:
+                # Professional-area taxonomies rarely use the exact generic
+                # label.  Rank only clearly IT-related live options and bias
+                # toward the advertised role (e.g. Network/Infrastructure).
+                role = normalize_text(
+                    f"{job.get('title','')} {job.get('description','')}"
+                )
+                role_groups = (
+                    (("network", "networking", "rete", "reti", "noc"),
+                     ("network", "networking", "rete", "reti", "telecom", "noc")),
+                    (("system", "infrastructure", "cloud", "azure", "server"),
+                     ("system", "sistemi", "infrastructure", "infrastrutture", "cloud", "server")),
+                    (("support", "help desk", "service desk", "desktop"),
+                     ("support", "supporto", "help desk", "service desk", "desktop")),
+                    (("security", "cyber", "firewall"),
+                     ("security", "sicurezza", "cyber", "firewall")),
+                )
+                scored: list[tuple[int, str]] = []
+                for option in options:
+                    norm = normalize_text(option)
+                    score = 0
+                    if any(token in norm for token in (
+                        "information technology", "informatica", "ict",
+                        "tecnologia", "sistemi informativi", "it profession",
+                    )):
+                        score += 4
+                    for role_markers, option_markers in role_groups:
+                        if any(marker in role for marker in role_markers) and any(
+                            marker in norm for marker in option_markers
+                        ):
+                            score += 6
+                    if score:
+                        scored.append((score, str(option)))
+                scored.sort(key=lambda item: (-item[0], normalize_text(item[1])))
+                if scored and scored[0][0] >= 4 and (
+                    len(scored) == 1 or scored[0][0] > scored[1][0]
+                ):
+                    choice = scored[0][1]
+                else:
+                    return None
+        else:
+            # Opaque searchable combobox: the executor opens it and resolves
+            # this semantic target against the live popup.
+            choice = "Information Technology"
+        return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                "confidence":0.99,"grounding_keys":["it_education","skills_years","education"],
+                "short_reason":"candidate's documented IT education and experience"}
+
+    if intent == "RESIDENCE_COUNTRY_DETAIL" and residence:
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": residence, "confidence": 0.995,
+            "grounding_keys": ["country_residence"],
+            "short_reason": "conditional residence-country detail",
+        }
+    if intent == "CITIZENSHIP_COUNTRY_DETAIL" and citizenship:
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": citizenship, "confidence": 0.995,
+            "grounding_keys": ["country_citizenship"],
+            "short_reason": "conditional citizenship-country detail",
+        }
+
+    # V102 PREFERRED WORK LOCATION.
+    #
+    # Observed failure (pradofamily): a "Locations *" CHECKBOX GROUP with
+    # "Veurne, BE" / "Gent, BE". The model invented intent
+    # JOB_LOCATION_PREFERENCE and answered with ONE value, so the group never
+    # committed ("exact structured state did not commit: selected=[]") and the
+    # whole application stopped for manual help.
+    #
+    # Applying to more sites is strictly better than applying to fewer, so a
+    # PLURAL question takes every option. A singular question can hold only one
+    # answer: prefer an option in the applicant's own city/country, otherwise
+    # the first offered.
+    if intent == "JOB_LOCATION_PREFERENCE" or (
+        options and _is_job_location_preference(question)
+    ):
+        if not options:
+            return None
+        # Plural in the languages these forms use, not just English. A picker
+        # offering several sites is an invitation to accept several: applying
+        # to more sites is strictly better than applying to fewer.
+        plural = _contains_any(normalize_text(question), (
+            "locations", "all that apply", "select all", "which locations",
+            "ubicaciones", "localizacoes", "standorte", "sedi", "lokasyonlar",
+            "lieux", "locaties", "todas las que", "seleccione todas",
+        ))
+        if plural and len(options) > 1:
+            return {
+                "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
+                "action": "select_option", "value": "||".join(options),
+                "confidence": 0.99, "grounding_keys": ["preferences.locations"],
+                "short_reason": "plural location question; accept every offered site",
+            }
+        city = normalize_text(str(_fact(facts, applicant, "city") or ""))
+        home = normalize_text(residence or "")
+        best = ""
+        for candidate in options:
+            normalized = normalize_text(candidate)
+            if city and city in normalized:
+                best = candidate
+                break
+            if home and home in normalized and not best:
+                best = candidate
+        choice = best or options[0]
+        return {
+            "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
+            "action": "select_option", "value": choice,
+            "confidence": 0.97, "grounding_keys": ["personal.city"],
+            "short_reason": "single-choice location; nearest to the applicant",
+        }
+
+    if intent == "SALUTATION":
+        from ..utils import canonical_salutation
+
+        wanted = str(_fact(facts, applicant, "honorific", "title", "salutation") or "").strip()
+        if not wanted:
+            return None
+        target = canonical_salutation(wanted)
+        if options:
+            for option in options:
+                if target and canonical_salutation(option) == target:
+                    return {
+                        "status": "planned", "intent": intent,
+                        "action": "select_option", "value": option,
+                        "confidence": 0.99, "grounding_keys": ["personal.honorific"],
+                        "short_reason": "documented form of address",
+                    }
+            return None
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": wanted, "confidence": 0.97,
+            "grounding_keys": ["personal.honorific"],
+            "short_reason": "documented form of address",
+        }
+
+    if intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY"}:
+        value = residence if intent == "RESIDENCE_COUNTRY" else citizenship
+        if not value:
+            return None
+        if options:
+            direct = _match_any(options, _country_aliases(value))
+            if direct:
+                return {
+                    "status": "planned", "intent": intent, "action": "select_option",
+                    "value": direct, "confidence": 0.995,
+                    "grounding_keys": ["country_residence" if intent == "RESIDENCE_COUNTRY" else "country_citizenship"],
+                    "short_reason": "profile country is a visible option",
+                }
+            fallback = other_option(options)
+            if fallback:
+                return {
+                    "status": "planned", "intent": intent, "action": "select_option",
+                    "value": fallback, "confidence": 0.995,
+                    "grounding_keys": ["country_residence" if intent == "RESIDENCE_COUNTRY" else "country_citizenship"],
+                    "expected_followup": "country_detail",
+                    "short_reason": "profile country absent; choose visible Other and fill follow-up",
+                }
+            return None
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": value, "confidence": 0.96,
+            "grounding_keys": ["country_residence" if intent == "RESIDENCE_COUNTRY" else "country_citizenship"],
+            "short_reason": "profile country text",
+        }
+
+    if intent in {"LOCATION", "CURRENT_LOCATION", "PREFERRED_LOCATION"}:
+        city = str(_fact(facts, applicant, "city") or "").strip()
+        role_location = str(job.get("location") or "").strip()
+        preferred = role_location if intent == "PREFERRED_LOCATION" and role_location else city
+        value = preferred or city
+        if not value:
+            return None
+        if options:
+            candidates = [value, city, role_location]
+            if city:
+                candidates.extend((f"{city}, Turkey", f"{city}, Türkiye"))
+            direct = _match_any(options, tuple(x for x in candidates if x))
+            if direct:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": direct,
+                        "confidence": 0.97, "grounding_keys": ["city" if intent != "PREFERRED_LOCATION" else "job.location"],
+                        "short_reason": "profile/job location"}
+            return None
+        return {"status": "planned", "intent": intent, "action": "fill_text", "value": value,
+                "confidence": 0.94, "grounding_keys": ["city" if intent != "PREFERRED_LOCATION" else "job.location"],
+                "short_reason": "location autocomplete"}
+
+    if intent == "PHONE_COUNTRY_CODE":
+        code = str(_fact(facts, applicant, "phone_country_code") or "+90").strip()
+        if options:
+            match = _match_any(options, (code, "Turkey +90", "Türkiye +90", "Turkey", "Türkiye", "90"))
+            if match:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": match,
+                        "confidence": 0.995, "grounding_keys": ["phone_country_code"], "short_reason": "phone dial code"}
+        return {"status": "planned", "intent": intent, "action": "fill_text", "value": code,
+                "confidence": 0.92, "grounding_keys": ["phone_country_code"], "short_reason": "phone dial code"}
+
+    if intent == "WORK_AUTHORIZATION":
+        turkiye_role = _job_is_turkiye(job)
+        if turkiye_role:
+            raw_local = _fact(facts, applicant, "turkiye_work_authorized", "local_work_authorized")
+            authorized = bool(raw_local) if raw_local is not None else True
+        else:
+            raw = _fact(facts, applicant, "eu_work_authorized", "work_authorized_outside_turkiye")
+            authorized = bool(raw) if raw is not None else False
+        if options:
+            if authorized:
+                choice = _match_any(options, (
+                    "Yes, I am authorized to work", "Yes, eligible to work", "I am eligible to work",
+                    "I am authorized to work", "I have the right to work", "Yes",
+                ))
+            else:
+                q = _text(question, job.get("location"))
+                remote_outside = _contains_any(q, ("remote", "outside of the us", "outside the us"))
+                choice = None
+                if remote_outside:
+                    choice = _match_any(options, (
+                        "Doesn't apply - I'm applying from outside of the US to work remotely",
+                        "Does not apply - applying remotely from outside", "Not applicable",
+                    ))
+                if not choice:
+                    # Prefer the semantically explicit negative/legal option before a
+                    # generic No. Multi-country ATS forms often encode sponsorship in
+                    # the work-authorization option itself.
+                    choice = _match_any(options, (
+                        "No, I will need sponsorship", "No, I am not currently authorized",
+                        "I am not currently eligible to work", "I will need sponsorship",
+                        "Need sponsorship", "Not authorized", "No",
+                    ))
+            if choice:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                        "confidence": 0.99, "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
+                        "short_reason": "work authorization policy"}
+            return None
+        return {"status": "planned", "intent": intent, "action": "fill_text",
+                "value": "Yes" if authorized else "No", "confidence": 0.94,
+                "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
+                "short_reason": "work authorization policy; options not observable"}
+
+    if intent == "VISA_SPONSORSHIP":
+        if _role_scope_covers_turkiye(job, question):
+            # Resident in Turkiye and the role hires within a scope that
+            # includes Turkiye -> no permission has to be sponsored.
+            required_sponsorship = False
+        else:
+            raw_sponsorship = _fact(facts, applicant, "requires_visa_sponsorship")
+            required_sponsorship = bool(raw_sponsorship) if raw_sponsorship is not None else True
+        if options:
+            if required_sponsorship:
+                # Country-specific legal state owns the answer before generic
+                # sentence ranking. Otherwise "won't need sponsorship" can win
+                # merely because it contains the words need+sponsorship.
+                role_country = _role_country_hint(job, question)
+                candidates = []
+                if role_country == "germany":
+                    candidates.extend([
+                        "Yes, will need sponsorship in Germany",
+                        "Need sponsorship in Germany",
+                    ])
+                if role_country == "united states":
+                    candidates.extend([
+                        "Yes, will need sponsorship in the US",
+                        "Need sponsorship in the US",
+                    ])
+                country_choice = _match_any(options, candidates)
+                if country_choice:
+                    return {
+                        "status": "planned", "intent": intent,
+                        "action": "select_option", "value": country_choice,
+                        "confidence": 0.997,
+                        "grounding_keys": ["requires_visa_sponsorship"],
+                        "short_reason": "country-specific sponsorship policy",
+                    }
+            semantic_choice = _rank_sponsorship_option(
+                options, required_now=required_sponsorship
+            )
+            if semantic_choice:
+                return {
+                    "status": "planned", "intent": intent,
+                    "action": "select_option", "value": semantic_choice,
+                    "confidence": 0.997,
+                    "grounding_keys": ["requires_visa_sponsorship"],
+                    "short_reason": "visible sponsorship state matches applicant policy",
+                }
+            if required_sponsorship:
+                choice = _match_any(options, ("Yes, will need sponsorship", "I need sponsorship", "Need sponsorship", "Yes"))
+            else:
+                choice = _match_any(options, (
+                    "I am eligible to work and won't need sponsorship", "I will not need sponsorship",
+                    "No sponsorship required", "No",
+                ))
+            if choice:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                        "confidence": 0.99, "grounding_keys": ["requires_visa_sponsorship"], "short_reason": "visa sponsorship policy"}
+            return None
+        return {"status": "planned", "intent": intent, "action": "fill_text",
+                "value": "Yes" if required_sponsorship else "No", "confidence": 0.94,
+                "grounding_keys": ["requires_visa_sponsorship"], "short_reason": "visa sponsorship policy; options not observable"}
+
+    if intent == "FUTURE_OPPORTUNITIES_CONSENT":
+        consent = _fact(facts, applicant, "future_opportunities_consent", "talent_pool_consent")
+        if consent is None:
+            consent = True
+        if options:
+            choice = yes_option(options) if bool(consent) else no_option(options)
+            if choice:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                        "confidence": 0.99, "grounding_keys": ["future_opportunities_consent"], "short_reason": "talent-pool retention policy"}
+            return None
+        return {"status": "planned", "intent": intent, "action": "fill_text", "value": "Yes" if bool(consent) else "No",
+                "confidence": 0.94, "grounding_keys": ["future_opportunities_consent"], "short_reason": "talent-pool policy; options not observable"}
+
+    if intent == "MARKETING_CONSENT":
+        consent = _fact(facts, applicant, "marketing_opt_in", "marketing_consent")
+        if consent is None:
+            consent = False
+        if options:
+            choice = yes_option(options) if bool(consent) else no_option(options)
+            if choice:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                        "confidence": 0.99, "grounding_keys": ["marketing_opt_in"], "short_reason": "marketing policy"}
+            return None
+        return {"status": "planned", "intent": intent, "action": "fill_text", "value": "Yes" if bool(consent) else "No",
+                "confidence": 0.94, "grounding_keys": ["marketing_opt_in"], "short_reason": "marketing policy; options not observable"}
+
+    if intent == "WILLING_TO_RELOCATE":
+        value = _fact(facts, applicant, "willing_to_relocate")
+        if value is not None and options:
+            choice = yes_option(options) if bool(value) else no_option(options)
+            if choice:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                        "confidence": 0.98, "grounding_keys": ["willing_to_relocate"], "short_reason": "relocation preference"}
+
+    if intent == "WEEKEND_WORK":
+        value = _fact(facts, applicant, "weekend_work")
+        if value is not None:
+            ok = bool(value) if not isinstance(value, str) else normalize_text(value) in {
+                "yes", "true", "1", "evet"}
+            if options:
+                choice = yes_option(options) if ok else no_option(options)
+                if choice:
+                    return {"status": "planned", "intent": intent, "action": "select_option",
+                            "value": choice, "confidence": 0.96,
+                            "grounding_keys": ["weekend_work"],
+                            "short_reason": "weekend availability profile fact"}
+            return {"status": "planned", "intent": intent, "action": "fill_text",
+                    "value": "Yes" if ok else "No", "confidence": 0.93,
+                    "grounding_keys": ["weekend_work"],
+                    "short_reason": "weekend availability profile fact"}
+
+    if intent == "WILLING_TO_TRAVEL":
+        value = _fact(facts, applicant, "willing_to_travel")
+        if value is not None and options:
+            choice = yes_option(options) if bool(value) else no_option(options)
+            if choice:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                        "confidence": 0.98, "grounding_keys": ["willing_to_travel"], "short_reason": "travel preference"}
+
+    return None
+
+
+def semantic_compatible(intent: str, answer: str, options: list[str] | None = None) -> bool:
+    """Reject cross-domain answers before they ever reach a browser control."""
+    value = str(answer or "").strip()
+    if not value:
+        return False
+    norm = normalize_text(value)
+    options = [str(x) for x in list(options or []) if str(x).strip()]
+
+    if options and find_option(value, options) is None:
+        # A structured option action must cite a currently visible option. The
+        # caller may still choose to type raw text for a true autocomplete when
+        # no options were observable, but not when a concrete option set exists.
+        return False
+
+    # V67 profile-domain firewall.  Even if a provider is accidentally invoked
+    # for a protected identity field, legal/policy values cannot cross into it.
+    if intent == "PROFILE_EMAIL":
+        return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value))
+    if intent == "PROFILE_PHONE":
+        return len(re.sub(r"\D+", "", value)) >= 9 and not bool(re.search(r"[A-Za-z]", value))
+    if intent == "PROFILE_LINKEDIN_URL":
+        return bool(re.match(r"^https?://", value, re.I)) and "linkedin" in norm
+    if intent in {"PROFILE_FIRST_NAME", "PROFILE_LAST_NAME", "PROFILE_FULL_NAME"}:
+        if norm in {"yes", "no", "true", "false", "evet", "hayir", "hayır", "turkey", "turkiye"}:
+            return False
+        return "@" not in value and "\n" not in value and len(value) <= 120
+    if intent in {"PROFILE_STREET_ADDRESS", "PROFILE_CITY", "PROFILE_STATE", "PROFILE_POSTAL_CODE"}:
+        if norm in {"yes", "no", "true", "false", "evet", "hayir", "hayır"}:
+            return False
+
+    if intent in _BOOL_INTENTS:
+        # Country/city-looking values are categorically incompatible with a
+        # legal yes/no question.  This catches "WORK_AUTHORIZATION -> Türkiye".
+        country_like = {
+            "turkiye", "turkey", "germany", "deutschland", "ireland", "netherlands",
+            "belgium", "austria", "france", "spain", "italy", "poland", "portugal",
+            "united states", "usa", "uk", "united kingdom",
+        }
+        if norm in country_like:
+            return False
+
+    if intent in _COUNTRY_INTENTS and norm in {"yes", "no", "true", "false", "evet", "hayir", "hayır"}:
+        return False
+
+    if intent in _COUNTRY_INTENTS:
+        # Providers sometimes return UI instructions instead of an answer
+        # ("Open the drop-down list...").  Such text can never be a country.
+        instruction_tokens = (
+            "open the drop down", "open the dropdown", "drop down list",
+            "dropdown list", "click the", "choose from", "select the",
+            "list for what", "please open",
+        )
+        if len(value) > 80 or any(token in norm for token in instruction_tokens):
+            return False
+
+    if intent in {
+        "WORK_HISTORY_EMPLOYER", "WORK_HISTORY_LOCATION", "WORK_HISTORY_SUPERVISOR", "WORK_HISTORY_TYPE",
+        "EDUCATION_HISTORY_SCHOOL", "EDUCATION_HISTORY_DEGREE", "EDUCATION_HISTORY_MAJOR",
+        "EDUCATION_HISTORY_DESCRIPTION", "EDUCATION_HISTORY_LOCATION",
+    }:
+        if re.fullmatch(r"[-+]?\d+(?:[.,]\d+)?", value) or norm in {"yes", "no", "true", "false"}:
+            return False
+    if intent in {
+        "WORK_HISTORY_START_DATE", "WORK_HISTORY_END_DATE",
+        "EDUCATION_HISTORY_START_DATE", "EDUCATION_HISTORY_END_DATE",
+    }:
+        return bool(
+            re.search(r"\b(?:19|20)\d{2}\b", value)
+            and not re.fullmatch(r"[-+]?\d+(?:[.,]\d+)?", value)
+        )
+
+    return True
+
+
+def plan_from_profile_object(
+    intent: str,
+    *,
+    options: list[str] | None,
+    profile: Any,
+    job: Any,
+    required: bool = False,
+    question: str = "",
+    profile_data: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """FormEngine-side no-token planner using the complete canonical profile.
+
+    V71 deliberately merges education/work/skills/facts as well as the legacy
+    ``Profile`` object's personal/preferences views.  Basic CV-grounded questions
+    therefore stay deterministic even when every AI provider is unavailable.
+    """
+    raw = dict(profile_data or {})
+    personal = {**dict(raw.get("personal") or {}), **dict(getattr(profile, "personal", {}) or {})}
+    preferences = {**dict(raw.get("preferences") or {}), **dict(getattr(profile, "preferences", {}) or {})}
+    applicant = {
+        "personal": personal,
+        "preferences": preferences,
+        "education": list(raw.get("education") or []),
+        "work_experience": list(raw.get("work_experience") or []),
+        "skills_years": dict(raw.get("skills_years") or {}),
+        "facts": dict(raw.get("facts") or {}),
+    }
+    facts = {**personal, **preferences, **dict(raw.get("facts") or {})}
+    facts["education"] = applicant["education"]
+    facts["work_experience"] = applicant["work_experience"]
+    facts["skills_years"] = applicant["skills_years"]
+    # Project-level policy defaults. Explicit profile values always win.
+    if normalize_text(str(personal.get("country_residence") or "")) in {"turkiye", "turkey"}:
+        facts.setdefault("turkiye_work_authorized", True)
+        facts.setdefault("eu_work_authorized", False)
+        facts.setdefault("requires_visa_sponsorship", True)
+    facts.setdefault("future_opportunities_consent", True)
+    facts.setdefault("marketing_opt_in", False)
+    job_dict = {
+        "title": str(getattr(job, "title", "") or ""),
+        "company": str(getattr(job, "company", "") or ""),
+        "location": str(getattr(job, "location", "") or ""),
+        "description": str(getattr(job, "description", "") or "")[:3000],
+    }
+    return policy_action(
+        intent, options=options, facts=facts, applicant=applicant, job=job_dict,
+        required=required, question=question,
+    )

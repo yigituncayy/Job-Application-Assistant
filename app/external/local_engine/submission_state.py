@@ -1,0 +1,401 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Iterable
+
+from playwright.sync_api import Page
+
+from .dom_utils import page_text
+from .utils import normalize_text
+from ... import obs
+
+
+@dataclass(slots=True)
+class SuccessEvidence:
+    score: int = 0
+    confirmed: bool = False
+    probable: bool = False
+    reasons: list[str] = field(default_factory=list)
+    confirmation: str = ""
+
+
+class SubmissionSuccessDetector:
+    """Multi-signal post-submit success detection.
+
+    A single literal phrase is too fragile for European ATS pages.  This class
+    combines strong confirmation text, URL/title transitions, confirmation IDs
+    and the disappearance of the application form.  Visible validation/server
+    errors subtract from the score so a generic "thank you" footer cannot create
+    a false positive.
+    """
+
+    STRONG_TEXT = tuple(
+        normalize_text(x)
+        for x in (
+            # CV/resume-centric confirmations.
+            #
+            # Skeeled answers a finished application with "CV SUBMITTED / Your
+            # CV has been submitted" at .../message?messageKey=applySuccessfully.
+            # Every phrase below was application-centric, so that page scored
+            # only the +65 URL signal against a confirmation threshold of 85:
+            # a genuinely submitted application was never recognised and the
+            # engine kept working on a page that no longer had a form.
+            "cv submitted",
+            "cv has been submitted",
+            "we have received your cv",
+            "your cv was submitted",
+            "cv received",
+            "resume submitted",
+            "resume has been submitted",
+            "we have received your resume",
+            "cv envoye",
+            "cv ontvangen",
+            "cv inviato",
+            "lebenslauf erhalten",
+            "cv gonderildi",
+            "basvurunuz alinmistir",
+            "basvurunuz gonderildi",
+            # English. Measured gaps: a careers-page confirmation reading
+            # "Thank you for your application! Your application was
+            # successfully submitted" scored ZERO, because the list held
+            # "thank you for applying" and "application successfully
+            # submitted" - neither survives the wording actually used. The
+            # engine then hunted for a Submit button on a page that had none
+            # and stopped for manual help on a finished application.
+            "thank you for your application",
+            "thanks for your application",
+            "application was successfully submitted",
+            "application has been successfully submitted",
+            "successfully submitted",
+            "we received your application",
+            "application sent successfully",
+            "your application is complete",
+            "thank you for applying",
+            "thanks for applying",
+            "application submitted",
+            "application received",
+            "application successfully submitted",
+            "we have received your application",
+            "your application has been sent",
+            "your application has been received",
+            "your application was submitted",
+            # Measured on live confirmation screens that scored ZERO before:
+            # join.com renders "You've applied to <Company>." above a bare
+            # "Application sent", and normalize_text turns an apostrophe into a
+            # space - so every "we've/you've" wording missed the list entirely.
+            "you ve applied to",
+            "you have applied to",
+            "you ve successfully applied",
+            "application sent",
+            "we ve received your application",
+            "we ve got your application",
+            "we ve received your candidature",
+            # German
+            "vielen dank fur ihre bewerbung",
+            "vielen dank fur deine bewerbung",
+            "danke fur ihre bewerbung",
+            "ihre bewerbung ist eingegangen",
+            "ihre bewerbung wurde erfolgreich ubermittelt",
+            "bewerbung erfolgreich gesendet",
+            "bewerbung erfolgreich eingereicht",
+            "bewerbung wurde eingereicht",
+            "wir haben ihre bewerbung erhalten",
+            # Dutch
+            "bedankt voor uw sollicitatie",
+            "bedankt voor je sollicitatie",
+            "sollicitatie verzonden",
+            "sollicitatie ontvangen",
+            "wij hebben uw sollicitatie ontvangen",
+            # French
+            "merci pour votre candidature",
+            "candidature envoyee",
+            "candidature recue",
+            "nous avons bien recu votre candidature",
+            # Italian
+            "grazie per la candidatura",
+            "candidatura inviata",
+            "candidatura ricevuta",
+            "abbiamo ricevuto la tua candidatura",
+            # Spanish
+            "gracias por tu solicitud",
+            "gracias por su solicitud",
+            "solicitud enviada",
+            "solicitud recibida",
+            "hemos recibido tu solicitud",
+            # Portuguese
+            "obrigado pela candidatura",
+            "obrigada pela candidatura",
+            "candidatura enviada",
+            "candidatura recebida",
+            # Polish
+            "dziekujemy za aplikacje",
+            "aplikacja wyslana",
+            "aplikacja otrzymana",
+            # Czech
+            "dekujeme za vas zajem",
+            "dekujeme za prihlasku",
+            "prihlaska byla odeslana",
+            # Danish
+            "tak for din ansogning",
+            "ansogning modtaget",
+            "din ansogning er sendt",
+            # Swedish
+            "tack for din ansokan",
+            "ansokan mottagen",
+            "din ansokan har skickats",
+            # Norwegian
+            "takk for soknaden",
+            "soknad mottatt",
+            "soknaden er sendt",
+            # Finnish
+            "kiitos hakemuksestasi",
+            "hakemus vastaanotettu",
+            "hakemus lahetetty",
+            # Estonian
+            "taname kandideerimast",
+            "avaldus on saadetud",
+            # Teamdash confirms in Estonian with wording the two entries above
+            # do not cover: "Aitah! Oleme sinu kandidatuuri katte saanud."
+            "kandidatuuri katte saanud",
+            "oleme sinu kandidatuuri",
+            "taname sind kandideerimast",
+            # Latvian
+            "paldies par pieteikumu",
+            "pieteikums ir nosutits",
+            # Lithuanian
+            "aciu uz paraiska",
+            "paraiska pateikta",
+        )
+    )
+
+
+    WEAK_TEXT = tuple(
+        normalize_text(x)
+        for x in (
+            "thank you", "thanks", "vielen dank", "danke", "merci", "grazie",
+            "bedankt", "gracias", "obrigado", "obrigada", "dziekujemy", "dekujeme",
+            "tak for", "tack for", "takk for", "kiitos", "paldies", "aciu",
+        )
+    )
+
+    POST_SUBMIT_REVIEW_TEXT = tuple(
+        normalize_text(x)
+        for x in (
+            "we will review your application",
+            "we'll review your application",
+            "we will review your documents",
+            "we will check your application",
+            "we will get back to you",
+            "get back to you as soon as possible",
+            "your application is now under review",
+            "wir werden ihre bewerbung prufen",
+            "nous examinerons votre candidature",
+            "esamineremo la tua candidatura",
+            "revisaremos tu solicitud",
+            "wij zullen uw sollicitatie beoordelen",
+        )
+    )
+
+    POST_SUBMIT_DESTINATION_TEXT = tuple(
+        normalize_text(x)
+        for x in (
+            "check the current status of your application",
+            "check your application status",
+            "view application status",
+            "create your own profile",
+            "back to search",
+            "return to job search",
+            "return to jobs",
+        )
+    )
+
+    TITLE_PATTERNS = tuple(
+        normalize_text(x)
+        for x in (
+            "application submitted",
+            "application received",
+            "thank you",
+            "bewerbung eingegangen",
+            "bewerbung erfolgreich",
+            "merci pour votre candidature",
+            "grazie per la candidatura",
+            "sollicitatie ontvangen",
+            "solicitud enviada",
+        )
+    )
+
+    URL_TOKENS = (
+        "thank-you", "thankyou", "thanks", "submitted", "submission-success",
+        "application-success", "application-complete", "confirmation", "success",
+        "bewerbung-erfolgreich", "danke", "merci", "grazie",
+    )
+
+    ERROR_MARKERS = tuple(
+        normalize_text(x)
+        for x in (
+            "please enter a valid answer",
+            "please complete the required fields",
+            "please fill in all required fields",
+            "there was an error",
+            "something went wrong",
+            "submission failed",
+            "could not submit",
+            "bitte fullen sie alle pflichtfelder aus",
+            "bitte korrigieren sie die markierten felder",
+            "fehler beim senden",
+            "une erreur est survenue",
+            "si e verificato un errore",
+            "se produjo un error",
+        )
+    )
+
+    CONFIRMATION_RE = re.compile(
+        r"(?:confirmation|application|reference|bewerbung|referenz|candidature|solicitud)"
+        r"\s*(?:number|no\.?|nr\.?|id|#|numero|n°)?\s*[:#-]?\s*([A-Z0-9][A-Z0-9_-]{5,})",
+        re.I,
+    )
+
+    @classmethod
+    def assess_text(
+        cls,
+        *,
+        text: str,
+        url: str = "",
+        title: str = "",
+        before_url: str = "",
+        before_field_count: int = 0,
+        after_field_count: int | None = None,
+        submitted: bool = False,
+        page_closed: bool = False,
+    ) -> SuccessEvidence:
+        normalized = normalize_text(text)
+        ntitle = normalize_text(title)
+        nurl = str(url or "").casefold()
+        score = 0
+        reasons: list[str] = []
+
+        strong_hits = [marker for marker in cls.STRONG_TEXT if marker and marker in normalized]
+        if strong_hits:
+            score += 100
+            reasons.append("strong_confirmation_text")
+        elif submitted and any(marker and marker in normalized for marker in cls.WEAK_TEXT):
+            # Generic thanks alone is not enough; it becomes useful only after
+            # a real submit and must combine with form/url/title evidence.
+            score += 30
+            reasons.append("weak_thanks_after_submit")
+
+        if submitted and any(
+            marker and marker in normalized for marker in cls.POST_SUBMIT_REVIEW_TEXT
+        ):
+            score += 60
+            reasons.append("post_submit_review_message")
+
+        if submitted and any(
+            marker and marker in normalized for marker in cls.POST_SUBMIT_DESTINATION_TEXT
+        ):
+            score += 55
+            reasons.append("post_submit_destination")
+
+        if any(marker and marker in ntitle for marker in cls.TITLE_PATTERNS):
+            score += 55
+            reasons.append("confirmation_title")
+
+        if any(token in nurl for token in cls.URL_TOKENS):
+            score += 65
+            reasons.append("confirmation_url")
+
+        confirmation = ""
+        m = cls.CONFIRMATION_RE.search(text or "")
+        if m:
+            confirmation = m.group(1)
+            score += 45
+            reasons.append("confirmation_reference")
+
+        if submitted and before_url and url and before_url != url:
+            score += 18
+            reasons.append("url_changed_after_submit")
+
+        if (
+            submitted
+            and before_field_count > 0
+            and after_field_count is not None
+            and after_field_count == 0
+        ):
+            score += 65
+            reasons.append("application_form_disappeared_after_final_submit")
+
+        if page_closed and submitted:
+            # Some popup-based ATS close the application window after a final
+            # submit.  This is not strong enough on its own to call success, but
+            # combined with a real final-submit action it should not hang.
+            score += 72
+            reasons.append("window_closed_after_submit")
+
+        if any(marker and marker in normalized for marker in cls.ERROR_MARKERS):
+            score -= 90
+            reasons.append("visible_error")
+
+        confirmed = score >= 85
+        probable = confirmed or score >= 60
+        return SuccessEvidence(
+            score=score,
+            confirmed=confirmed,
+            probable=probable,
+            reasons=reasons,
+            confirmation=confirmation,
+        )
+
+    @classmethod
+    def assess_page(
+        cls,
+        page: Page,
+        *,
+        before_url: str = "",
+        before_field_count: int = 0,
+        after_field_count: int | None = None,
+        submitted: bool = False,
+    ) -> SuccessEvidence:
+        if page.is_closed():
+            return cls.assess_text(
+                text="",
+                url="",
+                title="",
+                before_url=before_url,
+                before_field_count=before_field_count,
+                after_field_count=0,
+                submitted=submitted,
+                page_closed=True,
+            )
+        try:
+            title = page.title()
+        except Exception:
+            title = ""
+        try:
+            url = page.url
+        except Exception:
+            url = ""
+        texts = [page_text(page, limit=80_000)]
+        # Some ATS forms/confirmation screens live in an iframe. Include visible
+        # frame text so a thank-you page inside the embedded application does not
+        # look like an endless main-page form.
+        try:
+            for frame in page.frames[1:8]:
+                try:
+                    value = frame.locator("body").inner_text(timeout=1_000)
+                except Exception:
+                    value = ""
+                if value:
+                    texts.append(str(value)[:30_000])
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "assess_page")
+        return cls.assess_text(
+            text="\n".join(texts),
+            url=url,
+            title=title,
+            before_url=before_url,
+            before_field_count=before_field_count,
+            after_field_count=after_field_count,
+            submitted=submitted,
+            page_closed=False,
+        )

@@ -1,0 +1,24 @@
+# Runtime state. Nothing under data/ is source: it holds the four SQLite
+# stores and their WAL files, two Brave user-data-dirs, the failure-capture
+# screenshots, the JSONL run logs, and -- critically --
+# data/external_runtime/credential_vault.json, which holds the ATS account
+# passwords account_flow.py creates. Ignore the whole tree rather than
+# maintaining an allowlist that a new subdirectory can silently escape.
+data/
+
+# Environments and caches
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Generated knowledge-graph output (21 MB, rebuildable)
+graphify-out/
+
+# Manual backups that predate version control. app/external.rar (Aug 27) and
+# app/external/external.rar (Aug 10) are snapshot archives of the source tree
+# itself, and external_config.json.bak is a hand-copied config; git is the
+# replacement for all three. They stay on disk, just untracked.
+*.rar
+*.bak
