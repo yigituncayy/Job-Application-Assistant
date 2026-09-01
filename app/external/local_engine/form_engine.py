@@ -896,6 +896,7 @@ class FormEngine:
                 intent, options=policy_options,
                 profile=self.answer_engine.profile, job=self.job, required=policy_field.required,
                 question=policy_question, profile_data=dict(self.profile_data or {}),
+                kind=policy_field.kind,
             )
             # A searchable/virtualized combobox exposes only its currently
             # rendered window.  "Turkey is not among these 90 rows" does not
@@ -1061,6 +1062,41 @@ class FormEngine:
         options=list(field.options or []) if action == "select_option" else []
         if not semantic_compatible(intent, value, options):
             return None
+
+        # V111 A CALENDAR DATE ONLY GOES INTO A DATE FIELD.
+        #
+        # Last gate before a planned value is written. On a leaked ATS import
+        # block the section context turned eleven unrelated optional fields
+        # into START_AVAILABILITY, and today's date was written into `source`,
+        # `system id`, `status`, `bin` and - worst - `IBAN`. The classifier
+        # fixes above stop the known wordings; this stops the SHAPE, whatever
+        # future label or provider produces it.
+        #
+        # A field is date-capable when the control itself is a date control, or
+        # when its own label/prompt asks for one. Everything else refuses the
+        # value and lets the field fall through unanswered, which is the cheap
+        # failure: one extra prompt instead of a wrong fact sent to an employer.
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            date_prompt = normalize_text(f"{field.label} {field.context_text[:200]}")
+            date_capable = (
+                field.kind in {"date", "month", "week", "datetime-local"}
+                or any(token in date_prompt for token in (
+                    "date", "tarih", "datum", "fecha", "data", "dato", "paiva",
+                    "when can you start", "available", "availability",
+                    "mm/dd/yyyy", "dd/mm/yyyy", "yyyy-mm-dd",
+                ))
+            )
+            if not date_capable:
+                print(
+                    f"      [SHAPE-GUARD] {field.label[:44]}: tarih değeri "
+                    f"tarih alanı olmayan kutuya yazılmayacak ({value})"
+                )
+                obs.event(
+                    "field.shape_rejected", level="WARNING",
+                    field=field.key, label=field.label, kind=field.kind,
+                    intent=intent, value=value, reason="date_into_non_date_field",
+                )
+                return None
         return value
 
     def _should_correct_prefilled(self, field: DetectedField) -> bool:
@@ -6174,6 +6210,44 @@ class FormEngine:
                           if(wrapperControls.length<=1
                              && (/\*/.test(text) || /\b(required|wymagane|erforderlich|obligatoire|mandatory)\b/i.test(text))) return true;
                         }catch(_){}
+                        // V111: the asterisk can be a ::after rule hung on a CSS
+                        // module class (Ashby: `_required_f7cvd_91`), leaving no
+                        // `*` in the text and no required/aria-required on the
+                        // input. This gate is the last thing standing between an
+                        // unanswered mandatory question and Submit, so it reads
+                        // the same author marker extract_fields.requiredFor does.
+                        try{
+                          const requiredToken=/(^|[\s_-])required([\s_-]|$)/i;
+                          const optionalToken=/(^|[\s_-])(optional|not[-_]?required)([\s_-]|$)/i;
+                          const classMarked=node=>{
+                            const tokens=String(node?.className||'');
+                            return !!tokens && requiredToken.test(tokens) && !optionalToken.test(tokens);
+                          };
+                          // Scoped like the visual-star rule above: the marker
+                          // speaks for a container's sole control, or for a
+                          // choice group whose members are collectively the
+                          // answer. Unscoped it made a rich-text editor's
+                          // twelve toolbar controls mandatory.
+                          const choiceMember=!!el.matches?.(
+                            'input[type="radio"],input[type="checkbox"],[role="radio"],[role="checkbox"]'
+                          );
+                          const soleControl=[...(wrapper?.querySelectorAll?.(
+                            'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select,[role="combobox"],[role="radio"],[role="checkbox"]'
+                          )||[])].length<=1;
+                          if((choiceMember||soleControl)
+                             && (classMarked(wrapper) || classMarked(wrapper?.querySelector?.('label,legend')))) return true;
+                          // `wrapper` stops at the nearest div, which for a
+                          // radio is the single OPTION row - the marker lives
+                          // on the group heading one level up. Ask the question
+                          // container directly, the way fieldContainer() does.
+                          const groupRoot=el.closest?.(
+                            'fieldset,[role="radiogroup"],[role="group"],'
+                            +'[class*="fieldEntry" i],[class*="field-entry" i],'
+                            +'[class*="form-field" i],[class*="question" i]'
+                          );
+                          if((choiceMember||soleControl)
+                             && (classMarked(groupRoot) || classMarked(groupRoot?.querySelector?.('label,legend')))) return true;
+                        }catch(_){}
                         const type=String(el.type||'').toLowerCase();
                         const role=String(el.getAttribute?.('role')||'').toLowerCase();
                         if((type==='checkbox'||role==='checkbox')
@@ -6215,17 +6289,24 @@ class FormEngine:
                       )].filter(el=>visible(el)&&inApplication(el));
 
                       // Native/custom controls.
+                      const seenRadioGroups=new Set();
                       for(const el of controls){
                         if(!isRequired(el)) continue;
                         const type=String(el.type||'').toLowerCase();
                         const role=String(el.getAttribute?.('role')||'').toLowerCase();
-                        const label=labelFor(el);
+                        let label=labelFor(el);
                         let missing=false;
 
                         if(type==='radio' || role==='radio'){
                           const name=el.name;
                           let group=[];
                           if(name){
+                            // One unanswered question, one issue. Reporting each
+                            // option separately turned a single blank language
+                            // question into "C2, C1, B2, B1, A" and pushed the
+                            // real blockers out of the truncated gate message.
+                            if(seenRadioGroups.has(name)) continue;
+                            seenRadioGroups.add(name);
                             group=[...document.querySelectorAll(
                               `input[type="radio"][name="${CSS.escape(name)}"]`
                             )].filter(visible);
@@ -6320,6 +6401,17 @@ class FormEngine:
                         // özel doğrulama metni aşağıdaki taramada yakalanır.
                         if(missing && isCollectionEditor(el) && !/\*/.test(label)){
                           missing=false;
+                        }
+                        if(missing && (type==='radio' || role==='radio')){
+                          const groupRoot=el.closest?.(
+                            'fieldset,[role="radiogroup"],[role="group"],'
+                            +'[class*="fieldEntry" i],[class*="field-entry" i],'
+                            +'[class*="form-field" i],[class*="question" i]'
+                          );
+                          const heading=clean(
+                            groupRoot?.querySelector?.('legend,label,[class*="label" i],[class*="title" i]')?.innerText || ''
+                          );
+                          if(heading) label=heading;
                         }
                         if(missing) problems.push(label || 'required field');
                       }

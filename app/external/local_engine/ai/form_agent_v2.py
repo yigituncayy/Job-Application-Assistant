@@ -376,6 +376,13 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "WILLING_TO_TRAVEL"
     if own in {"country", "land", "pays", "pais", "país", "ulke", "ülke"}:
         return "RESIDENCE_COUNTRY"
+    # A site picker WITH options is a different question from "where do you
+    # live": it asks which offices the applicant accepts. classify_intent could
+    # never return JOB_LOCATION_PREFERENCE, so the planner branch that ticks
+    # every offered site was unreachable from the deterministic engine and only
+    # an LLM could trigger it.
+    if options and _is_job_location_preference(own):
+        return "JOB_LOCATION_PREFERENCE"
     if has("preferred location", "preferred office", "preferred work location"):
         return "PREFERRED_LOCATION"
     if has("current location", "current city", "where are you based"):
@@ -519,6 +526,11 @@ def _contains_any(text: str, needles: Iterable[str]) -> bool:
     return any(normalize_text(x) in text for x in needles)
 
 
+def _norm_kind(kind: Any) -> str:
+    """Kind strings arrive as 'file', 'File', 'input/file' depending on caller."""
+    return str(kind or "").strip().casefold()
+
+
 def classify_intent(
     label: str,
     context: str = "",
@@ -540,6 +552,59 @@ def classify_intent(
     education_history_intent = _education_history_intent(label, context)
     if education_history_intent:
         return education_history_intent
+
+    # V111 A FILE INPUT IS NEVER A POLICY QUESTION.
+    #
+    # ``context`` is up to 1400 characters of the surrounding SECTION, so an
+    # upload control standing next to a work-authorization or availability
+    # question inherits that question's meaning. Measured over the 339 saved
+    # captures: 65 of the 291 context-derived intents landed on file inputs -
+    # "Cover letter" became WORK_AUTHORIZATION and VISA_SPONSORSHIP, the
+    # Finnish "Saatekirje* Vaaditaan" became START_AVAILABILITY.
+    #
+    # No file label classifies to anything on its own today (the deterministic
+    # upload path owns them), so this loses nothing and removes a whole class
+    # of mis-binding.
+    if _norm_kind(kind) == "file":
+        return "UNKNOWN"
+
+    # V111 OWN LABEL BEATS CONTEXT.
+    #
+    # The V67 guard below only protects labels of 24 characters or more, which
+    # left every short field name exposed. Over the same 339 captures the
+    # context overrode a definite own-label meaning 34 times, and every one of
+    # them was wrong: "First Name"/"Last Name" became PHONE_COUNTRY_CODE or
+    # START_AVAILABILITY, "Postal Code" became a dial code, "Full Name" became
+    # SENSITIVE_MANUAL.
+    #
+    # A field that says what it is, is what it says. Context keeps its job -
+    # resolving controls that carry no meaning of their own ("USD", "Monthly",
+    # "Eligibility:") - because those still classify as UNKNOWN alone and fall
+    # through to the text-based rules below. The work/education history passes
+    # run above this point, so a "City" inside an employment block still
+    # becomes WORK_HISTORY_LOCATION.
+    if own and context:
+        own_only = classify_intent(label, "", kind=kind, options=options)
+        if own_only != "UNKNOWN":
+            return own_only
+
+    # V111 AN EMPLOYER RECORD DATE IS NOT THE APPLICANT'S AVAILABILITY.
+    #
+    # An Italian ATS leaked its internal import block onto the public form:
+    # source / system id / status / bin / hire date / first hired / last hired
+    # / start date / IBAN, all optional. Every one of them sat in the same
+    # section as "start date", so context handed them START_AVAILABILITY and
+    # the engine wrote today's date into all eleven - including IBAN.
+    #
+    # "Hire date" and "first/last hired" describe a hire that has not happened;
+    # an applicant never fills them. The work-history pass runs above, so a
+    # genuine employment-record date inside a work block still classifies as
+    # WORK_HISTORY_START_DATE/END_DATE.
+    if _contains_any(own, (
+        "hire date", "date of hire", "date hired", "first hired", "last hired",
+        "rehire date", "termination date", "data di assunzione",
+    )):
+        return "UNKNOWN"
 
     # V67 OWN-LABEL DOMINANCE.  ATS wrappers often contaminate ``context`` with
     # neighboring questions (Teamtailor put Visa Sponsorship above First Name,
@@ -864,6 +929,8 @@ def classify_intent(
         # classified earlier and citizenship/nationality have explicit labels.
         return "RESIDENCE_COUNTRY"
 
+    if options and _is_job_location_preference(own):
+        return "JOB_LOCATION_PREFERENCE"
     if _contains_any(own, ("preferred location", "preferred office", "preferred work location")):
         return "PREFERRED_LOCATION"
     if _contains_any(own, ("current location", "current city", "where are you based")):
@@ -1106,6 +1173,15 @@ def _is_job_location_preference(question: str) -> bool:
         "ubicacion", "ubicaciones", "localizacao", "localizacoes",
         "standort", "standorte", "sede", "sedi", "lokasyon", "lokasyonlar",
         "lieu de travail", "lieux", "plaats", "locatie", "locaties",
+        # A Swedish agency headed its two-site picker "Platser* Obligatoriskt".
+        # None of the wordings above matched, so the group was never planned at
+        # all and one site was left unticked. The applicant is applying across
+        # Europe: every market's word for "sites" has to be here.
+        "platser", "arbetsort", "arbetsplats", "arbeidssted", "arbejdssted",
+        "toimipaikka", "toimipisteet", "sijainti", "sijainnit",
+        "lokalizacja", "lokalizacje", "miejsce pracy", "pracoviste",
+        "pracoviska", "helyszin", "munkavegzes helye", "locatie de munca",
+        "locatii", "τοποθεσια", "τοποθεσιες", "място", "местоположение",
     ))
 
 
@@ -1340,6 +1416,7 @@ def policy_action(
     job: dict[str, Any] | None,
     required: bool = False,
     question: str = "",
+    kind: str = "",
 ) -> dict[str, Any] | None:
     """High-confidence no-token action plan for stable application policies."""
     options = [str(x) for x in list(options or []) if str(x).strip()]
@@ -2237,6 +2314,12 @@ def policy_action(
             "ubicaciones", "localizacoes", "standorte", "sedi", "lokasyonlar",
             "lieux", "locaties", "todas las que", "seleccione todas",
         ))
+        # The CONTROL already answers the plural question. A checkbox group is
+        # multi-select by construction, so the wording does not have to say so:
+        # the Swedish "Platser" picker offered two Goteborg sites and only one
+        # was ticked. Applying to more sites is strictly better than fewer.
+        if _norm_kind(kind) == "checkbox_group":
+            plural = True
         if plural and len(options) > 1:
             return {
                 "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
@@ -2625,6 +2708,7 @@ def plan_from_profile_object(
     required: bool = False,
     question: str = "",
     profile_data: dict[str, Any] | None = None,
+    kind: str = "",
 ) -> dict[str, Any] | None:
     """FormEngine-side no-token planner using the complete canonical profile.
 
@@ -2662,5 +2746,5 @@ def plan_from_profile_object(
     }
     return policy_action(
         intent, options=options, facts=facts, applicant=applicant, job=job_dict,
-        required=required, question=question,
+        required=required, question=question, kind=kind,
     )

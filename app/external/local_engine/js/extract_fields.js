@@ -704,9 +704,10 @@
                 // the two language questions the applicant was obliged to
                 // answer. A `required` CLASS TOKEN is an explicit author marker
                 // rather than leaked neighbour text, so unlike the visual-star
-                // rule below it is safe to honour on a multi-control group.
-                // Verified on that form: the seven real questions carry the
-                // token and the optional self-ID question does not.
+                // rule below it may also speak for a choice GROUP, whose members
+                // are collectively the one answer. Verified on that form: the
+                // seven real questions carry the token, the optional self-ID
+                // question does not.
                 try {
                   const requiredToken = /(^|[\s_-])required([\s_-]|$)/i;
                   const optionalToken = /(^|[\s_-])(optional|not[-_]?required)([\s_-]|$)/i;
@@ -716,8 +717,22 @@
                       && requiredToken.test(tokens)
                       && !optionalToken.test(tokens);
                   };
-                  if (classMarked(container) || classMarked(container?.querySelector?.('label,legend'))) {
-                    return true;
+                  // Scope it the way the visual-star rule below is scoped. A
+                  // rich-text editor sits inside the required question's own
+                  // container, so an unscoped marker made all twelve of its
+                  // toolbar selects and list buttons "required" and deadlocked
+                  // the submit gate. The marker applies to the container's sole
+                  // control, or to a choice group whose members ARE the answer.
+                  const marked = classMarked(container)
+                    || classMarked(container?.querySelector?.('label,legend'));
+                  if (marked) {
+                    const groupMember = Boolean(node?.matches?.(
+                      'input[type="radio"],input[type="checkbox"],[role="radio"],[role="checkbox"]'
+                    ));
+                    const siblings = [...(container?.querySelectorAll?.(
+                      'input:not([type="hidden"]), textarea, select, [role="combobox"], [role="radio"], [role="checkbox"]'
+                    ) || [])];
+                    if (groupMember || siblings.length <= 1) return true;
                   }
                 } catch (_) { /* className may be an SVGAnimatedString */ }
                 // Only inherit a container-level aria-required marker when this
