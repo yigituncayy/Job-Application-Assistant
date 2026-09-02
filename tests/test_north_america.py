@@ -428,3 +428,50 @@ def test_answer_scopes_can_tell_the_two_countries_apart():
         ("Berlin, Germany", "germany"),
     ):
         assert ProfileStore.country_from_text(location) == country
+
+
+def test_the_new_aliases_steal_nothing_from_the_history():
+    """711 real job locations, three changes, all of them Canadian.
+
+    "us" is a two-letter alias and city names are ambiguous across countries,
+    so the guard is the run history itself: adding the two countries must not
+    move any location that already resolved somewhere else. Skips when the
+    local databases are not present.
+    """
+    import sqlite3
+
+    import app.country_pay as policy
+
+    locations: set[str] = set()
+    for db, sql in (
+        ("data/linkedin_apply.db", "select distinct location from jobs"),
+        ("data/external_apply.db", "select distinct location from external_jobs"),
+    ):
+        if not Path(db).exists():
+            continue
+        connection = sqlite3.connect(db)
+        try:
+            locations |= {str(row[0]) for row in connection.execute(sql) if row[0]}
+        except sqlite3.DatabaseError:  # pragma: no cover - schema drift
+            pass
+        finally:
+            connection.close()
+    if len(locations) < 50:
+        pytest.skip("no local run history to check against")
+
+    after = {loc: policy.country_of(loc) for loc in locations}
+    removed = {
+        key: policy.COUNTRY_ALIASES.pop(key)
+        for key in ("united states", "canada")
+    }
+    try:
+        before = {loc: policy.country_of(loc) for loc in locations}
+    finally:
+        policy.COUNTRY_ALIASES.update(removed)
+
+    stolen = {
+        loc: (before[loc], after[loc])
+        for loc in locations
+        if before[loc] and before[loc] != after[loc]
+    }
+    assert not stolen, f"the new aliases took locations that already resolved: {stolen}"
