@@ -28,3 +28,6 @@ graphify-out/
 # measured against all 356), but no code ever reads the .png -- they were only
 # ever for eyeballing, and they were 145 MB of the 460 MB capture directory.
 data/**/*.png
+
+# Tool-installed agent skills (graphify). Not project source.
+.agents/
