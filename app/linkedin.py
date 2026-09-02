@@ -612,7 +612,7 @@ class LinkedInApplyBot:
                         if(n===titleNorm||n.includes('with verification')||titleNorm.includes(n)) return false;
                         return true;
                     });
-                    const locationRx = /\((?:remote|hybrid|on[- ]?site)\)|,|\b(?:ireland|germany|italy|belgium|netherlands|united kingdom|france|spain|poland|czechia|austria|switzerland|denmark|sweden|norway|finland|portugal|romania|hungary|luxembourg)\b/i;
+                    const locationRx = /\((?:remote|hybrid|on[- ]?site)\)|,|\b(?:ireland|germany|italy|belgium|netherlands|united kingdom|france|spain|poland|czechia|austria|switzerland|denmark|sweden|norway|finland|portugal|romania|hungary|luxembourg|united states|usa|canada)\b/i;
                     const location = meta.find(x => locationRx.test(x)) || meta[1] || '';
                     const company = meta.find(x => x !== location) || '';
 

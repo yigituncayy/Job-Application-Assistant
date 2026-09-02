@@ -88,6 +88,13 @@ COUNTRY_ANNUAL_SALARY: dict[str, tuple[int, str]] = {
     "ukraine": (480_000, "UAH"),
     "united kingdom": (30_000, "GBP"),
     "vatican city": (30_000, "EUR"),
+    # North America. The table was Europe-only, so a New York role resolved to
+    # nothing and was quoted DEFAULT_ANNUAL_SALARY -- 28000, read by the
+    # employer as dollars, which is a European figure in an American field.
+    # These two are on the same doctrine as the rest: deliberately low for
+    # their own market, well above its full-time wage floor.
+    "canada": (60_000, "CAD"),
+    "united states": (60_000, "USD"),
 }
 
 
@@ -143,6 +150,32 @@ COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
     "ukraine": ("ukraine", "kyiv", "kiev", "lviv"),
     "united kingdom": ("united kingdom", "great britain", "england", "scotland", "wales", "northern ireland", "london", "manchester", "birmingham", "edinburgh", "glasgow"),
     "vatican city": ("vatican", "vatican city"),
+    # North American aliases carry city and state/province names because an
+    # ATS commonly writes "Austin, TX" or "Toronto, ON" with no country at all.
+    # Deliberately absent: two-letter state codes (IN, OR, ME, HI are ordinary
+    # words), "georgia" (a country in this same table -- "Atlanta, Georgia,
+    # United States" still resolves, because the longest alias wins), and
+    # "san jose" (San Jose, Costa Rica). "london" is left with the United
+    # Kingdom on purpose: London, Ontario ties on alias length, and a tie
+    # across two countries declines rather than guesses.
+    "canada": (
+        "canada", "toronto", "vancouver", "montreal", "ottawa", "calgary",
+        "edmonton", "winnipeg", "halifax", "mississauga", "ontario",
+        "quebec", "british columbia", "alberta", "manitoba", "saskatchewan",
+        "nova scotia", "new brunswick",
+    ),
+    "united states": (
+        "united states", "united states of america", "usa", "u s a", "us",
+        "new york", "new york city", "brooklyn", "manhattan",
+        "san francisco", "bay area", "silicon valley", "los angeles",
+        "chicago", "boston", "seattle", "austin", "atlanta", "denver",
+        "dallas", "houston", "san diego", "phoenix", "philadelphia",
+        "washington dc", "miami", "minneapolis", "raleigh", "charlotte",
+        "columbus", "detroit", "pittsburgh", "salt lake city", "nashville",
+        "tampa", "orlando", "california", "texas", "florida", "new jersey",
+        "massachusetts", "virginia", "illinois", "arizona", "colorado",
+        "pennsylvania", "ohio", "michigan", "north carolina", "washington",
+    ),
 }
 
 
@@ -194,6 +227,24 @@ def monthly_from_annual(annual: int, currency: str) -> int:
     return max(step, int(round((annual / 12) / step) * step))
 
 
+#: Hours in a full-time working year, 40 x 52. The US/Canada convention, and
+#: the divisor the external engine was already using before both engines read
+#: this table.
+FULL_TIME_HOURS_PER_YEAR = 2080
+
+
+def hourly_from_annual(annual: int, currency: str) -> int:
+    """The hourly rate behind an annual figure.
+
+    American and Canadian adverts quote hourly far more often than European
+    ones do, and both engines used to decline an hourly question outright --
+    which on those two markets means stopping the run and asking the applicant
+    for a number the policy already fixes.
+    """
+    step = 5 if currency in _COARSE_MONTHLY else 1
+    return max(step, int(round((annual / FULL_TIME_HOURS_PER_YEAR) / step) * step))
+
+
 # ---------------------------------------------------------------------------
 # Currency requested by the question, which is not always the country's own
 # ---------------------------------------------------------------------------
@@ -214,6 +265,7 @@ def monthly_from_annual(annual: int, currency: str) -> int:
 EUR_RATES: dict[str, float] = {
     "EUR": 1.0,
     "USD": 1.08,
+    "CAD": 1.47,
     "GBP": 0.85,
     "CHF": 0.95,
     "PLN": 4.30,
@@ -242,7 +294,8 @@ EUR_RATES: dict[str, float] = {
 #: Longest match wins, so "zl" cannot shadow "zloty".
 _CURRENCY_MARKERS: dict[str, tuple[str, ...]] = {
     "EUR": ("eur", "euro", "euros", "€"),
-    "USD": ("usd", "dollar", "dollars", "us$", "$"),
+    "USD": ("usd", "us dollar", "us dollars", "us$", "dollar", "dollars", "$"),
+    "CAD": ("cad", "canadian dollar", "canadian dollars", "c$", "cad$"),
     "GBP": ("gbp", "pound", "pounds", "sterling", "£"),
     "CHF": ("chf", "swiss franc", "franken"),
     "PLN": ("pln", "zloty", "zlotych", "zl", "zł"),
@@ -268,7 +321,7 @@ _CURRENCY_MARKERS: dict[str, tuple[str, ...]] = {
 #: asking "(in JPY)" and receiving 2900 -- the default EUR monthly figure,
 #: worth about 18 EUR once read as yen.
 _EXTRA_CODES: frozenset[str] = frozenset({
-    "JPY", "CAD", "AUD", "NZD", "CNY", "HKD", "SGD", "KRW", "INR", "IDR",
+    "JPY", "AUD", "NZD", "CNY", "HKD", "SGD", "KRW", "INR", "IDR",
     "MYR", "THB", "PHP", "VND", "TWD", "PKR", "BDT", "LKR", "NPR",
     "RUB", "KZT", "UZS", "AED", "SAR", "QAR", "KWD", "BHD", "OMR", "JOD",
     "ILS", "EGP", "MAD", "TND", "DZD", "NGN", "KES", "GHS", "ZAR", "ETB",
@@ -281,25 +334,48 @@ def known_currency_codes() -> frozenset[str]:
     return frozenset(EUR_RATES) | _EXTRA_CODES | frozenset(_CURRENCY_MARKERS)
 
 
-def currency_in_question(text: str) -> str:
+#: Markers that name a dollar without saying whose. In Toronto "$" means CAD
+#: and in Austin it means USD, so the role's own currency decides -- otherwise
+#: a Canadian question converts CAD to USD and understates the ask by a third.
+#: "us$", "usd", "cad" and "canadian dollar" are explicit and never ambiguous.
+_AMBIGUOUS_DOLLAR_MARKERS: frozenset[str] = frozenset({"$", "dollar", "dollars"})
+
+#: Currencies a bare dollar sign can legitimately mean.
+_DOLLAR_CURRENCIES: frozenset[str] = frozenset({
+    "USD", "CAD", "AUD", "NZD", "SGD", "HKD",
+})
+
+
+def currency_in_question(text: str, *, local_currency: str = "") -> str:
     """The currency a question explicitly asks for, or "" when it names none.
 
     Only an explicit mention counts. A bare "expected salary" field must stay
     unconverted so the country's own denomination is used, which is what makes
     a numeric-only ATS input executable in the first place.
+
+    ``local_currency`` is the role country's own currency. It settles the one
+    marker that cannot settle itself: a bare "$" on a Canadian form means CAD,
+    not USD.
     """
     probe = _normalize(text)
     raw = str(text or "").casefold()
-    best_code, best_len = "", 0
+    best_code, best_marker = "", ""
     for code, markers in _CURRENCY_MARKERS.items():
         for marker in markers:
-            if marker in {"€", "$", "£", "zł", "kč"}:
+            # A marker carrying a symbol survives no normalisation, so it is
+            # matched against the raw text. "c$" must be one of these, or the
+            # stripped probe never contains its dollar sign at all.
+            if any(ch in marker for ch in "€$£łčć"):
                 hit = marker in raw
             else:
                 hit = re.search(rf"(?:^|\s){re.escape(marker)}(?:$|\s)", probe) is not None
-            if hit and len(marker) > best_len:
-                best_code, best_len = code, len(marker)
+            if hit and len(marker) > len(best_marker):
+                best_code, best_marker = code, marker
     if best_code:
+        if best_marker in _AMBIGUOUS_DOLLAR_MARKERS:
+            local = (local_currency or "").upper()
+            if local in _DOLLAR_CURRENCIES:
+                return local
         return best_code
 
     # No named marker matched. Fall back to a bare ISO code, checked against a
@@ -332,9 +408,11 @@ def convert(amount: int, source: str, target: str) -> int | None:
     return int(round(amount / source_rate * target_rate))
 
 
-def round_for_currency(amount: int, currency: str, *, monthly: bool) -> int:
+def round_for_period(amount: int, currency: str, period: str) -> int:
     """Round a converted figure the way that currency is normally quoted."""
-    if monthly:
+    if period == "hourly":
+        step = 5 if currency in _COARSE_MONTHLY else 1
+    elif period == "monthly":
         if currency in _COARSE_MONTHLY:
             step = 5_000
         elif currency in _MEDIUM_MONTHLY:
@@ -346,3 +424,8 @@ def round_for_currency(amount: int, currency: str, *, monthly: bool) -> int:
             1_000 if currency in _MEDIUM_MONTHLY else 500
         )
     return max(step, int(round(amount / step) * step))
+
+
+def round_for_currency(amount: int, currency: str, *, monthly: bool) -> int:
+    """Annual/monthly rounding, kept for callers that predate hourly pay."""
+    return round_for_period(amount, currency, "monthly" if monthly else "annual")

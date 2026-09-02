@@ -16,6 +16,9 @@ from .database import Database
 from . import obs
 
 
+#: Console wording for a pay period. The log field stays English.
+_PERIOD_TR = {"annual": "yıllık", "monthly": "aylık", "hourly": "saatlik"}
+
 _SOFT_ALERT_WAV: bytes | None = None
 
 
@@ -567,12 +570,38 @@ class AnswerEngine:
         "yillik", "yıllık",
     )
 
-    #: An hourly or daily rate is deliberately NOT preset - it is asked.
+    #: Wordings that pin a pay question to an HOUR. American and Canadian
+    #: adverts quote hourly routinely, so declining one there means stopping
+    #: the run for a number the policy table already fixes. The rate is a
+    #: full-time year divided by 2080 hours, so it cannot disagree with the
+    #: annual answer given to the same employer.
     SALARY_HOURLY_MARKERS = (
-        "hourly", "per hour", "stündlich", "stundlich", "pro stunde",
+        "hourly", "per hour", "an hour", "/hour", "/hr",
+        "stündlich", "stundlich", "pro stunde",
         "por hora", "par heure", "all ora", "per uur", "godzin",
-        "saatlik", "saat ücret", "daily rate", "day rate", "per day",
-        "tagessatz", "por dia", "por día", "par jour",
+        "saatlik", "saat ücret", "saat ucret",
+    )
+
+    #: Work-authorisation and sponsorship wordings, used only to keep those
+    #: questions OUT of the skill classifier. "ad" is an Active Directory
+    #: alias and aliases are matched as bare substrings, so every question
+    #: containing the word "Canada" was filed as a skill question -- which
+    #: cost it the per-country scope that a legal-status answer must have.
+    LEGAL_STATUS_MARKERS = (
+        "authorized to work", "authorised to work", "authorization to work",
+        "entitled to work", "right to work", "legally able to work",
+        "work permit", "work authorization", "work authorisation",
+        "permanent resident", "citizen or permanent resident",
+        "sponsorship", "sponsor", "work visa", "employment visa",
+        "h 1b", "h1b",
+    )
+
+    #: A DAY rate is still asked. It is a contracting construct with its own
+    #: market, not a twelfth or a 2080th of a salary, and guessing one would
+    #: quote a number the applicant never agreed to.
+    SALARY_DAILY_MARKERS = (
+        "daily rate", "day rate", "per day", "/day",
+        "tagessatz", "por dia", "por día", "par jour", "günlük ücret",
     )
 
     def __init__(self, db: Database, config: dict[str, Any]) -> None:
@@ -687,11 +716,24 @@ class AnswerEngine:
                 question,
             )
 
-        if (
-            self._is_optional_demographic(label)
-            and not question.required
-        ):
-            return None
+        if self._is_optional_demographic(label):
+            if not question.required:
+                return None
+            # A REQUIRED demographic is an American form: EEO race/gender,
+            # protected-veteran status and the federal disability section are
+            # on nearly every US application. Each one offers an explicit
+            # non-disclosure choice, which is the whole point of the section --
+            # taking it beats stopping the run to ask a human for an identity
+            # fact the applicant is entitled not to give.
+            declined = self._declined_demographic_option(question.options)
+            if declined:
+                obs.event(
+                    "answer.resolved",
+                    source="demographic_decline",
+                    label=label,
+                    answer=declined,
+                )
+                return declined
 
         # Reaching here means nothing deterministic matched and the run is
         # about to block on a console prompt. That is the single most expensive
@@ -940,6 +982,7 @@ class AnswerEngine:
         job: JobContext,
         *,
         annual: bool,
+        hourly: bool = False,
         label: str = "",
     ) -> str | None:
         """The pay figure for THIS role's country, in the currency ASKED FOR.
@@ -967,22 +1010,33 @@ class AnswerEngine:
             convert,
             country_of,
             currency_in_question,
+            hourly_from_annual,
             monthly_from_annual,
-            round_for_currency,
+            round_for_period,
         )
 
-        wanted = currency_in_question(label)
+        period = "hourly" if hourly else ("annual" if annual else "monthly")
 
         country = country_of(job.location)
         if not country:
-            amount = int(
-                self.rules["salary_annual_eur" if annual else "salary_monthly_eur"]
-            )
+            annual_amount = int(self.rules["salary_annual_eur"])
             currency = "EUR"  # the config keys are EUR by name
+            amount = (
+                annual_amount if annual
+                else hourly_from_annual(annual_amount, currency) if hourly
+                else int(self.rules["salary_monthly_eur"])
+            )
         else:
             amount, currency = annual_for(country)
-            if not annual:
+            if hourly:
+                amount = hourly_from_annual(amount, currency)
+            elif not annual:
                 amount = monthly_from_annual(amount, currency)
+
+        # The country's own currency settles a bare "$": on a Toronto form it
+        # means CAD, and converting the CAD policy figure to USD would
+        # understate the ask by a third.
+        wanted = currency_in_question(label, local_currency=currency)
 
         if wanted and wanted != currency:
             converted = convert(amount, currency, wanted)
@@ -1000,7 +1054,7 @@ class AnswerEngine:
                     "çevrilemedi, cevap üretilmiyor"
                 )
                 return None
-            amount = round_for_currency(converted, wanted, monthly=not annual)
+            amount = round_for_period(converted, wanted, period)
             obs.event(
                 "salary.converted",
                 label=label,
@@ -1008,12 +1062,12 @@ class AnswerEngine:
                 policy_currency=currency,
                 asked_currency=wanted,
                 amount=amount,
-                period="annual" if annual else "monthly",
+                period=period,
             )
             print(
                 "      maaş politikası: "
                 f"{country or 'varsayılan'} -> {amount} {wanted} "
-                f"({'yıllık' if annual else 'aylık'}; {currency}'den çevrildi)"
+                f"({_PERIOD_TR[period]}; {currency}'den çevrildi)"
             )
             return str(amount)
 
@@ -1023,13 +1077,13 @@ class AnswerEngine:
             country=country or "unknown",
             currency=currency,
             amount=amount,
-            period="annual" if annual else "monthly",
+            period=period,
             asked_currency=wanted or None,
         )
         print(
             "      maaş politikası: "
             f"{country or 'varsayılan'} -> {amount} {currency} "
-            f"({'yıllık' if annual else 'aylık'})"
+            f"({_PERIOD_TR[period]})"
         )
         return str(amount)
 
@@ -1046,11 +1100,12 @@ class AnswerEngine:
             return None
 
         if self._contains_any(q, self.SALARY_MARKERS):
-            if self._contains_any(q, self.SALARY_HOURLY_MARKERS):
+            if self._contains_any(q, self.SALARY_DAILY_MARKERS):
                 return None
             return self._country_salary(
                 job,
                 annual=self._contains_any(q, self.SALARY_ANNUAL_MARKERS),
+                hourly=self._contains_any(q, self.SALARY_HOURLY_MARKERS),
                 label=label,
             )
 
@@ -1088,6 +1143,13 @@ class AnswerEngine:
         if self._contains_any(q, ("driving licence", "driving license", "driver s license", "driver license", "führerschein")):
             return "Yes" if self.profile["driving_license"] else "No"
 
+        # Asked BEFORE work authorization: "do you require a work permit" and
+        # "are you authorized to work" share their vocabulary and have
+        # opposite answers.
+        if self._asks_whether_a_permit_is_needed(label):
+            location = normalize_text(job.location)
+            return "No" if "turkey" in location or "türkiye" in location else "Yes"
+
         if self._contains_any(
             q,
             (
@@ -1097,6 +1159,17 @@ class AnswerEngine:
                 "right to work",
                 "work permit for this country",
                 "work authorization",
+                # North American wordings. An American or Canadian form rarely
+                # says "authorized to work": it asks whether you are entitled
+                # to work, or whether you are a citizen or permanent resident.
+                # Same question, same answer, from the same rule below.
+                "legally entitled to work",
+                "entitled to work",
+                "legal right to work",
+                "lawfully authorized to work",
+                "legally able to work",
+                "citizen or permanent resident",
+                "permanent resident",
             ),
         ):
             location = normalize_text(job.location)
@@ -1116,6 +1189,11 @@ class AnswerEngine:
                 "parrainage de visa",
                 "sponsorizzazione del visto",
                 "patrocinio de visa",
+                # US forms name the petition rather than the word sponsorship.
+                # normalize_text strips the hyphen, so "H-1B" arrives "h 1b".
+                "h 1b",
+                "h1b",
+                "employment visa status",
             ),
         ):
             location = normalize_text(job.location)
@@ -1347,7 +1425,11 @@ class AnswerEngine:
             "tecrübe",
         )
 
-        if skill_key and not self._contains_any(q, self.SALARY_MARKERS) and (
+        if (
+            skill_key
+            and not self._contains_any(q, self.SALARY_MARKERS)
+            and not self._contains_any(q, self.LEGAL_STATUS_MARKERS)
+        ) and (
             self._is_experience_question(label)
             or any(marker in q for marker in technical_markers)
             or any(
@@ -1363,6 +1445,8 @@ class AnswerEngine:
         # consulted once a pay marker has matched: "al ano" on its own means
         # nothing, inside a pay question it means the year.
         if self._contains_any(q, self.SALARY_MARKERS):
+            if self._contains_any(q, self.SALARY_DAILY_MARKERS):
+                return "salary_daily"
             if self._contains_any(q, self.SALARY_HOURLY_MARKERS):
                 return "salary_hourly"
             if self._contains_any(q, self.SALARY_ANNUAL_MARKERS):
@@ -1379,6 +1463,11 @@ class AnswerEngine:
                     "legally authorized to work",
                     "authorised to work",
                     "authorization to work",
+                    "legally entitled to work",
+                    "entitled to work",
+                    "legal right to work",
+                    "citizen or permanent resident",
+                    "permanent resident",
                     "right to work",
                     "work permit",
                     "wettelijk bevoegd om",
@@ -1400,6 +1489,9 @@ class AnswerEngine:
                     "require sponsorship",
                     "need sponsorship",
                     "visa sponsorship",
+                    "h 1b",
+                    "h1b",
+                    "employment visa status",
                     "sponsor your work permit",
                     "visumsponsoring",
                     "sponsoring nodig",
@@ -1524,6 +1616,9 @@ class AnswerEngine:
                 ),
             ),
         )
+
+        if self._asks_whether_a_permit_is_needed(label):
+            return "visa_sponsorship"
 
         for key, markers in groups:
             if any(
@@ -1858,6 +1953,7 @@ class AnswerEngine:
             "salary_monthly",
             "salary_annual",
             "salary_hourly",
+            "salary_daily",
         }
         global_scoped = {
             "employee_contract",
@@ -2118,6 +2214,67 @@ class AnswerEngine:
         # Teknoloji adını mümkün olduğunca koruyan çok dilli son çare.
         candidate = normalize_skill(cleaned)
         return candidate or cleaned
+
+    #: The explicit "I would rather not say" choice, in the words the ATS
+    #: actually uses. Greenhouse writes "I don't wish to answer", the federal
+    #: disability form writes "I do not want to answer", Workday writes
+    #: "I do not wish to self-identify".
+    DEMOGRAPHIC_DECLINE_OPTIONS = (
+        "prefer not to say", "prefer not to answer", "i prefer not to answer",
+        "decline to self-identify", "decline to self identify",
+        "decline to answer", "decline to state",
+        "choose not to disclose", "do not wish to disclose",
+        "i don't wish to answer", "i do not wish to answer",
+        "i don't want to answer", "i do not want to answer",
+        "i do not wish to self-identify", "i don't wish to self-identify",
+        "i choose not to self-identify", "prefer not to disclose",
+        "i prefer not to disclose", "rather not say", "not disclosed",
+    )
+
+    #: Verbs that turn a permit question from "do you hold one" into "do you
+    #: need one". The two have OPPOSITE truthful answers for this applicant.
+    PERMIT_NEED_VERBS = (
+        "require", "requires", "need", "needs",
+        "benötigen", "benotigen", "brauchen", "nodig", "besoin",
+        "gerekiyor", "ihtiyacınız", "ihtiyaciniz",
+    )
+
+    #: The thing being needed. "support" is deliberately absent: an IT Support
+    #: role would match it in any sentence.
+    PERMIT_NOUNS = (
+        "work permit", "work visa", "residence permit", "visa",
+        "sponsorship", "work authorization", "work authorisation",
+        "arbeitserlaubnis", "werkvergunning", "çalışma izni", "calisma izni",
+    )
+
+    @classmethod
+    def _asks_whether_a_permit_is_needed(cls, label: str) -> bool:
+        """True for "do you NEED a permit", false for "do you HOLD one".
+
+        Both used to answer from the work-authorization rule, which says No
+        for a role outside Türkiye. On a need-question that reads as needing
+        no sponsorship at all -- the opposite of the truth, told to a real
+        employer. The external engine wrote exactly that answer to a Spanish
+        application and stored it as VERIFIED.
+        """
+        q = normalize_text(label)
+        if not q:
+            return False
+        return (
+            any(normalize_text(verb) in q for verb in cls.PERMIT_NEED_VERBS)
+            and any(normalize_text(noun) in q for noun in cls.PERMIT_NOUNS)
+        )
+
+    @classmethod
+    def _declined_demographic_option(cls, options: list[str]) -> str | None:
+        """The offered option that means "I would rather not say"."""
+        normalized = [(normalize_text(option), option) for option in options or []]
+        for candidate in cls.DEMOGRAPHIC_DECLINE_OPTIONS:
+            wanted = normalize_text(candidate)
+            for option_norm, original in normalized:
+                if wanted and (wanted == option_norm or wanted in option_norm):
+                    return original
+        return None
 
     @staticmethod
     def _is_optional_demographic(value: str) -> bool:

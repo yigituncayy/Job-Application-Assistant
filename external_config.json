@@ -153,6 +153,8 @@
       "Estonia",
       "Latvia",
       "Lithuania",
+      "United States",
+      "Canada",
       "Remote"
     ],
     "queries": [
@@ -163,7 +165,9 @@
       "Technical Support Engineer",
       "Cloud Support Engineer",
       "Microsoft 365 Administrator",
-      "SOC Analyst"
+      "SOC Analyst",
+      "Desktop Support Technician",
+      "IT Support Specialist"
     ],
     "max_pages_per_query": 1,
     "max_matches_per_location": 8,
@@ -189,7 +193,6 @@
     ],
     "unsupported_salary_currencies": [
       "GBP",
-      "USD",
       "CHF",
       "SEK",
       "NOK",
@@ -201,7 +204,9 @@
       "Netherlands",
       "Belgium",
       "Ireland",
-      "United Kingdom"
+      "United Kingdom",
+      "United States",
+      "Canada"
     ],
     "photo_resume_name": "Candidate_CV.pdf",
     "international_resume_name": "Candidate_CV_International.pdf",

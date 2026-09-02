@@ -1150,13 +1150,31 @@ class SalaryQuestionTests(unittest.TestCase):
         self.assertIs(form_agent_v2._LOW_SALARY_ANNUAL, policy.COUNTRY_ANNUAL_SALARY)
         self.assertIs(form_agent_v2._EUROPE_COUNTRY_ALIASES, policy.COUNTRY_ALIASES)
 
-    def test_an_hourly_rate_is_still_asked(self):
-        # Only the monthly and annual figures are policy; an hourly or daily
-        # rate has no preset and must keep falling through to the applicant.
+    def test_an_hourly_rate_comes_from_the_same_annual_figure(self):
+        # American and Canadian adverts quote hourly routinely, so declining
+        # one there stopped the run for a number the table already fixes. The
+        # rate is the annual figure over 2080 hours, so the two answers given
+        # to the same employer cannot disagree.
+        from app.country_pay import annual_for, hourly_from_annual
+
+        annual, currency = annual_for("spain")
+        expected = str(hourly_from_annual(annual, currency))
         for label in (
             "What is your expected hourly compensation for this role?",
             "¿Cuál es tu tarifa de sueldo por hora?",
             "Quel est votre taux horaire (salaire par heure) ?",
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(self._preset(label), expected)
+
+    def test_a_daily_rate_is_still_asked(self):
+        # A day rate is a contracting construct with its own market, not a
+        # 2080th or a twelfth of a salary. Guessing one would quote a number
+        # the applicant never agreed to.
+        for label in (
+            "What is your expected daily rate?",
+            "¿Podrías informarnos cuál es tu tarifa diaria?",
+            "Quel est votre tarif journalier ?",
         ):
             with self.subTest(label=label):
                 self.assertIsNone(self._preset(label))

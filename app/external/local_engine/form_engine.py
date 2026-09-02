@@ -64,8 +64,22 @@ COVER_LETTER_INTENTS = frozenset({
 })
 
 
-def _format_birth_date_for_field(value: str, field) -> str:
-    """Format canonical YYYY-MM-DD DOB for the current control."""
+#: Countries that write a date month-first. Everywhere else the fallback below
+#: stays day-first, which is what it has always been.
+_MONTH_FIRST_COUNTRIES = frozenset({"united states", "canada"})
+
+
+def _format_birth_date_for_field(value: str, field, location: str = "") -> str:
+    """Format canonical YYYY-MM-DD DOB for the current control.
+
+    The hint is read from the LABEL as well as the placeholder, because an
+    American form usually writes the format in its label -- "Date of Birth
+    (MM/DD/YYYY)" -- and leaves the input bare. Without that, 15/01/2000 goes
+    into a month-first field, where month 19 is either rejected outright or,
+    worse, silently accepted as a different date.
+
+    With no hint at all, the role's own country decides.
+    """
     if not value:
         return value
     m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", str(value).strip())
@@ -74,15 +88,27 @@ def _format_birth_date_for_field(value: str, field) -> str:
     yyyy, mm, dd = m.groups()
     kind = str(getattr(field, "kind", "") or "").lower()
     input_type = str(getattr(field, "input_type", "") or "").lower()
-    placeholder = str(getattr(field, "placeholder", "") or "").lower()
     if kind == "date" or input_type == "date":
         return f"{yyyy}-{mm}-{dd}"
-    if "mm/dd/yyyy" in placeholder or "mm/dd/yy" in placeholder:
+    hint = " ".join(
+        str(getattr(field, name, "") or "")
+        for name in ("placeholder", "label", "context_text", "format_hint")
+    ).lower()
+    if "mm/dd/yyyy" in hint or "mm/dd/yy" in hint:
         return f"{mm}/{dd}/{yyyy}"
-    if "dd.mm.yyyy" in placeholder or "tt.mm.jjjj" in placeholder:
+    if "dd.mm.yyyy" in hint or "tt.mm.jjjj" in hint:
         return f"{dd}.{mm}.{yyyy}"
-    if "dd/mm/yyyy" in placeholder or "dd/mm/yy" in placeholder:
+    if "dd/mm/yyyy" in hint or "dd/mm/yy" in hint:
         return f"{dd}/{mm}/{yyyy}"
+    if "yyyy-mm-dd" in hint or "jjjj-mm-tt" in hint:
+        return f"{yyyy}-{mm}-{dd}"
+    try:
+        from app.country_pay import country_of
+
+        if country_of(location) in _MONTH_FIRST_COUNTRIES:
+            return f"{mm}/{dd}/{yyyy}"
+    except Exception as _obs_exc:
+        obs.swallowed(_obs_exc, "birth_date_country_format")
     return f"{dd}/{mm}/{yyyy}"
 
 
@@ -2649,7 +2675,12 @@ class FormEngine:
             # YYYY-MM-DD to whatever the control asks for (native date input,
             # dd/mm/yyyy, mm/dd/yyyy, dd.mm.jjjj ...). It existed but was never
             # wired to a caller before V102.
-            "date_of_birth": _format_birth_date_for_field(birth, field) if birth else "",
+            "date_of_birth": (
+                _format_birth_date_for_field(
+                    birth, field, str(getattr(self.job, "location", "") or "")
+                )
+                if birth else ""
+            ),
             "linkedin_url": str(personal.get("linkedin_url") or "").strip(),
             "postal_code": str(personal.get("postal_code") or "").strip(),
             "city": city,

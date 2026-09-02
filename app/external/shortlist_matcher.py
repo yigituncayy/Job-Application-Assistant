@@ -44,6 +44,16 @@ _TITLE_RULES: tuple[tuple[re.Pattern[str], int, str], ...] = (
     (re.compile(r'\bcritical\s+operations\s+technician\b', re.I), 78, 'critical operations'),
     (re.compile(r'\bit\s+specialist\b', re.I), 76, 'it specialist'),
     (re.compile(r'\bsupport\s+and\s+deployment\s+specialist\b', re.I), 68, 'support/deployment'),
+    # North American titles for the same work. "Desktop Support Technician"
+    # and "IT Support Specialist" are the standard American postings for this
+    # profile and matched nothing at all, so each one scored 0 and was
+    # rejected before a human ever saw it.
+    (re.compile(r'\bdesktop\s+support\b', re.I), 84, 'desktop support'),
+    (re.compile(r'\b(?:it|technical|technology)\s+support\s+(?:specialist|analyst|technician)\b', re.I), 86, 'it support specialist'),
+    (re.compile(r'\bsystems?\s+support\s+(?:specialist|analyst|technician|engineer)\b', re.I), 84, 'systems support'),
+    (re.compile(r'\b(?:it|information\s+technology)\s+technician\b', re.I), 78, 'it technician'),
+    (re.compile(r'\bend\s*user\s+(?:support|computing|services)\b', re.I), 78, 'end user support'),
+    (re.compile(r'\bit\s+operations\s+(?:technician|specialist|analyst|engineer)\b', re.I), 82, 'it operations'),
 )
 
 _HARD_SENIORITY = re.compile(

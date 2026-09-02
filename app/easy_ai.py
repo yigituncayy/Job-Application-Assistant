@@ -346,6 +346,7 @@ def _salary_facts(location: str = "") -> list[str]:
         from app.country_pay import (
             annual_for,
             country_of,
+            hourly_from_annual,
             monthly_from_annual,
         )
 
@@ -355,33 +356,43 @@ def _salary_facts(location: str = "") -> list[str]:
 
     annual: Any
     monthly: Any
+    hourly: Any = None
     if country:
         # The same table the preset and the external engine read, so the model
         # can never quote a different figure than the deterministic path would.
         annual, currency = annual_for(country)
         monthly = monthly_from_annual(annual, currency)
+        hourly = hourly_from_annual(annual, currency)
     else:
         rules = _answer_rules()
         monthly = rules.get("salary_monthly_eur")
         annual = rules.get("salary_annual_eur")
+        try:
+            hourly = hourly_from_annual(int(annual), currency)
+        except (TypeError, ValueError):
+            hourly = None
 
     lines: list[str] = []
     if monthly not in (None, ""):
         lines.append(f"- Expected gross MONTHLY salary: {monthly} {currency}")
     if annual not in (None, ""):
         lines.append(f"- Expected gross ANNUAL salary: {annual} {currency}")
+    if hourly not in (None, ""):
+        lines.append(f"- Expected gross HOURLY rate: {hourly} {currency}")
     if lines:
         lines.append(
             "- Any question about pay expectation, desired or current salary, "
             "or compensation - in ANY language and ANY wording - is answered "
-            "from these two figures: the annual one when the question says "
-            "annual/yearly/per year, otherwise the monthly one. Answer with "
+            "from these figures: the annual one when the question says "
+            "annual/yearly/per year, the hourly one when it says hourly/per "
+            "hour, otherwise the monthly one. Answer with "
             "digits only unless a currency or a period is explicitly asked "
-            "for. Never reply UNKNOWN to a monthly or annual pay question."
+            "for. Never reply UNKNOWN to a pay question that names one of "
+            "those three periods."
         )
         lines.append(
-            "- An HOURLY or DAILY rate is NOT settled: reply UNKNOWN for "
-            "those, so the applicant is asked."
+            "- A DAILY rate is NOT settled: reply UNKNOWN for that one, so "
+            "the applicant is asked."
         )
     return lines
 
@@ -456,6 +467,22 @@ def _facts_block(profile: dict[str, Any], location: str = "") -> str:
         "eu_work_authorization": "Already authorised to work in the EU",
         "eu_sponsorship_required": "Requires visa sponsorship",
     }
+    # The two legal keys are named for the EU because that is where this bot
+    # started applying. A model reading "authorised to work in the EU: No"
+    # learns nothing about a New York role, so the same fact is restated
+    # without a region: a Turkish citizen resident in Istanbul, authorised in
+    # Türkiye and nowhere else.
+    legal_lines = [
+        "- Country of citizenship and residence: Türkiye (Turkish citizen, "
+        "living in Istanbul).",
+        "- Authorised to work WITHOUT sponsorship in: Türkiye only. Not in "
+        "the EU, the United Kingdom, the United States or Canada.",
+        "- Requires visa sponsorship / a work permit for ANY role outside "
+        "Türkiye, including the United States (H-1B and similar) and Canada. "
+        "A question asking whether a permit or sponsorship is NEEDED is "
+        "answered Yes; a question asking whether the applicant IS authorised, "
+        "holds a permit, or is a citizen or permanent resident is answered No.",
+    ]
     lines = []
     for key, title in readable.items():
         if key not in profile:
@@ -466,6 +493,7 @@ def _facts_block(profile: dict[str, Any], location: str = "") -> str:
         text = str(value).strip()
         if text:
             lines.append(f"- {title}: {text}")
+    lines.extend(legal_lines)
     lines.extend(_personal_facts())
     lines.extend(_career_facts())
     lines.extend(_salary_facts(location))

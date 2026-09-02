@@ -138,6 +138,39 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     return ""
 
 
+#: Verbs that turn a permit question from "do you hold one" into "do you need
+#: one". The two have OPPOSITE truthful answers for this applicant, and the
+#: engine used to answer both from the work-authorization rule: a live Spanish
+#: application was told "No" to "Do you require support for a work permit for
+#: the country you're applying for?", which reads as needing no sponsorship at
+#: all. That row is still in external_local_memory.db as VERIFIED.
+_PERMIT_NEED_VERBS: tuple[str, ...] = (
+    "require", "requires", "will you require", "do you require",
+    "need", "needs", "do you need", "will you need",
+    "benotigen", "benötigen", "brauchen", "nodig", "besoin",
+    "gerekiyor", "ihtiyac", "ihtiyaç",
+)
+
+#: The thing being needed. "support" is deliberately absent: an IT Support
+#: role would match it in any sentence.
+_PERMIT_NOUNS: tuple[str, ...] = (
+    "work permit", "work visa", "residence permit", "visa",
+    "sponsorship", "work authorization", "work authorisation",
+    "arbeitserlaubnis", "werkvergunning", "calisma izni", "çalışma izni",
+)
+
+
+def _asks_whether_a_permit_is_needed(text: str) -> bool:
+    """True for "do you NEED a permit", false for "do you HOLD one"."""
+    probe = normalize_text(text)
+    if not probe:
+        return False
+    return (
+        any(normalize_text(verb) in probe for verb in _PERMIT_NEED_VERBS)
+        and any(normalize_text(noun) in probe for noun in _PERMIT_NOUNS)
+    )
+
+
 def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] | None = None) -> str:
     """Return intent from the current field's own wording before nearby context.
 
@@ -157,7 +190,9 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "CITIZENSHIP_COUNTRY_DETAIL"
     if has("if you selected other", "if selected other", "if other", "specify your country", "country of residence below", "please specify your country", "other country"):
         return "RESIDENCE_COUNTRY_DETAIL"
-    if has("legally authorized to work", "legally authorised to work", "authorized to work", "authorised to work", "eligible to work", "right to work", "work permit", "work authorization", "work authorisation", "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung") and not has("sponsor", "visa sponsorship", "sponsorship"):
+    if _asks_whether_a_permit_is_needed(own):
+        return "VISA_SPONSORSHIP"
+    if has("legally authorized to work", "legally authorised to work", "authorized to work", "authorised to work", "eligible to work", "right to work", "work permit", "work authorization", "work authorisation", "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung", "legally entitled to work", "entitled to work", "legal right to work", "lawfully authorized to work", "legally able to work", "permanent resident", "citizen or permanent resident") and not has("sponsor", "visa sponsorship", "sponsorship"):
         return "WORK_AUTHORIZATION"
     if has("visa sponsorship", "require sponsorship", "need sponsorship", "sponsorship", "work visa", "employer sponsorship", "visa support", "sponsor you"):
         return "VISA_SPONSORSHIP"
@@ -654,17 +689,30 @@ def classify_intent(
     )):
         return "RESIDENCE_COUNTRY_DETAIL"
 
+    if _asks_whether_a_permit_is_needed(text):
+        return "VISA_SPONSORSHIP"
+
     if _contains_any(text, (
         "legally authorized to work", "legally authorised to work",
         "authorized to work", "authorised to work", "eligible to work",
         "right to work", "work permit", "work authorization", "work authorisation",
         "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung",
+        # North American wordings. An American or Canadian form rarely says
+        # "authorized to work" -- it asks whether you are entitled to work, or
+        # whether you are a citizen or permanent resident. Both are the same
+        # question, and both are answered No from the same policy fact.
+        "legally entitled to work", "entitled to work", "legal right to work",
+        "lawfully authorized to work", "legally able to work",
+        "permanent resident", "citizen or permanent resident",
     )) and not _contains_any(text, ("sponsor", "visa sponsorship", "sponsorship")):
         return "WORK_AUTHORIZATION"
 
     if _contains_any(text, (
         "visa sponsorship", "require sponsorship", "need sponsorship", "sponsorship",
         "work visa", "employer sponsorship", "visa support", "sponsor you",
+        # US forms name the petition instead of the word sponsorship.
+        # normalize_text strips the hyphen, so "H-1B" arrives as "h 1b".
+        "h 1b", "h1b", "employment visa status", "immigration status sponsorship",
     )):
         return "VISA_SPONSORSHIP"
 
@@ -1138,10 +1186,27 @@ def no_option(options: list[str]) -> str | None:
 
 
 def neutral_demographic_option(options: list[str]) -> str | None:
+    """The explicit non-disclosure choice, in the words the ATS actually uses.
+
+    American forms carry EEO, veteran-status and Section 503 disability
+    sections on nearly every application, and their non-disclosure option is
+    almost never worded "Prefer not to say": Greenhouse writes "I don't wish
+    to answer", the federal disability form writes "I do not want to answer",
+    and Workday writes "I do not wish to self-identify". None of those matched,
+    so a REQUIRED demographic had no answer and stopped the run on a question
+    that exists precisely so it can be declined.
+    """
     return _match_any(options, (
         "Prefer not to say", "Prefer not to answer", "I prefer not to answer",
         "Decline to self-identify", "Decline to answer", "Choose not to disclose",
         "Do not wish to disclose", "Rather not say", "Not disclosed",
+        "I don't wish to answer", "I do not wish to answer",
+        "I don't want to answer", "I do not want to answer",
+        "I do not wish to self-identify", "I don't wish to self-identify",
+        "I choose not to self-identify", "Choose not to self-identify",
+        "I decline to self-identify", "Decline to state",
+        "Prefer not to disclose", "I prefer not to disclose",
+        "I don't wish to disclose", "I do not wish to disclose",
         "Wolę nie odpowiadać", "Ich möchte keine Angabe machen",
         "Keine Angabe", "Liever niet zeggen", "Je préfère ne pas répondre",
     ))
@@ -1334,6 +1399,8 @@ from app.country_pay import COUNTRY_ALIASES as _EUROPE_COUNTRY_ALIASES
 from app.country_pay import COUNTRY_ANNUAL_SALARY as _LOW_SALARY_ANNUAL
 from app.country_pay import convert as _convert_currency
 from app.country_pay import currency_in_question as _currency_in_question
+from app.country_pay import hourly_from_annual as _hourly_from_annual
+from app.country_pay import monthly_from_annual as _monthly_from_annual
 
 def _role_country_hint(job: dict[str, Any] | None, question: str = "") -> str:
     """Return a conservative role-country token for policy decisions.
@@ -1348,10 +1415,10 @@ def _role_country_hint(job: dict[str, Any] | None, question: str = "") -> str:
         _text(question),
         _text(str(job.get("description") or "")[:1200]),
     ]
-    markers = [
-        *_EUROPE_COUNTRY_ALIASES.items(),
-        ("united states", ("united states", "usa", "u s", "new york", "california")),
-    ]
+    # The shared table now carries the United States and Canada with their own
+    # city/state aliases, so this no longer keeps a private American list that
+    # named a country the salary table could not price.
+    markers = list(_EUROPE_COUNTRY_ALIASES.items())
     def has_alias(probe: str, alias: str) -> bool:
         token = normalize_text(alias)
         return bool(token and re.search(rf"(?:^|\s){re.escape(token)}(?:$|\s)", probe))
@@ -1374,22 +1441,21 @@ def _role_country_hint(job: dict[str, Any] | None, question: str = "") -> str:
 
 
 def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[int, str]:
+    """Read the period out of the question and divide the annual figure by it.
+
+    The two divisions are the shared table's own, so an hourly answer here and
+    an hourly answer from the Easy Apply path cannot round differently for the
+    same country.
+    """
     q = normalize_text(question)
-    if any(token in q for token in ("hourly", "per hour", "hour rate", "hourly rate")):
-        raw = annual / 2080
-        step = 5 if currency in {"HUF", "ISK", "RSD", "AMD", "UAH", "TRY"} else 1
-        return max(step, int(round(raw / step) * step)), "hourly"
+    if any(token in q for token in (
+        "hourly", "per hour", "an hour", "hour rate", "hourly rate",
+    )):
+        return _hourly_from_annual(annual, currency), "hourly"
     if any(token in q for token in ("annual", "yearly", "per year", "per annum", "gross year", "year gross")):
         return int(annual), "annual"
     if any(token in q for token in ("monthly", "per month", "month gross", "month net", "a month")):
-        raw = annual / 12
-        if currency in {"HUF", "ISK", "RSD", "AMD", "UAH", "TRY", "ALL", "MKD"}:
-            step = 5_000
-        elif currency in {"CZK", "DKK", "NOK", "SEK", "PLN", "RON", "BGN", "MDL", "GEL", "AZN", "BYN"}:
-            step = 100
-        else:
-            step = 50
-        return max(step, int(round(raw / step) * step)), "monthly"
+        return _monthly_from_annual(annual, currency), "monthly"
     return int(annual), "annual"
 
 
@@ -1818,7 +1884,10 @@ def policy_action(
         # An unconvertible currency returns None so the question falls through
         # to the model or to the user. One extra prompt is cheap; misstating the
         # applicant's terms to a real employer is not.
-        wanted = _currency_in_question(question)
+        # A bare "$" is settled by the role's own currency: on a Toronto form
+        # it means CAD, and converting the CAD figure to USD would understate
+        # the ask by a third.
+        wanted = _currency_in_question(question, local_currency=currency)
         if wanted and wanted != currency:
             converted = _convert_currency(annual, currency, wanted)
             if converted is None:

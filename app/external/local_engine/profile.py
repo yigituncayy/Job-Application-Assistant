@@ -32,6 +32,14 @@ COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
     "poland": ("poland", "polska"),
     "czechia": ("czechia", "czech republic", "cesko"),
     "turkiye": ("turkiye", "turkey", "türkiye"),
+    # This table names the SCOPE a learned answer is filed under, so a missing
+    # country is not merely a lookup miss: every unrecognised location shares
+    # the single bucket "unknown", and a work-authorization answer learned for
+    # one country would be replayed for another. It is deliberately separate
+    # from app/country_pay.py's richer table -- matching here is a bare
+    # substring, so "us" would match Belarus and Aarhus.
+    "united states": ("united states", "united states of america", "usa"),
+    "canada": ("canada",),
 }
 
 
@@ -80,7 +88,8 @@ class ProfileStore:
             for key, value in self.data.get("skills_years", {}).items()
         }
 
-    def country_from_text(self, value: str) -> str:
+    @staticmethod
+    def country_from_text(value: str) -> str:
         normalized = normalize_text(value)
         for canonical, aliases in COUNTRY_ALIASES.items():
             if any(normalize_text(alias) in normalized for alias in aliases):
