@@ -49,7 +49,7 @@ from app.tech_dictionary import (  # noqa: E402
 def advert(**overrides) -> AdvertFit:
     """An AdvertFit with everything filled in, so tests only state what matters."""
     fields = dict(job_id="1", title="", company="", country="", mode="",
-                  family="Diğer", level="Orta", captured_at="")
+                  family="Other", level="Mid", captured_at="")
     fields.update(overrides)
     return AdvertFit(**fields)
 
@@ -108,7 +108,7 @@ class TestAliases(unittest.TestCase):
                               f"{name} is in unknown category {category!r}")
 
     def test_category_labels_are_translated(self):
-        self.assertEqual(category_label("Security"), "Güvenlik")
+        self.assertEqual(category_label("Security"), "Security")
         self.assertEqual(category_label("Nonexistent"), "Nonexistent")
 
 
@@ -186,33 +186,33 @@ class TestLocation(unittest.TestCase):
 
 class TestClassification(unittest.TestCase):
     def test_families(self):
-        self.assertEqual(title_family("Senior Network Engineer"), "Ağ")
+        self.assertEqual(title_family("Senior Network Engineer"), "Network")
         self.assertEqual(title_family("DevOps Engineer"), "Cloud / DevOps")
-        self.assertEqual(title_family("IT Support Specialist"), "Destek / Helpdesk")
-        self.assertEqual(title_family("Data Engineer"), "Veri")
-        self.assertEqual(title_family("Sistem Uzmanı"), "Sistem Yönetimi")
-        self.assertEqual(title_family("Marketing Lead"), "Diğer")
+        self.assertEqual(title_family("IT Support Specialist"), "Support / Helpdesk")
+        self.assertEqual(title_family("Data Engineer"), "Data")
+        self.assertEqual(title_family("Sistem Uzmanı"), "System / Infrastructure")
+        self.assertEqual(title_family("Marketing Lead"), "Other")
 
     def test_a_specific_marker_beats_the_generic_one(self):
         # "System Engineer" alone is system administration; traction is not.
-        self.assertEqual(title_family("System Engineer"), "Sistem Yönetimi")
+        self.assertEqual(title_family("System Engineer"), "System / Infrastructure")
         self.assertEqual(title_family("Traction System Engineer"),
-                         "Gömülü / Endüstriyel")
+                         "Embedded / Industrial")
 
     def test_the_body_classifies_a_title_that_says_nothing(self):
         # The body only votes through its strongest markers, so it decides the
         # vague titles and leaves a clear one ("Systems Engineer") alone.
         body = "You will own spacecraft avionics and satellite platform design."
-        self.assertEqual(title_family("Technical Specialist"), "Diğer")
+        self.assertEqual(title_family("Technical Specialist"), "Other")
         self.assertEqual(title_family("Technical Specialist", body),
-                         "Gömülü / Endüstriyel")
-        self.assertEqual(title_family("Systems Engineer", body), "Sistem Yönetimi")
+                         "Embedded / Industrial")
+        self.assertEqual(title_family("Systems Engineer", body), "System / Infrastructure")
 
     def test_seniority(self):
-        self.assertEqual(seniority("Senior Systems Engineer"), "Kıdemli")
-        self.assertEqual(seniority("Junior DevOps Engineer"), "Başlangıç")
+        self.assertEqual(seniority("Senior Systems Engineer"), "Senior")
+        self.assertEqual(seniority("Junior DevOps Engineer"), "Junior")
         self.assertEqual(seniority("Lead Platform Engineer"), "Lead / Principal")
-        self.assertEqual(seniority("Head of Infrastructure"), "Yönetici")
+        self.assertEqual(seniority("Head of Infrastructure"), "Manager")
         self.assertEqual(seniority("Systems Engineer"), "Orta")
         self.assertEqual(seniority(""), "Belirsiz")
 
@@ -377,7 +377,7 @@ class TestCategoryRollup(unittest.TestCase):
     def test_strongest_demand_comes_first(self):
         rows = self.build().categories()
         self.assertEqual(rows[0].key, "CI/CD")
-        self.assertEqual(rows[0].label, "CI/CD ve Sürüm")
+        self.assertEqual(rows[0].label, "CI/CD & Release")
 
 
 class TestUnknownTerm(unittest.TestCase):

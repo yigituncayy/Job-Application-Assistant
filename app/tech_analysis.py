@@ -31,6 +31,13 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[1]
 _LINKEDIN_DB = _ROOT / "data" / "linkedin_apply.db"
 _EXTERNAL_DB = _ROOT / "data" / "external_local_memory.db"
+#: The external engine's own job table. Advert bodies land in
+#: linkedin_apply.db.job_descriptions whichever engine captured them, but only
+#: the Easy Apply engine also writes to that database's ``jobs`` table. 128 of
+#: 206 captured adverts therefore had no title and no company at all, which
+#: sent two thirds of them into the "Other" family and made the per-role view
+#: useless. Every one of those 128 is described here.
+_TRACKING_DB = _ROOT / "data" / "external_apply.db"
 _PROFILE = _ROOT / "app" / "external" / "profile.json"
 
 #: The vocabulary lives in its own module so it can be edited - and extended
@@ -232,6 +239,32 @@ class UnknownTerm:
 
 
 @dataclass
+class RoleDemand:
+    """One job family and the stack its adverts ask for.
+
+    ``wanted`` counts ADVERTS, not mentions: a technology named five times in
+    one advert still counts once, so the percentage means "share of these
+    adverts that asked for it" rather than how wordy the advert was.
+    """
+
+    family: str
+    adverts: int = 0
+    titles: Counter = field(default_factory=Counter)
+    countries: Counter = field(default_factory=Counter)
+    levels: Counter = field(default_factory=Counter)
+    wanted: Counter = field(default_factory=Counter)
+    missing: Counter = field(default_factory=Counter)
+    #: (technology, adverts asking, percent of this family) - filled by roles()
+    top: list[tuple[str, int, int]] = field(default_factory=list)
+    #: Years the applicant can show for each technology in ``top``.
+    have_years: dict[str, float | None] = field(default_factory=dict)
+
+    def summary(self, limit: int = 8) -> str:
+        """The one-line answer: "Network Engineer wants X, Y, Z"."""
+        return ", ".join(name for name, _, _ in self.top[:limit])
+
+
+@dataclass
 class CategoryScore:
     """A whole area of work, rolled up from the technologies inside it."""
 
@@ -303,6 +336,47 @@ class Analysis:
             score.demand = round(score.demand, 1)
             score.gap = round(score.gap, 1)
         return sorted(rows, key=lambda score: -score.demand)
+
+    def roles(self, *, min_adverts: int = 2, top: int = 14) -> list[RoleDemand]:
+        """What each kind of role actually asks for.
+
+        The gap tables answer "what should I learn next" across the whole
+        market at once, which blurs the thing that decides where to apply: a
+        Network Engineer advert and a System Administrator advert want
+        different stacks, and a technology that looks like a small gap overall
+        can be in nearly every advert of one family.
+
+        Rolled up per job family, so each row reads the way the question is
+        actually asked -- "Network Engineer adverts want ..." -- with the share
+        of that family's adverts naming each technology.
+        """
+        buckets: dict[str, RoleDemand] = {}
+        for fit in self.fits:
+            family = fit.family or "Other"
+            role = buckets.setdefault(family, RoleDemand(family=family))
+            role.adverts += 1
+            role.titles[fit.title.strip()] += 1
+            if fit.country:
+                role.countries[fit.country] += 1
+            if fit.level:
+                role.levels[fit.level] += 1
+            for name in dict.fromkeys(fit.wanted):
+                role.wanted[name] += 1
+            for name in dict.fromkeys(fit.missing):
+                role.missing[name] += 1
+
+        rows = [role for role in buckets.values() if role.adverts >= min_adverts]
+        for role in rows:
+            role.top = [
+                (name, count, round(100.0 * count / role.adverts))
+                for name, count in role.wanted.most_common(top)
+            ]
+            role.have_years = {
+                name: self.demand[name].my_years
+                for name, _, _ in role.top
+                if name in self.demand
+            }
+        return sorted(rows, key=lambda role: -role.adverts)
 
     def off_target(self) -> list[AdvertFit]:
         return [item for item in self.fits if item.off_target]
@@ -389,9 +463,9 @@ def title_family(title: str, body: str = "") -> str:
     """
     low = re.sub(r"\s+", " ", str(title or "")).casefold()
     if not low:
-        return "Diğer"
+        return "Other"
     text = re.sub(r"\s+", " ", str(body or "")).casefold()[:6000]
-    best, best_score = "Diğer", 0
+    best, best_score = "Other", 0
     for family, markers in JOB_FAMILIES:
         score = 0
         for weight, marker in markers:
@@ -967,11 +1041,38 @@ def collect() -> Analysis:
         entry.my_years = mine.get(name)
 
     # 1. Advert bodies, with whatever the job table knows about each of them.
+    #
+    # The external engine records its jobs in a database of its own, so an
+    # advert it captured arrives here with an empty title. Read that table once
+    # and fill the gaps rather than classifying two thirds of the corpus as
+    # "Other".
+    external_meta: dict[str, tuple[str, str, str]] = {}
+    tracking = _connect(_TRACKING_DB)
+    if tracking is not None:
+        try:
+            for row in _query(
+                tracking,
+                "SELECT linkedin_job_id, COALESCE(title,''), COALESCE(company,''), "
+                "COALESCE(location,'') FROM external_jobs",
+            ):
+                external_meta[str(row[0])] = (str(row[1]), str(row[2]), str(row[3]))
+        finally:
+            try:
+                tracking.close()
+            except Exception:
+                pass
+
     adverts = 0
     for job_id, title, company, location, stored_country, body, captured_at in _query(
         linkedin, _ADVERT_SQL
     ):
         adverts += 1
+        if not str(title).strip():
+            fallback = external_meta.get(str(job_id))
+            if fallback:
+                title = title or fallback[0]
+                company = company or fallback[1]
+                location = location or fallback[2]
         corpus.append((str(body), str(title), str(company)))
         family = title_family(title, body)
         level = seniority(title)

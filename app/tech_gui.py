@@ -61,7 +61,7 @@ class TechWindow(tk.Toplevel):
 
     def __init__(self, master: tk.Misc | None = None) -> None:
         super().__init__(master)
-        self.title("Teknoloji ve Beceri Açığı Analizi")
+        self.title("Technology & Skill Gap Analysis")
         self.geometry("1180x760")
         self.minsize(980, 620)
         self.configure(bg=BG)
@@ -146,15 +146,15 @@ class TechWindow(tk.Toplevel):
     def _build(self) -> None:
         head = ttk.Frame(self, style="T.TFrame", padding=(18, 16, 18, 10))
         head.pack(fill="x")
-        ttk.Label(head, text="Teknoloji ve Beceri Açığı Analizi",
+        ttk.Label(head, text="Technology & Skill Gap Analysis",
                   style="H1.TLabel").pack(side="left")
 
         buttons = ttk.Frame(head, style="T.TFrame")
         buttons.pack(side="right")
-        self.refresh_button = ttk.Button(buttons, text="Yenile", style="Go.TButton",
+        self.refresh_button = ttk.Button(buttons, text="Refresh", style="Go.TButton",
                                          command=self.refresh)
         self.refresh_button.pack(side="left", padx=(0, 6))
-        ttk.Button(buttons, text="HTML rapor", style="T.TButton",
+        ttk.Button(buttons, text="HTML report", style="T.TButton",
                    command=self._open_html).pack(side="left", padx=3)
         ttk.Button(buttons, text="JSON", style="T.TButton",
                    command=lambda: self._export("json")).pack(side="left", padx=3)
@@ -168,13 +168,15 @@ class TechWindow(tk.Toplevel):
         book.pack(fill="both", expand=True, padx=18, pady=(0, 8))
         self.book = book
 
-        self.tab_summary = self._tab(book, "Özet")
-        self.tab_gaps = self._tab(book, "Açıklar")
-        self.tab_strong = self._tab(book, "Güçlü yönler")
-        self.tab_jobs = self._tab(book, "İlanlar")
-        self.tab_dict = self._tab(book, "Sözlük")
+        self.tab_summary = self._tab(book, "Summary")
+        self.tab_roles = self._tab(book, "Roles")
+        self.tab_gaps = self._tab(book, "Gaps")
+        self.tab_strong = self._tab(book, "Strengths")
+        self.tab_jobs = self._tab(book, "Adverts")
+        self.tab_dict = self._tab(book, "Dictionary")
 
         self._build_summary()
+        self._build_roles()
         self._build_gaps()
         self._build_strong()
         self._build_jobs()
@@ -241,19 +243,19 @@ class TechWindow(tk.Toplevel):
         ttk.Label(top, text="ALAN ALAN NEREDE DURUYORSUN",
                   style="H2.TLabel").pack(anchor="w", pady=(0, 6))
         self.tree_categories = self._tree(top, (
-            ("label", "Alan", 210, "w"),
-            ("demand", "Talep", 90, "e"),
-            ("covered", "Sende", 90, "e"),
+            ("label", "Area", 210, "w"),
+            ("demand", "Demand", 90, "e"),
+            ("covered", "You have", 90, "e"),
             ("coverage", "Kapsam", 90, "e"),
-            ("gap", "Toplam açık", 110, "e"),
+            ("gap", "Total gap", 110, "e"),
         ), height=10)
 
         bottom = ttk.Frame(self.tab_summary, style="T.TFrame", padding=(0, 14, 0, 0))
         bottom.pack(fill="both", expand=True)
         self.mini: dict[str, ttk.Treeview] = {}
         for index, (key, label) in enumerate(
-            (("countries", "Ülke"), ("levels", "Kıdem"),
-             ("languages", "İstenen dil"), ("modes", "Çalışma şekli"))
+            (("countries", "Country"), ("levels", "Seniority"),
+             ("languages", "Language asked"), ("modes", "Work mode"))
         ):
             column = ttk.Frame(bottom, style="T.TFrame")
             column.grid(row=0, column=index, sticky="nsew", padx=(0 if not index else 10, 0))
@@ -261,70 +263,146 @@ class TechWindow(tk.Toplevel):
                 anchor="w", pady=(0, 6))
             self.mini[key] = self._tree(column, (
                 ("name", label, 150, "w"),
-                ("count", "İlan", 60, "e"),
+                ("count", "Adverts", 60, "e"),
             ), height=7)
         bottom.columnconfigure((0, 1, 2, 3), weight=1)
+
+    def _build_roles(self) -> None:
+        """What each kind of role asks for.
+
+        The gap table ranks the whole market at once, which blurs the thing
+        that decides where to apply: a Network Engineer advert and a Support
+        advert want different stacks, and a technology that looks like a minor
+        gap overall can be in nearly every advert of one family.
+        """
+        ttk.Label(
+            self.tab_roles,
+            text="What each kind of role actually asks for. Percentages are the "
+                 "share of that role's adverts naming the technology, counted "
+                 "once per advert. Expand a role to see it.",
+            style="Dim.TLabel",
+        ).pack(anchor="w", pady=(0, 8))
+
+        holder = ttk.Frame(self.tab_roles, style="T.TFrame")
+        holder.pack(fill="both", expand=True)
+        tree = ttk.Treeview(
+            holder,
+            columns=("share", "adverts", "mine", "detail"),
+            show="tree headings",
+            height=22,
+            selectmode="browse",
+        )
+        tree.heading("#0", text="Role / technology", anchor="w")
+        tree.column("#0", width=290, anchor="w", stretch=True)
+        for key, heading, width, anchor in (
+            ("share", "Share", 80, "e"),
+            ("adverts", "Adverts", 80, "e"),
+            ("mine", "You have", 90, "e"),
+            ("detail", "Notes", 380, "w"),
+        ):
+            tree.heading(key, text=heading, anchor=anchor)
+            tree.column(key, width=width, anchor=anchor, stretch=(anchor == "w"))
+        bar = ttk.Scrollbar(holder, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=bar.set)
+        tree.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+        for tag, colour in (("ok", OK), ("mid", MID), ("bad", BAD), ("dim", DIM)):
+            tree.tag_configure(tag, foreground=colour)
+        tree.tag_configure("role", foreground=ACCENT, font=("Segoe UI", 9, "bold"))
+        self.tree_roles = tree
+
+    def _fill_roles(self, analysis: Analysis) -> None:
+        tree = self.tree_roles
+        self._clear(tree)
+        for role in analysis.roles():
+            titles = ", ".join(name for name, _ in role.titles.most_common(3) if name)
+            parent = tree.insert(
+                "", "end",
+                text=f"{role.family}  ({role.adverts})",
+                values=("", role.adverts, "", titles[:110]),
+                tags=("role",),
+                open=(role.adverts >= 10),
+            )
+            for name, count, share in role.top:
+                years = role.have_years.get(name)
+                # Red is not "you are bad at this" -- it is "this role asks for
+                # it and you have nothing recorded", which is the only row here
+                # that should pull the eye.
+                if years:
+                    tag = "ok" if years >= 3 else "mid"
+                    mine = f"{years:g}y"
+                    note = ""
+                else:
+                    tag = "bad"
+                    mine = "-"
+                    note = "not in your records"
+                tree.insert(
+                    parent, "end",
+                    text=f"    {name}",
+                    values=(f"{share}%", f"{count}/{role.adverts}", mine, note),
+                    tags=(tag,),
+                )
 
     def _build_gaps(self) -> None:
         bar = ttk.Frame(self.tab_gaps, style="T.TFrame")
         bar.pack(fill="x", pady=(0, 8))
-        ttk.Label(bar, text="Filtrele:", style="T.TLabel").pack(side="left")
+        ttk.Label(bar, text="Filter:", style="T.TLabel").pack(side="left")
         self.gap_filter = ttk.Entry(bar, style="T.TEntry", width=28)
         self.gap_filter.pack(side="left", padx=8)
         self.gap_filter.bind("<KeyRelease>", lambda _event: self._apply_gap_filter())
         ttk.Label(
             bar,
-            text="Açık = talep × eksik kaldığın kadar · \"kayıtsız\" = hiçbir "
-                 "kaydında geçmiyor, bilmiyorsun demek değil",
+            text="Gap = demand x how far short you are - \"none recorded\" means it "
+                 "appears in none of your records, not that you cannot do it",
             style="Dim.TLabel",
         ).pack(side="left", padx=(14, 0))
 
         self.tree_gaps = self._tree(self.tab_gaps, (
-            ("name", "Teknoloji", 190, "w"),
-            ("mine", "Sende", 90, "e"),
-            ("demand", "Talep", 75, "e"),
-            ("must", "Zorunlu", 80, "e"),
-            ("need", "İstenen", 80, "e"),
-            ("gap", "Açık", 75, "e"),
-            ("partners", "Yanında istenenler", 250, "w"),
-            ("category", "Alan", 150, "w"),
+            ("name", "Technology", 190, "w"),
+            ("mine", "You have", 90, "e"),
+            ("demand", "Demand", 75, "e"),
+            ("must", "Required in", 80, "e"),
+            ("need", "Asked", 80, "e"),
+            ("gap", "Gap", 75, "e"),
+            ("partners", "Asked alongside", 250, "w"),
+            ("category", "Area", 150, "w"),
         ), height=20)
 
     def _build_strong(self) -> None:
         ttk.Label(
             self.tab_strong,
-            text="Piyasanın istediği ve senin zaten karşıladığın alanlar — "
-                 "CV'de öne çıkarılacaklar bunlar.",
+            text="What the market asks for and you already cover - these are the "
+                 "things to lead with on the CV.",
             style="Dim.TLabel",
         ).pack(anchor="w", pady=(0, 8))
         self.tree_strong = self._tree(self.tab_strong, (
-            ("name", "Teknoloji", 220, "w"),
+            ("name", "Technology", 220, "w"),
             ("mine", "Deneyimin", 110, "e"),
-            ("demand", "Talep", 90, "e"),
-            ("adverts", "İlan", 70, "e"),
+            ("demand", "Demand", 90, "e"),
+            ("adverts", "Adverts", 70, "e"),
             ("questions", "Soru", 70, "e"),
-            ("category", "Alan", 180, "w"),
+            ("category", "Area", 180, "w"),
         ), height=20)
 
     def _build_jobs(self) -> None:
         bar = ttk.Frame(self.tab_jobs, style="T.TFrame")
         bar.pack(fill="x", pady=(0, 8))
-        ttk.Label(bar, text="Filtrele:", style="T.TLabel").pack(side="left")
+        ttk.Label(bar, text="Filter:", style="T.TLabel").pack(side="left")
         self.job_filter = ttk.Entry(bar, style="T.TEntry", width=28)
         self.job_filter.pack(side="left", padx=8)
         self.job_filter.bind("<KeyRelease>", lambda _event: self._apply_job_filter())
-        ttk.Label(bar, text="Çift tıkla → ilanı LinkedIn'de aç",
+        ttk.Label(bar, text="Double-click to open the advert on LinkedIn",
                   style="Dim.TLabel").pack(side="left", padx=(14, 0))
 
         self.tree_jobs = self._tree(self.tab_jobs, (
-            ("title", "İlan", 260, "w"),
-            ("company", "Şirket", 150, "w"),
+            ("title", "Advert", 260, "w"),
+            ("company", "Company", 150, "w"),
             ("where", "Yer", 130, "w"),
-            ("family", "Alan", 130, "w"),
-            ("level", "Kıdem", 100, "w"),
+            ("family", "Area", 130, "w"),
+            ("level", "Seniority", 100, "w"),
             ("fit", "Uyum", 70, "e"),
-            ("matched", "Eşleşen", 80, "e"),
-            ("missing", "Sende olmayanlar", 260, "w"),
+            ("matched", "Matched", 80, "e"),
+            ("missing", "You are missing", 260, "w"),
         ), height=20)
         self.tree_jobs.bind("<Double-1>", self._open_job)
 
@@ -338,27 +416,27 @@ class TechWindow(tk.Toplevel):
         # -- left: what the miner found ------------------------------------ #
         left = ttk.Frame(panes, style="T.TFrame")
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
-        ttk.Label(left, text="SÖZLÜKTE OLMAYAN SIK TERİMLER",
+        ttk.Label(left, text="FREQUENT TERMS NOT IN THE DICTIONARY",
                   style="H2.TLabel").pack(anchor="w", pady=(0, 4))
         ttk.Label(
             left,
-            text="İlanların kullandığı ama sözlüğün tanımadığı terimler. "
-                 "Bir alan seç ve ekle; bir sonraki analizde normal bir "
-                 "teknoloji gibi sayılır.",
+            text="Terms the adverts use that the dictionary does not know. Pick a "
+                 "category and add one; the next analysis counts it like any "
+                 "other technology.",
             style="Dim.TLabel", wraplength=520, justify="left",
         ).pack(anchor="w", pady=(0, 8))
 
         self.tree_unknown = self._tree(left, (
             ("term", "Terim", 150, "w"),
-            ("count", "İlan", 55, "e"),
-            ("example", "Örnek ilan", 210, "w"),
-            ("context", "Geçtiği satır", 330, "w"),
+            ("count", "Adverts", 55, "e"),
+            ("example", "Example advert", 210, "w"),
+            ("context", "Line it appeared in", 330, "w"),
         ), height=13)
         self.tree_unknown.bind("<<TreeviewSelect>>", self._on_unknown_select)
 
         actions = ttk.Frame(left, style="T.TFrame", padding=(0, 10, 0, 0))
         actions.pack(fill="x")
-        ttk.Label(actions, text="Alan:", style="T.TLabel").pack(side="left")
+        ttk.Label(actions, text="Category:", style="T.TLabel").pack(side="left")
         self.category_choice = tk.StringVar(value=dict(CATEGORIES)["Other"])
         self.category_box = ttk.Combobox(
             actions, textvariable=self.category_choice, state="readonly",
@@ -366,39 +444,39 @@ class TechWindow(tk.Toplevel):
             values=[label for _, label in CATEGORIES],
         )
         self.category_box.pack(side="left", padx=(8, 12))
-        ttk.Button(actions, text="Sözlüğe ekle", style="Go.TButton",
+        ttk.Button(actions, text="Add to dictionary", style="Go.TButton",
                    command=self._add_selected).pack(side="left")
-        ttk.Button(actions, text="Bir daha gösterme", style="T.TButton",
+        ttk.Button(actions, text="Never show again", style="T.TButton",
                    command=self._ignore_selected).pack(side="left", padx=8)
 
         # -- right: what the user has added -------------------------------- #
         right = ttk.Frame(panes, style="T.TFrame")
         right.grid(row=0, column=1, sticky="nsew")
-        ttk.Label(right, text="SENİN EKLEDİKLERİN", style="H2.TLabel").pack(
+        ttk.Label(right, text="YOUR OWN ENTRIES", style="H2.TLabel").pack(
             anchor="w", pady=(0, 4))
         ttk.Label(
             right,
-            text="Bu kayıtlar data/tech_dictionary.json dosyasında tutulur ve "
-                 "yerleşik tablonun üstüne biner.",
+            text="These live in data/tech_dictionary.json and take precedence over "
+                 "the built-in table.",
             style="Dim.TLabel", wraplength=380, justify="left",
         ).pack(anchor="w", pady=(0, 8))
 
         self.tree_user = self._tree(right, (
             ("name", "Terim", 140, "w"),
-            ("category", "Alan", 130, "w"),
+            ("category", "Area", 130, "w"),
             ("aliases", "Takma adlar", 200, "w"),
         ), height=10)
 
         manual = ttk.Frame(right, style="T.TFrame", padding=(0, 10, 0, 0))
         manual.pack(fill="x")
-        ttk.Button(manual, text="Seçileni kaldır", style="T.TButton",
+        ttk.Button(manual, text="Remove selected", style="T.TButton",
                    command=self._remove_selected).pack(side="left")
         ttk.Button(manual, text="Gizlenenleri geri al", style="T.TButton",
                    command=self._restore_ignored).pack(side="left", padx=8)
 
         add = ttk.Frame(right, style="T.TFrame", padding=(0, 12, 0, 0))
         add.pack(fill="x")
-        ttk.Label(add, text="Elle ekle — ad, takma adlar (virgülle), soldaki alan:",
+        ttk.Label(add, text="Add manually - name, aliases (comma separated), category on the left:",
                   style="Dim.TLabel").pack(anchor="w")
         row = ttk.Frame(add, style="T.TFrame", padding=(0, 6, 0, 0))
         row.pack(fill="x")
@@ -406,7 +484,7 @@ class TechWindow(tk.Toplevel):
         self.manual_name.pack(side="left")
         self.manual_aliases = ttk.Entry(row, style="T.TEntry", width=20)
         self.manual_aliases.pack(side="left", padx=6)
-        ttk.Button(row, text="Ekle", style="T.TButton",
+        ttk.Button(row, text="Add", style="T.TButton",
                    command=self._add_manual).pack(side="left")
 
     # -- loading ------------------------------------------------------------ #
@@ -416,7 +494,7 @@ class TechWindow(tk.Toplevel):
         if self._busy:
             return
         self._busy = True
-        self._say("Analiz ediliyor…")
+        self._say("Analysis ediliyor…")
         threading.Thread(target=self._work, daemon=True).start()
         self.after(80, self._poll)
 
@@ -446,25 +524,26 @@ class TechWindow(tk.Toplevel):
 
     def _failed(self, exc: Exception) -> None:
         self._busy = False
-        self._say(f"Analiz başarısız: {type(exc).__name__}: {exc}")
-        messagebox.showerror("Analiz", f"{type(exc).__name__}: {exc}", parent=self)
+        self._say(f"Analysis failed: {type(exc).__name__}: {exc}")
+        messagebox.showerror("Analysis", f"{type(exc).__name__}: {exc}", parent=self)
 
     def _loaded(self, analysis: Analysis) -> None:
         self._busy = False
         self._dictionary_dirty = False
-        self.refresh_button.configure(text="Yenile")
+        self.refresh_button.configure(text="Refresh")
         self.analysis = analysis
         self._fill_cards(analysis)
         self._fill_categories(analysis)
+        self._fill_roles(analysis)
         self._fill_gaps(analysis)
         self._fill_strong(analysis)
         self._fill_jobs(analysis)
         self._fill_dictionary(analysis)
         stray = len(analysis.off_target())
-        note = f" · {stray} ilan alan dışı" if stray else ""
+        note = f" - {stray} adverts off target" if stray else ""
         self._say(
-            f"{analysis.adverts} ilan metni, {analysis.questions} işveren sorusu, "
-            f"{len(tech_analysis.TECHNOLOGIES)} sözlük kaydı{note}"
+            f"{analysis.adverts} advert bodies, {analysis.questions} employer questions, "
+            f"{len(tech_analysis.TECHNOLOGIES)} dictionary entries{note}"
         )
 
     def _say(self, text: str) -> None:
@@ -482,11 +561,11 @@ class TechWindow(tk.Toplevel):
                        if e.demand and (e.my_years or 0) > 0])
         cards = (
             (str(analysis.adverts), "yakalanan ilan"),
-            (str(analysis.questions), "işveren sorusu"),
+            (str(analysis.questions), "employer questions"),
             (str(asked), "talep edilen teknoloji"),
             (f"{covered}/{asked}", "sende olan"),
             (f"%{average}" if scored else "—", "ortalama uyum"),
-            (str(len(analysis.unknown)), "sözlük adayı"),
+            (str(len(analysis.unknown)), "dictionary candidates"),
         )
         for index, (value, label) in enumerate(cards):
             card = ttk.Frame(self.cards, style="Card.TFrame", padding=(16, 10))
@@ -525,13 +604,13 @@ class TechWindow(tk.Toplevel):
         rows = []
         for entry in analysis.ranked_gaps(200):
             years = entry.my_years or 0
-            mine = f"{years:g} yıl" if years else "kayıtsız"
+            mine = f"{years:g}y" if years else "none recorded"
             rows.append((
                 entry.name,
                 mine,
                 f"{entry.demand:g}",
                 f"%{round(entry.must_share * 100)}" if entry.adverts else "—",
-                f"{entry.need_years:g} yıl" if entry.need_years else "—",
+                f"{entry.need_years:g}y" if entry.need_years else "-",
                 f"{entry.gap:g}",
                 ", ".join(name for name, _ in entry.partners.most_common(4)) or "—",
                 tech_analysis.category_label(entry.category),
@@ -548,7 +627,7 @@ class TechWindow(tk.Toplevel):
         for row in self._rows.get("gaps", []):
             if needle and needle not in " ".join(str(cell) for cell in row).casefold():
                 continue
-            tag = "bad" if row[1] == "kayıtsız" else "mid"
+            tag = "bad" if row[1] == "none recorded" else "mid"
             self.tree_gaps.insert("", "end", values=row, tags=(tag,))
 
     def _fill_strong(self, analysis: Analysis) -> None:
@@ -556,7 +635,7 @@ class TechWindow(tk.Toplevel):
         for entry in analysis.strengths(60):
             self.tree_strong.insert("", "end", values=(
                 entry.name,
-                f"{(entry.my_years or 0):g} yıl",
+                f"{(entry.my_years or 0):g}y",
                 f"{entry.demand:g}",
                 entry.adverts,
                 entry.questions,
@@ -568,7 +647,7 @@ class TechWindow(tk.Toplevel):
         for item in analysis.fits:
             where = " · ".join(part for part in (item.country, item.mode) if part) or "—"
             rows.append((
-                item.title or f"İlan {item.job_id}",
+                item.title or f"Advert {item.job_id}",
                 item.company or "—",
                 where,
                 item.family,
@@ -619,7 +698,7 @@ class TechWindow(tk.Toplevel):
         """The highlighted mined term, with the line it was found on."""
         selection = self.tree_unknown.selection()
         if not selection:
-            messagebox.showinfo("Sözlük", "Önce listeden bir terim seç.", parent=self)
+            messagebox.showinfo("Dictionary", "Select a term from the list first.", parent=self)
             return None
         values = self.tree_unknown.item(selection[0], "values")
         context = " ".join(str(value) for value in values[2:])
@@ -634,7 +713,7 @@ class TechWindow(tk.Toplevel):
         guess = suggest_category(
             str(values[0]), " ".join(str(value) for value in values[2:])
         )
-        self.category_choice.set(dict(CATEGORIES).get(guess, "Diğer"))
+        self.category_choice.set(dict(CATEGORIES).get(guess, "Other"))
 
     def _category_key(self) -> str:
         wanted = self.category_choice.get()
@@ -650,7 +729,7 @@ class TechWindow(tk.Toplevel):
         term, _ = picked
         if add_term(term, self._category_key(), (term.casefold(),)):
             self.tree_unknown.delete(term) if self.tree_unknown.exists(term) else None
-            self._after_dictionary_change(f"{term} sözlüğe eklendi")
+            self._after_dictionary_change(f"{term} added to the dictionary")
 
     def _ignore_selected(self) -> None:
         picked = self._selected_term()
@@ -660,40 +739,40 @@ class TechWindow(tk.Toplevel):
         if ignore_term(term):
             if self.tree_unknown.exists(term):
                 self.tree_unknown.delete(term)
-            self._after_dictionary_change(f"{term} bir daha önerilmeyecek")
+            self._after_dictionary_change(f"{term} will not be suggested again")
 
     def _remove_selected(self) -> None:
         selection = self.tree_user.selection()
         if not selection:
-            messagebox.showinfo("Sözlük", "Önce kendi kayıtlarından birini seç.",
+            messagebox.showinfo("Dictionary", "Select one of your own entries first.",
                                 parent=self)
             return
         name = selection[0]
         if remove_term(name):
-            self._after_dictionary_change(f"{name} kaldırıldı")
+            self._after_dictionary_change(f"{name} removed")
 
     def _restore_ignored(self) -> None:
         from app.tech_dictionary import ignored_terms
 
         terms = sorted(ignored_terms())
         if not terms:
-            messagebox.showinfo("Sözlük", "Gizlenmiş terim yok.", parent=self)
+            messagebox.showinfo("Dictionary", "No hidden terms.", parent=self)
             return
         for term in terms:
             unignore_term(term)
-        self._after_dictionary_change(f"{len(terms)} gizlenmiş terim geri alındı")
+        self._after_dictionary_change(f"{len(terms)} hidden terms restored")
 
     def _add_manual(self) -> None:
         name = self.manual_name.get().strip()
         if not name:
-            messagebox.showinfo("Sözlük", "Bir terim adı yaz.", parent=self)
+            messagebox.showinfo("Dictionary", "Type a term name.", parent=self)
             return
         raw = self.manual_aliases.get().strip()
         aliases = tuple(part.strip() for part in raw.split(",") if part.strip())
         if add_term(name, self._category_key(), aliases or (name.casefold(),)):
             self.manual_name.delete(0, "end")
             self.manual_aliases.delete(0, "end")
-            self._after_dictionary_change(f"{name} sözlüğe eklendi")
+            self._after_dictionary_change(f"{name} added to the dictionary")
 
     def _after_dictionary_change(self, message: str) -> None:
         # The numbers on screen were produced by the old dictionary, so mark
@@ -701,7 +780,7 @@ class TechWindow(tk.Toplevel):
         self._dictionary_dirty = True
         self.refresh_button.configure(text="Yenile ●")
         self._fill_user_entries()
-        self._say(f"{message} — sayıların güncellenmesi için Yenile'ye bas.")
+        self._say(f"{message} - press Refresh to update the numbers.")
 
     def _open_job(self, _event: object = None) -> None:
         selection = self.tree_jobs.selection()
@@ -724,10 +803,10 @@ class TechWindow(tk.Toplevel):
             writer = export_json if kind == "json" else export_csv
             path = writer(self.analysis)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("Dışa aktarma", f"{type(exc).__name__}: {exc}",
+            messagebox.showerror("Export", f"{type(exc).__name__}: {exc}",
                                  parent=self)
             return
-        self._say(f"Yazıldı: {path}")
+        self._say(f"Written: {path}")
 
 
 def open_window(master: tk.Misc | None = None) -> TechWindow:

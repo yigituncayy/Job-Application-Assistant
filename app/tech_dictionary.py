@@ -26,23 +26,23 @@ OVERLAY = _ROOT / "data" / "tech_dictionary.json"
 
 #: Category key -> Turkish label, in the order a report should show them.
 CATEGORIES: tuple[tuple[str, str], ...] = (
-    ("OS", "İşletim Sistemi"),
-    ("Virtualisation", "Sanallaştırma"),
-    ("Cloud", "Bulut"),
-    ("Containers", "Konteyner"),
-    ("Automation", "Otomasyon / IaC"),
-    ("CI/CD", "CI/CD ve Sürüm"),
-    ("Dev", "Yazılım Geliştirme"),
-    ("Network", "Ağ"),
-    ("Security", "Güvenlik"),
-    ("Compliance", "Uyumluluk"),
-    ("Ops", "Operasyon / İzleme"),
-    ("Data", "Veri"),
-    ("Hardware", "Donanım"),
-    ("Embedded", "Gömülü / Endüstriyel"),
-    ("Business", "İş Uygulamaları"),
-    ("Practice", "Çalışma Biçimi"),
-    ("Other", "Diğer"),
+    ("OS", "Operating Systems"),
+    ("Virtualisation", "Virtualisation"),
+    ("Cloud", "Cloud"),
+    ("Containers", "Containers"),
+    ("Automation", "Automation / IaC"),
+    ("CI/CD", "CI/CD & Release"),
+    ("Dev", "Software Development"),
+    ("Network", "Network"),
+    ("Security", "Security"),
+    ("Compliance", "Compliance"),
+    ("Ops", "Operations / Monitoring"),
+    ("Data", "Data"),
+    ("Hardware", "Hardware"),
+    ("Embedded", "Embedded / Industrial"),
+    ("Business", "Business Applications"),
+    ("Practice", "Ways of Working"),
+    ("Other", "Other"),
 )
 
 CATEGORY_LABELS: dict[str, str] = dict(CATEGORIES)
@@ -299,7 +299,7 @@ BUILTIN: dict[str, tuple[str, tuple[str, ...]]] = {
 #: total wins - "Traction System Engineer" is not a sysadmin just because the
 #: word "System" appears in it.
 JOB_FAMILIES: tuple[tuple[str, tuple[tuple[int, str], ...]], ...] = (
-    ("Güvenlik", (
+    ("Security", (
         (5, r"security engineer|security specialist|cyber ?security|infosec|"
             r"soc analyst|siem|penetration tester|güvenlik uzman"),
         (2, r"\bsecurity\b|\bcyber\b|\bgüvenlik\b|\bsoc\b"),
@@ -309,27 +309,27 @@ JOB_FAMILIES: tuple[tuple[str, tuple[tuple[int, str], ...]], ...] = (
             r"cloud architect|kubernetes engineer"),
         (2, r"\bcloud\b|\bdevops\b|\bplatform\b|\bkubernetes\b"),
     )),
-    ("Ağ", (
+    ("Network", (
         (5, r"network engineer|network administrator|netzwerk|ingegnere di rete|"
             r"ağ uzman|network specialist|telecom engineer"),
         (2, r"\bnetwork\b|\bnetzwerk\b|\btelecom\b|\bşebeke\b"),
     )),
-    ("Destek / Helpdesk", (
+    ("Support / Helpdesk", (
         (5, r"help ?desk|service desk|desktop support|it support|support engineer|"
             r"support specialist|field (service|engineer)|teknik destek|deskside"),
         (2, r"\bsupport\b|\bdestek\b|\btechnician\b|\btekniker\b"),
     )),
-    ("Veri", (
+    ("Data", (
         (5, r"data engineer|database administrator|\bdba\b|data analyst|"
             r"data scientist|veri taban"),
         (2, r"\bdata\b|\bdatabase\b|\bveri\b|\banaliz\b"),
     )),
-    ("Yazılım", (
+    ("Software", (
         (5, r"software engineer|software developer|backend|frontend|full ?stack|"
             r"yazılım geliştir|programmer|staff engineer"),
         (2, r"\bdeveloper\b|\bsoftware\b|\bengineer.{0,12}(java|python|\.net|go)\b"),
     )),
-    ("Gömülü / Endüstriyel", (
+    ("Embedded / Industrial", (
         (5, r"embedded|firmware|\bplc\b|scada|automotive|railway|traction|"
             r"satellite|spacecraft|avionics|hardware engineer|electronics engineer|"
             r"mechanical|electrical engineer"),
@@ -338,7 +338,7 @@ JOB_FAMILIES: tuple[tuple[str, tuple[tuple[int, str], ...]], ...] = (
     # Deliberately the weakest of the strong markers: this is where every
     # title with the word "system" in it would otherwise end up, including
     # "Traction System Engineer" and "Space Systems Engineer".
-    ("Sistem Yönetimi", (
+    ("System / Infrastructure", (
         (4, r"system(s)? (engineer|administrator|specialist)|sysadmin|"
             r"infrastructure engineer|infrastructure specialist|sistem (uzman|yönetici)|"
             r"it administrator|windows administrator|linux administrator"),
@@ -355,10 +355,10 @@ BODY_MARKER_SCORE = 2
 
 #: Seniority, checked in order - the first match wins.
 SENIORITY: tuple[tuple[str, str], ...] = (
-    ("Yönetici", r"\b(head of|director|vp|chief|c[tio]o|manager|müdür|leiter)\b"),
+    ("Manager", r"\b(head of|director|vp|chief|c[tio]o|manager|müdür|leiter)\b"),
     ("Lead / Principal", r"\b(lead|principal|staff|architect|mimar|expert|referent)\b"),
-    ("Kıdemli", r"\b(senior|sr\.?|kıdemli|kidemli|experienced|iii|erfahren)\b"),
-    ("Başlangıç", r"\b(junior|jr\.?|entry|graduate|trainee|intern|stajyer|working student|"
+    ("Senior", r"\b(senior|sr\.?|kıdemli|kidemli|experienced|iii|erfahren)\b"),
+    ("Junior", r"\b(junior|jr\.?|entry|graduate|trainee|intern|stajyer|working student|"
                   r"apprentice|praktikant)\b"),
 )
 
@@ -366,22 +366,22 @@ SENIORITY: tuple[tuple[str, str], ...] = (
 #: also carries a proficiency marker, otherwise "send your English CV" would
 #: count as a language requirement in every single advert.
 LANGUAGES: dict[str, tuple[str, ...]] = {
-    "İngilizce": (r"\benglish\b", r"\bingilizce\b", r"\binglese\b", r"\bingl[eé]s\b",
+    "English": (r"\benglish\b", r"\bingilizce\b", r"\binglese\b", r"\bingl[eé]s\b",
                   r"\benglisch\b", r"\bangol\b", r"\banglais\b"),
-    "Almanca": (r"\bgerman\b", r"\bdeutsch\b", r"\balmanca\b", r"\btedesco\b",
+    "German": (r"\bgerman\b", r"\bdeutsch\b", r"\balmanca\b", r"\btedesco\b",
                 r"\bn[eé]met\b", r"\balem[aã]o\b"),
-    "Fransızca": (r"\bfrench\b", r"\bfran[cç]ais\b", r"\bfrancese\b", r"\bfranc[eê]s\b"),
-    "İtalyanca": (r"\bitalian\b", r"\bitaliano\b", r"\bitalienisch\b"),
-    "İspanyolca": (r"\bspanish\b", r"\bespa[nñ]ol\b", r"\bspagnolo\b"),
-    "Portekizce": (r"\bportuguese\b", r"\bportugu[eê]s\b"),
-    "Felemenkçe": (r"\bdutch\b", r"\bnederlands\b"),
-    "Macarca": (r"\bhungarian\b", r"\bmagyar\b", r"\bmagyarul\b"),
-    "Lehçe": (r"\bpolish\b", r"\bpolski\b"),
-    "Rumence": (r"\bromanian\b", r"\brom[aâ]n[aă]\b"),
-    "Çekçe": (r"\bczech\b", r"\bčeština\b"),
-    "İsveççe": (r"\bswedish\b", r"\bsvenska\b"),
-    "Türkçe": (r"\bturkish\b", r"\bt[uü]rk[cç]e\b"),
-    "Arapça": (r"\barabic\b", r"\barabo\b"),
+    "French": (r"\bfrench\b", r"\bfran[cç]ais\b", r"\bfrancese\b", r"\bfranc[eê]s\b"),
+    "Italian": (r"\bitalian\b", r"\bitaliano\b", r"\bitalienisch\b"),
+    "Spanish": (r"\bspanish\b", r"\bespa[nñ]ol\b", r"\bspagnolo\b"),
+    "Portuguese": (r"\bportuguese\b", r"\bportugu[eê]s\b"),
+    "Dutch": (r"\bdutch\b", r"\bnederlands\b"),
+    "Hungarian": (r"\bhungarian\b", r"\bmagyar\b", r"\bmagyarul\b"),
+    "Polish": (r"\bpolish\b", r"\bpolski\b"),
+    "Romanian": (r"\bromanian\b", r"\brom[aâ]n[aă]\b"),
+    "Czech": (r"\bczech\b", r"\bčeština\b"),
+    "Swedish": (r"\bswedish\b", r"\bsvenska\b"),
+    "Turkish": (r"\bturkish\b", r"\bt[uü]rk[cç]e\b"),
+    "Arabic": (r"\barabic\b", r"\barabo\b"),
 }
 
 
