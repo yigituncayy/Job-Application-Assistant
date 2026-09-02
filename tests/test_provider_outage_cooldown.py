@@ -65,10 +65,10 @@ def _provider(transport, clock, **kwargs):
         model="gemini-flash",
         api_key_env="",
     )
+    kwargs.setdefault("max_retries", 0)
     return OpenAICompatibleProvider(
         config,
         transport,
-        max_retries=0,
         shared_rate_limit_cooldown=True,
         sleep=lambda _seconds: None,
         monotonic=clock,
@@ -171,3 +171,45 @@ def test_an_isolated_transport_never_touches_the_shared_cooldown():
         with pytest.raises(ProviderUnavailable):
             _ask(provider)
     assert transport.calls == 3
+class _SlowTransport(_Transport):
+    """A provider that stalls before answering, like the one in the log."""
+
+    def __init__(self, status, clock, stall_seconds, **kwargs):
+        super().__init__(status, **kwargs)
+        self.clock = clock
+        self.stall_seconds = float(stall_seconds)
+
+    def post(self, url, *, headers, body, timeout):
+        self.clock.advance(self.stall_seconds)
+        return super().post(url, headers=headers, body=body, timeout=timeout)
+
+
+def test_a_slow_outage_is_not_retried():
+    """20260903-021630: gemini stalled ~20s, answered 503, was retried, and
+    stalled another 20s -- 40.5s of a 75s cascade with six routes left."""
+    clock = _Clock()
+    transport = _SlowTransport(503, clock, 20.0)
+    provider = _provider(transport, clock, max_retries=1, retry_time_budget_seconds=8.0)
+    with pytest.raises(ProviderUnavailable):
+        _ask(provider)
+    assert transport.calls == 1, "a 20s failure was paid for twice"
+
+
+def test_a_fast_outage_keeps_its_retry():
+    """A 5xx that comes back immediately is exactly what a retry is for."""
+    clock = _Clock()
+    transport = _SlowTransport(503, clock, 0.2)
+    provider = _provider(transport, clock, max_retries=1, retry_time_budget_seconds=8.0)
+    with pytest.raises(ProviderUnavailable):
+        _ask(provider)
+    assert transport.calls == 2
+
+
+def test_the_attempt_ceiling_still_applies_to_a_fast_failure():
+    """The time budget loosens nothing: max_retries remains the upper bound."""
+    clock = _Clock()
+    transport = _SlowTransport(503, clock, 0.01)
+    provider = _provider(transport, clock, max_retries=1, retry_time_budget_seconds=600.0)
+    with pytest.raises(ProviderUnavailable):
+        _ask(provider)
+    assert transport.calls == 2

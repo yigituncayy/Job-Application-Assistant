@@ -321,8 +321,14 @@ class GmailReader:
         self.folder = folder
         self.uid_validity = 0
         try:
-            status, data = self.conn.response("UIDVALIDITY")
-            if status == "OK" and data and data[0]:
+            # IMAP4.response() returns (code, [data]) -- the code that was
+            # asked for, never "OK".  Testing for "OK" here silently left
+            # every run with uid_validity=0, which is stable enough that the
+            # skip-known-UIDs path still worked, and would have quietly
+            # stopped working the day Gmail reset the folder's UIDVALIDITY:
+            # stale UIDs would have matched and new mail been skipped.
+            _code, data = self.conn.response("UIDVALIDITY")
+            if data and data[0]:
                 self.uid_validity = int(data[0])
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "imap_uidvalidity")

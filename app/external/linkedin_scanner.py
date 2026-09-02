@@ -207,6 +207,17 @@ class ExternalLinkedInScanner:
         if not candidates:
             return None
         for page in reversed(candidates):
+            # "Is this tab focused?" is a question a live page answers in
+            # single-digit milliseconds. Asked without a bound it inherits
+            # Playwright's 30s default -- the run's own set_default_timeout
+            # happens later, on the page this function returns -- so ONE tab
+            # the operator had left dying cost 21s of startup before the
+            # scanner had looked at a single advert.
+            try:
+                page.set_default_timeout(1_500)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_find_search_page_timeout")
+                continue
             try:
                 if page.evaluate("() => document.visibilityState === 'visible' && document.hasFocus()"):
                     return page

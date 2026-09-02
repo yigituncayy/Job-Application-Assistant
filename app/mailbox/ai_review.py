@@ -45,6 +45,13 @@ _MAX_LIFT = 30
 
 #: Below this the mail is decided noise and a call buys nothing.
 _REVIEW_FLOOR = 15
+#: Bulk mail from a job board is settled at or below this, whatever the model
+#: might add. See ``should_review``.
+_BULK_REVIEW_FLOOR = 30
+#: Consecutive rate-limit refusals before the run stops asking. Groq's free
+#: tier limits per model and per minute, and a mailbox this size will spend a
+#: whole run re-hitting the same wall otherwise.
+_RATE_LIMIT_GIVE_UP = 3
 #: There is no upper cut-off, and the first version's 94 was a mistake: it
 #: withheld the model from exactly the mail the user most needs summarised.
 #: An interview request the rules scored 100 was shown as a raw German snippet
@@ -127,6 +134,17 @@ def should_review(mail: MailMessage, triage: Triage) -> bool:
         # whose only possible action is "none" is the one call never worth
         # making.
         return False
+    if triage.score <= _BULK_REVIEW_FLOOR and any(
+        signal == "bulk_mail" or signal.startswith("job_board:")
+        for signal in triage.signals
+    ):
+        # Measured on the first real mailbox: 719 mails in a fortnight, and the
+        # budget's opening calls went to "Your application to <role> at <firm>"
+        # from jobs-noreply@linkedin.com -- a bulk receipt scoring 18, on which
+        # the model changed nothing that mattered. A job board sending in bulk
+        # at a low score is settled; the budget belongs to the mail a person
+        # wrote.
+        return False
     return _REVIEW_FLOOR <= triage.score <= _REVIEW_CEILING
 
 
@@ -200,13 +218,27 @@ class MailReviewer:
         route: str = "heavy",
         model_key: str = "",
         provider: Any = None,
+        fallback_route: str = "fast",
     ) -> None:
         self.model = model
         self.route = route
         self.provider = provider
         self.error = ""
+        #: Set once the run stops asking; the report says so rather than
+        #: leaving the user to wonder why the summaries dried up.
+        self.stopped_reason = ""
+        self._rate_limit_streak = 0
+        self._fallback: "ModelConfig | None" = None
+        self._used_fallback = False
         if self.model is None and _AI_IMPORTABLE and config_path is not None:
             self.model = self._model_from_config(config_path, route, model_key)
+            # Groq meters each model separately, so an exhausted heavy model
+            # says nothing about the fast one. One switch is worth having;
+            # a cascade is not, this is a mailbox report.
+            candidate = self._model_from_config(config_path, fallback_route, "")
+            if candidate is not None and self.model is not None:
+                if candidate.model != self.model.model and candidate.key_available:
+                    self._fallback = candidate
         if self.model is None and not self.error:
             self.error = "AI yapilandirmasi bulunamadi"
         if self.model is not None and not self.model.key_available:
@@ -260,15 +292,50 @@ class MailReviewer:
         except ProviderError as exc:
             triage.ai_error = f"{type(exc).__name__}: {exc}"[:160]
             obs.event("mail.ai_failed", level="WARNING", reason=triage.ai_error)
+            self._note_failure(exc)
             return triage
         except Exception as exc:
             triage.ai_error = f"{type(exc).__name__}: {exc}"[:160]
             obs.error("mail.ai_error", exc=exc)
             return triage
+        self._rate_limit_streak = 0
         if not isinstance(payload, dict):
             triage.ai_error = "beklenmeyen yanit"
             return triage
         return self.merge(triage, payload)
+
+    def _note_failure(self, exc: BaseException) -> None:
+        """Rate limits are a wall, not a hiccup -- stop walking into it.
+
+        Groq answered the second call of the first real run with
+        ``rate_limit_exceeded``.  Left alone, the remaining hundreds of mails
+        each bought another refusal: no summaries, and a run that looked hung
+        because nothing was printed either way.  One switch to the other
+        model, then silence.
+        """
+        if type(exc).__name__ not in ("ProviderRateLimited", "ProviderQuotaUnavailable"):
+            return
+        self._rate_limit_streak += 1
+        if self._fallback is not None and not self._used_fallback:
+            self._used_fallback = True
+            self._rate_limit_streak = 0
+            previous = self.model.name if self.model else "?"
+            self.model = self._fallback
+            self.provider = None
+            obs.event(
+                "mail.ai_fallback",
+                level="WARNING",
+                frm=previous,
+                to=self.model.name,
+            )
+            return
+        if self._rate_limit_streak >= _RATE_LIMIT_GIVE_UP:
+            self.stopped_reason = (
+                "saglayici kotasi doldu, kalan postalar sadece kural motoruyla degerlendirildi"
+            )
+            self.error = self.stopped_reason
+            self.model = None
+            obs.event("mail.ai_stopped", level="WARNING", reason="rate_limited")
 
     @staticmethod
     def merge(triage: Triage, payload: dict[str, Any]) -> Triage:

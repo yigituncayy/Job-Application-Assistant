@@ -12,7 +12,7 @@ IMAP search and nothing else.
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import rules
 from .ai_review import MailReviewer, should_review
@@ -95,12 +95,23 @@ class MailTriage:
         *,
         reader: GmailReader | None = None,
         reviewer: MailReviewer | None = None,
+        progress: Callable[[str], None] | None = None,
     ) -> None:
         self.db = db
         self.config = config
         self.root = Path(root)
         self._reader = reader
         self.reviewer = reviewer if reviewer is not None else self._build_reviewer()
+        # A run over a real mailbox downloads hundreds of bodies and then asks
+        # a model about dozens of them, and the first live run printed nothing
+        # at all until the report at the end. The user reported it as hung; it
+        # was working. Silence is indistinguishable from a hang, so progress
+        # is a feature, not decoration.
+        self._progress = progress
+
+    def say(self, text: str) -> None:
+        if self._progress is not None:
+            self._progress(text)
 
     def _build_reviewer(self) -> MailReviewer:
         section = self.config.get("ai", {})

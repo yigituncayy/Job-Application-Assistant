@@ -423,6 +423,7 @@ class OpenAICompatibleProvider:
         *,
         max_short_retry_after_seconds: float = 4.0,
         max_retries: int = 1,
+        retry_time_budget_seconds: float = 8.0,
         default_rate_limit_cooldown_seconds: float = 30.0,
         max_rate_limit_cooldown_seconds: float = 86_400.0,
         outage_cooldown_seconds: float = 60.0,
@@ -443,6 +444,7 @@ class OpenAICompatibleProvider:
         self.transport = transport or UrllibTransport()
         self.max_short_retry_after_seconds = float(max_short_retry_after_seconds)
         self.max_retries = int(max_retries)
+        self.retry_time_budget_seconds = max(0.0, float(retry_time_budget_seconds))
         self.default_rate_limit_cooldown_seconds = max(
             1.0, float(default_rate_limit_cooldown_seconds)
         )
@@ -761,6 +763,22 @@ class OpenAICompatibleProvider:
         # post() calls happened. A failure before the loop has attempts=0.
         attempts = 0
         last_error: ProviderError | None = None
+        call_started = self._monotonic()
+
+        def retry_affordable() -> bool:
+            """A retry is only worth making while the call has been cheap.
+
+            Counting retries by attempt made the worst failure the most
+            expensive one: gemini stalled ~20s before returning 503, the
+            single permitted retry stalled another 20s, and one field spent
+            40.5s of a 75s cascade that still had six routes left to ask. A
+            5xx that comes back quickly still earns its retry.
+            """
+            if attempts > self.max_retries:
+                return False
+            if self.retry_time_budget_seconds <= 0:
+                return True
+            return (self._monotonic() - call_started) < self.retry_time_budget_seconds
 
         while True:
             started = time.monotonic()
@@ -774,7 +792,7 @@ class OpenAICompatibleProvider:
                 exc.attempts = attempts
                 exc.retries = attempts - 1
                 last_error = exc
-                if attempts <= self.max_retries:
+                if retry_affordable():
                     continue
                 self._note_outage(exc)
                 raise
@@ -793,7 +811,7 @@ class OpenAICompatibleProvider:
                 last_error = exc
                 wait = exc.retry_after_seconds
                 if (
-                    attempts <= self.max_retries
+                    retry_affordable()
                     and 0 < wait <= self.max_short_retry_after_seconds
                 ):
                     self._sleep(wait)
@@ -806,7 +824,7 @@ class OpenAICompatibleProvider:
                 last_error = exc
                 # 5xx is retryable; a missing model is not.
                 if getattr(exc, "retryable", False):
-                    if attempts <= self.max_retries:
+                    if retry_affordable():
                         continue
                     # A model that is merely missing costs nothing to ask
                     # again, so only a real outage earns the cooldown.
@@ -1159,6 +1177,9 @@ def build_provider_factory(config, transport: Transport | None = None):
                 config.budget.max_short_retry_after_seconds
             ),
             max_retries=config.budget.max_provider_retry_per_call,
+            retry_time_budget_seconds=getattr(
+                config.budget, "retry_time_budget_seconds", 8.0
+            ),
             outage_cooldown_seconds=getattr(
                 config.budget, "provider_outage_cooldown_seconds", 60.0
             ),

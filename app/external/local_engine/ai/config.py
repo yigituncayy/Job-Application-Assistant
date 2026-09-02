@@ -36,6 +36,13 @@ class BudgetConfig:
     #: and then after another 6.5s on the next field of the same run.
     #: Short on purpose: 5xx is usually transient.
     provider_outage_cooldown_seconds: float = 60.0
+    #: A retry is worth making only while the call has been cheap. A retry
+    #: budget counted in attempts made the worst case the most expensive:
+    #: gemini stalled ~20s before answering 503, the one permitted retry
+    #: stalled another 20s, and one field cost 40.5s of a 75s cascade that
+    #: still had six routes to ask. Counted in seconds, a fast 5xx keeps its
+    #: retry -- which is what retries are for -- and a slow one does not.
+    retry_time_budget_seconds: float = 8.0
     max_fast_calls_per_incident: int = 1
     max_vision_calls_per_incident: int = 1
     max_heavy_calls_per_incident: int = 1
