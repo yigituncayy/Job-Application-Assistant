@@ -100,6 +100,124 @@ _PROFILE_INTENTS = {
 }
 
 
+#: Wordings that bind a field to a PAST relationship with the hiring company
+#: rather than to the applicant. Workday asks "Have you previously worked at
+#: Flex?" and then, conditionally, for the worker id and the company email
+#: address used back then. The email box says "email address", so the profile
+#: firewall claimed it and typed the applicant's personal address into a field
+#: that only a returning employee can fill -- on a live application, directly
+#: under a "Yes" that was also wrong.
+_PRIOR_EMPLOYMENT_MARKERS: tuple[str, ...] = (
+    "when you were a worker", "when you were an employee",
+    "when you worked here", "when you worked for us", "while employed",
+    "during your employment", "during your previous employment",
+    "your previous employment with", "your prior employment",
+    "prior worker", "previous worker", "former worker",
+    "prior employee", "previous employee id", "former employee",
+    "prior worker id", "worker id", "employee id", "employee number",
+    "personnel number", "badge number", "as a former",
+    "if you previously worked", "if you have previously worked",
+    "if you are a former", "if yes, please provide",
+)
+
+#: "Are you a former employee?" is the QUESTION, not one of its follow-up
+#: boxes, and both lists would otherwise claim it.
+_PRIOR_EMPLOYMENT_QUESTION_MARKERS: tuple[str, ...] = (
+    "are you a former", "are you an ex", "have you", "did you", "were you",
+    "waren sie", "haben sie",
+)
+
+
+#: "Have you worked here before?" Workday asks it on nearly every application
+#: and the classifier only knew four wordings, so the commonest one --
+#: "Have you previously worked at <company>?" -- went to a model, which
+#: answered YES on a live application to a company the applicant has never
+#: worked for.
+_FORMER_EMPLOYEE_MARKERS: tuple[str, ...] = (
+    "ever been an employee", "previous employee", "former employee",
+    "employee intern student ambassador", "previously employed by",
+    "previously employed with", "previously employed at",
+    "have you ever worked for this company", "have you worked for us before",
+    "have you previously worked", "have you ever worked at",
+    "have you ever worked for", "have you worked at",
+    "did you work for", "worked for us previously", "worked here before",
+    "are you a former", "are you a rehire", "rehire", "boomerang",
+    "have you been employed by", "past employment with",
+    "waren sie bereits", "schon einmal bei uns", "frueher bei uns",
+    "früher bei uns", "daha once calistiniz", "daha önce çalıştınız",
+)
+
+
+#: Legal-form noise that says nothing about which company this is.
+_COMPANY_SUFFIXES: tuple[str, ...] = (
+    "inc", "incorporated", "llc", "ltd", "limited", "plc", "corp",
+    "corporation", "co", "company", "gmbh", "ag", "kg", "mbh", "bv", "nv",
+    "sa", "sas", "sarl", "spa", "srl", "sl", "ab", "as", "oy", "oyj",
+    "aps", "sp z o o", "sro", "as", "a s", "a ş", "as ", "ltd sti",
+    "sti", "holding", "group", "international", "global", "technologies",
+    "technology", "solutions", "services", "systems",
+)
+
+
+def _company_tokens(value: str) -> set[str]:
+    """The words that actually identify a company."""
+    probe = normalize_text(value)
+    if not probe:
+        return set()
+    return {
+        token for token in probe.split()
+        if token and token not in _COMPANY_SUFFIXES and len(token) > 1
+    }
+
+
+def _worked_for_company(
+    applicant: dict[str, Any] | None,
+    facts: dict[str, Any] | None,
+    job: dict[str, Any] | None,
+) -> bool:
+    """Is the hiring company one of the employers on the applicant's record?
+
+    Deliberately conservative in both directions: an empty history or an
+    unnamed company answers "unknown" (True), so the caller declines to
+    answer rather than claiming never to have worked somewhere.
+    """
+    wanted = _company_tokens(_text(dict(job or {}).get("company")))
+    if not wanted:
+        return True
+    rows = list(dict(applicant or {}).get("work_experience") or [])
+    rows += list(dict(facts or {}).get("work_experience") or [])
+    known: list[set[str]] = []
+    for row in rows:
+        if isinstance(row, dict):
+            known.append(_company_tokens(_text(row.get("company") or row.get("employer"))))
+        else:
+            known.append(_company_tokens(_text(row)))
+    current = _text(_fact(facts, applicant, "current_company", "current_employer"))
+    if current:
+        known.append(_company_tokens(current))
+    if not any(known):
+        return True
+    return any(tokens and (tokens <= wanted or wanted <= tokens) for tokens in known)
+
+
+def refers_to_prior_employment(text: str) -> bool:
+    """True when a field belongs to the "did you work here before" chain.
+
+    Kept public because the FormEngine profile firewall has to consult it too:
+    that firewall runs BEFORE any planner, so a guard only in the intent
+    classifier would arrive after the box was already filled.
+    """
+    probe = normalize_text(text)
+    if not probe:
+        return False
+    if any(
+        normalize_text(marker) in probe
+        for marker in _PRIOR_EMPLOYMENT_QUESTION_MARKERS
+    ):
+        return False
+    return any(normalize_text(marker) in probe for marker in _PRIOR_EMPLOYMENT_MARKERS)
+
+
 def _own_profile_intent(label: str, kind: str = "") -> str:
     """Classify authoritative identity/contact fields from their OWN label/type only.
 
@@ -109,6 +227,10 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     """
     own = _strip_required_decoration(normalize_text(label))
     k = str(kind or "").casefold()
+    # An identity field the applicant can answer, or a detail only a returning
+    # employee has? The second is not a profile fact at all.
+    if refers_to_prior_employment(own):
+        return ""
     if k == "email" or re.search(r"(^|\b)(e ?mail|email address|emailadresse)(\b|$)", own):
         return "PROFILE_EMAIL"
     if k == "tel" or re.search(r"(^|\b)(phone|phone number|telephone|mobile|gsm)(\b|$)", own):
@@ -365,7 +487,9 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "are you currently a r&d employee", "are you currently a r d employee",
     ):
         return "CURRENT_TARGET_EMPLOYEE"
-    if has("ever been an employee", "previous employee", "former employee", "employee intern student ambassador", "previously employed by", "have you ever worked for this company", "have you worked for us before"):
+    if refers_to_prior_employment(own):
+        return "FORMER_EMPLOYEE_DETAIL"
+    if has(*_FORMER_EMPLOYEE_MARKERS):
         return "FORMER_EMPLOYEE"
     if has("country where you currently reside", "country do you currently reside", "country of residence", "residence country", "currently based in which country", "current country", "woonland", "land van verblijf"):
         return "RESIDENCE_COUNTRY"
@@ -467,9 +591,9 @@ def _work_history_intent(label: str, context: str = "") -> str:
         return "WORK_HISTORY_DESCRIPTION"
     if own in {"address city", "address/city", "employer address", "employer city", "work location"}:
         return "WORK_HISTORY_LOCATION"
-    if re.fullmatch(r"from(?:\s+mm\s+yyyy)?", own):
+    if _is_row_start_date(own):
         return "WORK_HISTORY_START_DATE"
-    if re.fullmatch(r"to(?:\s+mm\s+yyyy)?", own):
+    if _is_row_end_date(own):
         return "WORK_HISTORY_END_DATE"
     if own in {"supervisor", "supervisor name", "manager", "manager name"}:
         return "WORK_HISTORY_SUPERVISOR"
@@ -484,9 +608,43 @@ def _work_history_intent(label: str, context: str = "") -> str:
     if own in {
         "is current position", "current position", "is this your current position",
         "currently working here", "current employment",
+        # Workday's checkbox, verbatim.
+        "i currently work here", "i currently work in this role",
+        "this is my current position", "present position",
     }:
         return "WORK_HISTORY_CURRENT"
     return ""
+
+
+#: A repeatable row's date labels. Workday writes "From (YYYY)" and
+#: "To (Actual or Expected)"; Taleo writes "From MM/YYYY"; others write
+#: "Start Date". The old matcher knew one of those three shapes, so a Workday
+#: education card was left with empty required dates.
+_ROW_DATE_NOISE = re.compile(
+    r"\((?:[^)]*)\)|\b(?:mm|yy|yyyy|dd|month|year|actual or expected|expected|"
+    r"aa|jjjj|tt)\b|[/.\-]", re.I
+)
+
+
+def _row_date_role(own: str) -> str:
+    """"start" / "end" / "" for a repeatable row's date label."""
+    probe = re.sub(r"\s+", " ", _ROW_DATE_NOISE.sub(" ", str(own or ""))).strip()
+    if probe in {"from", "start", "start date", "date from", "started"}:
+        return "start"
+    if probe in {
+        "to", "end", "end date", "date to", "graduation date", "until",
+        "completion date", "ended",
+    }:
+        return "end"
+    return ""
+
+
+def _is_row_start_date(own: str) -> bool:
+    return _row_date_role(own) == "start"
+
+
+def _is_row_end_date(own: str) -> bool:
+    return _row_date_role(own) == "end"
 
 
 def _education_history_intent(label: str, context: str = "") -> str:
@@ -501,6 +659,12 @@ def _education_history_intent(label: str, context: str = "") -> str:
     markers = (
         "education history", "education details", "formal education",
         "academic history", "school history", "education 1", "education 2",
+        "education 3", "education 4", "add education",
+        # Workday's own card. Its heading is the bare word "Education", which
+        # is too broad to own a field on its own -- but the labels it renders
+        # beside the dates are not, and without them "From (YYYY)" belonged to
+        # no section and the degree dates were left empty.
+        "school or university", "overall result", "field of study",
     )
     if not any(marker in nearby for marker in markers):
         return ""
@@ -520,9 +684,9 @@ def _education_history_intent(label: str, context: str = "") -> str:
         return "EDUCATION_HISTORY_DESCRIPTION"
     if own in {"location", "school location", "education location", "city country"}:
         return "EDUCATION_HISTORY_LOCATION"
-    if own in {"start date", "from", "date from"} or re.fullmatch(r"from(?:\s+mm\s+yyyy)?", own):
+    if _is_row_start_date(own):
         return "EDUCATION_HISTORY_START_DATE"
-    if own in {"end date", "to", "graduation date", "date to"} or re.fullmatch(r"to(?:\s+mm\s+yyyy)?", own):
+    if _is_row_end_date(own):
         return "EDUCATION_HISTORY_END_DATE"
     if own in {
         "is current study", "current study", "currently studying",
@@ -922,11 +1086,7 @@ def classify_intent(
     )):
         return "CURRENT_TARGET_EMPLOYEE"
 
-    if _contains_any(text, (
-        "ever been an employee", "previous employee", "former employee",
-        "employee intern student ambassador", "previously employed by",
-        "have you ever worked for this company", "have you worked for us before",
-    )):
+    if _contains_any(text, _FORMER_EMPLOYEE_MARKERS):
         return "FORMER_EMPLOYEE"
 
     if _contains_any(text, (
@@ -2158,6 +2318,62 @@ def policy_action(
                 if choice:
                     return {"status":"planned","intent":intent,"action":"select_option","value":choice,"confidence":0.98,"grounding_keys":["history_locations"],"short_reason":"documented work/education locations"}
             return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if yes else "No","confidence":0.98,"grounding_keys":["history_locations"],"short_reason":"documented work/education locations"}
+
+    if intent == "FORMER_EMPLOYEE":
+        # Answered from the applicant's own employment record, not guessed.
+        # This question went to a model, which answered "Yes" to "Have you
+        # previously worked at Flex?" on a live application -- and Workday
+        # then opened the worker-id and company-email boxes underneath it.
+        # A company that is nowhere in the work history is a No; a company
+        # that IS there is not something to answer automatically.
+        if _worked_for_company(applicant, facts, job):
+            return None
+        company = _text(job.get("company")) or "this employer"
+        if options:
+            choice = no_option(options)
+            if not choice:
+                return None
+            return {
+                "status": "planned", "intent": intent, "action": "select_option",
+                "value": choice, "confidence": 0.99,
+                "grounding_keys": ["work_experience"],
+                "short_reason": f"{company} is not in the applicant's work history",
+            }
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": "No", "confidence": 0.97,
+            "grounding_keys": ["work_experience"],
+            "short_reason": f"{company} is not in the applicant's work history",
+        }
+
+    if intent == "FORMER_EMPLOYEE_DETAIL":
+        # A worker id or a company email address from an employment that never
+        # happened. Optional means leave it alone; required means say so.
+        if _worked_for_company(applicant, facts, job):
+            return None
+        if not required:
+            return {
+                "status": "planned", "intent": intent, "action": "skip_optional",
+                "value": "", "confidence": 0.99,
+                "grounding_keys": ["work_experience"],
+                "short_reason": "conditional detail of an employment that never happened",
+            }
+        if options:
+            choice = not_applicable_option(options) or no_option(options)
+            if not choice:
+                return None
+            return {
+                "status": "planned", "intent": intent, "action": "select_option",
+                "value": choice, "confidence": 0.97,
+                "grounding_keys": ["work_experience"],
+                "short_reason": "required detail of an employment that never happened",
+            }
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": "N/A", "confidence": 0.95,
+            "grounding_keys": ["work_experience"],
+            "short_reason": "required detail of an employment that never happened",
+        }
 
     if intent == "CURRENT_TARGET_EMPLOYEE":
         employed = _fact(facts, applicant, "currently_employed")

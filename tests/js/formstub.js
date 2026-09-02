@@ -8,7 +8,10 @@
 
 function parseSimple(selector) {
   const raw = selector.trim();
-  const tag = (/^([a-zA-Z]*)/.exec(raw) || ['', ''])[1];
+  // A tag name may carry digits: "h3" used to parse as "h" and matched
+  // nothing, so a section-heading lookup came back empty in the stub while
+  // working perfectly in a browser.
+  const tag = (/^([a-zA-Z][a-zA-Z0-9]*)?/.exec(raw) || ['', ''])[1] || '';
   const conditions = [];
   const pattern = /(:not\(\[[^\]]*\]\))|(\[[^\]]*\])/g;
   let match;

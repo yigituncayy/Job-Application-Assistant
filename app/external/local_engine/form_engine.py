@@ -18,6 +18,7 @@ from .ai.form_agent_v2 import (
     is_boolean_intent,
     dependency_hint,
     plan_from_profile_object,
+    refers_to_prior_employment,
     semantic_compatible,
 )
 from .database import Database
@@ -111,6 +112,100 @@ def _format_birth_date_for_field(value: str, field, location: str = "") -> str:
     except Exception as _obs_exc:
         obs.swallowed(_obs_exc, "birth_date_country_format")
     return f"{dd}/{mm}/{yyyy}"
+
+
+#: Month names the CV rows are written in, and the ones an ATS is likely to
+#: echo back. Index 0 is unused so the list reads 1..12.
+_MONTH_NAMES: tuple[tuple[str, ...], ...] = (
+    (),
+    ("january", "jan", "januar", "ocak", "enero", "janvier", "gennaio", "januari"),
+    ("february", "feb", "februar", "subat", "şubat", "febrero", "fevrier", "febbraio", "februari"),
+    ("march", "mar", "marz", "märz", "mart", "marzo", "mars"),
+    ("april", "apr", "nisan", "abril", "avril", "aprile"),
+    ("may", "mai", "mayis", "mayıs", "mayo", "maggio", "mei"),
+    ("june", "jun", "juni", "haziran", "junio", "juin", "giugno"),
+    ("july", "jul", "juli", "temmuz", "julio", "juillet", "luglio"),
+    ("august", "aug", "agustos", "ağustos", "agosto", "aout", "août", "augustus"),
+    ("september", "sep", "sept", "eylul", "eylül", "septiembre", "septembre", "settembre"),
+    ("october", "oct", "okt", "oktober", "ekim", "octubre", "octobre", "ottobre"),
+    ("november", "nov", "kasim", "kasım", "noviembre", "novembre"),
+    ("december", "dec", "dez", "dezember", "aralik", "aralık", "diciembre", "decembre", "dicembre"),
+)
+
+
+def _parse_history_date(value: str) -> tuple[int, int, int] | None:
+    """(year, month, day) from any shape a CV row is written in.
+
+    Month and day are 0 when the source did not say. The profile writes
+    "April 2025" for employment and "01/01/2020" for education, and an ATS
+    asks for whichever shape it likes.
+    """
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    if not text:
+        return None
+    iso = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text)
+    if iso:
+        return int(iso.group(1)), int(iso.group(2)), int(iso.group(3))
+    dmy = re.fullmatch(r"(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})", text)
+    if dmy:
+        first, second, year = int(dmy.group(1)), int(dmy.group(2)), int(dmy.group(3))
+        # DD/MM/YYYY unless the first number can only be a month.
+        if first > 12:
+            return year, second, first
+        if second > 12:
+            return year, first, second
+        return year, second, first
+    my = re.fullmatch(r"(\d{1,2})[/.\-](\d{4})", text)
+    if my:
+        return int(my.group(2)), int(my.group(1)), 0
+    ym = re.fullmatch(r"(\d{4})[/.\-](\d{1,2})", text)
+    if ym:
+        return int(ym.group(1)), int(ym.group(2)), 0
+    year_only = re.fullmatch(r"(\d{4})", text)
+    if year_only:
+        return int(year_only.group(1)), 0, 0
+    lowered = normalize_text(text)
+    year_match = re.search(r"\b((?:19|20)\d{2})\b", lowered)
+    if not year_match:
+        return None
+    year = int(year_match.group(1))
+    for index, names in enumerate(_MONTH_NAMES):
+        if index and any(re.search(rf"(?:^|\s){name}", lowered) for name in names):
+            return year, index, 0
+    return year, 0, 0
+
+
+def _format_history_date_for_field(value: str, field) -> str:
+    """Reshape a CV date to the shape THIS control asks for.
+
+    A Workday education card asks "From (YYYY)" and an employment card asks
+    "From (MM/YYYY)". Handing either the stored "01/01/2020" or "April 2025"
+    fails their validation, and the row is then reported as incomplete on a
+    page that says an unreviewed profile loses the opportunity.
+    """
+    parsed = _parse_history_date(value)
+    if not parsed:
+        return str(value or "")
+    year, month, day = parsed
+    kind = str(getattr(field, "kind", "") or "").casefold()
+    input_type = str(getattr(field, "input_type", "") or "").casefold()
+    if kind == "date" or input_type == "date":
+        return f"{year:04d}-{month or 1:02d}-{day or 1:02d}"
+    hint = normalize_text(" ".join(
+        str(getattr(field, name, "") or "")
+        for name in ("label", "placeholder", "context_text")
+    ))
+    if re.search(r"\bdd\s*[/.\-]\s*mm\s*[/.\-]\s*yyyy\b", hint):
+        return f"{day or 1:02d}/{month or 1:02d}/{year:04d}"
+    if re.search(r"\bmm\s*[/.\-]\s*dd\s*[/.\-]\s*yyyy\b", hint):
+        return f"{month or 1:02d}/{day or 1:02d}/{year:04d}"
+    if re.search(r"\bmm\s*[/.\-]\s*yyyy\b", hint) or re.search(r"\bmm\s*[/.\-]\s*yy\b", hint):
+        return f"{month or 1:02d}/{year:04d}"
+    if re.search(r"\byyyy\s*[/.\-]\s*mm\b", hint):
+        return f"{year:04d}-{month or 1:02d}"
+    if re.search(r"\byyyy\b", hint) and not re.search(r"\bmm\b", hint):
+        return f"{year:04d}"
+    return str(value or "")
 
 
 class _FieldUnrecoverable(Exception):
@@ -2544,9 +2639,28 @@ class FormEngine:
                 "supervisor name", "manager", "manager name", "phone", "phone number",
                 "telephone", "salary", "type of work", "employment type",
                 "type of employment", "reason for leaving",
+                # A repeatable employment card owns these outright. Workday
+                # writes "Job Title", "Company", "Location", "Role Description"
+                # inside "Work Experience 1", and each one has a canonical CV
+                # row behind it -- PROFILE-FIRST has no business answering them.
+                "job title", "title", "position", "position title", "role",
+                "company", "company name", "organization", "organisation",
+                "location", "work location", "city", "city town",
+                "job description", "role description", "description",
+                "responsibilities", "duties", "description of duties",
+                "current position", "is current position",
+                "is this your current position", "i currently work here",
             }
             or re.fullmatch(r"(?:from|to)\s+mm\s*[/.-]\s*yyyy", label)
         ):
+            return ""
+        # A detail only a returning employee could give is not a profile fact.
+        # Workday's "Please provide your Flex email address that you used when
+        # you were a worker" says "email address", so this firewall filled it
+        # with the applicant's personal address -- and it runs before any
+        # planner, so guarding only the intent classifier would have arrived
+        # after the box was written.
+        if refers_to_prior_employment(label):
             return ""
         if field.kind == "email" or re.search(
             r"(^|\b)(e ?mail|email address|emailadresse"
@@ -2627,10 +2741,17 @@ class FormEngine:
             label,
         ):
             return "street_address"
-        if re.search(r"(^|\b)(current job title|current title|present job title|current position title|professional title)(\b|$)", label):
-            # Professional/current job title is an employment-status question,
-            # not an honorific. Let Form Agent policy resolve it from current
-            # employment truth instead of PROFILE-FIRST.
+        # A JOB title is never an honorific. "Job Title" contains the word
+        # "title", so the honorific rule below claimed it and a live Workday
+        # work-history row was filled with Job Title = "Mr". Any title
+        # qualified by a job word belongs to employment history or to Form
+        # Agent policy, never to PROFILE-FIRST.
+        if re.search(
+            r"(^|\b)(?:current|present|previous|prior|former|most recent|desired|"
+            r"preferred|job|position|role|work|occupation|employment|professional)\s+"
+            r"(?:job\s+|position\s+)?title(\b|$)",
+            label,
+        ) or re.search(r"(^|\b)title\s+of\s+(?:your\s+)?(?:job|position|role)(\b|$)", label):
             return ""
         if label in {"gender", "sex"} or re.search(r"(^|\b)(gender|sex)(\b|$)", label):
             return "gender"
@@ -2976,6 +3097,8 @@ class FormEngine:
         if source_key == "is_current" and raw_value is not None:
             return "Yes" if bool(raw_value) else "No"
         value = str(raw_value or "").strip()
+        if value and source_key in {"start_date", "end_date"}:
+            value = _format_history_date_for_field(value, field)
         return value or None
 
     def _repeatable_education_answer(
@@ -3032,6 +3155,8 @@ class FormEngine:
         if source_key == "is_current" and raw_value is not None:
             return "Yes" if bool(raw_value) else "No"
         value = str(raw_value or "").strip()
+        if value and source_key in {"start_date", "end_date"}:
+            value = _format_history_date_for_field(value, field)
         return value or None
 
     def _dependent_source_detail_answer(
@@ -3090,6 +3215,120 @@ class FormEngine:
             return None
         return "LinkedIn"
 
+    #: What a repeatable section's heading says, and what proves a button
+    #: belongs to a DIFFERENT one. Workday renders Work Experience, Education,
+    #: Languages and Skills as four empty sections whose only control is a bare
+    #: "Add" -- so a matcher that looks for the words "Add education", or that
+    #: needs an existing control to anchor on, finds nothing at all and the
+    #: applicant's degree and languages are never entered.
+    _REPEATABLE_SECTION_WORDS: dict[str, tuple[str, str]] = {
+        "work_history": (
+            r"work experience|employment history|work history|professional experience"
+            r"|career history|berufserfahrung|werkervaring|experiencia laboral"
+            r"|experiencia profesional|experience professionnelle|esperienza lavorativa",
+            r"education|school|degree|university|language|skill|certification|referen",
+        ),
+        "education": (
+            r"education|school|university|degree|academic|ausbildung|bildung"
+            r"|opleiding|formacion|formacao|educacao|scolarite|istruzione|formazione",
+            r"work experience|employment|work history|language|skill|certification|referen",
+        ),
+        "languages": (
+            r"language|proficiency|sprachen|sprachkenntnisse|talen|idiomas|langues"
+            r"|lingue|diller",
+            r"work experience|employment|education|school|degree|skill|certification",
+        ),
+    }
+
+    #: One JS pass: every visible Add-ish button, walked up to its own section
+    #: heading. The work-history expander proved the approach on a live
+    #: Workday form; education and languages had their own weaker matchers and
+    #: found nothing.
+    _SECTION_ADD_JS = r"""
+        ({section, wanted, forbidden}) => {
+          const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+          const norm=v=>clean(v).normalize('NFKD').replace(/[̀-ͯ]/g,'').toLowerCase();
+          const visible=el=>{
+            if(!el) return false;
+            const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+            return r.width>2 && r.height>2 && s.display!=='none'
+              && s.visibility!=='hidden' && !el.disabled
+              && el.getAttribute('aria-disabled')!=='true';
+          };
+          const wantedRx=new RegExp(wanted,'i');
+          const forbiddenRx=new RegExp(forbidden,'i');
+          const addRx=/^(?:\+\s*)?(?:add|add another|add more|hinzufugen|hinzufügen|toevoegen|ajouter|aggiungi|anadir|anadir otro|agregar|adicionar|dodaj|ekle|lagg till|lägg till|legg til|tilfoj|tilføj|lisaa|lisää)(?:\s+.{0,40})?$/i;
+          const app=document.querySelector('[data-eaa-application-root="1"]')||document;
+          app.querySelectorAll(`[data-eaa-repeat-add="${section}"]`)
+            .forEach(el=>el.removeAttribute('data-eaa-repeat-add'));
+          const buttons=[...app.querySelectorAll(
+            'button,[role="button"],input[type="button"],a[role="button"]'
+          )].filter(visible);
+          for(const button of buttons){
+            const own=clean(
+              button.innerText||button.value||button.getAttribute('aria-label')
+              ||button.getAttribute('title')||''
+            );
+            if(!addRx.test(own)) continue;
+            // A button that names its own section decides immediately.
+            const ownNorm=norm(own);
+            if(wantedRx.test(ownNorm) && !forbiddenRx.test(ownNorm)){
+              button.setAttribute('data-eaa-repeat-add',section);
+              return true;
+            }
+            let node=button.parentElement;
+            for(let depth=0;node&&depth<8;depth++,node=node.parentElement){
+              const headings=clean([...(node.querySelectorAll?.(
+                'h1,h2,h3,h4,h5,h6,legend,[class*="heading" i],[class*="section-title" i],[class*="title" i]'
+              )||[])].slice(0,6).map(el=>el.innerText||el.textContent||'').join(' '));
+              const probe=norm(headings||clean(node.innerText||node.textContent||'').slice(0,600));
+              if(!probe) { if(node.matches?.('form,[data-eaa-application-root]')) break; continue; }
+              if(wantedRx.test(probe)){
+                // The nearest heading wins: an ancestor wide enough to contain
+                // another section's heading is not this button's owner.
+                if(forbiddenRx.test(probe)) break;
+                button.setAttribute('data-eaa-repeat-add',section);
+                return true;
+              }
+              if(forbiddenRx.test(probe)) break;
+              if(node.matches?.('form,[data-eaa-application-root]')) break;
+            }
+          }
+          return false;
+        }
+    """
+
+    def _mark_section_add_button(self, section: str) -> bool:
+        """Tag the Add button that belongs to one repeatable section."""
+        words = self._REPEATABLE_SECTION_WORDS.get(section)
+        if not words:
+            return False
+        wanted, forbidden = words
+        try:
+            return bool(self._scope.evaluate(
+                self._SECTION_ADD_JS,
+                {"section": section, "wanted": wanted, "forbidden": forbidden},
+            ))
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_mark_section_add_button")
+            return False
+
+    def _click_section_add_button(self, section: str) -> bool:
+        """Press the tagged Add button and let the caller re-observe."""
+        try:
+            button = self._scope.locator(f'[data-eaa-repeat-add="{section}"]').first
+            if not button.count():
+                return False
+            if not button.is_visible(timeout=300) or not button.is_enabled(timeout=300):
+                return False
+            button.click(force=True, timeout=1200)
+            self.page.wait_for_timeout(450)
+            self._agent_live_option_cache.clear()
+            return True
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_click_section_add_button")
+            return False
+
     def _expand_repeatable_language_row(self, fields: list[DetectedField]) -> bool:
         """Click the local Add/+ control when another configured language remains.
 
@@ -3098,13 +3337,27 @@ class FormEngine:
         Language control appeared before reporting progress.
         """
         desired = self._preferred_language_rows()
-        if len(desired) < 2:
+        if not desired:
             return False
         current = [field for field in fields if self._is_language_name_field(field)]
         if len(current) >= len(desired):
             self._repeatable_completed.add("languages")
             return False
         if self._repeatable_expand_attempts.get("languages", 0) >= len(desired) + 1:
+            return False
+        # An EMPTY Languages section has no control to anchor on -- Workday
+        # renders the heading and a bare "Add", nothing else -- so the
+        # anchor-based pass below returns nothing and the applicant's
+        # languages are never entered. Open the first row by its heading.
+        if not current:
+            self._scope = self._select_scope()
+            if self._mark_section_add_button("languages") and self._click_section_add_button("languages"):
+                self._repeatable_expand_attempts["languages"] = (
+                    self._repeatable_expand_attempts.get("languages", 0) + 1
+                )
+                self._invalidate_dom_generation("language section opened")
+                print("      [COLLECTION] language section opened")
+                return True
             return False
 
         # Do not add the next row while the current one is still incomplete.
@@ -9264,18 +9517,31 @@ class FormEngine:
             "EDUCATION_SCHOOL", "EDUCATION_DEGREE_NAME",
             "HIGHEST_EDUCATION", "EDUCATION_DISCIPLINE",
         }
+        try:
+            attrs = target.evaluate(
+                """el=>({role:String(el.getAttribute('role')||''), auto:String(el.getAttribute('aria-autocomplete')||''), haspopup:String(el.getAttribute('aria-haspopup')||''), expanded:String(el.getAttribute('aria-expanded')||''), cls:String(el.className||''), owns:String(el.getAttribute('aria-controls')||el.getAttribute('aria-owns')||''), multi:String(el.closest('[data-automation-id*="multiselect" i],[class*="multiselect" i],[class*="multi-select" i]')?'1':'')})"""
+            ) or {}
+        except Exception:
+            attrs = {}
+        # A control that ADVERTISES a popup needs its suggestion committed,
+        # whatever its label says. Workday's "Type to Add Skills" is a
+        # multiselect that matched none of the intents above, so the engine
+        # typed "Microsoft 365" into it, never picked the row that appeared,
+        # and the widget still read "0 items selected" -- which the verifier
+        # correctly rejected, after which the field was skipped entirely.
+        advertises_popup = bool(
+            attrs.get("auto")
+            or attrs.get("multi")
+            or str(attrs.get("role") or "").casefold() == "combobox"
+            or str(attrs.get("haspopup") or "").casefold() in {"listbox", "true", "menu"}
+        )
         if (
             semantic not in {"city", "state", "street_address"}
             and "location" not in label
             and intent not in searchable_intents
+            and not advertises_popup
         ):
             return False
-        try:
-            attrs = target.evaluate(
-                """el=>({role:String(el.getAttribute('role')||''), auto:String(el.getAttribute('aria-autocomplete')||''), haspopup:String(el.getAttribute('aria-haspopup')||''), expanded:String(el.getAttribute('aria-expanded')||''), cls:String(el.className||'')})"""
-            ) or {}
-        except Exception:
-            attrs = {}
         hint = normalize_text(" ".join(str(attrs.get(k) or "") for k in attrs))
         return bool(
             intent in searchable_intents
@@ -10064,6 +10330,19 @@ class FormEngine:
                     const raw=clean(local?.innerText||local?.textContent||local?.getAttribute?.('aria-label'));
                     const text=norm(raw);
                     if(text && matches(text)) return accept(raw);
+                    // A MULTISELECT keeps its receipt as a chip beside the
+                    // input, not as a value on it: Workday empties the box
+                    // once the row is picked and shows "Microsoft 365" as a
+                    // removable pill. Without this the commit reads as
+                    // "0 items selected" and a real selection is discarded.
+                    for(const chip of parent.querySelectorAll?.(
+                      '[data-automation-id*="selectedItem" i],[data-automation-id*="pill" i],'
+                      +'[class*="chip" i],[class*="pill" i],[class*="tag" i],'
+                      +'[class*="token" i],[role="listitem"]'
+                    )||[]){
+                      const chipRaw=clean(chip.innerText||chip.textContent||chip.getAttribute?.('aria-label'));
+                      if(chipRaw && matches(norm(chipRaw))) return accept(chipRaw);
+                    }
                   }
                   return false;
                 }
@@ -11304,6 +11583,7 @@ class FormEngine:
                 except Exception:
                     open_education_editor = False
                 if not open_education_editor:
+                    opened = False
                     try:
                         button = self.page.get_by_role(
                             "button",
@@ -11314,16 +11594,28 @@ class FormEngine:
                         ).first
                         if button.count() and button.is_visible(timeout=300) and button.is_enabled(timeout=300):
                             button.click()
-                            self._repeatable_expand_attempts["education"] = education_attempt + 1
                             self.page.wait_for_timeout(450)
-                            self._invalidate_dom_generation("education row opened")
-                            print(
-                                f"      [COLLECTION] education row opened: "
-                                f"{education_attempt + 1}/{education_limit}"
-                            )
-                            return True
+                            opened = True
                     except Exception as _obs_exc:
                         obs.swallowed(_obs_exc, "handle_structured_history")
+                    if not opened:
+                        # Workday's button says only "Add". The named matcher
+                        # above finds nothing, so the degree was never entered
+                        # on a form that warns in bold that an unreviewed
+                        # profile loses the opportunity.
+                        self._scope = self._select_scope()
+                        opened = (
+                            self._mark_section_add_button("education")
+                            and self._click_section_add_button("education")
+                        )
+                    if opened:
+                        self._repeatable_expand_attempts["education"] = education_attempt + 1
+                        self._invalidate_dom_generation("education row opened")
+                        print(
+                            f"      [COLLECTION] education row opened: "
+                            f"{education_attempt + 1}/{education_limit}"
+                        )
+                        return True
 
         # V91 PROFILE-DRIVEN WORK COLLECTION. Modern career pages may expose a
         # bare "Add" button under Work Experience even when no validation text
@@ -11355,56 +11647,19 @@ class FormEngine:
                 return False
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "handle_structured_history")
-        try:
-            marked = bool(self._scope.evaluate(
-                r"""
-                () => {
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
-                  const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-                  const visible=el=>{if(!el)return false;const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>2&&r.height>2&&s.display!=='none'&&s.visibility!=='hidden'&&!el.disabled&&el.getAttribute('aria-disabled')!=='true';};
-                  const app=document.querySelector('[data-eaa-application-root="1"]')||document;
-                  app.querySelectorAll('[data-eaa-repeat-add="work_history"]').forEach(el=>el.removeAttribute('data-eaa-repeat-add'));
-                  const workRx=/\b(work experience|employment history|work history|professional experience|career history)\b/i;
-                  const educationRx=/\b(education|school|degree|university)\b/i;
-                  const addRx=/^(?:\+\s*)?add(?: another)?(?: work experience| employment| work history| experience)?$/i;
-                  for(const button of [...app.querySelectorAll('button,[role="button"],input[type="button"]')].filter(visible)){
-                    const own=clean(button.innerText||button.value||button.getAttribute('aria-label')||button.getAttribute('title')||'');
-                    if(!addRx.test(own)) continue;
-                    let node=button.parentElement;
-                    for(let depth=0;node&&depth<7;depth++,node=node.parentElement){
-                      const headings=clean([...(node.querySelectorAll?.('h1,h2,h3,h4,h5,h6,legend,[class*="heading" i],[class*="section-title" i]')||[])]
-                        .slice(0,6).map(el=>el.innerText||el.textContent||'').join(' '));
-                      const nearby=norm(headings||clean(node.innerText||node.textContent||'').slice(0,800));
-                      if(workRx.test(nearby) && !educationRx.test(headings)){
-                        button.setAttribute('data-eaa-repeat-add','work_history');
-                        return true;
-                      }
-                      if(node.matches?.('form,[data-eaa-application-root]')) break;
-                    }
-                  }
-                  return false;
-                }
-                """
-            ))
-        except Exception:
-            marked = False
-        if not marked:
+        # The same heading walk that now opens Education and Languages: this
+        # section proved it works on a live Workday form, and the other two
+        # had their own weaker matchers that found nothing.
+        if not self._mark_section_add_button("work_history"):
             return False
-        try:
-            button = self._scope.locator('[data-eaa-repeat-add="work_history"]').first
-            if not button.count() or not button.is_visible(timeout=300) or not button.is_enabled(timeout=300):
-                return False
-            button.click(force=True, timeout=1200)
-            self._repeatable_expand_attempts["work_history"] = work_attempt + 1
-            self.page.wait_for_timeout(450)
-            self._agent_live_option_cache.clear()
-            print(
-                f"      [COLLECTION] work-history row opened: "
-                f"{work_attempt + 1}/{min(len(profile_rows), 4)}"
-            )
-            return True
-        except Exception:
+        if not self._click_section_add_button("work_history"):
             return False
+        self._repeatable_expand_attempts["work_history"] = work_attempt + 1
+        print(
+            f"      [COLLECTION] work-history row opened: "
+            f"{work_attempt + 1}/{min(len(profile_rows), 4)}"
+        )
+        return True
 
     def fill_cover_letter_textareas(self) -> int:
         """Fill only an explicit cover-letter LONG-TEXT control.
