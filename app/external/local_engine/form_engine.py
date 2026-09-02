@@ -10054,6 +10054,23 @@ class FormEngine:
         self._restore_search_text(target, term)
         return False
 
+    def _submit_search_term(self, target: Locator) -> bool:
+        """Press Enter to make a silent prompt run its query.
+
+        Workday's Skills prompt keeps showing the PREVIOUS search's rows until
+        the box is submitted: observed live on the Flex form, where typing a
+        new term left the old results on screen and one Enter replaced them.
+        Enter here only asks the widget to search -- it selects nothing, and
+        the caller still has to pick a row from what comes back.
+        """
+        try:
+            target.press("Enter", timeout=900)
+            self.page.wait_for_timeout(160)
+            return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_submit_search_term")
+            return False
+
     def _commit_text_autocomplete(self, target: Locator, field: DetectedField, answer: str) -> bool:
         """Type a location, WAIT for the suggestion list, then pick a real row.
 
@@ -10089,6 +10106,11 @@ class FormEngine:
             if not options and index < 2:
                 if self._nudge_autocomplete(target, term):
                     options = self._wait_for_real_dropdown_options(1600)
+            # Still nothing: some prompts only query on Enter. Workday's Skills
+            # box is one, and without this the engine reads the previous
+            # search's rows -- or none at all -- and gives the field up.
+            if not options and self._submit_search_term(target):
+                options = self._wait_for_real_dropdown_options(1800)
             if not options:
                 continue
 
