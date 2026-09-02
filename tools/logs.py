@@ -25,6 +25,7 @@ Examples::
 """
 
 import argparse
+import html
 import json
 import sys
 from collections import Counter, defaultdict
@@ -205,6 +206,133 @@ def cmd_slow(args: argparse.Namespace) -> int:
     rows.sort(reverse=True)
     print(f"\nToplam sureye gore en pahali bloklar  ({len(files)} calisma)\n")
     _table(rows[: args.top], ("toplam_s", "adet", "ort_ms", "p95_ms", "blok"))
+    print()
+    return 0
+
+
+#: Statuses that mean "still on its way somewhere else". Everything else that
+#: reaches job.status / job.end is where a job ended up.
+#:
+#: This is a denylist on purpose. It was written the other way round -- an
+#: allowlist of eight terminal names -- and measured against 36 real runs that
+#: recognised only SUBMITTED, LOCAL_SUBMITTED and MANUAL. The external engine
+#: writes LOCAL_SKIPPED, LOCATION_SKIPPED, EASY_APPLY_SKIPPED, COMPANY_SKIPPED,
+#: APPLY_KIND_UNKNOWN_SKIPPED, LOCAL_MANUAL_REQUIRED, LOCAL_UNCONFIRMED,
+#: LOCAL_FAILED and ALREADY_APPLIED, and every one of them was dropped: 136
+#: jobs collapsed to 53 "terminal" ones and the panel reported an 86.8%
+#: submission rate that was really the Easy Apply rate with the whole external
+#: engine excluded. The in-flight vocabulary is five words and stable; the
+#: outcome vocabulary is forty and grows with every ATS.
+_IN_FLIGHT_STATUSES = {
+    "DISCOVERED", "IN_PROGRESS", "URL_RESOLVING",
+    "LOCAL_PENDING", "LOCAL_IN_PROGRESS",
+    "APPLY_STARTED", "SHORTLIST_APPLY_STARTED",
+    "SHORTLIST_PREFILLING", "SHORTLIST_QUEUEING", "SHORTLIST_QUEUED",
+}
+#: Kept explicit: only a proven send counts. LOCAL_UNCONFIRMED is a submit the
+#: engine could not verify, and must not be counted as one.
+_SUBMITTED_OUTCOMES = {"SUBMITTED", "LOCAL_SUBMITTED", "SHORTLIST_APPLIED"}
+
+
+def _is_terminal(outcome: str) -> bool:
+    return bool(outcome) and outcome not in _IN_FLIGHT_STATUSES
+
+
+def dashboard_summary(records: Iterator[dict[str, Any]]) -> dict[str, Any]:
+    """Return privacy-safe operational totals from one or more JSONL runs."""
+    jobs: dict[tuple[str, str], dict[str, str]] = {}
+    job_ats: dict[tuple[str, str], str] = {}
+    field_failures: Counter[str] = Counter()
+    timed: dict[str, list[float]] = defaultdict(list)
+    human_blocks = confirmed_submits = records_seen = 0
+    for record in records:
+        records_seen += 1
+        engine = str(record.get("engine") or record.get("_engine") or "unknown")
+        job_id = record.get("job_id")
+        key = (engine, str(job_id)) if job_id not in (None, "") else None
+        if key is not None and record.get("ats"):
+            job_ats[key] = str(record["ats"])
+        event = str(record.get("event") or "")
+        outcome = str(record.get("outcome") or record.get("status") or "")
+        if key is not None and event in {"job.end", "job.status"} and outcome:
+            job = jobs.setdefault(key, {"engine": engine, "ats": engine, "outcome": ""})
+            job["ats"] = job_ats.get(key, job["ats"])
+            job["outcome"] = outcome
+        if event == "apply.submit_confirmed":
+            confirmed_submits += 1
+        elif event in {"answer.blocked_on_human", "job.manual_intervention"}:
+            human_blocks += 1
+        elif event in {"field.attempt_failed", "field.unrecoverable"}:
+            field_failures[str(record.get("kind") or "unknown")] += 1
+        if record.get("duration_ms") is not None:
+            try:
+                timed[event or "unknown"].append(float(record["duration_ms"]))
+            except (TypeError, ValueError):
+                pass
+    terminal = [job for job in jobs.values() if _is_terminal(job["outcome"])]
+    submitted = [job for job in terminal if job["outcome"] in _SUBMITTED_OUTCOMES]
+    outcomes = Counter(job["outcome"] for job in terminal)
+    by_ats: dict[str, Counter[str]] = defaultdict(Counter)
+    for job in terminal:
+        by_ats[job["ats"]][job["outcome"]] += 1
+    slow = []
+    for event, values in timed.items():
+        values.sort()
+        slow.append({"event": event, "count": len(values),
+                     "average_ms": round(sum(values) / len(values), 1),
+                     "p95_ms": round(values[min(len(values) - 1, int(len(values) * .95))], 1)})
+    slow.sort(key=lambda item: (item["p95_ms"], item["count"]), reverse=True)
+    return {"records": records_seen, "jobs": len(jobs), "terminal_jobs": len(terminal),
+            "submitted": len(submitted), "submission_rate": round(100 * len(submitted) / len(terminal), 1) if terminal else None,
+            "confirmed_submits": confirmed_submits, "human_blocks": human_blocks,
+            "outcomes": outcomes, "by_ats": by_ats, "field_failures": field_failures, "slow": slow}
+
+
+def _dashboard_html(summary: dict[str, Any]) -> str:
+    """Render one standalone, aggregated report without personal data."""
+    def table(headers: tuple[str, ...], rows: list[tuple[Any, ...]]) -> str:
+        head = "".join(f"<th>{html.escape(str(header))}</th>" for header in headers)
+        body = "".join("<tr>" + "".join(f"<td>{html.escape(str(value))}</td>" for value in row) + "</tr>" for row in rows)
+        return f"<table><thead><tr>{head}</tr></thead><tbody>{body or f'<tr><td colspan={len(headers)}>Kayıt yok</td></tr>'}</tbody></table>"
+    rate = "—" if summary["submission_rate"] is None else f"%{summary['submission_rate']}"
+    outcomes = [(count, outcome) for outcome, count in summary["outcomes"].most_common()]
+    ats_rows = []
+    for ats, counts in sorted(summary["by_ats"].items()):
+        total, success = sum(counts.values()), sum(counts[name] for name in _SUBMITTED_OUTCOMES)
+        ats_rows.append((ats, total, success, f"%{round(100 * success / total, 1)}" if total else "—"))
+    failures = [(count, kind) for kind, count in summary["field_failures"].most_common(12)]
+    slow = [(item["event"], item["count"], item["average_ms"], item["p95_ms"]) for item in summary["slow"][:12]]
+    cards = [("İş", summary["jobs"]), ("Terminal iş", summary["terminal_jobs"]), ("Gönderilen", summary["submitted"]), ("Gönderim oranı", rate), ("İnsan müdahalesi", summary["human_blocks"]), ("Kanıtlı gönderim", summary["confirmed_submits"])]
+    card_html = "".join(f"<div class=card>{html.escape(label)}<strong>{html.escape(str(value))}</strong></div>" for label, value in cards)
+    return f"""<!doctype html><html lang=\"tr\"><meta charset=\"utf-8\"><title>Başvuru kalite paneli</title>
+<style>body{{font-family:system-ui,sans-serif;max-width:1100px;margin:32px auto;color:#17202a}}.cards{{display:flex;gap:12px;flex-wrap:wrap}}.card{{background:#f4f7fb;border-radius:10px;padding:14px;min-width:150px}}strong{{display:block;font-size:28px}}table{{border-collapse:collapse;width:100%;margin:10px 0 28px}}th,td{{border-bottom:1px solid #dce3ea;text-align:left;padding:8px}}th{{background:#f4f7fb}}</style>
+<h1>Başvuru kalite paneli</h1><p>JSONL çalışma loglarından üretilen, kişisel veri içermeyen özet.</p><div class=cards>{card_html}</div>
+<h2>Sonuçlar</h2>{table(('adet', 'sonuç'), outcomes)}<h2>ATS / motor performansı</h2>{table(('ATS veya motor', 'terminal iş', 'gönderilen', 'oran'), ats_rows)}<h2>Alan hataları</h2>{table(('adet', 'alan türü'), failures)}<h2>Yavaş ölçülen bloklar</h2>{table(('olay', 'adet', 'ortalama ms', 'p95 ms'), slow)}</html>"""
+
+
+def cmd_dashboard(args: argparse.Namespace) -> int:
+    files = run_files(args.engine, args.runs)
+    if not files:
+        print("Log bulunamadı. Önce bir başvuru çalıştır.")
+        return 1
+    summary = dashboard_summary(read_many(files))
+    rate = "—" if summary["submission_rate"] is None else f"%{summary['submission_rate']}"
+    print(f"\nBaşvuru kalite paneli  ({len(files)} çalışma, {summary['records']} kayıt)\n")
+    _table([("iş", summary["jobs"]), ("terminal iş", summary["terminal_jobs"]), ("gönderilen", summary["submitted"]), ("gönderim oranı", rate), ("insan müdahalesi", summary["human_blocks"]), ("kanıtlı gönderim", summary["confirmed_submits"])], ("metrik", "değer"))
+    print("\nSonuçlar")
+    _table([(count, outcome) for outcome, count in summary["outcomes"].most_common()], ("adet", "sonuç"))
+    print("\nATS / motor performansı")
+    ats_rows = []
+    for ats, counts in sorted(summary["by_ats"].items()):
+        total, success = sum(counts.values()), sum(counts[name] for name in _SUBMITTED_OUTCOMES)
+        ats_rows.append((ats, total, success, f"%{round(100 * success / total, 1)}" if total else "—"))
+    _table(ats_rows, ("ATS veya motor", "terminal", "gönderilen", "oran"))
+    print("\nAlan hataları")
+    _table([(count, kind) for kind, count in summary["field_failures"].most_common(12)], ("adet", "alan türü"))
+    if args.html:
+        args.html.parent.mkdir(parents=True, exist_ok=True)
+        args.html.write_text(_dashboard_html(summary), encoding="utf-8")
+        print(f"\nHTML rapor yazıldı: {args.html}")
     print()
     return 0
 
@@ -489,6 +617,11 @@ def main() -> int:
     p.add_argument("--top", type=int, default=25)
     p.add_argument("--runs", type=int, default=50)
     p.set_defaults(func=cmd_slow)
+
+    p = sub.add_parser("dashboard", help="basvuru hunisi ve ATS kalite ozeti")
+    p.add_argument("--runs", type=int, default=50)
+    p.add_argument("--html", type=Path, help="bagimsiz HTML raporunun yazilacagi yol")
+    p.set_defaults(func=cmd_dashboard)
 
     p = sub.add_parser("unconfirmed", help="gonderildi ama dogrulanamadi")
     p.add_argument("--top", type=int, default=20)

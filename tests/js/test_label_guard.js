@@ -53,5 +53,36 @@ const longQuestion = 'Please describe your experience administering Linux and Wi
 check('uzun ama gercek soru korundu', usableLabelText(longQuestion) === clean(longQuestion),
       `(${longQuestion.length} krk)`);
 
+// --- V113: komsu widget'in DEGERI etiket degildir -------------------------
+//
+// Zoho Recruit telefon satirini [bayrak select][(+90) cipi][numara input]
+// olarak dizer. Cip kendi icinde kontrol tasimadigi icin geometrik yedek onu
+// etiket sanar ve numara kutusu "(+90)" olarak etiketlenir. Etiket boyle
+// olunca PROFILE-FIRST guvenlik duvari alani tanimaz, alan modele duser ve
+// model etiketi harfiyen okuyup numara kutusuna 90 yazar.
+// Gercek vaka: claranetcareers.zohorecruit.eu, kosu 20260902-043755, e4.
+for (const dial of ['(+90)', '(+1)', '+90', '(90)', '( +351 )', '(+ 44)']) {
+  check(`cevirme kodu reddedildi: ${dial}`, usableLabelText(dial) === '');
+}
+for (const ph of ['-None-', 'None', '-Select-', '-- Select --', 'Please select',
+                  'Seçiniz', 'Auswählen', 'N/A']) {
+  check(`yer tutucu deger reddedildi: ${ph}`, usableLabelText(ph) === '');
+}
+
+// Ayni kurallar GERCEK etiketleri yutmamali: alan adi cevirme kodunu veya
+// "select"/"none" kelimesini iceriyor olabilir.
+const keep = [
+  'Phone Number (+90)',
+  'Mobile',
+  'Country code',
+  'Select your country',
+  'None of the above',
+  'Select all that apply',
+  '+90 numaranizi giriniz',
+];
+for (const k of keep) {
+  check(`gercek etiket korundu: ${k}`, usableLabelText(k) === clean(k));
+}
+
 console.log(fails===0 ? '\n  TUM KONTROLLER GECTI' : `\n  ${fails} KONTROL BASARISIZ`);
 process.exit(fails===0?0:1);

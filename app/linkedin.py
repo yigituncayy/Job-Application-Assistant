@@ -3610,24 +3610,9 @@ class LinkedInApplyBot:
         # Soldaki liste kökünü tekrar işaretle ve önceki scroll konumunu geri yükle.
         try:
             self._scan_visible_cards()
-            if self.list_scroll_top:
-                self.page.evaluate(
-                    """value => {
-                        const root = document.querySelector(
-                            '[data-yaa-list-root="active"]'
-                        );
-                        if (root) {
-                            root.scrollTop = value;
-                            root.dispatchEvent(
-                                new Event('scroll', {bubbles: true})
-                            );
-                        }
-                    }""",
-                    self.list_scroll_top,
-                )
-                self.page.wait_for_timeout(250)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_finish_post_apply")
+        self._restore_list_scroll()
 
         # Başvuru gönderildi: ilanı listeden düşür ki bir daha karşımıza
         # çıkmasın. Yalnızca kartın X düğmesine JS ile basılır; karta veya
@@ -3641,74 +3626,154 @@ class LinkedInApplyBot:
 
         Kartın kendisine tıklamak arama sayfasından çıkarır; bu yüzden
         yalnızca kart içindeki dismiss düğmesi doğrudan JS ile tıklanır.
-        Düğme bulunamazsa sessizce geçilir: bu bir kolaylık, akışın şartı değil.
+
+        LinkedIn sol listeyi sanallaştırıyor: görünür alanın dışında kalan ilan
+        DOM'da `<li data-occludable-job-id="...">` boş kabuğu olarak duruyor ve
+        X düğmesi o anda hiç yok. Tek seferlik arama bu yüzden başvuruların
+        çoğunda boşa çıkıyordu. Kart bulunup içi boş çıktığında listeyi o kartın
+        üzerine kaydırıp LinkedIn'in kartı doldurmasını bekliyoruz. Düğme yine
+        bulunamazsa sessizce geçilir: bu bir kolaylık, akışın şartı değil.
         """
         wanted = str(job_id or "").strip()
         if not wanted:
             return
-        try:
-            clicked = self.page.evaluate(
-                r"""
-                wanted => {
-                  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
-                  const idOf = node => {
-                    const probes = [
-                      node.getAttribute('data-job-id'),
-                      node.getAttribute('data-occludable-job-id'),
-                      node.getAttribute('data-entity-urn'),
-                      node.querySelector('a[href]')?.getAttribute('href') || ''
-                    ].filter(Boolean).join(' ');
-                    for (const rx of [/\/jobs\/view\/(\d+)/i,
-                                      /[?&](?:currentJobId|jobId)=(\d+)/i,
-                                      /jobPosting:(\d+)/i,
-                                      /^\s*(\d{6,})\s*$/]) {
-                      const m = probes.match(rx);
-                      if (m) return m[1];
-                    }
-                    return '';
-                  };
-                  const dismissRx = new RegExp(
-                    'dismiss|hide|not interested|remove|'
-                    + 'kaydetme|gizle|ilgilenmiyorum|reddet|kald' + String.fromCharCode(305) + 'r|'
-                    + 'ausblenden|verbergen|nicht interessiert|'
-                    + 'masquer|ignorer|pas int|'
-                    + 'descartar|ocultar|no me interesa|'
-                    + 'nascondi|non mi interessa|verbergen', 'i'
-                  );
-                  const cards = [...document.querySelectorAll(
-                    'li,[role="listitem"],article,.job-card-container,'
-                    + '[data-job-id],[data-occludable-job-id]'
-                  )];
-                  for (const card of cards) {
-                    if (idOf(card) !== wanted) continue;
-                    const buttons = [...card.querySelectorAll('button')];
-                    for (const button of buttons) {
-                      const label = clean(
-                        (button.getAttribute('aria-label') || '') + ' '
-                        + (button.getAttribute('title') || '') + ' '
-                        + (button.innerText || '')
-                      );
-                      if (!label || !dismissRx.test(label)) continue;
-                      const rect = button.getBoundingClientRect();
-                      if (rect.width < 4 || rect.height < 4) continue;
-                      button.click();
-                      return label.slice(0, 60) || 'dismiss';
-                    }
-                    return '';
-                  }
-                  return '';
-                }
-                """,
-                wanted,
-            )
-        except Exception as exc:  # noqa: BLE001 - convenience only
-            print(f"[DISMISS] kart X denemesi atlandı: {type(exc).__name__}")
+
+        status = "no_card"
+        deadline = time.monotonic() + 4
+        while True:
+            try:
+                result = dict(
+                    self.page.evaluate(
+                        r"""
+                        wanted => {
+                          const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+                          const idOf = node => {
+                            const probes = [
+                              node.getAttribute('data-job-id'),
+                              node.getAttribute('data-occludable-job-id'),
+                              node.getAttribute('data-entity-urn'),
+                              node.querySelector('a[href]')?.getAttribute('href') || ''
+                            ].filter(Boolean).join(' ');
+                            for (const rx of [/\/jobs\/view\/(\d+)/i,
+                                              /[?&](?:currentJobId|jobId)=(\d+)/i,
+                                              /jobPosting:(\d+)/i,
+                                              /(?:^|\s)(\d{6,})(?:\s|$)/]) {
+                              const m = probes.match(rx);
+                              if (m) return m[1];
+                            }
+                            return '';
+                          };
+                          const dismissRx = new RegExp(
+                            'dismiss|hide|not interested|remove|'
+                            + 'kaydetme|gizle|ilgilenmiyorum|reddet|kald' + String.fromCharCode(305) + 'r|'
+                            + 'ausblenden|verbergen|nicht interessiert|'
+                            + 'masquer|ignorer|pas int|'
+                            + 'descartar|ocultar|no me interesa|'
+                            + 'nascondi|non mi interessa', 'i'
+                          );
+                          const labelOf = button => clean(
+                            (button.getAttribute('aria-label') || '') + ' '
+                            + (button.getAttribute('title') || '') + ' '
+                            + (button.innerText || '')
+                          );
+                          const cards = [...document.querySelectorAll(
+                            'li,[role="listitem"],article,.job-card-container,'
+                            + '[data-job-id],[data-occludable-job-id]'
+                          )].filter(node => idOf(node) === wanted);
+                          if (!cards.length) return {status: 'no_card'};
+
+                          for (const card of cards) {
+                            const buttons = [...card.querySelectorAll('button')]
+                              .filter(button => dismissRx.test(labelOf(button)));
+                            if (!buttons.length) continue;
+                            // Olculebilir dugme varsa onu sec; hover ile acilan
+                            // gizli dugmeye de JS click islemi gecer.
+                            const sized = buttons.find(button => {
+                              const rect = button.getBoundingClientRect();
+                              return rect.width >= 4 && rect.height >= 4;
+                            });
+                            const target = sized || buttons[0];
+                            const label = labelOf(target).slice(0, 60) || 'dismiss';
+                            target.click();
+                            return {status: 'clicked', label: label, hidden: !sized};
+                          }
+
+                          // Kart var ama icinde hic dugme yok: sanal liste onu
+                          // bosaltmis. Listeyi kartin uzerine kaydir ve birak
+                          // LinkedIn doldursun; cagiran taraf tekrar deniyor.
+                          const card = cards[0];
+                          let root = document.querySelector('[data-yaa-list-root="active"]');
+                          if (!root) {
+                            for (let node = card.parentElement;
+                                 node && node !== document.body;
+                                 node = node.parentElement) {
+                              const style = getComputedStyle(node);
+                              if (node.scrollHeight > node.clientHeight + 40
+                                  && /auto|scroll|overlay/.test(style.overflowY)) {
+                                root = node;
+                                break;
+                              }
+                            }
+                          }
+                          if (!root || !root.contains(card)) return {status: 'no_button'};
+                          const cardRect = card.getBoundingClientRect();
+                          const rootRect = root.getBoundingClientRect();
+                          const delta = (cardRect.top - rootRect.top) - root.clientHeight / 3;
+                          if (Math.abs(delta) < 2) return {status: 'no_button'};
+                          root.scrollTop += delta;
+                          root.dispatchEvent(new Event('scroll', {bubbles: true}));
+                          return {status: 'occluded'};
+                        }
+                        """,
+                        wanted,
+                    )
+                    or {}
+                )
+            except Exception as exc:  # noqa: BLE001 - convenience only
+                print(f"[DISMISS] kart X denemesi atlandı: {type(exc).__name__}")
+                return
+
+            status = str(result.get("status") or "no_card")
+            if status == "clicked":
+                self.page.wait_for_timeout(300)
+                self._restore_list_scroll()
+                print(
+                    "[DISMISS] başvurulan ilan listeden düşürüldü "
+                    f"({job_id}, {result.get('label') or 'dismiss'})"
+                )
+                return
+
+            if time.monotonic() >= deadline:
+                break
+            self.page.wait_for_timeout(250)
+
+        self._restore_list_scroll()
+        print(
+            f"[DISMISS] kartın X düğmesi bulunamadı ({job_id}, durum={status})"
+        )
+
+    def _restore_list_scroll(self) -> None:
+        """Sol listeyi kaldığımız kaydırma konumuna geri getir."""
+        if not self.list_scroll_top:
             return
-        if clicked:
-            self.page.wait_for_timeout(300)
-            print(f"[DISMISS] başvurulan ilan listeden düşürüldü ({job_id})")
-        else:
-            print(f"[DISMISS] kartın X düğmesi bulunamadı ({job_id})")
+        try:
+            self.page.evaluate(
+                """value => {
+                    const root = document.querySelector(
+                        '[data-yaa-list-root="active"]'
+                    );
+                    if (root) {
+                        root.scrollTop = value;
+                        root.dispatchEvent(
+                            new Event('scroll', {bubbles: true})
+                        );
+                    }
+                }""",
+                self.list_scroll_top,
+            )
+            self.page.wait_for_timeout(250)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_restore_list_scroll")
 
     def _dismiss_post_apply_popup(self) -> None:
         """Başarı popup'ında Update profile yerine Not now veya X'e bas."""

@@ -24,6 +24,10 @@
               );
               const controlSelector = 'input:not([type="hidden"]):not([type="button"]):not([type="submit"]),textarea,select,[role="combobox"],[contenteditable="true"]';
               const submitRx = /\b(submit(?: application)?|send application|apply(?: now| for this job)?|solliciteer|verstuur sollicitatie|bewerbung absenden|envoyer (?:la )?candidature|invia candidatura)\b/i;
+              // Anchored, because a footer "Send us a message" must not
+              // score as this page's application submit.
+              const submitBareRx = /^(send|gönder|gonder|başvur|başvuruyu gönder|submit|apply)$/i;
+              const isSubmitText = value => submitRx.test(value) || submitBareRx.test(value);
               const applicationRx = /\b(application|applicant|candidate|candidature|sollicitatie|bewerbung|resume|curriculum vitae|work experience|employment history|education history)\b/i;
               const badRootRx = /\b(newsletter|subscribe|subscription|job alerts?|marketing|promotional|sign[ -]?in|log[ -]?in|create account|member login)\b/i;
               const rootCandidates = new Set();
@@ -50,7 +54,7 @@
               for (const action of document.querySelectorAll('button,input[type="submit"],[role="button"],a')) {
                 if (!rawVisible(action)) continue;
                 const actionText = clean(action.innerText || action.value || action.getAttribute('aria-label') || '');
-                if (!submitRx.test(actionText)) continue;
+                if (!isSubmitText(actionText)) continue;
                 const explicit = action.closest('form,[role="form"]');
                 if (explicit) rootCandidates.add(explicit);
                 let node = action.parentElement;
@@ -72,7 +76,7 @@
                 if (root.querySelector('input[type="file"]')) score += 24;
                 if (/\b(resume|curriculum vitae|cv upload|cover letter)\b/i.test(text)) score += 18;
                 if (applicationRx.test(text)) score += 18;
-                if (actions.some(value => submitRx.test(value))) score += 32;
+                if (actions.some(isSubmitText)) score += 32;
                 if (controls.some(node => node.matches('input[type="tel"]') || /phone|mobile|telephone/i.test([node.name,node.id,node.getAttribute('autocomplete'),node.getAttribute('aria-label')].join(' ')))) score += 8;
                 if (badRootRx.test(text)) score -= 55;
                 if (root.closest('footer,[role="contentinfo"]')) score -= 100;
@@ -203,6 +207,32 @@
                 const text = clean(value);
                 if (!text) return '';
                 if (/^(required|verplicht|erforderlich|obligatoire|obbligatorio|obrigatorio|requerido|wymagane|\*)$/i.test(text)) return '';
+
+                // V113 A NEIGHBOUR WIDGET'S VALUE IS NOT A LABEL.
+                //
+                // Zoho Recruit renders each phone row as [flag select][(+90)
+                // chip][number input] and each name row as [-None- salutation
+                // select][text input]. The chip carries no control of its own,
+                // so it survives the hasControl filter in geometricLabelFor(),
+                // and it sits a few pixels to the LEFT of the input while the
+                // real "Mobile" label is above -- so it wins on score and the
+                // number box gets labelled "(+90)".
+                //
+                // The damage is not cosmetic. _semantic_profile_kind() matches
+                // on the label, so a field labelled "(+90)" never reaches the
+                // PROFILE-FIRST firewall; it falls through to the model, which
+                // reads the label literally and answers PROFILE_PHONE_PREFIX=90
+                // (claranetcareers.zohorecruit.eu, run 20260902-043755, e4) and
+                // then invents 5300000000 for the next one instead of the
+                // profile's real number.
+                //
+                // A rendered dial code or an unselected placeholder is never a
+                // question. Rejecting it here -- rather than in one fallback --
+                // covers every path, and the caller simply moves on to the next
+                // strategy, which finds the real label above the row.
+                if (/^\(\s*\+?\s*\d{1,4}\s*\)$|^\+\s*\d{1,4}$/.test(text)) return '';
+                if (/^[-–—\s]*(none|null|n\/a|select|choose|select one|select an option|please select|choose one|seciniz|seçiniz|lütfen seçiniz|selecteer|auswählen|bitte wählen|choisir|sélectionner|seleccionar|selezionar[ae])[-–—\s]*$/i.test(text)) return '';
+
                 // A few legacy forms wrap the entire application in one label-ish
                 // container. Never use a concatenation of Name/Email/Phone/CV/etc
                 // as the label for every single field.
@@ -217,6 +247,7 @@
               // large careers pages that becomes O(fields × DOM) layout work and
               // can stall before the first [ORDERED] log. Snapshot candidates
               // once per extraction pass and reuse their measured rectangles.
+              const CONTROL_ISH = 'input, textarea, select, button, [role=button], [role=combobox]';
               let geometryTextCache = null;
               const geometryTextCandidates = () => {
                 if (geometryTextCache) return geometryTextCache;
@@ -228,9 +259,16 @@
                     el,
                     rect: el.getBoundingClientRect(),
                     text: usableLabelText(el.innerText || el.textContent || ''),
-                    hasControl: Boolean(el.querySelector?.(
-                      'input, textarea, select, button, [role=button], [role=combobox]'
-                    )),
+                    // V113 ...OR IS ONE ITSELF. querySelector only looks at
+                    // descendants, so a custom widget -- a div carrying
+                    // role=combobox and rendering its own selected value --
+                    // passed this filter and offered that value as a label.
+                    // Zoho's salutation dropdown next to First Name is exactly
+                    // that shape, which is how the name box came back labelled
+                    // "-None-". A control's rendered state is never a question.
+                    hasControl: Boolean(
+                      el.matches?.(CONTROL_ISH) || el.querySelector?.(CONTROL_ISH)
+                    ),
                   }))
                   .filter(item => item.text && item.text.length <= 420);
                 return geometryTextCache;

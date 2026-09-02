@@ -80,6 +80,19 @@ class SubmissionSuccessDetector:
             "your application has been sent",
             "your application has been received",
             "your application was submitted",
+            # An explicit acknowledgement of receipt is a confirmation, even
+            # when the page immediately asks for more. jobposting.pro answers
+            # a finished application with "We acknowledge receipt of your
+            # application and thank you for your interest", then renders an
+            # optional profile form underneath it. That scored 75 against a
+            # threshold of 85 -- weak thanks plus a reference number -- so a
+            # submitted application was captured as submit_unconfirmed.
+            "acknowledge receipt of your application",
+            "receipt of your application",
+            "accusons reception de votre candidature",
+            "accuse de reception de votre candidature",
+            "eingang ihrer bewerbung",
+            "basvurunuzu aldik",
             # Measured on live confirmation screens that scored ZERO before:
             # join.com renders "You've applied to <Company>." above a bare
             # "Application sent", and normalize_text turns an apostrophe into a

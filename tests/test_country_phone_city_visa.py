@@ -430,6 +430,106 @@ class FrameworkWrapperTests(unittest.TestCase):
         self.assertNotIn("div", tags, "the wrapper must never become a field")
         self.assertEqual(len(box["rows"]), 2, "exactly the two real inputs")
 
+
+class CompositeWidgetLabelTests(unittest.TestCase):
+    """A neighbouring widget's rendered value must never become a label.
+
+    Zoho Recruit draws each phone row as [flag widget][(+90) chip][number box]
+    and each name row as [salutation widget][text box]. The chip carries no
+    control of its own and the widgets are divs that paint their own selected
+    value, so the geometric fallback picked whichever sat closest to the LEFT
+    and the number box came back labelled "(+90)", the name box "-None-".
+
+    That is not cosmetic. _semantic_profile_kind() matches on the label, so a
+    field labelled "(+90)" never reaches the PROFILE-FIRST firewall; it falls
+    through to the model, which reads the label literally. On
+    claranetcareers.zohorecruit.eu (run 20260902-043755, field e4) the model
+    answered PROFILE_PHONE_PREFIX=90 -- "Please enter a valid Mobile" -- and
+    then invented 5300000000 for the next box instead of the profile number.
+    """
+
+    HTML = """
+    <style>
+      body{font:14px sans-serif;}
+      .row{margin:18px 0;}
+      .row>label{display:block;margin-bottom:6px;}
+      .ctl{display:flex;align-items:center;gap:6px;}
+      .flag{width:46px;height:30px;border:1px solid #999;}
+      .sal{width:150px;height:30px;border:1px solid #999;}
+      .dial{width:40px;}
+      .ctl input{height:30px;}
+    </style>
+    <form>
+      <div class="row">
+        <label>First Name <span>*</span></label>
+        <div class="ctl">
+          <div class="sal" role="combobox" aria-haspopup="listbox" tabindex="0">-None-</div>
+          <input type="text" id="firstname" name="First_Name">
+        </div>
+      </div>
+      <div class="row">
+        <label>Mobile <span>*</span></label>
+        <div class="ctl">
+          <div class="flag" role="combobox" aria-haspopup="listbox" tabindex="0">TR</div>
+          <span class="dial">(+90)</span>
+          <input type="text" id="mobile" name="Mobile">
+        </div>
+      </div>
+      <button type="submit">Submit application</button>
+    </form>
+    """
+
+    def test_the_number_box_is_labelled_mobile_not_the_dial_chip(self):
+        try:
+            from playwright.sync_api import sync_playwright  # noqa: F401
+        except Exception as exc:  # noqa: BLE001
+            raise unittest.SkipTest(f"playwright unavailable: {exc}")
+
+        import threading
+        js = (ROOT / "app" / "external" / "local_engine" / "js"
+              / "extract_fields.js").read_text(encoding="utf-8")
+
+        box = {}
+
+        def work():
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as play:
+                try:
+                    browser = play.chromium.launch()
+                except Exception as exc:  # noqa: BLE001
+                    box["skip"] = str(exc)
+                    return
+                page = browser.new_page()
+                page.set_content(self.HTML, wait_until="domcontentloaded")
+                box["rows"] = page.evaluate(js)
+                browser.close()
+
+        thread = threading.Thread(target=work)
+        thread.start()
+        thread.join()
+        if "skip" in box:
+            raise unittest.SkipTest(box["skip"])
+
+        typed = {
+            row.get("key"): str(row.get("label") or "")
+            for row in box["rows"]
+            if row.get("kind") in ("text", "tel")
+        }
+        self.assertTrue(typed, "no typed input was extracted")
+
+        for label in typed.values():
+            self.assertNotRegex(
+                label.strip(), r"^\(?\+?\s*\d{1,4}\)?$",
+                "a dial code is the widget's value, not the question")
+            self.assertNotIn(
+                label.strip().lower(), {"-none-", "none", "tr"},
+                "an unselected placeholder is the widget's value, not the question")
+
+        joined = " | ".join(v.lower() for v in typed.values())
+        self.assertIn("mobile", joined, "the number box lost its own label")
+        self.assertIn("first name", joined, "the name box lost its own label")
+
+
 class SemanticTopicKeyTests(unittest.TestCase):
     """Reworded questions may share memory; different subjects never may.
 

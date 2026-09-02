@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path, PurePath
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Frame, Locator, Page
 
@@ -164,6 +165,10 @@ class FormEngine:
         self._deferred_operations: set[str] = set()
         self._logged_suppressed_operations: set[str] = set()
         self._file_upload_receipts: dict[str, str] = {}
+        # Which document the current application STEP is asking for, and the
+        # (url, dom signature) it was read at. See _page_document_slot.
+        self._page_document_slot_cache: tuple[tuple[str, Any], str] | None = None
+        self._last_dom_signature: tuple | None = None
         # ANSWER-GUARD may re-answer a field whose value we can no longer
         # read back. Without a cap that is an infinite loop: drop receipt
         # -> re-answer -> still unreadable -> drop receipt. Observed live
@@ -5121,6 +5126,11 @@ class FormEngine:
         resume = Path(str(self.files.resume))
         if not resume.exists() or not resume.is_file():
             return 0
+        # A single unlabelled file input scores 50 below and would be filled
+        # with the CV. On a step asking for another document that input is that
+        # document's dropzone, not a CV slot the page forgot to label.
+        if self._page_document_slot() not in ("", "resume"):
+            return 0
         if self._resume_upload_persisted_anywhere(resume.name):
             self._file_upload_receipts["resume"] = resume.name
             return 0
@@ -5248,6 +5258,11 @@ class FormEngine:
         if not resume.exists() or not resume.is_file():
             return 0
         self._scope = self._select_scope()
+        # ``inputs.length===1 && required`` below accepts an unlabelled input as
+        # the CV slot. That inference only holds on a page that is not itself
+        # dedicated to a different document.
+        if self._page_document_slot() not in ("", "resume"):
+            return 0
         resume_name = resume.name
         if self._resume_upload_persisted_anywhere(resume_name):
             self._file_upload_receipts["resume"] = resume_name
@@ -6894,6 +6909,10 @@ class FormEngine:
         # write to .value/.valid/.error, and today every call builds fresh
         # objects - copies keep that contract exactly.
         signature = self._dom_signature()
+        # Published for _page_document_slot, which must not pay for a signature
+        # of its own on every call but still has to notice a step transition
+        # that leaves the URL untouched.
+        self._last_dom_signature = signature
         cached = getattr(self, "_extract_cache", None)
         if signature is not None and cached is not None and cached[0] == signature:
             return [self._copy_field(item) for item in cached[1]]
@@ -6909,6 +6928,13 @@ class FormEngine:
 
         result: list[DetectedField] = []
         semantic_occurrences: dict[tuple[str, str, str], int] = {}
+        # Only upload controls consult it, and reading it costs a DOM pass on
+        # the first call for a URL, so do not pay for a form without one.
+        page_slot = (
+            self._page_document_slot()
+            if any(str(row.get("kind", "")) == "file" for row in rows)
+            else ""
+        )
         for index, row in enumerate(rows):
             required = bool(row.get("required"))
             context = str(row.get("context_text", ""))
@@ -6920,6 +6946,7 @@ class FormEngine:
                 semantic_hint=semantic_hint,
                 context=context,
                 error=str(row.get("error", "")),
+                page_slot=page_slot,
             )
             if not label:
                 # V60: free-text application questions must survive even when an
@@ -9307,39 +9334,161 @@ class FormEngine:
                 add(head)
         return terms[:6]
 
+    #: Keystroke pacing for a search box: slow enough that a per-key handler
+    #: and its debounce both get to run before the next key lands, cheap enough
+    #: that a 13-character city costs 0.7s.
+    AUTOCOMPLETE_KEY_DELAY_MS = 55
+
+    #: Whole-field ceiling for the spelling ladder. Each spelling costs a
+    #: keystroke burst plus a wait for rows, so an unanswerable widget must
+    #: not be allowed to spend a minute proving it.
+    AUTOCOMPLETE_TOTAL_BUDGET_MS = 12000
+
+    #: Above this length only the tail is typed. A 60-character street address
+    #: does not need 60 key events to make a search box query: the widget reads
+    #: the input's whole value when the last keystroke lands.
+    AUTOCOMPLETE_FULL_TYPE_MAX = 16
+    AUTOCOMPLETE_TAIL_KEYS = 3
+
+    @classmethod
+    def _split_search_term(cls, term: str) -> tuple[str, str]:
+        """Split into (assigned head, typed tail)."""
+        text = str(term or "")
+        if len(text) <= cls.AUTOCOMPLETE_FULL_TYPE_MAX:
+            return "", text
+        cut = len(text) - cls.AUTOCOMPLETE_TAIL_KEYS
+        return text[:cut], text[cut:]
+
+    def _type_keystrokes(self, target: Locator, text: str) -> bool:
+        """Send ``text`` as real key events, whatever the Playwright vintage."""
+        for method in ("press_sequentially", "type"):
+            action = getattr(target, method, None)
+            if action is None:
+                continue
+            try:
+                action(text, delay=self.AUTOCOMPLETE_KEY_DELAY_MS)
+                return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, f"_type_keystrokes.{method}")
+        return False
+
+    def _type_search_term(self, target: Locator, field: DetectedField, term: str) -> bool:
+        """Enter ``term`` as keystrokes and confirm the box really holds it.
+
+        ``Locator.fill()`` assigns the value and dispatches a single ``input``
+        event. A widget that queries on keystrokes never hears that, which is
+        exactly why a pasted city produced no suggestion list on Lever while a
+        typed one did: ``input#location-input`` searched, but only for text
+        that arrived through the keyboard.
+        """
+        try:
+            self._clear_text_control(field)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_type_search_term.clear")
+        try:
+            target.click(timeout=1500)
+        except Exception:
+            try:
+                target.focus(timeout=800)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_type_search_term.focus")
+                return False
+        try:
+            target.press("Control+A")
+            target.press("Delete")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_type_search_term.select_all")
+
+        head, tail = self._split_search_term(term)
+        if head:
+            try:
+                target.fill(head, timeout=900)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_type_search_term.head")
+        if not self._type_keystrokes(target, tail):
+            self._restore_search_text(target, term)
+            return False
+
+        # A half-typed box searches for the wrong city. Restore the intended
+        # text programmatically rather than leaving a truncated one behind.
+        try:
+            current = str(target.input_value(timeout=900) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_type_search_term.input_value")
+            return True
+        if normalize_text(current) == normalize_text(term):
+            return True
+        self._restore_search_text(target, term)
+        return False
+
+    def _restore_search_text(self, target: Locator, term: str) -> None:
+        try:
+            target.fill(term, timeout=900)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_restore_search_text")
+
+    def _nudge_autocomplete(self, target: Locator, term: str) -> bool:
+        """Ask a silent search box to query again without changing its text.
+
+        Deleting the last character and typing it back produces a fresh
+        keydown/input/keyup triple. This is the "click once more" case: the
+        box already reads the right city, but the widget never searched for it.
+        """
+        tail = str(term or "")[-1:]
+        if not tail:
+            return False
+        try:
+            target.click(timeout=1200)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_nudge_autocomplete.click")
+        try:
+            target.press("End")
+            target.press("Backspace")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_nudge_autocomplete.backspace")
+            return False
+        self.page.wait_for_timeout(120)
+        if self._type_keystrokes(target, tail):
+            return True
+        # The character never went back in; do not leave a truncated city.
+        self._restore_search_text(target, term)
+        return False
+
     def _commit_text_autocomplete(self, target: Locator, field: DetectedField, answer: str) -> bool:
         """Type a location, WAIT for the suggestion list, then pick a real row.
 
-        V103. The previous version typed and then probed on a fixed sleep
-        ladder. On a network-backed widget the list is still rendering a
-        "Loading" row at that moment, so nothing was ever clicked and the raw
-        text stayed behind as an unselected value. Now each attempt waits for
-        genuine rows to exist before matching, and a second spelling is typed
-        when the first one produces no usable row.
+        V104. Every attempt now types its term as real keystrokes, the first
+        one included. Before this, attempt #0 trusted the ``fill()`` the caller
+        had already done and then waited 2.4s for a list the widget had never
+        been asked to build -- Lever's location box queries on keystrokes, so
+        the assigned value produced no suggestions and an unselected city was
+        left behind (``Current location: alan dolu/secili gorunmedi``).
         """
         if not self._text_autocomplete_expected(target, field):
             return False
 
+        import time as _time
+
+        deadline = _time.monotonic() + (self.AUTOCOMPLETE_TOTAL_BUDGET_MS / 1000.0)
         terms = self._autocomplete_search_terms(answer)
         for index, term in enumerate(terms):
             self._check_cancelled()
+            if index and _time.monotonic() >= deadline:
+                # Six spellings against a widget that offers nothing is a
+                # minute of nothing. Leave the field to verification/repair.
+                print(f"      [AUTOCOMPLETE] {field.label[:60]}: arama bütçesi doldu")
+                break
             if index:
-                # Retype with the next spelling; clear first so React-controlled
-                # inputs do not concatenate the two searches.
-                try:
-                    self._clear_text_control(field)
-                    self.page.wait_for_timeout(60)
-                    target.fill(term, timeout=900)
-                except Exception:
-                    try:
-                        target.click(force=True)
-                        target.press("Control+A")
-                        target.type(term, delay=0)
-                    except Exception:
-                        continue
                 print(f"      [AUTOCOMPLETE] {field.label[:60]}: '{term}' ile yeniden aranıyor")
+            self._type_search_term(target, field, term)
 
             options = self._wait_for_real_dropdown_options(2400 if index == 0 else 1600)
+            # The box reads correctly but the widget never searched. Retype the
+            # last character to fire its query once more. Worth one round on
+            # the first spellings only; past those the list is simply empty.
+            if not options and index < 2:
+                if self._nudge_autocomplete(target, term):
+                    options = self._wait_for_real_dropdown_options(1600)
             if not options:
                 continue
 
@@ -9671,12 +9820,24 @@ class FormEngine:
                     return r.width>0 && r.height>0
                       && st.display!=='none' && st.visibility!=='hidden';
                   };
-                  const nodes=[...document.querySelectorAll(
+                  const matched=[...document.querySelectorAll(
                     '[role="option"],[role="menuitem"],[role="listbox"] li,'
                     +'[data-automation-id*="option"],[data-value],'
                     +'[class*="option" i],[class*="dropdown" i] li,'
-                    +'[class*="menu" i] li'
-                  )].filter(visible);
+                    +'[class*="menu" i] li,'
+                    // Lever renders each city as <div class="dropdown-location">
+                    // inside <div class="dropdown-results">; no li, no role,
+                    // so every selector above missed the entire list.
+                    +'[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'
+                    +'[class*="dropdown-location" i],[class*="suggestion" i] li,'
+                    +'[class*="typeahead" i] li,[class*="autocomplete" i] li'
+                  )].filter(visible).slice(0,400);
+                  // Innermost matches only: a wrapper that contains another
+                  // candidate is the list, and its innerText is every row
+                  // glued into one unmatchable blob.
+                  const nodes=matched.filter(
+                    el=>!matched.some(other=>other!==el && el.contains(other))
+                  );
                   const out=[];
                   for(const node of nodes){
                     const text=clean(
@@ -9743,9 +9904,16 @@ class FormEngine:
                   const roots=owned&&visible(owned) ? [owned] : containers.slice(0,3);
                   const selectors='[role="option"],[role="menuitem"],[role="listbox"] li,'
                     +'[data-automation-id*="option"],[data-value],'
-                    +'[class*="option" i],[class*="dropdown" i] li,[class*="menu" i] li';
-                  const nodes=[...(roots.length ? roots : [document])]
-                    .flatMap(root=>[...root.querySelectorAll(selectors)]).filter(visible);
+                    +'[class*="option" i],[class*="dropdown" i] li,[class*="menu" i] li,'
+                    +'[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'
+                    +'[class*="dropdown-location" i],[class*="suggestion" i] li,'
+                    +'[class*="typeahead" i] li,[class*="autocomplete" i] li';
+                  const matched=[...(roots.length ? roots : [document])]
+                    .flatMap(root=>[...root.querySelectorAll(selectors)])
+                    .filter(visible).slice(0,400);
+                  const nodes=matched.filter(
+                    el=>!matched.some(other=>other!==el && el.contains(other))
+                  );
                   const w=norm(wanted);
                   const scored=nodes.map(el=>{
                     const t=norm(
@@ -9805,6 +9973,33 @@ class FormEngine:
                   const role=norm(node.getAttribute?.('role'));
                   const autocomplete=Boolean(node.getAttribute?.('aria-autocomplete'))
                     || role==='combobox' || Boolean(node.getAttribute?.('aria-haspopup'));
+                  // A hidden companion named "selected*" IS the widget's
+                  // receipt. Lever keeps input#selected-location empty until a
+                  // suggestion row is clicked, while the visible box happily
+                  // shows whatever was typed -- so the visible value alone
+                  // once "confirmed" a city that was never selected.
+                  const pending=(()=>{
+                    // Only THIS control's companion counts: it must name the
+                    // same thing (selectedLocation next to location), so an
+                    // unrelated hidden field elsewhere in the form cannot veto
+                    // a good selection.
+                    const own=norm(
+                      (node.getAttribute?.('name')||'')+' '+(node.getAttribute?.('id')||'')
+                    ).split(/[^a-z0-9]+/).filter(t=>t.length>=4);
+                    if(!own.length) return false;
+                    let parent=node;
+                    for(let i=0;i<3&&parent;i++,parent=parent.parentElement){
+                      for(const hidden of parent.querySelectorAll?.('input[type="hidden"]')||[]){
+                        const id=norm(
+                          (hidden.getAttribute('name')||'')+' '+(hidden.getAttribute('id')||'')
+                        );
+                        if(id.includes('selected') && own.some(t=>id.includes(t))
+                          && !clean(hidden.value)) return true;
+                      }
+                    }
+                    return false;
+                  })();
+                  if(pending) return false;
                   const values=[
                     autocomplete ? '' : node.value,node.getAttribute?.('aria-valuetext'),
                     node.getAttribute?.('data-value'),node.getAttribute?.('data-selected-value')
@@ -10318,8 +10513,214 @@ class FormEngine:
             return "unknown"
 
 
+    #: Documents a whole application STEP can be dedicated to, in the
+    #: languages the supported boards ship. Ordered so that a compound phrase
+    #: is tested before the bare word it contains.
+    DOCUMENT_SLOT_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("cover", (
+            "cover letter", "coverletter", "cover-letter",
+            "motivation letter", "motivationletter", "motivation statement",
+            "anschreiben", "motivationsschreiben", "lettre de motivation",
+            "lettera di presentazione", "carta de presentacion",
+            "carta de motivacion", "motivatiebrief", "list motywacyjny",
+            "personligt brev", "motivationsbrev", "on yazi", "niyet mektubu",
+        )),
+        ("photo", (
+            "profile photo", "profile picture", "profilephoto", "headshot",
+            "passport photo", "candidate photo", "profilfoto", "photo", "foto",
+        )),
+        ("resume", (
+            "curriculum vitae", "lebenslauf", "ozgecmis", "resume", "cv",
+        )),
+    )
+
+    _PAGE_HEADING_JS = r"""
+    () => {
+      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+      const visible=el=>{
+        if(!el) return false;
+        const s=getComputedStyle(el), r=el.getBoundingClientRect();
+        return s.display!=='none' && s.visibility!=='hidden'
+          && r.width>0 && r.height>0;
+      };
+      const nodes=[...document.querySelectorAll(
+        'h1,h2,[role="heading"][aria-level="1"]'
+      )];
+      for(const el of nodes){
+        if(!visible(el)) continue;
+        const text=clean(el.innerText||el.textContent||'');
+        if(text && text.length<=160) return text;
+      }
+      return '';
+    }
+    """
+
+    @classmethod
+    def _document_slots_in(cls, text: str) -> set[str]:
+        """Every document type a piece of text names."""
+        blob = normalize_text(text)
+        if not blob:
+            return set()
+        found: set[str] = set()
+        for slot, tokens in cls.DOCUMENT_SLOT_TOKENS:
+            for token in tokens:
+                if " " in token:
+                    hit = token in blob
+                else:
+                    # "cv" must not match "cvent"; "photo" must not match
+                    # "photos of the team".
+                    hit = re.search(rf"(?:^|\s){re.escape(token)}(?:$|\s)", blob) is not None
+                if hit:
+                    found.add(slot)
+                    break
+        return found
+
+    @classmethod
+    def _document_slot_in(cls, text: str) -> str:
+        """The single document a text names; "" when it names none or several.
+
+        Ambiguity is evidence, not a tie to break: a step page that mentions
+        both the CV and the cover letter has told us nothing.
+        """
+        found = cls._document_slots_in(text)
+        return next(iter(found)) if len(found) == 1 else ""
+
+    #: A heading has to ASK for the document, not merely contain its name.
+    #: Without this, the h1 of a photography advert ("Senior Photo Editor")
+    #: reads as a photo-upload step and blocks the CV on an ordinary form.
+    _DOCUMENT_REQUEST_WORDS: tuple[str, ...] = (
+        "upload", "attach", "add", "confirm", "provide", "choose", "select",
+        "drag", "drop", "share", "include", "your", "please", "hochladen",
+        "hinzufugen", "bestatigen", "ihren", "ihre", "deine", "votre",
+        "telecharger", "ajouter", "tu ", "su ", "yukle", "ekle",
+    )
+
+    @classmethod
+    def _document_slot_requested_in(cls, text: str) -> str:
+        """The document a heading is ASKING for, as opposed to mentioning."""
+        blob = normalize_text(text)
+        if not any(word.strip() in blob for word in cls._DOCUMENT_REQUEST_WORDS):
+            return ""
+        return cls._document_slot_in(blob)
+
+    def _page_document_slot(self) -> str:
+        """Which single document this application STEP is asking for.
+
+        "" for an ordinary form. Only two signals are trusted: the step's own
+        URL tail and its main heading. Body text is deliberately ignored --
+        a step page keeps the finished steps drawn in its progress bar, and on
+        join.com that is exactly the wording ("CV / Resume") that reached the
+        bare dropzone on ``/apply/coverLetter`` as its label and got the
+        applicant's CV uploaded as their cover letter.
+
+        The heading has to ask for a document rather than merely name one, so
+        the job title an ATS renders as its h1 decides nothing. The read is
+        cached against the URL plus the last DOM signature taken by
+        ``extract_fields``, so a step transition that does not change the URL
+        still invalidates it.
+        """
+        try:
+            url = str(getattr(self._scope, "url", "") or self.page.url or "")
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_page_document_slot")
+            return ""
+
+        # The URL tail is free to read and survives any DOM churn.
+        tail = " ".join(urlsplit(url).path.split("/")[-2:])
+        tail = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", tail)
+        tail = re.sub(r"[_\-.+]+", " ", tail)
+        slot = self._document_slot_in(tail)
+        if slot:
+            return slot
+
+        key = (url, self._last_dom_signature)
+        cached = self._page_document_slot_cache
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        try:
+            heading = str(self._scope.evaluate(self._PAGE_HEADING_JS) or "")
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_page_document_slot")
+            return ""
+        slot = self._document_slot_requested_in(heading)
+        self._page_document_slot_cache = (key, slot)
+        return slot
+
+    def _control_own_document_slot(self, field: DetectedField) -> str:
+        """The document THIS control names through its own accessible name.
+
+        Deliberately narrower than every other label read in this file: only an
+        associated ``<label for>``, an ``aria-label`` or an ``aria-labelledby``
+        counts. Surrounding text is excluded on purpose -- it is precisely the
+        wording a step page leaves on screen for the steps already finished, so
+        admitting it here would let the bug defeat its own fix.
+
+        "" for a bare dropzone, which is the point: a control that states no
+        name of its own is described by the step it is on.
+        """
+        if not field.key:
+            return ""
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return ""
+            own = target.evaluate(
+                r"""
+                node => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const bits=[clean(node.getAttribute('aria-label'))];
+                  if(node.id){
+                    const l=document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+                    if(l) bits.push(clean(l.innerText||l.textContent));
+                  }
+                  clean(node.getAttribute('aria-labelledby')).split(' ')
+                    .filter(Boolean)
+                    .forEach(id=>{
+                      const el=document.getElementById(id);
+                      if(el) bits.push(clean(el.innerText||el.textContent));
+                    });
+                  return clean(bits.filter(Boolean).join(' ')).slice(0,160);
+                }
+                """
+            ) or ""
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_control_own_document_slot")
+            return ""
+        return self._document_slot_in(str(own))
+
+    def _file_slot(self, field: DetectedField) -> str:
+        """Which document an upload control is asking for.
+
+        The label-derived answer is then checked against the step the control
+        lives on, so the receipt, the operation key and the file actually
+        uploaded can never disagree about what this control is.
+        """
+        slot = self._file_slot_from_label(field)
+
+        # A step page dedicated to one document owns every control on it that
+        # does not speak for itself. Observed on join.com: /apply/coverLetter
+        # still draws the finished "CV / Resume" step in its progress bar, that
+        # wording reached the bare dropzone as its label, and the CV was
+        # uploaded as the applicant's cover letter. Only a non-CV step
+        # overrides -- the CV is already the fallback for an ambiguous control,
+        # so a CV step needs no help and must never pull another document into
+        # its place.
+        page_slot = self._page_document_slot()
+        if page_slot in ("", "resume") or page_slot == slot:
+            return slot
+        resolved = self._control_own_document_slot(field) or page_slot
+        if resolved != slot:
+            obs.event(
+                "file.slot_overridden",
+                label=field.label,
+                detected=slot,
+                page=page_slot,
+                used=resolved,
+            )
+        return resolved
+
     @staticmethod
-    def _file_slot(field: DetectedField) -> str:
+    def _file_slot_from_label(field: DetectedField) -> str:
         """Classify upload controls without conflating Photo/CV ``Add File``.
 
         Strong own-label semantics still win. If the control label is generic,
@@ -10524,6 +10925,12 @@ class FormEngine:
         chooser/click/upload wait is explicitly bounded.
         """
         self._check_cancelled()
+        # Never go looking for a CV slot on a step that is asking for another
+        # document. The scoring below reads up to six ancestors, and on a
+        # dedicated cover-letter step those ancestors contain the finished
+        # "CV / Resume" step from the progress bar.
+        if self._page_document_slot() not in ("", "resume"):
+            return False
         resume_name = Path(str(self.files.resume)).name
         if self._file_upload_receipts.get("resume", "").casefold() == resume_name.casefold():
             if "file:resume" not in self._logged_suppressed_operations:
@@ -11078,6 +11485,7 @@ class FormEngine:
         semantic_hint: str,
         context: str,
         error: str = "",
+        page_slot: str = "",
     ) -> str:
         raw = re.sub(r"\s+", " ", label or "").strip()
         hint = re.sub(r"[_\-]+", " ", semantic_hint or "")
@@ -11242,6 +11650,17 @@ class FormEngine:
         if kind == "tel":
             return "Phone Number"
         if kind == "file" and (not raw or len(raw) > 80):
+            # An upload control with nothing readable of its own used to be
+            # named CV / Resume unconditionally, and _file_slot then handed it
+            # the CV. That is how join.com's bare dropzone on
+            # /apply/coverLetter received the applicant's CV as their cover
+            # letter. Ask the surrounding section first, then the step itself,
+            # and only fall back to the CV when neither names another document.
+            slot = FormEngine._document_slot_in(context[:600]) or page_slot
+            if slot == "cover":
+                return "Cover Letter"
+            if slot == "photo":
+                return "Photo"
             return "CV / Resume"
         return raw
 

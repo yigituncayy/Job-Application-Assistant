@@ -221,6 +221,70 @@ def page_text(page: Page, *, limit: int = 120_000) -> str:
     return text[:limit]
 
 
+EMAIL_MARKERS = (
+    "verification code", "check your email", "email verification",
+    "verify your email", "dogrulama kodu", "bestatigungscode",
+    "bestatigen sie ihre e mail", "e mail bestatigen",
+    "verifiez votre e mail", "verifica la tua email",
+    "verifique su correo", "controleer uw e mail",
+    "bekraeft din e mail", "bekræft din e mail",
+    "verifiera din e post", "vahvista sahkopostisi",
+)
+
+TWO_FACTOR_MARKERS = (
+    "two factor", "2fa", "authenticator code", "one time password",
+    "zwei faktor", "zweistufige verifizierung",
+    "code d authentification", "codice di autenticazione",
+    "codigo de autenticacion", "verificatiecode",
+)
+
+STRONG_CAPTCHA_MARKERS = (
+    "verify you are human", "prove you are human", "i am not a robot",
+    "i'm not a robot", "complete the captcha", "security challenge",
+    "drag the slider", "slide to verify", "drag the puzzle piece",
+    "complete the puzzle", "move the slider", "verification puzzle",
+    "please drag the element", "drag the element to the place",
+    "move the element to the place",
+    "robot olmadiginizi", "ich bin kein roboter", "bestatigen sie dass sie ein mensch",
+    "je ne suis pas un robot", "non sono un robot", "no soy un robot",
+)
+
+
+def _marker_pattern(markers: Iterable[str]) -> Pattern[str]:
+    """Word-bounded alternation over markers, in normalised form.
+
+    V112 "2FA" IS THREE CHARACTERS AND `in` HAS NO WORD BOUNDARIES.
+
+    A plain substring test made "2fa" match inside any random token, and the
+    text this classifier is handed is full of them: base64 player blobs, minified
+    bundles, percent-encoded URLs where "%2Fapi" normalises to "2fapi". One real
+    run stopped on a Recruitee application form and reported ``two_factor``
+    because a YouTube embed on the page carried ~118 KB of base64 in which "2fa"
+    happened to appear. The markers are phrases meant to be read; they are
+    matched as whole words now.
+
+    The markers are also pushed through ``normalize_text`` so entries written
+    with their native diacritics ("bekræft din e mail") can still match text
+    that the same function has already folded to ASCII, and each space inside a
+    marker matches any run of punctuation: ``normalize_text`` keeps hyphens, so
+    a page saying "two-factor", "one-time password" or "e-mail bestätigen" was
+    never matched by the space-separated markers written here.
+    """
+    parts = sorted({normalize_text(marker) for marker in markers if normalize_text(marker)})
+    alternatives = [
+        r"[^a-z0-9]+".join(re.escape(word) for word in part.split(" "))
+        for part in parts
+    ]
+    return re.compile(
+        r"(?<![a-z0-9])(?:" + "|".join(alternatives) + r")(?![a-z0-9])"
+    )
+
+
+_EMAIL_RE = _marker_pattern(EMAIL_MARKERS)
+_TWO_FACTOR_RE = _marker_pattern(TWO_FACTOR_MARKERS)
+_STRONG_CAPTCHA_RE = _marker_pattern(STRONG_CAPTCHA_MARKERS)
+
+
 def classify_security_challenge_text(text: str, *, active_captcha: bool = False) -> str | None:
     """Classify an actual blocking security challenge.
 
@@ -230,38 +294,11 @@ def classify_security_challenge_text(text: str, *, active_captcha: bool = False)
     """
     normalized = normalize_text(text)
 
-    email_markers = (
-        "verification code", "check your email", "email verification",
-        "verify your email", "dogrulama kodu", "bestatigungscode",
-        "bestatigen sie ihre e mail", "e mail bestatigen",
-        "verifiez votre e mail", "verifica la tua email",
-        "verifique su correo", "controleer uw e mail",
-        "bekraeft din e mail", "bekræft din e mail",
-        "verifiera din e post", "vahvista sahkopostisi",
-    )
-    if any(marker in normalized for marker in email_markers):
+    if _EMAIL_RE.search(normalized):
         return "email_verification"
-
-    two_factor_markers = (
-        "two factor", "2fa", "authenticator code", "one time password",
-        "zwei faktor", "zweistufige verifizierung",
-        "code d authentification", "codice di autenticazione",
-        "codigo de autenticacion", "verificatiecode",
-    )
-    if any(marker in normalized for marker in two_factor_markers):
+    if _TWO_FACTOR_RE.search(normalized):
         return "two_factor"
-
-    strong_captcha_markers = (
-        "verify you are human", "prove you are human", "i am not a robot",
-        "i'm not a robot", "complete the captcha", "security challenge",
-        "drag the slider", "slide to verify", "drag the puzzle piece",
-        "complete the puzzle", "move the slider", "verification puzzle",
-        "please drag the element", "drag the element to the place",
-        "move the element to the place",
-        "robot olmadiginizi", "ich bin kein roboter", "bestatigen sie dass sie ein mensch",
-        "je ne suis pas un robot", "non sono un robot", "no soy un robot",
-    )
-    if active_captcha or any(marker in normalized for marker in strong_captcha_markers):
+    if active_captcha or _STRONG_CAPTCHA_RE.search(normalized):
         return "captcha"
     return None
 
@@ -452,6 +489,41 @@ def has_security_challenge(page: Page) -> str | None:
     return verdict
 
 
+def _rendered_body_text(scope: Page | Frame) -> str:
+    """Visible text of a scope, or "" when the scope renders nothing.
+
+    V112 innerText DEGRADES TO textContent ON AN UNRENDERED BODY.
+
+    A challenge is something the applicant can see and solve, so only rendered
+    text can be evidence of one.  Chrome returns `innerText` verbatim for a
+    laid-out element but falls back to `textContent` when the element has no
+    box - and `textContent` includes the source of every `<script>` in the
+    document.  A 0x0 iframe (the invisible hCaptcha widget, a YouTube embed)
+    therefore handed this classifier ~100 KB of minified JavaScript and base64
+    as if the page had displayed it, which is how a plain Recruitee form was
+    reported as a 2FA challenge and left waiting for a human.
+
+    Frames with no layout are skipped outright.  A body that does have a box
+    gets plain `innerText`, which is the rendered text and nothing else: no
+    script source, no `display:none` branch, no `hidden` alternate-language
+    copy of the page.
+    """
+    try:
+        text = scope.evaluate(
+            r"""() => {
+              const body = document.body;
+              if (!body) return "";
+              const rect = body.getBoundingClientRect();
+              if (rect.width < 1 || rect.height < 1) return "";
+              return body.innerText || "";
+            }"""
+        )
+    except Exception as _obs_exc:
+        obs.swallowed(_obs_exc, "_rendered_body_text")
+        return ""
+    return str(text or "")[:120_000]
+
+
 def _compute_security_challenge(page: Page) -> str | None:
     solved = _captcha_solution_present(page)
     active = _active_captcha_dom(page) and not solved
@@ -459,10 +531,7 @@ def _compute_security_challenge(page: Page) -> str | None:
     # challenges expose their only strong marker ("Please drag the element")
     # inside the challenge frame, so page_text(page) alone misses them.
     for scope in iter_scopes(page):
-        try:
-            text = scope.locator("body").inner_text(timeout=1_200)[:120_000]
-        except Exception:
-            text = ""
+        text = _rendered_body_text(scope)
         kind = classify_security_challenge_text(text, active_captcha=active)
         if kind == "captcha" and solved:
             # The iframe can still say "I'm not a robot" after the checkbox is

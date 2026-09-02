@@ -213,8 +213,8 @@ class GenericAdapter(ATSAdapter):
                       && r.width>28 && r.height>18 && !el.disabled
                       && el.getAttribute('aria-disabled')!=='true';
                   };
-                  const finalRx=/^(?:submit(?: application| answers?| responses?)?|submit (?:my|your|this) application|send(?: (?:my|your|this))? application|finish|confirm and submit|complete application|complete and submit|finali[sz]e application|complete|done|apply(?: now)?|bewerbung (?:absenden|einreichen|senden|abschicken)|absenden|einreichen|invia candidatura|envoyer .*candidature|enviar (?:solicitud|candidatura)|wyslij aplikacje|wyślij aplikację)$/i;
-                  const nextRx=/^(?:next(?: step)?|continue|save (?:and|&) (?:continue|next)|continue application|proceed|review(?: application)?|complete profile|weiter|fortfahren|continuer|suivant|avanti|continua|siguiente|continuar)$/i;
+                  const finalRx=/^(?:submit(?: application| answers?| responses?)?|submit (?:my|your|this) application|send(?: (?:my|your|this))? application|send|send now|submit now|finish|gönder|gonder|başvuruyu gönder|basvuruyu gonder|tamamla|confirm and submit|complete application|complete and submit|finali[sz]e application|complete|done|apply(?: now)?|bewerbung (?:absenden|einreichen|senden|abschicken)|absenden|einreichen|invia candidatura|envoyer .*candidature|enviar (?:solicitud|candidatura)|wyslij aplikacje|wyślij aplikację)$/i;
+                  const nextRx=/^(?:next(?: step)?|continue|save (?:and|&) (?:continue|next)|continue application|proceed|review(?: application)?|complete profile|weiter|fortfahren|continuer|suivant|avanti|continua|siguiente|continuar|devam|devam et|ileri|sonraki)$/i;
                   const badRx=/(back|previous|cancel|remove|add another|save progress|sign in|log in|create account|linkedin|privacy|terms|legal|cookie|policy)/i;
                   // An open modal owns the page. Scanning the whole document
                   // while a dialog covers it aimed at the CTA BEHIND the
@@ -231,7 +231,7 @@ class GenericAdapter(ATSAdapter):
                   }).pop();
                   const root=modal||document;
                   const els=[...root.querySelectorAll('button,a[href],[role="button"],input[type="submit"],input[type="button"]')].filter(visible);
-                  const explicitFinalRx=/^(?:submit(?: application| answers?| responses?)?|submit (?:my|your|this) application|send(?: (?:my|your|this))? application|finish|confirm and submit|complete application|complete and submit|finali[sz]e application|bewerbung (?:absenden|einreichen|senden|abschicken)|absenden|einreichen|invia candidatura|envoyer .*candidature|enviar (?:solicitud|candidatura)|wyslij aplikacje|wyślij aplikację)$/i;
+                  const explicitFinalRx=/^(?:submit(?: application| answers?| responses?)?|submit (?:my|your|this) application|send(?: (?:my|your|this))? application|send|send now|submit now|finish|gönder|gonder|başvuruyu gönder|basvuruyu gonder|tamamla|confirm and submit|complete application|complete and submit|finali[sz]e application|bewerbung (?:absenden|einreichen|senden|abschicken)|absenden|einreichen|invia candidatura|envoyer .*candidature|enviar (?:solicitud|candidatura)|wyslij aplikacje|wyślij aplikację)$/i;
                   const hasExplicitFinal=els.some(el=>{
                     const text=clean([el.innerText,el.value,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
                     return explicitFinalRx.test(text) && !badRx.test(text);
@@ -240,9 +240,22 @@ class GenericAdapter(ATSAdapter):
                   for(const el of els){
                     const t=clean([el.innerText,el.value,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
                     const actionText=t.replace(/[\s>›»→]+$/g,'').replace(/^[<‹«←\s]+/g,'').trim();
-                    const implicitSubmit=!t && String(el.type||'').toLowerCase()==='submit'
-                      && Boolean(el.closest('form'));
+                    const typedSubmit=String(el.type||'').toLowerCase()==='submit'
+                      && Boolean(el.closest('form,[data-eaa-application-root="1"]'));
+                    const implicitSubmit=!t && typedSubmit;
                     if((!t && !implicitSubmit) || badRx.test(actionText)) continue;
+                    // A form's own submit control is still the submit control
+                    // when its label is in no vocabulary: Recruitee ends its
+                    // application with a bare "Send" and the whole filled form
+                    // was handed back for manual intervention because of it.
+                    const ids=clean([el.getAttribute('data-testid'),el.getAttribute('data-cy'),
+                      el.getAttribute('data-qa'),el.getAttribute('data-automation-id'),
+                      el.id,el.name].filter(Boolean).join(' '));
+                    const namedSubmit=/submit|apply|application|bewerb|candidat|sollicit/i.test(ids)
+                      && !/search|filter|newsletter|subscribe|log ?in|sign ?in|register|cancel|back|draft|upload|file|remove|delete/i.test(ids);
+                    const structuralSubmit=(typedSubmit||namedSubmit)
+                      && actionText.length<=48
+                      && !/(search|filter|reset|clear|upload|browse|choose file|add another|subscribe|newsletter|job alert|sign ?in|log ?in|sign ?up|register|share|print|download)/i.test(actionText);
                     // Oracle Candidate Experience keeps its original sticky
                     // "Apply Now" CTA mounted above the live application. If
                     // the actual Submit action exists anywhere on the rendered
@@ -252,6 +265,7 @@ class GenericAdapter(ATSAdapter):
                     if(finalRx.test(actionText)) score=200;
                     else if(nextRx.test(actionText)) score=120;
                     else if(implicitSubmit) score=105;
+                    else if(structuralSubmit) score=95;
                     else continue;
                     const r=el.getBoundingClientRect();
                     score += Math.min(30, Math.max(0, Math.floor(r.top / Math.max(1, innerHeight) * 30)));
@@ -1262,6 +1276,9 @@ class GenericAdapter(ATSAdapter):
                 r"send (?:my|your|this)? ?application|finish|"
                 r"confirm and submit|complete and submit|complete application|"
                 r"finali[sz]e application|^complete$|^done$|"
+                r"^send$|^send now$|^submit now$|"
+                r"^gönder$|^gonder$|başvuruyu gönder|basvuruyu gonder|"
+                r"başvuruyu tamamla|^tamamla$|"
                 r"bewerbung (?:absenden|einreichen|senden|abschicken)|^absenden$|^einreichen$|^senden$|^abschicken$|"
                 r"invia candidatura|envoyer .*candidature|sollicitatie (?:versturen|verzenden)|"
                 r"enviar (?:solicitud|candidatura)|wyslij aplikacje|wyślij aplikację",

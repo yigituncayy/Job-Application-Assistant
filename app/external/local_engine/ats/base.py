@@ -11,7 +11,13 @@ from ..answer_engine import AnswerEngine
 from ..config import AppConfig
 from ..database import Database
 from ..debug_capture import DebugCapture
-from ..dom_utils import find_clickable, has_security_challenge, page_text, safe_click
+from ..dom_utils import (
+    find_clickable,
+    has_security_challenge,
+    iter_scopes,
+    page_text,
+    safe_click,
+)
 from ..exceptions import ApplicationTimeout, ManualCheckpoint
 from ..form_engine import FormEngine
 from ..account_flow import AccountFlowManager
@@ -729,6 +735,16 @@ class ATSAdapter(ABC):
             r"\bconfirm and submit\b", r"\bcomplete and submit\b",
             r"\bcomplete application\b", r"\bfinali[sz]e application\b",
             r"^complete$", r"^done$",
+            # Recruitee's final control is a bare "Send". The vocabulary
+            # demanded "send application", so on a fully filled form the
+            # real submit was skipped and the run stopped for manual
+            # intervention with that button visible on screen.
+            r"^send$", r"^send now$", r"\bsubmit now\b",
+            # Turkish. This list carried no Turkish submit words at all,
+            # although the applicant's local adverts are written in it.
+            r"^gönder$", r"^gonder$",
+            r"\bbaşvuruyu gönder\b", r"\bbasvuruyu gonder\b",
+            r"\bbaşvuruyu tamamla\b", r"^tamamla$",
             r"\bbewerbung (?:absenden|einreichen|senden|abschicken)\b", r"^absenden$", r"^einreichen$",
             r"^senden$", r"^abschicken$",
             r"\bcandidatura (?:inviare|inviata|invia)\b", r"\binvia candidatura\b",
@@ -765,6 +781,10 @@ class ATSAdapter(ABC):
             r"^aplikuj(?: teraz)?$", r"^dalej$", r"^kontynuuj$", r"^pokračovat$",
             r"^ansok$", r"^ansök$", r"^ansog(?: om dette job)?$", r"^ansøg(?: om dette job)?$",
             r"^sok$", r"^søk$", r"^sog$", r"^søg$", r"^sok jobbet$", r"^søk jobben$",
+            # Turkish
+            r"^devam(?: et)?$", r"^ileri$", r"^sonraki(?: adım)?$",
+            r"^başvur$", r"^basvur$",
+            r"\bhemen başvur\b", r"\bbaşvuru yap\b",
             *submit,
         )
 
@@ -788,8 +808,122 @@ class ATSAdapter(ABC):
             prefer_bottom=True,
         )
 
-    def _find_strong_application_href(self):
-        """Fallback for icon/generic-text CTAs whose href reveals application intent."""
+    def _find_form_submit_control(self, *, exclude: tuple[str, ...] = ()):
+        """The application form's own submit control, whatever it is labelled.
+
+        Every text pattern above is a vocabulary, and a vocabulary is always
+        one site behind. Recruitee ends its form with
+
+            <button type="submit" data-testid="submit-application-form-button">
+              Send
+            </button>
+
+        which matched nothing, so a completely filled application stopped for
+        manual intervention with its Submit button on screen. Structure says
+        what the words do not: a submit-typed control inside the application
+        root -- or one whose test id names the submit -- is the submit.
+
+        Deliberately the last resort. It runs only after every pattern, every
+        lazy-scroll pass and the strong-href fallback have failed.
+
+        ``exclude`` is the caller's veto and is honoured here too. Join asks for
+        the Apply CTA with ``exclude=("apply later", ...)``, and "Apply later"
+        is exactly the kind of control this structural pass would otherwise
+        pick: its test id contains "apply", which scores it above everything.
+        A vetoed best candidate is refused outright rather than replaced by the
+        runner-up -- on a page whose only submit-shaped control is one the
+        caller ruled out, "nothing found" is the correct answer.
+        """
+        for scope in iter_scopes(self.page):
+            try:
+                label = scope.evaluate(r"""
+                () => {
+                  document.querySelectorAll('[data-eaa-form-submit]')
+                    .forEach(el => el.removeAttribute('data-eaa-form-submit'));
+                  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+                  const visible = el => {
+                    if (!el) return false;
+                    const s = getComputedStyle(el), r = el.getBoundingClientRect();
+                    return s.display !== 'none' && s.visibility !== 'hidden'
+                      && s.opacity !== '0' && r.width > 28 && r.height > 16
+                      && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
+                  };
+                  // Words that make a submit-typed control something other
+                  // than this application's final action.
+                  const badTextRx = /(search|filter|sort|reset|clear|cancel|back|previous|remove|delete|withdraw|upload|browse|choose file|add another|save (?:draft|progress|job)|subscribe|newsletter|job alert|sign ?in|log ?in|sign ?up|register|create account|share|print|download|refer a|contact us)/i;
+                  const idRx = /submit|apply|application|bewerb|candidat|sollicit/i;
+                  const badIdRx = /search|filter|newsletter|subscribe|log ?in|sign ?in|signin|register|cancel|back|draft|upload|file|remove|delete/i;
+                  const root = document.querySelector('[data-eaa-application-root="1"]');
+                  const scope = root || document;
+                  const controlSel = 'input:not([type=hidden]):not([type=submit]):not([type=button]),textarea,select,[role=combobox],[contenteditable="true"]';
+                  // With no marked application root this is a bare page scan,
+                  // so demand a form big enough to be an application rather
+                  // than a newsletter or a site search.
+                  const minFields = root ? 2 : 4;
+                  let best = null, bestScore = -1, bestText = '';
+                  for (const el of scope.querySelectorAll('button,input[type=submit],[role=button]')) {
+                    if (!visible(el)) continue;
+                    const text = clean([el.innerText, el.value,
+                      el.getAttribute('aria-label'), el.getAttribute('title')]
+                      .filter(Boolean).join(' '));
+                    if (text.length > 48 || badTextRx.test(text)) continue;
+                    const ids = clean([el.getAttribute('data-testid'),
+                      el.getAttribute('data-cy'), el.getAttribute('data-qa'),
+                      el.getAttribute('data-automation-id'), el.id, el.name]
+                      .filter(Boolean).join(' '));
+                    const named = idRx.test(ids) && !badIdRx.test(ids);
+                    const typed = String(el.type || '').toLowerCase() === 'submit';
+                    const form = el.closest('form,[data-eaa-application-root="1"]');
+                    const fields = form
+                      ? [...form.querySelectorAll(controlSel)].filter(visible).length
+                      : 0;
+                    let score = -1;
+                    if (named) score = 200;
+                    else if (typed && form && fields >= minFields) score = 150;
+                    else continue;
+                    if (root && root.contains(el)) score += 40;
+                    const r = el.getBoundingClientRect();
+                    score += Math.min(20, Math.max(0, Math.floor(r.top / Math.max(1, innerHeight) * 20)));
+                    if (score > bestScore) { best = el; bestScore = score; bestText = text; }
+                  }
+                  if (!best) return '';
+                  try { best.scrollIntoView({block: 'center', inline: 'nearest'}); } catch (_) {}
+                  best.setAttribute('data-eaa-form-submit', '1');
+                  return bestText || '(unnamed submit)';
+                }
+                """)
+            except Exception:
+                continue
+            if not label:
+                continue
+            vetoed = next(
+                (p for p in exclude if re.search(p, str(label), re.I)), ""
+            )
+            if vetoed:
+                obs.event(
+                    "action.form_submit_fallback_vetoed",
+                    label=str(label),
+                    pattern=vetoed,
+                )
+                continue
+            try:
+                action = scope.locator('[data-eaa-form-submit="1"]').first
+                if action.count() and action.is_visible() and action.is_enabled():
+                    print(f"    [SUBMIT-FALLBACK] form submit kontrolu: {label}")
+                    obs.event("action.form_submit_fallback", label=str(label))
+                    return action
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "find_form_submit_control")
+        return None
+
+    def _find_strong_application_href(self, *, exclude: tuple[str, ...] = ()):
+        """Fallback for icon/generic-text CTAs whose href reveals application intent.
+
+        Honours the caller's ``exclude`` for the same reason the structural
+        submit pass does: "Apply later" scores 60 on the token ``apply`` and
+        Join asks for its CTA with that phrase vetoed.
+        """
+        exclude_rx = [re.compile(pattern, re.I) for pattern in exclude]
         selectors = (
             'a[href*="apply" i], a[href*="application" i], a[href*="bewerb" i], '
             'a[href*="candidat" i], a[href*="sollicit" i], a[href*="postul" i]'
@@ -810,13 +944,16 @@ class ATSAdapter(ABC):
                 low = href.casefold()
                 if any(bad in low for bad in ("privacy", "terms", "login", "signin", "register", "newsletter")):
                     continue
-                text = " ".join(
-                    x for x in (
-                        str(loc.inner_text(timeout=500) or "").strip(),
-                        str(loc.get_attribute("aria-label") or "").strip(),
-                        href,
-                    ) if x
-                )
+                visible_text = str(loc.inner_text(timeout=500) or "").strip()
+                aria = str(loc.get_attribute("aria-label") or "").strip()
+                if any(
+                    rx.search(value)
+                    for rx in exclude_rx
+                    for value in (visible_text, aria)
+                    if value
+                ):
+                    continue
+                text = " ".join(x for x in (visible_text, aria, href) if x)
                 score = 0
                 for token, points in (
                     ("bewerb", 70), ("application", 65), ("apply", 60),
@@ -898,8 +1035,11 @@ class ATSAdapter(ABC):
         # Last chance: an application link can have generic/icon-only text but a
         # strong /apply, /application or /bewerbung URL.
         if not submit_only:
-            return self._find_strong_application_href()
-        return None
+            href_action = self._find_strong_application_href(exclude=exclude)
+            if href_action is not None:
+                return href_action
+        # ...and, finally, the form's own submit control whatever it is called.
+        return self._find_form_submit_control(exclude=exclude)
 
     def click_and_wait(self, locator, stage: str) -> None:
         before = self._snapshot()

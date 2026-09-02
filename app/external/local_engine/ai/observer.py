@@ -214,6 +214,7 @@ def _sanitize_value(value: Any, *, depth: int, key_hint: str = "") -> Any:
 
 _FINAL_SUBMIT_RX = re.compile(
     r"\bsubmit(?: application)?\b|\bsend application\b|\bfinish\b"
+    r"|^send$|^send now$|^gönder$|^gonder$|başvuruyu gönder"
     r"|bewerbung (?:absenden|einreichen|senden|abschicken)|^absenden$|^einreichen$"
     r"|invia candidatura|envoyer (?:ma |votre )?candidature"
     r"|sollicitatie (?:versturen|verzenden)|enviar (?:solicitud|candidatura)"
