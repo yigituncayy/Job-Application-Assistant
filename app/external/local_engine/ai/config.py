@@ -30,6 +30,12 @@ class BudgetConfig:
     max_ai_calls_per_incident: int = 3
     max_provider_retry_per_call: int = 1
     max_short_retry_after_seconds: float = 4.0
+    #: How long a provider is skipped after a 5xx or a timeout. A 429
+    #: has always had a cooldown; an outage had none, so every field
+    #: paid the whole timeout again -- gemini answered 503 after 18.5s
+    #: and then after another 6.5s on the next field of the same run.
+    #: Short on purpose: 5xx is usually transient.
+    provider_outage_cooldown_seconds: float = 60.0
     max_fast_calls_per_incident: int = 1
     max_vision_calls_per_incident: int = 1
     max_heavy_calls_per_incident: int = 1

@@ -412,6 +412,8 @@ class OpenAICompatibleProvider:
     # cooldown by API origin so fast/heavy models on the same Groq account do
     # not immediately amplify one upstream rate-limit response.
     _cooldowns: dict[str, float] = {}
+    #: Why each cooldown was started, so the gate can raise the honest error.
+    _cooldown_kinds: dict[str, str] = {}
     _cooldown_lock = threading.Lock()
 
     def __init__(
@@ -423,6 +425,7 @@ class OpenAICompatibleProvider:
         max_retries: int = 1,
         default_rate_limit_cooldown_seconds: float = 30.0,
         max_rate_limit_cooldown_seconds: float = 86_400.0,
+        outage_cooldown_seconds: float = 60.0,
         shared_rate_limit_cooldown: bool | None = None,
         sleep=time.sleep,
         monotonic=time.monotonic,
@@ -447,6 +450,16 @@ class OpenAICompatibleProvider:
             self.default_rate_limit_cooldown_seconds,
             float(max_rate_limit_cooldown_seconds),
         )
+        # A 429 says WHEN to come back and has always started a cooldown. A
+        # 5xx or a timeout says nothing, so nothing was remembered and the
+        # next field paid the whole timeout again. Measured on live runs:
+        # gemini answered 503 after 18.5s and, on the very next field, after
+        # another 6.5s; another run spent 40.5s on one such call. The 429 path
+        # in the same logs went 1.5s -> 0.2s -> 0.0s because its cooldown was
+        # already there. This is that cooldown for outages, kept deliberately
+        # short: 5xx is usually transient and the provider deserves another
+        # try inside the same application.
+        self.outage_cooldown_seconds = max(0.0, float(outage_cooldown_seconds))
         self._sleep = sleep
         self._monotonic = monotonic
 
@@ -464,18 +477,57 @@ class OpenAICompatibleProvider:
         return f"{origin}|{group}" if origin else group
 
     def _cooldown_remaining(self) -> float:
+        return self._cooldown_state()[0]
+
+    def _cooldown_state(self) -> tuple[float, str]:
+        """Seconds left on this provider's cooldown, and why it was started."""
         if not self.shared_rate_limit_cooldown:
-            return 0.0
+            return 0.0, ""
         key = self._cooldown_key
         if not key:
-            return 0.0
+            return 0.0, ""
         now = self._monotonic()
         with self._cooldown_lock:
             until = float(self._cooldowns.get(key, 0.0) or 0.0)
             if until <= now:
                 self._cooldowns.pop(key, None)
-                return 0.0
-            return until - now
+                self._cooldown_kinds.pop(key, None)
+                return 0.0, ""
+            return until - now, str(self._cooldown_kinds.get(key) or "rate_limit")
+
+    def _note_outage(self, exc: ProviderError) -> None:
+        """Start the outage cooldown and say so, once, where it can be read."""
+        wait = self._start_outage_cooldown()
+        if wait <= 0:
+            return
+        obs.event(
+            "ai.provider_outage_cooldown",
+            model=str(self.config.name or ""),
+            category=str(getattr(exc, "category", "") or ""),
+            seconds=round(wait, 1),
+            level="WARNING",
+        )
+
+    def _start_outage_cooldown(self) -> float:
+        """Remember that this provider is down, so the next field skips it.
+
+        Never lengthens or overwrites a live rate-limit cooldown: a 429 carries
+        the upstream's own retry-after and knows better than this default.
+        """
+        wait = self.outage_cooldown_seconds
+        if not self.shared_rate_limit_cooldown or wait <= 0:
+            return 0.0
+        key = self._cooldown_key
+        if not key:
+            return 0.0
+        until = self._monotonic() + wait
+        with self._cooldown_lock:
+            current = float(self._cooldowns.get(key, 0.0) or 0.0)
+            if current >= until:
+                return current - self._monotonic()
+            self._cooldowns[key] = until
+            self._cooldown_kinds[key] = "outage"
+        return wait
 
     def _start_rate_limit_cooldown(self, retry_after: float) -> float:
         wait = float(retry_after or 0.0)
@@ -491,6 +543,10 @@ class OpenAICompatibleProvider:
                 self._cooldowns[key] = max(
                     float(self._cooldowns.get(key, 0.0) or 0.0), until
                 )
+                # A 429 always wins the label: it carries the upstream's own
+                # retry-after, so the gate should report a rate limit even if
+                # an outage cooldown was running underneath it.
+                self._cooldown_kinds[key] = "rate_limit"
         return wait
 
     @classmethod
@@ -498,6 +554,7 @@ class OpenAICompatibleProvider:
         """Test/runtime reset hook; never needed during normal routing."""
         with cls._cooldown_lock:
             cls._cooldowns.clear()
+            cls._cooldown_kinds.clear()
 
     # -- request building -------------------------------------------------
 
@@ -665,8 +722,17 @@ class OpenAICompatibleProvider:
         has_image: bool = False,
     ) -> ProviderResult:
         """One completion, with bounded retry. Raises only ProviderError."""
-        remaining = self._cooldown_remaining()
+        remaining, cooldown_kind = self._cooldown_state()
         if remaining > 0:
+            if cooldown_kind == "outage":
+                # Reported as what it is. The router treats every ProviderError
+                # the same way -- fall through to the next role -- but the log
+                # line the operator reads must not call a 503 a rate limit.
+                raise ProviderUnavailable(
+                    f"provider outage cooldown active for {self.config.name}; "
+                    f"{remaining:.0f}s left",
+                    attempts=0,
+                )
             raise ProviderRateLimited(
                 f"provider cooldown active for {self.config.name}",
                 retry_after_seconds=remaining,
@@ -710,6 +776,7 @@ class OpenAICompatibleProvider:
                 last_error = exc
                 if attempts <= self.max_retries:
                     continue
+                self._note_outage(exc)
                 raise
             except ProviderError as exc:
                 attempts += 1
@@ -738,11 +805,12 @@ class OpenAICompatibleProvider:
                 exc.retries = attempts - 1
                 last_error = exc
                 # 5xx is retryable; a missing model is not.
-                if (
-                    getattr(exc, "retryable", False)
-                    and attempts <= self.max_retries
-                ):
-                    continue
+                if getattr(exc, "retryable", False):
+                    if attempts <= self.max_retries:
+                        continue
+                    # A model that is merely missing costs nothing to ask
+                    # again, so only a real outage earns the cooldown.
+                    self._note_outage(exc)
                 raise
             except ProviderError as exc:
                 exc.attempts = attempts
@@ -1091,6 +1159,9 @@ def build_provider_factory(config, transport: Transport | None = None):
                 config.budget.max_short_retry_after_seconds
             ),
             max_retries=config.budget.max_provider_retry_per_call,
+            outage_cooldown_seconds=getattr(
+                config.budget, "provider_outage_cooldown_seconds", 60.0
+            ),
             shared_rate_limit_cooldown=(transport is None),
         )
 

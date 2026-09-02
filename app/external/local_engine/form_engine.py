@@ -7136,30 +7136,60 @@ class FormEngine:
         result: list[DetectedField] = []
         used_shadow_keys: set[str] = set()
         try:
-            tagged = self._scope.locator('[data-eaa-field^="s"]')
-            for tagged_index in range(min(tagged.count(), 350)):
-                value = str(tagged.nth(tagged_index).get_attribute("data-eaa-field") or "")
-                if value:
-                    used_shadow_keys.add(value)
+            used_shadow_keys.update(
+                str(value)
+                for value in (
+                    self._scope.locator('[data-eaa-field^="s"]').evaluate_all(
+                        "els => els.map(el => el.getAttribute('data-eaa-field') || '')"
+                    )
+                    or []
+                )
+                if str(value)
+            )
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_extract_shadow_fields")
-        for index in range(count):
-            loc = controls.nth(index)
-            try:
-                inside_open_shadow = bool(loc.evaluate(
-                    "el=>{const root=el.getRootNode?.();return Boolean(root&&root.nodeType===11&&root.host)}"
-                ))
-                if not inside_open_shadow:
-                    continue
-                if not loc.is_visible(timeout=100):
-                    continue
-                existing = str(loc.get_attribute("data-eaa-field") or "")
-            except Exception:
+
+        # ONE round trip for the whole triage, not three per control.
+        #
+        # This loop used to ask Playwright, for EVERY control on the page,
+        # three separate questions: are you inside an open shadow root, are
+        # you visible, what is your key. Pages with no shadow DOM at all --
+        # which is nearly all of them -- paid 3 x N round trips to be told
+        # "no" N times, on every one of the 37 call sites of extract_fields.
+        # Measured in live runs as ~1.5 s of unexplained wall clock after each
+        # dom.extract_fields.browser record, against a browser script that
+        # itself costs 30 ms.
+        #
+        # Visibility is deliberately the same rule Playwright applies: a
+        # non-empty box that is not visibility:hidden.
+        try:
+            triage = list(controls.evaluate_all(
+                r"""
+                els => els.slice(0, 350).map(el => {
+                  const root = el.getRootNode?.();
+                  if (!(root && root.nodeType === 11 && root.host)) return null;
+                  const rect = el.getBoundingClientRect();
+                  if (!(rect.width > 0 && rect.height > 0)) return null;
+                  if (getComputedStyle(el).visibility === 'hidden') return null;
+                  return String(el.getAttribute('data-eaa-field') || '');
+                })
+                """
+            ) or [])
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_extract_shadow_fields")
+            triage = []
+
+        for index, existing in enumerate(triage[:count]):
+            # null means "not a visible open-shadow control"; "" means it is
+            # one and carries no key yet.
+            if existing is None:
                 continue
+            existing = str(existing)
             # e* keys were emitted by the ordinary DOM extractor. s* keys are
             # our previous render's shadow tags and must be returned again.
             if existing and not existing.startswith("s"):
                 continue
+            loc = controls.nth(index)
             info = self._shadow_control_info(loc)
             hint = str(info.get("hint") or "").strip()
             label = str(info.get("label") or info.get("context") or info.get("own") or "").strip()
@@ -7436,11 +7466,18 @@ class FormEngine:
         # Merge controls inside open Shadow DOM into the same ordered field
         # queue. This also makes them visible to the compact AI form manifest;
         # AI strength is preserved without sending raw page HTML/screenshots.
-        result.extend(self._extract_shadow_fields())
+        #
+        # Timed separately from the browser script above. The script was the
+        # only measured half, so `tools/logs.py slow` reported 30 ms for an
+        # extraction whose real cost was over a second of Playwright round
+        # trips spent here.
+        with obs.timed("dom.extract_fields.shadow", warn_ms=250):
+            result.extend(self._extract_shadow_fields())
         result.sort(key=lambda field: float(field.top or 0.0))
-        result = self._repair_name_pair_semantics(result)
-        result = self._repair_option_semantics(result)
-        final = self._apply_persisted_file_evidence(result)
+        with obs.timed("dom.extract_fields.repair", warn_ms=250):
+            result = self._repair_name_pair_semantics(result)
+            result = self._repair_option_semantics(result)
+            final = self._apply_persisted_file_evidence(result)
         if signature is not None:
             # Re-read the signature AFTER extraction: tagging nodes is itself a
             # DOM write, so the post-extraction state is what the next call is

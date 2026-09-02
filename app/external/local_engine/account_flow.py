@@ -8,7 +8,7 @@ from playwright.sync_api import Page
 from .credential_vault import CredentialVault
 from .dom_utils import find_clickable, page_text, safe_click
 from .exceptions import ManualCheckpoint
-from .utils import normalize_text
+from .utils import find_option, normalize_text
 from ... import obs
 
 
@@ -35,14 +35,43 @@ class AccountFlowManager:
         r"continuar como invitado", r"sin crear cuenta",
     )
 
+    #: WORD ORDER IS NOT PART OF THE MEANING. A live SuccessFactors tenant
+    #: offers "Erstellen Sie ein Konto," -- verb first, article in the middle,
+    #: trailing comma -- and the old list held only "konto erstellen". Login
+    #: had already failed with "E-Mail-Adresse oder Kennwort ungültig", the
+    #: create link was right there on screen, and the run reported
+    #: account_create_action_not_found and stopped for a human.
+    #:
+    #: Every entry therefore allows the two halves in either order with a few
+    #: words between them, which is how these phrases actually vary.
     CREATE_PATTERNS = (
-        r"create account", r"create an account", r"register", r"sign up",
-        r"konto erstellen", r"account erstellen", r"registrieren", r"neu registrieren",
-        r"creer un compte", r"créer un compte", r"s'inscrire",
-        r"crea account", r"crea un account", r"registrati",
-        r"crear una cuenta", r"registrarse",
-        r"maak een account", r"registreren",
-        r"utworz konto", r"utwórz konto", r"zarejestruj",
+        r"create\b.{0,24}\baccount", r"account\b.{0,24}\bcreate",
+        r"create\b.{0,24}\bprofile", r"\bregister\b", r"\bsign ?up\b",
+        r"\bnew user\b", r"\bjoin now\b", r"\bget started\b",
+        # German
+        r"konto\b.{0,24}\berstellen", r"erstellen\b.{0,24}\bkonto",
+        r"konto\b.{0,24}\banlegen", r"anlegen\b.{0,24}\bkonto",
+        r"account\b.{0,24}\berstellen", r"\bbenutzerkonto\b",
+        r"\bregistrieren\b", r"\bneu registrieren\b", r"\bjetzt registrieren\b",
+        # French
+        r"cr[eé]er\b.{0,24}\bcompte", r"compte\b.{0,24}\bcr[eé]er",
+        r"s'inscrire", r"\binscription\b",
+        # Italian
+        r"crea\b.{0,24}\baccount", r"account\b.{0,24}\bcrea",
+        r"crea\b.{0,24}\bprofilo", r"\bregistrati\b",
+        # Spanish / Portuguese
+        r"crear\b.{0,24}\bcuenta", r"cuenta\b.{0,24}\bcrear",
+        r"\bregistrarse\b", r"\breg[ií]strate\b",
+        r"criar\b.{0,24}\bconta", r"conta\b.{0,24}\bcriar",
+        r"\bregistar(?:-se)?\b", r"\bcadastre(?:-se)?\b",
+        # Dutch
+        r"account\b.{0,24}\baanmaken", r"maak\b.{0,24}\baccount",
+        r"\bregistreren\b",
+        # Polish / Czech / Turkish
+        r"utw[oó]rz\b.{0,24}\bkonto", r"konto\b.{0,24}\butw[oó]rz",
+        r"\bzarejestruj\b", r"vytvo[rř]it\b.{0,24}\b[uú][cč]et",
+        r"hesap\b.{0,24}\bolu[sş]tur", r"olu[sş]tur\b.{0,24}\bhesap",
+        r"\bkay[iı]t ol\b", r"\b[uü]ye ol\b",
     )
 
     LOGIN_PATTERNS = (
@@ -50,11 +79,20 @@ class AccountFlowManager:
         r"se connecter", r"accedi", r"iniciar sesion", r"iniciar sesión", r"inloggen",
     )
 
+    #: The button that SUBMITS the registration form. Kept tighter than
+    #: CREATE_PATTERNS -- this one is clicked with a filled form behind it --
+    #: but it has the same word-order problem, so the same shape is used.
     SUBMIT_CREATE_PATTERNS = (
-        r"^create account$", r"^register$", r"^sign up$",
-        r"konto erstellen", r"registrieren", r"creer un compte", r"créer un compte",
-        r"crea account", r"registrati", r"crear una cuenta", r"registrarse",
-        r"maak een account", r"registreren",
+        r"^\s*create\b.{0,24}\baccount\s*$", r"^\s*register\s*$",
+        r"^\s*sign ?up\s*$", r"^\s*submit\b.{0,24}\bregistration\s*$",
+        r"^\s*konto\b.{0,24}\berstellen\s*$", r"^\s*erstellen\b.{0,24}\bkonto\s*$",
+        r"^\s*registrieren\s*$", r"^\s*konto\b.{0,24}\banlegen\s*$",
+        r"^\s*cr[eé]er\b.{0,24}\bcompte\s*$", r"^\s*s'inscrire\s*$",
+        r"^\s*crea\b.{0,24}\baccount\s*$", r"^\s*registrati\s*$",
+        r"^\s*crear\b.{0,24}\bcuenta\s*$", r"^\s*registrarse\s*$",
+        r"^\s*criar\b.{0,24}\bconta\s*$",
+        r"^\s*maak\b.{0,24}\baccount\s*$", r"^\s*registreren\s*$",
+        r"^\s*hesap\b.{0,24}\bolu[sş]tur\s*$", r"^\s*kay[iı]t ol\s*$",
     )
 
     ACCEPT_PATTERNS = (
@@ -422,17 +460,37 @@ class AccountFlowManager:
         invisible even though the main FormEngine could understand them.
         """
         text = normalize_text(hint)
+        # "erneut eingeben" is how German SuccessFactors asks for a repeat, and
+        # it was in none of these; the confirmation boxes on a live tenant went
+        # unclassified.
         confirm = any(token in text for token in (
             "retype", "repeat", "confirm", "confirmation", "verify", "again",
-            "wiederholen", "bestatigen", "bestätigen",
+            "re enter", "reenter", "re type",
+            "wiederholen", "bestatigen", "bestätigen", "erneut", "nochmals",
+            "opnieuw", "herhaal", "confirmar", "confirmez", "repetir",
+            "conferma", "powtorz", "powtórz", "znovu", "tekrar", "yeniden",
         ))
-        if any(token in text for token in ("email", "e mail", "e-mail", "mail address", "courriel")):
+        if any(token in text for token in ("email", "e mail", "e-mail", "mail address", "courriel", "e posta", "correo")):
             return "confirm_email" if confirm else "email"
-        if "password" in text or "passwort" in text or "mot de passe" in text:
+        # German SAP tenants say KENNWORT, not Passwort. That one missing word
+        # left both password boxes of a live registration form unclassified,
+        # and the account was never created.
+        if any(token in text for token in (
+            "password", "passwort", "kennwort", "mot de passe", "wachtwoord",
+            "contrasena", "contraseña", "senha", "hasło", "haslo", "heslo",
+            "sifre", "şifre", "parola",
+        )):
             return "confirm_password" if confirm else "password"
-        if any(token in text for token in ("first name", "given name", "vorname", "prenom", "prénom")):
+        if any(token in text for token in (
+            "first name", "given name", "vorname", "prenom", "prénom",
+            "voornaam", "nombre", "primeiro nome", "imie", "imię",
+        )) or text.strip() in {"ad", "adi", "adiniz", "nome"}:
             return "first_name"
-        if any(token in text for token in ("last name", "family name", "surname", "nachname", "nom de famille")):
+        if any(token in text for token in (
+            "last name", "family name", "surname", "nachname", "nom de famille",
+            "achternaam", "apellido", "sobrenome", "cognome", "nazwisko",
+            "prijmeni", "příjmení",
+        )) or text.strip() in {"soyad", "soyadi", "soyadiniz"}:
             return "last_name"
         if any(token in text for token in ("phone", "telephone", "mobile", "telefon", "telefono", "teléfono")):
             if any(token in text for token in ("country code", "region code", "calling code", "dial code", "prefix")):
@@ -520,7 +578,14 @@ class AccountFlowManager:
                     let nativeValid=true; try{nativeValid=node.checkValidity();}catch(_){}
                     const error=errorFor(node);
                     const required=!!node.required||node.getAttribute?.('aria-required')==='true'||/\*/.test(label);
-                    return {index,tag,type,role,label,value,required,
+                    // A chooser's options travel with it: a required country
+                    // whose only correct answer is not on the list cannot be
+                    // answered by retrying, and the caller has to be able to
+                    // see that rather than prompt a human every 20 seconds.
+                    const options = tag==='select'
+                      ? [...(node.options||[])].map(o=>clean(o.text||o.value)).filter(Boolean).slice(0,400)
+                      : [];
+                    return {index,tag,type,role,label,value,required,options,
                       valid:Boolean(nativeValid&&node.getAttribute?.('aria-invalid')!=='true'&&!error),
                       error};
                   });
@@ -795,6 +860,38 @@ class AccountFlowManager:
         except Exception:
             return []
 
+    def _required_value_not_on_offer(self) -> tuple[str, str] | None:
+        """A required chooser whose only correct answer is not among its options.
+
+        Returns (label, wanted) for the first such control, or None. Only the
+        profile's OWN answer counts: this never reports a control the engine
+        simply failed to reach, and it never proposes a substitute.
+        """
+        personal = self.profile.personal
+        wanted_by_key = {
+            "country": str(
+                personal.get("country_residence") or personal.get("country") or ""
+            ).strip(),
+        }
+        for info in self._registration_control_inventory():
+            label = str(info.get("label") or "").strip()
+            if not bool(info.get("required")):
+                continue
+            if str(info.get("value") or "").strip():
+                continue
+            key = self._registration_semantic_key(
+                label, kind=str(info.get("type") or info.get("role") or "")
+            )
+            wanted = wanted_by_key.get(key, "")
+            if not wanted:
+                continue
+            options = [str(item) for item in (info.get("options") or []) if str(item).strip()]
+            if not options:
+                continue
+            if find_option(wanted, options) is None:
+                return label or key, wanted
+        return None
+
     def _registration_required_issues(self) -> list[str]:
         """Extractor-independent account pre-submit gate."""
         issues: list[str] = []
@@ -1036,6 +1133,27 @@ class AccountFlowManager:
                     print("      [ACCOUNT-GATE] repairing required registration fields: " + ", ".join(issues[:6]))
                     self.page.wait_for_timeout(120)
                     continue
+                unofferable = self._required_value_not_on_offer()
+                if unofferable:
+                    # The applicant's own answer is not among the options: a
+                    # German SuccessFactors tenant's residence list held 246
+                    # countries and no Türkiye at all. No amount of retrying
+                    # or asking produces one, and the engine correctly refuses
+                    # to pick Turkmenistan for it -- so the honest outcome is
+                    # that this employer's account cannot be created, not a
+                    # manual prompt that returns every twenty seconds.
+                    obs.event(
+                        "account.value_not_offered",
+                        level="WARNING",
+                        field=str(unofferable[0])[:120],
+                        wanted=str(unofferable[1])[:120],
+                    )
+                    raise ManualCheckpoint(
+                        f"Kayıt formu profil değerini sunmuyor: {unofferable[0]} "
+                        f"= {unofferable[1]}; bu işveren için hesap açılamaz.",
+                        code="account_value_not_offered",
+                        recoverable=False,
+                    )
                 raise ManualCheckpoint(
                     "Hesap kayıt formunda doldurulamayan zorunlu alanlar: "
                     + ", ".join(issues[:8]),

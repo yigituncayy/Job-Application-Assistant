@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+"""Regression tests for time burnt on a provider that is already down.
+
+Measured on real runs. A 429 has always started a shared cooldown, so the
+same run went 1.5s -> 0.2s -> 0.0s ("provider cooldown active"). A 5xx or a
+timeout started nothing, so every field paid the full request again:
+
+    20260902-215541  gemini unavailable after 18.5s: HTTP 503
+    20260902-215541  gemini unavailable after  6.5s: HTTP 503
+    20260903-021630  gemini unavailable after 40.5s: HTTP 503
+
+These pin the asymmetry closed, and pin the two things that must NOT change:
+a transient outage may not silence a provider for long, and a 429's own
+retry-after still wins.
+"""
+
+import pytest
+
+from app.external.local_engine.ai.config import ModelConfig
+from app.external.local_engine.ai.provider import (
+    HTTPResponse,
+    OpenAICompatibleProvider,
+    ProviderRateLimited,
+    ProviderUnavailable,
+)
+
+
+class _Transport:
+    """Answers every request with one canned status."""
+
+    def __init__(self, status: int, body: bytes = b"{}", headers=None) -> None:
+        self.status = status
+        self.body = body
+        self.headers = headers or {}
+        self.calls = 0
+
+    def post(self, url, *, headers, body, timeout):
+        self.calls += 1
+        return HTTPResponse(status=self.status, headers=dict(self.headers), body=self.body)
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture(autouse=True)
+def _clean_cooldowns():
+    OpenAICompatibleProvider.clear_rate_limit_cooldowns()
+    yield
+    OpenAICompatibleProvider.clear_rate_limit_cooldowns()
+
+
+def _provider(transport, clock, **kwargs):
+    config = ModelConfig(
+        name="gemini",
+        base_url="https://generativelanguage.example/v1",
+        model="gemini-flash",
+        api_key_env="",
+    )
+    return OpenAICompatibleProvider(
+        config,
+        transport,
+        max_retries=0,
+        shared_rate_limit_cooldown=True,
+        sleep=lambda _seconds: None,
+        monotonic=clock,
+        **kwargs,
+    )
+
+
+def _ask(provider):
+    return provider.complete([{"role": "user", "content": "hi"}])
+
+
+def test_a_503_is_only_paid_for_once():
+    """The reported waste: 18.5s, then 6.5s again on the very next field."""
+    transport = _Transport(503)
+    clock = _Clock()
+
+    with pytest.raises(ProviderUnavailable):
+        _ask(_provider(transport, clock))
+    assert transport.calls == 1
+
+    # A new provider object per field is the real routing pattern; the
+    # cooldown is shared by API origin precisely so that still works.
+    with pytest.raises(ProviderUnavailable) as second:
+        _ask(_provider(transport, clock))
+    assert transport.calls == 1, "the second field reached the network again"
+    assert "outage cooldown" in str(second.value)
+
+
+def test_the_outage_is_reported_as_an_outage_not_a_rate_limit():
+    """The operator reads these lines; a 503 must not be logged as a 429."""
+    clock = _Clock()
+    with pytest.raises(ProviderUnavailable):
+        _ask(_provider(_Transport(503), clock))
+    with pytest.raises(ProviderUnavailable) as exc:
+        _ask(_provider(_Transport(503), clock))
+    assert exc.value.category == "unavailable"
+
+
+def test_the_provider_is_tried_again_once_the_cooldown_expires():
+    """5xx is usually transient. Silencing a provider for the whole run
+    would trade one wasted wait for a permanently degraded application."""
+    clock = _Clock()
+    with pytest.raises(ProviderUnavailable):
+        _ask(_provider(_Transport(503), clock, outage_cooldown_seconds=60.0))
+
+    clock.advance(61.0)
+    ok = _Transport(
+        200,
+        body=b'{"choices":[{"message":{"content":"{\\"ok\\":true}"}}]}',
+    )
+    result = _ask(_provider(ok, clock, outage_cooldown_seconds=60.0))
+    assert ok.calls == 1
+    assert result.content
+
+
+def test_a_missing_model_does_not_start_a_cooldown():
+    """404 model-not-found returns instantly, so there is nothing to save,
+    and suppressing it would hide a real configuration mistake."""
+    transport = _Transport(
+        404, body=b'{"error":{"message":"model not found","code":"model_not_found"}}'
+    )
+    clock = _Clock()
+    with pytest.raises(ProviderUnavailable):
+        _ask(_provider(transport, clock))
+    with pytest.raises(ProviderUnavailable):
+        _ask(_provider(transport, clock))
+    assert transport.calls == 2
+
+
+def test_a_rate_limit_still_reports_itself_as_one():
+    """A 429 carries the upstream's own retry-after and keeps its label."""
+    transport = _Transport(429, headers={"retry-after": "30"})
+    clock = _Clock()
+    with pytest.raises(ProviderRateLimited):
+        _ask(_provider(transport, clock))
+    with pytest.raises(ProviderRateLimited) as exc:
+        _ask(_provider(transport, clock))
+    assert transport.calls == 1
+    assert exc.value.from_cooldown is True
+
+
+def test_a_rate_limit_after_an_outage_takes_over_the_label():
+    clock = _Clock()
+    with pytest.raises(ProviderUnavailable):
+        _ask(_provider(_Transport(503), clock, outage_cooldown_seconds=5.0))
+    clock.advance(6.0)
+    with pytest.raises(ProviderRateLimited):
+        _ask(_provider(_Transport(429, headers={"retry-after": "30"}), clock))
+    with pytest.raises(ProviderRateLimited):
+        _ask(_provider(_Transport(429), clock))
+
+
+def test_an_isolated_transport_never_touches_the_shared_cooldown():
+    """Unit fixtures must not leak process-wide state into each other."""
+    transport = _Transport(503)
+    clock = _Clock()
+    for _ in range(3):
+        provider = _provider(transport, clock)
+        provider.shared_rate_limit_cooldown = False
+        with pytest.raises(ProviderUnavailable):
+            _ask(provider)
+    assert transport.calls == 3
