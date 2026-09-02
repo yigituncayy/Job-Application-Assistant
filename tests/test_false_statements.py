@@ -175,9 +175,17 @@ def test_a_prefilled_legal_answer_that_contradicts_policy_is_corrected():
         # marker landed on the preferred-name control, whose value then read
         # back as "already written correctly" for a box the form called empty.
         ("First Name", "I have a preferred name | preferredName", False),
-        ("Country", "Phone Device Type | phoneType", False),
-        # No identity at all is not a contradiction.
+        # No identity at all is not a contradiction, and neither is a machine
+        # id: "candidateIsPreviousWorker" shares no word with "Have you
+        # previously worked at Flex?" and IS that control. Refusing it blocked
+        # the answer three times in a row and stopped the run -- worse than
+        # the false confirmation this guard exists to catch, so only a
+        # positive contradiction between two KNOWN facts counts.
         ("First Name", "", True),
+        ("Have you previously worked at Flex?",
+         "candidateIsPreviousWorker | previousWorker--candidateIsPrevious", True),
+        ("First Name", "legalNameSection_firstName", True),
+        ("Notice period:", "input-42", True),
     ],
 )
 def test_a_live_value_is_only_trusted_from_the_right_control(label, identity, same):

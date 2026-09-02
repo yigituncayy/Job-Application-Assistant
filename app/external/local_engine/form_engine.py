@@ -3099,6 +3099,72 @@ class FormEngine:
             return candidates[0] if candidates else level
         return None
 
+    #: Which half of a split date a control is, from its own label.
+    _DATE_SECTION_WORDS: dict[str, tuple[str, ...]] = {
+        "month": ("month", "mm", "monat", "mois", "mese", "mes", "maand", "ay"),
+        "year": ("year", "yyyy", "jahr", "annee", "année", "anno", "ano", "jaar", "yil", "yıl"),
+        "day": ("day", "dd", "tag", "jour", "giorno", "dia", "dag", "gun", "gün"),
+    }
+
+    @classmethod
+    def _date_section_part(cls, field: DetectedField) -> str:
+        """"month" / "year" / "day" for one half of a split date control.
+
+        Workday renders a date as two spinbuttons whose only labels are
+        "Month" and "Year" -- there is no "From (MM/YYYY)" box to format. A
+        Workday work-history card therefore reached Review with empty dates,
+        because nothing mapped either half to the CV row it belongs to.
+        """
+        probe = normalize_text(
+            f"{field.label} {getattr(field, 'dom_id', '')}"
+        )
+        if not probe:
+            return ""
+        # The id says it outright ("dateSectionMonth-input"); the label is the
+        # bare word.
+        for part, words in cls._DATE_SECTION_WORDS.items():
+            if f"datesection{part}" in probe.replace(" ", ""):
+                return part
+        label = normalize_text(field.label)
+        for part, words in cls._DATE_SECTION_WORDS.items():
+            if label in words:
+                return part
+        return ""
+
+    @staticmethod
+    def _date_section_role(field: DetectedField) -> str:
+        """"start" / "end" for a split date, read from the control's id."""
+        probe = normalize_text(
+            f"{getattr(field, 'dom_id', '')} {field.label}"
+        ).replace(" ", "")
+        if any(token in probe for token in (
+            "startdate", "firstyear", "fromdate", "datefrom", "begin",
+        )):
+            return "start"
+        if any(token in probe for token in (
+            "enddate", "lastyear", "todate", "dateto", "graduation", "completion",
+        )):
+            return "end"
+        return ""
+
+    @classmethod
+    def _date_section_value(cls, stored: str, field: DetectedField) -> str | None:
+        """The month or year of a CV date, for one half of a split control."""
+        part = cls._date_section_part(field)
+        if not part:
+            return None
+        parsed = _parse_history_date(stored)
+        if not parsed:
+            return None
+        year, month, day = parsed
+        if part == "year":
+            return f"{year:04d}"
+        if part == "month" and month:
+            return f"{month:02d}"
+        if part == "day" and day:
+            return f"{day:02d}"
+        return None
+
     def _repeatable_work_history_answer(
         self,
         fields: list[DetectedField],
@@ -3125,7 +3191,13 @@ class FormEngine:
         }
         source_key = key_by_intent.get(intent)
         if not source_key:
-            return None
+            # A split date has no intent of its own: its label is the bare word
+            # "Month" or "Year". The control's id says which date it belongs to.
+            role = self._date_section_role(field)
+            if role and self._date_section_part(field):
+                source_key = "start_date" if role == "start" else "end_date"
+            else:
+                return None
 
         rows = list((dict(getattr(self, "profile_data", {}) or {})).get("work_experience") or [])
         if not rows:
@@ -3161,7 +3233,8 @@ class FormEngine:
             return "Yes" if bool(raw_value) else "No"
         value = str(raw_value or "").strip()
         if value and source_key in {"start_date", "end_date"}:
-            value = _format_history_date_for_field(value, field)
+            part = self._date_section_value(value, field)
+            value = part if part is not None else _format_history_date_for_field(value, field)
         return value or None
 
     def _repeatable_education_answer(
@@ -3186,7 +3259,11 @@ class FormEngine:
         }
         source_key = key_by_intent.get(intent)
         if not source_key:
-            return None
+            role = self._date_section_role(field)
+            if role and self._date_section_part(field):
+                source_key = "start_date" if role == "start" else "end_date"
+            else:
+                return None
         rows = [
             row for row in list((dict(getattr(self, "profile_data", {}) or {})).get("education") or [])
             if isinstance(row, dict)
@@ -3219,7 +3296,8 @@ class FormEngine:
             return "Yes" if bool(raw_value) else "No"
         value = str(raw_value or "").strip()
         if value and source_key in {"start_date", "end_date"}:
-            value = _format_history_date_for_field(value, field)
+            part = self._date_section_value(value, field)
+            value = part if part is not None else _format_history_date_for_field(value, field)
         return value or None
 
     def _dependent_source_detail_answer(
@@ -7352,6 +7430,7 @@ class FormEngine:
                     context_text=context,
                     top=float(row.get("top", 0)),
                     frame_url=getattr(self._scope, "url", self.page.url),
+                    dom_id=str(row.get("dom_id", "") or "")[:160],
                 )
             )
         # Merge controls inside open Shadow DOM into the same ordered field
@@ -8835,9 +8914,13 @@ class FormEngine:
         if label in identity or identity in label:
             return True
 
-        # Two profile facts that are not the same fact. "First Name" against a
-        # control identified as "I have a preferred name" shares the word
-        # "name" and nothing else that matters.
+        # ONLY a positive contradiction counts, and only between two things
+        # that both name a known fact. A control identified as
+        # "candidateIsPreviousWorker | previousWorker--candidateIsPrevious" is
+        # a machine id, not a label: it shares no word with "Have you
+        # previously worked at Flex?" and yet it IS that control. Refusing it
+        # blocked the answer three times in a row and stopped the run -- worse
+        # than the false confirmation this guard exists to catch.
         from types import SimpleNamespace
 
         def semantic_of(text: str) -> str:
@@ -8850,20 +8933,8 @@ class FormEngine:
 
         own_semantic = semantic_of(str(field.label or ""))
         live_semantic = semantic_of(str(state.get("identity") or ""))
-        if own_semantic and live_semantic:
-            if own_semantic == live_semantic:
-                return True
-        else:
-            label_tokens = {
-                token for token in _distinctive_tokens(label) if token != "name"
-            }
-            identity_tokens = {
-                token for token in _distinctive_tokens(identity) if token != "name"
-            }
-            if not label_tokens or not identity_tokens:
-                return True
-            if label_tokens & identity_tokens:
-                return True
+        if not own_semantic or not live_semantic or own_semantic == live_semantic:
+            return True
         print(
             f"      ! {field.label}: canlı kontrol başka bir alana ait "
             f"({str(state.get('identity') or '')[:60]}); değer güvenilmez"
@@ -9356,7 +9427,16 @@ class FormEngine:
             obs.swallowed(_obs_exc, "_relocate_field")
             return None
         match = self._match_field(refreshed, field)
-        if match is None or match.key == field.key:
+        if match is None:
+            return None
+        # The key may well be the same one: extraction re-stamps
+        # data-eaa-field on the NEW node, and that is exactly the recovery.
+        # What matters is that the marker is on the page again.
+        try:
+            if not self._scope.locator(f'[data-eaa-field="{match.key}"]').first.count():
+                return None
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_relocate_field")
             return None
         return match
 

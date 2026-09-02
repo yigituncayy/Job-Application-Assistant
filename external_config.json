@@ -72,7 +72,7 @@
     "skip_school_apprenticeship_roles": true,
     "max_blank_answer_attempts": 2,
     "post_submit_confirmation_seconds": 24,
-    "auto_create_mandatory_accounts": false,
+    "auto_create_mandatory_accounts": true,
     "account_verification_mode": "manual_continue",
     "credential_vault": "data/external_runtime/credential_vault.json",
     "cover_letter_search_paths": [

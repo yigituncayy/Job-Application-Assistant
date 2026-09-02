@@ -1325,6 +1325,11 @@
                   error,
                   context_text: context,
                   identity: identityFor(node, label, kind, context),
+                  // Workday splits one date into two spinbuttons whose only
+                  // labels are "Month" and "Year"; which DATE they belong to
+                  // lives in the id ("workExperience-51--startDate-...").
+                  dom_id: clean(node.id || node.getAttribute('data-automation-id')
+                    || node.getAttribute('aria-describedby') || ''),
                   semantic_hint: semanticHint,
                   top: rect.top,
                   dom_order: domOrderFor(node)

@@ -412,3 +412,65 @@ def test_a_multiselect_goes_through_the_suggestion_commit_path():
         label="Additional comments", context_text="", kind="textarea", options=[]
     )
     assert FormEngine._text_autocomplete_expected(engine, plain, ordinary) is False
+
+
+# ---------------------------------------------------------------------------
+# A Workday date is two spinbuttons, not a formatted box
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "label, dom_id, stored, expected_part, expected_role, expected_value",
+    [
+        ("Month", "workExperience-51--startDate-dateSectionMonth-input",
+         "April 2025", "month", "start", "04"),
+        ("Year", "workExperience-51--startDate-dateSectionYear-input",
+         "April 2025", "year", "start", "2025"),
+        ("Month", "workExperience-51--endDate-dateSectionMonth-input",
+         "May 2026", "month", "end", "05"),
+        ("Year", "education-80--firstYearAttended-dateSectionYear-input",
+         "01/01/2020", "year", "start", "2020"),
+        ("Year", "education-80--lastYearAttended-dateSectionYear-input",
+         "01/01/2025", "year", "end", "2025"),
+    ],
+)
+def test_each_half_of_a_split_date_finds_its_own_value(
+    label, dom_id, stored, expected_part, expected_role, expected_value
+):
+    """Read off the live Flex form: role="spinbutton", aria-label "Month",
+    id "workExperience-51--startDate-dateSectionMonth-input". There is no
+    "From (MM/YYYY)" box to format, so the card reached Review with empty
+    dates."""
+    from app.external.local_engine.form_engine import FormEngine
+
+    field = SimpleNamespace(
+        label=label, dom_id=dom_id, kind="text", context_text="", options=[]
+    )
+    assert FormEngine._date_section_part(field) == expected_part
+    assert FormEngine._date_section_role(field) == expected_role
+    assert FormEngine._date_section_value(stored, field) == expected_value
+
+
+def test_an_ordinary_field_is_not_mistaken_for_a_date_section():
+    from app.external.local_engine.form_engine import FormEngine
+
+    field = SimpleNamespace(
+        label="Job Title", dom_id="workExperience-51--jobTitle", kind="text",
+        context_text="", options=[],
+    )
+    assert FormEngine._date_section_part(field) == ""
+    assert FormEngine._date_section_value("April 2025", field) is None
+
+
+def test_the_extractor_carries_the_control_id():
+    """The id is the only thing that says start date from end date."""
+    from app.external.local_engine.models import DetectedField
+
+    field = DetectedField(key="e1", fingerprint="f", kind="text", label="Month")
+    assert field.dom_id == ""
+    assert "dom_id" in DetectedField.__dataclass_fields__
+
+    source = Path("app/external/local_engine/js/extract_fields.js").read_text(
+        encoding="utf-8"
+    )
+    assert "dom_id:" in source, "extraction must emit the id it now carries"

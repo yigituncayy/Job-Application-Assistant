@@ -49,6 +49,10 @@ class DetectedField:
     context_text: str = ""
     top: float = 0.0
     frame_url: str = ""
+    #: The control's own DOM id / automation id, when it has one. Workday's
+    #: split date sections are labelled only "Month" and "Year"; the id is the
+    #: only thing that says whether they belong to the start or the end date.
+    dom_id: str = ""
 
     @property
     def answered(self) -> bool:

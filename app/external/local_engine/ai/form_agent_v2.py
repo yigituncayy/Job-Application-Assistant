@@ -206,6 +206,16 @@ def _worked_for_company(
 #: applies to abroad. An option saying otherwise is a false statement to an
 #: employer, whatever matched it.
 _FREE_MOVEMENT_CLAIMS: tuple[str, ...] = (
+    # Named permits the applicant does not hold. The Austrian list offered
+    # "RWR card / RWR + / EU Blue card / Student work permit / Job seeker
+    # Visa" beside the EU-citizen row: every one of them is a claim to hold a
+    # document he has never been issued.
+    "blue card", "blaue karte", "rwr", "red white red", "rot weiss rot",
+    "student work permit", "student permit", "student visa",
+    "job seeker visa", "jobseeker visa", "work permit available",
+    "permit available", "valid work permit", "hold a work permit",
+    "holds a work permit", "have a work permit", "existing work permit",
+    "residence permit available", "aufenthaltstitel vorhanden",
     "eu citizen", "eu national", "eu eea", "eea citizen", "eea national",
     "european citizen", "european union citizen", "swiss citizen",
     "citizen of the eu", "citizen of an eu", "eu passport",
@@ -1338,6 +1348,51 @@ def _language_level_option(
         if choice:
             return choice
     return None
+
+
+#: How long each notice wording is, in days. Only used to pick the option
+#: CLOSEST to the applicant's real notice period without going under it.
+_NOTICE_UNIT_DAYS: dict[str, int] = {
+    "day": 1, "days": 1, "gun": 1, "gün": 1, "tag": 1, "tage": 1,
+    "week": 7, "weeks": 7, "woche": 7, "wochen": 7, "hafta": 7,
+    "month": 30, "months": 30, "monat": 30, "monate": 30, "ay": 30,
+    "year": 365, "years": 365, "jahr": 365, "yil": 365, "yıl": 365,
+}
+
+
+def _notice_option_days(option: str) -> int | None:
+    """The notice an option describes, in days, or None if it says none."""
+    probe = normalize_text(option)
+    if not probe:
+        return None
+    if any(word in probe for word in (
+        "immediate", "sofort", "asap", "as soon as possible", "hemen",
+        "at once", "right away", "per direct", "derhal",
+    )):
+        return 0
+    match = re.search(r"(\d+)\s*([a-zçğıöşü]+)", probe)
+    if not match:
+        return 0 if probe in {"0", "none", "yok"} else None
+    unit = _NOTICE_UNIT_DAYS.get(match.group(2))
+    return int(match.group(1)) * unit if unit else None
+
+
+def _shortest_notice_option(options: list[str], notice_days: int) -> str | None:
+    """The shortest option the applicant can honestly meet.
+
+    Understating a notice period promises a start date that cannot be kept,
+    so nothing below the documented notice is offered; among the rest the
+    soonest wins.
+    """
+    scored: list[tuple[int, str]] = []
+    for option in options:
+        days = _notice_option_days(option)
+        if days is None or days < notice_days:
+            continue
+        scored.append((days, option))
+    if not scored:
+        return None
+    return min(scored, key=lambda item: item[0])[1]
 
 
 def _rank_sponsorship_option(options: list[str], *, required_now: bool) -> str | None:
@@ -2541,7 +2596,34 @@ def policy_action(
 
     if intent == "NOTICE_PERIOD":
         days = _fact(facts, applicant, "notice_period_days")
-        if days not in (None, ""):
+        if days in (None, ""):
+            pass
+        elif options:
+            # A CHOICE, not a number. An Austrian form offered "3 months /
+            # 2 months / 6 weeks / 4 weeks / Immediately available" and this
+            # answered "0", which no option could accept -- so the field went
+            # to the model, whose click was then lost in a rerender and the
+            # run stopped on it.
+            try:
+                notice_days = int(float(str(days).strip() or 0))
+            except (TypeError, ValueError):
+                notice_days = 0
+            choice = None
+            if notice_days <= 7:
+                choice = _match_any(options, (
+                    "Immediately available", "Immediately", "Available immediately",
+                    "As soon as possible", "ASAP", "At once", "Right away",
+                    "Sofort", "Ab sofort", "Per direct", "Immédiatement",
+                    "Inmediatamente", "Hemen", "Derhal", "0",
+                ))
+            if not choice:
+                choice = _shortest_notice_option(options, notice_days)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.985,"grounding_keys":["notice_period_days"],
+                        "short_reason":"notice-period profile fact on an option list"}
+            return None
+        else:
             return {"status":"planned","intent":intent,"action":"fill_number","value":str(days),
                     "confidence":0.98,"grounding_keys":["notice_period_days"],"short_reason":"notice-period profile fact"}
 
@@ -2933,10 +3015,20 @@ def policy_action(
                         # bare "No" below fuzzy-matched the EU-citizen row. The
                         # applicant is a Turkish citizen; the truthful row is the
                         # one that says a permit is required.
+                        # The truthful row, in the words these forms use. An
+                        # Austrian list read "Non EU without work permit" and
+                        # nothing matched it, so the field was left empty --
+                        # better than the EU-citizen row it used to pick, but
+                        # still a required question with no answer.
+                        "Non EU without work permit",
+                        "Non-EU without work permit",
+                        "Non EU citizen without work permit",
+                        "Non-EU citizen - work permit required",
+                        "Non-EU citizen", "Non EU", "Third country national",
                         "Work permit required", "Work permit is required",
                         "Requires work permit", "Visa required", "Needs a visa",
-                        "Non-EU citizen - work permit required",
-                        "Third country national", "Arbeitserlaubnis erforderlich",
+                        "Arbeitserlaubnis erforderlich",
+                        "Keine Arbeitserlaubnis",
                         "No",
                     ))
                 if choice and _claims_free_movement(choice):
