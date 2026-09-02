@@ -216,7 +216,21 @@ class GenericAdapter(ATSAdapter):
                   const finalRx=/^(?:submit(?: application| answers?| responses?)?|submit (?:my|your|this) application|send(?: (?:my|your|this))? application|finish|confirm and submit|complete application|complete and submit|finali[sz]e application|complete|done|apply(?: now)?|bewerbung (?:absenden|einreichen|senden|abschicken)|absenden|einreichen|invia candidatura|envoyer .*candidature|enviar (?:solicitud|candidatura)|wyslij aplikacje|wyślij aplikację)$/i;
                   const nextRx=/^(?:next(?: step)?|continue|save (?:and|&) (?:continue|next)|continue application|proceed|review(?: application)?|complete profile|weiter|fortfahren|continuer|suivant|avanti|continua|siguiente|continuar)$/i;
                   const badRx=/(back|previous|cancel|remove|add another|save progress|sign in|log in|create account|linkedin|privacy|terms|legal|cookie|policy)/i;
-                  const els=[...document.querySelectorAll('button,a[href],[role="button"],input[type="submit"],input[type="button"]')].filter(visible);
+                  // An open modal owns the page. Scanning the whole document
+                  // while a dialog covers it aimed at the CTA BEHIND the
+                  // overlay - the Workday run reported
+                  //   [PERF] post-form action FAST: target=Apply
+                  // and nothing happened, because that Apply was unreachable.
+                  // With no modal this is the document, exactly as before.
+                  const modal=[...document.querySelectorAll(
+                    '[role="dialog"],[aria-modal="true"],dialog[open]'
+                  )].filter(el=>{
+                    const r=el.getBoundingClientRect();
+                    return visible(el) && r.width>120 && r.height>80
+                      && el.querySelector('button,[role="button"],a[href]');
+                  }).pop();
+                  const root=modal||document;
+                  const els=[...root.querySelectorAll('button,a[href],[role="button"],input[type="submit"],input[type="button"]')].filter(visible);
                   const explicitFinalRx=/^(?:submit(?: application| answers?| responses?)?|submit (?:my|your|this) application|send(?: (?:my|your|this))? application|finish|confirm and submit|complete application|complete and submit|finali[sz]e application|bewerbung (?:absenden|einreichen|senden|abschicken)|absenden|einreichen|invia candidatura|envoyer .*candidature|enviar (?:solicitud|candidatura)|wyslij aplikacje|wyślij aplikację)$/i;
                   const hasExplicitFinal=els.some(el=>{
                     const text=clean([el.innerText,el.value,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
@@ -629,6 +643,23 @@ class GenericAdapter(ATSAdapter):
                     f"fields={fast_field_count} strong_markers={strong_markers} "
                     f"markers={fast_probe.get('application_markers', 0)}. Form engine withheld."
                 )
+                # An application-choice modal is exactly what an unqualified
+                # post-click page looks like: Workday answers "Apply" with
+                # "Autofill with Resume / Apply Manually / Use My Last
+                # Application" and the form never appears. Nothing re-read the
+                # dialog here, so the run fell through to the page supervisor,
+                # which aimed at the page's own Apply button BEHIND the
+                # overlay - answered, never clicked, spun on one URL.
+                dialog_choice = self._dialog_application_choice()
+                if dialog_choice is not None:
+                    try:
+                        dialog_choice.click(timeout=6000)
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "dialog_application_choice_click")
+                    else:
+                        self.page.wait_for_timeout(700)
+                        self.mark_progress()
+                        continue
             if starter_preclicked:
                 print(
                     f"[PERF] post-starter structural probe: "

@@ -4,7 +4,7 @@ import copy
 import re
 from dataclasses import replace
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, Callable
 
 from playwright.sync_api import Frame, Locator, Page
@@ -14,6 +14,7 @@ from .ai.form_agent_v2 import (
     STRUCTURED_KINDS,
     action_compatible,
     classify_intent,
+    is_boolean_intent,
     dependency_hint,
     plan_from_profile_object,
     semantic_compatible,
@@ -163,6 +164,14 @@ class FormEngine:
         self._deferred_operations: set[str] = set()
         self._logged_suppressed_operations: set[str] = set()
         self._file_upload_receipts: dict[str, str] = {}
+        # ANSWER-GUARD may re-answer a field whose value we can no longer
+        # read back. Without a cap that is an infinite loop: drop receipt
+        # -> re-answer -> still unreadable -> drop receipt. Observed live
+        # on an Ashby Yes/No that never reports a committed value and on
+        # every CV upload. One repair per field is enough to undo real
+        # collateral damage; a second identical failure means the value
+        # simply cannot be read, not that the field is broken.
+        self._answer_guard_repairs: dict[str, int] = {}
         self._phone_country_ready = False
         self._phone_fill_attempts: dict[str, int] = {}
         # alan+değer -> "profil ile çelişiyor mu" kararı. O(n²) answer-engine
@@ -1063,6 +1072,42 @@ class FormEngine:
         if not semantic_compatible(intent, value, options):
             return None
 
+        # V112 A YES/NO IS NOT AN ANSWER TO "PLEASE SPECIFY".
+        #
+        # Observed live: "This role will be based in either our Waterford or
+        # Dublin based office ... Please specify the location you are based
+        # closest to and if you are able to commute on a 3 day per week basis"
+        # classifies as COMMUTABLE_DISTANCE, so the free-text box received
+        # "No". The autocomplete recovery then retyped it as "Nej" and "Nie".
+        # A compound question that asks the applicant to NAME something needs
+        # prose; refusing here hands it to the model instead of sending a bare
+        # negative to an employer.
+        if (
+            is_boolean_intent(intent)
+            and field.kind in {"text", "textarea"}
+            and not field.options
+            and len(normalize_text(value).split()) <= 2
+        ):
+            prompt = normalize_text(f"{field.label} {field.context_text[:200]}")
+            if any(token in prompt for token in (
+                "specify", "please state", "please indicate", "describe",
+                "tell us", "let us know which", "which office", "which location",
+                "bitte geben sie an", "bitte nennen", "veuillez preciser",
+                "precisez", "indique", "especifique", "specificare",
+                "belirtiniz", "belirtin", "vermeld",
+            )):
+                print(
+                    f"      [SHAPE-GUARD] {field.label[:44]}: serbest metin "
+                    f"sorusu evet/hayir ile cevaplanmayacak ({value[:20]})"
+                )
+                obs.event(
+                    "field.shape_rejected", level="WARNING",
+                    field=field.key, label=field.label, kind=field.kind,
+                    intent=intent, value=value,
+                    reason="boolean_into_specify_prompt",
+                )
+                return None
+
         # V111 A CALENDAR DATE ONLY GOES INTO A DATE FIELD.
         #
         # Last gate before a planned value is written. On a leaked ATS import
@@ -1828,6 +1873,17 @@ class FormEngine:
                 continue
 
             kind = str(field.kind or "").casefold()
+            # A file input never reports what we uploaded: the browser
+            # exposes a basename, or nothing at all. Re-uploading the CV
+            # because of that produced the observed endless
+            #   [ANSWER-GUARD] CV or resume: deger bozulmustu (...)
+            # loop. Uploads are tracked by _file_upload_receipts, which
+            # is the path that actually knows a slot is filled.
+            if kind == "file":
+                continue
+            if self._answer_guard_repairs.get(key, 0) >= 1:
+                continue
+            self._answer_guard_repairs[key] = self._answer_guard_repairs.get(key, 0) + 1
             if kind in self._TEXT_LIKE_KINDS:
                 # A text box can be written back deterministically.
                 if self._force_text_value(field, str(expected)):
@@ -6437,6 +6493,24 @@ class FormEngine:
                         const text=clean(el.innerText||el.textContent||'');
                         if(text && reqText.test(text)){
                           if(instructionRx.test(text)) continue;
+                          // A permanent "(required)" decoration is not a
+                          // validation message. Personio prints
+                          // "(erforderlich)" inside the LABEL of every
+                          // mandatory field, so a completely filled German
+                          // application reported E-Mail, Telefon, Verfuegbar ab
+                          // and Ort as blank and Submit was blocked on a
+                          // finished form. Two things disqualify the text:
+                          // it lives inside a label, or the field it belongs
+                          // to already holds a value.
+                          if(el.closest?.('label')) continue;
+                          const decorated=el.closest?.(
+                            '[class*="field" i],[class*="question" i],'
+                            +'[class*="form-group" i],fieldset,div'
+                          );
+                          const owner=decorated?.querySelector?.(
+                            'input:not([type="hidden"]),textarea,select'
+                          );
+                          if(owner && clean(owner.value||'')) continue;
                           const explicit=/missing entry for required field\s*:/i.test(text);
                           if(!explicit && !validationOwnsControl(el)) continue;
                           const wrapper=el.closest?.(
@@ -8005,6 +8079,15 @@ class FormEngine:
         expected = str(expected or "").strip()
         if not current or not expected:
             return False
+
+        if field.kind == "file":
+            # The DOM only ever shows the basename of an upload, so a
+            # full local path can never equal it.
+            slash = chr(92)
+            return (
+                PurePath(current.replace(slash, "/")).name.casefold()
+                == PurePath(expected.replace(slash, "/")).name.casefold()
+            )
 
         if field.kind == "tel":
             # Static comparison is intentionally strict. A local 537... value

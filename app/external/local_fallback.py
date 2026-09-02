@@ -1222,6 +1222,13 @@ class LocalFallbackProcessor:
                     scanner._mark_linkedin_did_apply_yes()
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_process_linkedin_open_tab")
+                # The root LinkedIn tab stays open while its external child is
+                # processed. Once the ATS success is verified, hide the exact
+                # result card so LinkedIn does not surface it again.
+                try:
+                    scanner._dismiss_linkedin_job_after_verified_success(job_id)
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_process_linkedin_open_tab")
                 if bool(self.manual_tab_cfg.get("close_success_children", True)):
                     try:
                         if not ats_page.is_closed():

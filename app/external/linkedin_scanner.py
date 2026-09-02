@@ -224,6 +224,25 @@ class ExternalLinkedInScanner:
             self.page.wait_for_timeout(700)
         self._stop_on_security_page()
 
+    def _focus_result_list(self) -> bool:
+        """Bring the page that owns the result cards to the front.
+
+        Manual-tab mode leaves ``search_template_url`` empty because the
+        user's own /jobs/view tab already holds the cards. Routing that
+        through _ensure_search_page() navigated to an EMPTY url, raised,
+        and the caller swallowed it - so the card's X was never clicked
+        after a verified submit. Returns False when no usable page exists.
+        """
+        if self.search_template_url:
+            self._ensure_search_page()
+            return True
+        page = getattr(self, "search_page", None)
+        if page is None or page.is_closed():
+            return False
+        self.page = page
+        self.page.bring_to_front()
+        return True
+
     def _capture_job_text(self, job_id: str) -> None:
         """Store the advert body for the skills-gap report. Never raises."""
         try:
@@ -966,7 +985,8 @@ class ExternalLinkedInScanner:
     def _mark_linkedin_did_apply_yes(self) -> None:
         """Click LinkedIn's post-apply Yes only after verified ATS submission."""
         try:
-            self._ensure_search_page()
+            if not self._focus_result_list():
+                return
             body=(self._detail_text() or "").casefold()
             if "did you apply" not in body:
                 return
@@ -996,7 +1016,8 @@ class ExternalLinkedInScanner:
         application before this method is called.
         """
         try:
-            self._ensure_search_page()
+            if not self._focus_result_list():
+                return False
             result = dict(self.page.evaluate(
                 r"""
                 jobId => {
@@ -1073,8 +1094,10 @@ class ExternalLinkedInScanner:
             return False
 
         if result.get("already"):
+            obs.event("linkedin.card_dismissed", job_id=str(job_id), result="already_hidden")
             return True
         if not result.get("clicked"):
+            obs.event("linkedin.card_dismiss_failed", level="WARNING", job_id=str(job_id), reason="dismiss_control_not_found")
             print("LinkedIn: doğrulanmış başvuru kartı bulundu fakat güvenilir çarpı bulunamadı.")
             return False
 
@@ -1119,8 +1142,10 @@ class ExternalLinkedInScanner:
             except Exception:
                 verified = False
             if verified:
+                obs.event("linkedin.card_dismissed", job_id=str(job_id), result="verified")
                 print("LinkedIn: doğrulanmış başarılı ilan sonuç listesinden gizlendi.")
                 return True
+        obs.event("linkedin.card_dismiss_failed", level="WARNING", job_id=str(job_id), reason="post_click_not_verified")
         print("LinkedIn: çarpı tıklandı fakat gizleme sonucu doğrulanamadı.")
         return False
 

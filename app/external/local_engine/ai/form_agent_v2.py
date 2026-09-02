@@ -215,13 +215,21 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     if has("highest education obtained", "highest level of education", "highest education", "education level", "highest degree", "highest qualification"):
         return "HIGHEST_EDUCATION"
     language_named = re.search(
-        r"\b(english|german|french|dutch|spanish|italian|portuguese|polish)\b",
+        r"\b(english|german|deutsch|french|francais|dutch|nederlands|spanish|espanol|italian|italiano|portuguese|portugues|polish|polski|russian|ukrainian|czech|cesky|slovak|slovenian|croatian|serbian|bosnian|bulgarian|romanian|hungarian|magyar|greek|swedish|svenska|norwegian|danish|dansk|finnish|suomi|estonian|latvian|lithuanian|turkish|turkce|arabic|albanian|macedonian|maltese|irish|icelandic|catalan|basque|flemish)\b",
         own,
     )
     language_ability = has(
         "fluent", "fluency", "comfortably", "comfortable speaking",
         "do you speak", "can you speak", "communicate in",
         "professional proficiency", "working proficiency",
+        # A CEFR question ("... proficiency at C1 level or higher?")
+        # is a language question too. Without these it fell through
+        # to the collection resolver, which answered a Yes/No control
+        # with "Professional working proficiency" - a value the
+        # widget could never commit.
+        "proficiency", "language level", "level of", "sprachniveau",
+        "niveau de langue", "nivel de idioma", "livello di",
+        "dil seviyesi", "taalniveau", "c1", "c2", "b2",
     )
     if language_named and language_ability:
         return "LANGUAGE_FLUENCY"
@@ -728,13 +736,21 @@ def classify_intent(
         return "HIGHEST_EDUCATION"
 
     language_named = re.search(
-        r"\b(english|german|french|dutch|spanish|italian|portuguese|polish)\b",
+        r"\b(english|german|deutsch|french|francais|dutch|nederlands|spanish|espanol|italian|italiano|portuguese|portugues|polish|polski|russian|ukrainian|czech|cesky|slovak|slovenian|croatian|serbian|bosnian|bulgarian|romanian|hungarian|magyar|greek|swedish|svenska|norwegian|danish|dansk|finnish|suomi|estonian|latvian|lithuanian|turkish|turkce|arabic|albanian|macedonian|maltese|irish|icelandic|catalan|basque|flemish)\b",
         text,
     )
     if language_named and _contains_any(text, (
         "fluent", "fluency", "comfortably", "comfortable speaking",
         "do you speak", "can you speak", "communicate in",
         "professional proficiency", "working proficiency",
+        # A CEFR question ("... proficiency at C1 level or higher?")
+        # is a language question too. Without these it fell through
+        # to the collection resolver, which answered a Yes/No control
+        # with "Professional working proficiency" - a value the
+        # widget could never commit.
+        "proficiency", "language level", "level of", "sprachniveau",
+        "niveau de langue", "nivel de idioma", "livello di",
+        "dil seviyesi", "taalniveau", "c1", "c2", "b2",
     )):
         return "LANGUAGE_FLUENCY"
 
@@ -1696,9 +1712,23 @@ def policy_action(
     if intent == "LANGUAGE_FLUENCY":
         q=normalize_text(question)
         lang_key=None
-        for lang in ("english","german","french","dutch","spanish","italian","portuguese","polish"):
+        # The applicant applies across Europe, so a question can name any of
+        # these. The old eight-language list left everything else with
+        # lang_key=None, which fell through to fluent=False - a confident
+        # "No" to "Do you speak Turkish?".
+        for lang in (
+            "english", "german", "deutsch", "french", "francais", "dutch",
+            "nederlands", "spanish", "espanol", "italian", "italiano",
+            "portuguese", "portugues", "polish", "polski", "russian",
+            "ukrainian", "czech", "slovak", "slovenian", "croatian",
+            "serbian", "bulgarian", "romanian", "hungarian", "greek",
+            "swedish", "norwegian", "danish", "finnish", "estonian",
+            "latvian", "lithuanian", "turkish", "turkce", "arabic",
+            "albanian", "macedonian", "maltese", "irish", "icelandic",
+            "catalan", "flemish",
+        ):
             if lang in q:
-                lang_key=lang
+                lang_key = lang
                 break
         raw = _fact(facts, applicant, f"{lang_key}_level" if lang_key else "", f"{lang_key}_cefr" if lang_key else "") if lang_key else None
         level=normalize_text(raw or "")
@@ -1709,6 +1739,12 @@ def policy_action(
         )
         if level in {"none","no","basic","elementary","conversational","beginner"} or cefr in {"a1","a2","b1"}:
             fluent=False
+        # An undocumented language is not a documented "no". Declining
+        # sends the question to the model, which answers it from the
+        # profile; a confident negative here would tell an employer the
+        # applicant does not speak a language nobody ever asked about.
+        if not lang_key or not (level or cefr):
+            return None
         if options:
             choice=yes_option(options) if fluent else no_option(options)
             if choice:
@@ -2625,6 +2661,11 @@ def policy_action(
     return None
 
 
+def is_boolean_intent(intent: str) -> bool:
+    """True when the intent can only be satisfied by a yes/no answer."""
+    return str(intent or "") in _BOOL_INTENTS
+
+
 def semantic_compatible(intent: str, answer: str, options: list[str] | None = None) -> bool:
     """Reject cross-domain answers before they ever reach a browser control."""
     value = str(answer or "").strip()
@@ -2633,11 +2674,19 @@ def semantic_compatible(intent: str, answer: str, options: list[str] | None = No
     norm = normalize_text(value)
     options = [str(x) for x in list(options or []) if str(x).strip()]
 
-    if options and find_option(value, options) is None:
-        # A structured option action must cite a currently visible option. The
-        # caller may still choose to type raw text for a true autocomplete when
-        # no options were observable, but not when a concrete option set exists.
-        return False
+    if options:
+        # A checkbox group answers with EVERY chosen option joined by "||";
+        # that is the executor's own contract (_fill_checkbox_group splits
+        # on it). Validating the joined string as one option always failed,
+        # so the correct plan "Waterford, IRL||Dublin, IRL" was thrown away
+        # and the field fell through to a model, which ticked one box. Each
+        # part is checked separately.
+        parts = [part.strip() for part in value.split("||") if part.strip()]
+        if not parts or any(find_option(part, options) is None for part in parts):
+            # A structured option action must cite currently visible options.
+            # The caller may still type raw text for a true autocomplete when
+            # no options were observable, but not when a concrete set exists.
+            return False
 
     # V67 profile-domain firewall.  Even if a provider is accidentally invoked
     # for a protected identity field, legal/policy values cannot cross into it.
