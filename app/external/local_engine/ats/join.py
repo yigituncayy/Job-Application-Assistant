@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
+from ..action_words import next_regexes
 from .generic import GenericAdapter
 from ..dom_utils import find_clickable, safe_click
 from ..exceptions import ManualCheckpoint
@@ -28,10 +29,9 @@ class JoinAdapter(GenericAdapter):
         r"^apply now$", r"^apply$", r"^jetzt bewerben$", r"^bewerben$",
         r"^postuler$", r"^candidati$", r"^solliciteren$", r"^solicitar$",
     )
-    CONTINUE_PATTERNS = (
-        r"^continue$", r"^next$", r"^weiter$", r"^fortfahren$",
-        r"^continuer$", r"^continua$", r"^doorgaan$", r"^siguiente$",
-    )
+    #: join.com renders its own wording per locale; the shared vocabulary is
+    #: the only list that gets maintained, so this reads from it.
+    CONTINUE_PATTERNS = next_regexes()
 
     def _join_host(self) -> bool:
         host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()

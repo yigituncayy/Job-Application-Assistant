@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 
 from playwright.sync_api import Page
 
+from ..action_words import next_regexes
 from ..answer_engine import AnswerEngine
 from ..config import AppConfig
 from ..database import Database
@@ -766,25 +767,21 @@ class ATSAdapter(ABC):
             r"\bdirekt bewerben\b", r"\bbewerbung starten\b", r"\bbewerbung fortsetzen\b",
             r"\bzur bewerbung\b", r"\bweiter zur bewerbung\b", r"\bzum bewerbungsformular\b",
             r"\bnachster schritt\b", r"\bnächster schritt\b", r"^weiter$", r"^fortfahren$",
-            # Italian
-            r"^continua$", r"^continuare$", r"^avanti$", r"^prosegui$", r"^procedi$",
+            # "Apply" is a different class of word from "Next": it STARTS an
+            # application rather than advancing one, so those phrases stay
+            # here while every next/continue word comes from the shared
+            # vocabulary that all four matchers now read.
             r"^candidati(?: ora)?$", r"\binizia (?:la )?candidatura\b",
-            # French
-            r"^postuler(?: maintenant)?$", r"^continuer$", r"^suivant$", r"\bcommencer (?:ma |la )?candidature\b",
-            # Dutch
-            r"^solliciteren$", r"^solliciteer(?: nu)?$", r"^doorgaan$", r"^volgende$",
-            # Spanish
-            r"^solicitar$", r"^postularme$", r"^inscribirme$", r"^continuar$", r"^siguiente$",
-            # Portuguese
-            r"^candidatar(?:-se)?$", r"^continuar$", r"^proximo$", r"^próximo$",
-            # Polish / Czech / Nordic
-            r"^aplikuj(?: teraz)?$", r"^dalej$", r"^kontynuuj$", r"^pokračovat$",
+            r"^postuler(?: maintenant)?$", r"\bcommencer (?:ma |la )?candidature\b",
+            r"^solliciteren$", r"^solliciteer(?: nu)?$",
+            r"^solicitar$", r"^postularme$", r"^inscribirme$",
+            r"^candidatar(?:-se)?$",
+            r"^aplikuj(?: teraz)?$",
             r"^ansok$", r"^ansök$", r"^ansog(?: om dette job)?$", r"^ansøg(?: om dette job)?$",
             r"^sok$", r"^søk$", r"^sog$", r"^søg$", r"^sok jobbet$", r"^søk jobben$",
-            # Turkish
-            r"^devam(?: et)?$", r"^ileri$", r"^sonraki(?: adım)?$",
             r"^başvur$", r"^basvur$",
             r"\bhemen başvur\b", r"\bbaşvuru yap\b",
+            *next_regexes(),
             *submit,
         )
 

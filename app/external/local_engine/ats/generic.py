@@ -5,6 +5,13 @@ import time
 from urllib.parse import urlsplit
 
 from .base import ATSAdapter
+from ..action_words import (
+    back_alternation,
+    final_alternation,
+    is_next,
+    next_alternation,
+    submit_alternation,
+)
 from ..exceptions import ManualCheckpoint
 from ..models import SubmissionResult
 from .... import obs
@@ -202,7 +209,8 @@ class GenericAdapter(ATSAdapter):
         try:
             meta = self.page.evaluate(
                 r"""
-                () => {
+                (words) => {
+                  const rx = k => new RegExp('^(?:' + words[k] + ')$', 'i');
                   document.querySelectorAll('[data-eaa-fast-post-action]')
                     .forEach(el=>el.removeAttribute('data-eaa-fast-post-action'));
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
@@ -213,9 +221,9 @@ class GenericAdapter(ATSAdapter):
                       && r.width>28 && r.height>18 && !el.disabled
                       && el.getAttribute('aria-disabled')!=='true';
                   };
-                  const finalRx=/^(?:submit(?: application| answers?| responses?)?|submit (?:my|your|this) application|send(?: (?:my|your|this))? application|send|send now|submit now|finish|gönder|gonder|başvuruyu gönder|basvuruyu gonder|tamamla|confirm and submit|complete application|complete and submit|finali[sz]e application|complete|done|apply(?: now)?|bewerbung (?:absenden|einreichen|senden|abschicken)|absenden|einreichen|invia candidatura|envoyer .*candidature|enviar (?:solicitud|candidatura)|wyslij aplikacje|wyślij aplikację)$/i;
-                  const nextRx=/^(?:next(?: step)?|continue|save (?:and|&) (?:continue|next)|continue application|proceed|review(?: application)?|complete profile|weiter|fortfahren|continuer|suivant|avanti|continua|siguiente|continuar|devam|devam et|ileri|sonraki)$/i;
-                  const badRx=/(back|previous|cancel|remove|add another|save progress|sign in|log in|create account|linkedin|privacy|terms|legal|cookie|policy)/i;
+                  const finalRx=rx('final');
+                  const nextRx=rx('next');
+                  const badRx=new RegExp('(?:' + words.back + ')|(remove|add another|save progress|sign in|log in|create account|linkedin|privacy|terms|legal|cookie|policy)', 'i');
                   // An open modal owns the page. Scanning the whole document
                   // while a dialog covers it aimed at the CTA BEHIND the
                   // overlay - the Workday run reported
@@ -231,7 +239,7 @@ class GenericAdapter(ATSAdapter):
                   }).pop();
                   const root=modal||document;
                   const els=[...root.querySelectorAll('button,a[href],[role="button"],input[type="submit"],input[type="button"]')].filter(visible);
-                  const explicitFinalRx=/^(?:submit(?: application| answers?| responses?)?|submit (?:my|your|this) application|send(?: (?:my|your|this))? application|send|send now|submit now|finish|gönder|gonder|başvuruyu gönder|basvuruyu gonder|tamamla|confirm and submit|complete application|complete and submit|finali[sz]e application|bewerbung (?:absenden|einreichen|senden|abschicken)|absenden|einreichen|invia candidatura|envoyer .*candidature|enviar (?:solicitud|candidatura)|wyslij aplikacje|wyślij aplikację)$/i;
+                  const explicitFinalRx=rx('submit');
                   const hasExplicitFinal=els.some(el=>{
                     const text=clean([el.innerText,el.value,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
                     return explicitFinalRx.test(text) && !badRx.test(text);
@@ -277,7 +285,16 @@ class GenericAdapter(ATSAdapter):
                   best.setAttribute('data-eaa-fast-post-action','1');
                   return {found:true,text:bestText,score:bestScore};
                 }
-                """
+                """,
+                {
+                    "next": next_alternation(),
+                    # Ambiguous finals ("Done", "Complete") may be CLICKED last,
+                    # but only a strict submit proves the page has a real final
+                    # button -- see explicitFinalRx.
+                    "final": final_alternation(),
+                    "submit": submit_alternation(),
+                    "back": back_alternation(),
+                },
             ) or {}
             if not meta.get("found"):
                 return None
@@ -1256,12 +1273,9 @@ class GenericAdapter(ATSAdapter):
                     )
 
             label = self._action_label(action)
-            explicit_transition = bool(re.search(
-                r"^(?:next(?: step)?|continue|save (?:and|&) (?:continue|next)|"
-                r"proceed|review(?: application)?|weiter|fortfahren|continuer|"
-                r"suivant|avanti|continua|siguiente|continuar)$",
-                label.strip(), re.I,
-            ))
+            # One vocabulary, so a Portuguese "Seguinte" counts as a
+            # transition here too instead of being read as an implicit submit.
+            explicit_transition = is_next(label)
             implicit_submit = False
             try:
                 implicit_submit = bool(

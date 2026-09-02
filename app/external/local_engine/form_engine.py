@@ -21,6 +21,7 @@ from .ai.form_agent_v2 import (
     semantic_compatible,
 )
 from .database import Database
+from .action_words import forward_alternation
 from .exceptions import ManualCheckpoint, SkipCurrentJob
 from .models import AnswerRequest, DetectedField, FileBundle, JobContext
 from .utils import (
@@ -4866,7 +4867,7 @@ class FormEngine:
             try:
                 if bool(scope.evaluate(
                     r"""
-                    filename => {
+                    ({filename, FORWARD_WORDS}) => {
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
                       const visible=el=>{
                         if(!el) return false;
@@ -4882,7 +4883,7 @@ class FormEngine:
                         'button,a,[role="button"],input[type="button"],input[type="submit"]'
                       )].filter(visible);
                       const removeRx=/(remove|delete|discard|clear|detach|entfernen|löschen|loeschen|verwijderen|supprimer|retirer|rimuovi|elimina|eliminar|quitar|kaldır|kaldir|sil).{0,30}(file|document|datei|bestand|fichier|allegato|archivo|dosya)|(file|document|datei|bestand|fichier|allegato|archivo|dosya).{0,30}(remove|delete|entfernen|löschen|loeschen|verwijderen|supprimer|rimuovi|elimina|eliminar|quitar|kaldır|kaldir|sil)/i;
-                      const forwardRx=/^(next|continue|weiter|fortfahren|suivant|continuer|avanti|continua|siguiente|continuar|volgende|doorgaan|devam|review|submit|send|apply)$/i;
+                      const forwardRx=new RegExp('^(?:' + FORWARD_WORDS + ')$', 'i');
                       const hasRemove=interactive.some(el=>removeRx.test(text(el)));
                       const hasForward=interactive.some(el=>forwardRx.test(text(el)));
                       if(!hasRemove || !hasForward) return false;
@@ -4903,7 +4904,7 @@ class FormEngine:
                       return filenameVisible || preview;
                     }
                     """,
-                    wanted,
+                    {"filename": wanted, "FORWARD_WORDS": forward_alternation()},
                 )):
                     return True
             except Exception:

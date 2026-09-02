@@ -169,6 +169,33 @@ def _script(tmp_path_factory, function: str, marker: str, name: str) -> Path:
     js = extract_string(ATS / "generic.py" if function == "_fast_post_form_action"
                         else ATS / "base.py", function, marker)
     out = tmp_path_factory.mktemp("js") / f"{name}.js"
+    if function == "_fast_post_form_action":
+        # The scan takes its vocabulary from Python now, so the harness hands
+        # it the SAME words the engine injects. That is the point: a word
+        # added to action_words.py has to reach this script, and a test
+        # carrying its own copy of the list would never notice if it stopped.
+        import json as _json
+
+        from app.external.local_engine.action_words import (
+            back_alternation,
+            final_alternation,
+            next_alternation,
+            submit_alternation,
+        )
+
+        words = _json.dumps({
+            "next": next_alternation(),
+            "final": final_alternation(),
+            "submit": submit_alternation(),
+            "back": back_alternation(),
+        })
+        out.write_text(
+            f"const WORDS = {words};\n"
+            "const impl = " + js.strip() + ";\n"
+            "module.exports = (...args) => impl(args.length ? args[0] : WORDS);\n",
+            encoding="utf-8",
+        )
+        return out
     out.write_text("module.exports = " + js.strip() + ";\n", encoding="utf-8")
     return out
 

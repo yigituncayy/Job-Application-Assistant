@@ -1,0 +1,214 @@
+"""One vocabulary for the buttons that move an application forward.
+
+Four copies of these word lists existed -- ``ats/base.py``'s action patterns,
+two injected DOM scans (``ats/generic.py`` and ``form_engine.py``) and
+``ats/join.py`` -- and each had drifted. The Portuguese "Seguinte" was in none
+of them, so a completed ASF form sat on screen with its button visible while
+the run reported "Güvenilir Apply/Continue/Next/Submit butonu bulunamadı" and
+asked for a human.
+
+Adding a word in one place must reach every matcher, so the lists live here and
+each site renders them into the shape it needs: a Python regex tuple, or a
+source string handed to an injected script.
+
+Entries are alternation fragments, never anchored and never case-folded here.
+Accented forms are listed beside their ASCII fold ("nächster"/"nachster"),
+because the text a matcher sees may already have been stripped of accents.
+"""
+
+from __future__ import annotations
+
+import re
+
+#: "Take me to the next step." Never a submit, never a back link.
+NEXT_WORDS: tuple[str, ...] = (
+    # English
+    "next", "next step", "continue", "continue application", "save and continue",
+    "save & continue", "save and next", "proceed", "review", "review application",
+    "complete profile", "go to next", "forward",
+    # German
+    "weiter", "weiter zur bewerbung", "fortfahren", "nächster schritt",
+    "nachster schritt", "speichern und weiter", "weiter zum nächsten schritt",
+    "weiter zum nachsten schritt",
+    # French
+    "suivant", "suivante", "continuer", "étape suivante", "etape suivante",
+    "poursuivre", "valider et continuer", "page suivante",
+    # Dutch
+    "volgende", "volgende stap", "doorgaan", "verder", "verdergaan",
+    # Italian
+    "avanti", "continua", "continuare", "prosegui", "procedi", "successivo",
+    "passo successivo",
+    # Spanish
+    "siguiente", "continuar", "seguir", "paso siguiente", "avanzar",
+    # Portuguese -- "seguinte" is the European Portuguese Next, and its absence
+    # is what stopped a finished application on a Lisbon careers site.
+    "seguinte", "próximo", "proximo", "próximo passo", "proximo passo",
+    "avançar", "avancar", "prosseguir",
+    # Polish
+    "dalej", "kontynuuj", "następny", "nastepny", "następny krok",
+    "nastepny krok", "przejdź dalej", "przejdz dalej",
+    # Czech / Slovak
+    "pokračovat", "pokracovat", "pokračovať", "pokracovat", "další", "dalsi",
+    "ďalej",
+    # Hungarian
+    "tovább", "tovabb", "következő", "kovetkezo",
+    # Romanian
+    "continuă", "continua", "următorul", "urmatorul", "pasul următor",
+    "pasul urmator", "înainte", "inainte",
+    # Swedish / Norwegian / Danish / Icelandic
+    "nästa", "nasta", "fortsätt", "fortsatt", "gå vidare", "ga vidare",
+    "neste", "fortsett", "gå videre", "ga videre",
+    "næste", "naeste", "fortsæt", "fortsaet",
+    "áfram", "afram",
+    # Finnish / Estonian / Latvian / Lithuanian
+    "seuraava", "jatka", "seuraava vaihe",
+    "järgmine", "jargmine", "jätka",
+    "nākamais", "nakamais", "turpināt", "turpinat",
+    "kitas", "tęsti", "testi", "toliau",
+    # Greek / Bulgarian
+    "επόμενο", "συνέχεια", "напред", "продължи", "следващ",
+    # Croatian / Serbian / Slovenian
+    "dalje", "nastavi", "naprej", "naslednji", "nastavak",
+    # Turkish
+    "devam", "devam et", "ileri", "sonraki", "sonraki adım", "sonraki adim",
+)
+
+#: "This is the last click." Kept separate because clicking one by accident
+#: submits an unfinished application.
+SUBMIT_WORDS: tuple[str, ...] = (
+    # English
+    "submit", "submit application", "submit answers", "submit responses",
+    "submit my application", "submit your application", "submit this application",
+    "send application", "send my application", "send", "send now", "submit now",
+    "finish", "complete application", "complete and submit",
+    "confirm and submit", "finalize application", "finalise application",
+    # German
+    "absenden", "einreichen", "bewerbung absenden", "bewerbung einreichen",
+    "bewerbung senden", "bewerbung abschicken", "abschicken", "fertigstellen",
+    "jetzt absenden",
+    # French
+    "envoyer", "soumettre", "envoyer ma candidature", "envoyer votre candidature",
+    "valider ma candidature", "terminer", "envoyer la candidature",
+    # Dutch
+    "verzenden", "versturen", "sollicitatie verzenden", "sollicitatie versturen",
+    "verstuur sollicitatie", "indienen", "voltooien",
+    # Italian
+    "invia", "invia candidatura", "inviare", "invia la candidatura", "completa",
+    "conferma e invia", "termina",
+    # Spanish
+    "enviar", "enviar solicitud", "enviar candidatura", "enviar aplicacion",
+    "enviar aplicación", "finalizar", "completar",
+    # Portuguese
+    "submeter", "enviar candidatura", "submeter candidatura", "concluir",
+    "finalizar candidatura",
+    # Polish / Czech / Slovak
+    "wyślij", "wyslij", "wyślij aplikację", "wyslij aplikacje", "zakończ",
+    "zakoncz", "odeslat", "odeslat žádost", "odeslat zadost", "odeslat přihlášku",
+    "odeslat prihlasku", "dokončit", "dokoncit",
+    # Hungarian / Romanian
+    "küldés", "kuldes", "beküldés", "bekuldes", "befejezés", "befejezes",
+    "trimite", "trimite candidatura", "finalizează", "finalizeaza",
+    # Nordics / Baltics / Finnish
+    "skicka", "skicka ansökan", "skicka ansokan", "slutför", "slutfor",
+    "send søknad", "send soknad", "fullfør", "fullfor",
+    "send ansøgning", "send ansogning", "afslut",
+    # Finnish "valmis" is "ready/done", not "send": it lives with the weak
+    # finals, or a half-filled step could be read as the last click.
+    "lähetä", "laheta", "lähetä hakemus", "laheta hakemus",
+    "esita", "esitada", "iesniegt", "pateikti",
+    # Greek / Bulgarian / Croatian
+    "υποβολή", "αποστολή", "изпрати", "подай", "pošalji", "posalji", "predaj",
+    # Turkish
+    "gönder", "gonder", "başvuruyu gönder", "basvuruyu gonder", "tamamla",
+    "bitir", "başvuruyu tamamla", "basvuruyu tamamla",
+)
+
+#: Final-ish, but ambiguous: a modal's "Done" or a card's "Complete" is not
+#: the same promise as "Submit application". They count when deciding what to
+#: click LAST, never when deciding whether the page has an unambiguous final
+#: button -- treating one as a submit would send an unfinished application.
+WEAK_FINAL_WORDS: tuple[str, ...] = (
+    "complete", "done", "apply", "apply now", "fertig", "abgeschlossen",
+    "terminé", "termine", "klaar", "fatto", "listo", "concluído", "concluido",
+    "gotowe", "hotovo", "kész", "kesz", "gata", "klar", "ferdig", "færdig",
+    "faerdig", "valmis", "tamam", "bitti",
+)
+
+
+#: Never click these looking for a way forward.
+BACK_WORDS: tuple[str, ...] = (
+    "back", "previous", "cancel", "go back", "return",
+    "zurück", "zuruck", "vorherige", "abbrechen",
+    "précédent", "precedent", "retour", "annuler",
+    "vorige", "terug", "annuleren",
+    "indietro", "precedente", "annulla",
+    "anterior", "atrás", "atras", "cancelar", "volver",
+    "voltar", "retroceder",
+    "wstecz", "poprzedni", "anuluj",
+    "zpět", "zpet", "předchozí", "predchozi", "zrušit", "zrusit",
+    "vissza", "mégse", "megse",
+    "înapoi", "inapoi", "anulează", "anuleaza",
+    "tillbaka", "föregående", "foregaende", "avbryt",
+    "tilbake", "tilbage", "fortryd",
+    "edellinen", "takaisin", "peruuta",
+    "tagasi", "atpakaļ", "atpakal", "atgal",
+    "πίσω", "назад", "nazad", "natrag",
+    "geri", "iptal", "önceki", "onceki",
+)
+
+
+def _alternation(words: tuple[str, ...]) -> str:
+    """Regex alternation, longest first so "next step" beats "next"."""
+    ordered = sorted(set(words), key=lambda word: (-len(word), word))
+    return "|".join(re.escape(word).replace(r"\ ", r"\s+") for word in ordered)
+
+
+def next_alternation() -> str:
+    return _alternation(NEXT_WORDS)
+
+
+def submit_alternation() -> str:
+    return _alternation(SUBMIT_WORDS)
+
+
+def back_alternation() -> str:
+    return _alternation(BACK_WORDS)
+
+
+def forward_alternation() -> str:
+    """Anything that moves the page on, next or final.
+
+    Used where the question is only "does this page still have a way forward",
+    such as proving an upload was accepted.
+    """
+    return _alternation(NEXT_WORDS + SUBMIT_WORDS + WEAK_FINAL_WORDS)
+
+
+def final_alternation() -> str:
+    """Strict submits plus the ambiguous finals, for last-click ranking."""
+    return _alternation(SUBMIT_WORDS + WEAK_FINAL_WORDS)
+
+
+def next_pattern() -> re.Pattern[str]:
+    """Whole-label match: a button whose text IS a next word."""
+    return re.compile(rf"^(?:{next_alternation()})$", re.I)
+
+
+def submit_pattern() -> re.Pattern[str]:
+    return re.compile(rf"^(?:{submit_alternation()})$", re.I)
+
+
+def next_regexes() -> tuple[str, ...]:
+    """Anchored patterns, one per word, for matchers that take a tuple."""
+    return tuple(
+        rf"^{re.escape(word).replace(chr(92) + ' ', chr(92) + 's+')}$"
+        for word in sorted(set(NEXT_WORDS))
+    )
+
+
+def is_next(label: str) -> bool:
+    return bool(next_pattern().fullmatch(str(label or "").strip()))
+
+
+def is_submit(label: str) -> bool:
+    return bool(submit_pattern().fullmatch(str(label or "").strip()))
