@@ -1330,6 +1330,15 @@
                   // lives in the id ("workExperience-51--startDate-...").
                   dom_id: clean(node.id || node.getAttribute('data-automation-id')
                     || node.getAttribute('aria-describedby') || ''),
+                  // What the control will actually take. A cover letter ships
+                  // as .docx and join.com's dropzone declares accept=".pdf";
+                  // without this the engine only learns that after the upload
+                  // has already been refused.
+                  accept: kind === 'file'
+                    ? clean(node.getAttribute('accept')
+                        || container?.querySelector('input[type="file"]')?.getAttribute('accept')
+                        || '')
+                    : '',
                   semantic_hint: semanticHint,
                   top: rect.top,
                   dom_order: domOrderFor(node)

@@ -53,6 +53,9 @@ class DetectedField:
     #: split date sections are labelled only "Month" and "Year"; the id is the
     #: only thing that says whether they belong to the start or the end date.
     dom_id: str = ""
+    #: An upload control's ``accept`` list, so the document can be chosen in a
+    #: shape the site will take instead of being refused after the fact.
+    accept: str = ""
 
     @property
     def answered(self) -> bool:

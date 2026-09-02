@@ -25,6 +25,7 @@ from .database import Database
 from .action_words import forward_alternation
 from .exceptions import ManualCheckpoint, SkipCurrentJob
 from .models import AnswerRequest, DetectedField, FileBundle, JobContext
+from .pdf_writer import pdf_rendition
 from .utils import (
     canonical_country_option,
     distinctive_tokens as _distinctive_tokens,
@@ -7461,6 +7462,7 @@ class FormEngine:
                     top=float(row.get("top", 0)),
                     frame_url=getattr(self._scope, "url", self.page.url),
                     dom_id=str(row.get("dom_id", "") or "")[:160],
+                    accept=str(row.get("accept", "") or "")[:400],
                 )
             )
         # Merge controls inside open Shadow DOM into the same ordered field
@@ -9537,7 +9539,7 @@ class FormEngine:
             target.set_input_files(str(path))
             return
         if field.kind == "checkbox":
-            self._fill_checkbox(target, answer)
+            self._fill_checkbox(target, answer, field)
             return
         if field.kind == "select":
             live_options = list(field.options or [])
@@ -10324,8 +10326,7 @@ class FormEngine:
 
         return value
 
-    @staticmethod
-    def _fill_checkbox(target: Locator, answer: str) -> None:
+    def _fill_checkbox(self, target: Locator, answer: str, field: DetectedField | None = None) -> None:
         yes = normalize_text(answer) in {
             "yes", "evet", "true", "1", "ja", "oui", "sim", "si", "checked"
         }
@@ -10333,8 +10334,152 @@ class FormEngine:
             checked = target.is_checked()
         except Exception:
             checked = target.get_attribute("aria-checked") == "true"
-        if checked != yes:
+        if checked == yes:
+            return
+        try:
             target.click(force=True)
+            return
+        except Exception as click_error:
+            # A checkbox the page never means the applicant to click.  Ashby
+            # renders "Are you willing to work from the required location?" as
+            # two aria-pressed buttons with a display:none checkbox holding the
+            # value; force=True cannot help, because an element with no box has
+            # no point to click.  The visible surrogate is the answer.
+            if field is None or not self._toggle_surrogate_checkbox(field, yes):
+                raise click_error
+
+    def _toggle_surrogate_checkbox(self, field: DetectedField, want: bool) -> bool:
+        """Drive a hidden checkbox through whatever the page shows instead.
+
+        Three surrogates, in the order a person would find them: the control's
+        own ``<label>``, a boolean button beside it (Ashby's
+        ``aria-pressed`` / ``data-option`` pair), and finally the native
+        ``checked`` setter with bubbled events, which is how a React form is
+        reached when it offers nothing clickable at all.
+        """
+        try:
+            result = self._scope.evaluate(
+                r"""
+                async ({key, want}) => {
+                  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+                  const norm = v => clean(v).toLowerCase()
+                    .normalize('NFKD').replace(/[̀-ͯ]/g, '');
+                  const YES = ['yes','evet','ja','oui','si','sim','true','on','tak','ano','da'];
+                  const NO  = ['no','hayir','nein','nee','non','nao','false','off','nie','nej'];
+                  const wantWords = want ? YES : NO;
+                  // React 18 batches: the DOM does not carry the new state in
+                  // the same tick as the click.  Checking synchronously made an
+                  // Ashby button that HAD worked look like a failure.
+                  const settle = () => new Promise(done => setTimeout(
+                    () => requestAnimationFrame(() => done()), 70
+                  ));
+                  const node = document.querySelector(
+                    `[data-eaa-field="${CSS.escape(key)}"]`
+                  );
+                  if (!node) return {ok:false, why:'no-node'};
+                  const state = () => node.matches('input')
+                    ? Boolean(node.checked)
+                    : node.getAttribute('aria-checked') === 'true';
+
+                  const clickable = el => {
+                    if (!el) return false;
+                    const r = el.getBoundingClientRect();
+                    const s = getComputedStyle(el);
+                    return r.width > 0 && r.height > 0
+                      && s.display !== 'none' && s.visibility !== 'hidden';
+                  };
+                  const tryClick = el => {
+                    if (!clickable(el)) return false;
+                    el.click();
+                    return true;
+                  };
+
+                  // 1. The control's own label.
+                  const own = (node.id
+                    ? document.querySelector(`label[for="${CSS.escape(node.id)}"]`)
+                    : null) || node.closest('label');
+                  if (tryClick(own)) {
+                    await settle();
+                    if (state() === want) return {ok:true, via:'label'};
+                  }
+
+                  // 2. A boolean button in the same wrapper.  Only an exact
+                  //    boolean word counts: a stray "Save" button beside a
+                  //    consent box must never be pressed on the applicant's
+                  //    behalf.
+                  const wrap = node.parentElement;
+                  const buttons = wrap ? [...wrap.querySelectorAll(
+                    'button,[role="button"],[role="switch"],[role="radio"],[data-option]'
+                  )] : [];
+                  const booleanWord = el => [
+                    el.getAttribute('data-option'),
+                    el.getAttribute('aria-label'),
+                    el.value,
+                    el.innerText
+                  ].map(norm).filter(Boolean);
+                  const match = buttons.find(
+                    el => booleanWord(el).some(w => wantWords.includes(w))
+                  );
+                  if (tryClick(match)) {
+                    await settle();
+                    const pressed = match.getAttribute('aria-pressed') === 'true'
+                      || match.getAttribute('aria-checked') === 'true';
+                    if (state() === want || pressed) {
+                      return {ok:true, via:'button', text:clean(match.innerText)};
+                    }
+                    // The page HAS a visible answer for this question and it
+                    // did not take.  Forcing the hidden input now would report
+                    // an answer the form never received.
+                    return {ok:false, why:'button-refused'};
+                  }
+                  if (buttons.some(el => booleanWord(el).some(
+                    w => YES.includes(w) || NO.includes(w)
+                  ))) {
+                    return {ok:false, why:'no-button-for-answer'};
+                  }
+
+                  // 3. Nothing visible to press at all.  Set the value the way
+                  //    React listens for it.
+                  if (node.matches('input')) {
+                    const setter = Object.getOwnPropertyDescriptor(
+                      HTMLInputElement.prototype, 'checked'
+                    )?.set;
+                    setter?.call(node, want);
+                    node.dispatchEvent(new Event('input', {bubbles:true}));
+                    node.dispatchEvent(new Event('change', {bubbles:true}));
+                    await settle();
+                    if (state() === want) return {ok:true, via:'setter'};
+                  }
+                  return {ok:false, why:'no-surrogate'};
+                }
+                """,
+                {"key": field.key, "want": bool(want)},
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_toggle_surrogate_checkbox")
+            return False
+        if not isinstance(result, dict) or not result.get("ok"):
+            obs.event(
+                "checkbox.surrogate_missing",
+                field=str(field.key or ""),
+                label=str(field.label or "")[:120],
+                why=str((result or {}).get("why", "")),
+                level="WARNING",
+            )
+            return False
+        via = str(result.get("via", ""))
+        print(
+            f"      [CHECKBOX-SURROGATE] {str(field.label)[:40]}: gizli kutu "
+            f"{via} ile ayarlandi -> {'Yes' if want else 'No'}"
+        )
+        obs.event(
+            "checkbox.surrogate_used",
+            field=str(field.key or ""),
+            label=str(field.label or "")[:120],
+            via=via,
+            want=bool(want),
+        )
+        return True
 
     def _fill_radio(self, field: DetectedField, answer: str) -> None:
         choice = find_option(answer, field.options)
@@ -11562,26 +11707,84 @@ class FormEngine:
 
         # Slot classification is conflict-aware: a generic Browse button inside
         # a large Photo+Resume wrapper remains generic instead of inheriting CV.
+        chosen: Path | None = None
         if slot == "resume":
-            return str(self.files.resume)
-        if slot == "cover":
-            return str(self.files.cover_letter_file) if self.files.cover_letter_file else None
-        if slot == "photo":
+            chosen = Path(str(self.files.resume))
+        elif slot == "cover":
+            chosen = Path(str(self.files.cover_letter_file)) if self.files.cover_letter_file else None
+        elif slot == "photo":
             photo = self._profile_photo_path()
-            return str(photo) if photo else None
-        if slot == "blocked":
-            return None
-        if slot == "attachment":
+            chosen = Path(str(photo)) if photo else None
+        elif slot == "blocked":
+            chosen = None
+        elif slot == "attachment":
             if self.files.cover_letter_file:
-                return str(self.files.cover_letter_file)
-            return None if not field.required else str(self.files.resume)
+                chosen = Path(str(self.files.cover_letter_file))
+            elif field.required:
+                chosen = Path(str(self.files.resume))
+        elif field.required:
+            # A completely generic required file input is most likely the
+            # primary application document. Optional generic controls are left
+            # alone rather than spraying files into arbitrary attachment slots.
+            chosen = Path(str(self.files.resume))
 
-        # A completely generic required file input is most likely the primary
-        # application document. Optional generic controls are left alone rather
-        # than spraying files into arbitrary attachment slots.
-        if field.required:
-            return str(self.files.resume)
-        return None
+        if chosen is None:
+            return None
+        acceptable = self._document_in_accepted_format(chosen, field)
+        return str(acceptable) if acceptable else None
+
+    def _document_in_accepted_format(
+        self, document: Path, field: DetectedField
+    ) -> Path | None:
+        """The same document in a shape this upload control will take.
+
+        join.com's cover-letter dropzone declares ``accept=".pdf"`` and the
+        applicant's letters ship as ``.docx``, so the upload was refused, the
+        operation deferred, and two applications went to two employers with no
+        cover letter at all. The letter's text is readable without any
+        dependency, and a PDF carrying that text is the same document -- so
+        render one rather than sending nothing.
+
+        The decision happens HERE, while the answer is being chosen, so the
+        upload receipt, the operation key and the file actually sent all name
+        the same file. Deciding it at the point of upload would leave the
+        verification pass hunting the page for a filename it never sent.
+        """
+        accept = str(field.accept or "").casefold().strip()
+        if not accept or self._file_allowed_by_accept(document, accept):
+            return document
+        # Only PDF is worth synthesising: it is the one format every ATS takes
+        # and the one this renderer can produce faithfully.
+        if not self._file_allowed_by_accept(Path("letter.pdf"), accept):
+            print(
+                f"      [UPLOAD-FORMAT] {str(field.label)[:40]}: accept={accept} "
+                f"kabul etmiyor, PDF de kabul edilmiyor -> dosya gonderilmedi"
+            )
+            obs.event(
+                "file.format_unsupported",
+                field=str(field.key or ""),
+                label=str(field.label or "")[:120],
+                accept=accept[:160],
+                document=document.name,
+                level="WARNING",
+            )
+            return None
+        rendered = pdf_rendition(document)
+        if rendered is None:
+            return None
+        print(
+            f"      [UPLOAD-FORMAT] {document.name} -> {rendered.name} "
+            f"(accept={accept})"
+        )
+        obs.event(
+            "file.rendered_as_pdf",
+            field=str(field.key or ""),
+            label=str(field.label or "")[:120],
+            accept=accept[:160],
+            source=document.name,
+            rendered=rendered.name,
+        )
+        return rendered
 
     def try_resume_upload_via_button(self) -> bool:
         """Handle lazy/custom Resume/CV upload widgets without unbounded crawling.
