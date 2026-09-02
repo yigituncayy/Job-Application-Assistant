@@ -9780,6 +9780,16 @@ class FormEngine:
         return result
 
 
+    #: A box whose placeholder is the word "search" filters a list; it does not
+    #: take free text. Workday gives its prompts no other clue at all.
+    _SEARCH_PLACEHOLDERS = frozenset({
+        "search", "ara", "arama", "aramak", "suche", "suchen", "rechercher",
+        "recherche", "buscar", "busqueda", "cerca", "ricerca", "zoeken",
+        "szukaj", "wyszukaj", "hledat", "sok", "sök", "søk", "haku", "hae",
+        "otsi", "meklet", "paieska", "cauta", "keres", "search here",
+        "type to search", "start typing", "search or select",
+    })
+
     def _text_autocomplete_expected(self, target: Locator, field: DetectedField) -> bool:
         """True for text controls that require committing a popup suggestion."""
         semantic = self._semantic_profile_kind(field)
@@ -9800,7 +9810,7 @@ class FormEngine:
         }
         try:
             attrs = target.evaluate(
-                """el=>({role:String(el.getAttribute('role')||''), auto:String(el.getAttribute('aria-autocomplete')||''), haspopup:String(el.getAttribute('aria-haspopup')||''), expanded:String(el.getAttribute('aria-expanded')||''), cls:String(el.className||''), owns:String(el.getAttribute('aria-controls')||el.getAttribute('aria-owns')||''), multi:String(el.closest('[data-automation-id*="multiselect" i],[class*="multiselect" i],[class*="multi-select" i]')?'1':'')})"""
+                """el=>({role:String(el.getAttribute('role')||''), auto:String(el.getAttribute('aria-autocomplete')||''), haspopup:String(el.getAttribute('aria-haspopup')||''), expanded:String(el.getAttribute('aria-expanded')||''), cls:String(el.className||''), owns:String(el.getAttribute('aria-controls')||el.getAttribute('aria-owns')||''), multi:String(el.closest('[data-automation-id*="multiselect" i],[class*="multiselect" i],[class*="multi-select" i]')?'1':''), placeholder:String(el.getAttribute('placeholder')||''), listbox:String((()=>{let n=el;for(let i=0;i<5&&n;i++,n=n.parentElement){if(n.querySelector?.('[role="listbox"],[data-automation-id*="promptOption" i],[data-automation-id="promptSearch"]'))return '1';}return '';})())})"""
             ) or {}
         except Exception:
             attrs = {}
@@ -9810,9 +9820,19 @@ class FormEngine:
         # typed "Microsoft 365" into it, never picked the row that appeared,
         # and the widget still read "0 items selected" -- which the verifier
         # correctly rejected, after which the field was skipped entirely.
+        # A Workday prompt advertises NOTHING: no role, no aria-haspopup, no
+        # aria-controls, no aria-autocomplete. Read live off the Flex form, its
+        # entire signature is placeholder="Search" plus a listbox that appears
+        # in its container when clicked. Degree, Field of Study, Skills,
+        # Languages and the phone country code are all that control, and all of
+        # them were typed into and left uncommitted.
+        placeholder = normalize_text(str(attrs.get("placeholder") or ""))
+        search_placeholder = placeholder in self._SEARCH_PLACEHOLDERS
         advertises_popup = bool(
             attrs.get("auto")
             or attrs.get("multi")
+            or attrs.get("listbox")
+            or search_placeholder
             or str(attrs.get("role") or "").casefold() == "combobox"
             or str(attrs.get("haspopup") or "").casefold() in {"listbox", "true", "menu"}
         )
@@ -9837,6 +9857,7 @@ class FormEngine:
     #: Rows a suggestion list shows while it has nothing to offer yet.
     _DROPDOWN_PLACEHOLDER_RX = re.compile(
         r"^(loading|searching|please wait|working|no results?|no options?|"
+        r"no items?|no data|keine (?:eintrage|einträge|ergebnisse)|"
         r"no matches?|nothing found|type to search|start typing|"
         r"aranyor|araniyor|yukleniyor|sonuc yok|sonuclar yok|"
         r"laden|suche|chargement|cargando|caricamento)\b",
