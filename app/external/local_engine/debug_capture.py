@@ -83,6 +83,39 @@ class DebugCapture:
             except Exception as exc:
                 metadata["text_error"] = str(exc)
 
+            # EVERY FRAME, WITH ITS CONTROL COUNT.
+            #
+            # page.content() is the MAIN frame alone, and a bundle that holds
+            # only that cannot be replayed: a Workday capture opened later held
+            # the job-posting chrome and not one input, so the failure it was
+            # taken for could only be diagnosed on the live site. Plenty of
+            # ATSes (SuccessFactors, iCIMS, embedded Greenhouse) put the whole
+            # form in an iframe, where the same bundle would be empty for a
+            # different reason. Each frame is written beside the main HTML and
+            # the count says which one actually held the form.
+            frames_meta: list[dict[str, Any]] = []
+            for index, frame in enumerate(page.frames):
+                entry: dict[str, Any] = {"index": index, "url": str(frame.url or "")[:400]}
+                try:
+                    entry["controls"] = int(frame.evaluate(
+                        """() => document.querySelectorAll(
+                             'input:not([type=hidden]),textarea,select,'
+                             + '[role=combobox],[role=radio],[role=checkbox]'
+                           ).length"""
+                    ) or 0)
+                except Exception as exc:  # noqa: BLE001
+                    entry["controls_error"] = str(exc)[:160]
+                if index and int(entry.get("controls") or 0) > 0:
+                    path = prefix.with_suffix(f".frame{index}.html")
+                    try:
+                        path.write_text(frame.content(), encoding="utf-8", errors="replace")
+                        entry["html"] = path.name
+                    except Exception as exc:  # noqa: BLE001
+                        entry["html_error"] = str(exc)[:160]
+                frames_meta.append(entry)
+            if frames_meta:
+                metadata["frame_captures"] = frames_meta
+
         prefix.with_suffix(".json").write_text(
             json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
         )
