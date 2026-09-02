@@ -200,6 +200,35 @@ def _worked_for_company(
     return any(tokens and (tokens <= wanted or wanted <= tokens) for tokens in known)
 
 
+#: Rows that assert a right this applicant does not have. A Turkish citizen
+#: resident in Istanbul is not an EU/EEA/Swiss national, holds no settled
+#: status anywhere outside Türkiye, and needs a permit for every role this bot
+#: applies to abroad. An option saying otherwise is a false statement to an
+#: employer, whatever matched it.
+_FREE_MOVEMENT_CLAIMS: tuple[str, ...] = (
+    "eu citizen", "eu national", "eu eea", "eea citizen", "eea national",
+    "european citizen", "european union citizen", "swiss citizen",
+    "citizen of the eu", "citizen of an eu", "eu passport",
+    "no need for a work permit", "no need to for work permit",
+    "no work permit needed", "no work permit required",
+    "do not need a work permit", "don t need a work permit",
+    "work permit not required", "no visa required", "no visa needed",
+    "permanent resident", "settled status", "indefinite leave",
+    "citizen of this country", "national of this country",
+    "keine arbeitserlaubnis", "eu burger", "eu burgerin",
+)
+
+
+def _claims_free_movement(option: str) -> bool:
+    """True when an option asserts a right to work that does not exist here."""
+    probe = normalize_text(option)
+    if not probe:
+        return False
+    if "non eu" in probe or "non eea" in probe or "third country" in probe:
+        return False
+    return any(normalize_text(claim) in probe for claim in _FREE_MOVEMENT_CLAIMS)
+
+
 def refers_to_prior_employment(text: str) -> bool:
     """True when a field belongs to the "did you work here before" chain.
 
@@ -369,7 +398,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "education field", "subject", "specialization", "specialisation",
     }:
         return "EDUCATION_DISCIPLINE"
-    if has("highest education obtained", "highest level of education", "highest education", "education level", "highest degree", "highest qualification"):
+    if has("highest education obtained", "highest level of education", "highest education", "education level", "highest degree", "highest qualification", "highest completed education", "highest education completed", "completed education", "hochster abschluss", "höchster abschluss", "en yuksek egitim", "en yüksek eğitim"):
         return "HIGHEST_EDUCATION"
     language_named = re.search(
         r"\b(english|german|deutsch|french|francais|dutch|nederlands|spanish|espanol|italian|italiano|portuguese|portugues|polish|polski|russian|ukrainian|czech|cesky|slovak|slovenian|croatian|serbian|bosnian|bulgarian|romanian|hungarian|magyar|greek|swedish|svenska|norwegian|danish|dansk|finnish|suomi|estonian|latvian|lithuanian|turkish|turkce|arabic|albanian|macedonian|maltese|irish|icelandic|catalan|basque|flemish)\b",
@@ -944,7 +973,7 @@ def classify_intent(
     }:
         return "EDUCATION_DISCIPLINE"
 
-    if _contains_any(text, ("highest education obtained", "highest level of education", "highest education", "education level", "highest degree", "highest qualification")):
+    if _contains_any(text, ("highest education obtained", "highest level of education", "highest education", "education level", "highest degree", "highest qualification", "highest completed education", "highest education completed", "completed education", "hochster abschluss", "höchster abschluss", "en yuksek egitim", "en yüksek eğitim")):
         return "HIGHEST_EDUCATION"
 
     language_named = re.search(
@@ -1233,6 +1262,81 @@ def _match_any(options: list[str], candidates: Iterable[str]) -> str | None:
                 if not compatible(n, opt_n):
                     continue
                 return original
+    return None
+
+
+#: A proficiency scale, from the top down. Each rung lists the words an ATS
+#: actually prints for it, so a documented level can be placed on any scale.
+_LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("native", (
+        "Native", "Native speaker", "Mother tongue", "Bilingual",
+        "Native or bilingual", "Native or bilingual proficiency", "C2",
+        "Muttersprache", "Anadil",
+    )),
+    ("professional", (
+        "Professional fluency", "Full professional proficiency",
+        "Professional working proficiency", "Fluent", "Fluent / C1",
+        "Business fluent", "Verhandlungssicher", "C1", "Professional",
+        "Advanced", "Advance",
+    )),
+    ("advanced", (
+        "Advanced", "Advance", "Upper intermediate", "B2", "Very good",
+        "Gut", "Ileri", "İleri",
+    )),
+    ("intermediate", (
+        "Intermediate", "B1", "Conversational", "Good", "Mittel", "Orta",
+    )),
+    ("basic", (
+        "Basic", "Basic Knowledge", "Basic knowledge", "Elementary",
+        "Beginner", "A1", "A2", "Grundkenntnisse", "Baslangic", "Başlangıç",
+    )),
+    ("none", ("None", "No knowledge", "Keine", "Yok")),
+)
+
+#: Where a documented level sits on that scale.
+_LANGUAGE_LEVEL_ALIASES: dict[str, str] = {
+    "native": "native", "bilingual": "native", "mother tongue": "native",
+    "c2": "native", "anadil": "native",
+    "professional": "professional", "fluent": "professional",
+    "full professional proficiency": "professional",
+    "professional working proficiency": "professional",
+    "business fluent": "professional", "verhandlungssicher": "professional",
+    "c1": "professional",
+    "advanced": "advanced", "advance": "advanced", "b2": "advanced",
+    "upper intermediate": "advanced",
+    "intermediate": "intermediate", "b1": "intermediate",
+    "conversational": "intermediate", "orta": "intermediate",
+    "basic": "basic", "elementary": "basic", "beginner": "basic",
+    "a1": "basic", "a2": "basic", "grundkenntnisse": "basic",
+    "none": "none", "no": "none", "yok": "none",
+}
+
+
+def _language_level_option(
+    options: list[str], level: str, cefr: str
+) -> str | None:
+    """Place a documented language level on the scale this form offers.
+
+    Never reaches for a rung above the documented one: claiming "Native" for
+    a C1 speaker is a false statement, so an unplaceable level declines and
+    the question goes to the model or the applicant.
+    """
+    rung = (
+        _LANGUAGE_LEVEL_ALIASES.get(normalize_text(cefr))
+        or _LANGUAGE_LEVEL_ALIASES.get(normalize_text(level))
+    )
+    if not rung:
+        return None
+    order = [name for name, _ in _LANGUAGE_LEVEL_RUNGS]
+    if rung not in order:
+        return None
+    start = order.index(rung)
+    # This rung first, then downwards. Understating is honest; overstating is
+    # not, so nothing above `start` is ever considered.
+    for name, words in _LANGUAGE_LEVEL_RUNGS[start:]:
+        choice = _match_any(options, words)
+        if choice:
+            return choice
     return None
 
 
@@ -1972,6 +2076,15 @@ def policy_action(
         if not lang_key or not (level or cefr):
             return None
         if options:
+            # A LEVEL scale is not a yes/no question. "Level of English:" with
+            # Native / Professional fluency / Advance / Basic Knowledge has no
+            # yes-option, so this returned None, spent five providers on the
+            # field and left it empty on a live Austrian application.
+            choice = _language_level_option(options, level, cefr)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.99,"grounding_keys":[f"{lang_key}_level"],
+                        "short_reason":"documented language level on a proficiency scale"}
             choice=yes_option(options) if fluent else no_option(options)
             if choice:
                 return {"status":"planned","intent":intent,"action":"select_option","value":choice,
@@ -2812,8 +2925,30 @@ def policy_action(
                     choice = _match_any(options, (
                         "No, I will need sponsorship", "No, I am not currently authorized",
                         "I am not currently eligible to work", "I will need sponsorship",
-                        "Need sponsorship", "Not authorized", "No",
+                        "Need sponsorship", "Require sponsorship",
+                        "Requires sponsorship", "Not authorized",
+                        # A STATUS list, not a yes/no: an Austrian form offered
+                        # "EU citizen - no need to for work permit / Work permit
+                        # for Austria available / Work permit required", and the
+                        # bare "No" below fuzzy-matched the EU-citizen row. The
+                        # applicant is a Turkish citizen; the truthful row is the
+                        # one that says a permit is required.
+                        "Work permit required", "Work permit is required",
+                        "Requires work permit", "Visa required", "Needs a visa",
+                        "Non-EU citizen - work permit required",
+                        "Third country national", "Arbeitserlaubnis erforderlich",
+                        "No",
                     ))
+                if choice and _claims_free_movement(choice):
+                    # Never let a "no permit needed" row answer for an
+                    # applicant who needs one, however it was matched.
+                    obs.event(
+                        "answer.false_status_rejected",
+                        level="WARNING",
+                        intent=intent,
+                        option=str(choice)[:120],
+                    )
+                    choice = None
             if choice:
                 return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
                         "confidence": 0.99, "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
@@ -2917,6 +3052,14 @@ def policy_action(
             if choice:
                 return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
                         "confidence": 0.98, "grounding_keys": ["willing_to_relocate"], "short_reason": "relocation preference"}
+        if value is not None and not options:
+            # Some forms ask it as a free-text box ("This position requires
+            # relocation - are you willing to relocate to Vienna?"). The
+            # preference is recorded; only the control shape differs.
+            return {"status": "planned", "intent": intent, "action": "fill_text",
+                    "value": "Yes" if bool(value) else "No", "confidence": 0.96,
+                    "grounding_keys": ["willing_to_relocate"],
+                    "short_reason": "relocation preference"}
 
     if intent == "WEEKEND_WORK":
         value = _fact(facts, applicant, "weekend_work")

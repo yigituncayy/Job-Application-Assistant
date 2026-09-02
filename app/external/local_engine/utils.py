@@ -183,6 +183,24 @@ def bool_value(value: str) -> bool | None:
     return None
 
 
+def leading_bool_value(value: str) -> bool | None:
+    """The boolean an option OPENS with, or None.
+
+    "No, I do not have a disability" answers a bare No. "EU citizen - no need
+    to for work permit" does not: it merely contains the word, and matching it
+    put a false claim of EU citizenship on a live application.
+    """
+    normalized = normalize_text(value)
+    if not normalized:
+        return None
+    head = normalized.split(" ", 1)[0].strip(",.;:-")
+    if head in YES_WORDS:
+        return True
+    if head in NO_WORDS:
+        return False
+    return None
+
+
 def canonical_level(value: str) -> str | None:
     normalized = normalize_text(value)
     for canonical, aliases in LEVEL_CANONICAL.items():
@@ -469,6 +487,18 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
             option_bool = bool_value(option)
             if option_bool is wanted:
                 return option
+        # A sentence may still answer a bare Yes/No, but only by OPENING with
+        # it ("No, I do not have a disability").
+        for option in options:
+            if leading_bool_value(option) is wanted:
+                return option
+        # V107. Nothing else may. "No" scored above the fuzzy threshold
+        # against "EU citizen - no need to for work permit" -- the word "no"
+        # sitting inside "no need" -- and a live Austrian application went out
+        # claiming EU citizenship the applicant does not have. A bare boolean
+        # against a list of STATUSES is not a near-miss to be resolved by
+        # similarity; it is a question the caller has to answer differently.
+        return None
 
     if canonical.startswith("level:"):
         wanted_level = canonical.split(":", 1)[1]

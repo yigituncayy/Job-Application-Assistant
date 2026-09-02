@@ -135,6 +135,27 @@ WEAK_FINAL_WORDS: tuple[str, ...] = (
 )
 
 
+#: Controls that LOOK like a way into an application and are not. Workday's
+#: apply screen offers "Use My Last Application" beside "Apply Manually", and
+#: taking the first one leads to a Sign In wall; the supervisor then reads
+#: "Back to Job Posting" as the way on, which returns to the posting and
+#: starts the same loop. One live run went round it three times in ninety
+#: seconds without filling a single field.
+DECOY_ACTION_WORDS: tuple[str, ...] = (
+    "use my last application", "use my previous application",
+    "use last application", "use previous application",
+    "back to job posting", "return to job posting", "back to job description",
+    "back to search", "back to results", "return to search",
+    "search for all opportunities", "view all jobs", "all opportunities",
+    "browse jobs", "similar jobs", "job alerts",
+    "sign in", "log in", "login", "sign up", "register", "create account",
+    "save job", "save for later", "share", "share this job", "print",
+    "refer a friend", "contact us", "apply later", "später bewerben",
+    "spater bewerben", "apply with linkedin", "continue with linkedin",
+    "anmelden", "einloggen", "konto erstellen",
+)
+
+
 #: Never click these looking for a way forward.
 BACK_WORDS: tuple[str, ...] = (
     "back", "previous", "cancel", "go back", "return",
@@ -182,6 +203,23 @@ def forward_alternation() -> str:
     such as proving an upload was accepted.
     """
     return _alternation(NEXT_WORDS + SUBMIT_WORDS + WEAK_FINAL_WORDS)
+
+
+def decoy_alternation() -> str:
+    """Substring alternation: these are vetoes, so a partial hit is enough."""
+    return _alternation(DECOY_ACTION_WORDS)
+
+
+def decoy_regexes() -> tuple[str, ...]:
+    """Unanchored patterns for matchers that take an exclude tuple."""
+    return tuple(
+        re.escape(word).replace(r"\ ", r"\s+") for word in sorted(set(DECOY_ACTION_WORDS))
+    )
+
+
+def is_decoy(label: str) -> bool:
+    probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
+    return any(word in probe for word in DECOY_ACTION_WORDS)
 
 
 def final_alternation() -> str:

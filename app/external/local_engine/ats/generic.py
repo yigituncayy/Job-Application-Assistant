@@ -7,7 +7,9 @@ from urllib.parse import urlsplit
 from .base import ATSAdapter
 from ..action_words import (
     back_alternation,
+    decoy_alternation,
     final_alternation,
+    is_decoy,
     is_next,
     next_alternation,
     submit_alternation,
@@ -151,6 +153,14 @@ class GenericAdapter(ATSAdapter):
         wanted = re.sub(r"\s+", " ", str(target_text or "")).strip()
         if not wanted:
             return None
+        # The supervisor reads a page, not an application. On a Workday
+        # sign-in wall it answered "Back to Job Posting", which returns to the
+        # posting, where Apply is clicked again -- a loop that ran three times
+        # in ninety seconds without filling a field. A decoy target is refused
+        # here rather than clicked and regretted.
+        if is_decoy(wanted):
+            print(f"      [SUPERVISOR] hedef reddedildi (çıkmaz yol): {wanted[:60]}")
+            return None
         if re.search(r"\b(apply|bewerb|sollicit|postul|candidat|aplikuj)\b", wanted, re.I):
             starter = self._fast_application_starter()
             if starter is not None:
@@ -223,7 +233,7 @@ class GenericAdapter(ATSAdapter):
                   };
                   const finalRx=rx('final');
                   const nextRx=rx('next');
-                  const badRx=new RegExp('(?:' + words.back + ')|(remove|add another|save progress|sign in|log in|create account|linkedin|privacy|terms|legal|cookie|policy)', 'i');
+                  const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
                   // An open modal owns the page. Scanning the whole document
                   // while a dialog covers it aimed at the CTA BEHIND the
                   // overlay - the Workday run reported
@@ -294,6 +304,7 @@ class GenericAdapter(ATSAdapter):
                     "final": final_alternation(),
                     "submit": submit_alternation(),
                     "back": back_alternation(),
+                    "decoy": decoy_alternation(),
                 },
             ) or {}
             if not meta.get("found"):
@@ -826,6 +837,12 @@ class GenericAdapter(ATSAdapter):
                 )
 
             print(f"    {self.name} adım {step}: {self.page.url}")
+            # Adapter hook: a step may open on a screen only that ATS knows how
+            # to get past (Workday's three-door apply screen, for one).
+            try:
+                self.before_step()
+            except Exception as _obs_exc:  # noqa: BLE001 - never block a step
+                obs.swallowed(_obs_exc, "before_step")
             supervisor_form_ready = page_type in {
                 "application_form", "multistep_form", "validation_error"
             } or next_action in {"run_form", "fix_validation"}

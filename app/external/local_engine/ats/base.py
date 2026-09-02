@@ -7,7 +7,7 @@ from abc import ABC, abstractmethod
 
 from playwright.sync_api import Page
 
-from ..action_words import next_regexes
+from ..action_words import decoy_regexes, next_regexes
 from ..answer_engine import AnswerEngine
 from ..config import AppConfig
 from ..database import Database
@@ -785,6 +785,15 @@ class ATSAdapter(ABC):
             *submit,
         )
 
+    def before_step(self) -> None:
+        """Per-step hook for an ATS with a screen of its own.
+
+        The generic loop calls this before it decides what a step is. The base
+        does nothing; Workday uses it to take the one apply door that does not
+        require an account.
+        """
+        return None
+
     def _find_action_once(
         self,
         *,
@@ -797,9 +806,11 @@ class ATSAdapter(ABC):
             exclude=(
                 r"\bback\b", r"\bcancel\b", r"\bremove\b", r"\badd another\b",
                 r"\bzuruck\b", r"\bzurück\b", r"\babbrechen\b", r"\bstornieren\b",
-                r"apply with linkedin", r"continue with linkedin", r"apply later", r"sp[aä]ter bewerben",
-                r"sign in", r"log in", r"create account",
-                r"mit linkedin", r"anmelden", r"einloggen", r"konto erstellen",
+                r"mit linkedin",
+                # Controls that look like a way in and are not -- Workday's
+                # "Use My Last Application" and "Back to Job Posting" among
+                # them. One shared list, so every matcher vetoes the same set.
+                *decoy_regexes(),
                 *exclude,
             ),
             prefer_bottom=True,

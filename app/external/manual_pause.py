@@ -18,6 +18,20 @@ class ManualPauseController:
     """
 
     HOTKEY_LABEL = "Ctrl+Alt+P"
+
+    #: Every combination this will try, in order. RegisterHotKey fails when
+    #: ANOTHER process already owns the combination -- including a previous run
+    #: of this bot that is still alive. That is exactly what happened: a run
+    #: started at 23:16 printed "global pause hotkey unavailable", and every
+    #: later "press Ctrl+Alt+P to continue" line was then a lie, because no key
+    #: was registered at all.
+    _HOTKEY_CANDIDATES: tuple[tuple[str, int, int, str], ...] = (
+        ("Ctrl+Alt+P", 0x6A94, 0x0003, "P"),
+        ("Ctrl+Alt+O", 0x6A95, 0x0003, "O"),
+        ("Ctrl+Shift+P", 0x6A96, 0x0006, "P"),
+        ("Ctrl+Alt+M", 0x6A97, 0x0003, "M"),
+    )
+
     # RegisterHotKey application IDs must stay in the 0x0000-0xBFFF range.
     _HOTKEY_ID = 0x6A94
     _WM_HOTKEY = 0x0312
@@ -87,9 +101,10 @@ class ManualPauseController:
                 self._paused.set()
                 paused = True
         if paused:
+            how = self.HOTKEY_LABEL if self._registered else "bu pencerede ENTER"
             print(
                 "\n[MANUAL-PAUSE] Otomasyon durdu. Tarayıcıda gerekli "
-                f"düzeltmeleri yap; devam etmek için {self.HOTKEY_LABEL}."
+                f"düzeltmeleri yap; devam etmek için {how}."
             )
         else:
             print(
@@ -98,10 +113,39 @@ class ManualPauseController:
             )
         return paused
 
+    @staticmethod
+    def _console_key_pressed() -> bool:
+        """A keystroke in THIS console window, consumed.
+
+        The last line of defence: if every hotkey combination is owned by
+        another process, the run would otherwise pause with no way back. A
+        console key always works, and nothing else is reading the console
+        while the automation is paused.
+        """
+        if os.name != "nt":
+            return False
+        try:
+            import msvcrt
+
+            if not msvcrt.kbhit():
+                return False
+            char = msvcrt.getwch()
+            if char in (chr(0), chr(224)):  # a function/arrow key sends two
+                if msvcrt.kbhit():
+                    msvcrt.getwch()
+            return True
+        except Exception as _obs_exc:  # noqa: BLE001 - never block a resume
+            obs.swallowed(_obs_exc, "_console_key_pressed")
+            return False
+
     def wait(self, timeout: float = 0.1) -> None:
         """Wait briefly while paused without blocking Ctrl+C observation."""
-        if self._paused.is_set():
-            self._stop.wait(max(0.01, float(timeout)))
+        if not self._paused.is_set():
+            return
+        if self._console_key_pressed():
+            self.toggle()
+            return
+        self._stop.wait(max(0.01, float(timeout)))
 
     def stop(self) -> None:
         self._stop.set()
@@ -128,9 +172,24 @@ class ManualPauseController:
             user32 = ctypes.windll.user32  # type: ignore[attr-defined]
             kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
             self._thread_id = int(kernel32.GetCurrentThreadId())
-            modifiers = self._MOD_CONTROL | self._MOD_ALT | self._MOD_NOREPEAT
-            if not user32.RegisterHotKey(None, self._HOTKEY_ID, modifiers, ord("P")):
-                self._error = "Ctrl+Alt+P could not be registered"
+            taken: list[str] = []
+            for label, hotkey_id, modifiers, key in self._HOTKEY_CANDIDATES:
+                if user32.RegisterHotKey(
+                    None, hotkey_id, modifiers | self._MOD_NOREPEAT, ord(key)
+                ):
+                    self.HOTKEY_LABEL = label
+                    self._HOTKEY_ID = hotkey_id
+                    break
+                taken.append(label)
+            else:
+                # Every combination is owned by another process. Say so once,
+                # and let the console fallback carry the feature.
+                self._error = (
+                    "no pause hotkey could be registered ("
+                    + ", ".join(taken)
+                    + " taken by another process); press ENTER in this window "
+                    "to pause/resume instead"
+                )
                 self._ready.set()
                 return
             self._registered = True

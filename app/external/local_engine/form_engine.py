@@ -27,6 +27,7 @@ from .exceptions import ManualCheckpoint, SkipCurrentJob
 from .models import AnswerRequest, DetectedField, FileBundle, JobContext
 from .utils import (
     canonical_country_option,
+    distinctive_tokens as _distinctive_tokens,
     find_option,
     looks_like_country_option_list,
     normalize_text,
@@ -1303,6 +1304,16 @@ class FormEngine:
             "START_DELAY_DAYS", "WEEKLY_AVAILABILITY_HOURS", "SALARY_EXPECTATION",
             "APPLICATION_PRIVACY_CONSENT", "FUTURE_OPPORTUNITIES_CONSENT",
             "MARKETING_CONSENT",
+            # LEGAL STATEMENTS ARE NEVER INHERITED. Workday keeps a draft
+            # server-side, so a wrong answer from an earlier session comes back
+            # already selected: "Have you previously worked at Flex?" was
+            # answered Yes by a model in one run and arrived pre-selected in
+            # the next, where `answered=true` meant nothing re-examined it.
+            # These four say something about the applicant to an employer, so
+            # a value that contradicts the policy is corrected, not inherited.
+            "WORK_AUTHORIZATION", "VISA_SPONSORSHIP",
+            "FORMER_EMPLOYEE", "FORMER_EMPLOYEE_DETAIL",
+            "CURRENT_TARGET_EMPLOYEE",
         }:
             try:
                 plan = plan_from_profile_object(
@@ -2602,8 +2613,53 @@ class FormEngine:
         context = normalize_text(field.context_text[:700])
         return any(marker in context for marker in markers)
 
+    #: A phone DEVICE-TYPE picker, which Workday labels "Phone Number" just
+    #: like the number box beside it. The engine tried to select 5301234566
+    #: among ["Select One", "Mobile", "Telephone", "VoIP"] and stopped the run
+    #: for manual intervention on a field whose answer is one word.
+    _PHONE_TYPE_WORDS = frozenset({
+        "mobile", "cell", "cell phone", "cellular", "home", "home phone",
+        "work", "work phone", "business", "telephone", "landline", "land line",
+        "voip", "fax", "pager", "mobil", "festnetz", "privat", "geschaftlich",
+        "cep", "ev",
+    })
+
+    @classmethod
+    def _looks_like_phone_type_options(cls, options) -> bool:
+        """True when a list offers device types rather than numbers."""
+        values = [normalize_text(str(option)) for option in list(options or [])]
+        values = [v for v in values if v and not cls._PLACEHOLDER_RX.match(v)]
+        if len(values) < 2:
+            return False
+        hits = sum(1 for v in values if v in cls._PHONE_TYPE_WORDS)
+        return hits >= 2 and hits >= (len(values) + 1) // 2
+
+    #: Facts that are a piece of TEXT. A tick box asking "I have a preferred
+    #: name" is a claim about the applicant, not a place to put one: the
+    #: engine wrote "Yigit" into it on a live Workday form, which ticked the
+    #: box and opened a preferred-name section nobody had asked for.
+    _TEXT_ONLY_PROFILE_FACTS = frozenset({
+        "first_name", "last_name", "full_name", "middle_name", "preferred_name",
+        "email", "phone", "linkedin_url", "street_address", "postal_code",
+        "date_of_birth", "professional_title",
+    })
+
     @staticmethod
     def _semantic_profile_kind(field: DetectedField) -> str:
+        """Profile firewall, with the control's own shape as the last word."""
+        semantic = FormEngine._semantic_profile_kind_by_label(field)
+        if not semantic:
+            return ""
+        kind = str(getattr(field, "kind", "") or "").casefold()
+        if (
+            kind in {"checkbox", "checkbox_group", "radio"}
+            and semantic in FormEngine._TEXT_ONLY_PROFILE_FACTS
+        ):
+            return ""
+        return semantic
+
+    @staticmethod
+    def _semantic_profile_kind_by_label(field: DetectedField) -> str:
         """High-confidence semantic firewall for boring profile fields.
 
         These fields must never receive an LLM-generated paragraph or a stale
@@ -2671,6 +2727,10 @@ class FormEngine:
             r"(^|\b)(phone|phone number|telephone|mobile|gsm"
             r"|telefon\w*|cep telefonu|cep no|cep numarasi)(\b|$)", label
         ):
+            # Same label, different question: a device-type picker beside the
+            # number box. Its options say which one this is.
+            if FormEngine._looks_like_phone_type_options(getattr(field, "options", None)):
+                return "phone_type"
             return "phone"
         if "linkedin" in label and any(x in label for x in ("url", "profile", "link", "linkedin")):
             return "linkedin_url"
@@ -2808,6 +2868,9 @@ class FormEngine:
             "city": city,
             "state": state,
             "street_address": street,
+            # The applicant's number is a mobile, and every device-type list
+            # offers that word.
+            "phone_type": "Mobile",
             "gender": str(personal.get("gender") or personal.get("sex") or "").strip(),
             "honorific": str(personal.get("honorific") or personal.get("title") or "").strip(),
             "professional_title": str(personal.get("current_position_title") or personal.get("current_job_title") or "").strip(),
@@ -8707,11 +8770,32 @@ class FormEngine:
                   const ariaInvalid=node.getAttribute?.('aria-invalid')==='true';
                   const validationMessage=clean(node.validationMessage||'');
 
+                  // WHO IS THIS, REALLY? data-eaa-field is stamped during
+                  // extraction and a framework rerender can move it: Workday
+                  // replaced the First Name input, the marker landed
+                  // elsewhere, and this probe answered with THAT control's
+                  // value -- "already written correctly" for a box the form
+                  // then rejected as empty. The caller compares this identity
+                  // against the field it thinks it is holding.
+                  const identity=clean([
+                    node.getAttribute?.('aria-label'),
+                    node.getAttribute?.('data-automation-label'),
+                    node.id ? document.querySelector(
+                      `label[for="${CSS.escape(node.id)}"]`
+                    )?.innerText : '',
+                    node.closest?.('label')?.innerText,
+                    node.getAttribute?.('placeholder'),
+                    node.getAttribute?.('name'),
+                    node.getAttribute?.('data-automation-id'),
+                    node.id,
+                  ].filter(Boolean).join(' | '));
+
                   return {
                     value,
                     tag,
                     type,
                     role,
+                    identity,
                     valid:Boolean(nativeValid && !ariaInvalid),
                     validationMessage,
                     selectedValues,
@@ -8725,6 +8809,73 @@ class FormEngine:
             ) or {}
         except Exception:
             return {}
+
+    def _live_state_is_this_field(
+        self, field: DetectedField, state: dict
+    ) -> bool:
+        """Does the node the probe read still belong to THIS field?
+
+        ``data-eaa-field`` is stamped during extraction and a rerender can
+        move it. On a live Workday form the First Name input was replaced, the
+        marker ended up on another control, and the probe reported that
+        control's value as First Name's -- so the engine logged
+        "already written correctly", never typed anything, and Workday
+        rejected the step with Given Name and Family Name still empty.
+
+        A missing identity is not treated as a mismatch: plenty of honest
+        controls carry no label of their own. Only a POSITIVE contradiction
+        counts.
+        """
+        identity = normalize_text(str(state.get("identity") or ""))
+        if not identity:
+            return True
+        label = normalize_text(str(field.label or ""))
+        if not label or len(label) < 4:
+            return True
+        if label in identity or identity in label:
+            return True
+
+        # Two profile facts that are not the same fact. "First Name" against a
+        # control identified as "I have a preferred name" shares the word
+        # "name" and nothing else that matters.
+        from types import SimpleNamespace
+
+        def semantic_of(text: str) -> str:
+            return self._semantic_profile_kind(
+                SimpleNamespace(
+                    label=text, context_text="", kind=str(field.kind or "text"),
+                    options=[],
+                )
+            )
+
+        own_semantic = semantic_of(str(field.label or ""))
+        live_semantic = semantic_of(str(state.get("identity") or ""))
+        if own_semantic and live_semantic:
+            if own_semantic == live_semantic:
+                return True
+        else:
+            label_tokens = {
+                token for token in _distinctive_tokens(label) if token != "name"
+            }
+            identity_tokens = {
+                token for token in _distinctive_tokens(identity) if token != "name"
+            }
+            if not label_tokens or not identity_tokens:
+                return True
+            if label_tokens & identity_tokens:
+                return True
+        print(
+            f"      ! {field.label}: canlı kontrol başka bir alana ait "
+            f"({str(state.get('identity') or '')[:60]}); değer güvenilmez"
+        )
+        obs.event(
+            "field.identity_mismatch",
+            level="WARNING",
+            label=str(field.label or "")[:120],
+            identity=str(state.get("identity") or "")[:160],
+            value=str(state.get("value") or "")[:120],
+        )
+        return False
 
     def _settle_before_retype(
         self, field: DetectedField, answer: str
@@ -8743,6 +8894,10 @@ class FormEngine:
         """
         state = self._live_control_state(field)
         if not state:
+            return False, False
+        if not self._live_state_is_this_field(field, state):
+            # Read the wrong control: neither accept nor clear it. The caller
+            # re-observes and tries again against a fresh extraction.
             return False, False
         current = str(state.get("value") or "").strip()
         if not current:
@@ -8879,6 +9034,10 @@ class FormEngine:
             return self._value_matches_expected(field, current, expected)
 
         state = self._live_control_state(field)
+        # Same guard as _settle_before_retype: a value read from a control
+        # that is no longer this field proves nothing about this field.
+        if state and not self._live_state_is_this_field(field, state):
+            return False
         if not state_matches(state):
             return False
 
@@ -9183,6 +9342,24 @@ class FormEngine:
             obs.swallowed(_obs_exc, "_open_upload_menu")
         return False
 
+    def _relocate_field(self, field: DetectedField) -> DetectedField | None:
+        """Find the same question again after the framework replaced its node.
+
+        Extraction stamps ``data-eaa-field`` on the node it saw; a rerender
+        throws that node away. Matching by fingerprint, then by operation
+        identity, then by label+kind is exactly what ``_match_field`` already
+        does for the ordered cursor -- it simply was never used on this path.
+        """
+        try:
+            refreshed = self.extract_fields()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_relocate_field")
+            return None
+        match = self._match_field(refreshed, field)
+        if match is None or match.key == field.key:
+            return None
+        return match
+
     def fill_field(self, field: DetectedField, answer: str) -> None:
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
         if not target.count():
@@ -9195,7 +9372,31 @@ class FormEngine:
                 if recovered is None and self._open_upload_menu():
                     recovered = self._recover_file_input(field, answer)
             if recovered is None:
-                raise RuntimeError("Alan DOM'dan kayboldu.")
+                # A rerender replaces the node and takes data-eaa-field with
+                # it, but the QUESTION is still on the page. onlyfy rebuilds
+                # its notice-period radio group on every click: the retry
+                # reported "the field vanished from the DOM", the run stopped
+                # for manual intervention, and the very next pass answered the
+                # same question on its first try.
+                relocated = self._relocate_field(field)
+                if relocated is None:
+                    raise RuntimeError("Alan DOM'dan kayboldu.")
+                print(
+                    f"      [RERENDER] {str(field.label)[:44]}: kontrol "
+                    f"yenilendi ({field.key} -> {relocated.key})"
+                )
+                obs.event(
+                    "field.relocated_after_rerender",
+                    label=str(field.label or "")[:120],
+                    old_key=str(field.key or ""),
+                    new_key=str(relocated.key or ""),
+                )
+                field = relocated
+                target = self._scope.locator(
+                    f'[data-eaa-field="{relocated.key}"]'
+                ).first
+                if not target.count():
+                    raise RuntimeError("Alan DOM'dan kayboldu.")
             obs.event(
                 "file.input_recovered",
                 field=str(field.key or ""),

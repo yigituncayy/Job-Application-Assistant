@@ -165,6 +165,37 @@ _FORM_AGENT_ACTIONS: frozenset[str] = frozenset({
     "check", "uncheck", "skip_optional",
 })
 
+#: What providers call those actions when nothing forces the enum. A live run
+#: watched `fast` answer {"action": "skip", "reason": ...} and be discarded as
+#: unusable, then spent four more routes and thirteen seconds on the same
+#: field. The word is not the contract; the intent behind it is.
+_FORM_AGENT_ACTION_SYNONYMS: dict[str, str] = {
+    "skip": "skip_optional", "skip_field": "skip_optional",
+    "skip_optional_field": "skip_optional", "leave_blank": "skip_optional",
+    "leave_empty": "skip_optional", "no_action": "skip_optional",
+    "none": "skip_optional", "ignore": "skip_optional", "omit": "skip_optional",
+    "select": "select_option", "choose": "select_option",
+    "choose_option": "select_option", "pick": "select_option",
+    "pick_option": "select_option", "click_option": "select_option",
+    "fill": "fill_text", "type": "fill_text", "input": "fill_text",
+    "enter": "fill_text", "write": "fill_text", "set_text": "fill_text",
+    "fill_input": "fill_text", "fill_textarea": "fill_text",
+    "fill_num": "fill_number", "enter_number": "fill_number",
+    "set_number": "fill_number", "fill_amount": "fill_number",
+    "set_date": "fill_date", "enter_date": "fill_date",
+    "tick": "check", "check_box": "check", "select_checkbox": "check",
+    "untick": "uncheck", "clear_checkbox": "uncheck",
+    "manual": "manual_required", "ask_user": "manual_required",
+    "escalate": "manual_required", "human": "manual_required",
+    "manual_input": "manual_required",
+}
+
+#: How many independent routes have to agree that an optional question should
+#: be left alone before the cascade stops asking. V92 refuses ONE provider's
+#: skip because a visible question is part of the application contract; four
+#: providers refusing in a row is not one provider's opinion.
+_OPTIONAL_SKIP_CONSENSUS = 2
+
 #: Wall clock for ONE field's provider cascade, across all eight routes.
 #
 # urllib's timeout is per socket read, not a deadline for the call, so a route
@@ -1666,6 +1697,7 @@ class RecoveryCoordinator:
         # is still a validated plan. Keeping the best one costs nothing and is
         # what the field falls back to instead of a manual stop.
         best_plan: dict[str, Any] | None = None
+        optional_skip_votes = 0
         for role in (
             "fast", "heavy", "deepseek", "gemini", "gemini_lite", "compound",
             "cloudflare", "local_backup",
@@ -1763,7 +1795,16 @@ class RecoveryCoordinator:
                             "manifest stored, current plan retained"
                         )
                 status = str(data.get("status") or "").casefold()
-                action = str(data.get("action") or "").casefold()
+                action = str(data.get("action") or "").casefold().strip()
+                if action not in _FORM_AGENT_ACTIONS and action != "manual_required":
+                    synonym = _FORM_AGENT_ACTION_SYNONYMS.get(
+                        action.replace("-", "_").replace(" ", "_")
+                    )
+                    if synonym:
+                        self.log(
+                            f"[FORM-AGENT] {role} action={action!r} read as {synonym}"
+                        )
+                        action = synonym
                 value = str(data.get("value") or "").strip()
                 ai_intent = str(data.get("intent") or intent or "UNKNOWN").upper()[:80]
                 try:
@@ -1847,8 +1888,30 @@ class RecoveryCoordinator:
                     # provider in this same bounded cascade for a real answer.
                     # Sensitive voluntary demographics and inapplicable
                     # dependency children are handled locally before this path.
+                    optional_skip_votes += 1
+                    if optional_skip_votes >= _OPTIONAL_SKIP_CONSENSUS:
+                        # Independent routes agreeing is evidence, not one
+                        # model's laziness. Refusing all of them spent five
+                        # providers and thirteen seconds on one optional
+                        # question and still left it unanswered.
+                        self.log(
+                            f"[FORM-AGENT] {optional_skip_votes} routes agree this "
+                            f"optional question should be left alone; accepted"
+                        )
+                        plan = {
+                            "status": "planned", "intent": ai_intent,
+                            "action": "skip_optional", "value": "",
+                            "confidence": max(confidence, 0.75),
+                            "grounding_keys": [],
+                            "short_reason": "independent routes agreed to skip an optional question",
+                            "source": f"ai:{role}:consensus",
+                        }
+                        self._form_agent_plan_cache[cache_key] = dict(plan)
+                        self._form_agent_failure_cache.pop(cache_key, None)
+                        return plan
                     self.log(
-                        f"[FORM-AGENT] {role} optional-question skip rejected; "
+                        f"[FORM-AGENT] {role} optional-question skip rejected "
+                        f"({optional_skip_votes}/{_OPTIONAL_SKIP_CONSENSUS}); "
                         f"intent={ai_intent}; escalating"
                     )
                     continue
