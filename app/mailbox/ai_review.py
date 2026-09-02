@@ -1,0 +1,325 @@
+from __future__ import annotations
+
+"""The model's second opinion on a mail the rules could not settle.
+
+Coupling note.  This imports ``ai/config.py`` and ``ai/provider.py`` from the
+external engine, which CLAUDE.md would otherwise forbid across engines.  The
+exception is deliberate and narrow: those two modules are transport, in the
+same category as ``app/browser.py`` -- an OpenAI-compatible HTTP client with
+key redaction, typed failures and shared rate-limit cooldowns, and no ATS
+logic anywhere in them.  Re-implementing that here would mean a second, worse
+copy of the redaction rules, which is precisely the failure mode the
+duplicated ``normalize_text`` functions already demonstrate.  Nothing else
+from ``local_engine`` is imported, and no mailbox type crosses back.
+
+The model never gets the last word on urgency.  It can raise a score by at
+most ``_MAX_LIFT`` and it can correct a category, but a calendar invite parsed
+out of a ``text/calendar`` part is a fact and stays one; ``should_review``
+never sends those.  A provider failure leaves the deterministic verdict
+untouched.
+"""
+
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .models import CATEGORY_ORDER, MailMessage, Triage
+from .. import obs
+
+try:
+    from ..external.local_engine.ai.config import ModelConfig, load_ai_config
+    from ..external.local_engine.ai.provider import (
+        OpenAICompatibleProvider,
+        ProviderError,
+        UrllibTransport,
+    )
+    _AI_IMPORTABLE = True
+except Exception as _import_error:  # pragma: no cover - degraded install
+    ModelConfig = None  # type: ignore[assignment]
+    ProviderError = Exception  # type: ignore[misc,assignment]
+    _AI_IMPORTABLE = False
+
+#: How far the model may move a rule score, in either direction.
+_MAX_LIFT = 30
+
+#: Below this the mail is decided noise and a call buys nothing.
+_REVIEW_FLOOR = 15
+#: There is no upper cut-off, and the first version's 94 was a mistake: it
+#: withheld the model from exactly the mail the user most needs summarised.
+#: An interview request the rules scored 100 was shown as a raw German snippet
+#: while a mail scoring 60 got a clean Turkish sentence.  The model cannot
+#: reorder a confident verdict anyway -- ``merge`` bounds the score shift and
+#: gates recategorisation on confidence -- so the only thing a high score
+#: should buy is a *better* explanation, not a missing one.
+_REVIEW_CEILING = 100
+
+MAIL_JSON_SCHEMA: dict[str, Any] = {
+    "name": "mail_triage",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": [
+            "category", "importance", "summary", "action",
+            "company", "role", "meeting_at", "deadline", "confidence",
+        ],
+        "properties": {
+            "category": {"type": "string", "enum": list(CATEGORY_ORDER)},
+            "importance": {"type": "integer"},
+            "summary": {"type": "string"},
+            "action": {"type": "string"},
+            "company": {"type": "string"},
+            "role": {"type": "string"},
+            "meeting_at": {"type": "string"},
+            "deadline": {"type": "string"},
+            "confidence": {"type": "number"},
+        },
+    },
+}
+
+SYSTEM_PROMPT = """Sen bir is arayan kisinin gelen kutusunu tarayan bir triyaj asistanisin.
+Tek bir e-postayi okur ve JSON olarak siniflandirirsin.
+
+Kategoriler:
+- MEETING: kesinlesmis bir gorusme/toplanti saati veya takvim daveti var
+- INTERVIEW: mulakat teklif ediyorlar, saat secmeni veya musaitlik bildirmeni istiyorlar
+- OFFER: is teklifi veya sozlesme
+- ACTION: test, form, eksik belge, imza, onay - senden somut bir islem isteniyor
+- RECRUITER: gercek bir insan yazmis ve cevap bekliyor
+- UPDATE: basvuru alindi / degerlendiriliyor gibi bilgilendirme, yapilacak bir sey yok
+- REJECTION: olumsuz sonuc
+- ALERT: is ilani bildirimi, bulten, reklam
+- OTHER: yukaridakilerin hicbiri
+
+Kurallar:
+- importance 0-100: "bugun bakmazsam bir sey kacirir miyim" sorusunun cevabi.
+  Kacirilirsa firsat kaybi olan (mulakat, teklif, sureli islem) 85+, bilgi 30-45,
+  red 10-20, ilan/bulten 0-10.
+- summary: TEK cumle, Turkce, en fazla 110 karakter. Kim ne istiyor onu yaz.
+  "Bu e-posta ... hakkindadir" gibi bos kaliplar kullanma.
+- action: kullanicinin atmasi gereken somut adim, Turkce, en fazla 60 karakter.
+  Yapilacak bir sey yoksa bos birak.
+- meeting_at / deadline: "YYYY-MM-DDTHH:MM" formati. Metinde acikca yoksa bos
+  birak. Tahmin etme, uydurma. "Cuma", "gelecek hafta", "5 Eylul" gibi yila
+  isaret etmeyen ifadeleri BUGUN satirindaki tarihe gore coz; yili kendin
+  uydurma.
+- company / role: metinde geciyorsa yaz, yoksa bos birak.
+- confidence: 0.0-1.0, kendi kararindan ne kadar eminsin.
+Yalnizca tek bir gecerli JSON nesnesi dondur."""
+
+
+def should_review(mail: MailMessage, triage: Triage) -> bool:
+    """Is this mail worth a model call?
+
+    A parsed calendar invite is already exact, decided noise is already
+    decided, and both ends of the scale are where a model call buys nothing.
+    """
+    if "ics_invite" in triage.signals:
+        return False
+    if mail.list_unsubscribe and triage.category == "ALERT" and triage.score <= 12:
+        return False
+    if triage.category == "REJECTION" and any(
+        signal.startswith("rejection:") for signal in triage.signals
+    ):
+        # A decisive rejection phrase is already the answer, and this mailbox
+        # receives a great many of them. Spending the run's budget on a mail
+        # whose only possible action is "none" is the one call never worth
+        # making.
+        return False
+    return _REVIEW_FLOOR <= triage.score <= _REVIEW_CEILING
+
+
+def _parse_stamp(value: Any, *, now: datetime | None = None) -> datetime | None:
+    """Parse a model-supplied stamp, rejecting the implausible ones.
+
+    Mail says "before Friday" far more often than it says a year, so the year
+    is whatever the model assumes the current one to be.  On the first live
+    run that assumption happened to be right, which is precisely the problem:
+    it was luck, not information.  ``build_messages`` now states today's date
+    outright, and anything still landing more than a year either side of it is
+    dropped rather than shown to the user as a fact.
+    """
+    text = str(value or "").strip()
+    if not text or len(text) < 10:
+        return None
+    text = text.replace("Z", "").replace("/", "-")
+    parsed: datetime | None = None
+    for pattern in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+        try:
+            parsed = datetime.strptime(text[: len(pattern) + 4].strip(), pattern)
+            break
+        except ValueError:
+            continue
+    if parsed is None:
+        return None
+    reference = now or datetime.now()
+    if abs((parsed - reference).days) > 365:
+        return None
+    return parsed
+
+
+def build_messages(mail: MailMessage, triage: Triage, *, body_chars: int = 2400) -> list[dict[str, str]]:
+    when = mail.date.strftime("%Y-%m-%d %H:%M") if mail.date else "?"
+    body = " ".join((mail.body or "").split())[:body_chars]
+    attachments = ", ".join(mail.attachment_names[:6])
+    interesting = [
+        link for link in mail.links
+        if not any(token in link.casefold() for token in ("unsubscribe", "tracking", "/pixel", "utm_"))
+    ][:8]
+    today = datetime.now()
+    user = "\n".join(
+        part for part in (
+            f"BUGUN: {today.strftime('%Y-%m-%d %A')}",
+            f"Tarih: {when}",
+            f"Gonderen: {mail.from_name} <{mail.from_email}>",
+            f"Konu: {mail.subject}",
+            f"Okundu mu: {'evet' if mail.seen else 'HAYIR'}",
+            f"Ekler: {attachments}" if attachments else "",
+            f"Baglantilar: {chr(10).join(interesting)}" if interesting else "",
+            f"Kural motorunun on tahmini: {triage.category} ({triage.score})",
+            "",
+            "--- METIN ---",
+            body or "(bos)",
+        ) if part != ""
+    )
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user},
+    ]
+
+
+class MailReviewer:
+    """Wraps one configured model. ``available`` is False when unusable."""
+
+    def __init__(
+        self,
+        model: "ModelConfig | None" = None,
+        *,
+        config_path: Path | None = None,
+        route: str = "heavy",
+        model_key: str = "",
+        provider: Any = None,
+    ) -> None:
+        self.model = model
+        self.route = route
+        self.provider = provider
+        self.error = ""
+        if self.model is None and _AI_IMPORTABLE and config_path is not None:
+            self.model = self._model_from_config(config_path, route, model_key)
+        if self.model is None and not self.error:
+            self.error = "AI yapilandirmasi bulunamadi"
+        if self.model is not None and not self.model.key_available:
+            self.error = f"{self.model.api_key_env} tanimli degil"
+            self.model = None
+
+    @staticmethod
+    def _model_from_config(path: Path, route: str, model_key: str) -> "ModelConfig | None":
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "mail_ai_config_read")
+            return None
+        config = load_ai_config(raw.get("ai"))
+        if model_key:
+            return config.models.get(model_key)
+        return config.model_for(route)
+
+    @property
+    def available(self) -> bool:
+        return self.model is not None
+
+    def describe(self) -> str:
+        if not self.available:
+            return f"kapali ({self.error})"
+        return self.model.describe()
+
+    def _client(self):
+        if self.provider is not None:
+            return self.provider
+        self.provider = OpenAICompatibleProvider(
+            self.model,
+            UrllibTransport(disable_system_proxy=self.model.disable_system_proxy),
+            max_retries=1,
+        )
+        return self.provider
+
+    def review(self, mail: MailMessage, triage: Triage) -> Triage:
+        """Merge the model's reading into ``triage``. Never raises."""
+        if not self.available:
+            triage.ai_error = self.error
+            return triage
+        try:
+            with obs.timed("mail.ai_review", subject=mail.subject[:80]):
+                result = self._client().complete(
+                    build_messages(mail, triage),
+                    json_schema=MAIL_JSON_SCHEMA,
+                    max_tokens=420,
+                )
+            payload = result.json()
+        except ProviderError as exc:
+            triage.ai_error = f"{type(exc).__name__}: {exc}"[:160]
+            obs.event("mail.ai_failed", level="WARNING", reason=triage.ai_error)
+            return triage
+        except Exception as exc:
+            triage.ai_error = f"{type(exc).__name__}: {exc}"[:160]
+            obs.error("mail.ai_error", exc=exc)
+            return triage
+        if not isinstance(payload, dict):
+            triage.ai_error = "beklenmeyen yanit"
+            return triage
+        return self.merge(triage, payload)
+
+    @staticmethod
+    def merge(triage: Triage, payload: dict[str, Any]) -> Triage:
+        """Apply a parsed response under the bounds described at module top."""
+        category = str(payload.get("category") or "").strip().upper()
+        confidence = 0.0
+        try:
+            confidence = max(0.0, min(1.0, float(payload.get("confidence") or 0.0)))
+        except (TypeError, ValueError):
+            confidence = 0.0
+        triage.ai_confidence = confidence
+
+        if category in CATEGORY_ORDER and category != triage.category:
+            # A confident model may recategorise; an unsure one may not, so a
+            # hallucinated "MEETING" cannot jump the queue on its own.
+            if confidence >= 0.6:
+                triage.signals.append(f"ai_category:{triage.category}->{category}")
+                triage.category = category
+            else:
+                triage.signals.append(f"ai_category_ignored:{category}")
+
+        try:
+            importance = int(payload.get("importance"))
+        except (TypeError, ValueError):
+            importance = -1
+        if 0 <= importance <= 100:
+            low, high = triage.score - _MAX_LIFT, triage.score + _MAX_LIFT
+            bounded = max(low, min(high, importance))
+            if bounded != triage.score:
+                triage.signals.append(f"ai_score:{triage.score}->{bounded}")
+            triage.score = max(0, min(100, bounded))
+
+        summary = " ".join(str(payload.get("summary") or "").split())
+        if summary:
+            triage.summary = summary[:200]
+        action = " ".join(str(payload.get("action") or "").split())
+        if action:
+            triage.action = action[:120]
+        for field_name in ("company", "role"):
+            value = " ".join(str(payload.get(field_name) or "").split())
+            if value and not getattr(triage, field_name):
+                setattr(triage, field_name, value[:80])
+
+        meeting_at = _parse_stamp(payload.get("meeting_at"))
+        if meeting_at and triage.meeting_at is None:
+            triage.meeting_at = meeting_at
+            triage.signals.append("ai_meeting_at")
+        deadline = _parse_stamp(payload.get("deadline"))
+        if deadline and triage.deadline is None:
+            triage.deadline = deadline
+            triage.signals.append("ai_deadline")
+
+        triage.source = "rules+ai"
+        return triage

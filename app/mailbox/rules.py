@@ -1,0 +1,570 @@
+from __future__ import annotations
+
+"""Deterministic triage: what a mail is, and how badly it needs attention.
+
+This runs before -- and independently of -- the model.  Three reasons it is
+not simply "ask the AI about every mail":
+
+* an invite that has an actual ``text/calendar`` part is a fact, not a
+  judgement, and a fact must not depend on a provider being reachable;
+* the mailbox contains hundreds of job alerts, and paying a model to read
+  each one is both slow and pointless when ``List-Unsubscribe`` plus a
+  no-reply sender already settles it;
+* when the model is unavailable, rate limited, or wrong, the report still has
+  to be correct about the one thing the user cannot afford to miss.
+
+The model's job is the residue: the mails whose *meaning* is unclear from
+their surface, and the one-line Turkish summary of what is being asked.
+
+A note on folding.  CLAUDE.md records three ``normalize_text``
+implementations that disagree on Turkish characters.  This is not a fourth of
+those: ``fold`` here never has to round-trip a form value or match a select
+option, it only lowercases for substring search, so it folds the dotted/undotted
+i pair in both directions and leaves everything else alone.  It is deliberately
+not imported from either engine, because a change made for a form control must
+not silently re-rank somebody's mailbox.
+"""
+
+import re
+import unicodedata
+from datetime import datetime, timedelta
+
+from .models import CATEGORY_ORDER, CalendarEvent, MailMessage, Triage
+from .timezones import local_now, to_local
+
+# --------------------------------------------------------------------------
+# Text folding
+# --------------------------------------------------------------------------
+
+_I_MAP = str.maketrans({"ı": "i", "İ": "i", "I": "i", "i": "i"})
+
+
+def fold(text: str) -> str:
+    """Casefold for substring matching, with Turkish i handled both ways."""
+    if not text:
+        return ""
+    lowered = str(text).translate(_I_MAP).casefold()
+    decomposed = unicodedata.normalize("NFKD", lowered)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", stripped)
+
+
+def _hit(haystack: str, needles: tuple[str, ...]) -> str:
+    for needle in needles:
+        if needle in haystack:
+            return needle
+    return ""
+
+
+# --------------------------------------------------------------------------
+# Vocabulary.  Turkish / English / German / Dutch, because that is where this
+# applicant applies (config.json international_countries plus DE).
+# --------------------------------------------------------------------------
+
+MEETING_WORDS = (
+    "interview", "meeting", "call with", "video call", "phone call",
+    "screening call", "intro call", "introductory call", "conversation with",
+    "gesprach", "vorstellungsgesprach", "telefoninterview", "termin",
+    "kennenlernen", "sollicitatiegesprek", "afspraak", "gesprek",
+    "gorusme", "mulakat", "toplanti", "roportaj",
+)
+
+INVITE_WORDS = (
+    "invitation", "invite you", "we would like to invite", "invited to",
+    "would like to meet", "would like to speak", "like to schedule",
+    "schedule a", "book a time", "pick a time", "choose a slot",
+    "available for a", "availability for", "your availability",
+    "einladung", "einladen", "terminvorschlag", "gesprachstermin",
+    "uitnodiging", "uitnodigen", "inplannen",
+    "davet", "davetiye", "gorusmeye davet", "musaitlik", "uygun oldugunuz",
+    "takvim", "randevu",
+)
+
+SCHEDULING_HOSTS = (
+    "calendly.com", "meetings.hubspot.com", "cal.com", "savvycal.com",
+    "youcanbook.me", "doodle.com", "calendar.google.com", "outlook.office.com/book",
+    "hire.withgoogle.com/interview", "goodtime.io", "modernloop.io",
+    "scheduling.", "book.me", "timetree", "chilipiper.com",
+)
+
+MEETING_HOSTS = (
+    "meet.google.com", "zoom.us", "teams.microsoft.com", "teams.live.com",
+    "webex.com", "whereby.com", "gotomeeting.com", "bluejeans.com",
+    "jit.si", "meet.jit.si", "around.co", "hopin.", "riverside.fm",
+)
+
+OFFER_WORDS = (
+    "job offer", "offer letter", "we are pleased to offer", "pleased to offer",
+    "employment contract", "offer of employment", "your offer",
+    "vertragsangebot", "arbeitsvertrag", "angebot", "zusage",
+    "aanbod", "arbeidsovereenkomst",
+    "is teklifi", "teklif mektubu", "sozlesme",
+)
+
+REJECTION_WORDS = (
+    "not be moving forward", "not moving forward", "will not be proceeding",
+    "decided not to proceed", "not to proceed with your", "unable to proceed",
+    "other candidates", "another candidate", "more closely match",
+    "closer match", "was not successful", "were not successful",
+    "not selected", "cannot offer you", "regret to inform",
+    "we have decided to move forward with", "we have decided not to",
+    "no longer under consideration",
+    "position has been filled", "keep your cv on file", "keep your details on file",
+    "leider", "absage", "abgelehnt", "nicht weiter", "andere kandidaten",
+    "eine andere bewerberin", "einen anderen bewerber",
+    "helaas", "afwijzing", "andere kandidaat", "niet verder",
+    "olumsuz", "maalesef", "uygun bulunmadi", "degerlendirmeye alinamadi",
+    "basvurunuz olumsuz", "devam etmeme karari",
+)
+
+REJECTION_SUBJECT_WORDS = (
+    "application update", "update on your application", "regarding your application",
+    "thank you for your interest",
+)
+
+ACKNOWLEDGE_WORDS = (
+    "we have received your application", "received your application",
+    "thank you for applying", "thanks for applying", "application received",
+    "your application has been received", "we got your application",
+    "currently reviewing", "under review", "being reviewed", "in review",
+    "eingang ihrer bewerbung", "bewerbung erhalten", "vielen dank fur ihre bewerbung",
+    "we hebben je sollicitatie ontvangen", "bedankt voor je sollicitatie",
+    "basvurunuz alinmistir", "basvurunuz alindi", "basvurunuz icin tesekkur",
+    "degerlendirme asamasinda",
+)
+
+ACTION_WORDS = (
+    "assessment", "online test", "coding challenge", "take-home",
+    "technical test", "hackerrank", "codility", "testgorilla", "codesignal",
+    "please complete", "please fill", "please provide", "please confirm",
+    "please upload", "action required", "we need", "required document",
+    "missing document", "complete your profile", "finish your application",
+    "sign the", "e-sign", "docusign", "verify your", "reference check",
+    "background check", "work permit", "visa", "questionnaire",
+    "bitte bestatigen", "bitte ausfullen", "unterlagen", "erforderlich",
+    "graag bevestigen", "gelieve", "invullen",
+    "tamamlayin", "doldurun", "onaylayin", "belge", "evrak", "eksik",
+    "islem gerekli", "yuklemeniz",
+)
+
+DEADLINE_WORDS = (
+    "deadline", "by the end of", "no later than", "expires", "expiring",
+    "within 24 hours", "within 48 hours", "before friday", "asap",
+    "as soon as possible", "last day", "closing date", "time sensitive",
+    "frist", "bis spatestens", "ablauf",
+    "uiterlijk", "deadline is",
+    "son tarih", "en gec", "sona eriyor", "acil", "ivedi",
+)
+
+QUESTION_WORDS = (
+    "could you", "can you", "would you", "are you available",
+    "let me know", "let us know", "please reply", "looking forward to your reply",
+    "what is your", "when are you", "do you have",
+    "konnten sie", "konnen sie", "sind sie", "geben sie uns bescheid",
+    "laat me weten", "kun je",
+    "musait misiniz", "bize bildirin", "geri donus", "cevap bekliyoruz",
+    "iletebilir misiniz", "paylasabilir misiniz",
+)
+
+ALERT_WORDS = (
+    "job alert", "jobs for you", "new jobs", "recommended for you",
+    "jobs matching", "your job alert", "top job picks", "hiring now",
+    "newsletter", "webinar", "unsubscribe to stop", "career tips",
+    "premium", "upgrade", "you appeared in", "who viewed your profile",
+    "people you may know", "trending", "digest",
+    "jobbenachrichtigung", "stellenangebote fur sie", "neue jobs",
+    "vacatures voor jou", "nieuwe vacatures",
+    "is ilanlari", "sana ozel ilanlar", "yeni ilanlar", "is uyarisi",
+)
+
+NOREPLY_LOCALS = (
+    "noreply", "no-reply", "no_reply", "donotreply", "do-not-reply",
+    "notification", "notifications", "notify", "mailer", "bounce",
+    "automated", "auto", "alerts", "alert", "news", "newsletter",
+    "info", "system", "postmaster",
+)
+
+#: Sender domains whose mail is almost never a personal message.
+BULK_DOMAINS = (
+    "linkedin.com", "indeed.com", "glassdoor.com", "monster.com",
+    "xing.com", "stepstone.de", "kariyer.net", "secretcv.com",
+    "jobrapido.com", "ziprecruiter.com", "welcometothejungle.com",
+)
+
+#: The ATS platforms this project already applies through.  Mail from them is
+#: transactional but genuinely about a live application, so it is never noise.
+ATS_DOMAINS = (
+    "greenhouse.io", "myworkday.com", "workday.com", "lever.co", "hire.lever.co",
+    "smartrecruiters.com", "successfactors.com", "icims.com", "ashbyhq.com",
+    "personio.de", "personio.com", "join.com", "teamtailor.com", "workable.com",
+    "recruitee.com", "jobvite.com", "bamboohr.com", "taleo.net", "eightfold.ai",
+    "pinpointhq.com", "breezy.hr", "applytojob.com", "rippling.com",
+)
+
+
+# --------------------------------------------------------------------------
+# Loose date extraction (the ICS path is exact; this is for prose)
+# --------------------------------------------------------------------------
+
+_MONTHS = {
+    "jan": 1, "january": 1, "januar": 1, "januari": 1, "ocak": 1,
+    "feb": 2, "february": 2, "februar": 2, "februari": 2, "subat": 2,
+    "mar": 3, "march": 3, "marz": 3, "maart": 3, "mart": 3,
+    "apr": 4, "april": 4, "nisan": 4,
+    "may": 5, "mai": 5, "mei": 5, "mayis": 5,
+    "jun": 6, "june": 6, "juni": 6, "haziran": 6,
+    "jul": 7, "july": 7, "juli": 7, "temmuz": 7,
+    "aug": 8, "august": 8, "augustus": 8, "agustos": 8,
+    "sep": 9, "sept": 9, "september": 9, "eylul": 9,
+    "oct": 10, "october": 10, "oktober": 10, "ekim": 10,
+    "nov": 11, "november": 11, "kasim": 11,
+    "dec": 12, "december": 12, "dezember": 12, "aralik": 12,
+}
+
+_NUMERIC_DATE = re.compile(r"\b(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})\b")
+_ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+_DAY_MONTH = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th|\.)?\s+([a-z]{3,9})\b")
+_MONTH_DAY = re.compile(r"\b([a-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?\b")
+# A colon is unambiguously a clock.  A dot is not: "15.09.2025" contains
+# "15.09", and reading that as 15:09 silently rewrote the time of a meeting
+# whose date the same pass had just parsed correctly.  So the dotted form is
+# only tried when no colon time exists, and only when neither side of it looks
+# like the rest of a date.
+_TIME_COLON = re.compile(r"\b(\d{1,2}):(\d{2})\s*(am|pm)?\b")
+_TIME_DOT = re.compile(r"(?<![\d./-])(\d{1,2})\.(\d{2})(?![\d./-])\s*(am|pm)?")
+_TIME_AMPM = re.compile(r"\b(\d{1,2})\s*(am|pm)\b")
+
+
+def find_datetimes(text: str, *, now: datetime | None = None, limit: int = 6) -> list[datetime]:
+    """Best-effort date/time candidates from prose, newest-first bias.
+
+    Intentionally conservative: it returns *dates it is sure it read*, pairs
+    them with the first plausible clock time in the same text, and lets the
+    model handle anything ambiguous.  A wrong date here would move a mail up
+    the report for no reason, so silence beats a guess.
+    """
+    if not text:
+        return []
+    folded = fold(text)
+    now = now or local_now().replace(tzinfo=None)
+    found: list[datetime] = []
+
+    def _add(year: int, month: int, day: int) -> None:
+        try:
+            candidate = datetime(year, month, day)
+        except ValueError:
+            return
+        if abs((candidate - now).days) <= 400 and candidate not in found:
+            found.append(candidate)
+
+    for match in _ISO_DATE.finditer(folded):
+        _add(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    for match in _NUMERIC_DATE.finditer(folded):
+        first, second, year = (int(part) for part in match.groups())
+        if year < 100:
+            year += 2000
+        # Day-first is the European convention and this mailbox is European;
+        # a value above 12 settles it either way.
+        day, month = (first, second) if first > 12 or second <= 12 else (second, first)
+        _add(year, month, day)
+    for match in _DAY_MONTH.finditer(folded):
+        month = _MONTHS.get(match.group(2))
+        if month:
+            _add(now.year if month >= now.month else now.year + 1, month, int(match.group(1)))
+    for match in _MONTH_DAY.finditer(folded):
+        month = _MONTHS.get(match.group(1))
+        if month:
+            _add(now.year if month >= now.month else now.year + 1, month, int(match.group(2)))
+
+    clock: tuple[int, int] | None = None
+    for pattern in (_TIME_COLON, _TIME_DOT):
+        time_match = pattern.search(folded)
+        if not time_match:
+            continue
+        hour, minute = int(time_match.group(1)), int(time_match.group(2))
+        meridiem = time_match.group(3)
+        if meridiem == "pm" and hour < 12:
+            hour += 12
+        elif meridiem == "am" and hour == 12:
+            hour = 0
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            clock = (hour, minute)
+            break
+    if clock is None:
+        ampm = _TIME_AMPM.search(folded)
+        if ampm:
+            hour = int(ampm.group(1))
+            if ampm.group(2) == "pm" and hour < 12:
+                hour += 12
+            elif ampm.group(2) == "am" and hour == 12:
+                hour = 0
+            if 0 <= hour <= 23:
+                clock = (hour, 0)
+
+    if clock:
+        found = [moment.replace(hour=clock[0], minute=clock[1]) for moment in found]
+    return found[:limit]
+
+
+# --------------------------------------------------------------------------
+# Classification
+# --------------------------------------------------------------------------
+
+def _sender_is_machine(mail: MailMessage) -> bool:
+    local = mail.from_email.partition("@")[0]
+    return any(token in local for token in NOREPLY_LOCALS)
+
+
+def _first_link(mail: MailMessage, hosts: tuple[str, ...]) -> str:
+    for link in mail.links:
+        folded = link.casefold()
+        if any(host in folded for host in hosts):
+            return link
+    return ""
+
+
+def _live_event(mail: MailMessage) -> CalendarEvent | None:
+    """The event this mail is about: the earliest one that has a start."""
+    dated = [event for event in mail.events if event.start is not None]
+    if not dated:
+        return mail.events[0] if mail.events else None
+    dated.sort(key=lambda event: to_local(event.start) or datetime.max)
+    return dated[0]
+
+
+def _company_guess(mail: MailMessage) -> str:
+    domain = mail.sender_domain
+    if not domain or domain in BULK_DOMAINS:
+        return ""
+    parts = [part for part in domain.split(".") if part not in ("com", "co", "www", "mail", "email")]
+    for host in ATS_DOMAINS:
+        if domain.endswith(host):
+            # my.greenhouse.io tells us the ATS, not the employer; the display
+            # name usually does ("Acme Recruiting via Greenhouse").
+            name = re.split(r"\s+(?:via|through|at)\s+", mail.from_name, maxsplit=1)[0]
+            return name.strip(" -|")[:60]
+    return (parts[0] if parts else "").replace("-", " ").title()[:60]
+
+
+def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
+    """Score and categorise one message with no network access."""
+    now = now or local_now().replace(tzinfo=None)
+    subject = fold(mail.subject)
+    body = fold(mail.body)
+    haystack = f"{subject}\n{body}"
+    triage = Triage(company=_company_guess(mail))
+    signals = triage.signals
+
+    machine = _sender_is_machine(mail)
+    bulk = any(mail.sender_domain.endswith(domain) for domain in BULK_DOMAINS)
+    ats = any(mail.sender_domain.endswith(domain) for domain in ATS_DOMAINS)
+
+    meeting_link = _first_link(mail, MEETING_HOSTS)
+    scheduling_link = _first_link(mail, SCHEDULING_HOSTS)
+
+    # -- the exact path: an actual calendar invite -------------------------
+    event = _live_event(mail)
+    if event is not None:
+        triage.category = "MEETING"
+        triage.score = 95
+        triage.meeting_at = to_local(event.start)
+        triage.meeting_link = event.url or meeting_link or event.location
+        signals.append("ics_invite")
+        if event.method == "CANCEL":
+            signals.append("ics_cancelled")
+            triage.score = 90
+            triage.action = "Iptal edildi - takvimden dus"
+        elif event.method == "REPLY":
+            signals.append("ics_reply")
+            triage.score = 60
+        if triage.meeting_at is not None:
+            naive = triage.meeting_at.replace(tzinfo=None)
+            delta = naive - now
+            if delta < timedelta(0):
+                # A past meeting only matters if it was never opened; the
+                # missed Meet invite is the whole reason this tool exists.
+                if not mail.seen and delta > -timedelta(days=14):
+                    triage.missed = True
+                    triage.score = 100
+                    signals.append("missed_meeting")
+                else:
+                    triage.score = 20
+                    signals.append("meeting_past")
+            elif delta <= timedelta(hours=24):
+                triage.score = 100
+                signals.append("meeting_within_24h")
+            elif delta <= timedelta(days=3):
+                triage.score = 97
+                signals.append("meeting_soon")
+        if not triage.action:
+            triage.action = "Takvime ekle ve katil"
+        # An invite is never sent to the model, so its one-line summary has to
+        # be built here or the most important mail in the report would show a
+        # raw snippet ("Looking forward to speaking with you.") where every
+        # other entry shows a sentence.  The event already carries better
+        # material than the body does.
+        title = event.summary or mail.subject
+        who = triage.company or mail.from_name
+        # An invite title usually already names the company ("Intro call -
+        # Bynder"), and printing it twice reads like a bug.
+        if who and fold(who) in fold(title):
+            who = ""
+        when_text = ""
+        if triage.meeting_at is not None:
+            when_text = triage.meeting_at.strftime("%d.%m %H:%M")
+        parts = [part for part in (who, title, when_text) if part]
+        triage.summary = " - ".join(parts)[:200]
+        if event.method == "CANCEL":
+            triage.summary = "IPTAL: " + triage.summary
+        return _finish(triage, mail, haystack, now)
+
+    # -- everything else is inference --------------------------------------
+    votes: dict[str, int] = {}
+
+    def vote(category: str, weight: int, signal: str) -> None:
+        votes[category] = max(votes.get(category, 0), weight)
+        if signal and signal not in signals:
+            signals.append(signal)
+
+    rejection_hit = _hit(haystack, REJECTION_WORDS)
+    meeting_hit = _hit(haystack, MEETING_WORDS)
+    invite_hit = _hit(haystack, INVITE_WORDS)
+    offer_hit = _hit(haystack, OFFER_WORDS)
+    action_hit = _hit(haystack, ACTION_WORDS)
+    ack_hit = _hit(haystack, ACKNOWLEDGE_WORDS)
+    alert_hit = _hit(haystack, ALERT_WORDS)
+    deadline_hit = _hit(haystack, DEADLINE_WORDS)
+    question_hit = _hit(haystack, QUESTION_WORDS)
+
+    if offer_hit and not rejection_hit:
+        vote("OFFER", 92, f"offer:{offer_hit}")
+    if rejection_hit:
+        vote("REJECTION", 70, f"rejection:{rejection_hit}")
+    if meeting_link:
+        vote("MEETING", 90, "meeting_link")
+        triage.meeting_link = meeting_link
+    if scheduling_link:
+        vote("INTERVIEW", 88, "scheduling_link")
+        triage.meeting_link = triage.meeting_link or scheduling_link
+    if meeting_hit and invite_hit and not rejection_hit:
+        vote("INTERVIEW", 86, f"invite:{invite_hit}")
+    elif meeting_hit and not rejection_hit:
+        vote("INTERVIEW", 70, f"meeting_word:{meeting_hit}")
+    if action_hit:
+        vote("ACTION", 74, f"action:{action_hit}")
+    if ack_hit:
+        vote("UPDATE", 34, f"acknowledged:{ack_hit}")
+    if alert_hit:
+        vote("ALERT", 30, f"alert:{alert_hit}")
+    if question_hit and not machine:
+        vote("RECRUITER", 62, f"question:{question_hit}")
+    if not votes and not machine and not bulk:
+        vote("RECRUITER", 55, "human_sender")
+
+    if votes:
+        # Highest weight wins; ties fall to the more urgent category because
+        # CATEGORY_ORDER is ordered by urgency.
+        triage.category, triage.score = sorted(
+            votes.items(), key=lambda item: (-item[1], CATEGORY_ORDER.index(item[0]))
+        )[0]
+    else:
+        triage.category, triage.score = "OTHER", 25
+
+    # -- adjustments -------------------------------------------------------
+    if deadline_hit and triage.category not in ("REJECTION", "ALERT"):
+        triage.score += 10
+        signals.append(f"deadline:{deadline_hit}")
+
+    if triage.category in ("ALERT", "OTHER") and (mail.list_unsubscribe and machine):
+        triage.score = min(triage.score, 12)
+        signals.append("bulk_mail")
+    elif mail.list_unsubscribe and machine and triage.category == "UPDATE":
+        triage.score -= 8
+        signals.append("bulk_update")
+
+    if bulk and triage.category in ("ALERT", "OTHER", "UPDATE"):
+        triage.score = min(triage.score, 20)
+        signals.append(f"job_board:{mail.sender_domain}")
+
+    if ats:
+        signals.append(f"ats:{mail.sender_domain}")
+        if triage.category in ("ALERT", "OTHER"):
+            # A real application platform is never a newsletter.
+            triage.category = "UPDATE"
+            triage.score = max(triage.score, 30)
+
+    if mail.auto_submitted and triage.category not in ("MEETING", "INTERVIEW", "OFFER"):
+        triage.score -= 6
+        signals.append("auto_submitted")
+
+    if not machine and not bulk and triage.category in ("INTERVIEW", "ACTION", "RECRUITER", "OFFER"):
+        triage.score += 6
+        signals.append("human_sender")
+
+    if not mail.seen and triage.category not in ("ALERT",):
+        triage.score += 6
+        signals.append("unread")
+    if mail.answered:
+        triage.score -= 12
+        signals.append("already_answered")
+
+    # A date in prose only counts when the mail is about meeting or a deadline.
+    if triage.category in ("MEETING", "INTERVIEW", "ACTION") and not triage.meeting_at:
+        for candidate in find_datetimes(haystack, now=now):
+            if candidate >= now - timedelta(days=1):
+                if triage.category == "ACTION":
+                    triage.deadline = candidate
+                else:
+                    triage.meeting_at = candidate
+                signals.append("date_in_text")
+                break
+
+    return _finish(triage, mail, haystack, now)
+
+
+def _finish(triage: Triage, mail: MailMessage, haystack: str, now: datetime) -> Triage:
+    """Clamp, then fill in the human-facing defaults."""
+    if triage.meeting_at is not None and triage.category in ("INTERVIEW", "MEETING"):
+        naive = triage.meeting_at.replace(tzinfo=None)
+        delta = naive - now
+        if timedelta(0) <= delta <= timedelta(hours=48):
+            triage.score = max(triage.score, 96)
+            if "meeting_within_24h" not in triage.signals:
+                triage.signals.append("meeting_imminent")
+    if triage.deadline is not None:
+        delta = triage.deadline.replace(tzinfo=None) - now
+        if timedelta(0) <= delta <= timedelta(days=3):
+            triage.score = max(triage.score, 80)
+            triage.signals.append("deadline_close")
+
+    if triage.category == "REJECTION":
+        # Worth knowing, never worth interrupting a day for.  The vote weight
+        # stays high so a decisive rejection phrase still beats a stray
+        # "please confirm", but the score is capped below the report's
+        # attention threshold: the first live pass scored one at 76 and put a
+        # closed application above an open one.
+        triage.score = min(triage.score, _REJECTION_CEILING)
+
+    triage.score = max(0, min(100, int(triage.score)))
+    if not triage.action:
+        triage.action = _DEFAULT_ACTION.get(triage.category, "")
+    if not triage.summary:
+        triage.summary = mail.snippet[:180]
+    return triage
+
+
+#: A rejection can score no higher than this, whatever else it contains.
+_REJECTION_CEILING = 25
+
+
+_DEFAULT_ACTION = {
+    "MEETING": "Takvime ekle ve katil",
+    "INTERVIEW": "Musait saatini bildir",
+    "OFFER": "Teklifi incele ve cevap ver",
+    "ACTION": "Istenen islemi tamamla",
+    "RECRUITER": "Cevap yaz",
+    "UPDATE": "Bilgi - islem yok",
+    "REJECTION": "Islem yok",
+    "ALERT": "Islem yok",
+    "OTHER": "",
+}

@@ -1,0 +1,24 @@
+{
+  "mailbox": {
+    "folders": ["INBOX"],
+    "lookback_days": 14,
+    "max_messages": 400,
+    "gmail_query": ""
+  },
+  "ai": {
+    "enabled": true,
+    "config_path": "external_config.json",
+    "route": "heavy",
+    "model_key": "",
+    "max_calls_per_run": 40
+  },
+  "report": {
+    "min_score": 55,
+    "html": true,
+    "html_dir": "data/mail_reports",
+    "popup_alert_score": 95
+  },
+  "watch": {
+    "interval_minutes": 10
+  }
+}
