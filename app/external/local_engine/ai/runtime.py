@@ -152,6 +152,30 @@ _COMPACT_FORM_PROVIDER_ROLES: frozenset[str] = frozenset(
 # quality is preserved exactly where it is affordable.
 _FORM_PAYLOAD_COMPACT_THRESHOLD_CHARS = 6000
 
+#: What "compacted" has to mean. Bounding each branch was not enough: a
+# textarea sends the whole CV plus the whole job description as professional
+# evidence (see form_context._evidence_context), so a 9,191-char packet came
+# back 8,559 chars and the log still claimed "oversized -> compacted". The
+# compactor now sheds until it is under this, or reports how far it got.
+_FORM_PAYLOAD_COMPACT_TARGET_CHARS = 4200
+
+#: Schema actions that describe a filled control rather than an escalation.
+_FORM_AGENT_ACTIONS: frozenset[str] = frozenset({
+    "select_option", "fill_text", "fill_number", "fill_date",
+    "check", "uncheck", "skip_optional",
+})
+
+#: Wall clock for ONE field's provider cascade, across all eight routes.
+#
+# urllib's timeout is per socket read, not a deadline for the call, so a route
+# that answers slowly (or not at all) is unbounded. Eight of those in sequence
+# is a run that looks dead with the form on screen: a live run sat on the
+# gemini route for more than five minutes after fast and heavy had already
+# returned in one second each, and was killed by hand. Past this budget the
+# remaining routes are skipped and the field falls back like any other
+# exhausted cascade.
+_FORM_AGENT_CASCADE_BUDGET_SECONDS = 75.0
+
 
 def _bounded_form_tree(
     value: Any, *, depth: int = 0, string_limit: int = 520,
@@ -188,14 +212,64 @@ def _bounded_form_tree(
     return value
 
 
+def _clean_text(value: Any, limit: int) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+
+
+def _payload_chars(value: Any) -> int:
+    try:
+        return len(json.dumps(value, ensure_ascii=False, default=str))
+    except Exception:
+        return 0
+
+
+def _compact_current_field(raw: Any) -> dict[str, Any]:
+    """Bound everything about the current control except its option strings.
+
+    A select/radio/combobox answer must equal one visible option exactly, so
+    the option list is copied verbatim however long it is. The prose around
+    it - label, surrounding context, validation error - is what gets trimmed.
+    """
+    current = dict(raw or {}) if isinstance(raw, dict) else {}
+    bounded: dict[str, Any] = {
+        "label": _clean_text(current.get("label"), 300),
+        "kind": _clean_text(current.get("kind"), 32),
+        "required": bool(current.get("required")),
+    }
+    intent_hint = _clean_text(current.get("intent_hint"), 80)
+    if intent_hint:
+        bounded["intent_hint"] = intent_hint
+    for key, limit in (("value", 160), ("error", 260), ("context", 600)):
+        text = _clean_text(current.get(key), limit)
+        if text:
+            bounded[key] = text
+    options = [str(option) for option in list(current.get("options") or [])]
+    if options:
+        bounded["options"] = options
+    rejected = [
+        _bounded_form_tree(item, string_limit=180)
+        for item in list(current.get("previously_rejected") or [])[:6]
+    ]
+    if rejected:
+        bounded["previously_rejected"] = rejected
+    return bounded
+
+
 def compact_form_payload_for_provider(
     payload: dict[str, Any], role: str, *, force: bool = False,
+    budget: int = _FORM_PAYLOAD_COMPACT_TARGET_CHARS,
 ) -> dict[str, Any]:
     """Return a current-field packet for constrained fallback providers.
 
     This is payload shaping, not a second/parallel reasoning engine. It keeps
     exact current options and applicant/job grounding, while dropping the
     repeated whole-form overview that caused Groq Compound HTTP 413 responses.
+
+    When the first pass is still over ``budget`` the evidence blocks are shed
+    in order of how much their absence can change THIS field's answer: the job
+    description first, the applicant's own history next, and the exact facts
+    that ground identity/legal answers last. The current control itself is
+    never shed.
     """
     if not force and str(role or "").casefold() not in _COMPACT_FORM_PROVIDER_ROLES:
         return payload
@@ -247,7 +321,7 @@ def compact_form_payload_for_provider(
         "job_evidence": _bounded_form_tree(payload.get("job_evidence") or {}),
         "current_index": current_index,
         # Exact visible options and rejection history remain authoritative.
-        "current_field": dict(payload.get("current_field") or {}),
+        "current_field": _compact_current_field(payload.get("current_field")),
     }
     if nearby:
         compact["nearby_fields"] = nearby
@@ -255,6 +329,26 @@ def compact_form_payload_for_provider(
         compact["form_manifest"] = relevant_manifest
     if isinstance(payload.get("live_delta"), dict):
         compact["live_delta"] = _bounded_form_tree(payload["live_delta"])
+    if _payload_chars(compact) <= budget:
+        return compact
+
+    for string_limit, list_limit, dict_limit in ((320, 6, 20), (200, 4, 14), (120, 3, 10)):
+        for key in ("job_evidence", "applicant_evidence", "known_facts"):
+            source = payload.get(key)
+            if isinstance(source, (dict, list)):
+                compact[key] = _bounded_form_tree(
+                    source, string_limit=string_limit,
+                    list_limit=list_limit, dict_limit=dict_limit,
+                )
+            if _payload_chars(compact) <= budget:
+                return compact
+
+    # Structural context is the last thing worth paying for once the evidence
+    # is already at its floor; the current control keeps its own label, kind,
+    # options, value and validation error in every case.
+    for key in ("job_evidence", "nearby_fields", "form_manifest", "live_delta"):
+        if compact.pop(key, None) is not None and _payload_chars(compact) <= budget:
+            return compact
     return compact
 
 
@@ -1508,12 +1602,16 @@ class RecoveryCoordinator:
                 provider_payload, ensure_ascii=False, default=str,
                 **({"separators": (",", ":")} if use_compact else {}),
             )
-            if use_compact:
-                self.log(
-                    f"[AI-PAYLOAD] role={role} compact_chars={len(user_payload)} "
-                    f"full_chars={prepared.payload_chars}"
-                    + (" (oversized -> compacted)" if oversized else "")
-                )
+            # Logged for every attempt, compacted or not: this is the last
+            # line written before the HTTP call, so a route that never returns
+            # is named in the log instead of leaving a silent gap.
+            self.log(
+                f"[AI-PAYLOAD] role={role} "
+                f"packet={'compact' if use_compact else 'full'} "
+                f"sent_chars={len(user_payload)} "
+                f"prepared_chars={prepared.payload_chars}"
+                + (" (oversized -> compacted)" if oversized else "")
+            )
             if role == "compound":
                 self.log(
                     "[AI-COMPOUND] phase=request "
@@ -1541,7 +1639,15 @@ class RecoveryCoordinator:
                 ),
                 # The response is one action, never a repeated form manifest.
                 max_tokens=(
-                    800 if role in {"gemini", "gemini_lite"}
+                    # A free-text box asks for a paragraph, not a value. At 400
+                    # the model runs out mid-string: gpt-oss then answers HTTP
+                    # 400 json_validate_failed (its own output no longer
+                    # matches the schema) and a JSON-mode route returns a
+                    # truncated object. Both were observed on one German
+                    # "tell us about yourself" textarea.
+                    1100 if str(getattr(field, "kind", "") or "").casefold()
+                    in {"textarea", "contenteditable"}
+                    else 800 if role in {"gemini", "gemini_lite"}
                     # Groq counts max_tokens as "requested" against the 8000
                     # tokens-per-minute free-tier limit, so an over-generous
                     # ceiling costs throughput even when unused - measured on a
@@ -1555,6 +1661,11 @@ class RecoveryCoordinator:
                 has_image=False,
             )
 
+        cascade_deadline = time.monotonic() + _FORM_AGENT_CASCADE_BUDGET_SECONDS
+        # A plan that passed every firewall but not its route's confidence gate
+        # is still a validated plan. Keeping the best one costs nothing and is
+        # what the field falls back to instead of a manual stop.
+        best_plan: dict[str, Any] | None = None
         for role in (
             "fast", "heavy", "deepseek", "gemini", "gemini_lite", "compound",
             "cloudflare", "local_backup",
@@ -1569,6 +1680,14 @@ class RecoveryCoordinator:
                 continue
             if "replace_me" in str(getattr(model, "base_url", "") or "").casefold():
                 continue
+            if time.monotonic() >= cascade_deadline:
+                self.log(
+                    f"[FORM-AGENT] cascade budget of "
+                    f"{_FORM_AGENT_CASCADE_BUDGET_SECONDS:.0f}s spent; "
+                    f"{role} and any later route skipped"
+                )
+                break
+            role_started = time.monotonic()
             try:
                 try:
                     response = _call_form_provider(role, route, model)
@@ -1647,7 +1766,12 @@ class RecoveryCoordinator:
                 action = str(data.get("action") or "").casefold()
                 value = str(data.get("value") or "").strip()
                 ai_intent = str(data.get("intent") or intent or "UNKNOWN").upper()[:80]
-                confidence = float(data.get("confidence") or 0.0)
+                try:
+                    confidence = float(data.get("confidence") or 0.0)
+                except (TypeError, ValueError):
+                    # "high" is not a number, but it is also not a reason to
+                    # throw the whole plan away; the gates below decide.
+                    confidence = 0.0
 
                 # V67 INTENT LOCK.  A high-confidence own-label classifier is a
                 # semantic boundary, not a suggestion.  Providers may use full
@@ -1661,6 +1785,36 @@ class RecoveryCoordinator:
                     continue
                 if intent != "UNKNOWN":
                     ai_intent = intent
+
+                # STATUS IS NOT ALWAYS THERE.  Only gpt-oss and Gemini enforce
+                # the strict schema; every other route answers in plain JSON
+                # mode, and so does gpt-oss after a json_validate_failed
+                # relaxed retry. Those responses routinely omit `status` or
+                # name it something else, and the packet was then dropped
+                # WITHOUT A LOG LINE: one live textarea burned fast, heavy and
+                # gemini, printed nothing but their three payload lines, and
+                # left the form untouched. `action` is what the executor
+                # actually needs, so derive the status from it and say so.
+                if status not in {"planned", "manual_required"}:
+                    derived = (
+                        "manual_required" if action == "manual_required"
+                        else "planned" if action in _FORM_AGENT_ACTIONS
+                        else ""
+                    )
+                    if not derived:
+                        self.log(
+                            f"[FORM-AGENT] {role} unusable response "
+                            f"status={status or 'missing'!r} "
+                            f"action={action or 'missing'!r} "
+                            f"keys={sorted(str(key) for key in data)[:8]}; "
+                            "escalating"
+                        )
+                        continue
+                    self.log(
+                        f"[FORM-AGENT] {role} status={status or 'missing'!r} "
+                        f"read as {derived} from action={action}"
+                    )
+                    status = derived
 
                 if status == "manual_required" or action == "manual_required":
                     if confidence >= 0.72:
@@ -1677,8 +1831,8 @@ class RecoveryCoordinator:
                         return plan
                     self.log(f"[FORM-AGENT] {role} requested low-confidence manual intent={ai_intent}; escalating")
                     continue
-                if status != "planned":
-                    continue
+                # `status` is now necessarily "planned": it was normalised
+                # above and the manual branch always returns or escalates.
                 if (
                     action == "skip_optional"
                     and not bool(getattr(field, "required", False))
@@ -1738,6 +1892,12 @@ class RecoveryCoordinator:
                     self._form_agent_plan_cache[cache_key] = dict(plan)
                     self._form_agent_failure_cache.pop(cache_key, None)
                     return plan
+                self.log(
+                    f"[FORM-AGENT] {role} conf={confidence:.2f} below its route "
+                    "gate; kept as fallback and escalating"
+                )
+                if confidence > float((best_plan or {}).get("confidence") or -1.0):
+                    best_plan = dict(plan)
             except ProviderError as exc:
                 retry_after = float(
                     getattr(exc, "retry_after_seconds", 0.0) or 0.0
@@ -1752,7 +1912,8 @@ class RecoveryCoordinator:
                         f"{retry_note}"
                     )
                 self.log(
-                    f"[FORM-AGENT] {role} unavailable: "
+                    f"[FORM-AGENT] {role} unavailable after "
+                    f"{time.monotonic() - role_started:.1f}s: "
                     f"{getattr(exc, 'category', type(exc).__name__)}"
                     f"{retry_note} {str(exc)[:260]}"
                 )
@@ -1772,8 +1933,28 @@ class RecoveryCoordinator:
                         obs.swallowed(_obs_exc, "resolve_field_action")
                 continue
             except Exception as exc:  # noqa: BLE001
-                self.log(f"[FORM-AGENT] {role} failed: {type(exc).__name__}: {exc}")
+                self.log(
+                    f"[FORM-AGENT] {role} failed after "
+                    f"{time.monotonic() - role_started:.1f}s: "
+                    f"{type(exc).__name__}: {exc}"
+                )
                 continue
+        if best_plan is not None:
+            # Every firewall already passed on this plan - intent lock, action
+            # compatibility, exact visible option, semantic check - and the
+            # live DOM still verifies it after execution. Only the route's own
+            # confidence gate stopped it, and the alternative is a manual stop.
+            fallback = dict(best_plan)
+            fallback["source"] = f"{fallback.get('source') or 'ai'}:below_gate"
+            self.log(
+                "[FORM-AGENT] every route exhausted; using the best validated "
+                f"plan action={fallback.get('action')} "
+                f"value={str(fallback.get('value') or '')[:60]!r} "
+                f"conf={float(fallback.get('confidence') or 0.0):.2f}"
+            )
+            self._form_agent_plan_cache[cache_key] = dict(fallback)
+            self._form_agent_failure_cache.pop(cache_key, None)
+            return fallback
         # The full-form planner already exhausted every configured route for
         # this exact current field. Tell FormEngine explicitly so it does not
         # immediately repeat the same provider cascade through the legacy
