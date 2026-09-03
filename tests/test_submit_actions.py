@@ -178,16 +178,24 @@ def _script(tmp_path_factory, function: str, marker: str, name: str) -> Path:
 
         from app.external.local_engine.action_words import (
             back_alternation,
+            decoy_alternation,
             final_alternation,
             next_alternation,
+            non_application_alternation,
             submit_alternation,
         )
 
+        # EVERY key the engine injects, or the harness is testing a different
+        # script from the one that ships. `decoy` was already missing here, so
+        # the scan under test built its veto regex around the literal string
+        # "undefined".
         words = _json.dumps({
             "next": next_alternation(),
             "final": final_alternation(),
             "submit": submit_alternation(),
             "back": back_alternation(),
+            "decoy": decoy_alternation(),
+            "furniture": non_application_alternation(),
         })
         out.write_text(
             f"const WORDS = {words};\n"

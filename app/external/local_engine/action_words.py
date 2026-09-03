@@ -156,6 +156,39 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
 )
 
 
+#: A SITE'S OWN FURNITURE IS NEVER THE APPLICATION'S BUTTON.
+#:
+#: The generic post-form scan accepts a form's own submit control even when
+#: its label is in no vocabulary -- that is how Recruitee's bare "Send" was
+#: found. Its guard against furniture was an ENGLISH word list, so on
+#: skivecollege.dk the header search button, labelled "Søg", scored as the
+#: application's final Submit on a page that held no form at all. The
+#: pre-transition screenshot caught it about to be pressed.
+#:
+#: Same doctrine as DECOY_ACTION_WORDS: one vocabulary, every language the
+#: bot meets, read by Python and by the injected DOM scans alike.
+NON_APPLICATION_WORDS: tuple[str, ...] = (
+    # Search
+    "search", "suche", "suchen", "recherche", "rechercher", "cerca",
+    "buscar", "busca", "procurar", "pesquisar", "zoeken", "zoek",
+    "szukaj", "hledat", "keres", "cauta", "caută", "sök", "sok",
+    "søg", "sog", "soek", "søk", "haku", "hae", "otsi", "meklet",
+    "meklēt", "ieskoti", "ara", "arama", "поиск", "искать",
+    # Filter / reset
+    "filter", "filtern", "filtre", "filtrer", "filtro", "filtrar",
+    "filtruj", "reset", "zurücksetzen", "zurucksetzen", "réinitialiser",
+    "reinitialiser", "restablecer", "resetta", "wissen", "clear",
+    "temizle", "sıfırla", "sifirla", "löschen", "loschen",
+    # Mailing lists and account furniture
+    "subscribe", "abonnieren", "s'abonner", "abonneren", "suscribirse",
+    "iscriviti", "newsletter", "job alert", "job alerts", "jobalarm",
+    "bültene", "bultene", "abone ol",
+    # Browsing the site rather than applying
+    "browse", "durchsuchen", "parcourir", "sfoglia", "bladeren",
+    "gözat", "gozat", "keşfet", "kesfet",
+)
+
+
 #: Never click these looking for a way forward.
 BACK_WORDS: tuple[str, ...] = (
     "back", "previous", "cancel", "go back", "return",
@@ -220,6 +253,16 @@ def decoy_regexes() -> tuple[str, ...]:
 def is_decoy(label: str) -> bool:
     probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
     return any(word in probe for word in DECOY_ACTION_WORDS)
+
+
+def non_application_alternation() -> str:
+    """Substring alternation: a veto, so a partial hit is enough."""
+    return _alternation(NON_APPLICATION_WORDS)
+
+
+def is_non_application(label: str) -> bool:
+    probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
+    return any(word in probe for word in NON_APPLICATION_WORDS)
 
 
 def final_alternation() -> str:

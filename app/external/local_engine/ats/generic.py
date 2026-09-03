@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .base import ATSAdapter
@@ -12,6 +14,7 @@ from ..action_words import (
     is_decoy,
     is_next,
     next_alternation,
+    non_application_alternation,
     submit_alternation,
 )
 from ..exceptions import ManualCheckpoint
@@ -234,6 +237,40 @@ class GenericAdapter(ATSAdapter):
                 return True
         return False
 
+    def _capture_before_transition(self, label: str, step: int, *, final: bool) -> None:
+        """Save what the page looked like just before Next/Submit was pressed.
+
+        Bounded and never fatal: a screenshot that fails must not cost an
+        application. Written beside the other debug bundles so a run's
+        evidence stays in one place.
+        """
+        debug = getattr(self, "debug", None)
+        page = getattr(self, "page", None)
+        if debug is None or page is None:
+            return
+        try:
+            directory = Path(getattr(debug, "directory", ""))
+            if not str(directory):
+                return
+            directory.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            job_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(
+                getattr(getattr(self, "job", None), "job_id", "") or "no_job"
+            ))[:40]
+            kind = "submit" if final else "next"
+            target = re.sub(r"[^A-Za-z0-9]+", "_", str(label or ""))[:28].strip("_") or kind
+            path = directory / f"{stamp}_{job_id}_before_{kind}{step}_{target}.png"
+            page.screenshot(path=str(path), full_page=True, timeout=6_000)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_capture_before_transition")
+            return
+        print(f"      [SS] {'Submit' if final else 'Next'} öncesi ekran: {path}")
+        obs.event(
+            "form.pre_transition_screenshot",
+            final=bool(final), step=int(step),
+            label=str(label or "")[:120], path=str(path),
+        )
+
     def _fast_post_form_action(self):
         """Find Next/Continue/final Submit in one browser-side DOM pass.
 
@@ -259,7 +296,7 @@ class GenericAdapter(ATSAdapter):
                   };
                   const finalRx=rx('final');
                   const nextRx=rx('next');
-                  const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
+                  const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|(?:' + words.furniture + ')|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
                   // An open modal owns the page. Scanning the whole document
                   // while a dialog covers it aimed at the CTA BEHIND the
                   // overlay - the Workday run reported
@@ -295,11 +332,20 @@ class GenericAdapter(ATSAdapter):
                     const ids=clean([el.getAttribute('data-testid'),el.getAttribute('data-cy'),
                       el.getAttribute('data-qa'),el.getAttribute('data-automation-id'),
                       el.id,el.name].filter(Boolean).join(' '));
+                    // A SITE'S OWN FURNITURE IS NEVER THE APPLICATION'S
+                    // BUTTON. These guards used to be English-only, so
+                    // skivecollege.dk's header search control -- an
+                    // input[type=submit] inside its own form, labelled "Søg"
+                    // -- scored as the final Submit on a page holding no
+                    // application at all. One vocabulary now, every language.
+                    const furnitureRx=new RegExp('(?:' + words.furniture + ')', 'i');
                     const namedSubmit=/submit|apply|application|bewerb|candidat|sollicit/i.test(ids)
-                      && !/search|filter|newsletter|subscribe|log ?in|sign ?in|register|cancel|back|draft|upload|file|remove|delete/i.test(ids);
+                      && !furnitureRx.test(ids)
+                      && !/log ?in|sign ?in|register|cancel|back|draft|upload|file|remove|delete/i.test(ids);
                     const structuralSubmit=(typedSubmit||namedSubmit)
                       && actionText.length<=48
-                      && !/(search|filter|reset|clear|upload|browse|choose file|add another|subscribe|newsletter|job alert|sign ?in|log ?in|sign ?up|register|share|print|download)/i.test(actionText);
+                      && !furnitureRx.test(actionText)
+                      && !/(choose file|add another|sign ?in|log ?in|sign ?up|register|share|print|download)/i.test(actionText);
                     // Oracle Candidate Experience keeps its original sticky
                     // "Apply Now" CTA mounted above the live application. If
                     // the actual Submit action exists anywhere on the rendered
@@ -331,6 +377,7 @@ class GenericAdapter(ATSAdapter):
                     "submit": submit_alternation(),
                     "back": back_alternation(),
                     "decoy": decoy_alternation(),
+                    "furniture": non_application_alternation(),
                 },
             ) or {}
             if not meta.get("found"):
@@ -1436,6 +1483,15 @@ class GenericAdapter(ATSAdapter):
             submit_before = self._snapshot() if submit_like else None
             if submit_like:
                 submitted_once = True
+            # WHAT THE EMPLOYER IS ABOUT TO RECEIVE.
+            #
+            # Everything after this click is either a new step or a sent
+            # application, and neither can be re-examined afterwards. One
+            # full-page shot of the finished form is the only record of what
+            # was actually on screen at the moment it left -- and reading it
+            # is how three wrong answers were found that the log reported as
+            # ✓ (see "The log is not the page").
+            self._capture_before_transition(label, step, final=submit_like)
             self.click_and_wait(action, f"{self.name} step {step}")
 
             if submit_like and submit_before is not None:

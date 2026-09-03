@@ -177,6 +177,16 @@ _FORM_AGENT_ACTION_SYNONYMS: dict[str, str] = {
     "select": "select_option", "choose": "select_option",
     "choose_option": "select_option", "pick": "select_option",
     "pick_option": "select_option", "click_option": "select_option",
+    # Measured on a live Teamtailor form: two independent routes answered
+    # "select_radio" for a Yes/No group and BOTH usable plans were discarded
+    # as unreadable, so the field paid for four more providers to be told the
+    # same thing. The control's shape is the engine's business, not the
+    # model's: naming the widget is still naming the choice.
+    "select_radio": "select_option", "click_radio": "select_option",
+    "radio": "select_option", "select_radio_option": "select_option",
+    "choose_radio": "select_option", "select_dropdown": "select_option",
+    "select_from_dropdown": "select_option", "set_select": "select_option",
+    "select_value": "select_option", "option": "select_option",
     "fill": "fill_text", "type": "fill_text", "input": "fill_text",
     "enter": "fill_text", "write": "fill_text", "set_text": "fill_text",
     "fill_input": "fill_text", "fill_textarea": "fill_text",
