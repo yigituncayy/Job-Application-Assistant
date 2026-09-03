@@ -1,8 +1,10 @@
 {
   "mailbox": {
-    "folders": ["INBOX"],
+    "folders": [
+      "INBOX"
+    ],
     "lookback_days": 14,
-    "max_messages": 400,
+    "max_messages": 800,
     "gmail_query": ""
   },
   "ai": {

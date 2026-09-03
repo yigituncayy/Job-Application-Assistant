@@ -26,7 +26,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "mailbox": {
         "folders": ["INBOX"],
         "lookback_days": 14,
-        "max_messages": 400,
+        "max_messages": 800,
         "gmail_query": "",
     },
     "ai": {
@@ -134,7 +134,7 @@ class MailTriage:
         mailbox = self.config.get("mailbox", {})
         lookback = int(days if days is not None else mailbox.get("lookback_days", 14))
         folders = list(mailbox.get("folders") or ["INBOX"])
-        max_messages = int(mailbox.get("max_messages", 400))
+        max_messages = int(mailbox.get("max_messages", 800))
         gmail_query = str(mailbox.get("gmail_query") or "")
         ai_budget = int(self.config.get("ai", {}).get("max_calls_per_run", 40)) if use_ai else 0
 

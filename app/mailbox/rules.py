@@ -121,12 +121,18 @@ MEETING_HOSTS = (
     "jit.si", "meet.jit.si", "around.co", "hopin.", "riverside.fm",
 )
 
+#: Job offers only. The first version carried the bare words for "contract"
+#: and "offer" in four languages, and every one of them is ordinary commerce:
+#: Microsoft's Turkish terms-of-service update says "Hizmet Sozlesmeniz" and
+#: scored 100 as TEKLIF. German "Angebot" and Dutch "aanbod" head every
+#: marketing mail ever sent. An offer of employment names the employment.
 OFFER_WORDS = (
     "job offer", "offer letter", "we are pleased to offer", "pleased to offer",
-    "employment contract", "offer of employment", "your offer",
-    "vertragsangebot", "arbeitsvertrag", "angebot", "zusage",
-    "aanbod", "arbeidsovereenkomst",
-    "is teklifi", "teklif mektubu", "sozlesme",
+    "employment contract", "offer of employment", "your job offer",
+    "letter of employment", "we would like to offer you the position",
+    "vertragsangebot", "arbeitsvertrag", "stellenangebot", "zusage fur die stelle",
+    "arbeidsovereenkomst", "arbeidscontract", "aanbieding voor de functie",
+    "is teklifi", "teklif mektubu", "is sozlesmesi", "istihdam teklifi",
 )
 
 #: Decisive: these phrases only appear when the answer is no. They outrank an
@@ -226,6 +232,9 @@ NOREPLY_LOCALS = (
     "notification", "notifications", "notify", "mailer", "bounce",
     "automated", "auto", "alerts", "alert", "news", "newsletter",
     "info", "system", "postmaster",
+    # Turkish bulk senders. A bootcamp advertisement from iletisim@ that
+    # promised "Mulakat Garantisi" scored 82 as an interview request.
+    "iletisim", "bilgi", "duyuru", "kampanya", "haber", "eposta", "destek",
     # Marketing's preferred sender names. A recruiter writing about a live
     # application signs with a name; these send to a list.
     "welcome", "hello", "marketing", "promo", "promotions", "campaign",
@@ -548,7 +557,20 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     if question_hit and written_by_a_person:
         vote("RECRUITER", 62, f"question:{question_hit}")
     if not votes and written_by_a_person:
-        vote("RECRUITER", 55, "human_sender")
+        # Deliberately below the report's threshold. This vote means "nothing
+        # matched", which is ignorance, not evidence -- and at 55 it sat right
+        # on the line, so every unrecognised sender became something to look
+        # at. On the real mailbox it produced 104 of the 121 entries above the
+        # threshold: Yapi Kredi and Is Bankasi campaigns, trendyolgo, groq.co,
+        # careerjet -- bulk senders that simply never set List-Unsubscribe.
+        #
+        # A mail with an actual positive signal (a question, an invitation, a
+        # deadline, an action) still clears 55 on its own. One with none stays
+        # below, where the model can still lift it by up to _MAX_LIFT: an
+        # unrecognised human is exactly the case ``should_review`` exists for,
+        # so a real recruiter writing in words this vocabulary does not know
+        # is rescued by the model rather than by a guess here.
+        vote("RECRUITER", 40, "human_sender")
     elif not votes and not written_by_a_person:
         signals.append("bulk_sender")
 
@@ -656,6 +678,21 @@ def _finish(triage: Triage, mail: MailMessage, haystack: str, now: datetime) -> 
         # closed application above an open one.
         triage.score = min(triage.score, _REJECTION_CEILING)
 
+    # The 95-100 band is documented as "you are about to miss something", and
+    # missing something requires a known time. Without this the band was
+    # reachable by stacking: micro1.ai's automated "your application is
+    # incomplete" nags carried an invite phrase and the words "as soon as
+    # possible", which added up to 100 and put five of them above a real
+    # confirmed interview. Wanting attention is not the same as having a clock.
+    if (
+        triage.meeting_at is None
+        and triage.deadline is None
+        and not triage.missed
+        and triage.score > _NO_CLOCK_CEILING
+    ):
+        triage.score = _NO_CLOCK_CEILING
+        triage.signals.append("no_time_known")
+
     triage.score = max(0, min(100, int(triage.score)))
     if not triage.action:
         triage.action = _DEFAULT_ACTION.get(triage.category, "")
@@ -666,6 +703,10 @@ def _finish(triage: Triage, mail: MailMessage, haystack: str, now: datetime) -> 
 
 #: A rejection can score no higher than this, whatever else it contains.
 _REJECTION_CEILING = 25
+
+#: Reserved band. Only a mail with an actual date -- a meeting, a deadline, or
+#: a meeting already missed -- may score above this.
+_NO_CLOCK_CEILING = 94
 
 
 _DEFAULT_ACTION = {

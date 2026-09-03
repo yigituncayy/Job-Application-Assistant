@@ -278,6 +278,21 @@ class MailDatabase:
             )
         )
 
+    def recent(self, *, days: int = 14, limit: int = 2000) -> list[sqlite3.Row]:
+        """Everything triaged in the window, most urgent first.
+
+        The window reads this rather than fetching, so it opens on what is
+        already known and goes to the network only when asked to.
+        """
+        floor = (datetime.now() - timedelta(days=max(1, int(days)))).isoformat()
+        return list(
+            self.conn.execute(
+                "SELECT * FROM messages WHERE sent_at >= ? OR sent_at = '' "
+                "ORDER BY score DESC, sent_at DESC LIMIT ?",
+                (floor, int(limit)),
+            )
+        )
+
     def stats(self) -> dict[str, Any]:
         rows = self.conn.execute(
             "SELECT category, COUNT(*) AS n FROM messages GROUP BY category"

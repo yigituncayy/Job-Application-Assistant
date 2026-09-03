@@ -167,7 +167,14 @@ class ApplyGUI(tk.Tk):
             text="Data Klasörü",
             style="Secondary.TButton",
             command=lambda: self._open_path(ROOT / "data"),
-        ).grid(row=2, column=3, padx=(8, 0), pady=(8,0), sticky="ew")
+        ).grid(row=2, column=3, padx=(8, 0), pady=(8, 0), sticky="ew")
+
+        ttk.Button(
+            controls,
+            text="Gelen Kutusu Triyajı",
+            style="Action.TButton",
+            command=self._open_mail_window,
+        ).grid(row=3, column=0, padx=(0, 8), pady=(8, 0), sticky="ew")
         for col in range(4):
             controls.columnconfigure(col, weight=1)
 
@@ -324,6 +331,24 @@ class ApplyGUI(tk.Tk):
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(
                 "Teknoloji Analizi", f"Pencere açılamadı:\n{type(exc).__name__}: {exc}"
+            )
+
+    def _open_mail_window(self) -> None:
+        """The Gmail triage window. Reused if it is already open."""
+        existing = getattr(self, "_mail_window", None)
+        if existing is not None and existing.winfo_exists():
+            existing.deiconify()
+            existing.lift()
+            existing.focus_set()
+            return
+        try:
+            sys.path.insert(0, str(ROOT))
+            from app.mailbox.gui import MailWindow
+
+            self._mail_window = MailWindow(self)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(
+                "Gelen Kutusu", f"Pencere açılamadı:\n{type(exc).__name__}: {exc}"
             )
 
     def _open_tech_report(self) -> None:
