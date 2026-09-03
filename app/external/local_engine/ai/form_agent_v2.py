@@ -852,6 +852,31 @@ def classify_intent(
     )):
         return "UNKNOWN"
 
+    # AN OPEN INVITATION IS NOT THE NEIGHBOUR'S QUESTION.
+    #
+    # Ashby's last box reads "Aditional Information / Please share anything
+    # else you want us to know" and sits directly under "When can you start a
+    # new role". At 21 characters its own label is below the long-label guard
+    # below, so context claimed it as START_AVAILABILITY and the word
+    # "Immediately" went to a real employer as the applicant's closing remark.
+    #
+    # A box that invites anything at all has no policy answer by definition,
+    # so UNKNOWN is the honest classification: the model writes something
+    # appropriate, or an optional field is skipped.
+    if _contains_any(own, (
+        "additional information", "aditional information", "anything else",
+        "additional comments", "additional details", "additional notes",
+        "other comments", "further information", "further details",
+        "is there anything", "anything you would like", "anything we should",
+        "weitere informationen", "sonstige informationen", "sonstiges",
+        "informations complementaires", "autres informations",
+        "informacion adicional", "otra informacion",
+        "altre informazioni", "ulteriori informazioni",
+        "overige informatie", "aanvullende informatie",
+        "ek bilgi", "eklemek istedik", "baska bir sey",
+    )):
+        return "UNKNOWN"
+
     # V67 OWN-LABEL DOMINANCE.  ATS wrappers often contaminate ``context`` with
     # neighboring questions (Teamtailor put Visa Sponsorship above First Name,
     # causing First Name/Last Name/Email/Phone all to become ``Yes``).  Resolve

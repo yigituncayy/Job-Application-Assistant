@@ -177,6 +177,45 @@ def _parse_history_date(value: str) -> tuple[int, int, int] | None:
     return year, 0, 0
 
 
+def _same_calendar_date(current: str, expected: str) -> bool:
+    """Do two written dates name the same day?
+
+    A date control answers in ITS OWN format. Ashby's picker was given
+    2026-09-03 and re-rendered "09/03/2026" on blur; compared as strings that
+    is a mismatch, so a field that had been filled correctly was reported
+    empty and a required control ended the application.
+
+    "09/03/2026" is 3 September read one way and 9 March read the other, and
+    nothing in the DOM says which. Both readings are accepted, because this
+    is confirming a value we have just written rather than deciding one: the
+    only question is whether the widget kept what it was given.
+
+    A component the source did not state is a wildcard, so a month-only
+    control reporting "09/2026" still confirms a day in September 2026.
+    """
+    want = _parse_history_date(expected)
+    if not want:
+        return False
+    candidates: list[tuple[int, int, int]] = []
+    got = _parse_history_date(current)
+    if got:
+        candidates.append(got)
+    swapped = re.fullmatch(
+        r"\s*(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})\s*", str(current or "")
+    )
+    if swapped:
+        first, second, year = (int(part) for part in swapped.groups())
+        if first <= 12 and second <= 12:
+            candidates.append((year, first, second))
+    for candidate in candidates:
+        if all(
+            left == 0 or right == 0 or left == right
+            for left, right in zip(candidate, want)
+        ):
+            return True
+    return False
+
+
 def _format_history_date_for_field(value: str, field) -> str:
     """Reshape a CV date to the shape THIS control asks for.
 
@@ -8640,6 +8679,9 @@ class FormEngine:
             "text", "email", "url", "password", "textarea", "date"
         }:
             if normalize_text(current) == normalize_text(expected):
+                return True
+            # A date control writes the day back in its own format.
+            if field.kind == "date" and _same_calendar_date(current, expected):
                 return True
             # Ülke/dil/evet-hayır eşdeğerleri her tipte geçerli olmalı.
             if semantically_equivalent(current, expected):
