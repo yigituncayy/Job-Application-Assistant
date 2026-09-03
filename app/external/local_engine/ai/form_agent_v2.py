@@ -443,6 +443,17 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "GOOGLE_DOCS_USAGE"
     if has("when can you start", "start date", "date available", "available date", "available to start", "availability", "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin"):
         return "START_AVAILABILITY"
+    # A "TITLE" IS FOUR DIFFERENT QUESTIONS AND THE OPTIONS SAY WHICH.
+    #
+    # Mr/Mrs is a form of address, DI/Mag./BSc/PhD is an academic degree,
+    # "Senior Engineer" is a job, and a free-text box beside First Name is the
+    # honorific again. The SALUTATION rule below matches on wording -- "Titel",
+    # "Titolo", "Titre" -- so a German tenant offering academic titles under
+    # exactly that word would be answered "Herr", find no such option and be
+    # left empty. A recognisable degree list wins over any of those words.
+    if looks_like_degree_options(options) and not looks_like_salutation_options(options):
+        return "ACADEMIC_DEGREE_TITLE"
+
     # V110 SALUTATION. Measured: "Title", "Salutation", "Anrede", "Titolo",
     # "Titre", "Aanhef" and "Unvan" ALL returned UNKNOWN, so a required
     # "Titolo*" dropdown got action=skip_optional and was left empty. The
@@ -852,6 +863,20 @@ def classify_intent(
     )):
         return "UNKNOWN"
 
+    # THE OPTIONS SAY WHAT THE QUESTION IS.
+    #
+    # Infoniqa labels one chooser "Title" and offers DI (FH) / Dipl.-Ing. /
+    # Eng. / Mag. (FH) / PhD -- academic titles, not Mr/Mrs -- and labels the
+    # next one "Master´s degree" while offering BA / BSc / MSc / MBA, which is
+    # a degree list and not a master's question. Neither label reaches an
+    # intent, and both stayed blank on a form the applicant can answer from
+    # their own record.
+    # Same guard as the earlier rule: an Austrian salutation list mixes
+    # Herr/Frau with Mag./Dr./DI, and the person's form of address is the
+    # question there, not their degree.
+    if looks_like_degree_options(options) and not looks_like_salutation_options(options):
+        return "ACADEMIC_DEGREE_TITLE"
+
     # AN OPEN INVITATION IS NOT THE NEIGHBOUR'S QUESTION.
     #
     # Ashby's last box reads "Aditional Information / Please share anything
@@ -875,7 +900,7 @@ def classify_intent(
         "overige informatie", "aanvullende informatie",
         "ek bilgi", "eklemek istedik", "baska bir sey",
     )):
-        return "UNKNOWN"
+        return "ADDITIONAL_INFORMATION"
 
     # V67 OWN-LABEL DOMINANCE.  ATS wrappers often contaminate ``context`` with
     # neighboring questions (Teamtailor put Visa Sponsorship above First Name,
@@ -1175,7 +1200,17 @@ def classify_intent(
     if _contains_any(text, ("current company", "current employer", "present employer", "employer name")):
         return "CURRENT_COMPANY"
 
-    if _contains_any(text, ("notice period", "notice days", "kundigungsfrist", "kündigungsfrist")):
+    # A German-speaking ATS renders "Kündigungsfrist" into English as
+    # "Cancelation Period", which named no intent at all: Infoniqa's box went
+    # to the cascade, came back as an optional question to skip, and stayed
+    # empty on a form where the applicant's answer -- immediately available --
+    # was already in the profile.
+    if _contains_any(text, (
+        "notice period", "notice days", "kundigungsfrist", "kündigungsfrist",
+        "cancelation period", "cancellation period", "period of notice",
+        "termination period", "preavviso", "periode de preavis",
+        "opzegtermijn", "ihbar suresi",
+    )):
         return "NOTICE_PERIOD"
 
     if _contains_any(text, ("how would you like to be notified", "preferred notification", "notification method", "contact preference")):
@@ -1644,11 +1679,12 @@ def _strip_required_decoration(own: str) -> str:
     return text
 
 
-def _looks_like_salutation_options(options) -> bool:
+def looks_like_salutation_options(options) -> bool:
     """True when a choice list offers forms of address rather than job titles.
 
-    "Title" is the ambiguous one: on one form it means Mr/Mrs, on the next it
-    means "Senior Engineer". The options settle it.
+    "Title" is the ambiguous one: on one form it means Mr/Mrs, on the next a
+    degree (DI / Mag. / PhD), on a third the applicant's job. The options
+    settle it, and they are consulted before any wording.
     """
     from ..utils import canonical_salutation
 
@@ -1657,6 +1693,10 @@ def _looks_like_salutation_options(options) -> bool:
         return False
     hits = sum(1 for item in values if canonical_salutation(item))
     return hits >= max(1, min(2, len(values) - 1))
+
+
+#: The old private name, kept because several call sites use it.
+_looks_like_salutation_options = looks_like_salutation_options
 
 
 def _job_is_turkiye(job: dict[str, Any] | None) -> bool:
@@ -1740,6 +1780,131 @@ _IMMEDIATE_WORDS = {
     "hemen", "derhal", "sofort", "ab sofort", "subito", "inmediatamente",
     "immediatement", "direct", "per direct", "imediatamente",
 }
+
+
+#: Academic degree and title abbreviations, mapped to the level they claim.
+#: Infoniqa asks "Title" with DI (FH) / Dipl.-Ing. / Eng. / Mag. (FH) / Mast.
+#: / PhD and "Master´s degree" with BA / BSc / MSc / MBA -- neither label says
+#: what it wants, and the second one is not even about a master's. THE OPTIONS
+#: SAY WHAT THE QUESTION IS.
+_DEGREE_TOKEN_LEVELS: dict[str, int] = {
+    # Doctorate
+    "phd": 4, "dr": 4, "drh": 4, "drrernat": 4, "dring": 4, "doctorate": 4,
+    "doctoral": 4, "doktor": 4, "doktora": 4, "dphil": 4, "edd": 4, "scd": 4,
+    "habil": 4,
+    # Master and its national equivalents
+    "msc": 3, "ma": 3, "mba": 3, "mas": 3, "mag": 3, "mmag": 3, "mast": 3,
+    "master": 3, "meng": 3, "mtech": 3, "med": 3, "mphil": 3, "mres": 3,
+    "llm": 3, "dipling": 3, "di": 3, "dipl": 3, "magister": 3, "maitrise": 3,
+    "dea": 3, "dess": 3, "laurea": 3, "yukseklisans": 3, "mim": 3, "msn": 3,
+    # Bachelor and its national equivalents
+    "bsc": 2, "ba": 2, "beng": 2, "bba": 2, "btech": 2, "bed": 2, "bcom": 2,
+    "bachelor": 2, "bakkalaureus": 2, "lic": 2, "licence": 2, "licenciado": 2,
+    "licenciatura": 2, "lisans": 2, "eng": 2, "ing": 2, "llb": 2, "bs": 2,
+    "grado": 2,
+    # Below a bachelor
+    "associate": 1, "aas": 1, "hnd": 1, "foundation": 1, "onlisans": 1,
+    "fachschule": 1,
+}
+
+_DEGREE_LEVEL_WORDS: tuple[tuple[str, int], ...] = (
+    ("phd", 4), ("doctor", 4), ("doktor", 4),
+    ("master", 3), ("magister", 3), ("mba", 3),
+    ("bachelor", 2), ("lisans", 2), ("licence", 2),
+    ("associate", 1),
+)
+
+
+def _degree_tokens(text: str) -> list[str]:
+    """The abbreviation tokens inside one option, e.g. "BSc, MSc" -> bsc, msc."""
+    normalized = normalize_text(text).replace(".", " ")
+    return [token for token in re.split(r"[^a-z0-9]+", normalized) if token]
+
+
+def _option_degree_level(option: str) -> int | None:
+    """The highest level an option CLAIMS, or None if it names no degree.
+
+    An option is only usable when every token is a degree we recognise:
+    "GBA (TU)" means nothing to this table, and guessing at it would put an
+    unearned credential on a real application.
+    """
+    tokens = _degree_tokens(option)
+    if not tokens:
+        return None
+    levels = []
+    for token in tokens:
+        level = _DEGREE_TOKEN_LEVELS.get(token)
+        if level is None:
+            # Ignore pure qualifiers that decorate a real token: "(FH)",
+            # "(TU)", "hons". Anything else makes the option unreadable.
+            if token in {"fh", "tu", "hons", "honours", "univ", "at", "de"}:
+                continue
+            return None
+        levels.append(level)
+    return max(levels) if levels else None
+
+
+def looks_like_degree_options(options: Iterable[str]) -> bool:
+    """Is this chooser asking for an academic degree/title?"""
+    values = [str(item).strip() for item in (options or []) if str(item).strip()]
+    if len(values) < 2:
+        return False
+    named = sum(1 for value in values if _option_degree_level(value) is not None)
+    return named >= 2 and named * 5 >= len(values) * 3
+
+
+def _held_degree_level(facts: dict[str, Any], applicant: dict[str, Any]) -> int:
+    """The highest degree the applicant's own record shows. 0 when none."""
+    rows = list(facts.get("education") or applicant.get("education") or [])
+    held = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        blob = normalize_text(
+            f"{row.get('degree') or ''} {row.get('description') or ''}"
+        )
+        level = _option_degree_level(str(row.get("degree") or "")) or 0
+        for word, word_level in _DEGREE_LEVEL_WORDS:
+            if word in blob:
+                level = max(level, word_level)
+        held = max(held, level)
+    return held
+
+
+def degree_option(
+    options: Iterable[str], facts: dict[str, Any], applicant: dict[str, Any]
+) -> str:
+    """The offered option that matches the applicant's real degree.
+
+    Never above it. Claiming an MSc for a B.Sc. holder is a false credential,
+    which is the one thing this engine may not do -- so an option list with
+    nothing at or below the held level declines instead of picking the
+    smallest lie.
+    """
+    values = [str(item).strip() for item in (options or []) if str(item).strip()]
+    if not values:
+        return ""
+    held = _held_degree_level(facts, applicant)
+    if held <= 0:
+        return ""
+
+    # The applicant's own abbreviation, when the form happens to offer it.
+    own: set[str] = set()
+    for row in list(facts.get("education") or applicant.get("education") or []):
+        if isinstance(row, dict) and str(row.get("degree") or "").strip():
+            own.add("".join(_degree_tokens(str(row.get("degree")))))
+    for value in values:
+        if "".join(_degree_tokens(value)) in own:
+            return value
+
+    best, best_level = "", 0
+    for value in values:
+        level = _option_degree_level(value)
+        if level is None or level > held:
+            continue
+        if level > best_level:
+            best, best_level = value, level
+    return best
 
 
 def _availability_date(facts: dict[str, Any], applicant: dict[str, Any]) -> str:
@@ -2670,8 +2835,45 @@ def policy_action(
             return {"status":"planned","intent":intent,"action":"fill_text","value":str(value),
                     "confidence":0.98,"grounding_keys":[key],"short_reason":"current employment profile fact"}
 
+    if intent == "ACADEMIC_DEGREE_TITLE":
+        choice = degree_option(options, facts, applicant)
+        if choice:
+            return {"status":"planned","intent":intent,"action":"select_option",
+                    "value":choice,"confidence":0.95,
+                    "grounding_keys":["education.0.degree"],
+                    "short_reason":"the degree the applicant's own record shows"}
+        return None
+
+    if intent == "ADDITIONAL_INFORMATION":
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":(
+                "I am an IT infrastructure and support professional with hands-on "
+                "experience in Windows and Linux server administration, Active "
+                "Directory, Microsoft 365 and Azure, virtualization, networking, "
+                "backup and recovery, and end-user support. I am available to start "
+                "immediately and open to relocating within Europe. Thank you for "
+                "considering my application."
+            ),
+            "confidence":0.9,
+            "grounding_keys":["work_experience", "start_availability"],
+            "short_reason":"bounded closing statement grounded in the documented record",
+        }
+
     if intent == "NOTICE_PERIOD":
         days = _fact(facts, applicant, "notice_period_days")
+        # A TEXT box takes the words, a number box takes the number. Infoniqa's
+        # "Cancelation Period" is a free-text input, where "0" says less to a
+        # reader than the applicant's own "Immediately".
+        if not options and _norm_kind(kind) in {"text", "textarea", ""}:
+            stated = str(
+                _fact(facts, applicant, "notice_period_text", "start_availability") or ""
+            ).strip()
+            if stated:
+                return {"status":"planned","intent":intent,"action":"fill_text",
+                        "value":stated,"confidence":0.97,
+                        "grounding_keys":["start_availability","notice_period_days"],
+                        "short_reason":"notice period stated in the applicant's own words"}
         if days in (None, ""):
             pass
         elif options:

@@ -373,8 +373,13 @@ def test_two_routes_agreeing_to_skip_an_optional_question_ends_the_cascade():
     rt.build_provider_factory = lambda cfg, transport: (lambda route, model: _Provider())
     try:
         coordinator = rt.RecoveryCoordinator(config, memory=_Memory(), logger=lines.append)
+        # A question with no policy answer at all. "Anything else you would
+        # like us to know?" used to stand here and now has one -- an open
+        # invitation on a real application is answered, not skipped -- which
+        # would make this test pass before the cascade it exists to exercise
+        # is ever reached.
         field = NS(
-            label="Anything else you would like us to know?", kind="textarea",
+            label="Which of our product lines interests you most?", kind="textarea",
             required=False, value="", error="", options=[], context_text="",
         )
         plan = coordinator.resolve_field_action(

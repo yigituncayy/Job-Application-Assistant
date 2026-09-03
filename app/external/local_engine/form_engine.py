@@ -17,6 +17,8 @@ from .ai.form_agent_v2 import (
     classify_intent,
     is_boolean_intent,
     dependency_hint,
+    looks_like_degree_options,
+    looks_like_salutation_options,
     plan_from_profile_object,
     refers_to_prior_employment,
     semantic_compatible,
@@ -326,6 +328,12 @@ class FormEngine:
         self._learning_candidates: dict[str, dict[str, Any]] = {}
         self._operation_attempts: dict[str, int] = {}
         self._deferred_operations: set[str] = set()
+        #: Optional questions the planner DECIDED to leave blank, as opposed
+        #: to ones it merely failed to reach. `_deferred_operations` collects
+        #: both -- a bounded-retry give-up lands there too -- so the coverage
+        #: gate cannot use it to tell "answered by leaving it empty" from
+        #: "never answered". These are the deliberate ones.
+        self._resolved_blank_operations: set[str] = set()
         self._logged_suppressed_operations: set[str] = set()
         self._file_upload_receipts: dict[str, str] = {}
         # Which document the current application STEP is asking for, and the
@@ -413,6 +421,7 @@ class FormEngine:
         self._agent_plan_attempts.clear()
         self._deferred_operations.clear()
         self._unresolved_question_operations.clear()
+        self._resolved_blank_operations.clear()
         self._prefill_decisions.clear()
         self._profile_identity_rescue_attempts.clear()
         self._core_contact_rescue_attempts.clear()
@@ -2696,6 +2705,28 @@ class FormEngine:
             and semantic in FormEngine._TEXT_ONLY_PROFILE_FACTS
         ):
             return ""
+        # A "TITLE" CHOOSER IS ONLY THE HONORIFIC IF IT OFFERS HONORIFICS.
+        #
+        # "Title" is four questions wearing one word: Mr/Mrs, an academic
+        # degree (DI / Mag. / BSc / PhD), a job, or a free-text box beside
+        # First Name. PROFILE-FIRST runs before every planner, so whatever it
+        # claims here nothing else will ever see.
+        #
+        # Infoniqa's "Title" offers DI (FH) / Dipl.-Ing. / Eng. / Mag. (FH) /
+        # Mast. / PhD. This claimed it, went looking for the profile's "Mr"
+        # among those, did not find it, and skipped the field -- so the
+        # planner that knows the applicant's degree never saw it and the box
+        # reached the employer empty.
+        #
+        # A LIST is evidence and a label is not, so a chooser keeps the
+        # honorific only while its options are forms of address. Anything else
+        # -- degrees, job titles, a vocabulary nobody here recognises -- is
+        # released to the intent planner and the cascade, which can still
+        # decline. Free-text "Title" is untouched: with no options to read,
+        # the label beside First Name is the best evidence there is.
+        options = list(getattr(field, "options", None) or [])
+        if semantic == "honorific" and options and not looks_like_salutation_options(options):
+            return ""
         return semantic
 
     @staticmethod
@@ -4207,7 +4238,7 @@ class FormEngine:
                     )
                 if policy_action_name == "skip_optional" and not field.required:
                     ignored_optional.add(field.fingerprint)
-                    self._deferred_operations.add(self._operation_key(field))
+                    self._mark_deliberate_blank(field)
                     print(f"      [FORM-AGENT] policy skip optional: {field.label[:100]}")
                     continue
                 planned = self._agent_plan_answer(policy_plan, field)
@@ -4282,7 +4313,7 @@ class FormEngine:
                         )
                     elif isinstance(plan, dict) and str(plan.get("action") or "").casefold() == "skip_optional" and not field.required:
                         ignored_optional.add(field.fingerprint)
-                        self._deferred_operations.add(self._operation_key(field))
+                        self._mark_deliberate_blank(field)
                         continue
                     elif isinstance(plan, dict) and str(plan.get("action") or "").casefold() == "manual_required":
                         if field.required:
@@ -7015,13 +7046,33 @@ class FormEngine:
                       const resumeRx=/(resume|curriculum vitae|lebenslauf|özgeçmiş|ozgecmis|\bcv\b)/i;
                       const uploadRx=/(upload|choose|attach|browse|drag\s*&?\s*drop|click to upload)/i;
                       const fileNameRx=/[^\s]+\.(pdf|docx?|rtf)\b/i;
+                      // A FILENAME IS NOT ALWAYS TEXT.
+                      //
+                      // innerText never contains an input's value, and Infoniqa
+                      // reads each attachment back into a text box beside its
+                      // "SELECT..." button. A page with the photo, the covering
+                      // letter and the CV all attached therefore looked empty
+                      // here and blocked its own SEND APPLICATION -- twice, with
+                      // the finished form on screen. A native file input holding
+                      // a file is the same proof, and unambiguous.
+                      const attachedWithin=node=>{
+                        if(!node || !node.querySelectorAll) return false;
+                        for(const input of node.querySelectorAll('input')){
+                          if(input.type==='file' && input.files && input.files.length) return true;
+                          if(fileNameRx.test(clean(input.value||''))) return true;
+                        }
+                        return false;
+                      };
                       for(const el of [...document.querySelectorAll('button,[role="button"],label,[tabindex]')].filter(el=>visible(el)&&inApplication(el))){
                         let wrapper=el.parentElement, context=clean(el.innerText||el.textContent||'');
+                        let attached=false;
                         for(let d=0;wrapper && d<4;d++,wrapper=wrapper.parentElement){
                           const t=clean(wrapper.innerText||wrapper.textContent||'');
                           if(t && t.length<900) context += ' ' + t;
+                          if(attachedWithin(wrapper)){ attached=true; break; }
                           if(resumeRx.test(t)) break;
                         }
+                        if(attached) continue;
                         if(!resumeRx.test(context) || !uploadRx.test(context)) continue;
                         if(fileNameRx.test(context)) continue;
                         if(/\*/.test(context) || reqText.test(context)) problems.push('CV / Resume');
@@ -8732,22 +8783,42 @@ class FormEngine:
                   if(type==='checkbox'){
                     value=node.checked ? 'Yes' : '';
                   }else if(type==='radio'){
-                    if(node.name){
-                      const esc=CSS.escape(node.name);
-                      const checked=document.querySelector(
-                        `input[type="radio"][name="${esc}"]:checked`
-                      );
-                      value=clean(
-                        checked?.value
-                        || checked?.getAttribute?.('aria-label')
-                        || checked?.closest?.('label')?.innerText
+                    // THE WORDS ARE THE ANSWER; `value` IS TRANSPORT.
+                    //
+                    // Infoniqa's Sex radios carry
+                    // value="PMPxXPADRSEXxADRSEXIDx0000000001" and say "male"
+                    // only in their <label for>, exactly as Workday's carry
+                    // value="true"/"false". Reading `value` first meant the
+                    // engine could never confirm the option it had just
+                    // clicked, and a correctly answered required field ended
+                    // the application.
+                    const readable = el => {
+                      if (!el) return '';
+                      let named = '';
+                      if (el.id) {
+                        try {
+                          named = clean(
+                            document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.innerText
+                          );
+                        } catch (_) { named = ''; }
+                      }
+                      return clean(
+                        named
+                        || el.getAttribute?.('aria-label')
+                        || el.closest?.('label')?.innerText
                         || ''
                       );
-                    }else{
-                      value=node.checked ? clean(
-                        node.value||node.getAttribute('aria-label')||'Yes'
-                      ) : '';
+                    };
+                    let checked = null;
+                    if(node.name){
+                      const esc=CSS.escape(node.name);
+                      checked=document.querySelector(
+                        `input[type="radio"][name="${esc}"]:checked`
+                      );
+                    }else if(node.checked){
+                      checked=node;
                     }
+                    value=clean(readable(checked) || checked?.value || '');
                   }else if(tag==='select'){
                     const opt=node.options?.[node.selectedIndex];
                     value=clean(opt?.text||opt?.value||node.value||'');
@@ -9537,6 +9608,27 @@ class FormEngine:
             obs.swallowed(_obs_exc, "_relocate_field")
             return None
         return match
+
+    def _mark_deliberate_blank(self, field: DetectedField) -> None:
+        """Record that leaving this optional question empty IS the answer.
+
+        Infoniqa asks for a "Master´s degree" the applicant does not hold and
+        offers an open "Additional Information" box. Two independent routes
+        agreed both should be left alone -- and the coverage gate raised them
+        anyway, because it exempted only optional FILE controls. The form was
+        complete and correct, Next was blocked five rounds running, and the
+        application ended unsent.
+
+        Kept apart from `_deferred_operations`, which also collects fields the
+        engine merely gave up on: those must still block, because nobody
+        decided anything about them.
+        """
+        op_key = self._operation_key(field)
+        self._deferred_operations.add(op_key)
+        self._resolved_blank_operations.add(op_key)
+        unresolved = getattr(self, "_unresolved_question_operations", None)
+        if isinstance(unresolved, set):
+            unresolved.discard(op_key)
 
     def fill_field(self, field: DetectedField, answer: str) -> None:
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first

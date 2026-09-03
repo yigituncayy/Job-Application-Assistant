@@ -208,6 +208,32 @@ class GenericAdapter(ATSAdapter):
             return None
         return None
 
+    #: The page's own locale switcher. It is chrome, not an application
+    #: answer, and it sits on a great many career pages beside nothing else.
+    _PAGE_LANGUAGE_WORDS = (
+        "language", "sprache", "langue", "lingua", "idioma", "taal",
+        "sprak", "kieli", "jezyk", "jazyk", "nyelv", "limba", "dil",
+    )
+
+    @classmethod
+    def _is_page_language_selector(cls, field) -> bool:
+        """Is this control the page's language switcher rather than a question?
+
+        Deliberately narrow: only a chooser, and only when its OWN identity is
+        the bare word. "Which languages do you speak?" is a real question and
+        is longer than the word, so it never matches.
+        """
+        if str(getattr(field, "kind", "")) not in {"select", "combobox"}:
+            return False
+        for source in (
+            getattr(field, "label", ""),
+            getattr(field, "dom_id", ""),
+        ):
+            token = re.sub(r"[^a-z]+", "", str(source or "").casefold())
+            if token and token in cls._PAGE_LANGUAGE_WORDS:
+                return True
+        return False
+
     def _fast_post_form_action(self):
         """Find Next/Continue/final Submit in one browser-side DOM pass.
 
@@ -1323,7 +1349,38 @@ class GenericAdapter(ATSAdapter):
                 r"candidatar|aplikuj|ansok|ansök|sok|søk|sog|søg",
                 label, re.I,
             ))
-            submit_like = hard_submit or (apply_like and bool(substantive_before))
+            # AN "APPLY" IS THE FINAL ACTION ONLY IF THIS PAGE HELD THE
+            # APPLICATION.
+            #
+            # Infoniqa's applyBy.do is a chooser of ROUTES, not a form: "Apply
+            # with online application form / Prefill online application form
+            # with CV / Apply with WhatsApp", and in its own words "you can
+            # upload your personal documents after you've filled..." Its only
+            # controls are a CV upload and the page's language selector, so
+            # `substantive_before` was non-empty, the bare "Apply" was read as
+            # a submit, and the engine spent 24s verifying a submission that
+            # had not happened -- while the real form, two pages of it, was
+            # already on screen behind the wait.
+            #
+            # A document is not an answer and neither is the page's own
+            # language selector. An explicit Submit (`hard_submit`) is
+            # untouched: a page that says it sends the application still does.
+            answer_bearing_before = [
+                field for field in substantive_before
+                if field.kind != "file" and not self._is_page_language_selector(field)
+            ]
+            submit_like = hard_submit or (apply_like and bool(answer_bearing_before))
+            if apply_like and not hard_submit and not answer_bearing_before:
+                print(
+                    f"      [PRE-FORM] '{label[:40]}' bir gönderim değil; bu sayfa "
+                    "yalnızca belge/rota sunuyor, forma geçiliyor"
+                )
+                obs.event(
+                    "form.pre_form_action",
+                    label=str(label)[:120],
+                    controls=len(substantive_before),
+                    url=str(getattr(self.page, "url", ""))[:300],
+                )
             if submit_like:
                 last_dom_issues = self.form.hard_required_dom_issues()
                 last_dom_issues.extend(self.form.application_coverage_issues())

@@ -414,16 +414,43 @@
                   if (named.length === 1) return named[0];
                 }
 
+                // A NAME THE CONTROL CARRIES ITSELF OUTRANKS A GUESS ABOUT
+                // THE LAYOUT.
+                //
+                // Everything below this point infers the label from where the
+                // control sits on the page. Infoniqa's two-column table put
+                // the "Email (repeated)" input far enough from its own cell
+                // that geometry matched the FIRST row instead, and the email
+                // confirmation was extracted as "Sex*" -- another field's
+                // question, which is the one thing a label must never be.
+                //
+                // Its `aria-label="Email (repeated)"` was on the node the
+                // whole time. So a positional guess is accepted only while it
+                // does not CONTRADICT that name; agreement is either one
+                // containing the other, which keeps the visible "Email*" over
+                // the bare "Email" and with it the required asterisk.
+                const ownName = clean(node.getAttribute('aria-label'));
+                const genericName = /^(input|text|field|value|search|select|choose|option|combobox|listbox|dropdown|picker)$/i;
+                const ownIsSpecific = ownName.length >= 3 && !genericName.test(ownName);
+                const agreesWithOwn = text => {
+                  if (!ownIsSpecific) return true;
+                  const mine = norm(ownName), theirs = norm(text);
+                  if (!mine || !theirs) return true;
+                  return mine.includes(theirs) || theirs.includes(mine);
+                };
+
                 // Geometry is evaluated before the broad preceding-sibling
                 // fallback. It covers both modern labels above the control and
                 // legacy two-column rows where the label is to the LEFT. This
                 // prevents a previous row's Name label from being assigned to
                 // the current Email input.
                 const geometric = usableLabelText(geometricLabelFor(node));
-                if (geometric) return geometric;
+                if (geometric && agreesWithOwn(geometric)) return geometric;
 
-                const preceding = precedingQuestionText(node, container);
-                if (usableLabelText(preceding)) return usableLabelText(preceding);
+                const preceding = usableLabelText(precedingQuestionText(node, container));
+                if (preceding && agreesWithOwn(preceding)) return preceding;
+
+                if (ownIsSpecific) return ownName;
 
                 return clean(
                   node.getAttribute('aria-label')
@@ -755,14 +782,24 @@
                 // seven real questions carry the token, the optional self-ID
                 // question does not.
                 try {
-                  const requiredToken = /(^|[\s_-])required([\s_-]|$)/i;
-                  const optionalToken = /(^|[\s_-])(optional|not[-_]?required)([\s_-]|$)/i;
+                  // "mandatory" is the same author marker under another
+                  // house style. Infoniqa writes class="mandatory" on the
+                  // INPUT itself for every obliged field, and the visible
+                  // asterisk lives in a separate table cell -- so a control
+                  // whose own label came from aria-label carried no marker at
+                  // all and eleven required fields read as optional.
+                  const requiredToken = /(^|[\s_-])(required|mandatory)([\s_-]|$)/i;
+                  const optionalToken = /(^|[\s_-])(optional|not[-_]?required|non[-_]?mandatory)([\s_-]|$)/i;
                   const classMarked = element => {
                     const tokens = String(element?.className || '');
                     return Boolean(tokens)
                       && requiredToken.test(tokens)
                       && !optionalToken.test(tokens);
                   };
+                  // A class on the CONTROL is unambiguous: it cannot have
+                  // leaked from a neighbour, so it needs none of the group
+                  // scoping the container marker below does.
+                  if (classMarked(node)) return true;
                   // Scope it the way the visual-star rule below is scoped. A
                   // rich-text editor sits inside the required question's own
                   // container, so an unscoped marker made all twelve of its
