@@ -109,6 +109,31 @@ def html_to_text(html: str) -> str:
     return _BLANK_RE.sub("\n\n", text).strip()
 
 
+_MARKUP_START = re.compile(r"^<(!doctype|\?xml|html|head|body|div|table|center|p|span|font|tbody|tr|td|a|img|style)\b", re.I)
+
+
+def _looks_like_markup(text: str) -> bool:
+    """Does this text/plain part actually contain an HTML document?
+
+    Checked on the bytes rather than the declared Content-Type, because
+    senders get it wrong: jobhound.mt shipped a full document and micro1.ai
+    opened with a bare ``<div style="...">``. The first version only caught a
+    leading ``<!doctype``, so micro1's summary line in the report was
+    ``<div> <div style="margin-bottom: 30px"> <img src=...``.
+
+    Starting with a tag is the reliable signal -- prose that happens to
+    mention ``<b>`` does not begin with it -- with a density check as a
+    second route for markup that starts with a comment or a stray newline.
+    """
+    head = (text or "").lstrip()[:600]
+    if _MARKUP_START.match(head):
+        return True
+    lowered = head.casefold()
+    return lowered.count("<") >= 5 and any(
+        tag in lowered for tag in ("<table", "<div", "<body", "<span", "<td")
+    )
+
+
 def _part_text(part: Message) -> str:
     try:
         payload = part.get_payload(decode=True)
@@ -197,6 +222,12 @@ def parse_message(
     body = "\n\n".join(chunk for chunk in plain_parts if chunk.strip())
     if not body.strip() and html_parts:
         body = "\n\n".join(html_to_text(chunk) for chunk in html_parts)
+    elif _looks_like_markup(body):
+        # Some senders put the HTML document itself in the text/plain part.
+        # Two jobhound.mt mails did, and their one-line summary in the report
+        # was "<!doctype html> <html xmlns=...". Trusting the declared
+        # Content-Type over the actual bytes is what produced that.
+        body = html_to_text(body)
     mail.body = body[:body_limit]
     mail.snippet = " ".join(mail.body.split())[:280]
 

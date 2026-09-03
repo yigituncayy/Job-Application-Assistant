@@ -75,6 +75,8 @@ class RunReport:
     ai_failures: int = 0
     missed: list[TriagedMail] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    #: Why the model stopped answering part way, if it did.
+    ai_note: str = ""
     account: str = ""
     started_at: datetime = field(default_factory=local_now)
 
@@ -140,8 +142,14 @@ class MailTriage:
         reader = self._reader or GmailReader()
         opened_here = self._reader is None
         if opened_here:
+            self.say("Gmail'e baglaniliyor...")
             reader.connect()
         report.account = reader.address
+        self.say(
+            f"AI: {self.reviewer.describe()}"
+            if self.reviewer.available
+            else f"AI kapali ({self.reviewer.error}) - sadece kural motoru"
+        )
 
         try:
             for folder in folders:
@@ -201,40 +209,76 @@ class MailTriage:
             uid_validity=uid_validity,
         )
 
+        already = len(uids) - len(fresh)
+        line = f"{folder}: son {lookback} gunde {len(uids)} e-posta"
+        if already:
+            line += f", {already} tanesi daha once bakilmis"
+        line += f", {len(fresh)} yeni"
+        if len(uids) - already > max_messages:
+            line += f" (en yeni {max_messages} tanesi alinacak)"
+        self.say(line)
+
+        self.say("Bilinen gorusmeler kontrol ediliyor...")
         self._recheck_meetings(reader, folder, uid_validity, report)
 
         if not fresh:
+            self.say("Yeni e-posta yok.")
             return
 
-        mails = reader.fetch(fresh)
-        report.fetched += len(mails)
         now = local_now().replace(tzinfo=None)
+        chunk_size = max(1, int(self.config.get("mailbox", {}).get("fetch_batch", 20)))
+        done = 0
+        ai_wanted = ai_budget > 0 and self.reviewer.available
 
-        for mail in mails:
-            triage = rules.analyze(mail, now=now)
-            if (
-                report.ai_calls < ai_budget
-                and self.reviewer.available
-                and should_review(mail, triage)
-            ):
-                report.ai_calls += 1
-                triage = self.reviewer.review(mail, triage)
-                if triage.ai_error:
-                    report.ai_failures += 1
-            item = TriagedMail(mail=mail, triage=triage)
-            self.db.save(item)
-            report.items.append(item)
-            if triage.missed:
-                report.missed.append(item)
-            obs.event(
-                "mail.triaged",
-                category=triage.category,
-                score=triage.score,
-                source=triage.source,
-                signals=",".join(triage.signals[:8]),
-                sender=mail.from_email,
-                subject=mail.subject[:120],
+        # Fetched and triaged one chunk at a time rather than all-then-all:
+        # progress can be reported truthfully, memory stays bounded whatever
+        # the mailbox size, and a run interrupted half way has already saved
+        # everything it decided.
+        for start in range(0, len(fresh), chunk_size):
+            batch = fresh[start : start + chunk_size]
+            mails = reader.fetch(batch, batch=chunk_size)
+            report.fetched += len(mails)
+
+            for mail in mails:
+                triage = rules.analyze(mail, now=now)
+                wants_ai = should_review(mail, triage)
+                if wants_ai and report.ai_calls < ai_budget and self.reviewer.available:
+                    report.ai_calls += 1
+                    triage = self.reviewer.review(mail, triage)
+                    if triage.ai_error:
+                        report.ai_failures += 1
+                # A mail that deserved a summary and did not get one is left
+                # pending, so a later run re-reads it. Without this the first
+                # rate-limited run files hundreds of mails as "already seen"
+                # and they never get a summary at all. Only marked when the
+                # model was genuinely expected to answer -- otherwise a
+                # machine with no API key would re-download its inbox forever.
+                if wants_ai and ai_wanted and (triage.source == "rules" or triage.ai_error):
+                    triage.ai_pending = True
+                item = TriagedMail(mail=mail, triage=triage)
+                self.db.save(item)
+                report.items.append(item)
+                if triage.missed:
+                    report.missed.append(item)
+                obs.event(
+                    "mail.triaged",
+                    category=triage.category,
+                    score=triage.score,
+                    source=triage.source,
+                    signals=",".join(triage.signals[:8]),
+                    sender=mail.from_email,
+                    subject=mail.subject[:120],
+                )
+
+            done += len(mails)
+            found = len(report.worth_looking_at(55))
+            self.say(
+                f"  {done}/{len(fresh)} incelendi  |  {found} bakmaya deger  "
+                f"|  {report.ai_calls} AI cagrisi"
             )
+            if self.reviewer.stopped_reason and not report.ai_note:
+                report.ai_note = self.reviewer.stopped_reason
+                self.say(f"  NOT: {report.ai_note}")
 
     def _recheck_meetings(
         self, reader: GmailReader, folder: str, uid_validity: int, report: RunReport

@@ -512,6 +512,10 @@ class AccountFlowManager:
                 r"""
                 () => {
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const placeholderRx=/^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|select an option|choose an option|please select|selecteer een optie|kies een optie|selecionar opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|seleccione una opcion|bir secenek sec|seciniz)\s*[-–—_:]*\s*$/i;
+                  const isPlaceholder=v=>placeholderRx.test(
+                    String(v||'').normalize('NFKD').replace(/[̀-ͯ]/g,'')
+                  );
                   const visible=el=>{
                     if(!el) return false;
                     const r=el.getBoundingClientRect(),s=getComputedStyle(el);
@@ -572,6 +576,12 @@ class AccountFlowManager:
                     }else if(tag==='select'){
                       const opt=node.options?.[node.selectedIndex];
                       value=clean(opt?.text||opt?.value||'');
+                      // "- Bitte auswählen -" is an empty selection, not an
+                      // answer. Reported as a value it made a required country
+                      // the engine had never touched look filled, so the
+                      // caller never looked at the options and never learned
+                      // that the applicant's own country was not among them.
+                      if(!clean(opt?.value||'')||isPlaceholder(value)) value='';
                     }else{
                       value=clean(node.value||node.getAttribute?.('aria-valuetext')||node.getAttribute?.('data-value')||node.innerText||'');
                     }
@@ -889,8 +899,22 @@ class AccountFlowManager:
             if not options:
                 continue
             if find_option(wanted, options) is None:
-                return label or key, wanted
+                return self._display_label(label) or key, wanted
         return None
+
+    @staticmethod
+    def _display_label(label: str) -> str:
+        """The human half of an inventory label.
+
+        `labelFor` deliberately concatenates every naming attribute it can
+        find, which is right for matching and wrong for the one line the
+        operator reads: "Land/Region des Wohnorts:* Land/Region des Wohnorts
+        fbclc_country off" says the same thing three times and then names a
+        DOM id. The visible label ends at its colon or asterisk.
+        """
+        text = " ".join(str(label or "").split())
+        head = re.split(r"[:*]", text, maxsplit=1)[0].strip(" -–—")
+        return head or text
 
     def _registration_required_issues(self) -> list[str]:
         """Extractor-independent account pre-submit gate."""
@@ -947,11 +971,19 @@ class AccountFlowManager:
                 """
             ) or []
             emails=[]; passwords=[]
+            # An address only ever lives in a typed field. SuccessFactors'
+            # marketing checkbox is named fbclc_emailEnabled and carries the
+            # value "on", so matching on the hint alone gave three "emails" --
+            # two identical addresses and "on" -- and the run reported an email
+            # confirmation mismatch on a form whose two addresses agreed.
+            textual={"", "text", "email"}
             for row in vals:
                 hint=normalize_text(str(row.get("hint") or ""))
                 typ=str(row.get("type") or "")
                 val=str(row.get("value") or "")
-                if typ=="email" or "email" in hint or "e mail" in hint:
+                if typ in textual and (
+                    typ=="email" or "email" in hint or "e mail" in hint
+                ):
                     emails.append(val)
                 if typ=="password":
                     passwords.append(val)

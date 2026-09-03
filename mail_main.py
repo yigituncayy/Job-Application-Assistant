@@ -98,7 +98,13 @@ def check(config: dict) -> int:
 def run_once(config: dict, args: argparse.Namespace, *, quiet_when_empty: bool = False) -> int:
     db = MailDatabase(DB_PATH)
     try:
-        engine = MailTriage(db, config, ROOT)
+        def progress(text: str) -> None:
+            # flush: a chunked run is slow enough that a buffered stdout would
+            # deliver every line at the end, which is the silence this exists
+            # to remove.
+            print(text, flush=True)
+
+        engine = MailTriage(db, config, ROOT, progress=progress)
         result = engine.run(days=args.days, use_ai=not args.no_ai, refresh=args.refresh)
 
         items = list(result.items)
@@ -132,6 +138,8 @@ def run_once(config: dict, args: argparse.Namespace, *, quiet_when_empty: bool =
                 show_all=args.all,
             )
         )
+        if result.ai_note:
+            print(f"NOT: {result.ai_note}")
         for problem in result.errors:
             print(f"UYARI: {problem}")
 

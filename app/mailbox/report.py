@@ -9,6 +9,7 @@ and never a job alert, no matter how many of those arrived.
 """
 
 import html
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -17,6 +18,45 @@ from .timezones import local_now
 
 BAR = "=" * 78
 THIN = "-" * 78
+
+_SUBJECT_PREFIX = re.compile(r"^\s*(re|fw|fwd|aw|antw|yan|ynt|vs)\s*:\s*", re.I)
+_SUBJECT_NOISE = re.compile(r"[\W\d_]+", re.UNICODE)
+
+
+def _thread_key(item: TriagedMail) -> tuple[str, str]:
+    """What makes two mails 'the same nagging thread'.
+
+    micro1.ai sent "Still interested in moving forward?" four times and
+    "Final reminder to complete your job application" four more, and the real
+    report gave each its own block: eight of the top twenty entries were two
+    messages. Reply prefixes, punctuation and digits are stripped so a
+    reminder series collapses even when it is numbered.
+    """
+    subject = _SUBJECT_PREFIX.sub("", item.mail.subject or "")
+    return (item.mail.from_email, _SUBJECT_NOISE.sub("", subject).casefold()[:70])
+
+
+def collapse_duplicates(items: list[TriagedMail]) -> list[tuple[TriagedMail, int]]:
+    """(representative, how many were folded into it), original order kept.
+
+    The representative is the one already ranked highest, because the list is
+    sorted before this runs -- so a thread is shown at its most urgent, with
+    the repeats counted rather than printed.
+    """
+    seen: dict[tuple[str, str], int] = {}
+    out: list[list] = []
+    for item in items:
+        key = _thread_key(item)
+        if not key[1]:
+            out.append([item, 0])
+            continue
+        index = seen.get(key)
+        if index is None:
+            seen[key] = len(out)
+            out.append([item, 0])
+        else:
+            out[index][1] += 1
+    return [(entry[0], entry[1]) for entry in out]
 
 
 def _when(moment: datetime | None, *, now: datetime | None = None) -> str:
@@ -84,6 +124,10 @@ def console(
         lines.append("")
         return "\n".join(lines)
 
+    folded = collapse_duplicates(items)
+    repeats = {id(item): count for item, count in folded}
+    items = [item for item, _ in folded]
+
     important = [item for item in items if item.triage.score >= min_score]
     rest = [item for item in items if item.triage.score < min_score]
 
@@ -98,25 +142,25 @@ def console(
         lines.append("")
         lines.append("!!! KACIRILMIS / GECMIS GORUSME " + "!" * 44)
         for item in missed:
-            lines.extend(_block(item, now, marker="!!"))
+            lines.extend(_block(item, now, marker="!!", repeats=repeats.get(id(item), 0)))
 
     if urgent:
         lines.append("")
         lines.append(">>> ONCE BUNLARA BAK " + ">" * 54)
         for item in urgent:
-            lines.extend(_block(item, now, marker=">>"))
+            lines.extend(_block(item, now, marker=">>", repeats=repeats.get(id(item), 0)))
 
     if normal:
         lines.append("")
         lines.append("--- BAKMAYA DEGER " + "-" * 58)
         for item in normal:
-            lines.extend(_block(item, now, marker="  "))
+            lines.extend(_block(item, now, marker="  ", repeats=repeats.get(id(item), 0)))
 
     if show_all and rest:
         lines.append("")
         lines.append("... GERISI " + "." * 65)
         for item in rest:
-            lines.extend(_block(item, now, marker="  ", compact=True))
+            lines.extend(_block(item, now, marker="  ", compact=True, repeats=repeats.get(id(item), 0)))
     elif rest:
         lines.append("")
         counts: dict[str, int] = {}
@@ -145,14 +189,16 @@ def console(
     return "\n".join(lines)
 
 
-def _block(item: TriagedMail, now: datetime, *, marker: str = "  ", compact: bool = False) -> list[str]:
+def _block(item: TriagedMail, now: datetime, *, marker: str = "  ",
+           compact: bool = False, repeats: int = 0) -> list[str]:
     mail, triage = item.mail, item.triage
     lines: list[str] = [""]
     received = mail.date.strftime("%d.%m %H:%M") if mail.date else "?"
     unread = "" if mail.seen else " [OKUNMADI]"
     lines.append(f"{marker} [{triage.score:3d}] {_headline(item)}{unread}   {received}")
     lines.append(f"      {_sender(item)}")
-    lines.append(f"      Konu: {mail.subject[:90]}")
+    again = f"   (+{repeats} ayni konuda daha)" if repeats else ""
+    lines.append(f"      Konu: {mail.subject[:90]}{again}")
 
     if compact:
         return lines
@@ -248,7 +294,9 @@ def html_report(
             bits.append('<span class="unread">OKUNMADI</span>')
         bits.append(f'<span class="when">{esc(received)}</span>')
         bits.append("</div>")
-        bits.append(f'<div class="subject">{esc(mail.subject[:160])}</div>')
+        again = repeats.get(id(item), 0)
+        tail = f' <span class="score">+{again} tekrar</span>' if again else ""
+        bits.append(f'<div class="subject">{esc(mail.subject[:160])}{tail}</div>')
         bits.append(f'<div class="from">{esc(_sender(item))} &lt;{esc(mail.from_email)}&gt;</div>')
         if triage.summary:
             bits.append(f'<p class="summary">{esc(triage.summary[:240])}</p>')
@@ -267,6 +315,10 @@ def html_report(
             bits.append('<div class="meta">' + "".join(meta) + "</div>")
         bits.append("</div>")
         return "".join(bits)
+
+    folded = collapse_duplicates(items)
+    repeats = {id(item): count for item, count in folded}
+    items = [item for item, _ in folded]
 
     important = [item for item in items if item.triage.score >= min_score]
     rest = [item for item in items if item.triage.score < min_score]

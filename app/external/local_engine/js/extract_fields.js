@@ -149,7 +149,15 @@
                 const proxy = choiceProxy(node);
                 return Boolean(proxy) && visible(proxy);
               };
-              const placeholderRx = /^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz)\s*[-–—_:]*\s*$/i;
+              const placeholderRx = /^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz)\s*[-–—_:]*\s*$/i;
+              // Accents are not part of the meaning. A German tenant's
+              // "- Bitte auswählen -" is the same empty selection as
+              // "auswahlen", and testing the raw text let that placeholder
+              // count as an answered country -- which is how a required
+              // chooser the engine had never touched looked filled.
+              const isPlaceholder = value => placeholderRx.test(
+                String(value || '').normalize('NFKD').replace(/[̀-ͯ]/g, '')
+              );
               const marketingRx = /(follow .*page|stay up to date|newsletter|marketing|promotional|job alerts|job notifications|email updates|receive emails|send me emails|email me|email communications|sms updates|text messages)/i;
               const resumeRx = /\.(pdf|docx?|rtf)\b/i;
 
@@ -661,7 +669,7 @@
                   || node?.innerText
                   || ''
                 );
-                if (direct && !placeholderRx.test(direct)) return direct;
+                if (direct && !isPlaceholder(direct)) return direct;
 
                 // ARIA-compliant custom comboboxes: the selected/active option
                 // may live in a controlled listbox rather than on the button/input.
@@ -675,13 +683,13 @@
                     '[aria-selected="true"],[data-selected="true"],[data-state="checked"],[data-state="selected"]'
                   );
                   const text = clean(selected?.innerText || selected?.textContent || '');
-                  if (text && !placeholderRx.test(text)) return text;
+                  if (text && !isPlaceholder(text)) return text;
                 }
                 const activeId = node?.getAttribute?.('aria-activedescendant');
                 if (activeId) {
                   const active = document.getElementById(activeId);
                   const text = clean(active?.innerText || active?.textContent || '');
-                  if (text && !placeholderRx.test(text)) return text;
+                  if (text && !isPlaceholder(text)) return text;
                 }
 
                 // Framework-specific renderers (Workday/React/Material/etc.)
@@ -699,7 +707,7 @@
                 for (const el of local) {
                   if (el.closest?.('[role="listbox"],[role="menu"]')) continue;
                   const text = clean(el.value || el.innerText || el.textContent || '');
-                  if (text && !placeholderRx.test(text)) return text;
+                  if (text && !isPlaceholder(text)) return text;
                 }
                 return '';
               };
@@ -1274,10 +1282,10 @@
                     selected: Boolean(option.selected)
                   }));
                   options = optionRows
-                    .filter(option => option.value && !option.disabled && !placeholderRx.test(option.text))
+                    .filter(option => option.value && !option.disabled && !isPlaceholder(option.text))
                     .map(option => option.text);
                   const selected = optionRows.find(option => option.selected);
-                  value = selected && selected.value && !placeholderRx.test(selected.text) ? selected.text : '';
+                  value = selected && selected.value && !isPlaceholder(selected.text) ? selected.text : '';
                 } else if (kind === 'checkbox') {
                   const checked = node.matches('input') ? Boolean(node.checked) : node.getAttribute('aria-checked') === 'true';
                   value = checked ? 'Yes' : '';

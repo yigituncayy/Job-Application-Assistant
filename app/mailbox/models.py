@@ -125,6 +125,11 @@ class Triage:
     source: str = "rules"          # rules | rules+ai | ai
     ai_confidence: float = 0.0
     ai_error: str = ""
+    #: True when this mail deserved a model call and did not get a usable one
+    #: -- budget spent, provider rate limited, response unparseable.  A later
+    #: run re-reads it, because otherwise the mail is filed as "already seen"
+    #: and never gets the summary it was owed.
+    ai_pending: bool = False
 
     @property
     def rank(self) -> tuple[int, int]:
@@ -149,6 +154,7 @@ class Triage:
             "missed": int(self.missed),
             "source": self.source,
             "ai_confidence": self.ai_confidence,
+            "ai_pending": int(self.ai_pending),
         }
 
 

@@ -49,11 +49,39 @@ def fold(text: str) -> str:
     return re.sub(r"\s+", " ", stripped)
 
 
-def _hit(haystack: str, needles: tuple[str, ...]) -> str:
+#: One compiled alternation per vocabulary table, built on first use.
+_PATTERN_CACHE: dict[int, "re.Pattern[str]"] = {}
+
+
+def _compile(needles: tuple[str, ...]) -> "re.Pattern[str]":
+    parts = []
     for needle in needles:
-        if needle in haystack:
-            return needle
-    return ""
+        escaped = re.escape(needle)
+        # Anchor only against word characters, so "take-home" and "e-sign"
+        # still match at their real edges.
+        if needle[:1].isalnum():
+            escaped = r"\b" + escaped
+        if needle[-1:].isalnum():
+            escaped = escaped + r"\b"
+        parts.append(escaped)
+    return re.compile("|".join(parts))
+
+
+def _hit(haystack: str, needles: tuple[str, ...]) -> str:
+    """First vocabulary entry present in the text, as a whole word.
+
+    Plain ``in`` was the first implementation and it was wrong in a way only a
+    real mailbox shows: the German "termin" is inside the English "determine",
+    so an OpenRouter welcome mail was filed as an interview request. "visa"
+    inside a Swedish sentence and "eksik" inside longer Turkish words did the
+    same. Every needle here is a word or a phrase, never a fragment.
+    """
+    pattern = _PATTERN_CACHE.get(id(needles))
+    if pattern is None:
+        pattern = _compile(needles)
+        _PATTERN_CACHE[id(needles)] = pattern
+    match = pattern.search(haystack)
+    return match.group(0) if match else ""
 
 
 # --------------------------------------------------------------------------
@@ -101,20 +129,31 @@ OFFER_WORDS = (
     "is teklifi", "teklif mektubu", "sozlesme",
 )
 
+#: Decisive: these phrases only appear when the answer is no. They outrank an
+#: ACTION word, because a rejection that also says "please confirm your data"
+#: is still a rejection -- atg-europe's scored 86 as ISLEM GEREKIYOR.
 REJECTION_WORDS = (
     "not be moving forward", "not moving forward", "will not be proceeding",
     "decided not to proceed", "not to proceed with your", "unable to proceed",
-    "other candidates", "another candidate", "more closely match",
-    "closer match", "was not successful", "were not successful",
-    "not selected", "cannot offer you", "regret to inform",
+    "was not successful", "were not successful", "not selected",
+    "cannot offer you", "regret to inform", "no longer under consideration",
     "we have decided to move forward with", "we have decided not to",
-    "no longer under consideration",
-    "position has been filled", "keep your cv on file", "keep your details on file",
-    "leider", "absage", "abgelehnt", "nicht weiter", "andere kandidaten",
-    "eine andere bewerberin", "einen anderen bewerber",
+    "position has been filled", "more closely match", "closer match",
+    "leider", "absage", "abgelehnt", "nicht weiter",
+    "eine andere bewerberin", "einen anderen bewerber", "andere kandidaten",
     "helaas", "afwijzing", "andere kandidaat", "niet verder",
-    "olumsuz", "maalesef", "uygun bulunmadi", "degerlendirmeye alinamadi",
+    "olumsuz", "uygun bulunmadi", "degerlendirmeye alinamadi",
     "basvurunuz olumsuz", "devam etmeme karari",
+)
+
+#: Suggestive only. "other candidates" appears in "we are also speaking with
+#: other candidates this week", and "maalesef" starts as many apologies as
+#: refusals, so these lose to a concrete ACTION rather than outranking it.
+REJECTION_HINTS = (
+    "other candidates", "another candidate",
+    "keep your cv on file", "keep your details on file",
+    "thank you for your interest in",
+    "maalesef",
 )
 
 REJECTION_SUBJECT_WORDS = (
@@ -140,7 +179,12 @@ ACTION_WORDS = (
     "please upload", "action required", "we need", "required document",
     "missing document", "complete your profile", "finish your application",
     "sign the", "e-sign", "docusign", "verify your", "reference check",
-    "background check", "work permit", "visa", "questionnaire",
+    "background check", "work permit", "questionnaire",
+    # Bare "visa" matched a LinkedIn newsletter sponsored by the card
+    # company and scored it 80. The word only means an action when it
+    # names the thing being asked for.
+    "visa sponsorship", "work visa", "visa requirement", "visa status",
+    "vize sponsorlugu", "calisma vizesi",
     "bitte bestatigen", "bitte ausfullen", "unterlagen", "erforderlich",
     "graag bevestigen", "gelieve", "invullen",
     "tamamlayin", "doldurun", "onaylayin", "belge", "evrak", "eksik",
@@ -182,6 +226,11 @@ NOREPLY_LOCALS = (
     "notification", "notifications", "notify", "mailer", "bounce",
     "automated", "auto", "alerts", "alert", "news", "newsletter",
     "info", "system", "postmaster",
+    # Marketing's preferred sender names. A recruiter writing about a live
+    # application signs with a name; these send to a list.
+    "welcome", "hello", "marketing", "promo", "promotions", "campaign",
+    "offers", "deals", "digest", "updates", "billing", "store", "shop",
+    "membership", "community", "events", "webinar",
 )
 
 #: Sender domains whose mail is almost never a personal message.
@@ -427,6 +476,7 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
             signals.append(signal)
 
     rejection_hit = _hit(haystack, REJECTION_WORDS)
+    rejection_hint = "" if rejection_hit else _hit(haystack, REJECTION_HINTS)
     meeting_hit = _hit(haystack, MEETING_WORDS)
     invite_hit = _hit(haystack, INVITE_WORDS)
     offer_hit = _hit(haystack, OFFER_WORDS)
@@ -439,27 +489,68 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     if offer_hit and not rejection_hit:
         vote("OFFER", 92, f"offer:{offer_hit}")
     if rejection_hit:
-        vote("REJECTION", 70, f"rejection:{rejection_hit}")
-    if meeting_link:
+        # Above ACTION's 74 on purpose: "we regret to inform you... please
+        # confirm your details are up to date" is a rejection with an
+        # instruction in it, and it scored 86 as ISLEM GEREKIYOR.
+        vote("REJECTION", 78, f"rejection:{rejection_hit}")
+    elif rejection_hint:
+        vote("REJECTION", 60, f"rejection_hint:{rejection_hint}")
+    # A Zoom link in bulk mail from a job board is a webinar advertisement,
+    # not an appointment. Kariyer.net's marketing mail scored 96 and sat one
+    # line below a real confirmed interview because a link plus a date in the
+    # text was treated as somebody's calendar.
+    personal = not bulk and not (mail.list_unsubscribe and machine)
+    # Two different questions, deliberately not one test.
+    #
+    # "Is this link credible as an appointment?" tolerates a List-Unsubscribe
+    # header, because an ATS sends real interview invitations through the same
+    # bulk plumbing it sends everything else -- a Greenhouse invite with a
+    # Calendly link must survive.
+    #
+    # "Did a person write to me?" does not tolerate it at all. Nobody
+    # unsubscribes from a colleague, and this is the vote marketing was
+    # winning: temu@ and welcome@ scored 67 as RECRUITER.
+    written_by_a_person = personal and not mail.list_unsubscribe
+    if meeting_link and personal:
         vote("MEETING", 90, "meeting_link")
         triage.meeting_link = meeting_link
-    if scheduling_link:
+    elif meeting_link:
+        signals.append("bulk_meeting_link")
+    if scheduling_link and personal:
         vote("INTERVIEW", 88, "scheduling_link")
         triage.meeting_link = triage.meeting_link or scheduling_link
-    if meeting_hit and invite_hit and not rejection_hit:
-        vote("INTERVIEW", 86, f"invite:{invite_hit}")
-    elif meeting_hit and not rejection_hit:
-        vote("INTERVIEW", 70, f"meeting_word:{meeting_hit}")
+
+    # "We have received your application and will schedule a call if there is
+    # a fit" is an acknowledgement that happens to contain an invite word.
+    # Two ATS auto-replies scored 92 as interview requests on the first real
+    # run. A real invitation carries a link or a calendar part; boilerplate
+    # does not.
+    invite_is_boilerplate = bool(ack_hit) and not (scheduling_link or meeting_link)
+    if not rejection_hit and not invite_is_boilerplate:
+        if meeting_hit and invite_hit:
+            vote("INTERVIEW", 86, f"invite:{invite_hit}")
+        elif meeting_hit:
+            vote("INTERVIEW", 70, f"meeting_word:{meeting_hit}")
+    elif invite_is_boilerplate and (meeting_hit or invite_hit):
+        signals.append("invite_words_in_acknowledgement")
     if action_hit:
         vote("ACTION", 74, f"action:{action_hit}")
     if ack_hit:
         vote("UPDATE", 34, f"acknowledged:{ack_hit}")
     if alert_hit:
         vote("ALERT", 30, f"alert:{alert_hit}")
-    if question_hit and not machine:
+    # A List-Unsubscribe header is a declaration that this was sent to a list.
+    # Treating it as bulk only when the local part also looked automated let
+    # marketing through the back door: temu@, welcome@openrouter.ai and
+    # welcome@cerebras.net each scored 67-74 as "a recruiter wrote to you",
+    # one of them on the strength of the subject "What Can you Build with
+    # Cerebras?" matching a question phrase. Nobody unsubscribes from a person.
+    if question_hit and written_by_a_person:
         vote("RECRUITER", 62, f"question:{question_hit}")
-    if not votes and not machine and not bulk:
+    if not votes and written_by_a_person:
         vote("RECRUITER", 55, "human_sender")
+    elif not votes and not written_by_a_person:
+        signals.append("bulk_sender")
 
     if votes:
         # Highest weight wins; ties fall to the more urgent category because
@@ -471,20 +562,34 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         triage.category, triage.score = "OTHER", 25
 
     # -- adjustments -------------------------------------------------------
+    # Caps are collected rather than applied as they are found: the unread
+    # bonus runs after them, so a newsletter capped at 25 came out at 31 and
+    # a job alert capped at 12 came out at 18. A ceiling is only a ceiling if
+    # nothing is added on top of it.
+    ceiling = 100
+
     if deadline_hit and triage.category not in ("REJECTION", "ALERT"):
         triage.score += 10
         signals.append(f"deadline:{deadline_hit}")
 
     if triage.category in ("ALERT", "OTHER") and (mail.list_unsubscribe and machine):
-        triage.score = min(triage.score, 12)
+        ceiling = min(ceiling, 12)
         signals.append("bulk_mail")
     elif mail.list_unsubscribe and machine and triage.category == "UPDATE":
         triage.score -= 8
         signals.append("bulk_update")
 
     if bulk and triage.category in ("ALERT", "OTHER", "UPDATE"):
-        triage.score = min(triage.score, 20)
+        ceiling = min(ceiling, 20)
         signals.append(f"job_board:{mail.sender_domain}")
+
+    # Newsletter vocabulary in bulk mail caps everything except a real
+    # appointment. A LinkedIn innovation bulletin scored 80 as ISLEM GEREKIYOR
+    # because it mentioned a sponsor by a name that was also an action word:
+    # the newsletter signal was present and simply lost the vote.
+    if alert_hit and not personal and triage.category not in ("MEETING", "INTERVIEW", "OFFER"):
+        ceiling = min(ceiling, 25)
+        signals.append("bulk_newsletter")
 
     if ats:
         signals.append(f"ats:{mail.sender_domain}")
@@ -499,7 +604,11 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
 
     if not machine and not bulk and triage.category in ("INTERVIEW", "ACTION", "RECRUITER", "OFFER"):
         triage.score += 6
-        signals.append("human_sender")
+        # vote() already records it when a human sender is what produced the
+        # category at all; the bonus is separate from the vote, so without
+        # this the signal list printed "human_sender" twice.
+        if "human_sender" not in signals:
+            signals.append("human_sender")
 
     if not mail.seen and triage.category not in ("ALERT",):
         triage.score += 6
@@ -507,6 +616,8 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     if mail.answered:
         triage.score -= 12
         signals.append("already_answered")
+
+    triage.score = min(triage.score, ceiling)
 
     # A date in prose only counts when the mail is about meeting or a deadline.
     if triage.category in ("MEETING", "INTERVIEW", "ACTION") and not triage.meeting_at:

@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS messages (
     missed         INTEGER NOT NULL DEFAULT 0,
     source         TEXT NOT NULL DEFAULT '',
     ai_confidence  REAL NOT NULL DEFAULT 0,
+    ai_pending     INTEGER NOT NULL DEFAULT 0,
     first_seen_at  TEXT NOT NULL DEFAULT '',
     updated_at     TEXT NOT NULL DEFAULT '',
     reported_at    TEXT NOT NULL DEFAULT ''
@@ -75,7 +76,22 @@ class MailDatabase:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        """Add columns to a store written by an earlier version.
+
+        The first real run had already created this file before ai_pending
+        existed, and deleting a user's triage history to add a column is not
+        an acceptable upgrade path.
+        """
+        have = {row[1] for row in self.conn.execute("PRAGMA table_info(messages)")}
+        for name, ddl in (
+            ("ai_pending", "ALTER TABLE messages ADD COLUMN ai_pending INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if name not in have:
+                self.conn.execute(ddl)
 
     def close(self) -> None:
         try:
@@ -123,7 +139,8 @@ class MailDatabase:
         meaningless, which is why it is part of the key.
         """
         rows = self.conn.execute(
-            "SELECT uid FROM messages WHERE folder=? AND uid_validity=? AND uid > 0",
+            "SELECT uid FROM messages WHERE folder=? AND uid_validity=? AND uid > 0 "
+            "AND ai_pending=0",
             (folder, int(uid_validity)),
         ).fetchall()
         return {int(row["uid"]) for row in rows}
@@ -172,13 +189,13 @@ class MailDatabase:
                 message_id, uid, folder, uid_validity, subject, from_name,
                 from_email, sent_at, seen, snippet, category, score, signals,
                 summary, action, company, role, deadline, meeting_at,
-                meeting_link, missed, source, ai_confidence,
+                meeting_link, missed, source, ai_confidence, ai_pending,
                 first_seen_at, updated_at, reported_at
             ) VALUES (
                 :message_id, :uid, :folder, :uid_validity, :subject, :from_name,
                 :from_email, :sent_at, :seen, :snippet, :category, :score, :signals,
                 :summary, :action, :company, :role, :deadline, :meeting_at,
-                :meeting_link, :missed, :source, :ai_confidence,
+                :meeting_link, :missed, :source, :ai_confidence, :ai_pending,
                 :first_seen_at, :updated_at, :reported_at
             )
             ON CONFLICT(message_id) DO UPDATE SET
@@ -196,6 +213,7 @@ class MailDatabase:
                 missed=excluded.missed,
                 source=excluded.source,
                 ai_confidence=excluded.ai_confidence,
+                ai_pending=excluded.ai_pending,
                 updated_at=excluded.updated_at
             """,
             {

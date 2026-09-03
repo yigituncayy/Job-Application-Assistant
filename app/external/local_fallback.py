@@ -723,6 +723,34 @@ class LocalFallbackProcessor:
             print(f"[FORM-AGENT] boundary error: {type(exc).__name__}: {exc}")
             return None
 
+    @staticmethod
+    def _manual_state_signature(code: str, message: str, adapter: Any) -> str:
+        """What "nothing has changed since we last asked for help" means.
+
+        The checkpoint alone is too coarse -- the same code is raised while the
+        operator is halfway through fixing the page -- so the live form goes
+        into the signature too: each control's key, its current value and any
+        validation error it is showing. A person typing in the browser moves
+        this; a page nobody is touching does not.
+
+        Signing nothing (an unreadable form) returns "", which the caller
+        treats as a change: the benefit of the doubt belongs to the operator.
+        """
+        try:
+            fields = list(adapter.form.extract_fields())
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_manual_state_signature")
+            return ""
+        if not fields:
+            return ""
+        parts = [str(code or ""), " ".join(str(message or "").split())[:200]]
+        for field in fields:
+            parts.append(
+                f"{getattr(field, 'key', '')}|{getattr(field, 'value', '')}"
+                f"|{getattr(field, 'error', '')}|{getattr(field, 'valid', True)}"
+            )
+        return stable_hash(*parts)
+
     def _record_manual_form_corrections(
         self,
         adapter: Any,
@@ -1635,6 +1663,19 @@ class LocalFallbackProcessor:
             max_technical = int(self.local_cfg.get("technical_retry_attempts", 2))
             manual_attempt = 0
             technical_attempt = 0
+            # An UNATTENDED re-analysis that finds the same page in the same
+            # state cannot reach a different answer, and the loop had no end:
+            # a SuccessFactors registration form whose country list has no
+            # Türkiye asked for help, waited 20s, re-analysed, failed
+            # identically and beeped again -- for as long as the operator was
+            # away from the machine. These count the rounds where BOTH the
+            # human and the page stayed silent; an ENTER or any change on the
+            # page resets them, because then something really is happening.
+            idle_manual_rounds = 0
+            idle_manual_signature = ""
+            max_idle_manual_rounds = max(
+                1, int(self.local_cfg.get("manual_idle_rounds_before_skip", 3))
+            )
 
             # V64: a recoverable/manual checkpoint owns the current tab until
             # success or an EXPLICIT user skip. Never silently advance to the
@@ -2173,6 +2214,25 @@ class LocalFallbackProcessor:
                         technical_attempt = 0
                         manual_attempt += 1
                         continue
+                    if not getattr(exc, "recoverable", True):
+                        # recoverable=False is the raising code saying that
+                        # trying again cannot help. A German tenant's residence
+                        # list holds 246 countries and no Türkiye; waiting
+                        # twenty seconds and re-reading it produces the same
+                        # 246. Security challenges are the case where a human
+                        # really does clear it in the browser, and they were
+                        # handled above.
+                        obs.event(
+                            "job.unrecoverable_checkpoint",
+                            level="WARNING",
+                            code=checkpoint_code,
+                            message=str(exc)[:300],
+                        )
+                        print(
+                            "[MANUAL-ASSIST] bu engel yeniden denemeyle "
+                            "aşılamaz; ilan burada bırakılıyor."
+                        )
+                        return False
                     try:
                         manual_before_fields = list(adapter.form.extract_fields())
                     except Exception:
@@ -2188,10 +2248,45 @@ class LocalFallbackProcessor:
                         print("[MANUAL-ASSIST] explicit :skip received; current job skipped.")
                         return False
                     if raw is None:
-                        print("[MANUAL-ASSIST] timeout => SKIP DEĞİL; aynı ilan canlı DOM ile yeniden analiz ediliyor.")
+                        signature = self._manual_state_signature(
+                            checkpoint_code, str(exc), adapter
+                        )
+                        if signature and signature == idle_manual_signature:
+                            idle_manual_rounds += 1
+                        else:
+                            idle_manual_rounds = 1
+                            idle_manual_signature = signature
+                        if idle_manual_rounds >= max_idle_manual_rounds:
+                            reason = (
+                                f"{exc} — sayfa {idle_manual_rounds} turdur "
+                                "değişmedi ve kimse müdahale etmedi"
+                            )
+                            self.tracking_db.set_status(
+                                job_id, "LOCAL_MANUAL_REQUIRED", reason
+                            )
+                            obs.event(
+                                "job.manual_loop_abandoned",
+                                level="WARNING",
+                                code=checkpoint_code,
+                                rounds=idle_manual_rounds,
+                                message=str(exc)[:300],
+                            )
+                            print(
+                                f"[MANUAL-ASSIST] {idle_manual_rounds} tur boyunca "
+                                "ne sayfa ne de kullanıcı değişti; bu ilan burada "
+                                "bırakılıyor (durum kaydedildi)."
+                            )
+                            return False
+                        print(
+                            "[MANUAL-ASSIST] timeout => SKIP DEĞİL; aynı ilan canlı "
+                            f"DOM ile yeniden analiz ediliyor ({idle_manual_rounds}/"
+                            f"{max_idle_manual_rounds})."
+                        )
                     else:
                         print("[MANUAL-ASSIST] user requested re-analysis; same job continues.")
                         manual_attempt += 1
+                        idle_manual_rounds = 0
+                        idle_manual_signature = ""
                     if manual_before_fields:
                         self._record_manual_form_corrections(
                             adapter, manual_before_fields, job, str(job_id), page

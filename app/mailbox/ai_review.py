@@ -262,9 +262,13 @@ class MailReviewer:
         return self.model is not None
 
     def describe(self) -> str:
-        if not self.available:
-            return f"kapali ({self.error})"
-        return self.model.describe()
+        # ``available`` is overridable and need not agree with ``model``, so
+        # this must not dereference one on the strength of the other: a
+        # progress line is the last thing that should be able to end a run.
+        if self.model is None:
+            return f"kapali ({self.error})" if not self.available else "hazir"
+        prefix = "yedek: " if self._used_fallback else ""
+        return prefix + self.model.describe()
 
     def _client(self):
         if self.provider is not None:
