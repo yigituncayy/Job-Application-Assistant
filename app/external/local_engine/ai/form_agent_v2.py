@@ -1709,6 +1709,42 @@ def _fact(facts: dict[str, Any], applicant: dict[str, Any], *keys: str) -> Any:
     return None
 
 
+_IMMEDIATE_WORDS = {
+    "immediately", "immediate", "now", "asap", "as soon as possible",
+    "available immediately", "immediately available", "right away", "at once",
+    "hemen", "derhal", "sofort", "ab sofort", "subito", "inmediatamente",
+    "immediatement", "direct", "per direct", "imediatamente",
+}
+
+
+def _availability_date(facts: dict[str, Any], applicant: dict[str, Any]) -> str:
+    """The applicant's start availability as an ISO date, or "".
+
+    A picker cannot take "Immediately"; it takes a day. That day is today plus
+    the documented notice period -- zero for someone immediately available --
+    and an explicit date already in the profile is used verbatim. Anything the
+    profile expresses some other way returns "" and falls through to the model
+    or the applicant rather than being guessed into a commitment.
+    """
+    from datetime import date, timedelta
+
+    explicit = str(_fact(facts, applicant, "start_date", "available_from") or "").strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", explicit):
+        return explicit
+
+    stated = normalize_text(_fact(facts, applicant, "start_availability", "notice_period_text") or "")
+    days = _fact(facts, applicant, "notice_period_days")
+    if stated in _IMMEDIATE_WORDS:
+        days = 0 if days in (None, "") else days
+    if days in (None, ""):
+        return ""
+    try:
+        offset = max(0, int(float(days)))
+    except (TypeError, ValueError):
+        return ""
+    return (date.today() + timedelta(days=offset)).isoformat()
+
+
 # V74 country-local, deliberately low annual-gross targets, and the location
 # aliases that resolve a role to one of them. Both tables moved to
 # app/country_pay.py so the Easy Apply path reads the same figures instead of
@@ -1959,6 +1995,21 @@ def policy_action(
                 "short_reason":"application privacy/data-processing consent policy"}
 
     if intent == "START_AVAILABILITY":
+        # A DATE CONTROL CANNOT BE ANSWERED WITH A WORD.
+        #
+        # Ashby asks "When can you start a new role" through a date picker.
+        # The profile's own answer is "Immediately", which is the right thing
+        # to type into a text box and is discarded by a picker -- so a
+        # required field failed twice and stopped the run. The same fact
+        # expressed as a date is the applicant's notice period counted from
+        # today: zero days for someone immediately available.
+        if _norm_kind(kind) == "date":
+            start = _availability_date(facts, applicant)
+            if start:
+                return {"status":"planned","intent":intent,"action":"fill_text",
+                        "value":start,"confidence":0.96,
+                        "grounding_keys":["start_availability","notice_period_days"],
+                        "short_reason":"profile availability expressed as a date"}
         value = _fact(facts, applicant, "start_availability", "notice_period_text")
         if value not in (None, ""):
             return {"status":"planned","intent":intent,"action":"fill_text","value":str(value),

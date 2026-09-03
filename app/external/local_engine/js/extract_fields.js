@@ -1232,6 +1232,25 @@
                 const urlHintRx = /(^|\b)(url|website|web site|linkedin|portfolio|homepage|profil url|profile url)(\b|$)/i;
                 const postalHintRx = /(^|\b)(postal code|postcode|post code|zip code|zip|plz|postleitzahl|code postal|codice postale|c[oó]digo postal|codigo postal|kod pocztowy|poštovní směrovací číslo|psc|postnummer|postinumero|pasta indekss|pašto kodas|pasto kodas)(\b|$)/i;
                 const dateHintRx = /(^|\b)(date of birth|birth date|birthday|dob|geburtsdatum|fecha de nacimiento|date de naissance|data di nascita|geboortedatum|mm\s*\/\s*dd\s*\/\s*yyyy|dd\s*\/\s*mm\s*\/\s*yyyy)(\b|$)/i;
+                // THE WIDGET SAYS WHAT THE CONTROL IS, NOT THE QUESTION.
+                // Ashby asks "When can you start a new role" -- no date word in
+                // it anywhere -- through a react-datepicker whose input is a
+                // plain type=text. Classified as text, the field received the
+                // word "Immediately", the picker discarded it, and a required
+                // field stopped the run. Its own class and its wrapper say
+                // date, and typing an ISO date into it works.
+                const datePickerRx = /(^|[\s_-])(date|datepicker|date-?picker|calendar)([\s_-]|$)|react-datepicker|flatpickr|air-datepicker|\bdatepicker\b/i;
+                const datePlaceholderRx = /(^|\b)(pick (a )?date|select (a )?date|choose (a )?date|tarih se[cç]|datum (aus)?w[aä]hlen|s[eé]lectionner une date|seleccionar fecha|scegli una data|dd\s*[.\/-]\s*mm\s*[.\/-]\s*yyyy|mm\s*[.\/-]\s*dd\s*[.\/-]\s*yyyy|yyyy\s*[.\/-]\s*mm\s*[.\/-]\s*dd)(\b|$)/i;
+                const looksLikeDateWidget = (() => {
+                  if (node.tagName !== 'INPUT') return false;
+                  if (datePlaceholderRx.test(clean(node.getAttribute('placeholder')))) return true;
+                  const classes = [
+                    node.getAttribute('class'),
+                    node.parentElement?.getAttribute?.('class'),
+                    node.parentElement?.parentElement?.getAttribute?.('class')
+                  ].filter(Boolean).join(' ');
+                  return datePickerRx.test(classes);
+                })();
 
                 let kind = 'text';
                 if (type === 'password') kind = 'password';
@@ -1250,6 +1269,7 @@
                 else if (type === 'url' || urlHintRx.test(semanticHint)) kind = 'url';
                 else if (dateHintRx.test(semanticHint)) kind = 'date';
                 else if (type === 'date' || type === 'month') kind = 'date';
+                else if (looksLikeDateWidget) kind = 'date';
 
                 // Postal/ZIP codes are identifiers, not quantities. Keep them
                 // string-like even when the site uses inputmode=numeric or a

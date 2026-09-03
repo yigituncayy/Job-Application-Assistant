@@ -8609,6 +8609,23 @@ class FormEngine:
             expected_country = canonical_country_option(expected)
             if expected_country and expected_country == canonical_country_option(current):
                 return True
+            # A LOCATION CHOOSER ANSWERS IN ITS OWN CANONICAL FORM.
+            #
+            # Ashby's Location typeahead was asked for "Istanbul" and committed
+            # "Istanbul, Türkiye" -- its own spelling of the same place. The
+            # verifier called that "exact structured state did not commit",
+            # the engine cleared the field and retried, and a required control
+            # that had been answered correctly ended the application.
+            #
+            # A COMMA is the separator these widgets use for hierarchy
+            # (City, Country / City, State, Country). Nothing else is accepted
+            # here: a dash separates the clauses of a sentence-like option
+            # ("EU citizen - no need to for work permit"), and loosening that
+            # is how an application claims a status it does not hold.
+            if "," in current:
+                head = current.split(",", 1)[0].strip()
+                if head and normalize_text(head) == normalize_text(expected):
+                    return True
             return normalize_text(current) == normalize_text(expected)
 
         # Identity / ordinary textual controls.
