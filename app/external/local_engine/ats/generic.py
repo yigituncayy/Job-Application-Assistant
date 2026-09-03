@@ -296,7 +296,7 @@ class GenericAdapter(ATSAdapter):
                   };
                   const finalRx=rx('final');
                   const nextRx=rx('next');
-                  const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|(?:' + words.furniture + ')|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
+                  const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|\\b(?:' + words.furniture + ')\\b|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
                   // An open modal owns the page. Scanning the whole document
                   // while a dialog covers it aimed at the CTA BEHIND the
                   // overlay - the Workday run reported
@@ -338,7 +338,10 @@ class GenericAdapter(ATSAdapter):
                     // input[type=submit] inside its own form, labelled "Søg"
                     // -- scored as the final Submit on a page holding no
                     // application at all. One vocabulary now, every language.
-                    const furnitureRx=new RegExp('(?:' + words.furniture + ')', 'i');
+                    // Whole words. "ara" is Turkish for search and sits inside
+                    // "separate"; a veto firing on a fragment refuses real
+                    // buttons.
+                    const furnitureRx=new RegExp('\\b(?:' + words.furniture + ')\\b', 'i');
                     const namedSubmit=/submit|apply|application|bewerb|candidat|sollicit/i.test(ids)
                       && !furnitureRx.test(ids)
                       && !/log ?in|sign ?in|register|cancel|back|draft|upload|file|remove|delete/i.test(ids);

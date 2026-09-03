@@ -260,9 +260,26 @@ def non_application_alternation() -> str:
     return _alternation(NON_APPLICATION_WORDS)
 
 
+def non_application_regexes() -> tuple[str, ...]:
+    """WHOLE-WORD patterns for matchers that take an exclude tuple.
+
+    Unlike DECOY_ACTION_WORDS, which are phrases and safe as substrings, these
+    are single words -- and short ones. "ara" is Turkish for search and sits
+    inside "separate"; "sok" sits inside a dozen Scandinavian words. A veto
+    that fires on a fragment would refuse real buttons.
+    """
+    return tuple(
+        r"\b" + re.escape(word).replace(r"\ ", r"\s+") + r"\b"
+        for word in sorted(set(NON_APPLICATION_WORDS))
+    )
+
+
 def is_non_application(label: str) -> bool:
     probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
-    return any(word in probe for word in NON_APPLICATION_WORDS)
+    return any(
+        re.search(r"\b" + re.escape(word) + r"\b", probe)
+        for word in NON_APPLICATION_WORDS
+    )
 
 
 def final_alternation() -> str:

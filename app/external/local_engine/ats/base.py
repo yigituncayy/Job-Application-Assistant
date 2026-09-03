@@ -7,7 +7,11 @@ from abc import ABC, abstractmethod
 
 from playwright.sync_api import Page
 
-from ..action_words import decoy_regexes, next_regexes
+from ..action_words import (
+    decoy_regexes,
+    next_regexes,
+    non_application_regexes,
+)
 from ..answer_engine import AnswerEngine
 from ..config import AppConfig
 from ..database import Database
@@ -811,6 +815,12 @@ class ATSAdapter(ABC):
                 # "Use My Last Application" and "Back to Job Posting" among
                 # them. One shared list, so every matcher vetoes the same set.
                 *decoy_regexes(),
+                # The site's own furniture. This fallback found skivecollege.dk's
+                # header search button -- "Søg" -- and offered it as the
+                # application's action on a page holding no form at all. The
+                # fast scan had just been taught the same vocabulary; a veto
+                # that only one matcher honours is not a veto.
+                *non_application_regexes(),
                 *exclude,
             ),
             prefer_bottom=True,

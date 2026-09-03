@@ -263,6 +263,36 @@ class SubmissionSuccessDetector:
         )
     )
 
+    #: A THANKS THAT NAMES THE SUBMISSION, HOWEVER THE MIDDLE IS WORDED.
+    #:
+    #: Aplitrak answers a finished application with the whole form gone and
+    #: one line: "Thank you for submitting your application." The literal list
+    #: above holds "thank you for your application" and "thank you for
+    #: applying", and that phrasing is neither. It scored 30 as a generic
+    #: thanks against a threshold of 85, so a submitted application was
+    #: recorded as unconfirmed and the LinkedIn card was never dismissed --
+    #: the applicant sees the advert again tomorrow.
+    #:
+    #: A literal list is always one site behind. This is the shape instead:
+    #: thanks, then a verb of having sent, then the word application. The
+    #: sentence-ending guard keeps it from spanning "thank you for your
+    #: interest. Please complete your application."
+    STRONG_RE = re.compile(
+        r"\b(?:thank you|thanks|vielen dank|danke|merci|grazie|bedankt|"
+        r"gracias|obrigad[oa]|dziekujemy|tesekkur(?:ler|ederiz)?)\b"
+        r"[^.!?;]{0,40}?"
+        r"\b(?:submitting|submitted|sending|sent|completing|completed|"
+        r"applying|applied|eingereicht|einreichung|einreichen|gesendet|"
+        r"senden|abgesendet|envoye|envoi|envoyer|soumission|soumettre|"
+        r"inviato|invio|inviare|enviada|enviado|enviar|"
+        r"verzonden|verzenden|verstuurd|versturen|"
+        r"gonderdiginiz|gonderdigin|gonderilen|gonderimi)\b"
+        r"[^.!?;]{0,40}?"
+        r"\b(?:application|applications|bewerbung|candidature|candidatura|"
+        r"solicitud|sollicitatie|basvuru(?:nuz|yu)?)\b",
+        re.I,
+    )
+
     CONFIRMATION_RE = re.compile(
         r"(?:confirmation|application|reference|bewerbung|referenz|candidature|solicitud)"
         r"\s*(?:number|no\.?|nr\.?|id|#|numero|n°)?\s*[:#-]?\s*([A-Z0-9][A-Z0-9_-]{5,})",
@@ -289,6 +319,8 @@ class SubmissionSuccessDetector:
         reasons: list[str] = []
 
         strong_hits = [marker for marker in cls.STRONG_TEXT if marker and marker in normalized]
+        if not strong_hits and cls.STRONG_RE.search(normalized):
+            strong_hits = ["thanks_for_submitting_application"]
         if strong_hits:
             score += 100
             reasons.append("strong_confirmation_text")
