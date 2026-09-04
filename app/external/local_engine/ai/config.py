@@ -309,6 +309,12 @@ class IndependentRoute:
     timeout_seconds: float = 45.0
     read_timeout: float = 60.0
     supports_reasoning: bool = False
+    #: Empty means "leave the model's own default alone". "none" is a request
+    #: to switch reasoning OFF, which provider.py renders in whatever parameter
+    #: the vendor actually takes -- reasoning_effort on some, ``thinking`` on
+    #: GLM. It exists because a route that spends its whole completion budget
+    #: thinking returns an empty string, and an empty string costs a route.
+    reasoning_effort: str = ""
 
     @property
     def key_env(self) -> str:
@@ -346,17 +352,23 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # bought a bundle.
         model="glm-4.7-flash",
         max_completion_tokens=1100,
+        # GLM reasons by default and will spend the entire completion budget
+        # doing it, returning an empty string. provider.py maps this onto the
+        # ``thinking`` parameter GLM actually takes.
         supports_reasoning=True,
+        reasoning_effort="none",
     ),
     IndependentRoute(
         role="nvidia",
         model_key="nvidia_nim",
         env_prefix="NVIDIA",
         base_url="https://integrate.api.nvidia.com/v1",
-        # NVIDIA hosts the same GPT-OSS this project already validates its
-        # strict-schema prompts against, so the one route with no free-tier
-        # expiry is also the one whose behaviour is already known here.
-        model="openai/gpt-oss-120b",
+        # NVIDIA's own flagship, and the only candidate that actually answered.
+        # Measured against this endpoint on 2026-09-04: gpt-oss-120b is HTTP
+        # 410 (retired), gpt-oss-20b and deepseek-v4-pro both exceed a 45s
+        # read, nemotron-nano-3 is 404. This one returns valid JSON in ~5.9s.
+        # A catalogue is not a menu of things that work; it is a list of ids.
+        model="nvidia/nemotron-3-super-120b-a12b",
         max_completion_tokens=1100,
         supports_reasoning=True,
     ),
@@ -422,6 +434,9 @@ def _inject_independent_routes(config: "AIConfig") -> None:
                 max_completion_tokens=route.max_completion_tokens,
                 supports_vision=False,
                 supports_reasoning=route.supports_reasoning,
+                reasoning_effort=route.reasoning_effort,
+                reasoning_effort_normal=route.reasoning_effort,
+                reasoning_effort_difficult=route.reasoning_effort,
                 reasoning_format="",
                 # Only Groq's GPT-OSS and Gemini enforce a strict schema here.
                 # Asking anyone else for one produces a structured-output

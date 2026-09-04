@@ -633,6 +633,7 @@ class OpenAICompatibleProvider:
             or "generativelanguage.googleapis.com" in
             str(self.config.base_url or "").casefold()
         )
+        is_glm = model_id.startswith("glm-") or "api.z.ai" in base_url
 
         mode = self.config.response_mode
         # GPT-OSS on Groq and Gemini's OpenAI compatibility endpoint both
@@ -685,7 +686,25 @@ class OpenAICompatibleProvider:
                 if difficult
                 else self.config.reasoning_effort_normal
             ) or self.config.reasoning_effort
-            if is_qwen36:
+            if is_glm:
+                # GLM does not take reasoning_effort at all; it takes
+                # ``thinking``, and it thinks by DEFAULT. Measured live on
+                # glm-4.7-flash: three of five pings came back
+                # finish_reason="length" with content="" and the whole 320-token
+                # budget spent in reasoning_content -- an HTTP 200 that costs a
+                # route and answers nothing, which the layer above can only see
+                # as invalid_response. With thinking disabled the same call
+                # returns {"ok":true} and finish_reason="stop".
+                #
+                # Disabled on both efforts on purpose. This route answers ONE
+                # form field with a short JSON object, and a silent empty string
+                # is worth less than a plain answer. An operator who wants the
+                # chain of thought raises max_completion_tokens and sets an
+                # effort other than "none".
+                payload["thinking"] = {
+                    "type": "disabled" if effort in {"", "none"} else "enabled"
+                }
+            elif is_qwen36:
                 if effort in {"none", "default"}:
                     payload["reasoning_effort"] = effort
                 if self.config.reasoning_format in {"hidden", "parsed"}:

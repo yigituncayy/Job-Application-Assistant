@@ -219,3 +219,42 @@ def test_the_completion_cap_uses_the_name_these_endpoints_document(
     )
     assert "max_tokens" in payload
     assert "max_completion_tokens" not in payload
+
+
+def test_a_glm_route_is_told_not_to_think(monkeypatch):
+    """GLM reasons by default and will spend the whole budget doing it.
+
+    Measured live on glm-4.7-flash: three of five pings returned HTTP 200 with
+    finish_reason="length", content="" and the entire 320-token budget consumed
+    by reasoning_content. That is a route paid for and answering nothing, and
+    the layer above can only read it as invalid_response. It also takes
+    ``thinking`` rather than ``reasoning_effort``, so sending the parameter this
+    project uses everywhere else would reach GLM as an unknown field.
+    """
+    from app.external.local_engine.ai.provider import OpenAICompatibleProvider
+
+    monkeypatch.setenv("ZAI_API_KEY", "test-key")
+    config = load_ai_config(copy.deepcopy(RECOMMENDED_AI_CONFIG))
+    provider = OpenAICompatibleProvider(config.model_for("zai"))
+
+    for difficult in (False, True):
+        payload = provider.build_payload(
+            [{"role": "user", "content": "json"}], difficult=difficult
+        )
+        assert payload.get("thinking") == {"type": "disabled"}, difficult
+        assert "reasoning_effort" not in payload
+        assert "reasoning_format" not in payload
+
+
+def test_an_operator_can_turn_glm_thinking_back_on(monkeypatch):
+    """The switch is a config value, not a hardcoded vendor opinion."""
+    from app.external.local_engine.ai.provider import OpenAICompatibleProvider
+
+    monkeypatch.setenv("ZAI_API_KEY", "test-key")
+    config = load_ai_config(copy.deepcopy(RECOMMENDED_AI_CONFIG))
+    model = config.model_for("zai")
+    model.reasoning_effort_normal = "high"
+    payload = OpenAICompatibleProvider(model).build_payload(
+        [{"role": "user", "content": "json"}]
+    )
+    assert payload.get("thinking") == {"type": "enabled"}

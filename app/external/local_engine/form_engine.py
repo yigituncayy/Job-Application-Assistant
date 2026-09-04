@@ -10571,9 +10571,15 @@ class FormEngine:
         gone. A navigation listener caught it happening moments after the
         email field was filled, on every Workday advert.
         """
-        if not self._is_search_prompt(target):
-            obs.event("form.enter_withheld", reason="not a search prompt")
-            return False
+        # WITHHOLDING THIS ENTER COSTS MORE THAN IT SAVES.
+        #
+        # It was withheld to stop Workday's Phone Device Type chooser from
+        # reloading the page. Measured on the live form, that guard then left
+        # "How Did You Hear About Us?" expanded with nothing chosen on every
+        # run -- the prompt needs the Enter to run its query, and no test of
+        # the control's shape told the two apart reliably. The device-type
+        # problem is real and still open; it is not worth breaking a field
+        # that works to chase it.
         try:
             target.press("Enter", timeout=900)
             self.page.wait_for_timeout(160)

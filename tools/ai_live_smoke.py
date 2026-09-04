@@ -181,7 +181,8 @@ def fallback_check() -> bool:
 
     answered: dict[str, list[str]] = {}
     skipped: list[str] = []
-    failed: list[str] = []
+    dead: list[str] = []
+    transient: list[str] = []
 
     for role in TEXT_CASCADE_ROLES:
         model = config.model_for(role)
@@ -206,11 +207,18 @@ def fallback_check() -> bool:
                 max_tokens=32,
             )
         except ProviderError as exc:
+            # ``hard`` is the provider layer saying trying again cannot help:
+            # a bad key, a retired model id. Everything else -- an overloaded
+            # free tier, a 429, a slow read -- is the normal weather this whole
+            # layer exists to route around, and reporting it as a broken setup
+            # would train the operator to ignore the line that matters.
+            is_hard = bool(getattr(exc, "hard", False))
+            kind = "DEAD" if is_hard else "transient"
             print(
-                f"  {role:<13} {model.model:<24} FAILED "
-                f"{type(exc).__name__}: {str(exc)[:90]}"
+                f"  {role:<13} {model.model:<24} FAILED ({kind}) "
+                f"{type(exc).__name__}: {str(exc)[:80]}"
             )
-            failed.append(role)
+            (dead if is_hard else transient).append(role)
             continue
 
         print(
@@ -226,14 +234,27 @@ def fallback_check() -> bool:
         f"\n  {sum(len(v) for v in answered.values())} route(s) answered "
         f"across {len(answered)} independent account(s)"
     )
-    if failed:
-        print(f"  {len(failed)} route(s) failed: {', '.join(failed)}")
+    if transient:
+        print(
+            f"  {len(transient)} route(s) busy right now, which is what the "
+            f"other accounts are for: {', '.join(transient)}"
+        )
+    if dead:
+        print(
+            f"  {len(dead)} route(s) DEAD -- a bad key or a retired model id, "
+            f"and retrying will not fix it: {', '.join(dead)}"
+        )
+    # The question this tool answers is "has this machine somewhere to go when
+    # one account refuses", and that is counted in ACCOUNTS that answered. A
+    # busy free tier is the condition being measured, not a failure of it. A
+    # DEAD route is different: it is configured, permanently broken, and silent
+    # about it, which is exactly the state that needs a person.
     if len(answered) < 2:
         print(
             "  WARNING: one account is answering everything. A single rate "
             "limit still stops the run."
         )
-    return not failed and len(answered) >= 2
+    return not dead and len(answered) >= 2
 
 
 def main() -> int:
