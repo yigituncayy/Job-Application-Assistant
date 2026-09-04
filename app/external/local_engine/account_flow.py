@@ -223,8 +223,23 @@ class AccountFlowManager:
             return True
         guest = find_clickable(self.page, self.GUEST_PATTERNS)
         create = find_clickable(self.page, self.CREATE_PATTERNS)
-        login = find_clickable(self.page, self.LOGIN_PATTERNS)
-        if guest is None and create is None and login is None:
+        # A BARE SIGN-IN LINK IS NOT A GATE.
+        #
+        # Every careers site keeps one in its header, and a page can offer one
+        # as a footnote for people who already applied. Lenovo's
+        # ApplicationMethods says "Choose any option to apply" over From Device
+        # / Copy & Paste / Without Resume, and then, underneath, "Already
+        # registered? LOGIN". It has no password field and no registration
+        # form, so the only thing that made it an account gate was that link
+        # plus the page having few inputs -- and the run left a page that was
+        # about to accept a CV in order to go and sign in.
+        #
+        # A gate offers a way IN: a guest route, or somewhere to register.
+        # Without one of those, a sign-in link is an alternative for returning
+        # users and the application carries on. If a real wall is behind it,
+        # `_login_form_visible()` recognises it the moment a password field
+        # appears, which is the honest signal.
+        if guest is None and create is None:
             return False
         try:
             visible_inputs = self.page.locator(
