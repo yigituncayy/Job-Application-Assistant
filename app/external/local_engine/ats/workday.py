@@ -160,6 +160,44 @@ class WorkdayAdapter(GenericAdapter):
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_claim_answered")
 
+    #: Workday names its own step buttons. The generic matcher reads visible
+    #: text and ranks candidates; on a step whose only forward control sits in
+    #: a sticky footer it answered "Güvenilir Apply/Continue/Next/Submit
+    #: butonu bulunamadı" and the run stopped with the page complete. An
+    #: automation id the site chose is better evidence than any word list.
+    _FOOTER_ACTIONS = (
+        '[data-automation-id="pageFooterNextButton"]',
+        '[data-automation-id="bottom-navigation-next-button"]',
+        '[data-automation-id="pageFooterSubmitButton"]',
+        '[data-automation-id="wd-CommandButton_uic_okButton"]',
+    )
+
+    def find_action(self, *, submit_only: bool = False, exclude: tuple[str, ...] = ()):
+        """Workday's own footer button first, then the shared matcher.
+
+        Only this adapter is affected: the generic pipeline is untouched and
+        still decides every other ATS exactly as before.
+        """
+        for selector in self._FOOTER_ACTIONS:
+            try:
+                button = self.page.locator(selector).first
+                if not button.count():
+                    continue
+                if not button.is_visible(timeout=400) or not button.is_enabled(timeout=400):
+                    continue
+                label = " ".join((button.inner_text(timeout=600) or "").split())
+                if submit_only and not re.search(
+                    r"submit|send|apply|absenden|senden", label, re.I
+                ):
+                    continue
+                obs.event(
+                    "workday.footer_action", selector=selector, label=label[:40]
+                )
+                return button
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday.find_action")
+        return super().find_action(submit_only=submit_only, exclude=exclude)
+
     def before_step(self) -> None:
         """Called by the generic loop before each step is processed."""
         super().before_step()

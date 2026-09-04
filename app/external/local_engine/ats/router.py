@@ -46,7 +46,15 @@ def build_adapter(
         adapter_type = GreenhouseAdapter
     elif "lever.co" in host:
         adapter_type = LeverAdapter
-    elif "myworkdayjobs.com" in host or "workday.com" in host:
+    elif (
+        "myworkdayjobs.com" in host
+        # Workday tenants also serve from myworkdaysite.com; the outer
+        # ats_router already knew that and this one did not, so those
+        # applications took the generic path and none of the Workday
+        # handling below ever ran for them.
+        or "myworkdaysite.com" in host
+        or "workday.com" in host
+    ):
         adapter_type = WorkdayAdapter
     elif "smartrecruiters.com" in host:
         adapter_type = SmartRecruitersAdapter
