@@ -17,22 +17,23 @@ Model role defaults, as of this stage:
   both text reasoning and screenshot recovery. The key is environment-only.
 * GEMINI LITE -> ``gemini-3.1-flash-lite``. Separate model quota bucket used
   only after the strong Gemini route is unavailable or malformed.
-* DEEPSEEK -> ``deepseek-v4-flash``. Independent OpenAI-compatible reasoning
-  fallback injected only when DEEPSEEK_API_KEY exists; credentials never enter
-  the project JSON or logs.
 * CLOUDFLARE -> injected from CLOUDFLARE_ACCOUNT_ID/API_TOKEN at runtime.
   It has its own quota bucket and is attempted after Compound.
 * LOCAL BACKUP -> a local endpoint. The recommended template keeps placeholders
   so a generic new installation never guesses a machine-specific service.
   V80 separately revives the explicit empty route used by V79 installations.
 
-* ZAI / MINIMAX / KIMI / QWEN -> injected from their own API keys at runtime,
-  and absent from ``routing`` below on purpose. They are the redundancy layer:
-  four separate companies, four separate quota buckets, so a 429 on one says
-  nothing about the next. ``config.INDEPENDENT_ROUTES`` is their single
-  definition -- endpoint, default model id and env prefix -- because a model id
-  duplicated between a template and an injector is a model id that will be
-  renamed in one of them. Order lives in ``cascade.py``.
+* ZAI / NVIDIA / OPENROUTER / QWEN -> injected from their own API keys at
+  runtime, and absent from ``routing`` below on purpose. They are the
+  redundancy layer: four separate companies, four separate quota buckets, so a
+  429 on one says nothing about the next. Every one of them is free to obtain
+  and free to call at its default model, which is a requirement rather than a
+  nicety -- a fallback that needs a card does not get installed, and an
+  uninstalled fallback is the manual stop it was meant to prevent.
+  ``config.INDEPENDENT_ROUTES`` is their single definition -- endpoint, default
+  model id and env prefix -- because a model id duplicated between a template
+  and an injector is a model id that will be renamed in one of them. Order
+  lives in ``cascade.py``.
 
 ``llama-3.3-70b-versatile`` is deliberately absent. Groq's deprecation page
 lists a 2026-08-16 shutdown for free/developer tier, so it is a poor default
@@ -48,7 +49,6 @@ from typing import Any
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
-DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 
 RECOMMENDED_AI_CONFIG: dict[str, Any] = {
     "enabled": False,  # Stage 4 turns this on deliberately
@@ -66,7 +66,6 @@ RECOMMENDED_AI_CONFIG: dict[str, Any] = {
         "max_heavy_calls_per_incident": 1,
         "max_gemini_calls_per_incident": 1,
         "max_gemini_lite_calls_per_incident": 1,
-        "max_deepseek_calls_per_incident": 1,
         "max_compound_calls_per_incident": 1,
         "max_cloudflare_calls_per_incident": 1,
         "max_profile_calls_per_incident": 1,
@@ -81,7 +80,6 @@ RECOMMENDED_AI_CONFIG: dict[str, Any] = {
         "heavy": "groq_gpt_oss_120b",
         "gemini": "google_gemini_flash",
         "gemini_lite": "google_gemini_flash_lite",
-        "deepseek": "deepseek_v4_flash",
         "compound": "groq_compound",
         "local_backup": "local_qwen",
     },
@@ -158,19 +156,6 @@ RECOMMENDED_AI_CONFIG: dict[str, Any] = {
             "timeout_seconds": 45,
             "read_timeout": 60,
             "max_completion_tokens": 1200,
-        },
-        "deepseek_v4_flash": {
-            "provider": "openai_compatible",
-            "base_url": DEEPSEEK_BASE_URL,
-            "api_key_env": "DEEPSEEK_API_KEY",
-            "model": "deepseek-v4-flash",
-            "rate_limit_group": "deepseek-v4-flash",
-            "supports_vision": False,
-            "supports_reasoning": False,
-            "response_mode": "json_object",
-            "timeout_seconds": 45,
-            "read_timeout": 60,
-            "max_completion_tokens": 700,
         },
         "local_qwen": {
             "provider": "openai_compatible",

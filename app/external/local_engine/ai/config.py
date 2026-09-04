@@ -48,14 +48,13 @@ class BudgetConfig:
     max_heavy_calls_per_incident: int = 1
     max_gemini_calls_per_incident: int = 1
     max_gemini_lite_calls_per_incident: int = 1
-    max_deepseek_calls_per_incident: int = 1
     max_compound_calls_per_incident: int = 1
     max_cloudflare_calls_per_incident: int = 1
     max_profile_calls_per_incident: int = 1
     max_local_calls_per_incident: int = 1
     max_zai_calls_per_incident: int = 1
-    max_minimax_calls_per_incident: int = 1
-    max_kimi_calls_per_incident: int = 1
+    max_nvidia_calls_per_incident: int = 1
+    max_openrouter_calls_per_incident: int = 1
     max_qwen_calls_per_incident: int = 1
     max_postmortem_calls_per_incident: int = 1
     max_actions_per_incident: int = 4
@@ -318,41 +317,62 @@ class IndependentRoute:
 
 #: The redundancy layer. Each entry is a different company, a different key and
 #: a different rate-limit bucket -- which is the only property that makes it
-#: worth the extra route. They are injected on KEY PRESENCE, unlike DeepSeek's
-#: ``ENABLE_DEEPSEEK``: V97 turned that gate on because an unused route was a
-#: dead branch bloating every run, and a route whose key the operator has
-#: deliberately installed is not a dead branch. ``ENABLE_<PREFIX>=0`` is the
-#: opt-out, and an explicit ``routing`` entry in external_config.json -- empty
-#: string included -- always wins over anything here.
+#: worth the extra route.
+#:
+#: **Every default here is free to obtain and free to call.** This bot applies
+#: for jobs on a laptop; a fallback that needs a card is a fallback that will
+#: not be installed, and an uninstalled fallback is the manual stop it was
+#: supposed to prevent. That constraint decides the model ids as much as the
+#: endpoints: Z.ai's flagship GLM is sold by the token and its Flash line is
+#: $0, so the Flash line is what is written here. MiniMax and Moonshot have no
+#: free API tier at all -- their models are reached through OpenRouter's
+#: ``:free`` pool instead, which is one key rather than two paid accounts.
+#:
+#: Injected on KEY PRESENCE, unlike the old ``ENABLE_DEEPSEEK`` gate: an unused
+#: route is a dead branch, and a route whose key the operator has deliberately
+#: installed is not one. ``ENABLE_<PREFIX>=0`` is the opt-out, and an explicit
+#: ``routing`` entry in external_config.json -- empty string included -- always
+#: wins over anything here.
 INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
     IndependentRoute(
         role="zai",
         model_key="zai_glm",
         env_prefix="ZAI",
         base_url="https://api.z.ai/api/paas/v4",
-        model="glm-5.3",
+        # NOT glm-5.3. The flagship is metered per token and sold in usage
+        # bundles; the Flash line is published at $0 in and $0 out. A default
+        # that quietly bills the operator is a worse defect than a weaker
+        # answer, and ZAI_MODEL upgrades it in one line for anyone who has
+        # bought a bundle.
+        model="glm-4.7-flash",
         max_completion_tokens=1100,
         supports_reasoning=True,
     ),
     IndependentRoute(
-        role="minimax",
-        model_key="minimax_m3",
-        env_prefix="MINIMAX",
-        base_url="https://api.minimax.io/v1",
-        # The long-context route. A professional free-text field ships the CV
-        # and the advert together and is the one place where context length is
-        # not an idle number, so this one gets the largest completion budget.
-        model="MiniMax-M3",
-        max_completion_tokens=1400,
-        read_timeout=75.0,
+        role="nvidia",
+        model_key="nvidia_nim",
+        env_prefix="NVIDIA",
+        base_url="https://integrate.api.nvidia.com/v1",
+        # NVIDIA hosts the same GPT-OSS this project already validates its
+        # strict-schema prompts against, so the one route with no free-tier
+        # expiry is also the one whose behaviour is already known here.
+        model="openai/gpt-oss-120b",
+        max_completion_tokens=1100,
+        supports_reasoning=True,
     ),
     IndependentRoute(
-        role="kimi",
-        model_key="moonshot_kimi",
-        env_prefix="MOONSHOT",
-        base_url="https://api.moonshot.ai/v1",
-        model="kimi-k3",
-        max_completion_tokens=1100,
+        role="openrouter",
+        model_key="openrouter_free",
+        env_prefix="OPENROUTER",
+        base_url="https://openrouter.ai/api/v1",
+        # One key, many vendors' free pool -- including the long-context
+        # MiniMax that has no free tier of its own. A professional free-text
+        # field ships the CV and the advert together and is the one place where
+        # context length is not an idle number, so this route gets the largest
+        # completion budget.
+        model="minimax/minimax-m3:free",
+        max_completion_tokens=1400,
+        read_timeout=75.0,
     ),
     IndependentRoute(
         role="qwen",
@@ -360,7 +380,9 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         env_prefix="DASHSCOPE",
         # Alibaba's own endpoint, which is a DIFFERENT quota from the Qwen
         # already routed here through Groq. Same family of model, separate
-        # account -- that is the whole reason it earns a slot.
+        # account -- that is the whole reason it earns a slot. Its free
+        # allowance is the one here that expires (new-account quota, 90 days),
+        # so it sits late in the order and nothing depends on it.
         base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         model="qwen3.6-coder",
         max_completion_tokens=1000,
@@ -650,44 +672,13 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
         google_model.reasoning_effort_normal = "low"
         google_model.reasoning_effort_difficult = "low"
 
-    # V86: optional independent high-capacity fallback. DeepSeek's API is
-    # OpenAI-compatible and credentials stay environment-only. Existing
-    # external_config.json files are not rewritten; an explicit empty route is
-    # still an opt-out. JSON object mode is deliberately used instead of a
-    # provider-coupled strict schema so a valid one-field decision is not lost
-    # to structured-output generation errors.
-    # V97: DeepSeek de yalnızca açıkça istenirse. Sadece anahtarın ortamda
-    # bulunması, o sağlayıcıyı kullanmak istendiği anlamına gelmez.
-    if (
-        os.environ.get("ENABLE_DEEPSEEK") == "1"
-        and "deepseek" not in config.routing
-        and os.environ.get("DEEPSEEK_API_KEY", "")
-    ):
-        key = "deepseek_v4_flash"
-        model_id = str(
-            os.environ.get("DEEPSEEK_MODEL") or "deepseek-v4-flash"
-        ).strip()
-        if key not in config.models:
-            config.models[key] = ModelConfig(
-                name=key,
-                provider="openai_compatible",
-                base_url=str(
-                    os.environ.get("DEEPSEEK_BASE_URL")
-                    or "https://api.deepseek.com"
-                ).strip().rstrip("/"),
-                api_key_env="DEEPSEEK_API_KEY",
-                model=model_id,
-                rate_limit_group=model_id,
-                temperature=0.1,
-                max_completion_tokens=700,
-                supports_vision=False,
-                supports_reasoning=False,
-                timeout_seconds=45.0,
-                response_mode="json_object",
-                connect_timeout=10.0,
-                read_timeout=60.0,
-            )
-        config.routing["deepseek"] = key
+    # V98: DeepSeek's route is gone. It was an OPTIONAL paid fallback behind
+    # ENABLE_DEEPSEEK, the account it was pointed at answers HTTP 402, and this
+    # bot's fallbacks have to be free or they do not get installed. Nothing
+    # here special-cases the vendor: an operator who wants it back writes a
+    # model into external_config.json and binds a route to it, exactly as they
+    # would for any other endpoint, and provider.py still knows that
+    # api.deepseek.com wants ``max_tokens``.
 
     # V80: Cloudflare Workers AI has an independent quota/cooldown boundary.
     # Credentials remain environment-only and the user's JSON is never

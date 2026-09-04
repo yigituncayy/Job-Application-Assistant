@@ -604,8 +604,8 @@ class OpenAICompatibleProvider:
             # max_tokens; sending the newer name risks an unbounded completion
             # or a 400, both of which cost a whole route for nothing.
             or "api.z.ai" in base_url
-            or "api.minimax" in base_url
-            or "api.moonshot" in base_url
+            or "api.nvidia.com" in base_url
+            or "openrouter.ai" in base_url
             or "aliyuncs.com" in base_url
         )
         payload: dict[str, Any] = {

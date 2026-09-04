@@ -230,7 +230,7 @@
       "vision": "groq_qwen",
       "heavy": "groq_gpt_oss_120b",
       "profile": "groq_gpt_oss_20b",
-      "deepseek": "openrouter_minimax",
+      "openrouter": "openrouter_minimax",
       "gemini": "gemini_flash",
       "gemini_lite": "gemini_flash_lite",
       "compound": "openrouter_nemotron",

@@ -134,7 +134,7 @@ def live_ai_config():
     Two files carry one: the external engine reads the project root's
     ``external_config.json`` and Easy Apply reads
     ``app/external/external_config.json``. They have already drifted -- the
-    second binds ``deepseek`` and ``compound`` to OpenRouter models the first
+    second binds ``openrouter`` and ``compound`` to OpenRouter models the first
     has never heard of -- so the file is named in the output rather than
     guessed at by the reader.
     """

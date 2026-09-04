@@ -943,6 +943,26 @@ class FormEngine:
 
         if not self._agent_options_need_probe(prepared):
             return prepared
+        # A PROBE THAT COSTS THE APPLICATION IS NOT WORTH ITS ANSWER.
+        #
+        # Enumerating options means OPENING the control. On Workday's Phone
+        # Device Type prompt that ends the guest application outright: the
+        # navigation listener caught a full page load immediately after the
+        # probe, and the browser came back on the job posting with the form
+        # gone for good -- the loop the operator saw on every Workday advert.
+        #
+        # This field already has its answer. `_semantic_profile_kind` resolves
+        # Phone Device Type to the profile's "Mobile" and PROFILE-FIRST writes
+        # it through the normal dropdown path, which opens the control once,
+        # commits, and knows how to verify the result. Reading the list first
+        # adds nothing and risks everything.
+        if self._deterministic_profile_answer(prepared) is not None:
+            obs.event(
+                "form.option_probe_skipped",
+                label=str(prepared.label or "")[:120],
+                reason="profile answer already known",
+            )
+            return prepared
         try:
             options = self._discover_live_options(prepared)
         except Exception:
@@ -9909,13 +9929,26 @@ class FormEngine:
                 ).first
                 if not target.count():
                     raise RuntimeError("Alan DOM'dan kayboldu.")
-            obs.event(
-                "file.input_recovered",
-                field=str(field.key or ""),
-                label=str(field.label or "")[:120],
-            )
-            print(f"      [FILE-RECOVER] {str(field.label)[:44]}: yeni file input bulundu")
-            target = recovered
+            else:
+                # ONLY A RECOVERED FILE INPUT IS A RECOVERED FILE INPUT.
+                #
+                # These three lines sat OUTSIDE the branch, so a successful
+                # relocation of any other kind announced "[FILE-RECOVER]
+                # Email: yeni file input bulundu" and then overwrote the
+                # freshly found control with `recovered`, which is None on
+                # that path. Every write after a rerender therefore aimed at
+                # nothing -- which is what ended each Workday application a
+                # moment after "✓ Email".
+                obs.event(
+                    "file.input_recovered",
+                    field=str(field.key or ""),
+                    label=str(field.label or "")[:120],
+                )
+                print(
+                    f"      [FILE-RECOVER] {str(field.label)[:44]}: "
+                    "yeni file input bulundu"
+                )
+                target = recovered
 
         if field.kind in {"text", "email", "tel", "url", "password", "textarea", "number", "date"}:
             self._fill_textual(target, field, answer)
@@ -10486,6 +10519,42 @@ class FormEngine:
         self._restore_search_text(target, term)
         return False
 
+    def _is_search_prompt(self, target: Locator) -> bool:
+        """Does this control actually run a query when it is submitted?
+
+        Only a search box may be sent an Enter. Everything else in a form
+        treats Enter as the form's default action.
+        """
+        try:
+            return bool(target.evaluate(
+                r"""
+                el => {
+                  const clean = v => String(v || '').toLowerCase().trim();
+                  const ph = clean(el.getAttribute('placeholder'));
+                  if (/search|suche|recherche|buscar|cerca|zoek|ara\b/.test(ph)) return true;
+                  if (clean(el.getAttribute('aria-autocomplete')) === 'list') return true;
+                  if (clean(el.getAttribute('type')) === 'search') return true;
+                  if (clean(el.getAttribute('role')) === 'searchbox') return true;
+                  if (el.closest(
+                    '[data-automation-id*="multiselect" i],[data-automation-id*="promptOption" i],'
+                    + '[class*="multiselect" i],[role="search"]'
+                  )) return true;
+                  // A CONTROL THAT SWALLOWED YOUR TYPING IS A TYPEAHEAD.
+                  //
+                  // Workday's "How Did You Hear About Us?" prompt keeps the
+                  // term you typed and needs an Enter to run its query; its
+                  // Phone Device Type chooser keeps nothing, because there is
+                  // nothing to type into -- and the Enter meant for the first
+                  // reloaded the whole application from the second. What the
+                  // control did with the keystrokes tells them apart.
+                  return Boolean(clean(el.value));
+                }
+                """
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_is_search_prompt")
+            return False
+
     def _submit_search_term(self, target: Locator) -> bool:
         """Press Enter to make a silent prompt run its query.
 
@@ -10494,7 +10563,17 @@ class FormEngine:
         new term left the old results on screen and one Enter replaced them.
         Enter here only asks the widget to search -- it selects nothing, and
         the caller still has to pick a row from what comes back.
+
+        ONLY A SEARCH BOX. Inside a form, Enter is the form's default action:
+        sent to Workday's Phone Device Type chooser -- which is not a prompt
+        and returns no rows to search -- it reloaded the whole single-page
+        app and left the browser back on the job posting with the application
+        gone. A navigation listener caught it happening moments after the
+        email field was filled, on every Workday advert.
         """
+        if not self._is_search_prompt(target):
+            obs.event("form.enter_withheld", reason="not a search prompt")
+            return False
         try:
             target.press("Enter", timeout=900)
             self.page.wait_for_timeout(160)

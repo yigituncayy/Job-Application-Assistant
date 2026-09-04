@@ -26,14 +26,13 @@ from __future__ import annotations
 from .budget import (
     ROLE_CLOUDFLARE,
     ROLE_COMPOUND,
-    ROLE_DEEPSEEK,
     ROLE_FAST,
     ROLE_GEMINI,
     ROLE_GEMINI_LITE,
     ROLE_HEAVY,
-    ROLE_KIMI,
+    ROLE_NVIDIA,
     ROLE_LOCAL,
-    ROLE_MINIMAX,
+    ROLE_OPENROUTER,
     ROLE_PROFILE,
     ROLE_QWEN,
     ROLE_VISION,
@@ -49,9 +48,8 @@ TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_ZAI,           # Z.ai
     ROLE_HEAVY,         # Groq
     ROLE_GEMINI,        # Google
-    ROLE_MINIMAX,       # MiniMax
-    ROLE_DEEPSEEK,      # DeepSeek
-    ROLE_KIMI,          # Moonshot
+    ROLE_NVIDIA,        # NVIDIA
+    ROLE_OPENROUTER,    # OpenRouter
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
     ROLE_COMPOUND,      # Groq
@@ -67,9 +65,8 @@ PROFESSIONAL_TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_HEAVY,         # Groq
     ROLE_ZAI,           # Z.ai
     ROLE_GEMINI,        # Google
-    ROLE_MINIMAX,       # MiniMax
-    ROLE_KIMI,          # Moonshot
-    ROLE_DEEPSEEK,      # DeepSeek
+    ROLE_OPENROUTER,    # OpenRouter -- the long-context free pool
+    ROLE_NVIDIA,        # NVIDIA
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
     ROLE_FAST,          # Groq
@@ -103,9 +100,8 @@ PROFILE_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_PROFILE,       # Groq
     ROLE_ZAI,           # Z.ai
     ROLE_GEMINI,        # Google
-    ROLE_MINIMAX,       # MiniMax
-    ROLE_DEEPSEEK,      # DeepSeek
-    ROLE_KIMI,          # Moonshot
+    ROLE_NVIDIA,        # NVIDIA
+    ROLE_OPENROUTER,    # OpenRouter
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
 )

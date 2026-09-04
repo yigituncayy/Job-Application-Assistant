@@ -359,13 +359,13 @@ def test_two_routes_agreeing_to_skip_an_optional_question_ends_the_cascade():
 
     config = AIConfig(
         enabled=True,
-        routing={role: f"m_{role}" for role in ("fast", "heavy", "gemini", "deepseek")},
+        routing={role: f"m_{role}" for role in ("fast", "heavy", "gemini", "zai")},
         models={
             f"m_{role}": ModelConfig(
                 name=role, model=f"t-{role}",
                 base_url="https://example.invalid/v1", api_key_env="",
             )
-            for role in ("fast", "heavy", "gemini", "deepseek")
+            for role in ("fast", "heavy", "gemini", "zai")
         },
     )
     lines: list[str] = []

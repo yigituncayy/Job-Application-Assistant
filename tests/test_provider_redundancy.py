@@ -29,7 +29,6 @@ from app.external.local_engine.ai.default_config import RECOMMENDED_AI_CONFIG
 ALL_KEY_ENVS = (
     "GROQ_API_KEY",
     "GEMINI_API_KEY",
-    "DEEPSEEK_API_KEY",
     "CLOUDFLARE_API_TOKEN",
     *(route.key_env for route in INDEPENDENT_ROUTES),
 )
@@ -41,7 +40,6 @@ def every_key(monkeypatch):
     for name in ALL_KEY_ENVS:
         monkeypatch.setenv(name, "test-" + name.casefold())
     monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "abcdef0123456789")
-    monkeypatch.setenv("ENABLE_DEEPSEEK", "1")
     monkeypatch.setenv("ENABLE_GROQ_COMPOUND", "1")
     return load_ai_config(copy.deepcopy(RECOMMENDED_AI_CONFIG))
 

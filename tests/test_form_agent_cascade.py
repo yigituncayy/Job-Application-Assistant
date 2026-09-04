@@ -164,7 +164,7 @@ def test_the_cascade_stops_at_its_wall_clock_budget(routed, monkeypatch):
         lambda config, transport: (lambda route, model: _Slow()),
     )
     coordinator = _coordinator(
-        ("fast", "heavy", "gemini", "deepseek"), lines.append
+        ("fast", "heavy", "gemini", "zai"), lines.append
     )
 
     started = time.monotonic()
@@ -308,7 +308,7 @@ def test_the_cascade_stops_at_the_first_route_that_answers(monkeypatch):
     accepted plan would turn twelve routes into twelve times the bill and
     twelve times the wall clock, for one answer that was already in hand.
     """
-    routes = ("fast", "zai", "heavy", "gemini", "minimax")
+    routes = ("fast", "zai", "heavy", "gemini", "nvidia")
     coordinator, asked, _ = _per_role_factory(monkeypatch, lambda role: _GOOD, routes)
 
     plan = coordinator.resolve_field_action(_field(), _state(), job_id="j1")
@@ -323,7 +323,7 @@ def test_a_refusal_moves_to_the_next_route_and_only_the_next(monkeypatch):
     This is the property the whole order exists for: Groq answers 429, the very
     next route is somebody else's account, and the field is answered there.
     """
-    routes = ("fast", "zai", "heavy", "gemini", "minimax")
+    routes = ("fast", "zai", "heavy", "gemini", "nvidia")
     coordinator, asked, _ = _per_role_factory(
         monkeypatch,
         lambda role: (
@@ -344,7 +344,7 @@ def test_the_order_asked_is_the_order_written_down(monkeypatch):
     A field that nobody can answer is the worst case, and it is bounded by the
     cascade's own wall clock rather than by luck.
     """
-    routes = ("fast", "zai", "heavy", "gemini", "minimax")
+    routes = ("fast", "zai", "heavy", "gemini", "nvidia")
     coordinator, asked, _ = _per_role_factory(
         monkeypatch, lambda role: ProviderTimeout("down"), routes
     )
@@ -362,7 +362,7 @@ def test_an_unconfigured_route_costs_nothing(monkeypatch):
     This is why the list can be long. Only the accounts actually installed on
     the machine are ever dialled.
     """
-    routes = ("fast", "minimax")
+    routes = ("fast", "openrouter")
     coordinator, asked, _ = _per_role_factory(
         monkeypatch,
         lambda role: (ProviderTimeout("down") if role == "fast" else _GOOD),
@@ -371,4 +371,4 @@ def test_an_unconfigured_route_costs_nothing(monkeypatch):
 
     coordinator.resolve_field_action(_field(), _state(), job_id="j4")
 
-    assert asked == ["fast", "minimax"], asked
+    assert asked == ["fast", "openrouter"], asked

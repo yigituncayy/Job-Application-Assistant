@@ -26,25 +26,24 @@ ROLE_PROFILE = "profile"
 ROLE_HEAVY = "heavy"
 ROLE_GEMINI = "gemini"
 ROLE_GEMINI_LITE = "gemini_lite"
-ROLE_DEEPSEEK = "deepseek"
 ROLE_COMPOUND = "compound"
 ROLE_CLOUDFLARE = "cloudflare"
 ROLE_LOCAL = "local_backup"
-# Independent quota boundaries. Each is a separate account with a separate
-# key, which is the entire point: a 429 on one says nothing about the next.
-# They are vendor-named because every role here already is (gemini, deepseek,
-# cloudflare, compound), and a role whose name hides which account it bills
-# cannot be reasoned about when the bill or the rate limit arrives.
+# Independent quota boundaries, and every one of them obtainable for nothing:
+# a 429 on one account says nothing about the next, which is the entire point.
+# They are vendor-named because every role here already is (gemini, cloudflare,
+# compound), and a role whose name hides which account it bills cannot be
+# reasoned about when the rate limit arrives.
 ROLE_ZAI = "zai"
-ROLE_MINIMAX = "minimax"
-ROLE_KIMI = "kimi"
+ROLE_NVIDIA = "nvidia"
+ROLE_OPENROUTER = "openrouter"
 ROLE_QWEN = "qwen"
 
 ALL_ROLES = (
     ROLE_FAST, ROLE_VISION, ROLE_PROFILE, ROLE_HEAVY, ROLE_GEMINI,
     ROLE_GEMINI_LITE,
-    ROLE_DEEPSEEK, ROLE_COMPOUND, ROLE_CLOUDFLARE, ROLE_LOCAL,
-    ROLE_ZAI, ROLE_MINIMAX, ROLE_KIMI, ROLE_QWEN,
+    ROLE_COMPOUND, ROLE_CLOUDFLARE, ROLE_LOCAL,
+    ROLE_ZAI, ROLE_NVIDIA, ROLE_OPENROUTER, ROLE_QWEN,
 )
 
 
@@ -152,13 +151,12 @@ class BudgetManager:
             ROLE_HEAVY: self.config.max_heavy_calls_per_incident,
             ROLE_GEMINI: self.config.max_gemini_calls_per_incident,
             ROLE_GEMINI_LITE: self.config.max_gemini_lite_calls_per_incident,
-            ROLE_DEEPSEEK: self.config.max_deepseek_calls_per_incident,
             ROLE_COMPOUND: self.config.max_compound_calls_per_incident,
             ROLE_CLOUDFLARE: self.config.max_cloudflare_calls_per_incident,
             ROLE_LOCAL: self.config.max_local_calls_per_incident,
             ROLE_ZAI: self.config.max_zai_calls_per_incident,
-            ROLE_MINIMAX: self.config.max_minimax_calls_per_incident,
-            ROLE_KIMI: self.config.max_kimi_calls_per_incident,
+            ROLE_NVIDIA: self.config.max_nvidia_calls_per_incident,
+            ROLE_OPENROUTER: self.config.max_openrouter_calls_per_incident,
             ROLE_QWEN: self.config.max_qwen_calls_per_incident,
         }.get(role, 0)
 
