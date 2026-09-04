@@ -334,8 +334,14 @@ def test_a_refusal_moves_to_the_next_route_and_only_the_next(monkeypatch):
 
     plan = coordinator.resolve_field_action(_field(), _state(), job_id="j2")
 
+    # Derived from the cascade rather than frozen here: the property under test
+    # is "the NEXT configured route answers", and pinning a particular pair
+    # would turn every future reordering into a failure of this test instead of
+    # a check of that property.
+    configured = [r for r in cascade.TEXT_CASCADE_ROLES if r in routes]
     assert plan.get("action") == "fill_text"
-    assert asked == ["fast", "zai"], asked
+    assert asked == configured[:2], asked
+    assert len(asked) == 2, "a refusal cost more than its own position"
 
 
 def test_the_order_asked_is_the_order_written_down(monkeypatch):

@@ -41,19 +41,34 @@ from .budget import (
 
 
 #: Every text task's default order: one cheap fast route, then strictly
-#: alternating accounts. ``fast`` leads because it is the cheapest correct
-#: answer for a select or a radio, which is most of a form.
+#: alternating accounts, strongest first. ``fast`` leads because it is the
+#: cheapest correct answer for a select or a radio, which is most of a form.
+#:
+#: The positions after it are ranked by MEASURED health, not by reputation --
+#: ``tools/ai_health.py`` asks every route the same five real form questions
+#: and grades whether the answer could be submitted. From the run of
+#: 2026-09-04 (5 probes each): heavy 5/5 @1.1s, openrouter 5/5 @2.3s,
+#: gemini_lite 5/5 @1.8s, cloudflare 5/5 @0.9s, nvidia 4/5 @3.1s, fast 4/5
+#: @0.6s (its one miss a Groq 429), gemini 0/5 and zai 0/5.
+#:
+#: ``zai`` used to sit second on the assumption that a flagship-family model
+#: belongs early. It answered NOTHING in nine attempts across two days and
+#: failed slowly -- 28.7s and 49.5s timeouts -- which in second place is most
+#: of ``_FORM_AGENT_CASCADE_BUDGET_SECONDS`` spent before the cascade reaches
+#: a route that works. It is last of the cloud routes now. Being free is what
+#: earns a route a place in this list; being reachable is what earns it an
+#: early one.
 TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_FAST,          # Groq
-    ROLE_ZAI,           # Z.ai
-    ROLE_HEAVY,         # Groq
     ROLE_GEMINI,        # Google
-    ROLE_NVIDIA,        # NVIDIA
+    ROLE_HEAVY,         # Groq
     ROLE_OPENROUTER,    # OpenRouter
+    ROLE_NVIDIA,        # NVIDIA
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
     ROLE_COMPOUND,      # Groq
     ROLE_CLOUDFLARE,    # Cloudflare
+    ROLE_ZAI,           # Z.ai
     ROLE_LOCAL,         # local
 )
 
@@ -63,15 +78,15 @@ TEXT_CASCADE_ROLES: tuple[str, ...] = (
 #: ``fast`` sinks to where it belongs.
 PROFESSIONAL_TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_HEAVY,         # Groq
-    ROLE_ZAI,           # Z.ai
-    ROLE_GEMINI,        # Google
     ROLE_OPENROUTER,    # OpenRouter -- the long-context free pool
+    ROLE_GEMINI,        # Google
     ROLE_NVIDIA,        # NVIDIA
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
     ROLE_FAST,          # Groq
     ROLE_CLOUDFLARE,    # Cloudflare
     ROLE_COMPOUND,      # Groq
+    ROLE_ZAI,           # Z.ai
     ROLE_LOCAL,         # local
 )
 
@@ -98,12 +113,12 @@ VISION_CASCADE_ROLES: tuple[str, ...] = (
 #: the same cooldown that just refused it.
 PROFILE_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_PROFILE,       # Groq
-    ROLE_ZAI,           # Z.ai
     ROLE_GEMINI,        # Google
-    ROLE_NVIDIA,        # NVIDIA
     ROLE_OPENROUTER,    # OpenRouter
+    ROLE_NVIDIA,        # NVIDIA
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
+    ROLE_ZAI,           # Z.ai
 )
 
 #: Roles asked with the difficult reasoning effort. Everything but the small

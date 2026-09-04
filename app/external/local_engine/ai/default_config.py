@@ -137,8 +137,12 @@ RECOMMENDED_AI_CONFIG: dict[str, Any] = {
             "reasoning_effort_normal": "low",
             "reasoning_effort_difficult": "low",
             "response_mode": "strict_json_schema",
-            "timeout_seconds": 45,
-            "read_timeout": 60,
+            # Bounded by what its own successes need: no route measured by
+            # tools/ai_health.py has ever answered a field later than 12.1s,
+            # while Gemini's failures were two full 45s timeouts at cascade
+            # position two. A 429 already returns in 0.3s.
+            "timeout_seconds": 20,
+            "read_timeout": 25,
             "max_completion_tokens": 1400,
         },
         "google_gemini_flash_lite": {
@@ -153,8 +157,8 @@ RECOMMENDED_AI_CONFIG: dict[str, Any] = {
             "response_mode": "strict_json_schema",
             "reasoning_effort_normal": "low",
             "reasoning_effort_difficult": "low",
-            "timeout_seconds": 45,
-            "read_timeout": 60,
+            "timeout_seconds": 20,
+            "read_timeout": 25,
             "max_completion_tokens": 1200,
         },
         "local_qwen": {

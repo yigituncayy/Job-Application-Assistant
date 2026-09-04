@@ -277,3 +277,61 @@ def test_a_route_never_waits_longer_than_its_own_successes_need(monkeypatch):
         "the field for a full default timeout"
     )
     assert model.read_timeout >= 3 * 6.8, "below the slowest success measured"
+
+
+# ---------------------------------------------------------------------------
+# Completion budgets
+# ---------------------------------------------------------------------------
+
+
+def test_a_groq_route_keeps_its_small_ceiling():
+    """Groq counts max_tokens as REQUESTED against a tokens-per-minute limit.
+
+    Measured on a live run: "Limit 8000, Used 6983, Requested 3075", which left
+    room for about three fields a minute and stalled the ordered cursor before
+    it reached the CV upload. A generous ceiling costs throughput there even
+    when it goes unused, which is why the call-site numbers are floors and the
+    Groq routes are configured below them.
+    """
+    from app.external.local_engine.ai.config import ModelConfig
+    from app.external.local_engine.ai.runtime import completion_budget
+
+    groq = ModelConfig(name="groq_qwen", max_completion_tokens=240)
+    assert completion_budget(groq, 700) == 700
+    assert completion_budget(groq, 400) == 400
+
+
+def test_a_reasoning_route_gets_the_budget_its_config_asks_for():
+    """Thinking is charged to the answer, and the shortfall is silent.
+
+    nvidia/nemotron-3-super writes ~600 tokens of reasoning_content. At the
+    hardcoded 700 a production-sized free-text probe came back out=700 with a
+    truncated object -- an HTTP 200 the parser can only report as invalid, on
+    the one field type that costs the most to reach.
+    """
+    from app.external.local_engine.ai.config import ModelConfig
+    from app.external.local_engine.ai.runtime import completion_budget
+
+    nvidia = ModelConfig(name="nvidia_nim", max_completion_tokens=1100)
+    assert completion_budget(nvidia, 700) == 1100
+    assert completion_budget(nvidia, 400) == 1100
+
+
+@pytest.mark.parametrize("route", INDEPENDENT_ROUTES, ids=lambda r: r.role)
+def test_no_independent_route_is_quietly_capped_below_its_config(
+    monkeypatch, route
+):
+    """A budget set beside the endpoint must reach the request.
+
+    Every one of these was configured deliberately -- openrouter at 1400
+    because it is the long-context free-text route, nvidia at 1100 because it
+    reasons -- and every one of them was being sent 700 by a constant written
+    when Groq and Gemini were the only routes there were.
+    """
+    from app.external.local_engine.ai.runtime import completion_budget
+
+    monkeypatch.setenv(route.key_env, "test-key")
+    config = load_ai_config(copy.deepcopy(RECOMMENDED_AI_CONFIG))
+    model = config.model_for(route.role)
+    assert completion_budget(model, 700) >= model.max_completion_tokens
+    assert completion_budget(model, 400) >= model.max_completion_tokens

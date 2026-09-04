@@ -224,6 +224,32 @@ _OPTIONAL_SKIP_CONSENSUS = 2
 _FORM_AGENT_CASCADE_BUDGET_SECONDS = 75.0
 
 
+def completion_budget(model: Any, baseline: int) -> int:
+    """Never ask a route for LESS than its own configured ceiling.
+
+    The 400/700/1000 constants at the call sites were written when the only
+    routes were Groq and Gemini, and they are floors rather than caps for one
+    measured reason each:
+
+    * Groq's free tier counts ``max_tokens`` as REQUESTED against a
+      tokens-per-minute limit -- "Limit 8000, Used 6983, Requested 3075" on a
+      live run -- so a generous ceiling costs throughput even when unused.
+      Groq routes are configured small and keep the small baseline.
+    * A reasoning route spends part of the budget THINKING, and that half is
+      invisible until the answer is cut off. nvidia/nemotron-3-super writes
+      ~600 tokens of reasoning_content; at the hardcoded 700 a
+      production-sized free-text probe came back ``out=700`` with a truncated
+      object, which the parser can only report as invalid. Its config says
+      1100 and 1100 is what it now gets.
+
+    So the ceiling is the route's own number whenever that number is larger.
+    A route's budget belongs in its config, next to its endpoint and its
+    timeouts, not in a constant at the call site that predates it.
+    """
+    configured = int(getattr(model, "max_completion_tokens", 0) or 0)
+    return max(int(baseline), configured)
+
+
 def _bounded_form_tree(
     value: Any, *, depth: int = 0, string_limit: int = 520,
     list_limit: int = 7, dict_limit: int = 28,
@@ -1682,7 +1708,7 @@ class RecoveryCoordinator:
                     else None
                 ),
                 # The response is one action, never a repeated form manifest.
-                max_tokens=(
+                max_tokens=completion_budget(model, (
                     # A free-text box asks for a paragraph, not a value. At 400
                     # the model runs out mid-string: gpt-oss then answers HTTP
                     # 400 json_validate_failed (its own output no longer
@@ -1701,7 +1727,7 @@ class RecoveryCoordinator:
                     # single-field answer measures ~180 characters; 400 clears
                     # that and the provider's own 320 reasoning floor.
                     else 400
-                ),
+                )),
                 has_image=False,
             )
 
@@ -2259,7 +2285,9 @@ class RecoveryCoordinator:
                     if (not relaxed and effective.response_mode == "strict_json_schema")
                     else None
                 ),
-                max_tokens=(1000 if role in {"gemini", "gemini_lite"} else 700),
+                max_tokens=completion_budget(
+                    effective, 1000 if role in {"gemini", "gemini_lite"} else 700
+                ),
                 has_image=False,
             )
 

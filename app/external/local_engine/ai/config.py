@@ -639,10 +639,17 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
                 # for the small structured JSON response.
                 reasoning_effort_normal="low",
                 reasoning_effort_difficult="low",
-                timeout_seconds=45.0,
+                # Bounded by what its own successes need. Across every route
+                # measured by tools/ai_health.py nothing has EVER answered a
+                # field later than 12.1s; Gemini's failures, on the other hand,
+                # were two full 45s timeouts at cascade position two -- more
+                # than half the field budget spent to learn the quota is gone.
+                # A 429 already returns in 0.3s and costs nothing; this bounds
+                # the case where the endpoint simply stops answering.
+                timeout_seconds=20.0,
                 response_mode="strict_json_schema",
                 connect_timeout=10.0,
-                read_timeout=60.0,
+                read_timeout=25.0,
             )
             config.routing["gemini"] = key
 
@@ -675,10 +682,16 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
                 reasoning_format="",
                 reasoning_effort_normal="low",
                 reasoning_effort_difficult="low",
-                timeout_seconds=45.0,
+                # Inherited from the strong route, like the other two bounds
+                # beside it. Hardcoding one of the three left gemini_lite
+                # holding a field for 45s after gemini had been cut to 20s --
+                # the same account, the same outage, twice the wait.
+                timeout_seconds=(
+                    strong.timeout_seconds if strong is not None else 20.0
+                ),
                 response_mode="strict_json_schema",
                 connect_timeout=(strong.connect_timeout if strong is not None else 10.0),
-                read_timeout=(strong.read_timeout if strong is not None else 60.0),
+                read_timeout=(strong.read_timeout if strong is not None else 25.0),
             )
         config.routing["gemini_lite"] = key
 
