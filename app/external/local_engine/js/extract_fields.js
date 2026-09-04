@@ -698,25 +698,6 @@
                 );
                 if (direct && !isPlaceholder(direct)) return direct;
 
-                // A PROMPT'S ANSWER IS ITS CHIP.
-                //
-                // Workday empties the box once a row is picked and shows the
-                // choice as a removable pill: `Country Phone Code` reads
-                // "Türkiye (+90)" on screen while the input's value is "".
-                // Extracted as empty, the field looked unanswered, so the
-                // engine kept re-filling a control that was already correct
-                // and finally lost it to a rerender -- "Country Phone Code:
-                // Alan DOM'dan kayboldu" -- with the right answer visible on
-                // the page the whole time.
-                let chipOwner = node;
-                for (let depth = 0; depth < 4 && chipOwner; depth++, chipOwner = chipOwner.parentElement) {
-                  const chip = chipOwner.querySelector?.(
-                    '[data-automation-id="selectedItem"],[data-automation-id*="selectedItem" i]'
-                  );
-                  const chipText = clean(chip?.innerText || chip?.textContent || '');
-                  if (chipText && !isPlaceholder(chipText)) return chipText;
-                }
-
                 // ARIA-compliant custom comboboxes: the selected/active option
                 // may live in a controlled listbox rather than on the button/input.
                 const ids = clean(

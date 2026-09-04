@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import re
-import time
 from dataclasses import replace
 from datetime import date
 from pathlib import Path, PurePath
@@ -93,9 +92,17 @@ def _format_birth_date_for_field(value: str, field, location: str = "") -> str:
     if not m:
         return value
     yyyy, mm, dd = m.groups()
-    kind = str(getattr(field, "kind", "") or "").lower()
     input_type = str(getattr(field, "input_type", "") or "").lower()
-    if kind == "date" or input_type == "date":
+    # ONLY A NATIVE DATE INPUT IS OWED ISO.
+    #
+    # `kind == "date"` is this engine's CLASSIFICATION, and it is given to any
+    # text box whose label writes a date format -- which is precisely the box
+    # that needs the format converted. Returning ISO for it put 2000-01-15
+    # into Infoniqa's "Birthday (MM/DD/YYYY)", the site answered "Date of
+    # birth must be a valid date", and Next stayed blocked on an otherwise
+    # complete form. The browser's own type=date is the one control that
+    # requires ISO, and it says so itself.
+    if input_type == "date":
         return f"{yyyy}-{mm}-{dd}"
     hint = " ".join(
         str(getattr(field, name, "") or "")
@@ -650,10 +657,6 @@ class FormEngine:
             except Exception:
                 target_meta = {}
             try:
-                before_probe_url = str(getattr(self.page, "url", "") or "")
-            except Exception:  # noqa: BLE001
-                before_probe_url = ""
-            try:
                 target.scroll_into_view_if_needed(timeout=700)
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_discover_live_options")
@@ -735,20 +738,6 @@ class FormEngine:
                     self.page.keyboard.press("Escape")
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_discover_live_options")
-                # READING A CONTROL MUST NOT COST THE PAGE.
-                #
-                # Opening Workday's Phone Device Type prompt to enumerate its
-                # options reloaded the whole single-page app: a framenavigated
-                # fired immediately after this probe, and every marker on the
-                # page died with it. The engine then hunted a control that no
-                # longer existed, reported "Phone Device Type: Alan DOM'dan
-                # kayboldu", and the run restarted from the job posting -- the
-                # loop the operator saw on every Workday advert.
-                #
-                # A probe cannot undo a navigation, but it must not leave the
-                # engine believing the old document is still there. Wait for
-                # the new one and declare every marker stale.
-                self._heal_after_probe_navigation(before_probe_url)
 
         # Merge extractor options first, then live observations, keeping order.
         merged: list[str] = []
@@ -942,26 +931,6 @@ class FormEngine:
                 obs.swallowed(_obs_exc, "_agent_prepare_field")
 
         if not self._agent_options_need_probe(prepared):
-            return prepared
-        # A PROBE THAT COSTS THE APPLICATION IS NOT WORTH ITS ANSWER.
-        #
-        # Enumerating options means OPENING the control. On Workday's Phone
-        # Device Type prompt that ends the guest application outright: the
-        # navigation listener caught a full page load immediately after the
-        # probe, and the browser came back on the job posting with the form
-        # gone for good -- the loop the operator saw on every Workday advert.
-        #
-        # This field already has its answer. `_semantic_profile_kind` resolves
-        # Phone Device Type to the profile's "Mobile" and PROFILE-FIRST writes
-        # it through the normal dropdown path, which opens the control once,
-        # commits, and knows how to verify the result. Reading the list first
-        # adds nothing and risks everything.
-        if self._deterministic_profile_answer(prepared) is not None:
-            obs.event(
-                "form.option_probe_skipped",
-                label=str(prepared.label or "")[:120],
-                reason="profile answer already known",
-            )
             return prepared
         try:
             options = self._discover_live_options(prepared)
@@ -1521,18 +1490,6 @@ class FormEngine:
 
     def _is_phone_dial_field_runtime(self, field: DetectedField) -> bool:
         """Static semantics + local DOM adjacency for ambiguous ``Code`` fields."""
-        # A DEVICE TYPE IS NOT A DIAL CODE.
-        #
-        # Workday's Phone block holds both, side by side, and the adjacency
-        # test below -- "a separate subscriber input lives in the same phone
-        # widget" -- is true of BOTH. So "Phone Device Type" was claimed as the
-        # country selector: the engine tried to select "Turkey +90" among
-        # Select One / Landline / Mobile, then saw the country was already
-        # Türkiye and returned satisfied, having written nothing. The verifier
-        # read "Select One", called it uncommitted, and every Workday
-        # application stopped there with the rest of the page correct.
-        if self._semantic_profile_kind(field) == "phone_type":
-            return False
         if self._is_phone_dial_field(field):
             return True
         # V102: a text/number "Code" box is still a dial control when the DOM
@@ -2852,23 +2809,6 @@ class FormEngine:
             # Same label, different question: a device-type picker beside the
             # number box. Its options say which one this is.
             if FormEngine._looks_like_phone_type_options(getattr(field, "options", None)):
-                return "phone_type"
-            # A LABEL THAT SAYS "DEVICE TYPE" NEEDS NO OPTIONS TO PROVE IT.
-            #
-            # The options test above is the stronger evidence and stays first,
-            # but it can only fire on a list the engine has SEEN -- and
-            # Workday's "Phone Device Type" is a listbox button whose rows do
-            # not exist until it is opened. Extracted with no options it fell
-            # through to "phone", so the engine typed 5301234566 into a
-            # chooser, the write never committed, and every Workday
-            # application ended on that field with the rest of the page
-            # correct.
-            if re.search(
-                r"(^|\b)(device type|phone type|type of phone|number type"
-                r"|telefontyp|telefonart|type de t[eé]l[eé]phone|tipo de tel[eé]fono"
-                r"|tipo di telefono|telefoontype|telefon t[uü]r[uü])(\b|$)",
-                label,
-            ):
                 return "phone_type"
             return "phone"
         if "linkedin" in label and any(x in label for x in ("url", "profile", "link", "linkedin")):
@@ -7595,9 +7535,6 @@ class FormEngine:
                     continue
                 elif not label:
                     label = f"Unlabeled required field ({row.get('kind', 'field')})"
-            label = self._label_from_dom_id(
-                label, str(row.get("dom_id", "") or ""), str(row.get("kind", ""))
-            )
             identity = str(row.get("identity", ""))
             kind_key = str(row.get("kind", ""))
             # Global DOM index changes whenever Workday/React inserts a helper
@@ -8590,8 +8527,6 @@ class FormEngine:
                 () => {
                   const NEVER = /(submit|apply|save|send|delete|remove|sign\s*out|log\s*out|cancel|withdraw|collapse|back|previous|gonder|kaydet|sil|iptal|geri)/i;
                   const EXPAND_ALL = /^\s*[+\-]?\s*(expand all( sections)?|alle (bereiche )?(ein|auf)klappen|tout d(e|é)velopper|expandir todo|espandi tutto|tumunu genislet|tümünü genişlet)\s*$/i;
-                  // A language name is a locale switcher, never a form section.
-                  const LOCALE = /^\s*(english|espa(n|ñ)ol|fran(c|ç)ais|deutsch|italiano|portugu(e|ê)s|nederlands|polski|(t|T)ürk(c|ç)e|turkce|dansk|norsk|svenska|suomi|čeština|cestina|magyar|rom(a|â)n(a|ă)|български|русский|日本語|中文|한국어|language|sprache|langue|idioma|lingua|taal|dil)\b/i;
                   const vis = el => {
                     if (!el) return false;
                     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
@@ -8620,17 +8555,6 @@ class FormEngine:
                     if ((el.getAttribute('aria-expanded') || '') !== 'false') continue;
                     const t = label(el).replace(/\s+/g, ' ');
                     if (!t || t.length > 80 || NEVER.test(t)) continue;
-                    // A SECTION OF THE FORM, NOT THE SITE'S CHROME.
-                    //
-                    // Workday's locale switcher is a button in the page header
-                    // reading "English" with aria-expanded="false" -- the exact
-                    // shape of a collapsed section. Clicking it opened the
-                    // language menu over the form while the form itself was
-                    // still rendering, so extraction found no fields, the step
-                    // read as finished and Next was pressed on a blank page.
-                    // A form's own sections never live in nav/header/footer.
-                    if (el.closest('nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]')) continue;
-                    if (LOCALE.test(t)) continue;
                     // A header opens a panel; it does not itself hold inputs.
                     if (el.querySelector('input,textarea,select')) continue;
                     // A combobox/listbox toggle also uses aria-expanded and must
@@ -8985,13 +8909,40 @@ class FormEngine:
                       const lab=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
                       if(lab) return clean(lab.innerText||lab.textContent||'');
                     }
+                    // A wrapping <label> names it too, and so does
+                    // aria-labelledby. Only the label[for] lookup was tried.
+                    const own=el.closest?.('label');
+                    if(own){
+                      const wrapped=clean(own.innerText||own.textContent||'');
+                      if(wrapped) return wrapped;
+                    }
+                    const by=clean(el.getAttribute?.('aria-labelledby'));
+                    if(by){
+                      const named=by.split(/\s+/).map(id=>document.getElementById(id))
+                        .filter(Boolean).map(n=>clean(n.innerText||n.textContent||''))
+                        .filter(Boolean).join(' ');
+                      if(named) return named;
+                    }
                     const clone=el.cloneNode?.(true);
                     clone?.querySelectorAll?.('button,svg,[aria-label*="remove" i],[aria-label*="delete" i]').forEach(x=>x.remove());
-                    return clean(
+                    const spoken=clean(
                       el.getAttribute?.('aria-label')
-                      || clone?.innerText || clone?.textContent
-                      || el.value || ''
+                      || clone?.innerText || clone?.textContent || ''
                     );
+                    if(spoken) return spoken;
+                    // AN OPAQUE VALUE IS TRANSPORT, NOT AN ANSWER.
+                    //
+                    // Infoniqa's Sex radios carry
+                    // value="PMPxXPADRSEXxADRSEXIDx0000000001" and say "male"
+                    // only in their <label for>. When that lookup misses this
+                    // handed back the machine id, so a correctly clicked radio
+                    // verified as "exact structured state did not commit" and
+                    // a finished application stopped for manual help. Saying
+                    // nothing is honest; saying the id is not.
+                    const raw=clean(el.value||'');
+                    const opaque=raw.length>=12 && !/\s/.test(raw)
+                      && /[0-9]/.test(raw) && /[A-Za-z]/.test(raw);
+                    return opaque ? '' : raw;
                   };
                   const selectedValues=[];
                   const push=v=>{v=clean(v);if(v&&!selectedValues.includes(v))selectedValues.push(v);};
@@ -9398,140 +9349,6 @@ class FormEngine:
             return False
         return True
 
-    #: Ids whose trailing token names the control's ROLE. Workday's phone block
-    #: is the measured case: `phoneNumber--phoneType`,
-    #: `phoneNumber--countryPhoneCode`, `phoneNumber--phoneNumber`,
-    #: `phoneNumber--extension`. Nothing else in this table is guessed -- an id
-    #: that does not appear here changes nothing.
-    _DOM_ID_ROLE_LABELS: dict[str, str] = {
-        "phonetype": "Phone Device Type",
-        "countryphonecode": "Country Phone Code",
-        "phonenumber": "Phone Number",
-        "extension": "Phone Extension",
-    }
-
-    @classmethod
-    def _label_from_dom_id(cls, label: str, dom_id: str, kind: str) -> str:
-        """Let an id that names the control's role correct a bad guess.
-
-        A label is inferred from where a control sits, and mid-hydration that
-        inference is wrong: on Workday's My Information step the DEVICE TYPE
-        chooser was extracted as "Phone Number" -- with three options, which a
-        phone number does not have. The engine then wrote "Mobile" into what it
-        believed was the number, and every verification chased a control whose
-        identity never settled. `phoneNumber--phoneType` says plainly what that
-        control is, and the site chose that string, not this engine.
-
-        Only applied when the id's role and the inferred label DISAGREE, so a
-        correctly labelled form is untouched.
-        """
-        tail = re.split(r"[-_.]+", str(dom_id or "").strip())[-1:] or [""]
-        role = cls._DOM_ID_ROLE_LABELS.get(normalize_text(tail[0]).replace(" ", ""))
-        if not role:
-            return label
-        if normalize_text(label).replace(" ", "") == normalize_text(role).replace(" ", ""):
-            return label
-        # A number is typed and a device type is chosen; if the shape of the
-        # control contradicts the id as well, the id is not to be trusted here.
-        if role == "Phone Number" and str(kind or "").casefold() in {"select", "combobox", "radio"}:
-            return label
-        return role
-
-    def _heal_after_probe_navigation(self, before_url: str) -> None:
-        """Recover the form after a read-only probe reloaded the page.
-
-        Workday remounts its whole application when its Phone prompt is
-        opened. Every `data-eaa-field` marker dies with the old document, so
-        the very next lookup reports the control as vanished and the run tears
-        the job down. Nothing here can prevent the reload; what it can do is
-        wait for the new document and re-read it, which is the difference
-        between a two-second pause and a restarted application.
-        """
-        try:
-            after_url = str(getattr(self.page, "url", "") or "")
-        except Exception:  # noqa: BLE001
-            return
-        try:
-            still_marked = bool(self._scope.locator("[data-eaa-field]").first.count())
-        except Exception:  # noqa: BLE001
-            still_marked = False
-        if still_marked and after_url == before_url:
-            return
-        try:
-            self.page.wait_for_load_state("domcontentloaded", timeout=8_000)
-        except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_heal_after_probe_navigation")
-        self._wait_for_dom_to_settle(rounds=6, pause_ms=300)
-        self._invalidate_dom_generation("page reloaded during option probe")
-        print(
-            "      [PROBE-RELOAD] seçenek okuması sayfayı yeniledi; "
-            "kontroller yeniden okunuyor"
-        )
-        obs.event(
-            "form.probe_reloaded_page",
-            level="WARNING",
-            before=str(before_url)[:160],
-            after=str(after_url)[:160],
-        )
-
-    def _wait_for_form_to_return(self, *, timeout_ms: int = 12_000) -> bool:
-        """Wait for a remounted single-page app to render its form again.
-
-        A page that is still booting is STABLE -- it holds the header and
-        nothing else -- so a settle check returns instantly and the caller
-        concludes the field is gone. What says the application is back is the
-        control count RISING above the shell.
-        """
-        deadline = time.monotonic() + max(1.0, timeout_ms / 1000.0)
-        try:
-            self.page.wait_for_load_state("domcontentloaded", timeout=6_000)
-        except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_wait_for_form_to_return")
-        while time.monotonic() < deadline:
-            try:
-                self.page.wait_for_timeout(400)
-                count = int(self._scope.evaluate(
-                    "() => document.querySelectorAll("
-                    "'input:not([type=hidden]),textarea,select,[role=combobox]'"
-                    ").length"
-                ) or 0)
-            except Exception as _obs_exc:  # noqa: BLE001
-                obs.swallowed(_obs_exc, "_wait_for_form_to_return")
-                return False
-            if count > 2:
-                self._invalidate_dom_generation("application remounted")
-                print(
-                    f"      [REMOUNT] uygulama yeniden yüklendi; "
-                    f"{count} kontrol geri geldi"
-                )
-                obs.event("form.remount_recovered", controls=count)
-                return True
-        return False
-
-    def _wait_for_dom_to_settle(self, *, rounds: int = 6, pause_ms: int = 250) -> None:
-        """Wait until the form stops rebuilding itself.
-
-        Retrying into a live rerender provokes the next one. Two consecutive
-        identical readings of the control count is enough to say the widget
-        has finished; the bound keeps a permanently animated page from
-        stalling the run.
-        """
-        previous = -1
-        for _ in range(max(1, rounds)):
-            try:
-                self.page.wait_for_timeout(pause_ms)
-                current = int(self._scope.evaluate(
-                    "() => document.querySelectorAll("
-                    "'input:not([type=hidden]),textarea,select,[role=combobox]'"
-                    ").length"
-                ) or 0)
-            except Exception as _obs_exc:  # noqa: BLE001
-                obs.swallowed(_obs_exc, "_wait_for_dom_to_settle")
-                return
-            if current == previous:
-                return
-            previous = current
-
     def _fill_field_with_recovery(self, field: DetectedField, answer: str) -> None:
         """Attempt to fill+verify a field, retrying once with a fresh DOM read
         and a more conservative fallback strategy before giving up.
@@ -9544,22 +9361,7 @@ class FormEngine:
         # combobox/select en kırılgan tipler (sanal liste, typeahead); tel ile
         # aynı denemeyi hak ediyorlar.
         attempt_limit = 3 if field.kind in {"tel", "combobox", "select"} else 2
-        # A REPLACED CONTROL IS THE PAGE MOVING, NOT A WRONG ANSWER.
-        #
-        # Workday rebuilds its whole Phone block when the device type is
-        # chosen, so the Phone Number input is recreated under the engine's
-        # hand. Each retry raced the next rerender, "Phone Number control was
-        # replaced" three times in a row, and the answer-quality budget was
-        # spent without a single character ever being typed -- on every
-        # Workday advert. Replacements get their own small budget and a
-        # settled DOM to write into.
-        replacement_retries = 0
-        max_replacement_retries = 3
-        attempt = -1
-        while True:
-            attempt += 1
-            if attempt >= attempt_limit:
-                break
+        for attempt in range(attempt_limit):
             self._check_cancelled()
             try:
                 target_field = field
@@ -9681,13 +9483,6 @@ class FormEngine:
                         and self._any_verified_turkey_phone_country()
                     ):
                         return
-                    if replacement_retries < max_replacement_retries:
-                        replacement_retries += 1
-                        self._wait_for_dom_to_settle()
-                        # The page moved; this attempt proved nothing about the
-                        # answer, so do not charge it to the answer budget.
-                        attempt -= 1
-                        continue
                 if target_field.kind == "file":
                     try:
                         if self._file_step_transition_accepted(
@@ -9830,63 +9625,12 @@ class FormEngine:
         identity, then by label+kind is exactly what ``_match_field`` already
         does for the ordered cursor -- it simply was never used on this path.
         """
-        # "IT VANISHED" IS ONLY TRUE ONCE THE PAGE HAS STOPPED MOVING.
-        #
-        # Workday's Phone block is rebuilt when the device type is chosen, and
-        # relocation ran DURING the rebuild: the input genuinely was not in the
-        # document at that instant, so the search failed, was retried into the
-        # next rebuild, and every Workday application ended on
-        # "Phone Number: Alan DOM'dan kayboldu" with the form otherwise
-        # complete. Look again after the churn settles before saying it is
-        # gone.
-        match = None
-        for attempt in range(3):
-            try:
-                refreshed = self.extract_fields()
-            except Exception as _obs_exc:  # noqa: BLE001
-                obs.swallowed(_obs_exc, "_relocate_field")
-                return None
-            match = self._match_field(refreshed, field)
-            if match is not None:
-                break
-            # THE APPLICATION IS COMING BACK, NOT GONE.
-            #
-            # Opening Workday's Phone prompt to read its options remounts the
-            # whole single-page app -- and the reload lands a moment AFTER the
-            # probe returns, so the next lookup meets a document holding only
-            # the site header ("English", "Sign In"). Settling was not enough:
-            # a booting page is perfectly stable at one control. Wait for the
-            # form to come BACK before calling the field lost.
-            if len(refreshed) <= 2:
-                self._wait_for_form_to_return()
-                try:
-                    refreshed = self.extract_fields()
-                except Exception as _obs_exc:  # noqa: BLE001
-                    obs.swallowed(_obs_exc, "_relocate_field")
-                    return None
-                match = self._match_field(refreshed, field)
-                if match is not None:
-                    break
-            if attempt == 2:
-                obs.event(
-                    "field.relocation_failed",
-                    level="WARNING",
-                    label=str(field.label or "")[:120],
-                    dom_id=str(getattr(field, "dom_id", "") or "")[:120],
-                    candidates=len(refreshed),
-                    same_id=sum(
-                        1 for item in refreshed
-                        if str(getattr(item, "dom_id", "") or "")
-                        == str(getattr(field, "dom_id", "") or "")
-                    ),
-                    labels=", ".join(
-                        str(item.label or "")[:24] for item in refreshed[:12]
-                    )[:300],
-                    url=str(getattr(self.page, "url", ""))[:200],
-                )
-                return None
-            self._wait_for_dom_to_settle(rounds=4, pause_ms=300)
-            self._invalidate_dom_generation("relocation retry after rerender")
+        try:
+            refreshed = self.extract_fields()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_relocate_field")
+            return None
+        match = self._match_field(refreshed, field)
         if match is None:
             return None
         # The key may well be the same one: extraction re-stamps
@@ -9922,14 +9666,6 @@ class FormEngine:
             unresolved.discard(op_key)
 
     def fill_field(self, field: DetectedField, answer: str) -> None:
-        if "phone" in normalize_text(str(field.label or "")):
-            obs.event(
-                "field.fill_entered",
-                label=str(field.label or "")[:80],
-                kind=str(field.kind or ""),
-                answer=str(answer)[:40],
-                options=len(list(field.options or [])),
-            )
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
         if not target.count():
             # A vanished file control is recoverable: the widget replaced it,
@@ -9966,26 +9702,13 @@ class FormEngine:
                 ).first
                 if not target.count():
                     raise RuntimeError("Alan DOM'dan kayboldu.")
-            else:
-                # ONLY A RECOVERED FILE INPUT IS A RECOVERED FILE INPUT.
-                #
-                # These three lines sat OUTSIDE the branch, so a successful
-                # relocation of any other kind announced "[FILE-RECOVER]
-                # Email: yeni file input bulundu" and then overwrote the
-                # freshly found control with `recovered`, which is None on
-                # that path. Every write after a rerender therefore aimed at
-                # nothing -- which is what ended each Workday application a
-                # moment after "✓ Email".
-                obs.event(
-                    "file.input_recovered",
-                    field=str(field.key or ""),
-                    label=str(field.label or "")[:120],
-                )
-                print(
-                    f"      [FILE-RECOVER] {str(field.label)[:44]}: "
-                    "yeni file input bulundu"
-                )
-                target = recovered
+            obs.event(
+                "file.input_recovered",
+                field=str(field.key or ""),
+                label=str(field.label or "")[:120],
+            )
+            print(f"      [FILE-RECOVER] {str(field.label)[:44]}: yeni file input bulundu")
+            target = recovered
 
         if field.kind in {"text", "email", "tel", "url", "password", "textarea", "number", "date"}:
             self._fill_textual(target, field, answer)
@@ -10556,42 +10279,6 @@ class FormEngine:
         self._restore_search_text(target, term)
         return False
 
-    def _is_search_prompt(self, target: Locator) -> bool:
-        """Does this control actually run a query when it is submitted?
-
-        Only a search box may be sent an Enter. Everything else in a form
-        treats Enter as the form's default action.
-        """
-        try:
-            return bool(target.evaluate(
-                r"""
-                el => {
-                  const clean = v => String(v || '').toLowerCase().trim();
-                  const ph = clean(el.getAttribute('placeholder'));
-                  if (/search|suche|recherche|buscar|cerca|zoek|ara\b/.test(ph)) return true;
-                  if (clean(el.getAttribute('aria-autocomplete')) === 'list') return true;
-                  if (clean(el.getAttribute('type')) === 'search') return true;
-                  if (clean(el.getAttribute('role')) === 'searchbox') return true;
-                  if (el.closest(
-                    '[data-automation-id*="multiselect" i],[data-automation-id*="promptOption" i],'
-                    + '[class*="multiselect" i],[role="search"]'
-                  )) return true;
-                  // A CONTROL THAT SWALLOWED YOUR TYPING IS A TYPEAHEAD.
-                  //
-                  // Workday's "How Did You Hear About Us?" prompt keeps the
-                  // term you typed and needs an Enter to run its query; its
-                  // Phone Device Type chooser keeps nothing, because there is
-                  // nothing to type into -- and the Enter meant for the first
-                  // reloaded the whole application from the second. What the
-                  // control did with the keystrokes tells them apart.
-                  return Boolean(clean(el.value));
-                }
-                """
-            ))
-        except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_is_search_prompt")
-            return False
-
     def _submit_search_term(self, target: Locator) -> bool:
         """Press Enter to make a silent prompt run its query.
 
@@ -10600,23 +10287,7 @@ class FormEngine:
         new term left the old results on screen and one Enter replaced them.
         Enter here only asks the widget to search -- it selects nothing, and
         the caller still has to pick a row from what comes back.
-
-        ONLY A SEARCH BOX. Inside a form, Enter is the form's default action:
-        sent to Workday's Phone Device Type chooser -- which is not a prompt
-        and returns no rows to search -- it reloaded the whole single-page
-        app and left the browser back on the job posting with the application
-        gone. A navigation listener caught it happening moments after the
-        email field was filled, on every Workday advert.
         """
-        # WITHHOLDING THIS ENTER COSTS MORE THAN IT SAVES.
-        #
-        # It was withheld to stop Workday's Phone Device Type chooser from
-        # reloading the page. Measured on the live form, that guard then left
-        # "How Did You Hear About Us?" expanded with nothing chosen on every
-        # run -- the prompt needs the Enter to run its query, and no test of
-        # the control's shape told the two apart reliably. The device-type
-        # problem is real and still open; it is not worth breaking a field
-        # that works to chase it.
         try:
             target.press("Enter", timeout=900)
             self.page.wait_for_timeout(160)
@@ -11156,12 +10827,6 @@ class FormEngine:
                   // glued into one unmatchable blob.
                   const nodes=matched.filter(
                     el=>!matched.some(other=>other!==el && el.contains(other))
-                  ).filter(el=>
-                    // The site's own menu is not this control's option list.
-                    // Same veto as the click pass: these selectors are matched
-                    // against the whole document, and a header nav is <li>
-                    // inside a [class*="menu"] container.
-                    !el.closest('nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]')
                   );
                   const out=[];
                   for(const node of nodes){
@@ -11199,23 +10864,10 @@ class FormEngine:
         if choice is None:
             return False
 
-        # ONE WIDGET NEEDS A REAL MOUSE, AND ONLY ONE.
-        #
-        # Workday's Phone Device Type is a `<button aria-haspopup="listbox">`
-        # and ignores the synthetic click entirely -- it read "Select One"
-        # after "Mobile" had been clicked, on every application. Everything
-        # else commits on the synthetic click and some things BREAK on a real
-        # one: Workday's own multiselect prompts came back "0 items selected"
-        # and Lever's location typeahead lost its selection. So the real click
-        # is spent on the one shape measured to need it, and nothing else
-        # changes -- including the single round trip everywhere else.
-        trusted = self._is_listbox_button(target)
-
         try:
-            marked = bool(target.evaluate(
+            return bool(target.evaluate(
                 r"""
-                (control, args) => {
-                  const wanted = args.wanted;
+                (control, wanted) => {
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -11251,21 +10903,7 @@ class FormEngine:
                     .filter(visible).slice(0,400);
                   const nodes=matched.filter(
                     el=>!matched.some(other=>other!==el && el.contains(other))
-                  ).filter(el=>{
-                    // A DROPDOWN ROW IS NOT A NAVIGATION LINK.
-                    //
-                    // These selectors are broad on purpose -- Lever renders
-                    // cities as bare divs -- but they are matched against the
-                    // WHOLE document, and a site's header menu is <li> inside
-                    // a [class*="menu"] container. While the click was an
-                    // untrusted element.click() that was merely useless; the
-                    // real click Workday needs FOLLOWED one, leaving the
-                    // application for the job posting on every run.
-                    if (el.closest('nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]')) return false;
-                    const href = el.getAttribute && el.getAttribute('href');
-                    if (href && !/^#|^javascript:/i.test(href)) return false;
-                    return true;
-                  });
+                  );
                   const w=norm(wanted);
                   const scored=nodes.map(el=>{
                     const t=norm(
@@ -11288,189 +10926,18 @@ class FormEngine:
                     'data-eaa-option-click-receipt',
                     clean(picked.innerText||picked.textContent||picked.getAttribute('aria-label')||wanted)
                   );
-                  // MARK IT; THE CALLER CLICKS IT FOR REAL.
-                  //
-                  // `picked.click()` is an untrusted event and Workday's
-                  // popup choosers ignore it: the Phone Device Type list
-                  // opened, "Mobile" was clicked, and the control still read
-                  // "Select One". A human's click is a trusted browser event,
-                  // so the caller sends one through Playwright. This stays as
-                  // the fallback for anything Playwright cannot reach -- and
-                  // it is still exactly ONE click either way, which is what
-                  // stopped the old double-commit from duplicating chips.
-                  document.querySelectorAll('[data-eaa-option-pick]')
-                    .forEach(el=>el.removeAttribute('data-eaa-option-pick'));
-                  picked.setAttribute('data-eaa-option-pick','1');
-                  if (!args.trusted) {
-                    try{
-                      picked.click();
-                    }catch(_){
-                      try{picked.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}
-                      catch(__){ return false; }
-                    }
+                  try{
+                    picked.click();
+                  }catch(_){
+                    try{picked.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}
+                    catch(__){ return false; }
                   }
                   return true;
                 }
                 """,
-                {"wanted": choice, "trusted": bool(trusted)},
+                choice,
             ))
         except Exception:
-            return False
-        if not marked:
-            return False
-        # ONE WIDGET NEEDS A REAL MOUSE, AND ONLY ONE.
-        #
-        # Workday's Phone Device Type is a `<button aria-haspopup="listbox">`
-        # and ignores the synthetic click entirely -- it read "Select One"
-        # after "Mobile" had been clicked, on every application. Everything
-        # else in this engine commits on the synthetic click and some things
-        # BREAK on a real one: Workday's own multiselect prompts came back
-        # "0 items selected", and Lever's location typeahead lost its
-        # selection. So the real click is spent on the one shape that was
-        # measured to need it, and nothing else changes.
-        return self._click_marked_option() if trusted else True
-
-    def _is_listbox_button(self, target: Locator) -> bool:
-        """A button whose popup is a listbox -- Workday's plain choosers."""
-        try:
-            return bool(target.evaluate(
-                r"""
-                el => {
-                  // A multiselect PROMPT also advertises a listbox, and it is
-                  // the one widget that breaks on a real click -- it came back
-                  // "0 items selected". Only a plain chooser qualifies: a
-                  // BUTTON that owns the popup, with no chip machinery around
-                  // it.
-                  if (el.closest(
-                    '[data-automation-id*="multiselect" i],'
-                    + '[data-automation-id*="selectedItemList" i],'
-                    + '[class*="multiselect" i]'
-                  )) return false;
-                  const sel = 'button[aria-haspopup="listbox"]';
-                  return Boolean(
-                    (el.matches && el.matches(sel))
-                    || (el.querySelector && el.querySelector(sel))
-                    || (el.closest && el.closest(sel))
-                  );
-                }
-                """
-            ))
-        except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_is_listbox_button")
-            return False
-
-    def _wait_for_dropdown_rows(self, *, timeout_ms: int = 1_600) -> list[str]:
-        """Wait for an opened popup to actually render its rows.
-
-        The pipeline waited 55ms after opening and then scanned. Workday's
-        Phone Device Type list is not painted that fast: the scan found no
-        rows, the field was reported as never committing, and every
-        application ended on "Select One". Driven by hand the same list was
-        there after ~600ms. Polling costs nothing on a widget that opens
-        instantly and buys the ones that do not.
-        """
-        deadline = time.monotonic() + max(0.2, timeout_ms / 1000.0)
-        rows: list[str] = []
-        while time.monotonic() < deadline:
-            try:
-                rows = self._visible_dropdown_option_texts()
-            except Exception as _obs_exc:  # noqa: BLE001
-                obs.swallowed(_obs_exc, "_wait_for_dropdown_rows")
-                return []
-            if len(rows) >= 2:
-                return rows
-            try:
-                self.page.wait_for_timeout(120)
-            except Exception as _obs_exc:  # noqa: BLE001
-                obs.swallowed(_obs_exc, "_wait_for_dropdown_rows")
-                return rows
-        return rows
-
-    def _open_listbox_with_keyboard(self, target: Locator) -> None:
-        """Open an ARIA listbox the way its own keyboard contract says to.
-
-        Measured on Workday's Phone Device Type, a
-        `<button aria-haspopup="listbox">`: a click left the list shut, so the
-        option scan found no rows and the field was reported as never
-        committing -- "Select One" on every application. Focus plus ArrowDown
-        opened it every time, and the rows then read
-        `Select One / Landline / Mobile`, after which a real click on the row
-        committed "Mobile".
-
-        Confined to controls that ADVERTISE a listbox popup. Sent to every
-        control it disturbed the typeahead prompts, whose rows are already
-        open and whose highlight must not move; and the "skip it if options
-        are visible" guard never fired at all, because the option scan is
-        document-wide and the Country Phone Code's committed chip counts as a
-        visible option.
-        """
-        if not self._is_listbox_button(target):
-            return
-        try:
-            target.focus(timeout=1_200)
-            target.press("ArrowDown", timeout=1_200)
-            self.page.wait_for_timeout(220)
-        except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_open_listbox_with_keyboard")
-
-    def _click_marked_option(self, *, trusted: bool = False) -> bool:
-        """Click the option the browser-side pass chose, as a human would.
-
-        Playwright's click is a TRUSTED browser event. Workday's popup
-        choosers accept nothing else -- an untrusted `element.click()` left
-        Phone Device Type reading "Select One" after "Mobile" had been
-        clicked, on every application. The synthetic click stays only as a
-        fallback for a row Playwright cannot reach, so a widget that worked
-        before still works if the real click is impossible.
-        """
-        marker = '[data-eaa-option-pick="1"]'
-        if trusted:
-            try:
-                obs.event(
-                    "dropdown.trusted_click_target",
-                    detail=str(self._scope.evaluate(
-                        """
-                        () => {
-                          const el = document.querySelector('[data-eaa-option-pick="1"]');
-                          if (!el) return 'none';
-                          const p = el.parentElement;
-                          return [el.tagName, el.getAttribute('role') || '-',
-                                  el.getAttribute('href') || '-',
-                                  (el.innerText || '').trim().slice(0, 30),
-                                  'parent=' + (p ? p.tagName : '-'),
-                                  'auto=' + (el.getAttribute('data-automation-id') || '-')
-                          ].join(' | ');
-                        }
-                        """
-                    ))[:200],
-                )
-            except Exception as _obs_exc:  # noqa: BLE001
-                obs.swallowed(_obs_exc, "_click_marked_option_detail")
-            try:
-                row = self._scope.locator(marker).first
-                if row.count():
-                    row.click(timeout=2_500)
-                    return True
-            except Exception as _obs_exc:  # noqa: BLE001
-                obs.swallowed(_obs_exc, "_click_marked_option")
-        try:
-            return bool(self._scope.evaluate(
-                """
-                () => {
-                  const el = document.querySelector('[data-eaa-option-pick="1"]');
-                  if (!el) return false;
-                  try { el.click(); return true; } catch (_) {
-                    try {
-                      el.dispatchEvent(new MouseEvent('click',
-                        {bubbles:true, cancelable:true, view:window}));
-                      return true;
-                    } catch (__) { return false; }
-                  }
-                }
-                """
-            ))
-        except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_click_marked_option_fallback")
             return False
 
     def _dropdown_choice_committed(self, target: Locator, expected: str) -> bool:
@@ -11728,12 +11195,6 @@ class FormEngine:
         Every strategy uses the same semantic aliases, so Country/Gender/Level/
         Yes-No/Source/Region/Phone-code all benefit from the same executor.
         """
-        obs.event(
-            "dropdown.pipeline_entered",
-            answer=str(answer)[:60],
-            listbox_button=self._is_listbox_button(target),
-            known=len(list(known_options or [])),
-        )
         aliases = semantic_search_terms(answer)
         if phone_dial:
             # The user's observed widgets often reveal Turkey immediately when
@@ -11757,7 +11218,6 @@ class FormEngine:
             except Exception:
                 return False
         self.page.wait_for_timeout(55)
-        self._open_listbox_with_keyboard(target)
 
         # 0) It may already be visible after opening; resolve semantically using
         # Python's find_option (localized bool/gender/level/country aware).
@@ -13034,24 +12494,6 @@ class FormEngine:
         exact = [field for field in fields if field.fingerprint == original.fingerprint]
         if exact:
             return exact[0]
-        # A DOM ID SURVIVES THE RERENDER THAT KILLED THE MARKER.
-        #
-        # Workday rebuilds its whole Phone block when the device type is
-        # chosen, so `data-eaa-field` is thrown away -- but the id is not:
-        # `phoneNumber--phoneNumber` is the same string before and after. The
-        # fingerprint changes with the occurrence count and the label may
-        # briefly be missing while the block re-renders, so both ladders below
-        # could miss, and "Phone Number: Alan DOM'dan kayboldu" ended every
-        # Workday application. An id the site chose is a stronger identity
-        # than anything this engine can infer.
-        original_id = str(getattr(original, "dom_id", "") or "").strip()
-        if original_id:
-            by_id = [
-                field for field in fields
-                if str(getattr(field, "dom_id", "") or "").strip() == original_id
-            ]
-            if len(by_id) == 1:
-                return by_id[0]
         # Rerender fallback: compare stable operation identity before falling
         # back to label-only matching. This tolerates framework node replacement
         # without accidentally binding a repeated Country/Name label elsewhere.

@@ -307,7 +307,14 @@ def test_a_native_date_input_still_gets_iso():
 
     from app.external.local_engine.form_engine import _format_birth_date_for_field
 
-    field = SimpleNamespace(kind="date", label="Date of Birth", placeholder="")
+    # A NATIVE date input is `input_type="date"`, not merely a control this
+    # engine classified as one -- `kind="date"` is given to any text box whose
+    # label writes a format, and that box needs the format converted, not ISO.
+    # Infoniqa's "Birthday (MM/DD/YYYY)" was such a box: it received
+    # 2000-01-15 and answered "Date of birth must be a valid date".
+    field = SimpleNamespace(
+        kind="date", input_type="date", label="Date of Birth", placeholder=""
+    )
     assert _format_birth_date_for_field(
         "2000-01-15", field, "New York, NY, United States"
     ) == "2000-01-15"
