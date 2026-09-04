@@ -8716,8 +8716,29 @@ class FormEngine:
                   const label = el => (el.innerText || el.textContent ||
                                        el.getAttribute('aria-label') || '').trim();
 
+                  // A FORM SECTION IS NEVER IN THE SITE'S CHROME.
+                  //
+                  // This pass opens collapsed sections to reveal the fields
+                  // inside them. On Lenovo's application-method page it found
+                  // the navigation and the locale menu instead -- both carry
+                  // aria-expanded="false" -- and clicked them on every round:
+                  // `[SECTION-EXPAND] headers clicked=2 大學 | 中文 - 繁體`,
+                  // over and over, translating the page English -> Français ->
+                  // 中文 while the three routes it needed sat untouched. The
+                  // run spent 25 steps there and ended having applied to
+                  // nothing.
+                  //
+                  // Nothing is lost by refusing the chrome: a collapsible
+                  // fieldset does not live in a header, a nav or a footer.
+                  const CHROME = 'header,nav,footer,[role="banner"],'
+                    + '[role="navigation"],[role="contentinfo"],'
+                    + '[class*="header" i],[class*="navbar" i],[class*="footer" i]';
+                  const inChrome = el => {
+                    try { return !!el.closest(CHROME); } catch (_) { return false; }
+                  };
                   const clickable = [...document.querySelectorAll(
-                    'button,a[href],[role="button"],summary,[aria-expanded]')].filter(vis);
+                    'button,a[href],[role="button"],summary,[aria-expanded]')]
+                    .filter(el => vis(el) && !inChrome(el));
 
                   // 1. an explicit expand-all control
                   for (const el of clickable) {
