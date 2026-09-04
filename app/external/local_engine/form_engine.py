@@ -2841,6 +2841,23 @@ class FormEngine:
             # number box. Its options say which one this is.
             if FormEngine._looks_like_phone_type_options(getattr(field, "options", None)):
                 return "phone_type"
+            # A LABEL THAT SAYS "DEVICE TYPE" NEEDS NO OPTIONS TO PROVE IT.
+            #
+            # The options test above is the stronger evidence and stays first,
+            # but it can only fire on a list the engine has SEEN -- and
+            # Workday's "Phone Device Type" is a listbox button whose rows do
+            # not exist until it is opened. Extracted with no options it fell
+            # through to "phone", so the engine typed 5301234566 into a
+            # chooser, the write never committed, and every Workday
+            # application ended on that field with the rest of the page
+            # correct.
+            if re.search(
+                r"(^|\b)(device type|phone type|type of phone|number type"
+                r"|telefontyp|telefonart|type de t[eé]l[eé]phone|tipo de tel[eé]fono"
+                r"|tipo di telefono|telefoontype|telefon t[uü]r[uü])(\b|$)",
+                label,
+            ):
+                return "phone_type"
             return "phone"
         if "linkedin" in label and any(x in label for x in ("url", "profile", "link", "linkedin")):
             return "linkedin_url"
@@ -11119,6 +11136,12 @@ class FormEngine:
                   // glued into one unmatchable blob.
                   const nodes=matched.filter(
                     el=>!matched.some(other=>other!==el && el.contains(other))
+                  ).filter(el=>
+                    // The site's own menu is not this control's option list.
+                    // Same veto as the click pass: these selectors are matched
+                    // against the whole document, and a header nav is <li>
+                    // inside a [class*="menu"] container.
+                    !el.closest('nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]')
                   );
                   const out=[];
                   for(const node of nodes){
@@ -11156,10 +11179,23 @@ class FormEngine:
         if choice is None:
             return False
 
+        # ONE WIDGET NEEDS A REAL MOUSE, AND ONLY ONE.
+        #
+        # Workday's Phone Device Type is a `<button aria-haspopup="listbox">`
+        # and ignores the synthetic click entirely -- it read "Select One"
+        # after "Mobile" had been clicked, on every application. Everything
+        # else commits on the synthetic click and some things BREAK on a real
+        # one: Workday's own multiselect prompts came back "0 items selected"
+        # and Lever's location typeahead lost its selection. So the real click
+        # is spent on the one shape measured to need it, and nothing else
+        # changes -- including the single round trip everywhere else.
+        trusted = self._is_listbox_button(target)
+
         try:
-            return bool(target.evaluate(
+            marked = bool(target.evaluate(
                 r"""
-                (control, wanted) => {
+                (control, args) => {
+                  const wanted = args.wanted;
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -11195,7 +11231,21 @@ class FormEngine:
                     .filter(visible).slice(0,400);
                   const nodes=matched.filter(
                     el=>!matched.some(other=>other!==el && el.contains(other))
-                  );
+                  ).filter(el=>{
+                    // A DROPDOWN ROW IS NOT A NAVIGATION LINK.
+                    //
+                    // These selectors are broad on purpose -- Lever renders
+                    // cities as bare divs -- but they are matched against the
+                    // WHOLE document, and a site's header menu is <li> inside
+                    // a [class*="menu"] container. While the click was an
+                    // untrusted element.click() that was merely useless; the
+                    // real click Workday needs FOLLOWED one, leaving the
+                    // application for the job posting on every run.
+                    if (el.closest('nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]')) return false;
+                    const href = el.getAttribute && el.getAttribute('href');
+                    if (href && !/^#|^javascript:/i.test(href)) return false;
+                    return true;
+                  });
                   const w=norm(wanted);
                   const scored=nodes.map(el=>{
                     const t=norm(
@@ -11218,18 +11268,182 @@ class FormEngine:
                     'data-eaa-option-click-receipt',
                     clean(picked.innerText||picked.textContent||picked.getAttribute('aria-label')||wanted)
                   );
-                  try{
-                    picked.click();
-                  }catch(_){
-                    try{picked.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}
-                    catch(__){ return false; }
+                  // MARK IT; THE CALLER CLICKS IT FOR REAL.
+                  //
+                  // `picked.click()` is an untrusted event and Workday's
+                  // popup choosers ignore it: the Phone Device Type list
+                  // opened, "Mobile" was clicked, and the control still read
+                  // "Select One". A human's click is a trusted browser event,
+                  // so the caller sends one through Playwright. This stays as
+                  // the fallback for anything Playwright cannot reach -- and
+                  // it is still exactly ONE click either way, which is what
+                  // stopped the old double-commit from duplicating chips.
+                  document.querySelectorAll('[data-eaa-option-pick]')
+                    .forEach(el=>el.removeAttribute('data-eaa-option-pick'));
+                  picked.setAttribute('data-eaa-option-pick','1');
+                  if (!args.trusted) {
+                    try{
+                      picked.click();
+                    }catch(_){
+                      try{picked.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}
+                      catch(__){ return false; }
+                    }
                   }
                   return true;
                 }
                 """,
-                choice,
+                {"wanted": choice, "trusted": bool(trusted)},
             ))
         except Exception:
+            return False
+        if not marked:
+            return False
+        # ONE WIDGET NEEDS A REAL MOUSE, AND ONLY ONE.
+        #
+        # Workday's Phone Device Type is a `<button aria-haspopup="listbox">`
+        # and ignores the synthetic click entirely -- it read "Select One"
+        # after "Mobile" had been clicked, on every application. Everything
+        # else in this engine commits on the synthetic click and some things
+        # BREAK on a real one: Workday's own multiselect prompts came back
+        # "0 items selected", and Lever's location typeahead lost its
+        # selection. So the real click is spent on the one shape that was
+        # measured to need it, and nothing else changes.
+        return self._click_marked_option() if trusted else True
+
+    def _is_listbox_button(self, target: Locator) -> bool:
+        """A button whose popup is a listbox -- Workday's plain choosers."""
+        try:
+            return bool(target.evaluate(
+                r"""
+                el => {
+                  // The marker may sit on the control OR on its wrapper, so
+                  // look in both directions. Zero trusted clicks ever fired
+                  // while this only tested the marked node itself.
+                  const sel = '[aria-haspopup="listbox"]';
+                  return Boolean(
+                    (el.matches && el.matches(sel))
+                    || (el.querySelector && el.querySelector(sel))
+                    || (el.closest && el.closest(sel))
+                  );
+                }
+                """
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_is_listbox_button")
+            return False
+
+    def _wait_for_dropdown_rows(self, *, timeout_ms: int = 1_600) -> list[str]:
+        """Wait for an opened popup to actually render its rows.
+
+        The pipeline waited 55ms after opening and then scanned. Workday's
+        Phone Device Type list is not painted that fast: the scan found no
+        rows, the field was reported as never committing, and every
+        application ended on "Select One". Driven by hand the same list was
+        there after ~600ms. Polling costs nothing on a widget that opens
+        instantly and buys the ones that do not.
+        """
+        deadline = time.monotonic() + max(0.2, timeout_ms / 1000.0)
+        rows: list[str] = []
+        while time.monotonic() < deadline:
+            try:
+                rows = self._visible_dropdown_option_texts()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_wait_for_dropdown_rows")
+                return []
+            if len(rows) >= 2:
+                return rows
+            try:
+                self.page.wait_for_timeout(120)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_wait_for_dropdown_rows")
+                return rows
+        return rows
+
+    def _open_listbox_with_keyboard(self, target: Locator) -> None:
+        """Open an ARIA listbox the way its own keyboard contract says to.
+
+        Measured on Workday's Phone Device Type, a
+        `<button aria-haspopup="listbox">`: a click left the list shut, so the
+        option scan found no rows and the field was reported as never
+        committing -- "Select One" on every application. Focus plus ArrowDown
+        opened it every time, and the rows then read
+        `Select One / Landline / Mobile`, after which a real click on the row
+        committed "Mobile".
+
+        Confined to controls that ADVERTISE a listbox popup. Sent to every
+        control it disturbed the typeahead prompts, whose rows are already
+        open and whose highlight must not move; and the "skip it if options
+        are visible" guard never fired at all, because the option scan is
+        document-wide and the Country Phone Code's committed chip counts as a
+        visible option.
+        """
+        if not self._is_listbox_button(target):
+            return
+        try:
+            target.focus(timeout=1_200)
+            target.press("ArrowDown", timeout=1_200)
+            self.page.wait_for_timeout(220)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_open_listbox_with_keyboard")
+
+    def _click_marked_option(self, *, trusted: bool = False) -> bool:
+        """Click the option the browser-side pass chose, as a human would.
+
+        Playwright's click is a TRUSTED browser event. Workday's popup
+        choosers accept nothing else -- an untrusted `element.click()` left
+        Phone Device Type reading "Select One" after "Mobile" had been
+        clicked, on every application. The synthetic click stays only as a
+        fallback for a row Playwright cannot reach, so a widget that worked
+        before still works if the real click is impossible.
+        """
+        marker = '[data-eaa-option-pick="1"]'
+        if trusted:
+            try:
+                obs.event(
+                    "dropdown.trusted_click_target",
+                    detail=str(self._scope.evaluate(
+                        """
+                        () => {
+                          const el = document.querySelector('[data-eaa-option-pick="1"]');
+                          if (!el) return 'none';
+                          const p = el.parentElement;
+                          return [el.tagName, el.getAttribute('role') || '-',
+                                  el.getAttribute('href') || '-',
+                                  (el.innerText || '').trim().slice(0, 30),
+                                  'parent=' + (p ? p.tagName : '-'),
+                                  'auto=' + (el.getAttribute('data-automation-id') || '-')
+                          ].join(' | ');
+                        }
+                        """
+                    ))[:200],
+                )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_click_marked_option_detail")
+            try:
+                row = self._scope.locator(marker).first
+                if row.count():
+                    row.click(timeout=2_500)
+                    return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_click_marked_option")
+        try:
+            return bool(self._scope.evaluate(
+                """
+                () => {
+                  const el = document.querySelector('[data-eaa-option-pick="1"]');
+                  if (!el) return false;
+                  try { el.click(); return true; } catch (_) {
+                    try {
+                      el.dispatchEvent(new MouseEvent('click',
+                        {bubbles:true, cancelable:true, view:window}));
+                      return true;
+                    } catch (__) { return false; }
+                  }
+                }
+                """
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_click_marked_option_fallback")
             return False
 
     def _dropdown_choice_committed(self, target: Locator, expected: str) -> bool:
@@ -11487,6 +11701,12 @@ class FormEngine:
         Every strategy uses the same semantic aliases, so Country/Gender/Level/
         Yes-No/Source/Region/Phone-code all benefit from the same executor.
         """
+        obs.event(
+            "dropdown.pipeline_entered",
+            answer=str(answer)[:60],
+            listbox_button=self._is_listbox_button(target),
+            known=len(list(known_options or [])),
+        )
         aliases = semantic_search_terms(answer)
         if phone_dial:
             # The user's observed widgets often reveal Turkey immediately when
@@ -11510,6 +11730,7 @@ class FormEngine:
             except Exception:
                 return False
         self.page.wait_for_timeout(55)
+        self._open_listbox_with_keyboard(target)
 
         # 0) It may already be visible after opening; resolve semantically using
         # Python's find_option (localized bool/gender/level/country aware).

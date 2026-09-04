@@ -135,7 +135,12 @@ class FakeLocator:
             self.widget.clear()
             return None
         if "picked.click()" in script:                  # _click_visible_dropdown_choice
-            wanted = normalize_text(str(arg))
+            # The engine passes {"wanted": ..., "trusted": ...} now: Workday's
+            # listbox buttons need a real browser click and everything else
+            # keeps the synthetic one, so the mechanism travels with the call.
+            wanted = normalize_text(
+                str(arg.get("wanted") if isinstance(arg, dict) else arg)
+            )
             for row in self.widget.open_rows:
                 if normalize_text(row) == wanted:
                     self.widget.pick(row)
