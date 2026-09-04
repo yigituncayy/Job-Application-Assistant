@@ -8,6 +8,7 @@ when invoked explicitly with a valid GROQ_API_KEY.
     python tools/ai_live_smoke.py --qwen-text
     python tools/ai_live_smoke.py --qwen-vision
     python tools/ai_live_smoke.py --gpt-schema
+    python tools/ai_live_smoke.py --fallbacks
     python tools/ai_live_smoke.py --all
 
 Each check makes exactly ONE request with a tiny prompt and a low output cap.
@@ -127,6 +128,114 @@ def config_check() -> bool:
     return ok
 
 
+def live_ai_config():
+    """The ``ai`` section this machine actually runs on, and where it came from.
+
+    Two files carry one: the external engine reads the project root's
+    ``external_config.json`` and Easy Apply reads
+    ``app/external/external_config.json``. They have already drifted -- the
+    second binds ``deepseek`` and ``compound`` to OpenRouter models the first
+    has never heard of -- so the file is named in the output rather than
+    guessed at by the reader.
+    """
+    import json
+
+    candidates = (
+        ROOT / "external_config.json",
+        ROOT / "app" / "external" / "external_config.json",
+    )
+    for path in candidates:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        section = raw.get("ai")
+        if isinstance(section, dict) and section:
+            return load_ai_config(section), str(path.relative_to(ROOT))
+    return (
+        load_ai_config({**RECOMMENDED_AI_CONFIG, "enabled": True}),
+        "built-in recommended defaults (no ai section found)",
+    )
+
+
+def fallback_check() -> bool:
+    """One tiny request to EVERY configured route, Groq included.
+
+    The redundancy layer is worth exactly what it answers under load, and the
+    two ways it silently fails cannot be seen offline: a key that was pasted
+    with a trailing space, and a model id the vendor has since renamed. Both
+    look identical to "configured" until a live form is waiting on them.
+
+    One request per route, 32 tokens, and the account each one bills is printed
+    beside it -- because the property that matters is not how many routes exist
+    but how many DIFFERENT accounts answered.
+    """
+    from app.external.local_engine.ai.cascade import TEXT_CASCADE_ROLES
+
+    # The operator's OWN file, not the template. A redundancy check that reads
+    # the recommended defaults answers a question nobody asked: what matters is
+    # whether THIS machine still has somewhere to go when Groq says 429.
+    config, source = live_ai_config()
+    print(f"config   : {source}")
+    print("\n--- every configured route (REAL calls, 1 each) ---")
+
+    answered: dict[str, list[str]] = {}
+    skipped: list[str] = []
+    failed: list[str] = []
+
+    for role in TEXT_CASCADE_ROLES:
+        model = config.model_for(role)
+        if model is None or not model.model:
+            skipped.append(f"{role} (not configured)")
+            continue
+        account = model.api_key_env or "local"
+        if model.api_key_env and not os.environ.get(model.api_key_env):
+            skipped.append(f"{role} ({model.api_key_env} not set)")
+            continue
+
+        provider = OpenAICompatibleProvider(model, max_retries=0)
+        try:
+            result = provider.complete(
+                [
+                    {
+                        "role": "system",
+                        "content": 'Reply with JSON only: {"ok": true}',
+                    },
+                    {"role": "user", "content": "ping"},
+                ],
+                max_tokens=32,
+            )
+        except ProviderError as exc:
+            print(
+                f"  {role:<13} {model.model:<24} FAILED "
+                f"{type(exc).__name__}: {str(exc)[:90]}"
+            )
+            failed.append(role)
+            continue
+
+        print(
+            f"  {role:<13} {model.model:<24} OK  "
+            f"{result.latency_ms:>5} ms  account={account}"
+        )
+        answered.setdefault(account, []).append(role)
+
+    for note in skipped:
+        print(f"  skipped: {note}")
+
+    print(
+        f"\n  {sum(len(v) for v in answered.values())} route(s) answered "
+        f"across {len(answered)} independent account(s)"
+    )
+    if failed:
+        print(f"  {len(failed)} route(s) failed: {', '.join(failed)}")
+    if len(answered) < 2:
+        print(
+            "  WARNING: one account is answering everything. A single rate "
+            "limit still stops the run."
+        )
+    return not failed and len(answered) >= 2
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qwen-text", action="store_true")
@@ -134,13 +243,17 @@ def main() -> int:
     parser.add_argument("--gpt-schema", action="store_true")
     parser.add_argument("--all", action="store_true")
     parser.add_argument(
+        "--fallbacks", action="store_true",
+        help="one real call to every configured route, Groq included",
+    )
+    parser.add_argument(
         "--config-check", action="store_true",
         help="offline: validate the recommended config and provider factory",
     )
     args = parser.parse_args()
 
     if not any((args.qwen_text, args.qwen_vision, args.gpt_schema,
-                args.all, args.config_check)):
+                args.all, args.config_check, args.fallbacks)):
         parser.print_help()
         return 2
 
@@ -149,6 +262,15 @@ def main() -> int:
             return 1
         if args.config_check and not args.all:
             return 0
+
+    if args.fallbacks:
+        # Deliberately BEFORE the Groq guard. The whole point of the fallback
+        # layer is to keep working on a machine whose Groq key is exhausted,
+        # missing or revoked, so the check that measures it must run there too.
+        ok = fallback_check()
+        if not args.all:
+            print("\nresult   :", "usable" if ok else "NOT redundant")
+            return 0 if ok else 1
 
     if not os.environ.get("GROQ_API_KEY"):
         print("GROQ_API_KEY is not set. Refusing to run.")

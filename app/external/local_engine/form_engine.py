@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import re
+import time
 from dataclasses import replace
 from datetime import date
 from pathlib import Path, PurePath
@@ -649,6 +650,10 @@ class FormEngine:
             except Exception:
                 target_meta = {}
             try:
+                before_probe_url = str(getattr(self.page, "url", "") or "")
+            except Exception:  # noqa: BLE001
+                before_probe_url = ""
+            try:
                 target.scroll_into_view_if_needed(timeout=700)
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_discover_live_options")
@@ -730,6 +735,20 @@ class FormEngine:
                     self.page.keyboard.press("Escape")
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_discover_live_options")
+                # READING A CONTROL MUST NOT COST THE PAGE.
+                #
+                # Opening Workday's Phone Device Type prompt to enumerate its
+                # options reloaded the whole single-page app: a framenavigated
+                # fired immediately after this probe, and every marker on the
+                # page died with it. The engine then hunted a control that no
+                # longer existed, reported "Phone Device Type: Alan DOM'dan
+                # kayboldu", and the run restarted from the job posting -- the
+                # loop the operator saw on every Workday advert.
+                #
+                # A probe cannot undo a navigation, but it must not leave the
+                # engine believing the old document is still there. Wait for
+                # the new one and declare every marker stale.
+                self._heal_after_probe_navigation(before_probe_url)
 
         # Merge extractor options first, then live observations, keeping order.
         merged: list[str] = []
@@ -9369,6 +9388,77 @@ class FormEngine:
             return label
         return role
 
+    def _heal_after_probe_navigation(self, before_url: str) -> None:
+        """Recover the form after a read-only probe reloaded the page.
+
+        Workday remounts its whole application when its Phone prompt is
+        opened. Every `data-eaa-field` marker dies with the old document, so
+        the very next lookup reports the control as vanished and the run tears
+        the job down. Nothing here can prevent the reload; what it can do is
+        wait for the new document and re-read it, which is the difference
+        between a two-second pause and a restarted application.
+        """
+        try:
+            after_url = str(getattr(self.page, "url", "") or "")
+        except Exception:  # noqa: BLE001
+            return
+        try:
+            still_marked = bool(self._scope.locator("[data-eaa-field]").first.count())
+        except Exception:  # noqa: BLE001
+            still_marked = False
+        if still_marked and after_url == before_url:
+            return
+        try:
+            self.page.wait_for_load_state("domcontentloaded", timeout=8_000)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_heal_after_probe_navigation")
+        self._wait_for_dom_to_settle(rounds=6, pause_ms=300)
+        self._invalidate_dom_generation("page reloaded during option probe")
+        print(
+            "      [PROBE-RELOAD] seçenek okuması sayfayı yeniledi; "
+            "kontroller yeniden okunuyor"
+        )
+        obs.event(
+            "form.probe_reloaded_page",
+            level="WARNING",
+            before=str(before_url)[:160],
+            after=str(after_url)[:160],
+        )
+
+    def _wait_for_form_to_return(self, *, timeout_ms: int = 12_000) -> bool:
+        """Wait for a remounted single-page app to render its form again.
+
+        A page that is still booting is STABLE -- it holds the header and
+        nothing else -- so a settle check returns instantly and the caller
+        concludes the field is gone. What says the application is back is the
+        control count RISING above the shell.
+        """
+        deadline = time.monotonic() + max(1.0, timeout_ms / 1000.0)
+        try:
+            self.page.wait_for_load_state("domcontentloaded", timeout=6_000)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_wait_for_form_to_return")
+        while time.monotonic() < deadline:
+            try:
+                self.page.wait_for_timeout(400)
+                count = int(self._scope.evaluate(
+                    "() => document.querySelectorAll("
+                    "'input:not([type=hidden]),textarea,select,[role=combobox]'"
+                    ").length"
+                ) or 0)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_wait_for_form_to_return")
+                return False
+            if count > 2:
+                self._invalidate_dom_generation("application remounted")
+                print(
+                    f"      [REMOUNT] uygulama yeniden yüklendi; "
+                    f"{count} kontrol geri geldi"
+                )
+                obs.event("form.remount_recovered", controls=count)
+                return True
+        return False
+
     def _wait_for_dom_to_settle(self, *, rounds: int = 6, pause_ms: int = 250) -> None:
         """Wait until the form stops rebuilding itself.
 
@@ -9710,6 +9800,24 @@ class FormEngine:
             match = self._match_field(refreshed, field)
             if match is not None:
                 break
+            # THE APPLICATION IS COMING BACK, NOT GONE.
+            #
+            # Opening Workday's Phone prompt to read its options remounts the
+            # whole single-page app -- and the reload lands a moment AFTER the
+            # probe returns, so the next lookup meets a document holding only
+            # the site header ("English", "Sign In"). Settling was not enough:
+            # a booting page is perfectly stable at one control. Wait for the
+            # form to come BACK before calling the field lost.
+            if len(refreshed) <= 2:
+                self._wait_for_form_to_return()
+                try:
+                    refreshed = self.extract_fields()
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_relocate_field")
+                    return None
+                match = self._match_field(refreshed, field)
+                if match is not None:
+                    break
             if attempt == 2:
                 obs.event(
                     "field.relocation_failed",

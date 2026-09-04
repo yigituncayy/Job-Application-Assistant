@@ -26,6 +26,14 @@ Model role defaults, as of this stage:
   so a generic new installation never guesses a machine-specific service.
   V80 separately revives the explicit empty route used by V79 installations.
 
+* ZAI / MINIMAX / KIMI / QWEN -> injected from their own API keys at runtime,
+  and absent from ``routing`` below on purpose. They are the redundancy layer:
+  four separate companies, four separate quota buckets, so a 429 on one says
+  nothing about the next. ``config.INDEPENDENT_ROUTES`` is their single
+  definition -- endpoint, default model id and env prefix -- because a model id
+  duplicated between a template and an injector is a model id that will be
+  renamed in one of them. Order lives in ``cascade.py``.
+
 ``llama-3.3-70b-versatile`` is deliberately absent. Groq's deprecation page
 lists a 2026-08-16 shutdown for free/developer tier, so it is a poor default
 for a new integration. Nothing in the code special-cases it or any other model
