@@ -1521,6 +1521,18 @@ class FormEngine:
 
     def _is_phone_dial_field_runtime(self, field: DetectedField) -> bool:
         """Static semantics + local DOM adjacency for ambiguous ``Code`` fields."""
+        # A DEVICE TYPE IS NOT A DIAL CODE.
+        #
+        # Workday's Phone block holds both, side by side, and the adjacency
+        # test below -- "a separate subscriber input lives in the same phone
+        # widget" -- is true of BOTH. So "Phone Device Type" was claimed as the
+        # country selector: the engine tried to select "Turkey +90" among
+        # Select One / Landline / Mobile, then saw the country was already
+        # Türkiye and returned satisfied, having written nothing. The verifier
+        # read "Select One", called it uncommitted, and every Workday
+        # application stopped there with the rest of the page correct.
+        if self._semantic_profile_kind(field) == "phone_type":
+            return False
         if self._is_phone_dial_field(field):
             return True
         # V102: a text/number "Code" box is still a dial control when the DOM
@@ -9910,6 +9922,14 @@ class FormEngine:
             unresolved.discard(op_key)
 
     def fill_field(self, field: DetectedField, answer: str) -> None:
+        if "phone" in normalize_text(str(field.label or "")):
+            obs.event(
+                "field.fill_entered",
+                label=str(field.label or "")[:80],
+                kind=str(field.kind or ""),
+                answer=str(answer)[:40],
+                options=len(list(field.options or [])),
+            )
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
         if not target.count():
             # A vanished file control is recoverable: the widget replaced it,
@@ -11316,10 +11336,17 @@ class FormEngine:
             return bool(target.evaluate(
                 r"""
                 el => {
-                  // The marker may sit on the control OR on its wrapper, so
-                  // look in both directions. Zero trusted clicks ever fired
-                  // while this only tested the marked node itself.
-                  const sel = '[aria-haspopup="listbox"]';
+                  // A multiselect PROMPT also advertises a listbox, and it is
+                  // the one widget that breaks on a real click -- it came back
+                  // "0 items selected". Only a plain chooser qualifies: a
+                  // BUTTON that owns the popup, with no chip machinery around
+                  // it.
+                  if (el.closest(
+                    '[data-automation-id*="multiselect" i],'
+                    + '[data-automation-id*="selectedItemList" i],'
+                    + '[class*="multiselect" i]'
+                  )) return false;
+                  const sel = 'button[aria-haspopup="listbox"]';
                   return Boolean(
                     (el.matches && el.matches(sel))
                     || (el.querySelector && el.querySelector(sel))
