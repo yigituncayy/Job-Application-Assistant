@@ -34,6 +34,10 @@ from .... import obs
 #: rows were absent at 55ms and present at ~600ms.
 _POPUP_TIMEOUT_MS = 2_500
 
+#: How long to wait for the control itself. Workday paints My Information
+#: in pieces and the step hook can fire before the phone block exists.
+_CONTROL_TIMEOUT_MS = 4_000
+
 _ROWS_JS = """() => {
   const clean = v => String(v || '').split(/\\s+/).join(' ').trim();
   const vis = el => {
@@ -103,8 +107,12 @@ def _click_row(page: Page, wanted: str) -> bool:
         '[data-automation-id*="menuItem" i]',
     ):
         try:
+            # NO CAP THAT A REAL LIST CAN EXCEED. Workday's Language prompt
+            # offers 86 rows and "Turkish" sits past the fortieth: the row was
+            # found by the waiter, never reached by this loop, and the language
+            # stayed "Select One" on a submitted application.
             rows = page.locator(selector)
-            for index in range(min(rows.count(), 40)):
+            for index in range(min(rows.count(), 300)):
                 row = rows.nth(index)
                 try:
                     if _norm(row.inner_text(timeout=600)) != target:
@@ -119,17 +127,42 @@ def _click_row(page: Page, wanted: str) -> bool:
     return False
 
 
+def _await_control(page: Page, selector: str, *, what: str) -> bool:
+    """Wait for a control Workday has not painted yet.
+
+    A run answered the source prompt and the dial code and left Phone Device
+    Type on "Select One", and the reason was invisible: `count() == 0` is the
+    one exit from these functions that said nothing at all. Workday paints My
+    Information in pieces, so a control can simply not be there yet when the
+    step hook fires -- and a silent False then looks exactly like a control
+    this module chose not to touch.
+    """
+    try:
+        page.locator(selector).first.wait_for(
+            state="attached", timeout=_CONTROL_TIMEOUT_MS
+        )
+        return True
+    except Exception:
+        obs.event(
+            "workday.control_absent",
+            level="WARNING", selector=selector, what=what,
+            url=str(page.url or "")[:160],
+        )
+        return False
+
+
 def select_listbox_button(page: Page, selector: str, wanted: str) -> bool:
     """Answer a `<button aria-haspopup="listbox">` chooser.
 
     Open it with a real click, wait for Workday to paint the rows, then click
     the row. The button's own text is the receipt.
     """
+    if not _await_control(page, selector, what="listbox button"):
+        return False
     try:
         button = page.locator(selector).first
-        if not button.count():
-            return False
         if _norm(button.inner_text(timeout=1_500)) == _norm(wanted):
+            obs.event("workday.listbox_already", selector=selector, now=str(wanted)[:40])
             return True
         button.click(timeout=3_000)
     except Exception as _obs_exc:  # noqa: BLE001
@@ -177,11 +210,15 @@ def select_prompt_with_chip(
     if not labels:
         return False
     leaf = labels[-1]
+    if not _await_control(page, selector, what="prompt"):
+        return False
     try:
         box = page.locator(selector).first
-        if not box.count():
-            return False
         if _norm(page.evaluate(_CHIP_JS, selector)) == _norm(leaf):
+            # Workday keeps the draft server-side, so a later run finds the
+            # chip already there. That is an answer, and saying so keeps a
+            # restored draft from reading like a control nobody touched.
+            obs.event("workday.prompt_already", selector=selector, chip=leaf[:40])
             return True
         box.click(timeout=3_000)
         if search:

@@ -9,8 +9,18 @@ from .... import obs
 
 class WorkdayAdapter(GenericAdapter):
     name = "workday"
+    #: WHAT WORKDAY ACTUALLY SAYS WHEN IT HAS THE APPLICATION.
+    #:
+    #: The end of the flow is a dialog headed "Congratulations!" over "We've
+    #: Received Your Application!", on a URL carrying a Job_Application_ID --
+    #: and underneath it an OPTIONAL "Create Account" form. None of the old
+    #: wordings matched, so a submitted application read as an unfinished one
+    #: and the run asked for a human on the success screen. The account form is
+    #: never filled: creating accounts and entering passwords stay refused.
     success_patterns = re.compile(
         r"application submitted|thank you for applying|your application has been received|"
+        r"we[''`]?ve received your application|we have received your application|"
+        r"congratulations!?\s*(?:we|thank|your)|"
         r"vielen dank .* bewerbung|bewerbung .* eingegangen|"
         r"merci pour votre candidature|grazie per .*candidatura",
         re.I,
@@ -76,59 +86,193 @@ class WorkdayAdapter(GenericAdapter):
     _DIAL_CODE = "Türkiye (+90)"
     _DIAL_SEARCH = "Türkiye"
 
-    def _answer_workday_widgets(self) -> None:
-        """Answer Workday's own widgets before the generic pass sees them.
+    def _answer_workday_widgets(self, depth: int = 0) -> None:
+        """Answer My Information from the page's own map, then claim it.
 
-        Deliberately narrow: two controls, addressed by Workday's own ids, and
-        each verified by the receipt the site itself reads. Anything not
-        recognised here is untouched and still belongs to FormEngine.
+        The plan lives in `workday_my_info`, written control by control against
+        this exact page. Nothing here is inferred from a label, because after
+        Apply Manually the labels are not drawn yet and the shared extractor
+        called three different controls "Phone Number".
         """
         try:
-            from . import workday_widgets as widgets
+            from . import workday_my_info
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_answer_workday_widgets")
             return
 
+        form = getattr(self, "form", None)
+        personal: dict = {}
         try:
-            if widgets.select_listbox_button(
-                self.page, "#phoneNumber--phoneType", self._DEVICE_TYPE
-            ):
-                print(f"      [WORKDAY] Phone Device Type: {self._DEVICE_TYPE}")
-                self._claim_answered("phoneNumber--phoneType", self._DEVICE_TYPE)
+            personal = dict(
+                getattr(getattr(form, "answer_engine", None), "profile", None).personal
+                or {}
+            )
         except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_answer_workday_widgets.device_type")
+            obs.swallowed(_obs_exc, "_answer_workday_widgets.profile")
+
+        # WHICH WORKDAY STEP IS ON SCREEN. My Experience has its own module;
+        # anything this adapter does not recognise still belongs to the
+        # generic loop, untouched.
+        #
+        # AND THE PAGE AFTER A NEXT IS STILL OURS. Pressing Next used to return
+        # here, which handed My Experience to the shared pass for one round
+        # before this adapter's next turn: it wrote the applicant's SURNAME
+        # into "School or University" and invented "Overall Result (GPA) 3.5"
+        # -- a fabricated number on a real application. Whatever Next lands on
+        # is re-dispatched immediately, so a page this module owns is never
+        # answered by anything else first.
+        try:
+            from . import workday_my_experience
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_workday_widgets.experience_import")
+            workday_my_experience = None  # type: ignore[assignment]
+
+        # WAIT FOR THE PAGE TO SAY WHICH ONE IT IS.
+        #
+        # Workday paints a step in pieces and this hook fires the moment the
+        # navigation settles. A run asked both questions too early, matched
+        # neither, handed My Information to the shared pass -- which opened the
+        # real 120-country listbox, could not place "Türkiye" in it, and spent
+        # every provider on a field this module answers in one gesture.
+        deadline = 4_000
+        while deadline > 0:
+            if workday_my_experience is not None and self.page.locator(
+                workday_my_experience.SIGNATURE
+            ).first.count():
+                break
+            if self.page.locator(workday_my_info.SIGNATURE).first.count():
+                break
+            self.page.wait_for_timeout(250)
+            deadline -= 250
 
         try:
-            source = self.page.locator(
-                'input[id*="source" i],[data-automation-id*="source" i] input'
-            ).first
-            if source.count():
-                identifier = source.get_attribute("id") or ""
-                if identifier and widgets.select_prompt_with_chip(
-                    self.page, f'#{identifier}', list(self._SOURCE_PATH)
-                ):
-                    print(
-                        "      [WORKDAY] How Did You Hear About Us: "
-                        + " > ".join(self._SOURCE_PATH)
-                    )
-                    self._claim_answered(identifier, self._SOURCE_PATH[-1])
+            if workday_my_experience is not None and self.page.locator(
+                workday_my_experience.SIGNATURE
+            ).first.count():
+                self._answer_my_experience(workday_my_experience)
+                return
         except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_answer_workday_widgets.source")
+            obs.swallowed(_obs_exc, "_answer_workday_widgets.experience")
 
-        # The dial code is the same shape as the source prompt and the same
-        # trap: its answer is a chip, never the typed text. It differs only in
-        # being a long searchable list rather than a two-level tree.
+        if not self.page.locator(workday_my_info.SIGNATURE).first.count():
+            obs.event(
+                "workday.step_not_recognised",
+                url=str(self.page.url or "")[:160],
+                heading=" | ".join(
+                    str(x) for x in (self.page.evaluate(
+                        "() => [...document.querySelectorAll('h3')]"
+                        ".map(e => (e.innerText || '').trim()).slice(0, 3)"
+                    ) or [])
+                )[:80],
+            )
+            return
+
         try:
-            if widgets.select_prompt_with_chip(
-                self.page,
-                "#phoneNumber--countryPhoneCode",
-                [self._DIAL_CODE],
-                search=self._DIAL_SEARCH,
-            ):
-                print(f"      [WORKDAY] Country Phone Code: {self._DIAL_CODE}")
-                self._claim_answered("phoneNumber--countryPhoneCode", self._DIAL_CODE)
+            committed, blank = workday_my_info.fill_my_information(self.page, personal)
         except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_answer_workday_widgets.dial_code")
+            obs.swallowed(_obs_exc, "_answer_workday_widgets.fill")
+            return
+
+        for dom_id, value in committed.items():
+            self._claim_answered(dom_id, value)
+        for dom_id in blank:
+            self._claim_left_blank(dom_id)
+
+        # And move on. My Information is step one of five; nothing is sent.
+        try:
+            if workday_my_info.press_next(self.page, committed):
+                self._forget_the_previous_step()
+                if depth < 3:
+                    self._answer_workday_widgets(depth=depth + 1)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_workday_widgets.next")
+
+    def _answer_my_experience(self, module) -> None:
+        """Fill My Experience from the applicant's record, then advance."""
+        form = getattr(self, "form", None)
+        profile: dict = {}
+        try:
+            store = getattr(getattr(form, "answer_engine", None), "profile", None)
+            profile = dict(getattr(store, "data", {}) or {})
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_my_experience.profile")
+        if not profile:
+            return
+        try:
+            counts = module.fill_my_experience(self.page, profile)
+            print(
+                "      [WORKDAY] My Experience: "
+                f"{counts.get('work', 0)} iş, {counts.get('education', 0)} eğitim, "
+                f"{counts.get('languages', 0)} dil"
+            )
+            if module.press_next(self.page):
+                self._forget_the_previous_step()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_my_experience.fill")
+
+    def _forget_the_previous_step(self) -> None:
+        """The page moved; nothing observed on the old one is still true.
+
+        This adapter presses Workday's own Next, so the step can change under
+        a shared pass that already holds fields from the page before. It then
+        verifies those: a live run pressed Next twice, landed on Application
+        Questions, and spent its retry budget on "Country = Türkiye" -- My
+        Information's control, two steps back and no longer in the document.
+        """
+        form = getattr(self, "form", None)
+        if form is None:
+            return
+        try:
+            # AND TAKE THE MARKERS WITH IT.
+            #
+            # `data-eaa-field` is stamped per extraction and the keys start at
+            # e0 on every page, so a field object held from the step before
+            # still RESOLVES here -- to whatever is now first. That is how My
+            # Information's "Country" came to be answered against Application
+            # Questions' opening Yes/No dropdown: same key, different question,
+            # and the run spent its whole AI budget on it. A stale key must
+            # find nothing; the next extraction re-stamps what is really here.
+            removed = int(self.page.evaluate(
+                "() => { const n = document.querySelectorAll('[data-eaa-field]');"
+                " n.forEach(el => el.removeAttribute('data-eaa-field'));"
+                " return n.length; }"
+            ) or 0)
+            if removed:
+                obs.event("workday.markers_cleared", count=removed)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_forget_the_previous_step.markers")
+        try:
+            form._invalidate_dom_generation("workday adımı ilerledi")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_forget_the_previous_step")
+
+    def _claim_left_blank(self, dom_id: str) -> None:
+        """Tell FormEngine this question was DECIDED to stay empty.
+
+        Silence is not a decision to the coverage gate, and it is not one to
+        the shared answer pass either: left unclaimed, "Phone Extension" was
+        read as a phone field and received the applicant's subscriber number
+        on the live form.
+        """
+        form = getattr(self, "form", None)
+        if form is None:
+            return
+        try:
+            for field in form.extract_fields():
+                identity = {
+                    str(getattr(field, "dom_id", "") or ""),
+                    str(getattr(field, "name", "") or ""),
+                }
+                if dom_id not in identity:
+                    continue
+                form._mark_deliberate_blank(field)
+                obs.event(
+                    "workday.left_blank",
+                    dom_id=dom_id[:60], label=str(field.label or "")[:80],
+                )
+                return
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_claim_left_blank")
 
     def _claim_answered(self, dom_id: str, value: str) -> None:
         """Tell FormEngine this control is already answered.
@@ -144,7 +288,15 @@ class WorkdayAdapter(GenericAdapter):
             return
         try:
             for field in form.extract_fields():
-                if str(getattr(field, "dom_id", "") or "") != dom_id:
+                # A radio group is named, not id'd: workday_my_info addresses
+                # it by `name="candidateIsPreviousWorker"` because that is the
+                # only stable handle Workday gives it, and extraction reports
+                # the chosen input's own generated id.
+                identity = {
+                    str(getattr(field, "dom_id", "") or ""),
+                    str(getattr(field, "name", "") or ""),
+                }
+                if dom_id not in identity:
                     continue
                 key = form._operation_key(field)
                 form._completed_operations[key] = str(value)
@@ -198,6 +350,115 @@ class WorkdayAdapter(GenericAdapter):
                 obs.swallowed(_obs_exc, "workday.find_action")
         return super().find_action(submit_only=submit_only, exclude=exclude)
 
+    #: Every language Workday writes its own way out in. The link sits at the
+    #: top-left of the application card, one row above the first question.
+    _SEAL_EXIT_JS = r"""
+    () => {
+      const rx = new RegExp(
+        "back to job posting|return to job posting|back to job description"
+        + "|zur(u|ü)ck zur stellenanzeige|retour . l.offre"
+        + "|volver a la oferta|torna all.offerta|terug naar de vacature"
+        + "|ilana geri d(o|ö)n", "i");
+      const named = n => String(
+        (n.getAttribute && n.getAttribute('aria-label')) || n.innerText
+        || n.textContent || '').replace(/\s+/g, ' ').trim();
+      const owner = el => {
+        for (let n = el, d = 0; n && d < 4; n = n.parentElement, d++) {
+          const t = named(n);
+          if (t && t.length <= 60 && rx.test(t)) return n;
+        }
+        return null;
+      };
+      if (!window.__eaaWorkdayExitSealed) {
+        document.addEventListener('click', e => {
+          if (!owner(e.target) && !(e.target.closest && e.target.closest(EXIT_ID))) return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          window.__eaaWorkdayExitBlocked = (window.__eaaWorkdayExitBlocked || 0) + 1;
+        }, true);
+        window.__eaaWorkdayExitSealed = 1;
+      }
+      // AND TAKE THE DOOR OFF ITS HINGES. A listener stops a click that is
+      // delivered; pointer-events:none stops the element being the thing a
+      // stray coordinate hits at all, which is how this link kept being
+      // pressed when nothing had aimed at it.
+      // Workday names these controls itself, in every language and tenant.
+      // The whole header is site furniture: none of it is ever part of an
+      // application, and the run that could not find Next spent its rounds
+      // opening the language menu in the top-right corner instead.
+      const EXIT_ID = '[data-automation-id="backToJobPosting"],'
+        + '[data-automation-id="utilityMenuButton"],'
+        + '[data-automation-id="utilityButtonSignIn"],'
+        + '[data-automation-id^="navigationItem-"],'
+        + '[data-automation-id="hammyMenuIcon"],'
+        + '#languageSelectorButton';
+      const seal = () => {
+        let n = 0;
+        const doors = new Set(document.querySelectorAll(EXIT_ID));
+        for (const el of document.querySelectorAll('a,button,[role="button"],[role="link"]')) {
+          const t = named(el);
+          if (!doors.has(el) && (!t || t.length > 60 || !rx.test(t))) continue;
+          el.style.pointerEvents = 'none';
+          if (el.hasAttribute('href')) {
+            el.setAttribute('data-eaa-href', el.getAttribute('href') || '');
+            el.removeAttribute('href');
+          }
+          n++;
+        }
+        return n;
+      };
+      const sealed = seal();
+      // React replaces the header on every step, and an inline style dies with
+      // the node it was written on. Re-seal whatever it puts back.
+      if (!window.__eaaWorkdayExitObserver) {
+        let pending = 0;
+        window.__eaaWorkdayExitObserver = new MutationObserver(() => {
+          if (pending) return;
+          pending = requestAnimationFrame(() => { pending = 0; seal(); });
+        });
+        window.__eaaWorkdayExitObserver.observe(
+          document.documentElement, {childList: true, subtree: true});
+      }
+      const blocked = window.__eaaWorkdayExitBlocked || 0;
+      window.__eaaWorkdayExitBlocked = 0;
+      return {blocked, sealed};
+    }
+    """
+
+    _exit_sealed_once = False
+
+    def _seal_the_exit(self) -> None:
+        """Make "Back to Job Posting" unclickable while a form is on screen.
+
+        THE PAGE ITSELF IS THE LAST GUARD. `safe_click` refuses a control whose
+        name is a way out, and the adapters and injected scans refuse to choose
+        one -- and four consecutive live runs still ended on the job posting
+        with My Information filled in behind them, because a click does not
+        have to be aimed at a link to land on it: a forced click on a control
+        the framework had just replaced is delivered to whatever occupies that
+        point, and on this page the neighbour is that link.
+
+        A capture-phase listener costs nothing, cannot be reached by a stray
+        coordinate, and is scoped to Workday's own apply URL. Nothing in an
+        application ever needs to go back to the advert.
+        """
+        try:
+            result = self.page.evaluate(self._SEAL_EXIT_JS) or {}
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_seal_the_exit")
+            return
+        blocked = int(result.get("blocked") or 0)
+        sealed = int(result.get("sealed") or 0)
+        if not self._exit_sealed_once and sealed:
+            self._exit_sealed_once = True
+            print(f"      [WORKDAY] çıkış bağlantısı mühürlendi ({sealed})")
+            obs.event("workday.exit_sealed", count=sealed)
+        if blocked:
+            print(f"      [WORKDAY] 'Back to Job Posting' {blocked} kez engellendi")
+            obs.event("workday.exit_blocked", level="WARNING", count=blocked)
+
+    _entered_form = False
+
     def before_step(self) -> None:
         """Called by the generic loop before each step is processed."""
         super().before_step()
@@ -206,4 +467,41 @@ class WorkdayAdapter(GenericAdapter):
         if "/apply" in url and "applymanually" not in url:
             self._click_apply_manually()
         elif "/apply" in url:
+            self._entered_form = True
+            self._seal_the_exit()
             self._answer_workday_widgets()
+        elif self._entered_form:
+            self._walk_back_into_the_application()
+
+    def _walk_back_into_the_application(self) -> None:
+        """Back on the advert with a half-filled application behind it.
+
+        WORKDAY KEEPS THE DRAFT SERVER-SIDE, so re-entering costs two clicks
+        and loses nothing -- the answers are still there, which is how a later
+        run finds the source prompt already chipped. Every earlier version of
+        this run treated leaving as terminal: the form was complete except for
+        the phone number, the page went back to the posting, and the engine
+        spent its whole retry budget on a control that no longer existed on a
+        page that no longer held the form.
+
+        Sealing the exit should mean this never fires. It is here because four
+        runs proved that something can still get out, and being wrong about
+        that must cost two clicks rather than the application.
+        """
+        try:
+            apply_button = self.page.locator(
+                'a[data-automation-id="adventureButton"]'
+            ).first
+            if not apply_button.count():
+                return
+            print("      [WORKDAY] ilana geri dönülmüş; başvuruya geri giriliyor")
+            obs.event("workday.reentered_application", url=str(self.page.url or "")[:160])
+            apply_button.click(timeout=6_000)
+            self.page.wait_for_timeout(1_500)
+            self._click_apply_manually()
+            self.page.wait_for_timeout(1_500)
+            if "/apply" in str(self.page.url or "").casefold():
+                self._seal_the_exit()
+                self._answer_workday_widgets()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_walk_back_into_the_application")

@@ -1,0 +1,582 @@
+"""Workday's My Experience page, written out section by section.
+
+LIKE `workday_my_info`, THIS IS DELIBERATELY NOT GENERIC. Everything was read
+off Aristocrat's live My Experience step, and everything it writes comes from
+the applicant's own record.
+
+What the page is, measured::
+
+    Work Experience   repeatable   workExperience-<n>--jobTitle, --companyName,
+                                   --location, --currentlyWorkHere,
+                                   --startDate-dateSection{Month,Year}-input,
+                                   --endDate-..., --roleDescription
+    Education         repeatable   education-<n>--schoolName, --degree (listbox),
+                                   --fieldOfStudy (PROMPT), --gradeAverage,
+                                   --firstYearAttended / --lastYearAttended
+    Languages         repeatable   language-<n>--language (listbox) plus three
+                                   proficiency listboxes whose ids are GUIDs and
+                                   whose only readable identity is the
+                                   aria-label: Reading / Speaking / Writing
+    Resume/CV                      already attached by the shared uploader
+
+Three things about this page cost a live run each:
+
+* **A section is empty until its own "Add Another" is pressed**, and all three
+  buttons share `data-automation-id="add-button"`. The one that belongs to a
+  section is the one under its heading, so they are matched by the nearest
+  preceding h4 -- not by document order, which changes as rows are added.
+* **"Field of Study" advertises nothing.** No role, no aria-haspopup: its whole
+  signature is `placeholder="Search"`. It is not a text box -- typing
+  "Computer Engineering" and moving on leaves it empty. It has to be typed
+  into and then CHOSEN from the list, and the receipt is the chip.
+* **The proficiency scale has three rungs**: Advanced / Intermediate /
+  Beginner. A level is placed ON the scale and never above it, so C1 is
+  Advanced and A1 is Beginner. Claiming otherwise is a false statement about
+  the applicant.
+"""
+
+from __future__ import annotations
+
+import re
+
+from playwright.sync_api import Page
+
+from .... import obs
+from . import workday_widgets as widgets
+
+#: Workday's three rungs, and where the applicant's documented levels sit.
+#: Never above what is held: C1 is Advanced, A1 is Beginner.
+_CEFR_TO_RUNG = (
+    ("c2", "Advanced"), ("c1", "Advanced"),
+    ("b2", "Intermediate"), ("b1", "Intermediate"),
+    ("a2", "Beginner"), ("a1", "Beginner"),
+)
+_WORD_TO_RUNG = {
+    "native": "Advanced", "fluent": "Advanced", "professional": "Advanced",
+    "advanced": "Advanced", "proficient": "Advanced",
+    "intermediate": "Intermediate", "conversational": "Intermediate",
+    "basic": "Beginner", "beginner": "Beginner", "elementary": "Beginner",
+}
+
+#: B.Sc. -> the option Workday offers. The list is
+#: Select One / High School / Associates / Bachelors / Masters / Doctorate.
+_DEGREE_TO_OPTION = (
+    ("phd", "Doctorate"), ("doctor", "Doctorate"),
+    ("master", "Masters"), ("m.sc", "Masters"), ("msc", "Masters"),
+    ("mba", "Masters"),
+    ("bachelor", "Bachelors"), ("b.sc", "Bachelors"), ("bsc", "Bachelors"),
+    ("b.a", "Bachelors"), ("lisans", "Bachelors"),
+    ("associate", "Associates"), ("high school", "High School"),
+)
+
+_MONTHS = {
+    "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
+    "july": 7, "august": 8, "september": 9, "october": 10, "november": 11,
+    "december": 12,
+    "ocak": 1, "subat": 2, "şubat": 2, "mart": 3, "nisan": 4, "mayis": 5,
+    "mayıs": 5, "haziran": 6, "temmuz": 7, "agustos": 8, "ağustos": 8,
+    "eylul": 9, "eylül": 9, "ekim": 10, "kasim": 11, "kasım": 11, "aralik": 12,
+    "aralık": 12,
+}
+
+#: The nearest preceding heading is what a section's Add Another belongs to.
+_SECTION_ROWS_JS = """(prefix) => {
+  const seen = [];
+  document.querySelectorAll('[id]').forEach(el => {
+    const m = el.id.match(new RegExp('^(' + prefix + '-\\\\d+)--'));
+    if (m && !seen.includes(m[1])) seen.push(m[1]);
+  });
+  return seen;
+}"""
+
+_ADD_BUTTON_JS = """(heading) => {
+  const want = String(heading || '').toLowerCase();
+  const buttons = [...document.querySelectorAll('[data-automation-id="add-button"]')];
+  for (let i = 0; i < buttons.length; i++) {
+    const btn = buttons[i];
+    // Walk backwards through the document for the closest heading above it.
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+    let found = '';
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node === btn) break;
+      if (/^h[2-5]$/i.test(node.tagName)) {
+        const t = (node.innerText || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+        if (t && t.length <= 40) found = t;
+      }
+    }
+    if (found.startsWith(want)) { btn.setAttribute('data-eaa-add', '1'); return i; }
+  }
+  return -1;
+}"""
+
+
+def _norm(value: str) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip().casefold()
+
+
+def _month_year(value: str) -> tuple[str, str]:
+    """"April 2025" and "01/01/2020" both mean a month and a year."""
+    raw = str(value or "").strip()
+    if not raw:
+        return "", ""
+    words = re.match(r"([A-Za-zÇĞİÖŞÜçğıöşü]+)\s+(\d{4})", raw)
+    if words:
+        return str(_MONTHS.get(_norm(words.group(1)), "") or ""), words.group(2)
+    slashed = re.match(r"(\d{1,2})[/.](\d{1,2})[/.](\d{4})", raw)
+    if slashed:
+        return str(int(slashed.group(2))), slashed.group(3)
+    iso = re.match(r"(\d{4})-(\d{1,2})", raw)
+    if iso:
+        return str(int(iso.group(2))), iso.group(1)
+    year = re.search(r"(\d{4})", raw)
+    return "", year.group(1) if year else ""
+
+
+def _language_rung(level: str, cefr: str) -> str:
+    probe = _norm(cefr)
+    for code, rung in _CEFR_TO_RUNG:
+        if probe.startswith(code):
+            return rung
+    probe = _norm(level)
+    for word, rung in _WORD_TO_RUNG.items():
+        if word in probe:
+            return rung
+    return ""
+
+
+def _degree_option(degree: str) -> str:
+    probe = _norm(degree)
+    for token, option in _DEGREE_TO_OPTION:
+        if token in probe:
+            return option
+    return ""
+
+
+def _fill(page: Page, dom_id: str, value: str) -> bool:
+    box = page.locator(f"#{dom_id}").first
+    if not box.count() or not value:
+        return False
+    try:
+        box.fill(str(value), timeout=4_000)
+        page.wait_for_timeout(90)
+        return _norm(box.input_value(timeout=800)) == _norm(value)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_my_experience.fill")
+        return False
+
+
+def _fill_spinbutton(page: Page, dom_id: str, value: str) -> bool:
+    """A Workday date is two spinbuttons, and neither can be clicked.
+
+    `aria-label="Month"` and `aria-label="Year"` are painted at zero size --
+    the visible box is their wrapper -- so `locator.click()` fails on them and
+    every date this module wrote stayed at whatever was there before: a live
+    row kept 04/2023 -> 09/2009 and Workday answered "Must end after start
+    date". Focus is not a click and works on a control with no box, and the
+    keystrokes after it are real. Measured: the year moved 2023 -> 2025.
+    """
+    if not value:
+        return False
+    try:
+        focused = bool(page.evaluate(
+            "(id) => { const el = document.getElementById(id);"
+            " if (!el) return false; el.focus(); return document.activeElement === el; }",
+            dom_id,
+        ))
+        if not focused:
+            return False
+        page.wait_for_timeout(90)
+        page.keyboard.press("Control+a")
+        page.keyboard.type(str(value), delay=55)
+        page.wait_for_timeout(160)
+        now = str(page.evaluate(
+            "(id) => String(document.getElementById(id)?.value ?? '')", dom_id
+        ) or "")
+        return now.lstrip("0") == str(value).lstrip("0")
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_my_experience.spinbutton")
+        return False
+
+
+_LIST_CONTAINER_JS = """() => {
+  const opt = document.querySelector('[role="option"],[data-automation-id="promptOption"]');
+  if (!opt) return null;
+  let n = opt;
+  for (let i = 0; i < 8 && n; i++, n = n.parentElement) {
+    if (n.scrollHeight > n.clientHeight + 8) {
+      const r = n.getBoundingClientRect();
+      return {x: r.x + r.width / 2, y: r.y + r.height / 2,
+              atEnd: n.scrollTop + n.clientHeight >= n.scrollHeight - 4};
+    }
+  }
+  return null;
+}"""
+
+_VISIBLE_ROW_JS = r"""(wanted) => {
+  const want = String(wanted).replace(/\s+/g, ' ').trim().toLowerCase();
+  const rows = [...document.querySelectorAll('[role="option"],[data-automation-id="promptOption"]')];
+  for (let i = 0; i < rows.length; i++) {
+    const el = rows[i];
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) continue;
+    if (r.bottom < 0 || r.top > innerHeight) continue;
+    const label = String(el.getAttribute('data-automation-label')
+      || el.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (label !== want) continue;
+    el.setAttribute('data-eaa-pick', '1');
+    return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+  }
+  return null;
+}"""
+
+
+def _commit_prompt_with_enter(page: Page, dom_id: str, value: str) -> bool:
+    """Choose Field of Study by SCROLLING its list to the row.
+
+    THREE THINGS THIS BOX IS NOT, all measured on the live page:
+
+    * It is not a filter. Typing "Computer Engineering" changes nothing: the
+      rendered rows stay at the alphabetical head -- Accounting, Actuarial
+      Science, Advertising -- because the list is the site's own lookup ("The
+      field will alphabetically return the first 100 results") and it is
+      VIRTUALISED, roughly thirty rows at a time.
+    * It is not committed by Enter. Workday keeps a row highlighted while you
+      type and it is not the row you typed: with "Computer Engineering" in the
+      box the highlight sat on "Classics". Enter would file the applicant
+      under a degree they do not hold.
+    * Its rows are rendered TWICE, and `get_by_role(...).first` picked the copy
+      that another row was painted over -- "Computer Systems Analysis
+      intercepts pointer events". Only a row that is actually on screen can be
+      clicked.
+
+    So: open it, scroll until the row is rendered, click that row, and believe
+    only the chip.
+    """
+    box = page.locator(f"#{dom_id}").first
+    if not box.count() or not value:
+        return False
+    wanted = _norm(value)
+    try:
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(200)
+        box.click(timeout=4_000)
+        page.wait_for_timeout(700)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_my_experience.prompt_open")
+        return False
+
+    clicked = False
+    for _ in range(60):
+        try:
+            spot = page.evaluate(_VISIBLE_ROW_JS, str(value))
+        except Exception:
+            spot = None
+        if spot:
+            try:
+                page.locator('[data-eaa-pick="1"]').first.click(timeout=3_000)
+                clicked = True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.prompt_click")
+            finally:
+                try:
+                    page.evaluate(
+                        "() => document.querySelectorAll('[data-eaa-pick]')"
+                        ".forEach(el => el.removeAttribute('data-eaa-pick'))"
+                    )
+                except Exception:
+                    pass
+            if clicked:
+                break
+        try:
+            container = page.evaluate(_LIST_CONTAINER_JS)
+            if not container:
+                break
+            page.mouse.move(float(container["x"]), float(container["y"]))
+            page.mouse.wheel(0, 300)
+            page.wait_for_timeout(180)
+            if container.get("atEnd"):
+                break
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.prompt_scroll")
+            break
+
+    page.wait_for_timeout(700)
+    chip = str(page.evaluate(widgets._CHIP_JS, f"#{dom_id}") or "")
+    ok = _norm(chip) == wanted
+    obs.event(
+        "workday.field_of_study" if ok else "workday.field_of_study_refused",
+        level="INFO" if ok else "WARNING",
+        wanted=str(value)[:40], chip=chip[:40], clicked=clicked,
+    )
+    if not ok:
+        print(f"      ! [WORKDAY] Field of Study seçilemedi: {value}")
+        try:
+            page.keyboard.press("Escape")
+        except Exception:
+            pass
+    return ok
+
+
+def _rows(page: Page, prefix: str) -> list[str]:
+    try:
+        return [str(x) for x in (page.evaluate(_SECTION_ROWS_JS, prefix) or [])]
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_my_experience.rows")
+        return []
+
+
+def _ensure_rows(page: Page, prefix: str, heading: str, wanted: int) -> list[str]:
+    """Press the section's own Add Another until it has enough rows."""
+    rows = _rows(page, prefix)
+    guard = 0
+    while len(rows) < wanted and guard < wanted + 3:
+        guard += 1
+        try:
+            if int(page.evaluate(_ADD_BUTTON_JS, heading)) < 0:
+                break
+            button = page.locator('[data-eaa-add="1"]').first
+            if not button.count():
+                break
+            button.click(timeout=5_000)
+            page.wait_for_timeout(900)
+            page.evaluate(
+                "() => document.querySelectorAll('[data-eaa-add]')"
+                ".forEach(el => el.removeAttribute('data-eaa-add'))"
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.add_row")
+            break
+        rows = _rows(page, prefix)
+    return rows
+
+
+def fill_work_experience(page: Page, history: list[dict]) -> int:
+    """Every job the applicant has, internships included."""
+    if not history:
+        return 0
+    rows = _ensure_rows(page, "workExperience", "work experience", len(history))
+    done = 0
+    for row, job in zip(rows, history):
+        title = str(job.get("job_title") or "").strip()
+        _fill(page, f"{row}--jobTitle", title)
+        _fill(page, f"{row}--companyName", str(job.get("company") or "").strip())
+        _fill(page, f"{row}--location", str(job.get("location") or "").strip())
+        _fill(page, f"{row}--roleDescription", str(job.get("description") or "").strip())
+
+        start_month, start_year = _month_year(str(job.get("start_date") or ""))
+        _fill_spinbutton(page, f"{row}--startDate-dateSectionMonth-input", start_month)
+        _fill_spinbutton(page, f"{row}--startDate-dateSectionYear-input", start_year)
+
+        if job.get("is_current"):
+            try:
+                box = page.locator(f"#{row}--currentlyWorkHere").first
+                if box.count() and not box.is_checked(timeout=600):
+                    box.check(timeout=2_000)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.current")
+        else:
+            end_month, end_year = _month_year(str(job.get("end_date") or ""))
+            _fill_spinbutton(page, f"{row}--endDate-dateSectionMonth-input", end_month)
+            _fill_spinbutton(page, f"{row}--endDate-dateSectionYear-input", end_year)
+
+        done += 1
+        print(f"      [WORKDAY] Work Experience {done}: {title} — {job.get('company')}")
+    obs.event("workday.experience_rows", filled=done, wanted=len(history))
+    return done
+
+
+def fill_education(page: Page, education: list[dict]) -> int:
+    if not education:
+        return 0
+    rows = _ensure_rows(page, "education", "education", len(education))
+    done = 0
+    for row, school in zip(rows, education):
+        name = str(school.get("school") or "").strip()
+        _fill(page, f"{row}--schoolName", name)
+
+        option = _degree_option(str(school.get("degree") or ""))
+        if option:
+            widgets.select_listbox_button(page, f"#{row}--degree", option)
+
+        # Field of Study is a PROMPT: typed, then chosen, and the chip is the
+        # only proof. Typing alone leaves it empty on the submitted form.
+        field = str(school.get("field") or school.get("major") or "").strip()
+        if field:
+            _commit_prompt_with_enter(page, f"{row}--fieldOfStudy", field)
+
+        # AN INVENTED NUMBER IS WORSE THAN A BLANK. The shared pass answered
+        # "Overall Result (GPA)" with 3.5 on this live form; the applicant's
+        # record carries no GPA, so nothing may be stated. It is cleared
+        # rather than left, because that 3.5 was already on the page.
+        grade = str(school.get("gpa") or school.get("grade") or "").strip()
+        try:
+            box = page.locator(f"#{row}--gradeAverage").first
+            if box.count():
+                current = str(box.input_value(timeout=600) or "").strip()
+                if grade:
+                    if current != grade:
+                        box.fill(grade, timeout=2_500)
+                elif current:
+                    box.fill("", timeout=2_500)
+                    print("      [WORKDAY] Overall Result (GPA): kayıtta yok, temizlendi")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.gpa")
+
+        _, start_year = _month_year(str(school.get("start_date") or ""))
+        _, end_year = _month_year(str(school.get("end_date") or ""))
+        _fill_spinbutton(page, f"{row}--firstYearAttended-dateSectionYear-input", start_year)
+        _fill_spinbutton(page, f"{row}--lastYearAttended-dateSectionYear-input", end_year)
+
+        done += 1
+        print(f"      [WORKDAY] Education {done}: {name} — {option or '?'} — {field}")
+    obs.event("workday.education_rows", filled=done, wanted=len(education))
+    return done
+
+
+def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
+    """(language, rung, fluent) triples.
+
+    "I am fluent in this language." is a separate checkbox (`--native`) and it
+    is a statement about the applicant, not a level: it is ticked for the
+    applicant's OWN language and left alone for a language they merely speak
+    well. English at C1 is Advanced and not a claim of fluency.
+    """
+    if not languages:
+        return 0
+    rows = _ensure_rows(page, "language", "languages", len(languages))
+    done = 0
+    for row, (name, rung, fluent) in zip(rows, languages):
+        if not widgets.select_listbox_button(page, f"#{row}--language", name):
+            print(f"      ! [WORKDAY] Language: {name} seçilemedi")
+            continue
+        if fluent:
+            try:
+                box = page.locator(f"#{row}--native").first
+                if box.count() and not box.is_checked(timeout=600):
+                    identifier = box.get_attribute("id") or ""
+                    label = page.locator(f'label[for="{identifier}"]').first
+                    if label.count():
+                        label.click(timeout=2_500)
+                    else:
+                        box.check(timeout=2_500)
+                    page.wait_for_timeout(200)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.fluent")
+        for skill in ("Reading", "Speaking", "Writing"):
+            # The proficiency ids are GUIDs; the aria-label is the only handle.
+            selector = f'[id^="{row}--"][aria-label^="{skill}"]'
+            try:
+                if page.locator(selector).first.count():
+                    widgets.select_listbox_button(page, selector, rung)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.proficiency")
+        done += 1
+        print(
+            f"      [WORKDAY] Language {done}: {name} — {rung}"
+            + (" (akıcı)" if fluent else "")
+        )
+    obs.event("workday.language_rows", filled=done, wanted=len(languages))
+    return done
+
+
+def languages_from_profile(preferences: dict, personal: dict) -> list[tuple[str, str, bool]]:
+    """The applicant's languages, in the words Workday's list uses.
+
+    Turkish is the applicant's own language and is not written down as a
+    "level" anywhere, so it is stated at the top rung this scale offers and is
+    the one marked fluent.
+    """
+    out: list[tuple[str, str, bool]] = []
+    english = _language_rung(
+        str(preferences.get("english_level") or ""),
+        str(preferences.get("english_cefr") or ""),
+    )
+    if english:
+        out.append(("English", english, False))
+    out.append(("Turkish", "Advanced", True))
+    for name, key in (
+        ("German", "german"), ("Dutch", "dutch"), ("French", "french"),
+        ("Italian", "italian"), ("Spanish", "spanish"),
+        ("Portuguese", "portuguese"), ("Polish", "polish"),
+    ):
+        rung = _language_rung(
+            str(preferences.get(f"{key}_level") or ""),
+            str(preferences.get(f"{key}_cefr") or ""),
+        )
+        if rung:
+            out.append((name, rung, False))
+    return out
+
+
+#: HOW TO RECOGNISE AN EMPTY MY EXPERIENCE PAGE.
+#:
+#: Work Experience is a repeatable section and it is EMPTY until its "Add" is
+#: pressed -- so `workExperience-*` matches nothing on a page nobody has
+#: touched yet. Using it alone meant a fresh My Experience was not recognised
+#: as ours: the shared pass got the first round on it and wrote the
+#: applicant's SURNAME into "School or University", their birth year into
+#: "From", and an invented "Overall Result (GPA) 3.5". Education renders one
+#: row by default and the CV uploader is always there, so either of those
+#: identifies the page before anything has been added to it.
+SIGNATURE = (
+    '[id^="workExperience-"],[id^="education-"],[id^="language-"],'
+    '[id^="resumeAttachments"]'
+)
+NEXT_BUTTON = '[data-automation-id="pageFooterNextButton"]'
+
+
+def press_next(page: Page) -> bool:
+    """Advance once Workday itself reports no error on this step.
+
+    Workday validates the step server-side and draws its own "Errors Found"
+    panel; that panel is better evidence than any coverage map this engine
+    could build, and it is what a person would read before pressing Next.
+    """
+    try:
+        errors = page.locator('[data-automation-id="errorMessage"]')
+        for index in range(min(errors.count(), 8)):
+            item = errors.nth(index)
+            if item.is_visible(timeout=300):
+                text = " ".join((item.inner_text(timeout=500) or "").split())
+                print(f"      ! [WORKDAY] Next basılmadı; hata: {text[:70]}")
+                obs.event("workday.experience_next_withheld", level="WARNING",
+                          error=text[:120])
+                return False
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_my_experience.error_scan")
+    try:
+        button = page.locator(NEXT_BUTTON).first
+        if not button.count() or not button.is_enabled(timeout=800):
+            return False
+        button.click(timeout=6_000)
+        page.wait_for_timeout(2_000)
+        moved = not page.locator(SIGNATURE).first.count()
+        print(
+            "      [WORKDAY] Next basıldı; sonraki adım"
+            if moved else
+            "      ! [WORKDAY] Next basıldı ama sayfa değişmedi"
+        )
+        obs.event("workday.experience_next" if moved else "workday.experience_next_stuck",
+                  level="INFO" if moved else "WARNING")
+        return moved
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_my_experience.press_next")
+        return False
+
+
+def fill_my_experience(page: Page, profile: dict) -> dict[str, int]:
+    """Answer the whole page from the applicant's record."""
+    counts = {
+        "work": fill_work_experience(page, list(profile.get("work_experience") or [])),
+        "education": fill_education(page, list(profile.get("education") or [])),
+        "languages": fill_languages(
+            page,
+            languages_from_profile(
+                dict(profile.get("preferences") or {}),
+                dict(profile.get("personal") or {}),
+            ),
+        ),
+    }
+    obs.event("workday.my_experience_filled", **counts)
+    return counts
