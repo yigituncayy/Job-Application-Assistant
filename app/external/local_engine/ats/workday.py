@@ -62,6 +62,85 @@ class WorkdayAdapter(GenericAdapter):
         self._click_apply_manually()
         return super().run()
 
+    #: The two controls the generic pipeline cannot answer, and the answers
+    #: this applicant gives. Both were measured on a live My Information step;
+    #: see workday_widgets for why each needs its own gesture.
+    #:
+    #: The source prompt is a PATH, not a word: its leaves live under a
+    #: category, so "LinkedIn" alone matches no row. The operator found this
+    #: by hand -- Job Board, then LinkedIn.
+    _SOURCE_PATH = ("Job Board", "LinkedIn")
+    _DEVICE_TYPE = "Mobile"
+
+    def _answer_workday_widgets(self) -> None:
+        """Answer Workday's own widgets before the generic pass sees them.
+
+        Deliberately narrow: two controls, addressed by Workday's own ids, and
+        each verified by the receipt the site itself reads. Anything not
+        recognised here is untouched and still belongs to FormEngine.
+        """
+        try:
+            from . import workday_widgets as widgets
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_workday_widgets")
+            return
+
+        try:
+            if widgets.select_listbox_button(
+                self.page, "#phoneNumber--phoneType", self._DEVICE_TYPE
+            ):
+                print(f"      [WORKDAY] Phone Device Type: {self._DEVICE_TYPE}")
+                self._claim_answered("phoneNumber--phoneType", self._DEVICE_TYPE)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_workday_widgets.device_type")
+
+        try:
+            source = self.page.locator(
+                'input[id*="source" i],[data-automation-id*="source" i] input'
+            ).first
+            if source.count():
+                identifier = source.get_attribute("id") or ""
+                if identifier and widgets.select_prompt_with_chip(
+                    self.page, f'#{identifier}', list(self._SOURCE_PATH)
+                ):
+                    print(
+                        "      [WORKDAY] How Did You Hear About Us: "
+                        + " > ".join(self._SOURCE_PATH)
+                    )
+                    self._claim_answered(identifier, self._SOURCE_PATH[-1])
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_workday_widgets.source")
+
+    def _claim_answered(self, dom_id: str, value: str) -> None:
+        """Tell FormEngine this control is already answered.
+
+        Without it the generic pass reaches the same control a moment later,
+        sees a chooser it cannot read, and asks a model: on a live run that
+        replaced a committed "Job Board > LinkedIn" with a paragraph of prose
+        typed into Workday's source prompt. A receipt is how every other
+        writer in this engine says "leave it alone".
+        """
+        form = getattr(self, "form", None)
+        if form is None:
+            return
+        try:
+            for field in form.extract_fields():
+                if str(getattr(field, "dom_id", "") or "") != dom_id:
+                    continue
+                key = form._operation_key(field)
+                form._completed_operations[key] = str(value)
+                unresolved = getattr(form, "_unresolved_question_operations", None)
+                if isinstance(unresolved, set):
+                    unresolved.discard(key)
+                obs.event(
+                    "workday.receipt_recorded",
+                    dom_id=dom_id[:60], value=str(value)[:40],
+                    label=str(field.label or "")[:80],
+                )
+                return
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_claim_answered")
+
     def before_step(self) -> None:
         """Called by the generic loop before each step is processed."""
         super().before_step()
@@ -69,3 +148,5 @@ class WorkdayAdapter(GenericAdapter):
         # The three-door screen reappears whenever a step bounces back to it.
         if "/apply" in url and "applymanually" not in url:
             self._click_apply_manually()
+        elif "/apply" in url:
+            self._answer_workday_widgets()

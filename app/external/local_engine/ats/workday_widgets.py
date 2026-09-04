@@ -1,0 +1,215 @@
+"""Workday's own widgets, driven the way Workday actually answers.
+
+The generic pipeline is a vocabulary of shapes that must serve every ATS. Two
+Workday controls do not fit it, and each one stopped an application on every
+advert until it was driven directly:
+
+* **A listbox BUTTON.** `Phone Device Type` is
+  `<button aria-haspopup="listbox">` whose rows do not exist until it is
+  opened, and which ignores an untrusted `element.click()` entirely -- the
+  control read "Select One" after "Mobile" had been clicked. Opened with a
+  real click and answered with a real click on the row, it commits every time.
+
+* **A multiselect PROMPT.** `How Did You Hear About Us?` accepts typed text
+  into its box and does NOT treat that as an answer: Workday's own validation
+  came back "The field How Did You Hear About Us? is required and must have a
+  value" while the box plainly read "LinkedIn". Its answer is a chip
+  (`data-automation-id="selectedItem"`), so nothing here believes a value it
+  cannot see as one.
+
+Everything measured on Aristocrat's live My Information step. This module
+touches only controls it recognises by Workday's own automation ids, and
+reports what it committed so the caller can leave those alone.
+"""
+
+from __future__ import annotations
+
+import re
+
+from playwright.sync_api import Page
+
+from .... import obs
+
+#: How long to wait for a popup Workday paints after the click. Measured:
+#: rows were absent at 55ms and present at ~600ms.
+_POPUP_TIMEOUT_MS = 2_500
+
+_ROWS_JS = """() => {
+  const clean = v => String(v || '').split(/\\s+/).join(' ').trim();
+  const vis = el => {
+    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 2 && r.height > 2 && s.display !== 'none'
+      && s.visibility !== 'hidden';
+  };
+  const out = [];
+  document.querySelectorAll(
+    '[role="option"],[data-automation-id*="promptOption" i],'
+    + '[data-automation-id*="menuItem" i]'
+  ).forEach(el => {
+    if (!vis(el) || el.closest('nav,header,footer')) return;
+    const t = clean(el.innerText);
+    if (t && t.length <= 60) out.push(t);
+  });
+  return [...new Set(out)];
+}"""
+
+_CHIP_JS = """(sel) => {
+  const clean = v => String(v || '').split(/\\s+/).join(' ').trim();
+  const el = document.querySelector(sel);
+  if (!el) return '';
+  let owner = el;
+  for (let i = 0; i < 4 && owner; i++, owner = owner.parentElement) {
+    const chip = owner.querySelector(
+      '[data-automation-id="selectedItem"],[data-automation-id*="selectedItem" i]'
+    );
+    if (chip) return clean(chip.innerText);
+  }
+  return '';
+}"""
+
+
+def _rows(page: Page) -> list[str]:
+    try:
+        return [str(x) for x in (page.evaluate(_ROWS_JS) or [])]
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_widgets.rows")
+        return []
+
+
+def _wait_for_rows(page: Page, wanted: str) -> bool:
+    """Wait for the popup to paint, and for the row we need to be in it."""
+    deadline = _POPUP_TIMEOUT_MS
+    step = 150
+    target = _norm(wanted)
+    while deadline > 0:
+        rows = _rows(page)
+        if any(_norm(row) == target for row in rows):
+            return True
+        page.wait_for_timeout(step)
+        deadline -= step
+    return False
+
+
+def _norm(value: str) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip().casefold()
+
+
+def _click_row(page: Page, wanted: str) -> bool:
+    """A REAL click. Workday ignores the synthetic one on these widgets."""
+    target = _norm(wanted)
+    for selector in (
+        '[role="option"]',
+        '[data-automation-id*="promptOption" i]',
+        '[data-automation-id*="menuItem" i]',
+    ):
+        try:
+            rows = page.locator(selector)
+            for index in range(min(rows.count(), 40)):
+                row = rows.nth(index)
+                try:
+                    if _norm(row.inner_text(timeout=600)) != target:
+                        continue
+                except Exception:
+                    continue
+                row.click(timeout=2_500)
+                page.wait_for_timeout(500)
+                return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_widgets.click_row")
+    return False
+
+
+def select_listbox_button(page: Page, selector: str, wanted: str) -> bool:
+    """Answer a `<button aria-haspopup="listbox">` chooser.
+
+    Open it with a real click, wait for Workday to paint the rows, then click
+    the row. The button's own text is the receipt.
+    """
+    try:
+        button = page.locator(selector).first
+        if not button.count():
+            return False
+        if _norm(button.inner_text(timeout=1_500)) == _norm(wanted):
+            return True
+        button.click(timeout=3_000)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_widgets.open_listbox")
+        return False
+
+    if not _wait_for_rows(page, wanted):
+        obs.event(
+            "workday.listbox_rows_missing",
+            level="WARNING", selector=selector, wanted=str(wanted)[:40],
+            seen=", ".join(_rows(page)[:8])[:200],
+        )
+        return False
+    if not _click_row(page, wanted):
+        return False
+    try:
+        committed = _norm(page.locator(selector).first.inner_text(timeout=1_500))
+    except Exception:
+        committed = ""
+    ok = committed == _norm(wanted)
+    obs.event(
+        "workday.listbox_committed" if ok else "workday.listbox_refused",
+        level="INFO" if ok else "WARNING",
+        selector=selector, wanted=str(wanted)[:40], now=committed[:40],
+    )
+    return ok
+
+
+def select_prompt_with_chip(page: Page, selector: str, path: list[str]) -> bool:
+    """Walk a Workday prompt to a leaf, and believe only the chip.
+
+    TWO THINGS THIS WIDGET IS NOT. It is not a text box: typing "LinkedIn"
+    leaves the word on screen and Workday's own validation still answers
+    "The field How Did You Hear About Us? is required and must have a value".
+    And it is not a flat list: the leaf lives under a category, so the answer
+    is a PATH -- "Job Board" and then "LinkedIn" -- which is why searching for
+    the leaf alone found nothing to click.
+
+    The receipt is the `selectedItem` chip beside the box, the same thing the
+    site reads. Nothing here reports success without seeing one.
+    """
+    labels = [str(item).strip() for item in path if str(item).strip()]
+    if not labels:
+        return False
+    leaf = labels[-1]
+    try:
+        box = page.locator(selector).first
+        if not box.count():
+            return False
+        if _norm(page.evaluate(_CHIP_JS, selector)) == _norm(leaf):
+            return True
+        box.click(timeout=3_000)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_widgets.open_prompt")
+        return False
+
+    for step, label in enumerate(labels):
+        if not _wait_for_rows(page, label):
+            obs.event(
+                "workday.prompt_rows_missing",
+                level="WARNING", selector=selector, wanted=label[:40], step=step,
+                seen=", ".join(_rows(page)[:10])[:240],
+            )
+            return False
+        if not _click_row(page, label):
+            obs.event(
+                "workday.prompt_row_click_failed",
+                level="WARNING", selector=selector, wanted=label[:40], step=step,
+            )
+            return False
+
+    try:
+        chip = str(page.evaluate(_CHIP_JS, selector) or "")
+    except Exception:
+        chip = ""
+    ok = _norm(chip) == _norm(leaf)
+    obs.event(
+        "workday.prompt_committed" if ok else "workday.prompt_refused",
+        level="INFO" if ok else "WARNING",
+        selector=selector, wanted=leaf[:40], chip=chip[:40],
+        path=" > ".join(labels)[:80],
+    )
+    return ok
