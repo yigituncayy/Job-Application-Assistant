@@ -186,6 +186,28 @@ NON_APPLICATION_WORDS: tuple[str, ...] = (
     # Browsing the site rather than applying
     "browse", "durchsuchen", "parcourir", "sfoglia", "bladeren",
     "gözat", "gozat", "keşfet", "kesfet",
+    # THE LOCALE SWITCHER, WHICH IS ON EVERY CAREERS PAGE THERE IS.
+    #
+    # Lenovo's application-method chooser has no forward button the matcher
+    # recognises, so it took the top-right control instead and spent 28 steps
+    # cycling the page English -> Français -> 中文 - 繁體 while the three
+    # routes it needed sat untouched in the middle of the screen. Workday's
+    # `languageSelectorButton` does the same thing and had to be sealed by
+    # hand on that one adapter; this is the general answer.
+    #
+    # A locale switcher names itself, either with the word for "language" or
+    # with a language's own name. Endonyms, because that is how these menus
+    # are written -- a Portuguese option says "Português", never "Portuguese".
+    "language", "sprache", "langue", "lingua", "língua", "idioma", "taal",
+    "kieli", "språk", "sprak", "sprog", "jezyk", "język", "jazyk", "nyelv",
+    "limba", "dil", "язык", "current language", "select language",
+    "change language", "sprache wählen", "sprache wahlen",
+    "english", "deutsch", "français", "francais", "español", "espanol",
+    "português", "portugues", "italiano", "nederlands", "polski", "čeština",
+    "cestina", "magyar", "română", "romana", "svenska", "norsk", "dansk",
+    "suomi", "türkçe", "turkce", "русский", "українська", "中文", "简体",
+    "繁體", "日本語", "한국어", "العربية", "עברית", "ไทย",
+    "tiếng việt", "bahasa", "हिन्दी",
 )
 
 
