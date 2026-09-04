@@ -203,14 +203,119 @@ def find_clickable(
     return matches[0].locator if matches else None
 
 
+#: What is really under the point a forced click would use.
+_ELEMENT_AT_POINT_JS = r"""
+el => {
+  const r = el.getBoundingClientRect();
+  if (!(r.width > 0 && r.height > 0)) return {degenerate: true};
+  const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+  if (!hit) return {degenerate: true};
+  if (hit === el || el.contains(hit) || hit.contains(el)) return {same: true};
+  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+  let named = hit;
+  for (let i = 0; i < 3 && named; i++, named = named.parentElement) {
+    const t = clean(named.innerText || named.textContent
+      || named.getAttribute('aria-label'));
+    if (t && t.length <= 80) return {name: t, tag: named.tagName.toLowerCase()};
+  }
+  return {name: '', tag: hit.tagName.toLowerCase()};
+}
+"""
+
+
+#: The control's own name, the way a person reads it off the screen.
+_OWN_NAME_JS = r"""
+el => {
+  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+  return clean(el.getAttribute('aria-label') || el.innerText || el.textContent
+    || el.getAttribute('title') || el.value || '');
+}
+"""
+
+
 def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
+    _refuse_a_way_out(locator)
     locator.scroll_into_view_if_needed(timeout=timeout)
     try:
         locator.click(timeout=timeout)
         return
     except Exception as _obs_exc:
         obs.swallowed(_obs_exc, "safe_click")
+    _refuse_force_onto_a_way_out(locator)
     locator.click(timeout=timeout, force=True)
+
+
+def _refuse_a_way_out(locator: Locator) -> None:
+    """NOTHING IN THIS ENGINE MAY CLICK ITS WAY OUT OF AN APPLICATION.
+
+    Every deterministic matcher already refuses "Back to Job Posting" when it
+    is CHOOSING a target; this is the last gate, and it holds whatever chose.
+    Four consecutive live Workday runs filled My Information completely and
+    then pressed that link instead of Next -- the phone block ceased to exist,
+    a finished form reported "Alan DOM'dan kayboldu", and the run ended.
+
+    The vocabulary is the shared one, so a way out is the same thing here, in
+    the adapters and in the injected scans. A control the engine genuinely
+    needs -- Apply, Apply Manually, Next, Submit -- is in none of these lists.
+    """
+    try:
+        from .action_words import is_decoy
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "safe_click.vocabulary")
+        return
+    try:
+        name = " ".join(str(locator.evaluate(_OWN_NAME_JS, timeout=1_500) or "").split())
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "safe_click.own_name")
+        return
+    if name and is_decoy(name):
+        obs.event("click.refused_way_out", level="WARNING", label=name[:80])
+        raise RuntimeError(
+            f"Bu kontrol başvurudan çıkarıyor, tıklanmadı: {name[:60]!r}"
+        )
+
+
+def _refuse_force_onto_a_way_out(locator: Locator) -> None:
+    """`force=True` clicks a POINT, not the element you named.
+
+    Playwright refuses the ordinary click precisely when the element cannot
+    receive the event -- covered, detached, zero-sized. Forcing then sends the
+    click to whatever really occupies that point, and the engine records it as
+    a click on the control it asked for.
+
+    On Workday's My Information step that neighbour is "Back to Job Posting",
+    which sits at the top-left of the form card. Three consecutive live runs
+    filled the page correctly, forced one click on a control the framework had
+    just replaced, and left for the job posting -- after which the phone block
+    did not exist and a finished form reported "Alan DOM'dan kayboldu".
+
+    A cover is still forced through, which is what force is for. Only a way OUT
+    of the application is refused, using the same vocabulary every adapter and
+    injected scan already reads.
+    """
+    try:
+        from .action_words import is_decoy, is_non_application
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "safe_click.vocabulary")
+        return
+    try:
+        info = locator.evaluate(_ELEMENT_AT_POINT_JS, timeout=1_500) or {}
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "safe_click.element_at_point")
+        return
+    if info.get("same") or info.get("degenerate"):
+        return
+    name = " ".join(str(info.get("name") or "").split())
+    if not name:
+        return
+    if is_decoy(name) or is_non_application(name):
+        obs.event(
+            "click.force_refused_way_out",
+            level="WARNING", under=name[:80], tag=str(info.get("tag") or "")[:12],
+        )
+        raise RuntimeError(
+            f"Zorlanan tıklama uygulamadan çıkaracaktı: {name[:60]!r}"
+        )
 
 
 def page_text(page: Page, *, limit: int = 120_000) -> str:

@@ -686,11 +686,33 @@ class FormEngine:
                             return r.width>2 && r.height>2 && s.display!=='none'
                               && s.visibility!=='hidden' && Number(s.opacity||1)>0;
                           };
+                          // A LIST OF WHAT YOU ALREADY CHOSE IS NOT A MENU.
+                          //
+                          // Workday renders a committed multiselect answer as
+                          // <ul role="listbox" data-automation-id="selectedItemList">
+                          //   <div role="option" data-automation-id="selectedItem">
+                          // -- the same two roles a real popup uses. That list
+                          // sits beside its input, so the proximity score below
+                          // handed the Phone Number box the country code's own
+                          // chip: the engine then looked for 5301234566 among
+                          // ['Türkiye (+90)'] and stopped the application for a
+                          // human. Every multiselect does this (react-select
+                          // multiValue, Ant selection-item); the honest signal
+                          // is the word the author used, "selected".
+                          const CHOSEN='[data-automation-id*="selectedItem" i],'
+                            +'[class*="selectedItem" i],[class*="selected-item" i],'
+                            +'[class*="multiValue" i],[class*="multi-value" i],'
+                            +'[class*="selection-item" i]';
+                          const alreadyChosen=el=>{
+                            if(!el) return false;
+                            try{ return !!(el.matches?.(CHOSEN) || el.closest?.(CHOSEN)); }
+                            catch(_){ return false; }
+                          };
                           const containers=[...document.querySelectorAll(
                             '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],'
                             +'[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
                             +'[class*="menu-list" i],[class*="autocomplete" i]'
-                          )].filter(visible);
+                          )].filter(el=>visible(el) && !alreadyChosen(el));
                           const ids=new Set((meta?.ids||[]).map(String));
                           const referenced=containers.filter(el=>el.id && ids.has(el.id));
                           let roots=referenced;
@@ -718,6 +740,7 @@ class FormEngine:
                               +'[data-value],li,[class*="option" i]'
                             )].filter(visible);
                             for(const node of nodes.slice(0,180)){
+                              if(alreadyChosen(node)) continue;
                               const t=clean(node.innerText||node.textContent||node.getAttribute('aria-label'));
                               if(!t || t.length>180) continue;
                               const n=t.toLowerCase();
@@ -1201,12 +1224,85 @@ class FormEngine:
         # Never force raw profile text into a native select/radio whose live
         # options could not be observed. Re-observe or escalate instead. This is
         # the exact failure mode that kept typing Türkiye into WIZ legal fields.
+        # A CHOOSER IS ANSWERED BY CHOOSING, NOT BY TYPING.
+        #
+        # "Would you consider relocating for this role?" is a combobox and the
+        # policy answered it `fill_text: Yes`. Nothing opened the control, so
+        # the executor tried to write into it with no options in hand and died
+        # on `Dropdown eşleşmedi/seçilemedi: Yes; seçenekler=[]` -- on the last
+        # question of an otherwise finished page. The value was right; only the
+        # gesture was wrong, so the gesture is corrected rather than the plan
+        # thrown away.
+        if policy_field.kind == "combobox" and action == "fill_text":
+            plan = dict(plan)
+            plan["action"] = "select_option"
+            action = "select_option"
         if policy_field.kind in {"select", "radio"} and action != "select_option":
             return None
         value=str(plan.get("value") or "").strip()
         if not value or not semantic_compatible(intent, value, policy_options if action=="select_option" else []):
             return None
+        # A YES/NO CONTROL CANNOT HOLD A COUNTRY, WHATEVER ITS LABEL SAYS.
+        #
+        # Workday's Application Questions opens with "Do you currently have the
+        # right/entitlement to work in the COUNTRY where the job is located?".
+        # The word country carried the classification, the policy answered
+        # "Türkiye" with 0.96 confidence, and the executor died on
+        # `Dropdown eşleşmedi/seçilemedi: Türkiye; seçenekler=['Select One',
+        # 'Yes', 'No']` -- three retries and the whole AI budget spent on a
+        # required question whose answer is one word.
+        #
+        # The options are read from the live cache as well as the field,
+        # because a combobox reports none until it has been opened and the
+        # shape is the only thing that can overrule a label.
+        if self._plan_value_cannot_fit_the_control(policy_field, policy_options, value):
+            obs.event(
+                "policy.refused_wrong_shape", level="WARNING",
+                intent=str(intent)[:40], value=value[:40],
+                label=str(policy_field.label or "")[:120],
+                dom_id=str(getattr(policy_field, "dom_id", "") or "")[:80],
+                kind=str(policy_field.kind or "")[:20],
+                options=[str(x)[:30] for x in (policy_options or [])][:8],
+                context=str(getattr(policy_field, "context_text", "") or "")[:160],
+            )
+            return None
         return plan
+
+    def _plan_value_cannot_fit_the_control(
+        self, field: DetectedField, options: list[str], value: str
+    ) -> bool:
+        """Is this a boolean control being handed something that is not one?"""
+        if field.kind not in {"select", "combobox", "radio"}:
+            return False
+        live = [str(x) for x in (options or [])]
+        if not live:
+            try:
+                cached = (
+                    self._agent_live_option_cache.get(
+                        f"{field.fingerprint}:{normalize_text(field.value)}"
+                    )
+                    or self._agent_live_option_cache.get(
+                        self._agent_option_semantic_key(field)
+                    )
+                )
+                live = [str(x) for x in (cached or [])]
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_plan_value_cannot_fit_the_control")
+                return False
+        if not live:
+            return False
+        try:
+            from .ai.form_agent_v2 import _options_are_boolean
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_plan_value_cannot_fit_the_control")
+            return False
+        if not _options_are_boolean(live):
+            return False
+        answer = normalize_text(value)
+        return answer not in {
+            "yes", "no", "ja", "nein", "nee", "oui", "non", "si", "sim", "nao",
+            "evet", "hayir", "true", "false",
+        }
 
     @staticmethod
     def _agent_plan_answer(plan: dict[str, Any] | None, field: DetectedField) -> str | None:
@@ -1852,6 +1948,81 @@ class FormEngine:
                 continue
         return False
 
+    #: The parts of a composite phone widget, and the words each answers to.
+    #: Only the subscriber number is "phone:number"; every other part is its
+    #: own question with its own answer.
+    _PHONE_PART_WORDS: dict[str, tuple[str, ...]] = {
+        "country": (
+            "country phone code", "country code", "phone code", "dial code",
+            "calling code", "area code", "phone prefix", "prefix",
+            "telefonvorwahl", "landervorwahl", "laendervorwahl", "vorwahl",
+            "ulke kodu", "alan kodu", "indicatif", "prefijo", "prefisso",
+        ),
+        "device_type": (
+            "phone device type", "device type", "phone type", "type of phone",
+            "telefontyp", "telefon turu", "telefon tipi", "tipo de telefono",
+        ),
+        "extension": (
+            "phone extension", "extension", "durchwahl", "dahili", "poste",
+            "extensao", "interno",
+        ),
+    }
+
+    @staticmethod
+    def _phone_part_probe(field: DetectedField) -> str:
+        """The words that name this control, id first.
+
+        THE SITE'S OWN ID OUTRANKS A REPAIRED LABEL. Immediately after Apply
+        Manually, Workday has not yet drawn the `label[for]` relations, and
+        extraction named BOTH `phoneNumber--phoneType` and
+        `phoneNumber--countryPhoneCode` "Phone Number" from the section
+        heading. Every receipt then landed on the number's operation, so the
+        engine believed the applicant's phone number was "Türkiye (+90)" and
+        typed it into the box, which Workday answered with "Enter a valid
+        format for Phone Number."
+
+        `phoneNumber--countryPhoneCode` is not ambiguous, and neither is any
+        other author's id: camel case and separators are just word breaks.
+        """
+        machine = " ".join(
+            str(getattr(field, name, "") or "")
+            for name in ("dom_id", "name", "automation_id")
+        )
+        machine = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", machine)
+        machine = re.sub(r"[_\-.:\[\]]+", " ", machine)
+        return normalize_text(machine)
+
+    def _phone_part_role(self, field: DetectedField) -> str:
+        """Which HALF of a phone widget this control is.
+
+        A PHONE WIDGET IS SEVERAL QUESTIONS, NOT ONE. Every control whose label
+        contains "phone" used to share the single operation key
+        `phone:number`, so on Workday -- which renders Phone Device Type,
+        Country Phone Code, Phone Number and Phone Extension as four separate
+        required controls -- one receipt satisfied all four. The country code
+        was committed as `Türkiye (+90)` and the engine then believed the
+        SUBSCRIBER NUMBER had been answered with a country name, looked for
+        5301234566 among that control's options, and stopped the run.
+
+        A bare "Phone" or "Mobile" is still the number, which is what every
+        single-input form asks for.
+        """
+        label_hint = normalize_text(
+            f"{field.label} {getattr(field, 'placeholder', '') or ''}"
+        )
+        # The id is asked first and, when it names a part, it decides.
+        for hint in (self._phone_part_probe(field), label_hint):
+            if not hint:
+                continue
+            best_role, best_len = "number", 0
+            for role, words in self._PHONE_PART_WORDS.items():
+                for word in words:
+                    if word in hint and len(word) > best_len:
+                        best_role, best_len = role, len(word)
+            if best_role != "number":
+                return best_role
+        return "number"
+
     def _operation_key(self, field: DetectedField) -> str:
         """Stable identity for one logical form operation across DOM rerenders."""
         if field.kind == "file":
@@ -1878,7 +2049,7 @@ class FormEngine:
         if field.kind == "tel" or any(token in own_hint for token in (
             "phone", "mobile", "telephone", "telefon", "telefono", "teléfono"
         )):
-            return "phone:number"
+            return f"phone:{self._phone_part_role(field)}"
         # fingerprint is now deliberately rerender-stable.  The old
         # operation key mixed in context_text/options, both of which mutate
         # after validation and virtual-list hydration. That made the same
@@ -2129,6 +2300,15 @@ class FormEngine:
         """Drop an accepted phone number the widget clobbered on country change."""
         expected = getattr(self, "_completed_operations", {}).get("phone:number")
         if not expected:
+            return
+        # THE NUMBER'S OWN FIELD IS NOT A COUNTRY FIELD. This guard exists to
+        # notice a subscriber number the widget wiped when its COUNTRY changed,
+        # and it reads the surrounding text to recognise one. On Workday the
+        # Phone Number box sits directly beneath "Country Phone Code", so its
+        # context matched, and answering the number invalidated the number:
+        # the receipt was dropped, the value was declared missing, and three
+        # retries later a correctly filled required field ended the run.
+        if self._operation_key(field) == "phone:number":
             return
         hint = normalize_text(f"{field.label} {field.context_text[:200]}")
         if not any(token in hint for token in (
@@ -8787,6 +8967,43 @@ class FormEngine:
                   const type=String(node.type||'').toLowerCase();
                   const role=String(node.getAttribute?.('role')||'').toLowerCase();
 
+                  // A MULTISELECT KEEPS ITS ANSWER BESIDE THE INPUT.
+                  //
+                  // Workday's Country Phone Code is a bare
+                  // <input placeholder="Search"> -- not list-like by any
+                  // marker -- and its committed answer is a chip. Reading only
+                  // node.value said the control was empty, the receipt was
+                  // judged unaccepted, and the ordered pass answered it again
+                  // from its LABEL, which at that moment read "Phone Number":
+                  // the applicant's subscriber number was typed into the
+                  // country-code box on a page that was already complete.
+                  //
+                  // The walk stops before an ancestor that holds a second
+                  // control, so a neighbour's chip is never read as this
+                  // control's answer -- Phone Number sits directly below.
+                  const committedChip = el => {
+                    const CHOSEN='[data-automation-id*="selectedItem" i],'
+                      +'[class*="selectedItem" i],[class*="selected-item" i],'
+                      +'[class*="multiValue" i],[class*="selection-item" i]';
+                    let owner=el;
+                    for(let depth=0; depth<5 && owner; depth++, owner=owner.parentElement){
+                      if(depth>0){
+                        let others=0;
+                        for(const other of (owner.querySelectorAll?.('input,select,textarea')||[])){
+                          if(other!==el) others++;
+                        }
+                        if(others) break;
+                      }
+                      const chips=[];
+                      for(const chip of (owner.querySelectorAll?.(CHOSEN)||[])){
+                        const t=clean(chip.innerText||chip.textContent||'');
+                        if(t && !chips.includes(t)) chips.push(t);
+                      }
+                      if(chips.length) return chips.join('||');
+                    }
+                    return '';
+                  };
+
                   let value='';
                   if(type==='checkbox'){
                     value=node.checked ? 'Yes' : '';
@@ -8854,6 +9071,7 @@ class FormEngine:
                       || (node.isContentEditable ? node.innerText : '')
                       || ''
                     );
+                    if(!value) value=committedChip(node);
                     if(listLike){
                       // Prefer an actually-selected/active option from the
                       // ARIA-owned listbox. This survives Workday/React rerenders
@@ -9702,13 +9920,24 @@ class FormEngine:
                 ).first
                 if not target.count():
                     raise RuntimeError("Alan DOM'dan kayboldu.")
-            obs.event(
-                "file.input_recovered",
-                field=str(field.key or ""),
-                label=str(field.label or "")[:120],
-            )
-            print(f"      [FILE-RECOVER] {str(field.label)[:44]}: yeni file input bulundu")
-            target = recovered
+            else:
+                # ONLY A RECOVERED FILE INPUT IS ONE. These three lines sat
+                # outside the branch, so a relocated TEXT field announced
+                # "[FILE-RECOVER] Email: yeni file input bulundu" and then had
+                # its freshly found target overwritten with None -- every
+                # rerendered text box was written through a locator that did
+                # not exist. Workday replaces the Phone Number input on blur,
+                # which is how it surfaced.
+                obs.event(
+                    "file.input_recovered",
+                    field=str(field.key or ""),
+                    label=str(field.label or "")[:120],
+                )
+                print(
+                    f"      [FILE-RECOVER] {str(field.label)[:44]}: "
+                    "yeni file input bulundu"
+                )
+                target = recovered
 
         if field.kind in {"text", "email", "tel", "url", "password", "textarea", "number", "date"}:
             self._fill_textual(target, field, answer)
@@ -12606,13 +12835,23 @@ class FormEngine:
             "Address": ("address", "street"),
             "Postal Code": ("postal", "postcode", "zip"),
         }
+        # A QUESTION IS NOT RENAMED AFTER A WORD INSIDE IT.
+        #
+        # Workday's Application Questions opens with "Do you currently have the
+        # right/entitlement to work in the COUNTRY where the job is located?".
+        # DOM identity suggested "Country", the sentence contains that word, so
+        # `owns_hint` was true and the whole question was replaced by the one
+        # word: the classifier locked RESIDENCE_COUNTRY, the policy answered
+        # "Türkiye" into a Yes/No control, and when that was refused the model
+        # was handed a field called "Country" and told its own reading --
+        # WORK_AUTHORIZATION -- was intent drift. A required question with a
+        # one-word answer ended the run.
+        #
+        # Containing a location word is not being one. A question keeps its own
+        # words, which is what both the classifier and the model need; a real
+        # "Country of residence?" still classifies from that same text.
         if explicit_question and hinted in weak_location_markers:
-            owns_hint = any(
-                normalize_text(marker) in raw_n
-                for marker in weak_location_markers[hinted]
-            )
-            if not owns_hint:
-                hinted = ""
+            hinted = ""
 
         if error_label:
             repaired_error = FormEngine._clean_label(error_label)

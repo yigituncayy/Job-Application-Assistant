@@ -353,7 +353,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "RESIDENCE_COUNTRY_DETAIL"
     if _asks_whether_a_permit_is_needed(own):
         return "VISA_SPONSORSHIP"
-    if has("legally authorized to work", "legally authorised to work", "authorized to work", "authorised to work", "eligible to work", "right to work", "work permit", "work authorization", "work authorisation", "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung", "legally entitled to work", "entitled to work", "legal right to work", "lawfully authorized to work", "legally able to work", "permanent resident", "citizen or permanent resident") and not has("sponsor", "visa sponsorship", "sponsorship"):
+    if has("legally authorized to work", "legally authorised to work", "authorized to work", "authorised to work", "eligible to work", "right to work", "work permit", "work authorization", "work authorisation", "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung", "legally entitled to work", "entitled to work", "entitlement to work", "legal right to work", "lawfully authorized to work", "legally able to work", "permanent resident", "citizen or permanent resident") and not has("sponsor", "visa sponsorship", "sponsorship"):
         return "WORK_AUTHORIZATION"
     if has("visa sponsorship", "require sponsorship", "need sponsorship", "sponsorship", "work visa", "employer sponsorship", "visa support", "sponsor you"):
         return "VISA_SPONSORSHIP"
@@ -954,7 +954,7 @@ def classify_intent(
         # "authorized to work" -- it asks whether you are entitled to work, or
         # whether you are a citizen or permanent resident. Both are the same
         # question, and both are answered No from the same policy fact.
-        "legally entitled to work", "entitled to work", "legal right to work",
+        "legally entitled to work", "entitled to work", "entitlement to work", "legal right to work",
         "lawfully authorized to work", "legally able to work",
         "permanent resident", "citizen or permanent resident",
     )) and not _contains_any(text, ("sponsor", "visa sponsorship", "sponsorship")):
@@ -988,6 +988,25 @@ def classify_intent(
         "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung",
         "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin",
     )) and not _contains_any(text, ("marketing", "newsletter", "future opportunities", "talent pool")):
+        return "APPLICATION_PRIVACY_CONSENT"
+
+    # A CHECKBOX THAT SAYS ONLY "I AGREE" IS THE APPLICATION'S DECLARATION.
+    #
+    # Workday's last step puts the declaration -- "the information I am
+    # submitting is true and correct ... will process my personal information"
+    # -- in prose ABOVE the control, so the box itself carries nothing but
+    # "I Agree*" and classified UNKNOWN. A finished application then stopped on
+    # the one tick that sends it, with every question already answered.
+    #
+    # Narrow on purpose: a CHECKBOX whose whole label is an agreement phrase.
+    # It cannot be confused with a question, and the answer still comes from
+    # the applicant's own recorded consent, never from a model.
+    if kind == "checkbox" and normalize_text(text) in {
+        "i agree", "i accept", "i consent", "agree", "accept",
+        "ich stimme zu", "ich akzeptiere", "einverstanden",
+        "j accepte", "je suis d accord", "acepto", "accetto", "aceito",
+        "ik ga akkoord", "kabul ediyorum", "onayliyorum", "kabul",
+    }:
         return "APPLICATION_PRIVACY_CONSENT"
 
     if _contains_any(text, (
@@ -2032,6 +2051,29 @@ def _salary_range_option(options: list[str], amount: int) -> str | None:
     if containing:
         return sorted(containing, key=lambda row: (row[0], row[1]))[0][2]
     return min(rows, key=lambda row: (abs(row[0] - amount), row[0]))[2]
+
+
+def _options_are_boolean(options) -> bool:
+    """Does this control offer nothing but yes, no and a placeholder?"""
+    meaningful = []
+    for option in options or []:
+        text = normalize_text(str(option))
+        if not text:
+            continue
+        if text in {
+            "select one", "select", "please select", "choose one", "choose",
+            "bitte auswahlen", "seciniz", "seciniz...", "selecteer",
+            "-- select --", "select an option",
+        }:
+            continue
+        meaningful.append(text)
+    if not meaningful or len(meaningful) > 3:
+        return False
+    boolean_words = {
+        "yes", "no", "ja", "nein", "nee", "oui", "non", "si", "sim", "nao",
+        "evet", "hayir", "true", "false", "tak", "da", "ne",
+    }
+    return all(word in boolean_words for word in meaningful)
 
 
 def policy_action(
@@ -3166,6 +3208,20 @@ def policy_action(
     if intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY"}:
         value = residence if intent == "RESIDENCE_COUNTRY" else citizenship
         if not value:
+            return None
+        # A YES/NO CONTROL IS NOT A COUNTRY QUESTION, WHATEVER ITS LABEL SAYS.
+        #
+        # Workday's Application Questions opens with "Do you currently have the
+        # right/entitlement to work in the COUNTRY where the job is located?"
+        # -- three options, Select One / Yes / No. The word country carried the
+        # classification, the engine tried to select "Türkiye" among them, and
+        # a required question that has a one-word answer stopped the run.
+        #
+        # Same doctrine as the phone widget whose "Phone Number" offers
+        # Mobile / Telephone / VoIP: the shape rules the label out. Declining
+        # here sends the question to the classifier and the model, which is
+        # where a yes/no question belongs.
+        if options and _options_are_boolean(options):
             return None
         if options:
             # A "Country" control whose options are DIAL CODES is the left half

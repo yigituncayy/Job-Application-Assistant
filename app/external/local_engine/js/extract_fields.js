@@ -558,11 +558,33 @@
                 // container; using every visible "Required" message from that
                 // container made a valid First Name look invalid because a
                 // neighbouring Citizenship field was still empty.
+                // A DESCRIPTION IS NOT A FAULT.
+                //
+                // aria-describedby is where a form puts a hint, and Workday
+                // puts the screen-reader announcement of what is CHOSEN there:
+                // <div data-automation-id="promptAriaInstruction">1 item
+                // selected, Türkiye (+90)</div>. Reading that as this control's
+                // error made a correctly answered Country Phone Code invalid on
+                // a page where the site itself reported aria-invalid="false"
+                // and checkValidity() true -- so a complete My Information step
+                // never pressed Next and the run ended asking for a human.
+                //
+                // The evidence a message is an error is the same evidence the
+                // container scan below already requires: the author's own error
+                // marking, or the control saying it is invalid.
+                const errorMarkers = '[role="alert"],[aria-live="assertive"],'
+                  + '[class*="error" i],[class*="invalid" i],'
+                  + '[data-automation-id*="error" i]';
+                const controlSaysInvalid =
+                  node?.getAttribute?.('aria-invalid') === 'true';
                 const described = clean(node?.getAttribute?.('aria-describedby'))
                   .split(' ').filter(Boolean)
                   .map(id => document.getElementById(id))
                   .filter(Boolean)
                   .filter(visible)
+                  .filter(item => controlSaysInvalid
+                    || item.matches?.(errorMarkers)
+                    || item.querySelector?.(errorMarkers))
                   .map(item => clean(item.innerText))
                   .filter(Boolean);
                 if (described.length) return clean(described.join(' '));
@@ -668,6 +690,42 @@
               };
 
 
+              // A MULTISELECT KEEPS ITS ANSWER BESIDE THE INPUT.
+              //
+              // Workday commits a prompt as a chip and leaves the box empty
+              // for ever: <ul role="listbox" data-automation-id="selectedItemList">
+              // <div role="option" data-automation-id="selectedItem">LinkedIn.
+              // Reading node.value therefore said "How Did You Hear About Us?"
+              // was unanswered on every pass, so the engine kept reopening a
+              // prompt it had already answered -- and one of those repeated
+              // clicks left the application. react-select (multiValue) and Ant
+              // (selection-item) render the same way.
+              const CHOSEN_SEL = '[data-automation-id*="selectedItem" i],'
+                + '[class*="selectedItem" i],[class*="selected-item" i],'
+                + '[class*="multiValue" i],[class*="selection-item" i]';
+              const committedChipsFor = (node) => {
+                let owner = node;
+                for (let depth = 0; depth < 5 && owner; depth++, owner = owner.parentElement) {
+                  if (depth > 0) {
+                    // Stop before an ancestor wide enough to hold a NEIGHBOUR's
+                    // chip: Country Phone Code sits directly above Phone Number
+                    // and its chip must never be read as the number's answer.
+                    let others = 0;
+                    for (const other of (owner.querySelectorAll?.('input,select,textarea') || [])) {
+                      if (other !== node) others++;
+                    }
+                    if (others) break;
+                  }
+                  const texts = [];
+                  for (const chip of (owner.querySelectorAll?.(CHOSEN_SEL) || [])) {
+                    const t = clean(chip.innerText || chip.textContent || '');
+                    if (t && !isPlaceholder(t) && !texts.includes(t)) texts.push(t);
+                  }
+                  if (texts.length) return texts.join('||');
+                }
+                return '';
+              };
+
               const selectedValueFor = (node, container) => {
                 // V99 WORKDAY OPAQUE CONTROL VALUE.
                 //
@@ -732,7 +790,10 @@
                   + '[class*="single-value" i]'
                 ) || [];
                 for (const el of local) {
-                  if (el.closest?.('[role="listbox"],[role="menu"]')) continue;
+                  // A selected-items list carries role="listbox" too, and it is
+                  // the answer, not an open menu. Only a real menu is skipped.
+                  const menu = el.closest?.('[role="listbox"],[role="menu"]');
+                  if (menu && !menu.matches?.(CHOSEN_SEL)) continue;
                   const text = clean(el.value || el.innerText || el.textContent || '');
                   if (text && !isPlaceholder(text)) return text;
                 }
@@ -1357,9 +1418,10 @@
                     if (fileMatch) value = fileMatch[0];
                   }
                 } else if (kind === 'combobox') {
-                  value = selectedValueFor(node, container);
+                  value = selectedValueFor(node, container) || committedChipsFor(node);
                 } else {
                   value = clean(node.value || node.innerText);
+                  if (!value) value = committedChipsFor(node);
                 }
 
                 const ariaInvalid = node.getAttribute('aria-invalid') === 'true';
@@ -1372,7 +1434,10 @@
                 // A non-empty control that passes its own native validity must
                 // not be marked invalid solely by that generic shared message.
                 const genericRequiredRx = /^(required|verplicht|erforderlich|obligatoire|obbligatorio|obrigatorio|requerido|wymagane)$/i;
-                const currentValue = kind === 'combobox' ? selectedValueFor(node, container) : clean(node.value || node.getAttribute('aria-valuetext') || node.getAttribute('data-value') || node.innerText);
+                const currentValue = kind === 'combobox'
+                  ? selectedValueFor(node, container)
+                  : (clean(node.value || node.getAttribute('aria-valuetext') || node.getAttribute('data-value') || node.innerText)
+                     || committedChipsFor(node));
                 if (error && genericRequiredRx.test(error) && currentValue && nativeValid && !ariaInvalid) {
                   error = '';
                 }
