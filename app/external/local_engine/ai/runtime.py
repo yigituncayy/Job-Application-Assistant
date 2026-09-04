@@ -1718,15 +1718,22 @@ class RecoveryCoordinator:
                     1100 if str(getattr(field, "kind", "") or "").casefold()
                     in {"textarea", "contenteditable"}
                     else 800 if role in {"gemini", "gemini_lite"}
-                    # Groq counts max_tokens as "requested" against the 8000
-                    # tokens-per-minute free-tier limit, so an over-generous
-                    # ceiling costs throughput even when unused - measured on a
-                    # live run: "Limit 8000, Used 6983, Requested 3075", which
-                    # left room for about three fields a minute and stalled the
-                    # ordered cursor before it reached the CV upload. A real
-                    # single-field answer measures ~180 characters; 400 clears
-                    # that and the provider's own 320 reasoning floor.
-                    else 400
+                    # This was 400, on the belief that Groq charges the
+                    # REQUESTED max_tokens against its rate limit. Measured
+                    # against the live account: it does not. Asking for 6000
+                    # and using 202 cost 214 tokens of budget. What the 429
+                    # actually names is a different limit entirely --
+                    # "on tokens per day (TPD): Limit 200000, Used 199936,
+                    # Requested 1064" -- a per-MODEL daily bucket, where
+                    # ``Requested`` is admission control (input + max_tokens
+                    # must still fit in what is left), not a charge.
+                    #
+                    # So a tight ceiling bought no throughput and did cost
+                    # answers: a live probe measured gpt-oss emitting 391
+                    # completion tokens on an ordinary select, nine short of
+                    # being truncated. 700 matches the field path and still
+                    # leaves admission headroom.
+                    else 700
                 )),
                 has_image=False,
             )

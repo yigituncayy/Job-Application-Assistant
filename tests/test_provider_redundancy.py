@@ -221,22 +221,30 @@ def test_the_completion_cap_uses_the_name_these_endpoints_document(
     assert "max_completion_tokens" not in payload
 
 
-def test_a_glm_route_is_told_not_to_think(monkeypatch):
+def test_a_glm_model_is_told_not_to_think():
     """GLM reasons by default and will spend the whole budget doing it.
 
-    Measured live on glm-4.7-flash: three of five pings returned HTTP 200 with
+    Measured on glm-4.7-flash: three of five pings returned HTTP 200 with
     finish_reason="length", content="" and the entire 320-token budget consumed
-    by reasoning_content. That is a route paid for and answering nothing, and
-    the layer above can only read it as invalid_response. It also takes
-    ``thinking`` rather than ``reasoning_effort``, so sending the parameter this
-    project uses everywhere else would reach GLM as an unknown field.
+    by reasoning_content -- a route paid for and answering nothing, which the
+    layer above can only read as invalid_response. It also takes ``thinking``
+    rather than ``reasoning_effort``, so the parameter this project uses
+    everywhere else would reach GLM as an unknown field.
+
+    Z.ai is no longer a shipped route (too slow: 26.9s p50), but this branch is
+    keyed on the MODEL, not the route, and binding GLM by hand still works --
+    which is exactly when nobody is around to rediscover this.
     """
+    from app.external.local_engine.ai.config import ModelConfig
     from app.external.local_engine.ai.provider import OpenAICompatibleProvider
 
-    monkeypatch.setenv("ZAI_API_KEY", "test-key")
-    config = load_ai_config(copy.deepcopy(RECOMMENDED_AI_CONFIG))
-    provider = OpenAICompatibleProvider(config.model_for("zai"))
-
+    glm = ModelConfig(
+        name="glm", model="glm-4.7-flash",
+        base_url="https://api.z.ai/api/paas/v4", api_key_env="",
+        supports_reasoning=True, reasoning_effort="none",
+        reasoning_effort_normal="none", reasoning_effort_difficult="none",
+    )
+    provider = OpenAICompatibleProvider(glm)
     for difficult in (False, True):
         payload = provider.build_payload(
             [{"role": "user", "content": "json"}], difficult=difficult
@@ -246,37 +254,20 @@ def test_a_glm_route_is_told_not_to_think(monkeypatch):
         assert "reasoning_format" not in payload
 
 
-def test_an_operator_can_turn_glm_thinking_back_on(monkeypatch):
+def test_an_operator_can_turn_glm_thinking_back_on():
     """The switch is a config value, not a hardcoded vendor opinion."""
+    from app.external.local_engine.ai.config import ModelConfig
     from app.external.local_engine.ai.provider import OpenAICompatibleProvider
 
-    monkeypatch.setenv("ZAI_API_KEY", "test-key")
-    config = load_ai_config(copy.deepcopy(RECOMMENDED_AI_CONFIG))
-    model = config.model_for("zai")
-    model.reasoning_effort_normal = "high"
-    payload = OpenAICompatibleProvider(model).build_payload(
+    glm = ModelConfig(
+        name="glm", model="glm-4.7-flash",
+        base_url="https://api.z.ai/api/paas/v4", api_key_env="",
+        supports_reasoning=True, reasoning_effort_normal="high",
+    )
+    payload = OpenAICompatibleProvider(glm).build_payload(
         [{"role": "user", "content": "json"}]
     )
     assert payload.get("thinking") == {"type": "enabled"}
-
-
-def test_a_route_never_waits_longer_than_its_own_successes_need(monkeypatch):
-    """Z.ai's free tier answers fast or not at all.
-
-    Four probes: 3.3s, 5.4s, 6.8s, and three non-answers -- twice HTTP 429
-    "temporarily overloaded", once a full 45s read timeout. It sits SECOND in
-    the text cascade, where 45s is more than half the whole field budget spent
-    learning nothing. The bound is generous against every success measured and
-    still leaves the routes after it their share of the clock.
-    """
-    monkeypatch.setenv("ZAI_API_KEY", "test-key")
-    config = load_ai_config(copy.deepcopy(RECOMMENDED_AI_CONFIG))
-    model = config.model_for("zai")
-    assert model.read_timeout <= 30.0, (
-        "a frequently-overloaded route this early in the cascade cannot hold "
-        "the field for a full default timeout"
-    )
-    assert model.read_timeout >= 3 * 6.8, "below the slowest success measured"
 
 
 # ---------------------------------------------------------------------------

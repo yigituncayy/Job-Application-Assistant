@@ -36,7 +36,6 @@ from .budget import (
     ROLE_PROFILE,
     ROLE_QWEN,
     ROLE_VISION,
-    ROLE_ZAI,
 )
 
 
@@ -51,24 +50,33 @@ from .budget import (
 #: gemini_lite 5/5 @1.8s, cloudflare 5/5 @0.9s, nvidia 4/5 @3.1s, fast 4/5
 #: @0.6s (its one miss a Groq 429), gemini 0/5 and zai 0/5.
 #:
-#: ``zai`` used to sit second on the assumption that a flagship-family model
-#: belongs early. It answered NOTHING in nine attempts across two days and
-#: failed slowly -- 28.7s and 49.5s timeouts -- which in second place is most
-#: of ``_FORM_AGENT_CASCADE_BUDGET_SECONDS`` spent before the cascade reaches
-#: a route that works. It is last of the cloud routes now. Being free is what
-#: earns a route a place in this list; being reachable is what earns it an
-#: early one.
+#: ``cloudflare`` sits fourth, which is higher than an 8B model's reputation
+#: would put it and exactly where its measurements do. Across two full health
+#: runs it answered 10/10 correctly at a p50 under a second, on the one account
+#: here that has never been the one to run out. It stays BEHIND the three
+#: strong routes, because five easy probes are not evidence that an 8B matches
+#: a 120B on a hard field -- what they are evidence of is that when Groq and
+#: Google are both exhausted, the case this whole layer exists for, the fastest
+#: correct answer available should not be the ninth thing tried. It also keeps
+#: the strict confidence gate (see WEAK_ROLES): promoted on measured
+#: correctness, not yet trusted on its own self-assessment.
+#:
+#: ``zai`` was second here and is gone. With ``thinking`` disabled it answered
+#: correctly, and it answered at a p50 of 26.9 seconds -- individual fields at
+#: 37s, two probes timing out outright -- against a whole-field budget of 75.
+#: A route that slow is not a fallback, it is a stall with a correct answer at
+#: the end of it. Being free earns a place in this list; being reachable IN
+#: TIME is the rest of the price.
 TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_FAST,          # Groq
     ROLE_GEMINI,        # Google
     ROLE_HEAVY,         # Groq
+    ROLE_CLOUDFLARE,    # Cloudflare
     ROLE_OPENROUTER,    # OpenRouter
     ROLE_NVIDIA,        # NVIDIA
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
     ROLE_COMPOUND,      # Groq
-    ROLE_CLOUDFLARE,    # Cloudflare
-    ROLE_ZAI,           # Z.ai
     ROLE_LOCAL,         # local
 )
 
@@ -84,9 +92,9 @@ PROFESSIONAL_TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
     ROLE_FAST,          # Groq
-    ROLE_CLOUDFLARE,    # Cloudflare
+    ROLE_CLOUDFLARE,    # Cloudflare -- late here on purpose: a paragraph is
+                        # where an 8B is most outclassed
     ROLE_COMPOUND,      # Groq
-    ROLE_ZAI,           # Z.ai
     ROLE_LOCAL,         # local
 )
 
@@ -118,7 +126,6 @@ PROFILE_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_NVIDIA,        # NVIDIA
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
-    ROLE_ZAI,           # Z.ai
 )
 
 #: Roles asked with the difficult reasoning effort. Everything but the small

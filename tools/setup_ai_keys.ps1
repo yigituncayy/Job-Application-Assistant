@@ -10,6 +10,9 @@
 # Karti olan bir yedek kurulmayan bir yedektir, kurulmayan yedek de onlemesi
 # gereken manuel durmanin ta kendisidir.
 #
+# Ucretsiz olmak yetmiyor: Z.ai burdaydi ve cikarildi. Dogru cevap veriyordu,
+# ama 26.9 saniye p50 ile. Bir alanin tum butcesi 75 saniye.
+#
 # Anahtar ekrana, config dosyasina veya proje klasorune yazilmaz.
 # Bir saglayiciyi atlamak icin bos birakip ENTER'a bas.
 
@@ -17,20 +20,12 @@ $ErrorActionPreference = "Stop"
 
 $providers = @(
     @{
-        Name    = "Z.ai (GLM)"
-        Key     = "ZAI_API_KEY"
-        Model   = "ZAI_MODEL"
-        Default = "glm-4.7-flash"
-        Url     = "https://z.ai/manage-apikey/apikey-list"
-        Note    = "Flash modelleri 0 dolar. GLM-5.3 PARALI, varsayilan Flash."
-    }
-    @{
         Name    = "NVIDIA NIM"
         Key     = "NVIDIA_API_KEY"
         Model   = "NVIDIA_MODEL"
-        Default = "openai/gpt-oss-120b"
+        Default = "nvidia/nemotron-3-super-120b-a12b"
         Url     = "https://build.nvidia.com"
-        Note    = "Kart yok, suresi dolmuyor. ~40 istek/dk."
+        Note    = "Kart yok, suresi dolmuyor. gpt-oss-120b orada emekli (410)."
     }
     @{
         Name    = "OpenRouter"

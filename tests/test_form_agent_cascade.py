@@ -198,12 +198,18 @@ def test_a_free_text_box_gets_room_for_a_paragraph(routed):
     )
     assert provider.last_kwargs["max_tokens"] >= 1000
 
-    # Same label, one-line control: the ordinary budget still applies.
+    # Same label, one-line control: the ordinary budget still applies. It is
+    # 700 and not the original 400 because the reason for 400 turned out to be
+    # false -- Groq bills ACTUAL completion tokens, not the requested ceiling
+    # (asking for 6000 and using 202 cost 214 of budget), and the limit its 429
+    # actually names is a per-model DAILY bucket. The tight ceiling bought no
+    # throughput while a measured 391-token answer sat nine tokens from being
+    # truncated.
     coordinator.resolve_field_action(
         _field(kind="text"), _state(kind="text"), job_id="j6",
         known_facts={}, applicant_context={}, job_context={},
     )
-    assert provider.last_kwargs["max_tokens"] == 400
+    assert provider.last_kwargs["max_tokens"] == 700
 
 
 def test_compacting_actually_compacts_and_keeps_the_options(routed):

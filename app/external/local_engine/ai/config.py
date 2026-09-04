@@ -52,7 +52,6 @@ class BudgetConfig:
     max_cloudflare_calls_per_incident: int = 1
     max_profile_calls_per_incident: int = 1
     max_local_calls_per_incident: int = 1
-    max_zai_calls_per_incident: int = 1
     max_nvidia_calls_per_incident: int = 1
     max_openrouter_calls_per_incident: int = 1
     max_qwen_calls_per_incident: int = 1
@@ -328,11 +327,17 @@ class IndependentRoute:
 #: **Every default here is free to obtain and free to call.** This bot applies
 #: for jobs on a laptop; a fallback that needs a card is a fallback that will
 #: not be installed, and an uninstalled fallback is the manual stop it was
-#: supposed to prevent. That constraint decides the model ids as much as the
-#: endpoints: Z.ai's flagship GLM is sold by the token and its Flash line is
-#: $0, so the Flash line is what is written here. MiniMax and Moonshot have no
-#: free API tier at all -- their models are reached through OpenRouter's
-#: ``:free`` pool instead, which is one key rather than two paid accounts.
+#: supposed to prevent. MiniMax and Moonshot have no free API tier at all --
+#: their models are reached through OpenRouter's ``:free`` pool instead, which
+#: is one key rather than two paid accounts.
+#:
+#: Free is necessary and not sufficient. Z.ai's free GLM Flash route was here
+#: and has been removed: with ``thinking`` disabled it answered correctly, and
+#: it answered at a p50 of 26.9 seconds, with individual fields taking 37s and
+#: two probes timing out entirely. A route that slow is not a fallback, it is a
+#: stall with a correct answer at the end of it -- the cascade's whole field
+#: budget is 75 seconds. Being reachable in time is part of the price of
+#: admission.
 #:
 #: Injected on KEY PRESENCE, unlike the old ``ENABLE_DEEPSEEK`` gate: an unused
 #: route is a dead branch, and a route whose key the operator has deliberately
@@ -340,34 +345,6 @@ class IndependentRoute:
 #: ``routing`` entry in external_config.json -- empty string included -- always
 #: wins over anything here.
 INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
-    IndependentRoute(
-        role="zai",
-        model_key="zai_glm",
-        env_prefix="ZAI",
-        base_url="https://api.z.ai/api/paas/v4",
-        # NOT glm-5.3. The flagship is metered per token and sold in usage
-        # bundles; the Flash line is published at $0 in and $0 out. A default
-        # that quietly bills the operator is a worse defect than a weaker
-        # answer, and ZAI_MODEL upgrades it in one line for anyone who has
-        # bought a bundle.
-        model="glm-4.7-flash",
-        max_completion_tokens=1100,
-        # GLM reasons by default and will spend the entire completion budget
-        # doing it, returning an empty string. provider.py maps this onto the
-        # ``thinking`` parameter GLM actually takes.
-        supports_reasoning=True,
-        reasoning_effort="none",
-        # Measured over four probes: this free tier answered in 3.3s, 5.4s and
-        # 6.8s, or did not answer at all -- twice HTTP 429 "temporarily
-        # overloaded", once a full 45s read timeout. A route sitting SECOND in
-        # the cascade cannot spend 45s of a 75s budget discovering that, and
-        # every successful response measured would still fit in a third of the
-        # bound below. Waiting longer here buys nothing and costs the routes
-        # after it. The shared outage cooldown then keeps the next field from
-        # paying it again.
-        timeout_seconds=25.0,
-        read_timeout=30.0,
-    ),
     IndependentRoute(
         role="nvidia",
         model_key="nvidia_nim",

@@ -34,7 +34,6 @@ ROLE_LOCAL = "local_backup"
 # They are vendor-named because every role here already is (gemini, cloudflare,
 # compound), and a role whose name hides which account it bills cannot be
 # reasoned about when the rate limit arrives.
-ROLE_ZAI = "zai"
 ROLE_NVIDIA = "nvidia"
 ROLE_OPENROUTER = "openrouter"
 ROLE_QWEN = "qwen"
@@ -43,7 +42,7 @@ ALL_ROLES = (
     ROLE_FAST, ROLE_VISION, ROLE_PROFILE, ROLE_HEAVY, ROLE_GEMINI,
     ROLE_GEMINI_LITE,
     ROLE_COMPOUND, ROLE_CLOUDFLARE, ROLE_LOCAL,
-    ROLE_ZAI, ROLE_NVIDIA, ROLE_OPENROUTER, ROLE_QWEN,
+    ROLE_NVIDIA, ROLE_OPENROUTER, ROLE_QWEN,
 )
 
 
@@ -154,7 +153,6 @@ class BudgetManager:
             ROLE_COMPOUND: self.config.max_compound_calls_per_incident,
             ROLE_CLOUDFLARE: self.config.max_cloudflare_calls_per_incident,
             ROLE_LOCAL: self.config.max_local_calls_per_incident,
-            ROLE_ZAI: self.config.max_zai_calls_per_incident,
             ROLE_NVIDIA: self.config.max_nvidia_calls_per_incident,
             ROLE_OPENROUTER: self.config.max_openrouter_calls_per_incident,
             ROLE_QWEN: self.config.max_qwen_calls_per_incident,
