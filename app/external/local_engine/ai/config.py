@@ -357,6 +357,16 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # ``thinking`` parameter GLM actually takes.
         supports_reasoning=True,
         reasoning_effort="none",
+        # Measured over four probes: this free tier answered in 3.3s, 5.4s and
+        # 6.8s, or did not answer at all -- twice HTTP 429 "temporarily
+        # overloaded", once a full 45s read timeout. A route sitting SECOND in
+        # the cascade cannot spend 45s of a 75s budget discovering that, and
+        # every successful response measured would still fit in a third of the
+        # bound below. Waiting longer here buys nothing and costs the routes
+        # after it. The shared outage cooldown then keeps the next field from
+        # paying it again.
+        timeout_seconds=25.0,
+        read_timeout=30.0,
     ),
     IndependentRoute(
         role="nvidia",

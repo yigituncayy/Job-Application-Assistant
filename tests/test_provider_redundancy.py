@@ -258,3 +258,22 @@ def test_an_operator_can_turn_glm_thinking_back_on(monkeypatch):
         [{"role": "user", "content": "json"}]
     )
     assert payload.get("thinking") == {"type": "enabled"}
+
+
+def test_a_route_never_waits_longer_than_its_own_successes_need(monkeypatch):
+    """Z.ai's free tier answers fast or not at all.
+
+    Four probes: 3.3s, 5.4s, 6.8s, and three non-answers -- twice HTTP 429
+    "temporarily overloaded", once a full 45s read timeout. It sits SECOND in
+    the text cascade, where 45s is more than half the whole field budget spent
+    learning nothing. The bound is generous against every success measured and
+    still leaves the routes after it their share of the clock.
+    """
+    monkeypatch.setenv("ZAI_API_KEY", "test-key")
+    config = load_ai_config(copy.deepcopy(RECOMMENDED_AI_CONFIG))
+    model = config.model_for("zai")
+    assert model.read_timeout <= 30.0, (
+        "a frequently-overloaded route this early in the cascade cannot hold "
+        "the field for a full default timeout"
+    )
+    assert model.read_timeout >= 3 * 6.8, "below the slowest success measured"
