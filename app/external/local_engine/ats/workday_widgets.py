@@ -158,7 +158,9 @@ def select_listbox_button(page: Page, selector: str, wanted: str) -> bool:
     return ok
 
 
-def select_prompt_with_chip(page: Page, selector: str, path: list[str]) -> bool:
+def select_prompt_with_chip(
+    page: Page, selector: str, path: list[str], *, search: str = ""
+) -> bool:
     """Walk a Workday prompt to a leaf, and believe only the chip.
 
     TWO THINGS THIS WIDGET IS NOT. It is not a text box: typing "LinkedIn"
@@ -182,6 +184,15 @@ def select_prompt_with_chip(page: Page, selector: str, path: list[str]) -> bool:
         if _norm(page.evaluate(_CHIP_JS, selector)) == _norm(leaf):
             return True
         box.click(timeout=3_000)
+        if search:
+            # A LONG LIST IS SEARCHED, A SHORT TREE IS WALKED. The country
+            # dial list holds every country; typing narrows it to the rows
+            # worth clicking. The source prompt gets no search term, because
+            # typing there matches nothing -- its leaves live under a
+            # category and the box is not a filter.
+            page.wait_for_timeout(400)
+            box.type(str(search), delay=35, timeout=4_000)
+            page.wait_for_timeout(600)
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "workday_widgets.open_prompt")
         return False

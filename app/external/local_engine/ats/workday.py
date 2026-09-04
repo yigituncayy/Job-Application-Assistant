@@ -71,6 +71,10 @@ class WorkdayAdapter(GenericAdapter):
     #: by hand -- Job Board, then LinkedIn.
     _SOURCE_PATH = ("Job Board", "LinkedIn")
     _DEVICE_TYPE = "Mobile"
+    #: Workday writes the applicant's dial code exactly like this, and the
+    #: search term is the country name it filters on.
+    _DIAL_CODE = "Türkiye (+90)"
+    _DIAL_SEARCH = "Türkiye"
 
     def _answer_workday_widgets(self) -> None:
         """Answer Workday's own widgets before the generic pass sees them.
@@ -110,6 +114,21 @@ class WorkdayAdapter(GenericAdapter):
                     self._claim_answered(identifier, self._SOURCE_PATH[-1])
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_answer_workday_widgets.source")
+
+        # The dial code is the same shape as the source prompt and the same
+        # trap: its answer is a chip, never the typed text. It differs only in
+        # being a long searchable list rather than a two-level tree.
+        try:
+            if widgets.select_prompt_with_chip(
+                self.page,
+                "#phoneNumber--countryPhoneCode",
+                [self._DIAL_CODE],
+                search=self._DIAL_SEARCH,
+            ):
+                print(f"      [WORKDAY] Country Phone Code: {self._DIAL_CODE}")
+                self._claim_answered("phoneNumber--countryPhoneCode", self._DIAL_CODE)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_workday_widgets.dial_code")
 
     def _claim_answered(self, dom_id: str, value: str) -> None:
         """Tell FormEngine this control is already answered.
