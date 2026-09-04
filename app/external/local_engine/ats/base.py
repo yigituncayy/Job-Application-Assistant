@@ -8,8 +8,11 @@ from abc import ABC, abstractmethod
 from playwright.sync_api import Page
 
 from ..action_words import (
+    completed_state_alternation,
+    completed_state_regexes,
     decoy_regexes,
     next_regexes,
+    non_application_alternation,
     non_application_regexes,
 )
 from ..answer_engine import AnswerEngine
@@ -821,6 +824,10 @@ class ATSAdapter(ABC):
                 # fast scan had just been taught the same vocabulary; a veto
                 # that only one matcher honours is not a veto.
                 *non_application_regexes(),
+                # A control that reports a finished action is not an action.
+                # accentgroupe.com's submit relabels itself "Submitted" and
+                # stays enabled inside the form it just sent.
+                *completed_state_regexes(),
                 *exclude,
             ),
             prefer_bottom=True,
@@ -852,10 +859,14 @@ class ATSAdapter(ABC):
         runner-up -- on a page whose only submit-shaped control is one the
         caller ruled out, "nothing found" is the correct answer.
         """
+        words = {
+            "completed": completed_state_alternation(),
+            "furniture": non_application_alternation(),
+        }
         for scope in iter_scopes(self.page):
             try:
                 label = scope.evaluate(r"""
-                () => {
+                (words) => {
                   document.querySelectorAll('[data-eaa-form-submit]')
                     .forEach(el => el.removeAttribute('data-eaa-form-submit'));
                   const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
@@ -869,6 +880,12 @@ class ATSAdapter(ABC):
                   // Words that make a submit-typed control something other
                   // than this application's final action.
                   const badTextRx = /(search|filter|sort|reset|clear|cancel|back|previous|remove|delete|withdraw|upload|browse|choose file|add another|save (?:draft|progress|job)|subscribe|newsletter|job alert|sign ?in|log ?in|sign ?up|register|create account|share|print|download|refer a|contact us)/i;
+                  // The shared vetoes, in every language the bot meets: the
+                  // site's own furniture, and a control that reports an action
+                  // already finished. This pass accepts a form's own submit
+                  // whatever it is called, so it needs them most.
+                  const completedRx = new RegExp('\\b(?:' + words.completed + ')\\b', 'i');
+                  const furnitureRx = new RegExp('\\b(?:' + words.furniture + ')\\b', 'i');
                   const idRx = /submit|apply|application|bewerb|candidat|sollicit/i;
                   const badIdRx = /search|filter|newsletter|subscribe|log ?in|sign ?in|signin|register|cancel|back|draft|upload|file|remove|delete/i;
                   const root = document.querySelector('[data-eaa-application-root="1"]');
@@ -885,6 +902,7 @@ class ATSAdapter(ABC):
                       el.getAttribute('aria-label'), el.getAttribute('title')]
                       .filter(Boolean).join(' '));
                     if (text.length > 48 || badTextRx.test(text)) continue;
+                    if (completedRx.test(text) || furnitureRx.test(text)) continue;
                     const ids = clean([el.getAttribute('data-testid'),
                       el.getAttribute('data-cy'), el.getAttribute('data-qa'),
                       el.getAttribute('data-automation-id'), el.id, el.name]
@@ -909,7 +927,7 @@ class ATSAdapter(ABC):
                   best.setAttribute('data-eaa-form-submit', '1');
                   return bestText || '(unnamed submit)';
                 }
-                """)
+                """, words)
             except Exception:
                 continue
             if not label:

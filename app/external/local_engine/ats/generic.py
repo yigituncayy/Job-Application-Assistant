@@ -9,10 +9,13 @@ from urllib.parse import urlsplit
 from .base import ATSAdapter
 from ..action_words import (
     back_alternation,
+    completed_state_alternation,
     decoy_alternation,
     final_alternation,
+    is_completed_state,
     is_decoy,
     is_next,
+    is_non_application,
     next_alternation,
     non_application_alternation,
     submit_alternation,
@@ -156,6 +159,13 @@ class GenericAdapter(ATSAdapter):
         wanted = re.sub(r"\s+", " ", str(target_text or "")).strip()
         if not wanted:
             return None
+        # The supervisor reads the page as a person would and can name a
+        # control that has already fired: on accentgroupe.com it answered
+        # target='Submitted', the button that had just sent the application.
+        if is_completed_state(wanted):
+            obs.event("action.supervisor_target_completed", target=wanted)
+            print(f"    [SUPERVISOR] tamamlanmış durum hedefi yok sayıldı: {wanted}")
+            return None
         # The supervisor reads a page, not an application. On a Workday
         # sign-in wall it answered "Back to Job Posting", which returns to the
         # posting, where Apply is clicked again -- a loop that ran three times
@@ -163,6 +173,22 @@ class GenericAdapter(ATSAdapter):
         # here rather than clicked and regretted.
         if is_decoy(wanted):
             print(f"      [SUPERVISOR] hedef reddedildi (çıkmaz yol): {wanted[:60]}")
+            return None
+        # THE SITE'S OWN NAVIGATION IS NOT THIS APPLICATION'S BUTTON.
+        #
+        # On Workday the supervisor answered "Search for Jobs" -- the header
+        # nav item -- as the apply action. Clicking it left the application
+        # form entirely, and every later failure was the engine working a page
+        # that had none: relocation reported one control on the whole document,
+        # "English Sign In", and the operator saw the run bounce back to the
+        # job posting and start over. The decoy veto above never covered it
+        # because a search link is furniture, not a decoy.
+        if is_non_application(wanted):
+            print(f"      [SUPERVISOR] hedef reddedildi (site menüsü): {wanted[:60]}")
+            obs.event(
+                "supervisor.target_refused",
+                reason="non_application", target=wanted[:120], level="WARNING",
+            )
             return None
         if re.search(r"\b(apply|bewerb|sollicit|postul|candidat|aplikuj)\b", wanted, re.I):
             starter = self._fast_application_starter()
@@ -260,7 +286,14 @@ class GenericAdapter(ATSAdapter):
             kind = "submit" if final else "next"
             target = re.sub(r"[^A-Za-z0-9]+", "_", str(label or ""))[:28].strip("_") or kind
             path = directory / f"{stamp}_{job_id}_before_{kind}{step}_{target}.png"
-            page.screenshot(path=str(path), full_page=True, timeout=6_000)
+            try:
+                page.screenshot(path=str(path), full_page=True, timeout=6_000)
+            except Exception:
+                # Workday times out on full_page -- measured at the 30s default
+                # on its My Information step, which is exactly where the
+                # evidence matters most. A viewport shot is worth far more
+                # than no shot.
+                page.screenshot(path=str(path), timeout=6_000)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_capture_before_transition")
             return
@@ -296,7 +329,7 @@ class GenericAdapter(ATSAdapter):
                   };
                   const finalRx=rx('final');
                   const nextRx=rx('next');
-                  const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|\\b(?:' + words.furniture + ')\\b|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
+                  const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|\\b(?:' + words.furniture + ')\\b|\\b(?:' + words.completed + ')\\b|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
                   // An open modal owns the page. Scanning the whole document
                   // while a dialog covers it aimed at the CTA BEHIND the
                   // overlay - the Workday run reported
@@ -381,6 +414,9 @@ class GenericAdapter(ATSAdapter):
                     "back": back_alternation(),
                     "decoy": decoy_alternation(),
                     "furniture": non_application_alternation(),
+                    # A relabelled "Submitted" is still type=submit inside
+                    # the form it just sent; structuralSubmit would score it.
+                    "completed": completed_state_alternation(),
                 },
             ) or {}
             if not meta.get("found"):
@@ -1091,6 +1127,29 @@ class GenericAdapter(ATSAdapter):
             # directly into AI/manual just because the first React paint was
             # an empty shell.
             fields_before = pre_fields or self.form.extract_fields()
+            # A SKELETON IS NOT A FINISHED FORM.
+            #
+            # Workday paints My Information as grey placeholders and fills them
+            # in a moment later. Extracted at that instant the step has no
+            # controls at all, so the fill wrote nothing, the coverage gate
+            # called it clean, and Next was pressed on a page whose required
+            # Country and Email had never appeared. Zero controls on a step the
+            # supervisor just called an application form means "not yet", not
+            # "nothing to do".
+            if not fields_before:
+                for _ in range(4):
+                    self.page.wait_for_timeout(900)
+                    fields_before = self.form.extract_fields()
+                    if fields_before:
+                        print(
+                            f"      [HYDRATION] form geç render oldu; "
+                            f"{len(fields_before)} kontrol bulundu"
+                        )
+                        obs.event(
+                            "form.late_hydration",
+                            controls=len(fields_before), step=int(step),
+                        )
+                        break
             substantive_before = [
                 f for f in fields_before
                 if f.kind != "hidden" and not re.search(r"cookie|newsletter|marketing", f.label or "", re.I)

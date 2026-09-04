@@ -293,11 +293,59 @@ class SubmissionSuccessDetector:
         re.I,
     )
 
+    #: THE SAME SENTENCE, EVERY AUXILIARY.
+    #:
+    #: STRONG_TEXT enumerates fully inflected sentences and STRONG_RE needs a
+    #: word of thanks, so "Your application has been submitted!" -- the whole
+    #: of accentgroupe.com's confirmation -- matched neither. It held
+    #: "application submitted", "your application was submitted" and
+    #: "application has been successfully submitted", and none of them is a
+    #: substring of the one wording the site used. The page scored ZERO: the
+    #: run waited, asked for a human, and the application it had genuinely
+    #: sent was skipped by hand and stored as LOCAL_SKIPPED.
+    SUBMITTED_RE = re.compile(
+        r"\b(?:your|the|this)\s+(?:job\s+)?application\s+"
+        r"(?:has been|have been|had been|was|were|is)\s+"
+        r"(?:successfully\s+)?"
+        r"(?:submitted|sent|received|registered|recorded|forwarded)\b"
+        r"|\bihre bewerbung (?:wurde|ist)\s+(?:erfolgreich\s+)?"
+        r"(?:gesendet|versendet|ubermittelt|eingegangen|eingereicht|abgeschickt)\b"
+        r"|\bvotre candidature a (?:bien )?ete\s+"
+        r"(?:envoyee|enregistree|transmise|recue)\b"
+        r"|\b(?:je|uw|jouw) sollicitatie is\s+(?:succesvol\s+)?"
+        r"(?:verzonden|verstuurd|ontvangen)\b"
+        r"|\b(?:tu|su|sua) (?:solicitud|candidatura) (?:ha sido|fue|foi)\s+"
+        r"(?:enviada|recibida|registrada|recebida|submetida)\b"
+        r"|\bla tua candidatura e stata\s+(?:inviata|ricevuta|registrata)\b"
+        r"|\bbasvurunuz\s+(?:basariyla\s+)?"
+        r"(?:gonderildi|gonderilmistir|alinmistir|alindi|iletildi|kaydedildi)\b",
+        re.I,
+    )
+
+    #: The same words describe what WILL happen. "Once your application has
+    #: been submitted you will receive an email" is instructions, and it sits
+    #: on plenty of forms that have not been sent yet.
+    CONDITIONAL_PREFIX_RE = re.compile(
+        r"\b(?:once|after|when|whenever|while|if|as soon as|before|until|"
+        r"nachdem|wenn|sobald|bevor|apres|apres que|lorsque|una vez|"
+        r"despues de|dopo|quando|nadat|zodra|voordat)\s*$",
+        re.I,
+    )
+
     CONFIRMATION_RE = re.compile(
         r"(?:confirmation|application|reference|bewerbung|referenz|candidature|solicitud)"
         r"\s*(?:number|no\.?|nr\.?|id|#|numero|n°)?\s*[:#-]?\s*([A-Z0-9][A-Z0-9_-]{5,})",
         re.I,
     )
+
+    @classmethod
+    def _reports_submitted(cls, normalized: str) -> bool:
+        """A statement that the application went through -- not a promise."""
+        for match in cls.SUBMITTED_RE.finditer(normalized):
+            if cls.CONDITIONAL_PREFIX_RE.search(normalized[: match.start()]):
+                continue
+            return True
+        return False
 
     @classmethod
     def assess_text(
@@ -321,6 +369,8 @@ class SubmissionSuccessDetector:
         strong_hits = [marker for marker in cls.STRONG_TEXT if marker and marker in normalized]
         if not strong_hits and cls.STRONG_RE.search(normalized):
             strong_hits = ["thanks_for_submitting_application"]
+        if not strong_hits and cls._reports_submitted(normalized):
+            strong_hits = ["application_reported_submitted"]
         if strong_hits:
             score += 100
             reasons.append("strong_confirmation_text")

@@ -101,5 +101,20 @@ function recruiteeForm(extra) {
   check('hicbir hedef bulunmadi', result.found !== true, JSON.stringify(result));
 }
 
+{ // a submit that has already fired is not a way forward
+  const done = El({
+    text: 'Submitted', type: 'submit',
+    rect: {top: 760, left: 0, width: 320, height: 48},
+  });
+  const form = El({
+    tag: 'form', attrs: {'data-eaa-application-root': '1'},
+    kids: [El({tag: 'input', type: 'text'}), El({tag: 'input', type: 'email'}), done],
+  });
+  const result = run([form]);
+  check('Submitted yeniden tiklanmadi',
+    result.found !== true && done.attrs['data-eaa-fast-post-action'] === undefined,
+    JSON.stringify(result));
+}
+
 console.log(fails === 0 ? '\n  TUM KONTROLLER GECTI' : `\n  ${fails} KONTROL BASARISIZ`);
 process.exit(fails === 0 ? 0 : 1);

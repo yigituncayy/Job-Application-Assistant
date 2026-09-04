@@ -204,12 +204,40 @@ def find_clickable(
 
 
 def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
-    locator.scroll_into_view_if_needed(timeout=timeout)
+    """Click, surviving the rerender that a click on a live SPA provokes.
+
+    A DETACHED ELEMENT IS NOT A FAILED APPLICATION. Workday rebuilds its
+    My Information step while the engine is reaching for Next, and
+    `scroll_into_view_if_needed` sat OUTSIDE the try: it raised
+    "Element is not attached to the DOM", the job's technical-recovery pass
+    restarted the whole application from the posting, and the operator saw
+    the run bounce back to the job page and start over -- repeatedly, on
+    every Workday advert.
+
+    Scrolling is a convenience; `click()` scrolls on its own. And a Playwright
+    locator re-queries the DOM on every call, so retrying IS re-resolving the
+    element rather than clicking the corpse of the old one.
+    """
+    try:
+        locator.scroll_into_view_if_needed(timeout=timeout)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "safe_click.scroll")
     try:
         locator.click(timeout=timeout)
         return
     except Exception as _obs_exc:
         obs.swallowed(_obs_exc, "safe_click")
+    try:
+        locator.click(timeout=timeout, force=True)
+        return
+    except Exception as _obs_exc:
+        obs.swallowed(_obs_exc, "safe_click.force")
+    # One honest re-resolution: let the rerender settle, then ask the locator
+    # for the element again. Beyond this the caller's own recovery decides.
+    try:
+        locator.page.wait_for_timeout(600)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "safe_click.settle")
     locator.click(timeout=timeout, force=True)
 
 

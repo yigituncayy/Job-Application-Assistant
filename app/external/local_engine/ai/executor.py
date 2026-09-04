@@ -24,6 +24,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+from ..action_words import is_decoy, is_non_application
 from ..models import DetectedField
 from ..utils import normalize_text
 from .observer import ElementRef, ElementRegistry
@@ -332,11 +333,38 @@ class ActionExecutor:
         self._guard_restricted(ref, visual=False)
         if not ref.enabled:
             raise ExecutionRefused(f"{ref.element_id} is disabled")
+        self._refuse_way_out(ref)
         if ref.kind == "field" and ref.detected is not None:
             self._locator(ref).click(timeout=8_000)
             return f"clicked field {ref.element_id}"
         self._locator(ref).click(timeout=8_000)
         return f"clicked {ref.element_id} ({ref.label!r})"
+
+    def _refuse_way_out(self, ref) -> None:
+        """The model may act inside the application, never leave it.
+
+        Every deterministic matcher refuses "Back to Job Posting" and the
+        site's own navigation; this executor did not, and it is the one path
+        that can click anything the model names. On Workday the run filled My
+        Information correctly, reached Phone Device Type, and then left for
+        the job posting -- after which relocation reported a single control on
+        the whole document, "English Sign In", and the application restarted
+        from the top. Every advert did this.
+
+        Refusing here does not lose the repair: the coordinator records the
+        refusal and the next route is asked for something it can actually do.
+        """
+        label = " ".join(str(getattr(ref, "label", "") or "").split())
+        if not label:
+            return
+        if is_decoy(label):
+            raise ExecutionRefused(
+                f"{label[:60]!r} leaves the application (decoy); refused"
+            )
+        if is_non_application(label):
+            raise ExecutionRefused(
+                f"{label[:60]!r} is the site's own navigation; refused"
+            )
 
     def _do_fill(self, action: AIAction) -> str:
         ref = self._resolve(action.element_id, expect="field")

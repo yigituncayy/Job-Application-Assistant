@@ -165,46 +165,51 @@ node_only = pytest.mark.skipif(
 )
 
 
+# The words each injected scan reads, keyed by the method that injects them.
+# EVERY key the engine passes, or the harness is testing a different script
+# from the one that ships: `decoy` was once missing here and the scan under
+# test built its veto regex around the literal string "undefined".
+_SCRIPT_WORDS = {
+    "_fast_post_form_action": (
+        "next", "final", "submit", "back", "decoy", "furniture", "completed",
+    ),
+    "_find_form_submit_control": ("completed", "furniture"),
+}
+
+
+def _words(keys: tuple[str, ...]) -> dict[str, str]:
+    """The SAME alternations the engine injects, never a copy of the lists.
+
+    A word added to action_words.py has to reach these scripts; a test
+    carrying its own vocabulary would never notice if it stopped.
+    """
+    from app.external.local_engine import action_words
+
+    renderers = {
+        "next": action_words.next_alternation,
+        "final": action_words.final_alternation,
+        "submit": action_words.submit_alternation,
+        "back": action_words.back_alternation,
+        "decoy": action_words.decoy_alternation,
+        "furniture": action_words.non_application_alternation,
+        "completed": action_words.completed_state_alternation,
+    }
+    return {key: renderers[key]() for key in keys}
+
+
 def _script(tmp_path_factory, function: str, marker: str, name: str) -> Path:
-    js = extract_string(ATS / "generic.py" if function == "_fast_post_form_action"
-                        else ATS / "base.py", function, marker)
+    module = ATS / ("generic.py" if function == "_fast_post_form_action" else "base.py")
+    js = extract_string(module, function, marker)
     out = tmp_path_factory.mktemp("js") / f"{name}.js"
-    if function == "_fast_post_form_action":
-        # The scan takes its vocabulary from Python now, so the harness hands
-        # it the SAME words the engine injects. That is the point: a word
-        # added to action_words.py has to reach this script, and a test
-        # carrying its own copy of the list would never notice if it stopped.
-        import json as _json
+    import json as _json
 
-        from app.external.local_engine.action_words import (
-            back_alternation,
-            decoy_alternation,
-            final_alternation,
-            next_alternation,
-            non_application_alternation,
-            submit_alternation,
-        )
-
-        # EVERY key the engine injects, or the harness is testing a different
-        # script from the one that ships. `decoy` was already missing here, so
-        # the scan under test built its veto regex around the literal string
-        # "undefined".
-        words = _json.dumps({
-            "next": next_alternation(),
-            "final": final_alternation(),
-            "submit": submit_alternation(),
-            "back": back_alternation(),
-            "decoy": decoy_alternation(),
-            "furniture": non_application_alternation(),
-        })
-        out.write_text(
-            f"const WORDS = {words};\n"
-            "const impl = " + js.strip() + ";\n"
-            "module.exports = (...args) => impl(args.length ? args[0] : WORDS);\n",
-            encoding="utf-8",
-        )
-        return out
-    out.write_text("module.exports = " + js.strip() + ";\n", encoding="utf-8")
+    words = _json.dumps(_words(_SCRIPT_WORDS[function]))
+    out.write_text(
+        f"const WORDS = {words};\n"
+        "const impl = " + js.strip() + ";\n"
+        "module.exports = (...args) => impl(args.length ? args[0] : WORDS);\n",
+        encoding="utf-8",
+    )
     return out
 
 
@@ -321,3 +326,74 @@ def test_a_form_still_on_step_one_is_not_a_submit() -> None:
     evidence = _assess(WORKDAY_STILL_ON_STEP_ONE)
     assert not evidence.confirmed, evidence.reasons
     assert not evidence.probable, evidence.reasons
+
+
+# --------------------------------------------------------------------------
+# accentgroupe.com: a confirmation in place, and a button that already fired
+# --------------------------------------------------------------------------
+
+# The page does not navigate. The form stays mounted with every value in it,
+# the orange button relabels itself, and this line appears underneath.
+ACCENT_CONFIRMATION = """
+Submitted
+
+Your application has been submitted!
+
+Accent Circonflexe Groupe does not accept unsolicited resumes from search
+firms. All resumes submitted by search firms to any employee at Accent will
+be deemed the sole property of Accent.
+"""
+
+# The same words, describing what WILL happen. This sits on forms that have
+# not been sent, so reading it as proof would mark them applied.
+ACCENT_INSTRUCTIONS = """
+Once your application has been submitted you will receive a confirmation
+email. Please complete all required fields before continuing.
+"""
+
+
+def test_a_submit_reported_in_place_is_confirmed() -> None:
+    """"Your application has been submitted!" scored ZERO.
+
+    STRONG_TEXT holds "application submitted", "your application was
+    submitted" and "application has been successfully submitted", and the one
+    wording the site used is a substring of none of them; STRONG_RE needs a
+    word of thanks and there is none. The run waited, asked for a human, and
+    the application it had genuinely sent was skipped by hand and stored as
+    LOCAL_SKIPPED.
+    """
+    evidence = _assess(ACCENT_CONFIRMATION)
+    assert evidence.confirmed, evidence.reasons
+    assert "strong_confirmation_text" in evidence.reasons
+
+
+def test_the_same_sentence_in_the_future_tense_is_not_proof() -> None:
+    evidence = _assess(ACCENT_INSTRUCTIONS)
+    assert not evidence.confirmed, evidence.reasons
+    assert not evidence.probable, evidence.reasons
+
+
+@pytest.mark.parametrize(
+    "label, finished",
+    [
+        # States. The control reports what already happened.
+        ("Submitted", True),
+        ("Sent", True),
+        ("Gönderildi", True),
+        ("Bewerbung gesendet", True),
+        ("Sollicitatie verzonden", True),
+        ("Candidatura inviata", True),
+        # Actions. One letter apart in two of these, and pressing the wrong
+        # one either sends a second application or sends none at all.
+        ("Send", False),
+        ("Submit application", False),
+        ("Verzenden", False),
+        ("Invia candidatura", False),
+        ("Gönder", False),
+        ("Consent and submit", False),
+    ],
+)
+def test_completed_states_are_told_apart_from_actions(label: str, finished: bool) -> None:
+    from app.external.local_engine.action_words import is_completed_state
+
+    assert is_completed_state(label) is finished, label

@@ -7527,6 +7527,9 @@ class FormEngine:
                     continue
                 elif not label:
                     label = f"Unlabeled required field ({row.get('kind', 'field')})"
+            label = self._label_from_dom_id(
+                label, str(row.get("dom_id", "") or ""), str(row.get("kind", ""))
+            )
             identity = str(row.get("identity", ""))
             kind_key = str(row.get("kind", ""))
             # Global DOM index changes whenever Workday/React inserts a helper
@@ -8519,6 +8522,8 @@ class FormEngine:
                 () => {
                   const NEVER = /(submit|apply|save|send|delete|remove|sign\s*out|log\s*out|cancel|withdraw|collapse|back|previous|gonder|kaydet|sil|iptal|geri)/i;
                   const EXPAND_ALL = /^\s*[+\-]?\s*(expand all( sections)?|alle (bereiche )?(ein|auf)klappen|tout d(e|é)velopper|expandir todo|espandi tutto|tumunu genislet|tümünü genişlet)\s*$/i;
+                  // A language name is a locale switcher, never a form section.
+                  const LOCALE = /^\s*(english|espa(n|ñ)ol|fran(c|ç)ais|deutsch|italiano|portugu(e|ê)s|nederlands|polski|(t|T)ürk(c|ç)e|turkce|dansk|norsk|svenska|suomi|čeština|cestina|magyar|rom(a|â)n(a|ă)|български|русский|日本語|中文|한국어|language|sprache|langue|idioma|lingua|taal|dil)\b/i;
                   const vis = el => {
                     if (!el) return false;
                     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
@@ -8547,6 +8552,17 @@ class FormEngine:
                     if ((el.getAttribute('aria-expanded') || '') !== 'false') continue;
                     const t = label(el).replace(/\s+/g, ' ');
                     if (!t || t.length > 80 || NEVER.test(t)) continue;
+                    // A SECTION OF THE FORM, NOT THE SITE'S CHROME.
+                    //
+                    // Workday's locale switcher is a button in the page header
+                    // reading "English" with aria-expanded="false" -- the exact
+                    // shape of a collapsed section. Clicking it opened the
+                    // language menu over the form while the form itself was
+                    // still rendering, so extraction found no fields, the step
+                    // read as finished and Next was pressed on a blank page.
+                    // A form's own sections never live in nav/header/footer.
+                    if (el.closest('nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]')) continue;
+                    if (LOCALE.test(t)) continue;
                     // A header opens a panel; it does not itself hold inputs.
                     if (el.querySelector('input,textarea,select')) continue;
                     // A combobox/listbox toggle also uses aria-expanded and must
@@ -9314,6 +9330,69 @@ class FormEngine:
             return False
         return True
 
+    #: Ids whose trailing token names the control's ROLE. Workday's phone block
+    #: is the measured case: `phoneNumber--phoneType`,
+    #: `phoneNumber--countryPhoneCode`, `phoneNumber--phoneNumber`,
+    #: `phoneNumber--extension`. Nothing else in this table is guessed -- an id
+    #: that does not appear here changes nothing.
+    _DOM_ID_ROLE_LABELS: dict[str, str] = {
+        "phonetype": "Phone Device Type",
+        "countryphonecode": "Country Phone Code",
+        "phonenumber": "Phone Number",
+        "extension": "Phone Extension",
+    }
+
+    @classmethod
+    def _label_from_dom_id(cls, label: str, dom_id: str, kind: str) -> str:
+        """Let an id that names the control's role correct a bad guess.
+
+        A label is inferred from where a control sits, and mid-hydration that
+        inference is wrong: on Workday's My Information step the DEVICE TYPE
+        chooser was extracted as "Phone Number" -- with three options, which a
+        phone number does not have. The engine then wrote "Mobile" into what it
+        believed was the number, and every verification chased a control whose
+        identity never settled. `phoneNumber--phoneType` says plainly what that
+        control is, and the site chose that string, not this engine.
+
+        Only applied when the id's role and the inferred label DISAGREE, so a
+        correctly labelled form is untouched.
+        """
+        tail = re.split(r"[-_.]+", str(dom_id or "").strip())[-1:] or [""]
+        role = cls._DOM_ID_ROLE_LABELS.get(normalize_text(tail[0]).replace(" ", ""))
+        if not role:
+            return label
+        if normalize_text(label).replace(" ", "") == normalize_text(role).replace(" ", ""):
+            return label
+        # A number is typed and a device type is chosen; if the shape of the
+        # control contradicts the id as well, the id is not to be trusted here.
+        if role == "Phone Number" and str(kind or "").casefold() in {"select", "combobox", "radio"}:
+            return label
+        return role
+
+    def _wait_for_dom_to_settle(self, *, rounds: int = 6, pause_ms: int = 250) -> None:
+        """Wait until the form stops rebuilding itself.
+
+        Retrying into a live rerender provokes the next one. Two consecutive
+        identical readings of the control count is enough to say the widget
+        has finished; the bound keeps a permanently animated page from
+        stalling the run.
+        """
+        previous = -1
+        for _ in range(max(1, rounds)):
+            try:
+                self.page.wait_for_timeout(pause_ms)
+                current = int(self._scope.evaluate(
+                    "() => document.querySelectorAll("
+                    "'input:not([type=hidden]),textarea,select,[role=combobox]'"
+                    ").length"
+                ) or 0)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_wait_for_dom_to_settle")
+                return
+            if current == previous:
+                return
+            previous = current
+
     def _fill_field_with_recovery(self, field: DetectedField, answer: str) -> None:
         """Attempt to fill+verify a field, retrying once with a fresh DOM read
         and a more conservative fallback strategy before giving up.
@@ -9326,7 +9405,22 @@ class FormEngine:
         # combobox/select en kırılgan tipler (sanal liste, typeahead); tel ile
         # aynı denemeyi hak ediyorlar.
         attempt_limit = 3 if field.kind in {"tel", "combobox", "select"} else 2
-        for attempt in range(attempt_limit):
+        # A REPLACED CONTROL IS THE PAGE MOVING, NOT A WRONG ANSWER.
+        #
+        # Workday rebuilds its whole Phone block when the device type is
+        # chosen, so the Phone Number input is recreated under the engine's
+        # hand. Each retry raced the next rerender, "Phone Number control was
+        # replaced" three times in a row, and the answer-quality budget was
+        # spent without a single character ever being typed -- on every
+        # Workday advert. Replacements get their own small budget and a
+        # settled DOM to write into.
+        replacement_retries = 0
+        max_replacement_retries = 3
+        attempt = -1
+        while True:
+            attempt += 1
+            if attempt >= attempt_limit:
+                break
             self._check_cancelled()
             try:
                 target_field = field
@@ -9448,6 +9542,13 @@ class FormEngine:
                         and self._any_verified_turkey_phone_country()
                     ):
                         return
+                    if replacement_retries < max_replacement_retries:
+                        replacement_retries += 1
+                        self._wait_for_dom_to_settle()
+                        # The page moved; this attempt proved nothing about the
+                        # answer, so do not charge it to the answer budget.
+                        attempt -= 1
+                        continue
                 if target_field.kind == "file":
                     try:
                         if self._file_step_transition_accepted(
@@ -9590,12 +9691,45 @@ class FormEngine:
         identity, then by label+kind is exactly what ``_match_field`` already
         does for the ordered cursor -- it simply was never used on this path.
         """
-        try:
-            refreshed = self.extract_fields()
-        except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_relocate_field")
-            return None
-        match = self._match_field(refreshed, field)
+        # "IT VANISHED" IS ONLY TRUE ONCE THE PAGE HAS STOPPED MOVING.
+        #
+        # Workday's Phone block is rebuilt when the device type is chosen, and
+        # relocation ran DURING the rebuild: the input genuinely was not in the
+        # document at that instant, so the search failed, was retried into the
+        # next rebuild, and every Workday application ended on
+        # "Phone Number: Alan DOM'dan kayboldu" with the form otherwise
+        # complete. Look again after the churn settles before saying it is
+        # gone.
+        match = None
+        for attempt in range(3):
+            try:
+                refreshed = self.extract_fields()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_relocate_field")
+                return None
+            match = self._match_field(refreshed, field)
+            if match is not None:
+                break
+            if attempt == 2:
+                obs.event(
+                    "field.relocation_failed",
+                    level="WARNING",
+                    label=str(field.label or "")[:120],
+                    dom_id=str(getattr(field, "dom_id", "") or "")[:120],
+                    candidates=len(refreshed),
+                    same_id=sum(
+                        1 for item in refreshed
+                        if str(getattr(item, "dom_id", "") or "")
+                        == str(getattr(field, "dom_id", "") or "")
+                    ),
+                    labels=", ".join(
+                        str(item.label or "")[:24] for item in refreshed[:12]
+                    )[:300],
+                    url=str(getattr(self.page, "url", ""))[:200],
+                )
+                return None
+            self._wait_for_dom_to_settle(rounds=4, pause_ms=300)
+            self._invalidate_dom_generation("relocation retry after rerender")
         if match is None:
             return None
         # The key may well be the same one: extraction re-stamps
@@ -12459,6 +12593,24 @@ class FormEngine:
         exact = [field for field in fields if field.fingerprint == original.fingerprint]
         if exact:
             return exact[0]
+        # A DOM ID SURVIVES THE RERENDER THAT KILLED THE MARKER.
+        #
+        # Workday rebuilds its whole Phone block when the device type is
+        # chosen, so `data-eaa-field` is thrown away -- but the id is not:
+        # `phoneNumber--phoneNumber` is the same string before and after. The
+        # fingerprint changes with the occurrence count and the label may
+        # briefly be missing while the block re-renders, so both ladders below
+        # could miss, and "Phone Number: Alan DOM'dan kayboldu" ended every
+        # Workday application. An id the site chose is a stronger identity
+        # than anything this engine can infer.
+        original_id = str(getattr(original, "dom_id", "") or "").strip()
+        if original_id:
+            by_id = [
+                field for field in fields
+                if str(getattr(field, "dom_id", "") or "").strip() == original_id
+            ]
+            if len(by_id) == 1:
+                return by_id[0]
         # Rerender fallback: compare stable operation identity before falling
         # back to label-only matching. This tolerates framework node replacement
         # without accidentally binding a repeated Country/Name label elsewhere.

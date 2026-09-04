@@ -30,6 +30,12 @@ from typing import Any, Callable
 
 from .agent import IncidentContext, RecoveryAgent, RecoveryOutcome, RecoveryResult
 from .budget import BudgetManager
+from .cascade import (
+    DIFFICULT_ROLES,
+    RELAXED_GATE_ROLES,
+    TEXT_CASCADE_ROLES,
+    text_cascade,
+)
 from .config import AIConfig
 from .escalation import CallBudget, accept, read_confidence
 from .executor import ActionExecutor, ExecutorPolicy, parse_action
@@ -812,8 +818,7 @@ class RecoveryCoordinator:
             f"[AI-AUDIT-CONTEXT] fields={len(packed)} chars={len(audit_payload_json)}"
         )
         role_order = (
-            "fast", "heavy", "deepseek", "gemini", "gemini_lite", "compound",
-            "cloudflare", "local_backup",
+            *TEXT_CASCADE_ROLES,
         )
         for role in role_order:
             if (
@@ -831,7 +836,7 @@ class RecoveryCoordinator:
                         {"role": "system", "content": system},
                         {"role": "user", "content": audit_payload_json},
                     ],
-                    difficult=(role in {"heavy", "deepseek", "gemini", "gemini_lite", "compound", "cloudflare", "local_backup"}),
+                    difficult=(role in DIFFICULT_ROLES),
                     json_schema=schema if model.response_mode == "strict_json_schema" else None,
                     max_tokens=900,
                 )
@@ -1065,8 +1070,7 @@ class RecoveryCoordinator:
         decision: dict[str, Any] = {}
         click_budget = CallBudget()
         for role in (
-            "fast", "heavy", "deepseek", "gemini", "gemini_lite", "compound",
-            "cloudflare", "local_backup",
+            *TEXT_CASCADE_ROLES,
         ):
             if (
                 limit > 0
@@ -1083,7 +1087,7 @@ class RecoveryCoordinator:
                         {"role": "system", "content": system},
                         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                     ],
-                    difficult=(role in {"heavy", "deepseek", "gemini", "gemini_lite", "compound", "cloudflare", "local_backup"}),
+                    difficult=(role in DIFFICULT_ROLES),
                     json_schema=schema if model.response_mode == "strict_json_schema" else None,
                     max_tokens=300,
                 )
@@ -1310,8 +1314,7 @@ class RecoveryCoordinator:
         # provider still lets the next one be tried.
         budget = CallBudget()
         for role in (
-            "fast", "heavy", "deepseek", "gemini", "gemini_lite", "compound",
-            "cloudflare", "local_backup",
+            *TEXT_CASCADE_ROLES,
         ):
             model = self.config.model_for(role)
             if model is None:
@@ -1323,7 +1326,7 @@ class RecoveryCoordinator:
                         {"role": "system", "content": system},
                         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                     ],
-                    difficult=(role in {"heavy", "deepseek", "gemini", "gemini_lite", "compound", "cloudflare", "local_backup"}),
+                    difficult=(role in DIFFICULT_ROLES),
                     json_schema=schema if model.response_mode == "strict_json_schema" else None,
                     max_tokens=260,
                 )
@@ -1709,8 +1712,7 @@ class RecoveryCoordinator:
         best_plan: dict[str, Any] | None = None
         optional_skip_votes = 0
         for role in (
-            "fast", "heavy", "deepseek", "gemini", "gemini_lite", "compound",
-            "cloudflare", "local_backup",
+            *TEXT_CASCADE_ROLES,
         ):
             route = str(self.config.routing.get(role, role) or "").strip()
             if not route:
@@ -1960,7 +1962,7 @@ class RecoveryCoordinator:
                     f"value={value[:90]!r} conf={confidence:.2f}"
                 )
                 if confidence >= (
-                    0.64 if role in {"heavy", "deepseek", "gemini", "gemini_lite", "compound"} else 0.70
+                    0.64 if role in RELAXED_GATE_ROLES else 0.70
                 ) or action == "skip_optional":
                     self._form_agent_plan_cache[cache_key] = dict(plan)
                     self._form_agent_failure_cache.pop(cache_key, None)
@@ -2224,11 +2226,7 @@ class RecoveryCoordinator:
                 "motivation", "interested in", "proud of", "experience",
             ))
         )
-        role_order = (
-            ("heavy", "deepseek", "gemini", "gemini_lite", "fast", "compound", "cloudflare", "local_backup")
-            if professional_free_text
-            else ("fast", "heavy", "deepseek", "gemini", "gemini_lite", "compound", "cloudflare", "local_backup")
-        )
+        role_order = text_cascade(professional_free_text)
 
         def _field_messages(model_id: str) -> list[dict[str, str]]:
             user_payload = json.dumps(payload, ensure_ascii=False)
@@ -2255,7 +2253,7 @@ class RecoveryCoordinator:
             provider = factory(self.config.routing.get(role, role), effective)
             return provider.complete(
                 _field_messages(str(effective.model or "")),
-                difficult=(role in {"heavy", "deepseek", "gemini", "gemini_lite", "compound", "cloudflare", "local_backup"}),
+                difficult=(role in DIFFICULT_ROLES),
                 json_schema=(
                     schema
                     if (not relaxed and effective.response_mode == "strict_json_schema")
@@ -2630,8 +2628,7 @@ class RecoveryCoordinator:
         job_key = str(job_id or "__default_job__")
         factory = build_provider_factory(self.config, self._transport)
         for role in (
-            "fast", "heavy", "deepseek", "gemini", "gemini_lite", "compound",
-            "cloudflare", "local_backup",
+            *TEXT_CASCADE_ROLES,
         ):
             model = self.config.model_for(role)
             if model is None:
@@ -2643,7 +2640,7 @@ class RecoveryCoordinator:
                         {"role": "system", "content": system},
                         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                     ],
-                    difficult=(role in {"heavy", "deepseek", "gemini", "gemini_lite", "compound", "cloudflare", "local_backup"}),
+                    difficult=(role in DIFFICULT_ROLES),
                     json_schema=schema if model.response_mode == "strict_json_schema" else None,
                     max_tokens=2200,
                     has_image=False,
@@ -3030,8 +3027,7 @@ class RecoveryCoordinator:
         )
         factory = build_provider_factory(self.config, self._transport)
         for role in (
-            "fast", "heavy", "deepseek", "gemini", "gemini_lite", "compound",
-            "cloudflare", "local_backup",
+            *TEXT_CASCADE_ROLES,
         ):
             model = self.config.model_for(role)
             if model is None:
@@ -3043,7 +3039,7 @@ class RecoveryCoordinator:
                         {"role": "system", "content": system},
                         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                     ],
-                    difficult=(role in {"heavy", "deepseek", "gemini", "gemini_lite", "compound", "cloudflare", "local_backup"}),
+                    difficult=(role in DIFFICULT_ROLES),
                     json_schema=schema if model.response_mode == "strict_json_schema" else None,
                     max_tokens=700,
                     has_image=False,

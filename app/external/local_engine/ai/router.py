@@ -23,17 +23,19 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from .budget import (
-    ROLE_CLOUDFLARE,
-    ROLE_COMPOUND,
-    ROLE_DEEPSEEK,
     ROLE_FAST,
     ROLE_GEMINI,
     ROLE_GEMINI_LITE,
-    ROLE_HEAVY,
-    ROLE_LOCAL,
     ROLE_PROFILE,
     ROLE_VISION,
     BudgetManager,
+)
+from .cascade import (
+    DIFFICULT_ROLES,
+    PROFILE_CASCADE_ROLES,
+    TEXT_CASCADE_ROLES,
+    TEXT_FALLBACK_ROLES,
+    VISION_CASCADE_ROLES,
 )
 from .config import AIConfig, ModelConfig
 
@@ -47,31 +49,26 @@ class TaskType(str, Enum):
     HEAVY_RECOVERY = "HEAVY_RECOVERY"
 
 
-#: Primary role per task, then task-compatible fallbacks in order.
+#: Primary role per task, then task-compatible fallbacks in order. The orders
+#: themselves live in ``cascade.py``, which every caller reads: nine hand-typed
+#: copies of one list is how a provider silently stops being asked.
 _ROUTE_TABLE: dict[TaskType, tuple[str, ...]] = {
-    TaskType.DOM_RECOVERY: (
-        ROLE_FAST, ROLE_HEAVY, ROLE_DEEPSEEK, ROLE_GEMINI,
-        ROLE_GEMINI_LITE, ROLE_COMPOUND, ROLE_CLOUDFLARE, ROLE_LOCAL,
-    ),
-    TaskType.VALIDATION_RECOVERY: (
-        ROLE_FAST, ROLE_HEAVY, ROLE_DEEPSEEK, ROLE_GEMINI,
-        ROLE_GEMINI_LITE, ROLE_COMPOUND, ROLE_CLOUDFLARE, ROLE_LOCAL,
-    ),
+    TaskType.DOM_RECOVERY: TEXT_CASCADE_ROLES,
+    TaskType.VALIDATION_RECOVERY: TEXT_CASCADE_ROLES,
     # PROFILE is deliberately absent. It is a semantic-only role that cannot
     # emit a browser action, so using it as a generic text fallback for intent
     # classification would produce a decision the executor can never run.
-    TaskType.LANGUAGE_INTENT: (
-        ROLE_FAST, ROLE_HEAVY, ROLE_DEEPSEEK, ROLE_GEMINI,
-        ROLE_GEMINI_LITE, ROLE_COMPOUND, ROLE_CLOUDFLARE, ROLE_LOCAL,
-    ),
-    # PROFILE has no browser fallback by design: if the semantic model is
-    # unavailable the correct answer is manual, never a guessed fill.
-    TaskType.PROFILE_SEMANTIC: (ROLE_PROFILE,),
-    TaskType.VISION_RECOVERY: (ROLE_VISION, ROLE_GEMINI, ROLE_GEMINI_LITE),
-    TaskType.HEAVY_RECOVERY: (
-        ROLE_HEAVY, ROLE_DEEPSEEK, ROLE_GEMINI, ROLE_GEMINI_LITE, ROLE_COMPOUND,
-        ROLE_CLOUDFLARE, ROLE_LOCAL,
-    ),
+    TaskType.LANGUAGE_INTENT: TEXT_CASCADE_ROLES,
+    # PROFILE still has no BROWSER fallback: an unavailable semantic model must
+    # end in manual, never a guessed fill. What it now has is other ACCOUNTS
+    # for the same semantic prompt -- every one of them resolved under
+    # PROFILE_SEMANTIC, which SEMANTIC_TASKS marks ``semantic_only``, so none
+    # can reach ActionExecutor. Before this the whole semantic route died on
+    # one Groq 429, which is a manual stop caused by a rate limit rather than
+    # by anything the page did.
+    TaskType.PROFILE_SEMANTIC: PROFILE_CASCADE_ROLES,
+    TaskType.VISION_RECOVERY: VISION_CASCADE_ROLES,
+    TaskType.HEAVY_RECOVERY: TEXT_FALLBACK_ROLES,
 }
 
 #: Tasks that send an image. Only these may resolve to a vision-capable model.
@@ -185,10 +182,7 @@ class TaskRouter:
                 model_key=key,
                 model=model,
                 with_image=wants_image,
-                difficult=difficult or role in {
-                    ROLE_HEAVY, ROLE_GEMINI, ROLE_GEMINI_LITE, ROLE_COMPOUND,
-                    ROLE_DEEPSEEK, ROLE_CLOUDFLARE,
-                },
+                difficult=difficult or role in DIFFICULT_ROLES,
                 degraded_from=chain[0] if index > 0 else "",
                 semantic_only=task in SEMANTIC_TASKS,
             )
@@ -197,10 +191,7 @@ class TaskRouter:
             # No vision-capable model is usable. Degrade to a TEXT heavy call
             # using the observation. The screenshot is dropped, never sent to a
             # model that cannot read images.
-            for role in (
-                ROLE_HEAVY, ROLE_DEEPSEEK, ROLE_GEMINI, ROLE_GEMINI_LITE, ROLE_COMPOUND,
-                ROLE_CLOUDFLARE, ROLE_LOCAL,
-            ):
+            for role in TEXT_FALLBACK_ROLES:
                 if self._usable(
                     role, state, image=False, incident_id=incident_id
                 ):
@@ -255,11 +246,7 @@ class TaskRouter:
             self._usable(
                 role, state, image=False, incident_id=incident_id
             )
-            for role in (
-                ROLE_HEAVY, ROLE_DEEPSEEK, ROLE_GEMINI, ROLE_GEMINI_LITE,
-                ROLE_COMPOUND,
-                ROLE_CLOUDFLARE, ROLE_LOCAL,
-            )
+            for role in TEXT_FALLBACK_ROLES
         )
         # Keep semantic escalation bounded: after one stronger model actually
         # returned a response, do not ask later providers the same question
@@ -289,7 +276,7 @@ class TaskRouter:
         if state.visual_ambiguity:
             if any(
                 self._usable(role, state, image=True, incident_id=incident_id)
-                for role in (ROLE_VISION, ROLE_GEMINI, ROLE_GEMINI_LITE)
+                for role in VISION_CASCADE_ROLES
             ):
                 return TaskType.VISION_RECOVERY
 

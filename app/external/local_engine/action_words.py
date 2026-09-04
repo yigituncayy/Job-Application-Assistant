@@ -189,6 +189,46 @@ NON_APPLICATION_WORDS: tuple[str, ...] = (
 )
 
 
+#: A CONTROL THAT REPORTS A FINISHED ACTION IS NOT AN ACTION.
+#:
+#: accentgroupe.com answers a successful submit in place: the page does not
+#: navigate, the form stays mounted with every value in it, and the orange
+#: button relabels itself "Submitted" over the line "Your application has been
+#: submitted!". Nothing here made that button unclickable -- it is still
+#: type=submit inside the form, so the structural pass scored it 150, and the
+#: page supervisor asked for target='Submitted' by name. Pressing it sends a
+#: second application to a real employer.
+#:
+#: These are states, not invitations. Word-bounded at every consumer, because
+#: "sent" lives inside "consent" -- and one letter is all that separates the
+#: Dutch button "Sollicitatie verzenden" from the state "Sollicitatie
+#: verzonden", or "invia" from "inviata".
+COMPLETED_STATE_WORDS: tuple[str, ...] = (
+    # English
+    "submitted", "sent", "applied", "already applied",
+    "application sent", "application submitted", "successfully submitted",
+    # German
+    "gesendet", "versendet", "abgeschickt", "eingereicht", "beworben",
+    "bewerbung gesendet", "bewerbung eingereicht",
+    # Dutch
+    "verzonden", "verstuurd", "gesolliciteerd", "sollicitatie verzonden",
+    # French
+    "envoyee", "envoyée", "envoye", "envoyé", "candidature envoyee",
+    "candidature envoyée",
+    # Italian
+    "inviata", "inviato", "candidatura inviata",
+    # Spanish / Portuguese
+    "enviada", "enviado", "solicitud enviada", "candidatura enviada",
+    "submetida", "recebida",
+    # Nordics / Polish / Czech
+    "skickad", "skickat", "sendt", "lahetetty", "lähetetty",
+    "wyslano", "wysłano", "odeslano", "odesláno",
+    # Turkish
+    "gonderildi", "gönderildi", "gonderilmistir", "gönderilmiştir",
+    "basvuruldu", "başvuruldu",
+)
+
+
 #: Never click these looking for a way forward.
 BACK_WORDS: tuple[str, ...] = (
     "back", "previous", "cancel", "go back", "return",
@@ -253,6 +293,28 @@ def decoy_regexes() -> tuple[str, ...]:
 def is_decoy(label: str) -> bool:
     probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
     return any(word in probe for word in DECOY_ACTION_WORDS)
+
+
+def completed_state_alternation() -> str:
+    """Word-bounded by the consumer: see COMPLETED_STATE_WORDS."""
+    return _alternation(COMPLETED_STATE_WORDS)
+
+
+def completed_state_regexes() -> tuple[str, ...]:
+    """Anchored patterns for matchers that take an exclude tuple."""
+    return tuple(
+        r"\b" + re.escape(word).replace(r"\ ", r"\s+") + r"\b"
+        for word in sorted(set(COMPLETED_STATE_WORDS))
+    )
+
+
+def is_completed_state(label: str) -> bool:
+    """Does this text report a finished action rather than offer one?"""
+    probe = re.sub(r"\s+", " ", str(label or "")).strip()
+    if not probe:
+        return False
+    pattern = r"\b(?:" + completed_state_alternation() + r")\b"
+    return bool(re.search(pattern, probe, re.I))
 
 
 def non_application_alternation() -> str:

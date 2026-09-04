@@ -53,6 +53,10 @@ class BudgetConfig:
     max_cloudflare_calls_per_incident: int = 1
     max_profile_calls_per_incident: int = 1
     max_local_calls_per_incident: int = 1
+    max_zai_calls_per_incident: int = 1
+    max_minimax_calls_per_incident: int = 1
+    max_kimi_calls_per_incident: int = 1
+    max_qwen_calls_per_incident: int = 1
     max_postmortem_calls_per_incident: int = 1
     max_actions_per_incident: int = 4
     max_input_chars: int = 16_000
@@ -283,6 +287,129 @@ def _env_enabled(name: str, default: bool = True) -> bool:
     if raw is None:
         return default
     return str(raw).strip().casefold() not in {"0", "false", "no", "off", "disabled"}
+
+
+@dataclass(frozen=True, slots=True)
+class IndependentRoute:
+    """One OpenAI-compatible endpoint on its own account.
+
+    Every field here is a default the environment may override, because the
+    one thing this project must never encode is a vendor's current catalogue.
+    A model id that has been renamed answers 404, which the provider layer
+    turns into ``ProviderUnavailable`` -- ``hard``, so the cascade moves on to
+    the next account instead of retrying. That is a survivable Tuesday, and it
+    is why ``<PREFIX>_MODEL`` exists rather than a code change.
+    """
+
+    role: str
+    model_key: str
+    env_prefix: str
+    base_url: str
+    model: str
+    max_completion_tokens: int = 900
+    timeout_seconds: float = 45.0
+    read_timeout: float = 60.0
+    supports_reasoning: bool = False
+
+    @property
+    def key_env(self) -> str:
+        return f"{self.env_prefix}_API_KEY"
+
+
+#: The redundancy layer. Each entry is a different company, a different key and
+#: a different rate-limit bucket -- which is the only property that makes it
+#: worth the extra route. They are injected on KEY PRESENCE, unlike DeepSeek's
+#: ``ENABLE_DEEPSEEK``: V97 turned that gate on because an unused route was a
+#: dead branch bloating every run, and a route whose key the operator has
+#: deliberately installed is not a dead branch. ``ENABLE_<PREFIX>=0`` is the
+#: opt-out, and an explicit ``routing`` entry in external_config.json -- empty
+#: string included -- always wins over anything here.
+INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
+    IndependentRoute(
+        role="zai",
+        model_key="zai_glm",
+        env_prefix="ZAI",
+        base_url="https://api.z.ai/api/paas/v4",
+        model="glm-5.3",
+        max_completion_tokens=1100,
+        supports_reasoning=True,
+    ),
+    IndependentRoute(
+        role="minimax",
+        model_key="minimax_m3",
+        env_prefix="MINIMAX",
+        base_url="https://api.minimax.io/v1",
+        # The long-context route. A professional free-text field ships the CV
+        # and the advert together and is the one place where context length is
+        # not an idle number, so this one gets the largest completion budget.
+        model="MiniMax-M3",
+        max_completion_tokens=1400,
+        read_timeout=75.0,
+    ),
+    IndependentRoute(
+        role="kimi",
+        model_key="moonshot_kimi",
+        env_prefix="MOONSHOT",
+        base_url="https://api.moonshot.ai/v1",
+        model="kimi-k3",
+        max_completion_tokens=1100,
+    ),
+    IndependentRoute(
+        role="qwen",
+        model_key="dashscope_qwen",
+        env_prefix="DASHSCOPE",
+        # Alibaba's own endpoint, which is a DIFFERENT quota from the Qwen
+        # already routed here through Groq. Same family of model, separate
+        # account -- that is the whole reason it earns a slot.
+        base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        model="qwen3.6-coder",
+        max_completion_tokens=1000,
+    ),
+)
+
+
+def _inject_independent_routes(config: "AIConfig") -> None:
+    """Bind every independent route whose key is in the environment."""
+    for route in INDEPENDENT_ROUTES:
+        if route.role in config.routing:
+            continue  # an explicit route, empty included, is the operator's
+        if not os.environ.get(route.key_env, "").strip():
+            continue
+        if not _env_enabled(f"ENABLE_{route.env_prefix}", True):
+            continue
+        model_id = str(
+            os.environ.get(f"{route.env_prefix}_MODEL") or route.model
+        ).strip()
+        if not model_id:
+            continue
+        base_url = str(
+            os.environ.get(f"{route.env_prefix}_BASE_URL") or route.base_url
+        ).strip().rstrip("/")
+        if route.model_key not in config.models:
+            config.models[route.model_key] = ModelConfig(
+                name=route.model_key,
+                provider="openai_compatible",
+                base_url=base_url,
+                api_key_env=route.key_env,
+                model=model_id,
+                # The bucket is the model, not the origin: one vendor metering
+                # two models separately must not let a 429 on one suppress the
+                # other, which is the same rule api.groq.com already needs.
+                rate_limit_group=f"{route.env_prefix.casefold()}:{model_id}",
+                temperature=0.1,
+                max_completion_tokens=route.max_completion_tokens,
+                supports_vision=False,
+                supports_reasoning=route.supports_reasoning,
+                reasoning_format="",
+                # Only Groq's GPT-OSS and Gemini enforce a strict schema here.
+                # Asking anyone else for one produces a structured-output
+                # generation error that discards a perfectly good decision.
+                response_mode="json_object",
+                timeout_seconds=route.timeout_seconds,
+                connect_timeout=10.0,
+                read_timeout=route.read_timeout,
+            )
+        config.routing[route.role] = route.model_key
 
 
 def _ollama_openai_base_url(value: str) -> str:
@@ -606,6 +733,11 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
             read_timeout=60.0,
         )
         config.routing["cloudflare"] = key
+
+    # V98: the independent-account redundancy layer. It is injected AFTER the
+    # Groq/Gemini/DeepSeek/Cloudflare routes above so an explicit route in the
+    # user's JSON, and every earlier opt-out, still decides.
+    _inject_independent_routes(config)
 
     # V88: the local model is a deliberate opt-in, never an automatic last
     # resort.  Small CPU/GPU Ollama models can hold the ordered form loop for

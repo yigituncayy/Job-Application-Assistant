@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.external.local_engine.ai import cascade
 from app.external.local_engine.ai import runtime as rt
 from app.external.local_engine.ai.config import AIConfig, ModelConfig
 from app.external.local_engine.ai.provider import ProviderTimeout
@@ -261,3 +262,113 @@ def test_visible_options_are_never_trimmed_away():
 
     compact = rt.compact_form_payload_for_provider(payload, "fast", force=True)
     assert compact["current_field"]["options"] == options
+
+
+# ---------------------------------------------------------------------------
+# V98: the cascade is a QUEUE, not a broadcast
+# ---------------------------------------------------------------------------
+
+
+def _per_role_factory(monkeypatch, behaviour, routes):
+    """Give each role its own stub and record the order they were asked in."""
+    asked: list[str] = []
+    lines: list[str] = []
+
+    class _Provider:
+        def __init__(self, role: str) -> None:
+            self.role = role
+
+        def complete(self, messages, **kwargs):
+            asked.append(self.role)
+            outcome = behaviour(self.role)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return SimpleNamespace(model=self.role, json=lambda: dict(outcome))
+
+    monkeypatch.setattr(
+        rt, "build_provider_factory",
+        lambda config, transport: (
+            lambda route, model: _Provider(str(route).replace("model_", ""))
+        ),
+    )
+    return _coordinator(routes, lines.append), asked, lines
+
+
+_GOOD = {
+    "action": "type", "value": "Ich freue mich auf das Gespraech.",
+    "confidence": 0.93, "short_reason": "open free-text box",
+}
+
+
+def test_the_cascade_stops_at_the_first_route_that_answers(monkeypatch):
+    """One field costs ONE provider when that provider answers.
+
+    The list is long so a refusal always has somewhere to go, not so that every
+    account is billed for every field. A cascade that kept asking after an
+    accepted plan would turn twelve routes into twelve times the bill and
+    twelve times the wall clock, for one answer that was already in hand.
+    """
+    routes = ("fast", "zai", "heavy", "gemini", "minimax")
+    coordinator, asked, _ = _per_role_factory(monkeypatch, lambda role: _GOOD, routes)
+
+    plan = coordinator.resolve_field_action(_field(), _state(), job_id="j1")
+
+    assert plan.get("action") == "fill_text"
+    assert asked == ["fast"], f"later routes were asked anyway: {asked}"
+
+
+def test_a_refusal_moves_to_the_next_route_and_only_the_next(monkeypatch):
+    """A dead account costs its position in the queue, and nothing after it.
+
+    This is the property the whole order exists for: Groq answers 429, the very
+    next route is somebody else's account, and the field is answered there.
+    """
+    routes = ("fast", "zai", "heavy", "gemini", "minimax")
+    coordinator, asked, _ = _per_role_factory(
+        monkeypatch,
+        lambda role: (
+            ProviderTimeout("groq rate limited") if role == "fast" else _GOOD
+        ),
+        routes,
+    )
+
+    plan = coordinator.resolve_field_action(_field(), _state(), job_id="j2")
+
+    assert plan.get("action") == "fill_text"
+    assert asked == ["fast", "zai"], asked
+
+
+def test_the_order_asked_is_the_order_written_down(monkeypatch):
+    """When everything fails, the queue is walked once, in cascade order.
+
+    A field that nobody can answer is the worst case, and it is bounded by the
+    cascade's own wall clock rather than by luck.
+    """
+    routes = ("fast", "zai", "heavy", "gemini", "minimax")
+    coordinator, asked, _ = _per_role_factory(
+        monkeypatch, lambda role: ProviderTimeout("down"), routes
+    )
+
+    coordinator.resolve_field_action(_field(), _state(), job_id="j3")
+
+    expected = [role for role in cascade.TEXT_CASCADE_ROLES if role in routes]
+    assert asked == expected, asked
+    assert len(asked) == len(set(asked)), "a route was asked twice"
+
+
+def test_an_unconfigured_route_costs_nothing(monkeypatch):
+    """A provider the operator never bought is skipped without a round trip.
+
+    This is why the list can be long. Only the accounts actually installed on
+    the machine are ever dialled.
+    """
+    routes = ("fast", "minimax")
+    coordinator, asked, _ = _per_role_factory(
+        monkeypatch,
+        lambda role: (ProviderTimeout("down") if role == "fast" else _GOOD),
+        routes,
+    )
+
+    coordinator.resolve_field_action(_field(), _state(), job_id="j4")
+
+    assert asked == ["fast", "minimax"], asked

@@ -599,6 +599,14 @@ class OpenAICompatibleProvider:
             # DeepSeek's OpenAI-compatible Chat Completions reference names
             # this parameter max_tokens (not max_completion_tokens).
             or "api.deepseek.com" in base_url
+            # The independent redundancy routes. max_completion_tokens is a
+            # later OpenAI addition and these compatibility layers document
+            # max_tokens; sending the newer name risks an unbounded completion
+            # or a 400, both of which cost a whole route for nothing.
+            or "api.z.ai" in base_url
+            or "api.minimax" in base_url
+            or "api.moonshot" in base_url
+            or "aliyuncs.com" in base_url
         )
         payload: dict[str, Any] = {
             "model": self.config.model,

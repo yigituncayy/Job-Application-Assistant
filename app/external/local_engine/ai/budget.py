@@ -30,11 +30,21 @@ ROLE_DEEPSEEK = "deepseek"
 ROLE_COMPOUND = "compound"
 ROLE_CLOUDFLARE = "cloudflare"
 ROLE_LOCAL = "local_backup"
+# Independent quota boundaries. Each is a separate account with a separate
+# key, which is the entire point: a 429 on one says nothing about the next.
+# They are vendor-named because every role here already is (gemini, deepseek,
+# cloudflare, compound), and a role whose name hides which account it bills
+# cannot be reasoned about when the bill or the rate limit arrives.
+ROLE_ZAI = "zai"
+ROLE_MINIMAX = "minimax"
+ROLE_KIMI = "kimi"
+ROLE_QWEN = "qwen"
 
 ALL_ROLES = (
     ROLE_FAST, ROLE_VISION, ROLE_PROFILE, ROLE_HEAVY, ROLE_GEMINI,
     ROLE_GEMINI_LITE,
     ROLE_DEEPSEEK, ROLE_COMPOUND, ROLE_CLOUDFLARE, ROLE_LOCAL,
+    ROLE_ZAI, ROLE_MINIMAX, ROLE_KIMI, ROLE_QWEN,
 )
 
 
@@ -146,6 +156,10 @@ class BudgetManager:
             ROLE_COMPOUND: self.config.max_compound_calls_per_incident,
             ROLE_CLOUDFLARE: self.config.max_cloudflare_calls_per_incident,
             ROLE_LOCAL: self.config.max_local_calls_per_incident,
+            ROLE_ZAI: self.config.max_zai_calls_per_incident,
+            ROLE_MINIMAX: self.config.max_minimax_calls_per_incident,
+            ROLE_KIMI: self.config.max_kimi_calls_per_incident,
+            ROLE_QWEN: self.config.max_qwen_calls_per_incident,
         }.get(role, 0)
 
     def can_call(self, role: str, incident_id: str = "") -> BudgetDenial | None:

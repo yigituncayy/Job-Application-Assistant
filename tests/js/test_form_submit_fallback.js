@@ -79,5 +79,35 @@ const check = (name, condition, detail) => {
     JSON.stringify(label));
 }
 
+{ // accentgroupe.com: the submit succeeded and relabelled itself in place
+  const done = El({
+    text: 'Submitted', type: 'submit',
+    rect: {top: 700, left: 0, width: 320, height: 48},
+  });
+  const form = El({
+    tag: 'form', attrs: {'data-eaa-application-root': '1'},
+    kids: [
+      El({tag: 'input', type: 'text'}), El({tag: 'input', type: 'email'}),
+      El({tag: 'input', type: 'tel'}), done,
+    ],
+  });
+  const label = run([form]);
+  check('gonderilmis buton yeniden tiklanmadi',
+    !label && done.attrs['data-eaa-form-submit'] === undefined, JSON.stringify(label));
+}
+
+{ // the same state in the other languages the bot meets
+  for (const text of ['Sent', 'Gönderildi', 'Sollicitatie verzonden', 'Bewerbung gesendet']) {
+    const done = El({text, type: 'submit'});
+    const form = El({
+      tag: 'form', attrs: {'data-eaa-application-root': '1'},
+      kids: [El({tag: 'input', type: 'text'}), El({tag: 'input', type: 'email'}), done],
+    });
+    const label = run([form]);
+    check(`"${text}" durum olarak reddedildi`,
+      !label && done.attrs['data-eaa-form-submit'] === undefined, JSON.stringify(label));
+  }
+}
+
 console.log(fails === 0 ? '\n  TUM KONTROLLER GECTI' : `\n  ${fails} KONTROL BASARISIZ`);
 process.exit(fails === 0 ? 0 : 1);
