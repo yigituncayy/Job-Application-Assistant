@@ -234,7 +234,6 @@ el => {
 
 
 def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
-    _refuse_a_way_out(locator)
     locator.scroll_into_view_if_needed(timeout=timeout)
     try:
         locator.click(timeout=timeout)
@@ -245,34 +244,27 @@ def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
     locator.click(timeout=timeout, force=True)
 
 
-def _refuse_a_way_out(locator: Locator) -> None:
-    """NOTHING IN THIS ENGINE MAY CLICK ITS WAY OUT OF AN APPLICATION.
-
-    Every deterministic matcher already refuses "Back to Job Posting" when it
-    is CHOOSING a target; this is the last gate, and it holds whatever chose.
-    Four consecutive live Workday runs filled My Information completely and
-    then pressed that link instead of Next -- the phone block ceased to exist,
-    a finished form reported "Alan DOM'dan kayboldu", and the run ended.
-
-    The vocabulary is the shared one, so a way out is the same thing here, in
-    the adapters and in the injected scans. A control the engine genuinely
-    needs -- Apply, Apply Manually, Next, Submit -- is in none of these lists.
-    """
-    try:
-        from .action_words import is_decoy
-    except Exception as _obs_exc:  # noqa: BLE001
-        obs.swallowed(_obs_exc, "safe_click.vocabulary")
-        return
-    try:
-        name = " ".join(str(locator.evaluate(_OWN_NAME_JS, timeout=1_500) or "").split())
-    except Exception as _obs_exc:  # noqa: BLE001
-        obs.swallowed(_obs_exc, "safe_click.own_name")
-        return
-    if name and is_decoy(name):
-        obs.event("click.refused_way_out", level="WARNING", label=name[:80])
-        raise RuntimeError(
-            f"Bu kontrol başvurudan çıkarıyor, tıklanmadı: {name[:60]!r}"
-        )
+#: WHY THERE IS NO BLANKET PRE-CLICK VETO HERE.
+#:
+#: There was one for a few hours: `safe_click` read the target's own name and
+#: refused anything the shared decoy vocabulary matched. It was aimed at
+#: Workday clicking "Back to Job Posting", and it took the rest of the engine
+#: with it -- "Sign In" is in that vocabulary, so the account flow that
+#: legitimately signs in raised
+#:
+#:     RuntimeError: Bu kontrol başvurudan çıkarıyor, tıklanmadı: 'Sign In'
+#:
+#: out of a function sixteen call sites use. Nothing caught it, so a
+#: SuccessFactors application died as an unhandled error and the run moved to
+#: the next advert without a word. Two adverts in a row were lost that way.
+#:
+#: This is the same mistake as the identity guard that went on to refuse
+#: Workday's own radio group: a rule written for one page, applied everywhere,
+#: at the lowest level, where a refusal is indistinguishable from a crash.
+#: Choosing a target is where a decoy is refused -- the adapters and the
+#: injected scans already do it. Below is the only exception, and it is not a
+#: veto on what you MEANT to click; it is a veto on `force=True` delivering
+#: the click somewhere else entirely.
 
 
 def _refuse_force_onto_a_way_out(locator: Locator) -> None:
