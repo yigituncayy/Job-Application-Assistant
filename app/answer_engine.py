@@ -1028,15 +1028,33 @@ class AnswerEngine:
             )
         else:
             amount, currency = annual_for(country)
-            if hourly:
-                amount = hourly_from_annual(amount, currency)
-            elif not annual:
-                amount = monthly_from_annual(amount, currency)
 
         # The country's own currency settles a bare "$": on a Toronto form it
         # means CAD, and converting the CAD policy figure to USD would
         # understate the ask by a third.
         wanted = currency_in_question(label, local_currency=currency)
+
+        # CONVERT FIRST, THEN TAKE THE PERIOD -- which is the order the
+        # external engine already uses, and the reason matters.
+        #
+        # Deriving the period locally rounds twice: Poland's annual becomes a
+        # monthly PLN figure snapped to a 100-zloty step, and that already
+        # rounded number is then converted and rounded AGAIN in euros. The
+        # zloty step has no meaning once the answer is denominated in euros,
+        # and the two engines drifted apart because of it -- 2300 here against
+        # 2250 there for the same question. They agreed at the old table value
+        # only by coincidence; raising the figures exposed it.
+        if country and wanted and wanted != currency:
+            converted = convert(amount, currency, wanted)
+            if converted is not None:
+                amount, currency = converted, wanted
+                wanted = ""
+
+        if country:
+            if hourly:
+                amount = hourly_from_annual(amount, currency)
+            elif not annual:
+                amount = monthly_from_annual(amount, currency)
 
         if wanted and wanted != currency:
             converted = convert(amount, currency, wanted)

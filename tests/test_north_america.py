@@ -88,10 +88,10 @@ def _easy_engine(tmp: str):
 @pytest.mark.parametrize(
     "location, question, expected",
     [
-        ("New York, NY, United States", "What is your expected annual salary?", "60000"),
-        ("New York, NY, United States", "What is your expected hourly rate?", "29"),
-        ("Toronto, Ontario, Canada", "Expected annual salary ($)", "60000"),
-        ("Toronto, Ontario, Canada", "Expected hourly rate", "29"),
+        ("New York, NY, United States", "What is your expected annual salary?", "78000"),
+        ("New York, NY, United States", "What is your expected hourly rate?", "38"),
+        ("Toronto, Ontario, Canada", "Expected annual salary ($)", "78000"),
+        ("Toronto, Ontario, Canada", "Expected hourly rate", "38"),
     ],
 )
 def test_both_engines_quote_the_same_north_american_figure(location, question, expected):
@@ -414,7 +414,7 @@ def test_europe_keeps_its_flat_default():
     )
     assert salary_answer(
         "Expected annual salary", "New York, NY, United States", policy
-    ) == "60000"
+    ) == "78000"
 
 
 def test_the_search_covers_both_countries():
