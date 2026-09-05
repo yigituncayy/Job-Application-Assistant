@@ -169,6 +169,7 @@ class TechWindow(tk.Toplevel):
         self.book = book
 
         self.tab_summary = self._tab(book, "Summary")
+        self.tab_plan = self._tab(book, "Plan")
         self.tab_roles = self._tab(book, "Roles")
         self.tab_gaps = self._tab(book, "Gaps")
         self.tab_strong = self._tab(book, "Strengths")
@@ -176,6 +177,7 @@ class TechWindow(tk.Toplevel):
         self.tab_dict = self._tab(book, "Dictionary")
 
         self._build_summary()
+        self._build_plan()
         self._build_roles()
         self._build_gaps()
         self._build_strong()
@@ -266,6 +268,80 @@ class TechWindow(tk.Toplevel):
                 ("count", "Adverts", 60, "e"),
             ), height=7)
         bottom.columnconfigure((0, 1, 2, 3), weight=1)
+
+    def _build_plan(self) -> None:
+        """What each missing technology is worth, measured against the corpus.
+
+        The Gaps table ranks by how loudly the market asks. This one answers
+        the question that actually decides what to do on a Saturday: if I
+        learn this, how many of the adverts I am already applying to would I
+        clear?
+        """
+        head = ttk.Frame(self.tab_plan, style="T.TFrame")
+        head.pack(fill="x", pady=(0, 8))
+        self.plan_headline = ttk.Label(head, text="", style="T.TLabel")
+        self.plan_headline.pack(anchor="w")
+        ttk.Label(
+            head,
+            text="Measured by re-scoring every captured advert as if the "
+                 "technology had been added. \"Adds\" is exact and order-free; "
+                 "\"clears 80%\" is cumulative, so it depends on the rows above it.",
+            style="Dim.TLabel", wraplength=900, justify="left",
+        ).pack(anchor="w", pady=(4, 0))
+
+        self.tree_plan = self._tree(self.tab_plan, (
+            ("step", "#", 40, "e"),
+            ("name", "Technology", 210, "w"),
+            ("category", "Area", 150, "w"),
+            ("adverts", "Adverts", 80, "e"),
+            ("must", "Required in", 95, "e"),
+            ("gain", "Adds", 70, "e"),
+            ("average", "Average fit", 95, "e"),
+            ("unlocked", "Clears 80%", 95, "e"),
+            ("total", "Running", 90, "e"),
+        ), height=14)
+
+        self.plan_footer = ttk.Label(self.tab_plan, text="", style="Dim.TLabel",
+                                     wraplength=900, justify="left")
+        self.plan_footer.pack(anchor="w", pady=(10, 0))
+
+    def _fill_plan(self, analysis: Analysis) -> None:
+        self._clear(self.tree_plan)
+        steps = analysis.learning_path()
+        scored = [item for item in analysis.fits if item.scored]
+        if not steps or not scored:
+            self.plan_headline.configure(
+                text="Not enough scored adverts yet to price a technology."
+            )
+            self.plan_footer.configure(text="")
+            return
+        start = round(sum(item.fit for item in scored) / len(scored), 1)
+        above = sum(1 for item in scored if item.fit >= 80)
+        self.plan_headline.configure(
+            text=f"{len(scored)} scored adverts · average fit {start}% · "
+                 f"{above} of them already at 80% or better"
+        )
+        for index, step in enumerate(steps, 1):
+            tag = "ok" if step.unlocked >= 10 else ("mid" if step.unlocked else "dim")
+            self.tree_plan.insert("", "end", values=(
+                index,
+                step.name,
+                tech_analysis.category_label(step.category),
+                step.adverts,
+                f"{round(step.must_share * 100)}%",
+                f"+{step.gain}",
+                f"{step.average_fit}%",
+                f"+{step.unlocked}" if step.unlocked else "-",
+                step.total_unlocked,
+            ), tags=(tag,))
+        last = steps[-1]
+        self.plan_footer.configure(
+            text=f"All {len(steps)} together: average fit {start}% -> "
+                 f"{last.average_fit}%, and adverts at 80% or better "
+                 f"{above} -> {last.total_unlocked}. A row you already know but "
+                 "never wrote down counts here exactly like one you do not know "
+                 "- if it is the former, the cheaper fix is the CV."
+        )
 
     def _build_roles(self) -> None:
         """What each kind of role asks for.
@@ -384,23 +460,47 @@ class TechWindow(tk.Toplevel):
             ("category", "Area", 180, "w"),
         ), height=20)
 
+    #: The views worth one click at four hundred adverts. Each is a predicate
+    #: over an AdvertFit; "Poor fit" and "Off target" are the two that answer
+    #: a real question, and both are buried at the bottom of a list sorted by
+    #: fit, which is where a text box cannot reach them.
+    JOB_VIEWS: tuple[tuple[str, str], ...] = (
+        ("All", "all"),
+        ("Poor fit (<60%)", "poor"),
+        ("Off target", "stray"),
+        ("Remote", "remote"),
+        ("Senior", "senior"),
+    )
+
     def _build_jobs(self) -> None:
         bar = ttk.Frame(self.tab_jobs, style="T.TFrame")
         bar.pack(fill="x", pady=(0, 8))
         ttk.Label(bar, text="Filter:", style="T.TLabel").pack(side="left")
-        self.job_filter = ttk.Entry(bar, style="T.TEntry", width=28)
+        self.job_filter = ttk.Entry(bar, style="T.TEntry", width=24)
         self.job_filter.pack(side="left", padx=8)
         self.job_filter.bind("<KeyRelease>", lambda _event: self._apply_job_filter())
-        ttk.Label(bar, text="Double-click to open the advert on LinkedIn",
-                  style="Dim.TLabel").pack(side="left", padx=(14, 0))
+
+        ttk.Label(bar, text="View:", style="T.TLabel").pack(side="left", padx=(14, 0))
+        self.job_view = tk.StringVar(value="All")
+        view = ttk.Combobox(
+            bar, textvariable=self.job_view, state="readonly", width=16,
+            style="T.TCombobox", values=[label for label, _ in self.JOB_VIEWS],
+        )
+        view.pack(side="left", padx=8)
+        view.bind("<<ComboboxSelected>>", lambda _event: self._apply_job_filter())
+
+        self.job_count = ttk.Label(bar, text="", style="Dim.TLabel")
+        self.job_count.pack(side="left", padx=(14, 0))
+        ttk.Label(bar, text="Double-click opens the advert on LinkedIn",
+                  style="Dim.TLabel").pack(side="right")
 
         self.tree_jobs = self._tree(self.tab_jobs, (
             ("title", "Advert", 260, "w"),
             ("company", "Company", 150, "w"),
-            ("where", "Yer", 130, "w"),
+            ("where", "Location", 130, "w"),
             ("family", "Area", 130, "w"),
             ("level", "Seniority", 100, "w"),
-            ("fit", "Uyum", 70, "e"),
+            ("fit", "Fit", 70, "e"),
             ("matched", "Matched", 80, "e"),
             ("missing", "You are missing", 260, "w"),
         ), height=20)
@@ -534,6 +634,7 @@ class TechWindow(tk.Toplevel):
         self.analysis = analysis
         self._fill_cards(analysis)
         self._fill_categories(analysis)
+        self._fill_plan(analysis)
         self._fill_roles(analysis)
         self._fill_gaps(analysis)
         self._fill_strong(analysis)
@@ -560,11 +661,11 @@ class TechWindow(tk.Toplevel):
         covered = len([e for e in analysis.demand.values()
                        if e.demand and (e.my_years or 0) > 0])
         cards = (
-            (str(analysis.adverts), "yakalanan ilan"),
+            (str(analysis.adverts), "advert bodies"),
             (str(analysis.questions), "employer questions"),
-            (str(asked), "talep edilen teknoloji"),
-            (f"{covered}/{asked}", "sende olan"),
-            (f"%{average}" if scored else "—", "ortalama uyum"),
+            (str(asked), "technologies asked for"),
+            (f"{covered}/{asked}", "you have on record"),
+            (f"{average}%" if scored else "—", "average fit"),
             (str(len(analysis.unknown)), "dictionary candidates"),
         )
         for index, (value, label) in enumerate(cards):
@@ -586,7 +687,7 @@ class TechWindow(tk.Toplevel):
             self.tree_categories.insert(
                 "", "end",
                 values=(row.label, f"{row.demand:g}", f"{row.covered}/{row.total}",
-                        f"%{share}", f"{row.gap:g}"),
+                        f"{share}%", f"{row.gap:g}"),
                 tags=(tag,),
             )
         for key, counter in (
@@ -609,7 +710,7 @@ class TechWindow(tk.Toplevel):
                 entry.name,
                 mine,
                 f"{entry.demand:g}",
-                f"%{round(entry.must_share * 100)}" if entry.adverts else "—",
+                f"{round(entry.must_share * 100)}%" if entry.adverts else "—",
                 f"{entry.need_years:g}y" if entry.need_years else "-",
                 f"{entry.gap:g}",
                 ", ".join(name for name, _ in entry.partners.most_common(4)) or "—",
@@ -652,29 +753,50 @@ class TechWindow(tk.Toplevel):
                 where,
                 item.family,
                 item.level,
-                f"%{item.fit}" if item.scored else "az veri",
+                f"{item.fit}%" if item.scored else "too thin",
                 f"{len(item.have)}/{len(item.wanted)}",
                 ", ".join(item.missing[:6]) or "—",
                 item.job_id,
+                item,  # kept out of the visible columns, for the view filters
             ))
         self._rows["jobs"] = rows
         self._apply_job_filter()
 
+    def _job_in_view(self, item) -> bool:
+        view = dict(self.JOB_VIEWS).get(self.job_view.get(), "all")
+        if view == "poor":
+            return item.scored and item.fit < 60
+        if view == "stray":
+            return item.off_target
+        if view == "remote":
+            return item.mode == "Remote"
+        if view == "senior":
+            return item.level in ("Senior", "Lead / Principal", "Manager")
+        return True
+
     def _apply_job_filter(self) -> None:
         needle = self.job_filter.get().strip().casefold()
         self._clear(self.tree_jobs)
-        for row in self._rows.get("jobs", []):
-            if needle and needle not in " ".join(str(cell) for cell in row).casefold():
+        shown = 0
+        rows = self._rows.get("jobs", [])
+        for row in rows:
+            if not self._job_in_view(row[-1]):
+                continue
+            if needle and needle not in " ".join(
+                str(cell) for cell in row[:-1]
+            ).casefold():
                 continue
             score = row[5]
-            if score == "az veri":
+            if not score.endswith("%"):
                 tag = "dim"
             else:
-                value = int(score.lstrip("%") or 0)
+                value = int(score.rstrip("%") or 0)
                 tag = "ok" if value >= 75 else ("mid" if value >= 50 else "bad")
             # The job id rides along as the item id, so a double-click can use it.
-            self.tree_jobs.insert("", "end", iid=row[-1] or None,
-                                  values=row[:-1], tags=(tag,))
+            self.tree_jobs.insert("", "end", iid=row[-2] or None,
+                                  values=row[:-2], tags=(tag,))
+            shown += 1
+        self.job_count.configure(text=f"{shown} of {len(rows)}")
 
     def _fill_dictionary(self, analysis: Analysis) -> None:
         self._clear(self.tree_unknown)

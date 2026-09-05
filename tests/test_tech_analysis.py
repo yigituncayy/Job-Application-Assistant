@@ -208,13 +208,31 @@ class TestClassification(unittest.TestCase):
                          "Embedded / Industrial")
         self.assertEqual(title_family("Systems Engineer", body), "System / Infrastructure")
 
-    def test_seniority(self):
+    def test_seniority_from_the_title(self):
         self.assertEqual(seniority("Senior Systems Engineer"), "Senior")
         self.assertEqual(seniority("Junior DevOps Engineer"), "Junior")
         self.assertEqual(seniority("Lead Platform Engineer"), "Lead / Principal")
         self.assertEqual(seniority("Head of Infrastructure"), "Manager")
-        self.assertEqual(seniority("Systems Engineer"), "Orta")
-        self.assertEqual(seniority(""), "Belirsiz")
+
+    def test_a_silent_title_is_not_called_mid(self):
+        # 91% of the real corpus is "System Engineer" and titles like it, and
+        # calling every one of them Mid was a claim none of them made.
+        self.assertEqual(seniority("Systems Engineer"), "Unstated")
+        self.assertEqual(seniority(""), "Unstated")
+
+    def test_the_years_decide_when_the_title_does_not(self):
+        self.assertEqual(seniority("Systems Engineer", 8.0), "Senior")
+        self.assertEqual(seniority("Systems Engineer", 5.0), "Mid")
+        self.assertEqual(seniority("Systems Engineer", 2.0), "Junior")
+        # A stated title still outranks the years the advert happens to name.
+        self.assertEqual(seniority("Junior Systems Engineer", 8.0), "Junior")
+
+    def test_a_subdivision_code_resolves_to_its_country(self):
+        self.assertEqual(location_country("Toronto, ON (Hybrid)"), "Canada")
+        self.assertEqual(location_country("Austin, TX (Remote)"), "United States")
+        # An abbreviation nobody taught us is dropped, not invented into a
+        # country that then sits in the table beside the real ones.
+        self.assertEqual(location_country("Somewhere, ZZ"), "")
 
 
 class TestMiner(unittest.TestCase):
@@ -378,6 +396,66 @@ class TestCategoryRollup(unittest.TestCase):
         rows = self.build().categories()
         self.assertEqual(rows[0].key, "CI/CD")
         self.assertEqual(rows[0].label, "CI/CD & Release")
+
+
+class TestLearningPath(unittest.TestCase):
+    """What a technology is worth, measured against the adverts themselves."""
+
+    def build(self, my_years: dict[str, float] | None = None) -> Analysis:
+        from collections import Counter
+
+        mine = my_years or {}
+        names = ("Linux", "Bash", "Git", "Docker")
+        demand = {
+            name: Demand(name=name, category="OS", demand=50.0,
+                         my_years=mine.get(name))
+            for name in names
+        }
+        # Four adverts, each wanting all four technologies, so the arithmetic
+        # is checkable by hand: one technology is a quarter of every advert.
+        fits = []
+        for index in range(4):
+            wanted = list(names)
+            have = [name for name in wanted if mine.get(name)]
+            fits.append(AdvertFit(
+                job_id=str(index), title="", company="", country="", mode="",
+                family="Other", level="Unstated", captured_at="",
+                wanted=wanted, have=have,
+                missing=[n for n in wanted if n not in have],
+            ))
+        return Analysis(demand=demand, families=Counter(), adverts=4,
+                        questions=0, fits=fits)
+
+    def test_a_quarter_of_every_advert_is_25_points(self):
+        step = self.build().learning_path(limit=1)[0]
+        self.assertEqual(step.gain, 25.0)
+        self.assertEqual(step.average_fit, 25.0)
+        self.assertEqual(step.adverts, 0)  # Demand counts were never populated
+
+    def test_the_path_reaches_a_full_match(self):
+        steps = self.build().learning_path()
+        self.assertEqual(len(steps), 4)
+        self.assertEqual(steps[-1].average_fit, 100.0)
+        self.assertEqual(steps[-1].total_unlocked, 4)
+
+    def test_nothing_crosses_the_bar_until_the_shortfall_closes(self):
+        # Three of four is 75%, still under the bar, so the first three steps
+        # unlock nothing at all and the fourth unlocks every advert at once.
+        # This is the half of the measure that is NOT order-independent.
+        steps = self.build().learning_path(bar=80)
+        self.assertEqual([step.unlocked for step in steps], [0, 0, 0, 4])
+        self.assertEqual([step.gain for step in steps], [25.0, 25.0, 25.0, 25.0])
+
+    def test_what_is_already_known_is_not_offered(self):
+        steps = self.build({"Linux": 5.0}).learning_path()
+        self.assertNotIn("Linux", [step.name for step in steps])
+        self.assertEqual(len(steps), 3)
+
+    def test_no_scored_adverts_means_no_path(self):
+        from collections import Counter
+
+        empty = Analysis(demand={}, families=Counter(), adverts=0, questions=0)
+        self.assertEqual(empty.learning_path(), [])
 
 
 class TestUnknownTerm(unittest.TestCase):

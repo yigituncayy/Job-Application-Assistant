@@ -70,10 +70,11 @@ _PROFICIENCY = re.compile(
 
 def reload_dictionary() -> None:
     """Pick up a dictionary the GUI has just written to."""
-    global TECHNOLOGIES, _PATTERNS, _ALIAS_WORDS
+    global TECHNOLOGIES, _PATTERNS, _ALIAS_WORDS, _ANCHOR_INDEX
     _reset_dictionary_cache()
     TECHNOLOGIES = technologies()
     _PATTERNS = None
+    _ANCHOR_INDEX = None  # derived from _PATTERNS, so it dies with it
     _ALIAS_WORDS = None
 
 
@@ -265,6 +266,26 @@ class RoleDemand:
 
 
 @dataclass
+class LearningStep:
+    """One technology, priced in adverts rather than in demand score."""
+
+    name: str
+    category: str
+    #: How many captured adverts ask for it at all.
+    adverts: int
+    #: Of those, the share that ask for it under a requirement heading.
+    must_share: float
+    #: Percentage points this adds to the average fit across the corpus.
+    gain: float
+    #: What the average fit becomes once it is learned.
+    average_fit: float
+    #: Adverts that cross the fit bar because of this step.
+    unlocked: int
+    #: Adverts above the bar once this step and every step above it are done.
+    total_unlocked: int
+
+
+@dataclass
 class CategoryScore:
     """A whole area of work, rolled up from the technologies inside it."""
 
@@ -308,6 +329,72 @@ class Analysis:
              if entry.demand and entry.shortfall == 0 and (entry.my_years or 0) > 0),
             key=lambda entry: -entry.demand,
         )[:limit]
+
+    def learning_path(self, limit: int = 10, bar: int = 80) -> list[LearningStep]:
+        """What each missing technology would be worth, in the order to take them.
+
+        The gap score ranks technologies by how loudly the market asks for
+        them. That is not the same question as *what happens to me if I learn
+        this*, and only a corpus of real adverts can answer the second one:
+        here it is measured against the adverts themselves, by re-scoring
+        every one of them as if the technology had been added.
+
+        Two numbers, because they say different things. ``gain`` is how many
+        points it adds to the average fit, which is exact and independent of
+        order - fit is linear in what you know, so learning A does not change
+        what B is worth. ``unlocked`` is how many adverts cross ``bar`` per
+        cent, which is NOT independent: an advert needs its whole shortfall
+        closed before it crosses, so this is counted cumulatively down the
+        list and depends on everything above it.
+        """
+        scored = [item for item in self.fits if item.scored]
+        if not scored:
+            return []
+        wanted = [set(item.wanted) for item in scored]
+        have = [set(item.have) for item in scored]
+        sizes = [len(group) for group in wanted]
+
+        def average() -> float:
+            return sum(len(h) / s for h, s in zip(have, sizes)) / len(scored) * 100
+
+        def crossing() -> int:
+            return sum(1 for h, s in zip(have, sizes) if len(h) / s * 100 >= bar)
+
+        missing = {
+            name for entry in self.demand.values()
+            if entry.demand and not (entry.my_years or 0)
+            for name in (entry.name,)
+        }
+        baseline, crossed = average(), crossing()
+        steps: list[LearningStep] = []
+        for _ in range(limit):
+            best, best_gain = "", 0.0
+            for name in missing:
+                gain = sum(
+                    1 / size for group, held, size in zip(wanted, have, sizes)
+                    if name in group and name not in held
+                )
+                if gain > best_gain:
+                    best, best_gain = name, gain
+            if not best:
+                break
+            missing.discard(best)
+            for group, held in zip(wanted, have):
+                if best in group:
+                    held.add(best)
+            entry = self.demand[best]
+            steps.append(LearningStep(
+                name=best,
+                category=entry.category,
+                adverts=entry.adverts,
+                must_share=entry.must_share,
+                gain=round(average() - baseline, 1),
+                average_fit=round(average(), 1),
+                unlocked=crossing() - crossed,
+                total_unlocked=crossing(),
+            ))
+            baseline, crossed = average(), crossing()
+        return steps
 
     def categories(self) -> list[CategoryScore]:
         """Demand and gap per area of work, strongest demand first.
@@ -436,19 +523,102 @@ def _compiled() -> dict[str, tuple[str, re.Pattern[str], tuple[str, ...]]]:
     return _PATTERNS
 
 
+_ANCHOR_INDEX: tuple[re.Pattern[str], dict[str, tuple[str, ...]], tuple[str, ...]] | None = None
+
+
+def _trie_pattern(words: list[str]) -> str:
+    """Collapse literals into one regex that shares their common prefixes.
+
+    A flat ``a|b|c|...`` alternation of 672 literals makes the engine retry
+    every branch at every character. The same words as a prefix trie are
+    matched in one pass, measured at ~20x on this corpus with identical
+    results. The optional ``?`` on a word that is also a prefix of a longer
+    one keeps matching greedy, so "azure devops" still wins over "azure".
+    """
+    root: dict = {}
+    for word in words:
+        node = root
+        for char in word:
+            node = node.setdefault(char, {})
+        node[""] = {}
+
+    def render(node: dict) -> str | None:
+        if not node or (len(node) == 1 and "" in node):
+            return None  # a leaf: the caller has already emitted its character
+        branches: list[str] = []
+        singles: list[str] = []
+        terminal = False
+        for char, child in sorted(node.items()):
+            if char == "":
+                terminal = True
+                continue
+            rendered = render(child)
+            if rendered is None:
+                singles.append(re.escape(char))
+            else:
+                branches.append(re.escape(char) + rendered)
+        if singles:
+            branches.append(singles[0] if len(singles) == 1
+                            else "[" + "".join(singles) + "]")
+        body = branches[0] if len(branches) == 1 else "(?:" + "|".join(branches) + ")"
+        # The ? has to cover the whole continuation, not just its last atom:
+        # "azure\ (?:ad|devops)?" makes the SPACE mandatory and matches
+        # "azure " for a word that is only ever "azure".
+        return "(?:" + body + ")?" if terminal else body
+
+    return render(root) or r"(?!)"
+
+
+def _anchor_index():
+    """One literal scan that says which entries are worth testing properly.
+
+    Asking each entry "is any of your anchors in this line?" is a substring
+    search per anchor per entry per line - on a 400-advert corpus that was
+    23 million of them and two thirds of the whole analysis. The anchors are
+    literals, so one trie finds all of them in a single pass, and only the
+    handful of entries it names then run their real pattern.
+    """
+    global _ANCHOR_INDEX
+    if _ANCHOR_INDEX is None:
+        owners: dict[str, set[str]] = {}
+        always: list[str] = []
+        for name, (_, _, anchors) in _compiled().items():
+            if not anchors:
+                always.append(name)  # no usable literal: it always has to run
+                continue
+            for anchor in anchors:
+                owners.setdefault(anchor, set()).add(name)
+        # The scan is non-overlapping, so "azure devops" consumes the "azure"
+        # inside it and Azure would never be proposed for an advert that only
+        # says "Azure DevOps". A nested anchor therefore hands its entries to
+        # every anchor that contains it, and the real patterns decide.
+        original = {anchor: set(names) for anchor, names in owners.items()}
+        for short, names in original.items():
+            for long in owners:
+                if long != short and short in long:
+                    owners[long] |= names
+        _ANCHOR_INDEX = (
+            re.compile(_trie_pattern(list(owners))),
+            {anchor: tuple(sorted(names)) for anchor, names in owners.items()},
+            tuple(always),
+        )
+    return _ANCHOR_INDEX
+
+
 def find_technologies(text: str) -> set[str]:
     """Canonical technology names mentioned in ``text``."""
     body = re.sub(r"\s+", " ", str(text or ""))
     if not body:
         return set()
     low = body.casefold()
-    found = set()
-    for name, (_, pattern, anchors) in _compiled().items():
-        if anchors and not any(anchor in low for anchor in anchors):
-            continue
-        if pattern.search(body):
-            found.add(name)
-    return found
+    scanner, owners, always = _anchor_index()
+    candidates = set(always)
+    for match in scanner.finditer(low):
+        candidates.update(owners[match.group(0)])
+    if not candidates:
+        return set()
+    compiled = _compiled()
+    return {name for name in candidates if compiled[name][1].search(body)}
 
 
 def title_family(title: str, body: str = "") -> str:
@@ -478,15 +648,27 @@ def title_family(title: str, body: str = "") -> str:
     return best
 
 
-def seniority(title: str) -> str:
-    """Junior / senior / lead, as the title states it. "Orta" when it does not."""
+def seniority(title: str, years_asked: float | None = None) -> str:
+    """The level the advert states, or the one its years imply.
+
+    Most IT titles say nothing: "System Engineer" is 91% of this corpus, and
+    calling all of them "Mid" was a claim the title never made. So a silent
+    title falls back to the years the advert asks for -- which the section
+    reader has already extracted -- and only says "Unstated" when there is
+    nothing to go on at all.
+    """
     low = re.sub(r"\s+", " ", str(title or "")).casefold()
-    if not low:
-        return "Belirsiz"
     for label, marker in SENIORITY:
-        if re.search(marker, low):
+        if low and re.search(marker, low):
             return label
-    return "Orta"
+    if years_asked is not None:
+        if years_asked >= 7:
+            return "Senior"
+        if years_asked >= 4:
+            return "Mid"
+        if years_asked >= 1:
+            return "Junior"
+    return "Unstated"
 
 
 def category_label(category: str) -> str:
@@ -534,7 +716,51 @@ def location_country(location: str) -> str:
         tail, re.I,
     ):
         return ""
+    # "Toronto, ON" and "Austin, TX" end at a subdivision, not a country, and
+    # 16 Ontario adverts were being counted as a country called "ON".
+    country = _SUBDIVISIONS.get(tail.upper())
+    if country:
+        return country
+    # Anything else this short is an abbreviation nobody has taught us; a
+    # country invented from one would be counted alongside the real ones.
+    if len(tail) <= 3 and tail.upper() == tail:
+        return ""
     return tail
+
+
+#: The subdivision codes LinkedIn writes instead of a country. Only the two
+#: countries whose listings do this; everywhere else names the country itself.
+_SUBDIVISIONS: dict[str, str] = {
+    code: "Canada" for code in
+    ("AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT")
+} | {
+    code: "United States" for code in
+    ("AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID",
+     "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS",
+     "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK",
+     "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV",
+     "WI", "WY", "DC")
+} | {
+    # Countries whose own abbreviation is short enough to be mistaken for one.
+    "UK": "United Kingdom", "GB": "United Kingdom",
+    "US": "United States", "USA": "United States",
+    "UAE": "United Arab Emirates",
+}
+
+
+_SECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] | None = None
+
+
+def _section_patterns() -> tuple[tuple[str, re.Pattern[str]], ...]:
+    """One compiled alternation per bucket, instead of ~120 `re.search` calls
+    against every line of every advert."""
+    global _SECTION_PATTERNS
+    if _SECTION_PATTERNS is None:
+        _SECTION_PATTERNS = tuple(
+            (bucket, re.compile("|".join(markers)))
+            for bucket, markers in _SECTION_RULES
+        )
+    return _SECTION_PATTERNS
 
 
 def _bucket_for(line: str) -> str | None:
@@ -542,8 +768,8 @@ def _bucket_for(line: str) -> str | None:
     low = line.strip().casefold()
     if not low or len(low) > 90 or low.endswith((".", ";", ",")):
         return None
-    for bucket, markers in _SECTION_RULES:
-        if any(re.search(marker, low) for marker in markers):
+    for bucket, pattern in _section_patterns():
+        if pattern.search(low):
             return bucket
     return None
 
@@ -638,7 +864,9 @@ def languages_in(text: str) -> set[str]:
 _CANDIDATE_RE = re.compile(
     r"(?<![\w/.+#-])("
     r"\.[A-Za-z]{2,10}"                                    # .NET
-    r"|[A-Za-z][A-Za-z0-9]*(?:[./+#-][A-Za-z0-9]{1,10})+"  # TCP/IP, S/4HANA, Log4j
+    # TCP/IP, S/4HANA, Log4j - and German compounds, which run long:
+    # at ten characters "IT-Infrastruktur" was mined as "IT-Infrastruk".
+    r"|[A-Za-z][A-Za-z0-9]*(?:[./+#-][A-Za-z0-9]{1,20})+"
     r"|[A-Z]{2,7}[0-9]{0,3}"                               # ITIL, K8S, SAP
     r"|[A-Z][a-z]+[A-Z][A-Za-z]*"                          # NetBackup, OpenShift
     r"|[A-Z][a-z]{2,15}"                                   # Vault, Oracle, Grafana
@@ -693,6 +921,9 @@ _MINER_STOPWORDS = frozenset(
     integration automation desktop stack tasks duties profile candidate ability
     open close produce respond programming retail wholesale finance banking
     healthcare pharma energy telecom manufacturing consulting agency startup
+    hands powered foundation privacy linkedin xing indeed glassdoor ict it ai
+    eur usd gbp cad chf pln sek nok dkk try huf ron czk
+    ral rga fte mbo kpi kpis okr sop faq eta pto
     """.split()
 )
 
@@ -768,6 +999,12 @@ def _candidate_terms(text: str, ignore: str = "") -> dict[str, str]:
             if (low in _MINER_STOPWORDS or singular in _MINER_STOPWORDS
                     or low in blocked or low in aliases or singular in aliases):
                 continue
+            # The alias words above are a cheap approximation; the dictionary
+            # itself is the authority, and since the anchor index made a lookup
+            # cheap there is no reason to keep guessing. "HTTP" is covered by
+            # Routing & Switching and has no business being suggested.
+            if find_technologies(token):
+                continue
             body = token.lstrip(".")
             marked = any(ch in body for ch in "./+#-") or any(ch.isdigit() for ch in body)
             allcaps = body.isupper() and not marked
@@ -789,6 +1026,12 @@ def _candidate_terms(text: str, ignore: str = "") -> dict[str, str]:
                     for part in parts
                 ):
                     continue
+                # "IT-Infrastruktur", "AI-powered", "Hands-on": a compound whose
+                # first half is an ordinary word is that language's way of
+                # writing a noun, not somebody's product. A real one leads with
+                # the distinctive half - Log4j, TCP/IP, S/4HANA.
+                if len(parts) == 2 and parts[0] in _MINER_STOPWORDS:
+                    continue
             elif not camel:
                 # An ordinary capitalised word needs company to be believable.
                 if heading or not near_tech:
@@ -808,11 +1051,14 @@ def mine_unknown_terms(
     ``adverts`` is ``(body, title, company)``.  The advert's own title and
     company name are excluded so employer names do not fill the list.
 
-    The bar rises with the corpus: with a dozen adverts a single sighting is
-    all there is, with hundreds a term has to keep coming back to be worth
-    reading.  Terms the user has dismissed never come back at all.
+    The bar rises with the corpus, but slowly and with a ceiling: at one
+    sighting per 25 adverts a 400-advert corpus demanded 16, and surfaced six
+    candidates out of hundreds of real terms. The list is capped at ``limit``
+    and sorted by frequency, so the cap does the filtering; the threshold only
+    has to keep single accidents out.  Terms the user has dismissed never come
+    back at all.
     """
-    minimum = minimum or max(1, len(adverts) // 25)
+    minimum = minimum or min(4, max(1, len(adverts) // 40))
     dismissed = ignored_terms()
     counts: Counter = Counter()
     examples: dict[str, str] = {}
@@ -1075,7 +1321,6 @@ def collect() -> Analysis:
                 location = location or fallback[2]
         corpus.append((str(body), str(title), str(company)))
         family = title_family(title, body)
-        level = seniority(title)
         country = str(stored_country).strip()
         if country.casefold() in _NON_COUNTRIES:
             country = location_country(location)
@@ -1085,11 +1330,14 @@ def collect() -> Analysis:
         if mode:
             modes[mode] += 1
         advert_families[family] += 1
-        levels[level] += 1
         for language in languages_in(body):
             languages[language] += 1
 
         buckets, years, asked_years = read_advert(body)
+        # The years the advert asks for are read out of its body, so the level
+        # can only be decided once that has happened.
+        level = seniority(title, asked_years)
+        levels[level] += 1
         # The title is a requirement in its own right: "Kubernetes Engineer".
         for name in find_technologies(title):
             buckets.setdefault(name, "required")

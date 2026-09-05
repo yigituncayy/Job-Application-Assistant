@@ -261,6 +261,51 @@ def _fit_table(fits: list[AdvertFit]) -> str:
     return _table("fits", head, "".join(body), filterable=True)
 
 
+def _learning_table(analysis: Analysis) -> str:
+    """What each missing technology is worth in adverts, not in demand score."""
+    steps = analysis.learning_path()
+    scored = [item for item in analysis.fits if item.scored]
+    if not steps or not scored:
+        return ('<p class="note">Teknolojinin kaç ilan açtığını ölçmek için '
+                "henüz yeterli sayıda puanlanmış ilan yok.</p>")
+    start = round(sum(item.fit for item in scored) / len(scored), 1)
+    above = sum(1 for item in scored if item.fit >= 80)
+    top = max(step.gain for step in steps) or 1
+    body = []
+    for index, step in enumerate(steps, 1):
+        cls = "t-ok" if step.unlocked >= 10 else ("t-mid" if step.unlocked else "t-dim")
+        body.append(
+            f'<tr><td class="num">{index}</td><td>{_esc(step.name)}</td>'
+            f'<td class="small">{_esc(category_label(step.category))}</td>'
+            f'<td class="num">{step.adverts}</td>'
+            f'<td class="num">{round(step.must_share * 100)}%</td>'
+            f'<td class="num">+{step.gain:g}</td>'
+            f'<td data-sort="{step.gain}">{_bar(step.gain, top, "var(--bar)")}</td>'
+            f'<td class="num">{step.average_fit:g}%</td>'
+            f'<td class="num"><span class="tag {cls}">'
+            f'{("+" + str(step.unlocked)) if step.unlocked else "—"}</span></td>'
+            f'<td class="num">{step.total_unlocked}</td></tr>'
+        )
+    head = ("<th>#</th><th>Teknoloji</th><th>Alan</th><th>İlan</th><th>Zorunlu</th>"
+            "<th>Katkı</th><th></th><th>Ortalama uyum</th><th>%80'i geçen</th>"
+            "<th>Toplam</th>")
+    return (
+        _table("learning", head, "".join(body))
+        + f'<p class="note">{len(scored)} puanlanan ilan, ortalama uyum '
+        f"<b>%{start}</b>, bunların <b>{above}</b> tanesi zaten %80 ve üzeri. "
+        f"Listedeki {len(steps)} teknolojinin hepsi öğrenilirse ortalama uyum "
+        f"<b>%{steps[-1].average_fit:g}</b>, %80'i geçen ilan sayısı "
+        f"<b>{steps[-1].total_unlocked}</b> olur.<br>"
+        "Bu tablo talep skorunu değil, <b>yakalanan ilanların kendisini</b> "
+        "ölçer: her ilan, o teknoloji sendeymiş gibi yeniden puanlanır. "
+        "<b>Katkı</b> ortalama uyuma eklediği puandır ve sıradan bağımsızdır. "
+        "<b>%80'i geçen</b> ise kümülatiftir — bir ilanın eşiği aşması için "
+        "eksiklerinin tamamının kapanması gerekir, o yüzden üstündeki "
+        "satırlara bağlıdır. Zaten bildiğin ama hiçbir yere yazmadığın bir "
+        "satır burada bilmediğin biri gibi görünür; öyleyse ucuz çözüm CV.</p>"
+    )
+
+
 def _category_table(rows: list[CategoryScore]) -> str:
     """Where whole areas of work stand, not one technology at a time."""
     if not rows:
@@ -448,6 +493,19 @@ def _payload(analysis: Analysis) -> dict:
         "levels": dict(analysis.levels),
         "advert_families": dict(analysis.advert_families),
         "families": dict(analysis.families),
+        "learning_path": [
+            {
+                "name": step.name,
+                "category": step.category,
+                "adverts": step.adverts,
+                "must_share": round(step.must_share, 3),
+                "gain": step.gain,
+                "average_fit": step.average_fit,
+                "unlocked": step.unlocked,
+                "total_unlocked": step.total_unlocked,
+            }
+            for step in analysis.learning_path()
+        ],
         "unknown_terms": [
             {"term": item.term, "adverts": item.adverts,
              "example": item.example, "context": item.context}
@@ -524,8 +582,9 @@ def build_report(
 sorulardan üretildi &middot; {stamp} &middot; başlıklara tıklayarak sıralayabilirsin</div>
 
 <nav>
+  <a href="#sira">Öğrenme sırası</a>
   <a href="#alanlar">Alan kırılımı</a>
-  <a href="#plan">Öğrenme planı</a>
+  <a href="#plan">Açık listesi</a>
   <a href="#guclu">Güçlü yönlerin</a>
   <a href="#zorunlu">Zorunlu mu, artı mı</a>
   <a href="#uyum">İlan uyumu</a>
@@ -534,6 +593,9 @@ sorulardan üretildi &middot; {stamp} &middot; başlıklara tıklayarak sıralay
 </nav>
 
 {_summary(analysis)}
+
+<h2 id="sira">Hangi sırayla öğrenmeli</h2>
+{_learning_table(analysis)}
 
 <h2 id="alanlar">Alan alan nerede duruyorsun</h2>
 {_category_table(analysis.categories())}
