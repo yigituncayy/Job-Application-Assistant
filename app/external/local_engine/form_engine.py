@@ -5215,6 +5215,18 @@ class FormEngine:
                     if(Number.isFinite(cursorAbsTop)
                        && el.getBoundingClientRect().top + window.scrollY
                           > cursorAbsTop + 12) continue;
+                    // THE CURSOR FIELD BELONGS TO THE ORDERED PASS.
+                    //
+                    // The boundary above is inclusive, so the very field the
+                    // ordered loop was about to answer got rescued here first
+                    // and then answered again a moment later. Every contact
+                    // field was written twice, and each write paid for its own
+                    // full rescan: "[CONTACT-RESCUE] first_name ... /
+                    // [PROFILE-FIRST] first_name: Yigit" back to back, four
+                    // times over, before the first real question was reached.
+                    if(cursorNode && (el===cursorNode
+                       || el.contains?.(cursorNode)
+                       || cursorNode.contains?.(el))) continue;
                     const type=norm(el.getAttribute('type'));
                     const ac=norm(el.getAttribute('autocomplete'));
                     const ownLabel=norm(nearbyText(el));
@@ -5489,6 +5501,18 @@ class FormEngine:
                     if(Number.isFinite(cursorAbsTop)
                        && el.getBoundingClientRect().top + window.scrollY
                           > cursorAbsTop + 12) continue;
+                    // THE CURSOR FIELD BELONGS TO THE ORDERED PASS.
+                    //
+                    // The boundary above is inclusive, so the very field the
+                    // ordered loop was about to answer got rescued here first
+                    // and then answered again a moment later. Every contact
+                    // field was written twice, and each write paid for its own
+                    // full rescan: "[CONTACT-RESCUE] first_name ... /
+                    // [PROFILE-FIRST] first_name: Yigit" back to back, four
+                    // times over, before the first real question was reached.
+                    if(cursorNode && (el===cursorNode
+                       || el.contains?.(cursorNode)
+                       || cursorNode.contains?.(el))) continue;
                     const placeholder=clean(el.getAttribute('placeholder')||'');
                     const value=clean(el.value || (el.isContentEditable ? el.innerText : ''));
                     if(value && !placeholderLike(value,placeholder)) continue;
@@ -9649,6 +9673,10 @@ class FormEngine:
                     role,
                     identity,
                     valid:Boolean(nativeValid && !ariaInvalid),
+                    // Reported apart so the caller can tell the BROWSER's
+                    // verdict from the framework's own bookkeeping.
+                    nativeValid:Boolean(nativeValid),
+                    ariaInvalid:Boolean(ariaInvalid),
                     validationMessage,
                     selectedValues,
                     selectedCount:selectedValues.length,
@@ -9915,6 +9943,42 @@ class FormEngine:
         # Real browser validation still wins. A correct-looking value with a
         # field-specific native validity failure must be repaired, not accepted.
         if not bool(state.get("valid", True)):
+            # A FRAMEWORK'S aria-invalid IS NOT THE BROWSER'S VERDICT.
+            #
+            # Greenhouse marks Email required the moment the form is touched
+            # and clears that flag only on its own next validation pass. The
+            # box then held candidate@example.com, React's own state held it
+            # too, checkValidity() was true -- and the run still declared the
+            # field unrecoverable, spent three AI rounds on it and stopped for
+            # manual intervention, twice.
+            #
+            # So: when the browser is satisfied and only the page's flag is
+            # not, settle the control once and re-read it. If the value is
+            # still what we wrote, the flag is stale. Genuine errors survive
+            # this: checkValidity() failures return False as before, and the
+            # page-level coverage gate still reads the visible error text.
+            if not bool(state.get("nativeValid", True)):
+                return False
+            try:
+                target = self.field_locator(field.key)
+                if target.count():
+                    try:
+                        target.press("Tab")
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_live_field_matches.settle")
+                    self.page.wait_for_timeout(120)
+                    state2 = self._live_control_state(field)
+                    if state_matches(state2):
+                        if bool(state2.get("valid", True)):
+                            return True
+                        obs.event(
+                            "field.stale_aria_invalid_accepted",
+                            label=str(field.label or "")[:120],
+                            kind=str(field.kind or ""),
+                        )
+                        return True
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_live_field_matches.stale_invalid")
             return False
         return True
 
