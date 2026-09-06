@@ -587,6 +587,40 @@ class AnswerEngine:
     #: alias and aliases are matched as bare substrings, so every question
     #: containing the word "Canada" was filed as a skill question -- which
     #: cost it the per-country scope that a legal-status answer must have.
+    #: Asks how the applicant came across this posting. The bot is applying
+    #: through LinkedIn Easy Apply, so LinkedIn is the truthful answer and
+    #: there is nothing here for a model to guess at.
+    APPLICATION_SOURCE_MARKERS = (
+        "how did you find out about this", "how did you find this",
+        "how did you hear about this", "how did you hear about us",
+        "how did you learn about this", "where did you hear about",
+        "where did you find this", "how did you come across",
+        "source of application", "referral source", "how did you find us",
+    )
+
+    #: Asks about a personal connection INSIDE the hiring company.
+    COMPANY_CONNECTION_MARKERS = (
+        "family member", "family members", "friends who work",
+        "friend who works", "relatives", "relative who works",
+        "household member", "anyone with whom you have a close",
+        "personal relationship with", "know anyone who works",
+        "do you know any current employee",
+    )
+
+    #: Asks whether the applicant has worked for the hiring company before.
+    FORMER_EMPLOYEE_MARKERS = (
+        "ever been employed by", "ever worked for", "ever worked at",
+        "previously been employed", "previously worked for",
+        "previously worked at", "former employee", "past employee",
+        "previously employed by", "are you a rehire", "boomerang",
+    )
+
+    #: Willingness to supply references LATER. Not a request for their names.
+    REFERENCE_WILLINGNESS_MARKERS = (
+        "willing to provide", "able to provide", "provide at least",
+        "agree to provide", "can you provide",
+    )
+
     LEGAL_STATUS_MARKERS = (
         "authorized to work", "authorised to work", "authorization to work",
         "entitled to work", "right to work", "legally able to work",
@@ -693,7 +727,9 @@ class AnswerEngine:
                 )
                 return compatible
 
-        if self._is_experience_question(label):
+        if self._is_experience_question(label) and not self._wants_prose(
+            question, label
+        ):
             experience = self._experience_answer(
                 question,
                 job,
@@ -1105,6 +1141,59 @@ class AnswerEngine:
         )
         return str(amount)
 
+    @staticmethod
+    def _application_source_option(question: Question) -> str:
+        """LinkedIn, in whatever wording this particular list offers it.
+
+        Every one of these forms is reached through LinkedIn Easy Apply, so
+        the honest answer is always the same; only the label changes.
+        """
+        wanted = ("linkedin", "linked in")
+        for option in list(question.options or []):
+            if any(w in normalize_text(option) for w in wanted):
+                return str(option)
+        # A list with no LinkedIn row is answered by whoever knows the site,
+        # not by picking the least wrong neighbour.
+        return "" if question.options else "LinkedIn"
+
+    @staticmethod
+    def _worked_for_company(company: str) -> bool | None:
+        """Has the applicant ever worked for this employer?
+
+        None when the record cannot answer -- an empty company name or no work
+        history at all -- so the caller falls through instead of declaring
+        something it does not know.
+        """
+        wanted = normalize_text(company)
+        if not wanted:
+            return None
+        try:
+            from app.easy_ai import _applicant_profile
+
+            history = list(_applicant_profile().get("work_experience") or [])
+        except Exception:  # noqa: BLE001 - no record, no declaration
+            return None
+        if not history:
+            return None
+
+        employers = [
+            normalize_text(str(entry.get("company") or ""))
+            for entry in history
+            if isinstance(entry, dict)
+        ]
+        employers = [name for name in employers if name]
+        if not employers:
+            return None
+
+        # A first word is enough to recognise an employer the applicant has
+        # actually worked for, and short enough not to collide: "Contoso"
+        # matches "Contoso A.S.".
+        for name in employers:
+            head = name.split()[0]
+            if len(head) >= 4 and (head in wanted or wanted.split()[0] == head):
+                return True
+        return False
+
     def _preset_answer(
         self,
         label: str,
@@ -1116,6 +1205,34 @@ class AnswerEngine:
         # Contact information is normally already filled by LinkedIn.
         if any(x in q for x in ("email address", "e posta", "phone number", "mobile phone")):
             return None
+
+        # How the applicant came across this posting. The bot is applying
+        # through LinkedIn Easy Apply, so this is a fact about the run, not a
+        # question anyone needs to guess at -- it was reaching the model, which
+        # correctly refused to invent one, and then stopping the run.
+        if self._contains_any(q, self.APPLICATION_SOURCE_MARKERS):
+            source = self._application_source_option(question)
+            if source:
+                return source
+
+        # A connection inside the hiring company. The applicant has none, at
+        # any employer, and said so.
+        if self._contains_any(q, self.COMPANY_CONNECTION_MARKERS):
+            return "No"
+
+        # Worked here before? Only the applicant's own work history can answer
+        # that, and it is a false declaration either way round.
+        if self._contains_any(q, self.FORMER_EMPLOYEE_MARKERS):
+            worked_here = self._worked_for_company(job.company)
+            if worked_here is not None:
+                return "Yes" if worked_here else "No"
+
+        # Willing to supply references LATER. Naming them is a private detail
+        # and still goes to the applicant.
+        if self._contains_any(q, self.REFERENCE_WILLINGNESS_MARKERS) and (
+            self._contains_any(q, ("reference", "referee", "referans"))
+        ):
+            return "Yes"
 
         if self._contains_any(q, self.SALARY_MARKERS):
             if self._contains_any(q, self.SALARY_DAILY_MARKERS):
@@ -1416,8 +1533,10 @@ class AnswerEngine:
     def _semantic_key(
         self,
         label: str,
+        question: Question | None = None,
     ) -> str:
         q = normalize_text(label)
+        prose_probe = question or Question(label=label, field_type="", options=[])
 
         # Aynı teknoloji farklı dilde veya farklı cümleyle sorulsa bile
         # tek global kategoriye bağlanır.
@@ -1447,6 +1566,17 @@ class AnswerEngine:
             skill_key
             and not self._contains_any(q, self.SALARY_MARKERS)
             and not self._contains_any(q, self.LEGAL_STATUS_MARKERS)
+            # "Have you ever been employed by Cornerstone Building Brands or
+            # any of its affiliated Brands (Mitten, Ply Gem Canada, TruBilt
+            # Doors, North Star Windows, ...)?" was filed under
+            # semantic::skill::windows_server -- because the company is called
+            # North Star WINDOWS -- and answered "Yes" from the applicant's
+            # Windows Server experience. A question about the employer is
+            # never a question about a technology.
+            and not self._wants_prose(prose_probe, label)
+            and not self._contains_any(q, self.FORMER_EMPLOYEE_MARKERS)
+            and not self._contains_any(q, self.COMPANY_CONNECTION_MARKERS)
+            and not self._contains_any(q, self.APPLICATION_SOURCE_MARKERS)
         ) and (
             self._is_experience_question(label)
             or any(marker in q for marker in technical_markers)
@@ -1654,6 +1784,30 @@ class AnswerEngine:
         "hoeveel jaar", "ile lat", "antal ar",
     )
 
+    @staticmethod
+    def _wants_prose(question: Question, label: str) -> bool:
+        """True when this control expects a written answer, not a value.
+
+        A live Lever form asked "Do you have experience supporting users with
+        MacOS operating systems? If so, please elaborate" in a TEXTAREA. The
+        label names a technology, so the question went down the skill path and
+        was answered "Yes" -- a one-word reply in a box the size of a
+        paragraph, sent to a real employer. The control's own shape settles
+        this before any wording does.
+        """
+        if question.options:
+            return False
+        if str(question.field_type or "").casefold() in {
+            "textarea", "multiline", "long_text",
+        }:
+            return True
+        try:
+            from app.easy_ai import _is_open_ended
+
+            return _is_open_ended(label, str(question.field_type or ""), None)
+        except Exception:  # noqa: BLE001 - the shape test above still stands
+            return False
+
     def _stored_answer_fits(self, answer: str, label: str, question: Question) -> bool:
         """Can this remembered answer actually satisfy this question?
 
@@ -1663,6 +1817,12 @@ class AnswerEngine:
         """
         value = str(answer or "").strip()
         if not value:
+            return False
+
+        # A remembered "Yes" is a perfectly good answer to the yes/no question
+        # it was given to, and no answer at all to the paragraph box that
+        # happens to mention the same technology.
+        if self._wants_prose(question, label) and len(value.split()) < 8:
             return False
 
         options = [str(x) for x in list(question.options or []) if str(x).strip()]

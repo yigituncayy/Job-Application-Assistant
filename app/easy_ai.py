@@ -54,13 +54,16 @@ _SYSTEM_PROMPT = (
     "4. Prefer a usable answer over UNKNOWN. Reply UNKNOWN only when the\n"
     "   question asks for a private detail no one could infer - a document\n"
     "   number, a reference's name, a password.\n"
-    "5. An open question (describe, explain, tell us, why, an example) wants\n"
-    "   PROSE, not a value. Write it in the applicant own voice, first\n"
-    "   person, concrete and specific: name the systems and tools the FACTS\n"
-    "   list, describe a plausible situation from that exact experience, say\n"
-    "   what was done and what the outcome was. Never answer such a question\n"
-    "   with UNKNOWN - the FACTS always contain enough to write from. Respect\n"
-    "   any word limit the question states.\n"
+    "5. When the prompt says THIS BOX WANTS A PARAGRAPH, a one-word answer\n"
+    "   is WRONG. 'Yes' in a box that asked you to elaborate is the single\n"
+    "   most common failure here. Write 4-8 sentences in the applicant own\n"
+    "   voice, first person, concrete and specific: name the systems and\n"
+    "   tools the FACTS list, describe a real situation from that exact\n"
+    "   experience, say what was done and what the outcome was. If the\n"
+    "   question asks a yes/no and THEN asks you to elaborate, open with the\n"
+    "   yes/no in a full sentence and spend the rest on the detail. Never\n"
+    "   answer such a question with UNKNOWN - the FACTS always contain\n"
+    "   enough to write from. Respect any word limit the question states.\n"
     "6. PRECEDENT lines are answers the applicant themselves gave before.\n"
     "   When one matches this question, stay consistent with it.\n"
     "\n"
@@ -119,6 +122,13 @@ _OPEN_ENDED_MARKERS = (
     "what makes you", "how would you", "how do you approach", "walk us through",
     "give an example", "provide an example", "share an example", "in your own words",
     "what interests you", "motivation", "cover letter", "anything else",
+    # "Do you have experience supporting users with MacOS? If so, please
+    # elaborate" is a textarea on a live Lever form and it was answered "Yes".
+    # These are the wordings that ask a yes/no and then ask for the story.
+    "elaborate", "if so, please", "if yes, please", "please specify",
+    "please provide details", "provide details", "please detail",
+    "in what capacity", "what was your role", "briefly describe",
+    "let us know", "share your", "your thoughts", "comments",
 )
 
 
@@ -157,38 +167,83 @@ def _answer_char_budget(label: str, field_type: str) -> int:
     return 300
 
 
-def _load_provider() -> Any:
-    """Build the fast provider once. Returns None when AI is unavailable."""
+#: The order Easy Apply asks its routes in, borrowed wholesale from the
+#: external engine: no two CONSECUTIVE entries bill the same account, so the
+#: route after a 429 belongs to somebody else and answers immediately.
+#: A prose box leads with the strong long-context models, because a paragraph
+#: is where a small model is most outclassed.
+_VALUE_ROLES = (
+    "fast", "gemini", "heavy", "openrouter", "nvidia", "gemini_lite",
+    "qwen", "cloudflare", "compound", "local_backup",
+)
+_PROSE_ROLES = (
+    "heavy", "openrouter", "gemini", "nvidia", "gemini_lite", "qwen",
+    "fast", "cloudflare", "compound", "local_backup",
+)
+
+
+def _load_providers() -> list[tuple[str, Any]]:
+    """Every configured route, in cascade order. Empty when AI is off.
+
+    Easy Apply used to hold ONE provider built with ``max_retries=0``, so a
+    single Groq rate limit sent every remaining question of the run to the
+    terminal -- while five other accounts sat configured and idle.
+    """
     global _PROVIDER
     if _PROVIDER is not None:
-        return _PROVIDER or None
+        return list(_PROVIDER or [])
     try:
         raw = json.loads(_EXTERNAL_CONFIG.read_text(encoding="utf-8"))
         section = dict(raw.get("ai") or {})
-        if not section.get("enabled"):
+        if not section.get("enabled") or not bool(
+            section.get("easy_apply_answers", True)
+        ):
             _PROVIDER = False
-            return None
-        if not bool(section.get("easy_apply_answers", True)):
-            _PROVIDER = False
-            return None
+            return []
 
         from app.external.local_engine.ai.config import load_ai_config
-        from app.external.local_engine.ai.provider import OpenAICompatibleProvider
+        from app.external.local_engine.ai.provider import build_provider_factory
 
         config = load_ai_config(section)
-        model = None
-        for key in ("groq_qwen", "groq_gpt_oss_120b", "local_qwen"):
-            model = config.models.get(key)
-            if model is not None:
-                break
-        if model is None:
-            _PROVIDER = False
-            return None
-        _PROVIDER = OpenAICompatibleProvider(model, max_retries=0)
-        return _PROVIDER
+        factory = build_provider_factory(config)
+
+        built: list[tuple[str, Any]] = []
+        seen: set[str] = set()
+        for role in _VALUE_ROLES:
+            model = None
+            try:
+                model = config.model_for(role)
+            except Exception:  # noqa: BLE001 - an unconfigured role is normal
+                model = None
+            if model is None:
+                continue
+            key = str(getattr(model, "model", "") or role)
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                built.append((role, factory(role, model)))
+            except Exception:  # noqa: BLE001 - a dead route is simply absent
+                continue
+
+        _PROVIDER = built or False
+        return list(built)
     except Exception:  # noqa: BLE001 - AI is strictly optional
         _PROVIDER = False
-        return None
+        return []
+
+
+def _ordered_providers(open_ended: bool) -> list[tuple[str, Any]]:
+    """The cascade for this field type."""
+    providers = {role: provider for role, provider in _load_providers()}
+    order = _PROSE_ROLES if open_ended else _VALUE_ROLES
+    return [(role, providers[role]) for role in order if role in providers]
+
+
+def _load_provider() -> Any:
+    """Back-compat: the first configured route, or None."""
+    providers = _load_providers()
+    return providers[0][1] if providers else None
 
 
 _APPLICANT_PROFILE = _PROJECT_ROOT / "app" / "external" / "profile.json"
@@ -511,6 +566,57 @@ def _match_option(answer: str, options: list[str]) -> str:
     return ""
 
 
+def _whole_sentences(answer: str, budget: int) -> str:
+    """``answer`` cut back to the last sentence that fits, or "" if none does."""
+    text = str(answer or "").strip()
+    if not text:
+        return ""
+    if len(text) <= budget and text.endswith((".", "!", "?", "…")):
+        return text
+
+    kept = ""
+    for match in re.finditer(r"[^.!?…]*[.!?…]+[\s\"')\]]*", text):
+        candidate = text[: match.end()].rstrip()
+        if len(candidate) > budget:
+            break
+        kept = candidate
+    # Nothing ended cleanly inside the budget: better to ask than to submit a
+    # fragment.
+    return kept
+
+
+def _parse_answer(content: str) -> str:
+    """The answer out of a reply, whether or not the model honoured the JSON."""
+    answer = ""
+    try:
+        match = re.search(r"\{.*\}", content, re.S)
+        if match:
+            answer = str(json.loads(match.group(0)).get("answer") or "").strip()
+    except Exception:  # noqa: BLE001
+        answer = ""
+    if not answer:
+        # Some models answer in bare text despite the JSON instruction.
+        answer = str(content or "").strip().strip('"')
+    if answer.strip().casefold() in {"unknown", "n/a", "none of the above", ""}:
+        return ""
+    return answer
+
+
+#: What a prose box must never receive.
+_NOT_PROSE = {
+    "yes", "no", "y", "n", "true", "false", "evet", "hayir", "hayır",
+    "n/a", "na", "none", "yok", "var", "ok",
+}
+
+
+def _is_not_prose(answer: str) -> bool:
+    """A one-word or bare-boolean reply to a question that asked for a story."""
+    text = re.sub(r"[^\w\s]", " ", str(answer or "")).strip()
+    if text.casefold() in _NOT_PROSE:
+        return True
+    return len(text.split()) < 8
+
+
 def suggest_answer(
     *,
     label: str,
@@ -521,9 +627,12 @@ def suggest_answer(
     title: str = "",
     location: str = "",
 ) -> str:
-    """One bounded attempt. Returns "" whenever the user must be asked."""
-    provider = _load_provider()
-    if provider is None or not str(label or "").strip():
+    """Ask the cascade until one route answers usably.
+
+    Returns "" only when every configured route is spent -- then the user is
+    asked, exactly as before.
+    """
+    if not str(label or "").strip():
         return ""
 
     facts = _facts_block(profile or {}, location)
@@ -566,35 +675,44 @@ def suggest_answer(
     if open_ended:
         limit = _stated_word_limit(label)
         parts.append(
-            "This box expects a written answer in the applicant own voice"
-            + (f", at most {limit} words." if limit else ", a short paragraph.")
+            "THIS BOX WANTS A PARAGRAPH, not a value. Write it in the "
+            "applicant own voice, first person"
+            + (
+                f", at most {limit} words."
+                if limit
+                else ", 4-8 sentences. A bare 'Yes' is not an answer here."
+            )
         )
     user_prompt = "\n".join(parts)
 
-    try:
-        result = provider.complete(
-            [
-                {"role": "system", "content": _SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
-            max_tokens=420 if open_ended else 96,
-        )
-        content = str(getattr(result, "content", "") or "").strip()
-    except Exception:  # noqa: BLE001 - never let AI break the application flow
+    providers = _ordered_providers(open_ended)
+    if not providers:
         return ""
 
-    answer = ""
-    try:
-        match = re.search(r"\{.*\}", content, re.S)
-        if match:
-            answer = str(json.loads(match.group(0)).get("answer") or "").strip()
-    except Exception:  # noqa: BLE001
-        answer = ""
-    if not answer:
-        # Some models answer in bare text despite the JSON instruction.
-        answer = content.strip().strip('"')
+    for role, provider in providers:
+        try:
+            result = provider.complete(
+                [
+                    {"role": "system", "content": _SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt},
+                ],
+                max_tokens=1100 if open_ended else 160,
+            )
+            content = str(getattr(result, "content", "") or "").strip()
+        except Exception as exc:  # noqa: BLE001 - the next account answers
+            obs.swallowed(exc, f"easy_ai.{role}")
+            continue
 
-    if not answer or answer.strip().casefold() in {"unknown", "n/a", "none of the above"}:
+        answer = _parse_answer(content)
+        if not answer:
+            continue
+        if open_ended and _is_not_prose(answer):
+            # "Yes" in a box that asked for a paragraph. Another route writes
+            # one; accepting this would put a one-word answer in front of a
+            # real employer, which is what happened on the live Lever form.
+            continue
+        break
+    else:
         return ""
 
     if clean_options:
@@ -621,4 +739,11 @@ def suggest_answer(
     # A written question legitimately produces several sentences. The old flat
     # 300 char cap silently discarded exactly those answers, which is why every
     # "Describe ..." box still fell through to the applicant.
-    return answer if len(answer) <= _answer_char_budget(label, field_type) else ""
+    budget = _answer_char_budget(label, field_type)
+    if open_ended:
+        # The model can run out of tokens mid-sentence, and an answer that
+        # stops in the middle of a word goes to a real employer looking like
+        # a fault. Keep whole sentences, and prefer a shorter complete answer
+        # over discarding a good one for being long.
+        return _whole_sentences(answer, budget)
+    return answer if len(answer) <= budget else ""
