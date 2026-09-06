@@ -371,7 +371,8 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "APPLICATION_PRIVACY_CONSENT"
     if has(
         "disability", "disabled", "medical condition", "health condition", "health information",
-        "criminal record", "criminal history", "conviction", "adli sicil", "saglik", "sağlık",
+        "criminal record", "criminal history", "conviction", "convicted",
+        "felony", "misdemeanor", "misdemeanour", "adli sicil", "saglik", "sağlık",
         "ethnicity", "race", "religion", "sexual orientation", "veteran status",
         "government official", "politically exposed", "referred from a government official",
         "related to or in a relationship with anyone who works", "family member close friend",
@@ -1028,7 +1029,8 @@ def classify_intent(
 
     if _contains_any(text, (
         "disability", "disabled", "medical condition", "health condition", "health information",
-        "criminal record", "criminal history", "conviction", "adli sicil", "saglik", "sağlık",
+        "criminal record", "criminal history", "conviction", "convicted",
+        "felony", "misdemeanor", "misdemeanour", "adli sicil", "saglik", "sağlık",
         "ethnicity", "race", "religion", "sexual orientation", "veteran status",
         "government official", "politically exposed", "referred from a government official",
         "related to or in a relationship with anyone who works", "family member close friend",
@@ -1843,7 +1845,8 @@ _SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
      ("race", "ethnicity")),
     (("veteran",), ("veteran_status",)),
     (("disability", "disabled"), ("disability_status",)),
-    (("criminal", "conviction", "adli sicil"), ("criminal_record",)),
+    (("criminal", "conviction", "convicted", "felony", "misdemeanor",
+      "misdemeanour", "adli sicil"), ("criminal_record",)),
     (("politically exposed", "government official"),
      ("politically_exposed", "government_official")),
     (("related to or in a relationship with anyone who works",

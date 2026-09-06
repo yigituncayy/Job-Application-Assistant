@@ -752,16 +752,21 @@ class AnswerEngine:
                 question,
             )
 
+        # A fact the applicant recorded for himself answers the question
+        # whatever kind of question it is -- criminal record and "are you
+        # related to anyone who works here" are not demographics, and the gate
+        # below would never have looked at them.
+        stated = self._stated_demographic_answer(label, question.options)
+        if stated:
+            obs.event(
+                "answer.resolved",
+                source="demographic_profile",
+                label=label,
+                answer=stated,
+            )
+            return stated
+
         if self._is_optional_demographic(label):
-            stated = self._stated_demographic_answer(label, question.options)
-            if stated:
-                obs.event(
-                    "answer.resolved",
-                    source="demographic_profile",
-                    label=label,
-                    answer=stated,
-                )
-                return stated
             if not question.required:
                 return None
             # A REQUIRED demographic is an American form: EEO race/gender,
@@ -2471,7 +2476,13 @@ class AnswerEngine:
         (("race", "ethnicity", "ethnic", "hispanic", "latino"), ("race", "ethnicity")),
         (("veteran",), ("veteran_status",)),
         (("disability", "disabled"), ("disability_status",)),
-        (("criminal", "conviction", "adli sicil"), ("criminal_record",)),
+        (("criminal", "conviction", "convicted", "felony", "misdemeanor",
+          "misdemeanour", "adli sicil"), ("criminal_record",)),
+        (("politically exposed", "government official"),
+         ("politically_exposed", "government_official")),
+        (("related to or in a relationship with anyone who works",
+          "family member close friend", "relative who works"),
+         ("related_to_employee",)),
         (("pronoun",), ("pronouns",)),
         (("gender", "sex"), ("gender", "sex")),
     )

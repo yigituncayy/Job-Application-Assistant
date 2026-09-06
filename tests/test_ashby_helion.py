@@ -203,3 +203,73 @@ def test_one_recorded_disability_answer_matches_every_wording(options):
     assert plan["value"].casefold().startswith("no")
     # The Easy Apply engine keeps its own copy of this rule and must agree.
     assert AnswerEngine._stated_spellings("No, I do not have a disability")
+
+#: Questions that used to stop the run or take a decline, now answered from
+#: what the applicant recorded. "Convicted of a felony" is here because it
+#: carries neither of the words the classifier used to look for.
+RECORDED_FACT_QUESTIONS = [
+    ("Have you ever been convicted of a felony?", ["Yes", "No"], "No"),
+    ("Have you ever been convicted of a misdemeanor?", ["Yes", "No"], "No"),
+    (
+        "Are you related to or in a relationship with anyone who works at Helion?",
+        ["Yes", "No"], "No",
+    ),
+    ("Are you a politically exposed person?", ["Yes", "No"], "No"),
+    ("Were you referred from a government official?", ["Yes", "No"], "No"),
+]
+
+RECORDED_PERSONAL = {
+    "criminal_record": "No",
+    "related_to_employee": "No",
+    "politically_exposed": "No",
+    "government_official": "No",
+    "pronouns": "He/Him",
+}
+
+
+@pytest.mark.parametrize("question, options, expected", RECORDED_FACT_QUESTIONS)
+def test_a_recorded_answer_settles_the_question_in_both_engines(
+    question, options, expected
+):
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+
+    intent = classify_intent(question, question, kind="radio", options=options)
+    plan = policy_action(
+        intent, options=options, facts={},
+        applicant={"personal": dict(RECORDED_PERSONAL)},
+        job={"location": "Everett, WA, United States"}, required=True,
+        question=question, kind="radio",
+    )
+    assert plan is not None
+    assert plan["value"] == expected
+
+
+def test_a_pronouns_box_is_not_an_unknown_question():
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+
+    question = (
+        "In order for us to create a more inclusive environment, we would "
+        "like to know what are your pronouns?"
+    )
+    intent = classify_intent(question, question, kind="text", options=[])
+    assert intent == "VOLUNTARY_DEMOGRAPHICS"
+    plan = policy_action(
+        intent, options=[], facts={},
+        applicant={"personal": dict(RECORDED_PERSONAL)}, job={},
+        required=False, question=question, kind="text",
+    )
+    assert plan is not None
+    assert plan["value"] == "He/Him"
+
+
+def test_an_unrecorded_pronouns_box_is_still_left_alone():
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+
+    question = "What are your pronouns?"
+    intent = classify_intent(question, question, kind="text", options=[])
+    plan = policy_action(
+        intent, options=[], facts={}, applicant={}, job={},
+        required=False, question=question, kind="text",
+    )
+    assert plan is not None
+    assert plan["action"] == "skip_optional"
