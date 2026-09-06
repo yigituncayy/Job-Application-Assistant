@@ -83,7 +83,17 @@ class FakeRoot:
 
 def bot_for(button, root_kwargs=None):
     bot = LinkedInApplyBot.__new__(LinkedInApplyBot)
-    bot._find_action_button = lambda root, action: button  # noqa: SLF001
+
+    def marked(root, action):
+        if button is None:
+            return None
+        declared = LinkedInApplyBot._declared_action(button)
+        if not declared:
+            return None
+        return button if action in ("primary", declared) else None
+
+    bot._marked_action_button = marked  # noqa: SLF001
+    bot._find_action_button = lambda root, action: marked(root, action) or button
     return bot, FakeRoot(**(root_kwargs or {}))
 
 
@@ -155,6 +165,34 @@ class TestStage:
             {"text": "Additional Questions", "fields": 11, "unanswered": 7},
         )
         assert bot._detect_stage(root) == "QUESTIONS"
+
+
+class TestTheButtonOutsideThePanel:
+    def test_a_named_button_is_found_even_when_geometry_cannot(self):
+        """A Work experience step with three cards is 1486px of content in an
+        888px panel, so its Next button is 500px below the panel's bottom edge
+        and the geometric pass filters it out -- the panel then has no action
+        button at all. That is the whole reason the first fix did not take:
+        the marker was being read off a button nobody could find.
+        """
+        bot = LinkedInApplyBot.__new__(LinkedInApplyBot)
+        button = FakeButton(data_easy_apply_next_button="")
+        seen = []
+
+        class Root(FakeRoot):
+            def locator(self, selector):
+                if "data-easy-apply-next-button" in selector:
+                    seen.append(selector)
+                    return button
+                return super().locator(selector)
+
+        button.count = lambda: 1
+        button.first = button
+        button.is_visible = lambda: True
+        button.is_enabled = lambda: True
+
+        assert bot._marked_action_button(Root(), "primary") is button
+        assert seen, "the marker must be looked up by selector, not by position"
 
 
 class TestActionExists:

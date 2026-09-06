@@ -68,6 +68,8 @@ SUBMIT_RE = re.compile(
 #: next marker; the screen that walks to the summary carries review; only the
 #: submit marker sends the application.
 APPLY_BUTTON_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("submit", ("data-live-test-easy-apply-submit-button",)),
+    ("review", ("data-live-test-easy-apply-review-button",)),
     (
         "next",
         (
@@ -75,8 +77,6 @@ APPLY_BUTTON_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "data-live-test-easy-apply-next-button",
         ),
     ),
-    ("review", ("data-live-test-easy-apply-review-button",)),
-    ("submit", ("data-live-test-easy-apply-submit-button",)),
 )
 
 DONE_RE = re.compile(
@@ -1116,10 +1116,10 @@ class LinkedInApplyBot:
                     )
                 continue
             if stage == "ADVANCE":
-                # A confirm-your-details card: nothing to answer, just walk past it.
+                # A confirm-your-details card: nothing to answer, walk past it.
                 self._click_action_and_wait(
                     root,
-                    "next" if self._action_exists(root, "next") else "review",
+                    self._declared_action(self._find_action_button(root, "primary")) or "next",
                     stage,
                     job.job_id,
                     step_no,
@@ -2010,25 +2010,58 @@ class LinkedInApplyBot:
         return ""
 
     def _action_exists(self, root: Locator, action: str) -> bool:
-        button = self._find_action_button(root, action)
-        if button is None:
-            return False
-        if action == "primary":
-            return True
-        # _find_action_button picks by position and colour and cannot tell the
-        # three apart, so every caller used to get True for every action and
-        # the first branch tested always won. Where LinkedIn declares what its
-        # button is, answer that question honestly.
-        declared = self._declared_action(button)
-        return declared == action if declared else True
+        if action != "primary" and self._marked_action_button(root, "primary") is not None:
+            # This screen names its own button, so answer about THAT one.
+            return self._marked_action_button(root, action) is not None
+        # Nothing named: the geometric pass cannot tell the three apart, which
+        # is what every caller has always assumed.
+        return self._find_action_button(root, action) is not None
+
+    def _marked_action_button(self, root: Locator, action: str) -> Locator | None:
+        """The footer button LinkedIn has named, found WITHOUT geometry.
+
+        The geometric pass below requires the button to sit inside the panel's
+        own bounding box, and on a long screen it does not: a Work experience
+        step with three cards measures 1486px of content inside an 888px root,
+        so its Next button is 500px past the bottom edge and gets filtered out.
+        The panel then had no action button at all -- which is how a step with
+        nothing to answer became UNKNOWN, and how the marker that says what the
+        button DOES stayed unreadable exactly on the screens that needed it.
+
+        An attribute selector has no such blind spot.
+        """
+        wanted = APPLY_BUTTON_MARKERS
+        if action != "primary":
+            wanted = tuple(item for item in wanted if item[0] == action)
+
+        for _name, attributes in wanted:
+            selector = ", ".join(f"[{attribute}]" for attribute in attributes)
+            try:
+                button = root.locator(selector).first
+                if not button.count():
+                    continue
+                if not button.is_visible() or not button.is_enabled():
+                    continue
+                if button.get_attribute("aria-disabled") == "true":
+                    continue
+                return button
+            except Exception:  # noqa: BLE001 - fall back to the geometric pass
+                continue
+        return None
 
     def _find_action_button(self, root: Locator, action: str) -> Locator | None:
         """Aktif Easy Apply panelindeki sağ-alt birincil butonu döndürür.
 
-        Butonun adı Next, Review, Continue, Avanti veya başka bir dilde olabilir.
-        Metne göre seçim yapılmaz. Geri, kapat, yükle, kaydet ve benzeri ikincil
-        kontroller elenir; panelin alt-sağındaki mavi/primary buton seçilir.
+        LinkedIn kendi butonunu işaretlediğinde onu doğrudan alır. İşaret yoksa
+        eski davranış: butonun adı Next, Review, Continue, Avanti veya başka bir
+        dilde olabilir; metne göre seçim yapılmaz. Geri, kapat, yükle, kaydet ve
+        benzeri ikincil kontroller elenir; panelin alt-sağındaki mavi/primary
+        buton seçilir.
         """
+        marked = self._marked_action_button(root, action)
+        if marked is not None:
+            return marked
+
         try:
             root_box = root.bounding_box()
         except Exception:
