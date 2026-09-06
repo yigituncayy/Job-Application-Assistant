@@ -831,6 +831,11 @@ def classify_intent(
     if _norm_kind(kind) == "file":
         return "UNKNOWN"
 
+    # A collection caption is not an atomic question. Missing labels must be
+    # repaired from the control, never answered using the row's start date.
+    if own in {"work history", "work experience", "employment history", "education history"}:
+        return "UNKNOWN"
+
     # V111 OWN LABEL BEATS CONTEXT.
     #
     # The V67 guard below only protects labels of 24 characters or more, which

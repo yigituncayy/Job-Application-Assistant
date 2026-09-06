@@ -363,6 +363,17 @@
                   .join(' ');
                 if (labelled) return labelled;
 
+                // Atomic names on history inputs outrank a section caption.
+                // Breezy's Work History caption otherwise names the company,
+                // title and description alike and their adjacent date leaks
+                // into all three answers.
+                const explicitName = usableLabelText(node.getAttribute('aria-label'));
+                if (explicitName) return explicitName;
+                const placeholderName = usableLabelText(node.getAttribute('placeholder'));
+                if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities)$/i.test(placeholderName)) {
+                  return placeholderName;
+                }
+
                 // A .field/.input wrapper may actually contain an entire form
                 // section. Its first label belongs to the first control, not to
                 // every descendant. Only borrow a container label when the

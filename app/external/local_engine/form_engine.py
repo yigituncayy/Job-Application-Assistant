@@ -890,7 +890,7 @@ class FormEngine:
             rebound_native = bool(target.count() and target.evaluate(
                 r"""
                 node => {
-                  if(node.matches?.('select')) return false;
+                  if(node.matches?.('input,textarea,select')) return false;
                   const visible=el=>{
                     if(!el) return false;
                     const r=el.getBoundingClientRect(),s=getComputedStyle(el);
@@ -1879,6 +1879,11 @@ class FormEngine:
                   const dial90=v=>/(^|\D)\+?\s*90(\D|$)/.test(clean(v));
                   const selectedEvidence=el=>{
                     if(!el || el===node) return false;
+                    if(el.matches?.('select')){
+                      const selected=el.options?.[el.selectedIndex];
+                      return !!selected && (turkey(selected.text) || dial90(selected.text));
+                    }
+                    if(el.querySelector?.('select,[role="listbox"]')) return false;
                     const attrs=[
                       el.innerText, el.textContent, el.value,
                       el.getAttribute?.('aria-label'), el.getAttribute?.('title'),
@@ -1957,7 +1962,7 @@ class FormEngine:
                         let wrap=''; let cur=el;
                         for(let d=0;cur&&d<5;d++,cur=cur.parentElement){const t=norm(cur.innerText||cur.textContent||'');if(/phone number|telephone|mobile/.test(t)){wrap=t;break;}}
                         if(!(/country code|dial code|calling code|phone code/.test(own)||(/country code|dial code|calling code|phone code/.test(wrap)&&/phone number|telephone|mobile/.test(wrap)))) continue;
-                        if(String(el.tagName||'').toLowerCase()==='select'){const opt=el.options?.[el.selectedIndex];if(opt&&good(opt.text))return true;}
+                        if(String(el.tagName||'').toLowerCase()==='select'){const opt=el.options?.[el.selectedIndex];if(opt&&good(opt.text))return true;continue;}
                         const evidence=[el.innerText,el.textContent,el.value,el.getAttribute?.('aria-valuetext'),el.getAttribute?.('data-value'),el.getAttribute?.('data-country-code'),el.getAttribute?.('data-dial-code')].filter(Boolean).join(' ');
                         if(good(evidence)) return true;
                       }
@@ -3648,6 +3653,7 @@ class FormEngine:
     _REPEATABLE_SECTION_WORDS: dict[str, tuple[str, str]] = {
         "work_history": (
             r"work experience|employment history|work history|professional experience"
+            r"|add(?: another)? position"
             r"|career history|berufserfahrung|werkervaring|experiencia laboral"
             r"|experiencia profesional|experience professionnelle|esperienza lavorativa",
             r"education|school|degree|university|language|skill|certification|referen",
@@ -3686,7 +3692,7 @@ class FormEngine:
           app.querySelectorAll(`[data-eaa-repeat-add="${section}"]`)
             .forEach(el=>el.removeAttribute('data-eaa-repeat-add'));
           const buttons=[...app.querySelectorAll(
-            'button,[role="button"],input[type="button"],a[role="button"]'
+            'button,[role="button"],input[type="button"],a'
           )].filter(visible);
           for(const button of buttons){
             const own=clean(
@@ -8197,7 +8203,7 @@ class FormEngine:
                       )].filter(visible);
 
                       for(const tel of tels.slice(0,8)){
-                        const wrapper=tel.closest(
+                        const wrapper=tel.parentElement.closest(
                           '[class*="phone" i], [class*="tel" i], '
                           + '[class*="mobile" i], .form-group, .field, '
                           + '[class*="input-container" i], section, fieldset'
@@ -8208,16 +8214,18 @@ class FormEngine:
                         for(const sel of [...wrapper.querySelectorAll('select')].slice(0,10)){
                           const opts=[...(sel.options||[])];
                           const dialCount=opts.filter(o=>/\+\s*\d{1,4}\b/.test(clean(o.text))).length;
-                          if(dialCount < 8) continue;
+                          const own=norm((sel.name||'')+' '+(sel.getAttribute('aria-label')||''));
+                          const namedPhoneCountry=/phone.*country|country.*phone|calling.*code|dial.*code/.test(own);
+                          if(dialCount < 8 && !namedPhoneCountry) continue;
                           const wanted=opts.find(o=>
                             dialRx.test(clean(o.text))
                             && turkeyRx.test(norm(o.text))
-                          ) || opts.find(o=>dialRx.test(clean(o.text)));
+                          ) || opts.find(o=>dialRx.test(clean(o.text)))
+                            || (namedPhoneCountry && opts.find(o=>turkeyRx.test(norm(o.text))));
                           if(!wanted) continue;
                           const current=sel.options?.[sel.selectedIndex];
                           const already=current
-                            && dialRx.test(clean(current.text))
-                            && turkeyRx.test(norm(current.text));
+                            && current.value === wanted.value;
                           if(!already){
                             sel.value=wanted.value;
                             wanted.selected=true;
@@ -8274,6 +8282,7 @@ class FormEngine:
             status = str(result.get("status") or "")
             if status in {"ready", "changed"}:
                 self.page.wait_for_timeout(55)
+                self.page.evaluate("() => new Promise(requestAnimationFrame)")
                 if self._any_verified_turkey_phone_country():
                     self._phone_country_ready = True
                     return status == "changed"
@@ -12856,19 +12865,30 @@ class FormEngine:
         ]
         work_attempt = int(self._repeatable_expand_attempts.get("work_history", 0) or 0)
         known_companies = [normalize_text(str(row.get("company") or "")) for row in profile_rows]
-        if known_companies and all(name and name in body for name in known_companies):
-            self._repeatable_expand_attempts["work_history"] = min(len(profile_rows), 4)
-            work_attempt = min(len(profile_rows), 4)
-        if not profile_rows or work_attempt >= min(len(profile_rows), 4):
+        visible_fields = self.extract_fields()
+        employer_fields = [field for field in visible_fields if classify_intent(
+            field.label, field.context_text, kind=field.kind, options=list(field.options or []),
+        ) == "WORK_HISTORY_EMPLOYER"]
+        represented = [normalize_text(field.value) for field in employer_fields if field.value]
+        # input.value is absent from innerText. Count the actual editor values
+        # as well as saved cards, otherwise inline collections keep adding rows.
+        all_present = bool(known_companies) and all(
+            represented.count(name) >= known_companies.count(name)
+            or (name in body and not employer_fields)
+            for name in known_companies
+        )
+        if all_present:
+            return False
+        if not profile_rows or work_attempt >= len(profile_rows):
             return False
         try:
-            visible_fields = self.extract_fields()
             open_work_editor = any(
                 classify_intent(
                     field.label, field.context_text,
                     kind=field.kind, options=list(field.options or []),
                 ).startswith("WORK_HISTORY_")
                 and not self._field_effectively_answered(field)
+                and (field.required or self._repeatable_work_history_answer(visible_fields, field) is not None)
                 for field in visible_fields
             )
             if open_work_editor:
@@ -12883,9 +12903,10 @@ class FormEngine:
         if not self._click_section_add_button("work_history"):
             return False
         self._repeatable_expand_attempts["work_history"] = work_attempt + 1
+        self._invalidate_dom_generation("work-history row opened")
         print(
             f"      [COLLECTION] work-history row opened: "
-            f"{work_attempt + 1}/{min(len(profile_rows), 4)}"
+            f"{work_attempt + 1}/{len(profile_rows)}"
         )
         return True
 
