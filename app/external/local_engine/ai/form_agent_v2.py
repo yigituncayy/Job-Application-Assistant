@@ -347,12 +347,27 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     def has(*needles: str) -> bool:
         return any(normalize_text(x) in own for x in needles)
 
+    # "DO YOU HAVE ANY CONCERNS WITH X?" ASKS ABOUT THE OBJECTION, NOT ABOUT X.
+    # The words inside the question -- an on-site schedule, a federal
+    # background investigation -- otherwise carry the classification and get
+    # answered as if the question had asked about them. Both were answered
+    # "Yes" on the Devis form: the applicant objecting to the job's own terms.
+    if has(
+        "any concerns", "have concerns", "any objection", "any objections",
+        "any issues with", "any problem with", "any problems with",
+        "any hesitation", "any reservations",
+    ):
+        return "NO_CONCERNS"
+
     if has("country of citizenship below", "specify your country of citizenship", "citizenship country below", "other citizenship country"):
         return "CITIZENSHIP_COUNTRY_DETAIL"
     if has("if you selected other", "if selected other", "if other", "specify your country", "country of residence below", "please specify your country", "other country"):
         return "RESIDENCE_COUNTRY_DETAIL"
     if _asks_whether_a_permit_is_needed(own):
         return "VISA_SPONSORSHIP"
+    if has("citizenship employment eligibility", "employment eligibility",
+           "citizenship work eligibility", "work eligibility status"):
+        return "WORK_AUTHORIZATION"
     if has("legally authorized to work", "legally authorised to work", "authorized to work", "authorised to work", "eligible to work", "right to work", "work permit", "work authorization", "work authorisation", "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung", "legally entitled to work", "entitled to work", "entitlement to work", "legal right to work", "lawfully authorized to work", "legally able to work", "permanent resident", "citizen or permanent resident") and not has("sponsor", "visa sponsorship", "sponsorship"):
         return "WORK_AUTHORIZATION"
     if has("visa sponsorship", "require sponsorship", "need sponsorship", "sponsorship", "work visa", "employer sponsorship", "visa support", "sponsor you"):
@@ -963,6 +978,8 @@ def classify_intent(
     if _asks_whether_a_permit_is_needed(text):
         return "VISA_SPONSORSHIP"
 
+    if _contains_any(text, ("citizenship employment eligibility", "employment eligibility")):
+        return "WORK_AUTHORIZATION"
     if _contains_any(text, (
         "legally authorized to work", "legally authorised to work",
         "authorized to work", "authorised to work", "eligible to work",
@@ -1026,6 +1043,40 @@ def classify_intent(
         "ik ga akkoord", "kabul ediyorum", "onayliyorum", "kabul",
     }:
         return "APPLICATION_PRIVACY_CONSENT"
+
+    # "DO YOU HAVE ANY CONCERNS WITH X?" IS A QUESTION ABOUT THE OBJECTION,
+    # NOT ABOUT X.
+    #
+    # Devis asks two of them on one page: a full-time on-site schedule in
+    # Washington DC, and a federal five-year background investigation. The
+    # words inside each one carried the classification -- WORK_MODE and
+    # PASSPORT -- and both were answered "Yes", telling the employer the
+    # applicant objects to the job's own terms. An applicant who is applying
+    # has no concerns; the truthful answer is No.
+    if _contains_any(text, (
+        "any concerns", "have concerns", "any objection", "any objections",
+        "any issues with", "any problem with", "any problems with",
+        "any hesitation", "any reservations",
+    )):
+        return "NO_CONCERNS"
+
+    # A DATE BESIDE A SIGNATURE IS TODAY.
+    #
+    # The disability self-identification form closes with "Name" and "Date".
+    # The name box was answered from the profile; the date box carried nothing
+    # but the word "Date" and inherited the section's meaning -- it reached a
+    # model, which signed the form with the applicant's date of birth: a 2000
+    # signature on a form he was filling in today.
+    if own in {
+        "date", "date signed", "today s date", "todays date", "current date",
+        "signature date", "date of signature", "tarih", "datum",
+    } and _contains_any(text, (
+        "self identification", "self-identification", "voluntary self",
+        "signature", "sign below", "by signing", "certify", "certification",
+        "electronic signature", "equal employment", "affirmative action",
+        "section 503", "name and date", "name date",
+    )):
+        return "SIGNATURE_DATE"
 
     if _contains_any(text, (
         "disability", "disabled", "medical condition", "health condition", "health information",
@@ -2400,6 +2451,35 @@ def policy_action(
                 "grounding_keys":["application_privacy_consent"],
                 "short_reason":"application privacy/data-processing consent policy"}
 
+    if intent == "NO_CONCERNS":
+        if options:
+            choice = _match_any(options, ("No", "Hayır", "Nein", "Non", "Nee"))
+            if not choice:
+                choice = _leading_boolean_option(options, wanted=False)
+            if not choice:
+                return None
+            return {
+                "status": "planned", "intent": intent, "action": "select_option",
+                "value": choice, "confidence": 0.97, "grounding_keys": [],
+                "short_reason": "an applicant has no objection to the role's own terms",
+            }
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": "No", "confidence": 0.95, "grounding_keys": [],
+            "short_reason": "an applicant has no objection to the role's own terms",
+        }
+
+    if intent == "SIGNATURE_DATE":
+        # The day the applicant signs is today. Never a profile date, and never
+        # a model's guess at one.
+        from datetime import date as _today_date
+
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": _today_date.today().isoformat(), "confidence": 0.99,
+            "grounding_keys": [], "short_reason": "a signature is dated today",
+        }
+
     if intent == "START_AVAILABILITY":
         # A DATE CONTROL CANNOT BE ANSWERED WITH A WORD.
         #
@@ -2918,6 +2998,38 @@ def policy_action(
                             "confidence":0.995,"grounding_keys":["city"],"short_reason":"current residence vs named commute city"}
             return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if yes else "No",
                     "confidence":0.99,"grounding_keys":["city"],"short_reason":"current residence vs named commute city"}
+        # A COMMUTE LIST IS NOT ALWAYS A YES/NO.
+        #
+        # Devis offers three rows: within commuting distance / not within it but
+        # open to self-relocation / not within it and not open to it. The city
+        # table above is Europe-only, so Washington DC matched nothing, and a
+        # required question with a truthful row available was left to a model.
+        # The applicant lives in Istanbul and is willing to relocate.
+        if options and residence_city:
+            job_location = normalize_text(str(job.get("location") or ""))
+            elsewhere = bool(job_location) and (
+                residence_city not in job_location
+                and (not residence_country or residence_country not in job_location)
+            )
+            if elsewhere:
+                relocate = _fact(facts, applicant, "willing_to_relocate")
+                willing = bool(relocate) if relocate is not None else False
+                wanted = (
+                    ("but am open to self relocation", "but open to self relocation",
+                     "but am willing to relocate", "but willing to relocate")
+                    if willing else
+                    ("and am not open to self relocation", "not willing to relocate")
+                )
+                choice = _match_any(options, wanted)
+                if choice:
+                    return {
+                        "status": "planned", "intent": intent,
+                        "action": "select_option", "value": choice,
+                        "confidence": 0.98,
+                        "grounding_keys": ["city", "willing_to_relocate"],
+                        "short_reason": "lives elsewhere; relocation stance is recorded",
+                    }
+
         # If the prompt only names a different country and we know the applicant
         # lives in Türkiye, that is also deterministically not a current commute.
         if residence_country in {"turkey","turkiye"} and any(x in q for x in ("ireland","united kingdom"," uk ","germany","netherlands","france","spain","portugal","croatia","sweden")):
@@ -3543,6 +3655,12 @@ def policy_action(
                         # nothing matched it, so the field was left empty --
                         # better than the EU-citizen row it used to pick, but
                         # still a required question with no answer.
+                        # JazzHR's citizenship/eligibility list has no "No":
+                        # it names statuses. The applicant is a non-citizen who
+                        # needs authorization, and saying so is the whole point
+                        # of the question.
+                        "Non-citizen seeking work authorization",
+                        "Non citizen seeking work authorization",
                         "Non EU without work permit",
                         "Non-EU without work permit",
                         "Non EU citizen without work permit",

@@ -2599,6 +2599,59 @@ class FormEngine:
             self._logged_suppressed_operations.add(key)
         return True
 
+    #: How a form spells "I would rather not say". A control sitting on one of
+    #: these was not necessarily answered -- JazzHR ships its EEO selects with
+    #: "Decline to answer" preselected.
+    _DECLINE_VALUE_MARKERS = (
+        "decline to", "prefer not", "rather not", "do not wish", "don t wish",
+        "do not want to answer", "don t want to answer", "not disclosed",
+        "choose not to", "keine angabe",
+    )
+
+    def _demographic_decline_is_only_the_default(self, field: DetectedField) -> bool:
+        """A declined demographic the applicant has actually answered elsewhere.
+
+        JazzHR renders Gender and Race/Ethnicity as selects whose FIRST option
+        -- the one the browser selects for you -- is "Decline to answer". The
+        control therefore reads as answered before anyone has touched it, so
+        the engine skipped both and the applicant's recorded White/Male never
+        reached the form.
+        Only fires when the profile actually holds the answer AND this control
+        offers it. Without a recorded fact the decline stands, which is still
+        the right answer for a question the applicant has not answered.
+        """
+        if field.kind not in {"select", "combobox", "radio", "checkbox_group"}:
+            return False
+        current = normalize_text(field.value)
+        if not current or not any(
+            marker in current for marker in self._DECLINE_VALUE_MARKERS
+        ):
+            return False
+        options = [str(x) for x in list(field.options or []) if str(x).strip()]
+        if not options:
+            return False
+        try:
+            from .ai.form_agent_v2 import (
+                _explicit_sensitive_answer,
+                _stated_spellings,
+            )
+            from .ai.form_agent_v2 import find_option as _agent_find_option
+
+            personal = dict(self.answer_engine.profile.personal)
+            stated = _explicit_sensitive_answer(
+                f"{field.label} {str(field.context_text or '')[:200]}",
+                {}, {"personal": personal},
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_demographic_decline_is_only_the_default")
+            return False
+        if not stated:
+            return False
+        return any(
+            _agent_find_option(spelling, options)
+            for spelling in _stated_spellings(stated[0])
+        )
+
     def _field_effectively_answered(
         self,
         field: DetectedField,
@@ -2607,6 +2660,12 @@ class FormEngine:
     ) -> bool:
         """Verify accepted values semantically, not merely by non-empty state."""
         current = str(field.value or "").strip()
+
+        # A decline the applicant never chose is not an answer. Guarded by an
+        # expected value: once the engine has written a decline ON PURPOSE, the
+        # receipt comparison owns the field and this cannot re-open it.
+        if expected_answer is None and self._demographic_decline_is_only_the_default(field):
+            return False
 
         # A required structural dial-code is complete when 90/+90/Türkiye is
         # selected, regardless of the widget's display formatting.
@@ -2776,6 +2835,11 @@ class FormEngine:
         r"^[\s\-–—_:*]*("
         r"select( one| an option)?|choose( one| an option)?|please select|"
         r"pick( one)?|no selection|none selected|--+|"
+        # JazzHR's questionnaire selects sit on "-- No answer --" and its
+        # citizenship select on "No answer". Both counted as real answers, so
+        # four required questions were never asked and the coverage gate
+        # declared the form clean.
+        r"no answer|no response|not answered|no selection made|nothing selected|"
         r"enter [a-z ]{0,24}(here)?|type [a-z ]{0,24}(here)?|"
         r"your [a-z ]{0,24}(here)?|"
         r"bitte (w[aä]hlen|ausw[aä]hlen)|ausw[aä]hlen|"

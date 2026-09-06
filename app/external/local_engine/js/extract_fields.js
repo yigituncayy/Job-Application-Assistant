@@ -151,7 +151,7 @@
                 const proxy = choiceProxy(node);
                 return Boolean(proxy) && visible(proxy);
               };
-              const placeholderRx = /^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz)\s*[-–—_:]*\s*$/i;
+              const placeholderRx = /^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|no answer|no response|not answered|no selection made|nothing selected|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz)\s*[-–—_:]*\s*$/i;
               // Accents are not part of the meaning. A German tenant's
               // "- Bitte auswählen -" is the same empty selection as
               // "auswahlen", and testing the raw text let that placeholder

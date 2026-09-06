@@ -273,3 +273,117 @@ def test_an_unrecorded_pronouns_box_is_still_left_alone():
     )
     assert plan is not None
     assert plan["action"] == "skip_optional"
+
+# ---------------------------------------------------------------------------
+# The Devis application on JazzHR, read off the live page
+# ---------------------------------------------------------------------------
+
+
+def test_a_no_answer_select_is_not_an_answer():
+    """JazzHR parks every questionnaire select on "-- No answer --" and its
+    citizenship select on "No answer". Both counted as answered, so four
+    required questions were never asked and the gate called the form clean."""
+    from app.external.local_engine.form_engine import FormEngine
+
+    for placeholder in ("No answer", "-- No answer --", "no answer"):
+        assert FormEngine._looks_like_placeholder(placeholder)
+    # A decline is a real answer and must stay one.
+    assert not FormEngine._looks_like_placeholder("Decline to answer")
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "This position is performed on-site in Washington, DC five days per "
+        "week. Do you have any concerns with a full-time on-site schedule?",
+        "Our client requires all contractor personnel to pass a federal "
+        "five-year background investigation (SF-85P). Do you have any "
+        "concerns with the background investigation process?",
+    ],
+)
+def test_a_concerns_question_is_about_the_objection_not_its_subject(question):
+    """Both were answered Yes -- the applicant objecting to the job's own
+    terms -- because the words inside carried the classification."""
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+
+    options = ["Yes", "No"]
+    intent = classify_intent(question, question, kind="select", options=options)
+    assert intent == "NO_CONCERNS"
+    plan = policy_action(
+        intent, options=options, facts={}, applicant={},
+        job={"location": "Washington, DC"}, required=True,
+        question=question, kind="select",
+    )
+    assert plan is not None
+    assert plan["value"] == "No"
+
+
+def test_a_citizenship_status_list_names_the_applicant_s_status():
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+
+    question = "What's your citizenship / employment eligibility?"
+    options = [
+        "I am a U.S. Citizen/Permanent Resident",
+        "Non-citizen allowed to work for any employer",
+        "Non-citizen allowed to work for current employer",
+        "Non-citizen seeking work authorization",
+        "I am a Canadian Citizen/Permanent Resident",
+        "Other",
+    ]
+    intent = classify_intent(question, question, kind="select", options=options)
+    plan = policy_action(
+        intent, options=options,
+        facts={"eu_work_authorized": False},
+        applicant={"personal": {"country_citizenship": "Türkiye"}},
+        job={"location": "Washington, DC"}, required=True,
+        question=question, kind="select",
+    )
+    assert plan is not None
+    assert plan["value"] == "Non-citizen seeking work authorization"
+
+
+def test_a_commute_question_with_three_rows_takes_the_truthful_one():
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+
+    question = "Do you live within commuting distance to Washington, D.C.?"
+    options = [
+        "I live within commuting distance to D.C.",
+        "I do not live within commuting distance to D.C. but am open to "
+        "self-relocation (no relocation stipend is provided for this role).",
+        "I do not live within commuting distance to D.C. and am not open to "
+        "self-relocation.",
+    ]
+    intent = classify_intent(question, question, kind="select", options=options)
+    plan = policy_action(
+        intent, options=options, facts={"willing_to_relocate": True},
+        applicant={"personal": {"city": "Istanbul", "country_residence": "Türkiye"}},
+        job={"location": "Washington, DC"}, required=True,
+        question=question, kind="select",
+    )
+    assert plan is not None
+    assert plan["value"].startswith("I do not live within commuting distance")
+    assert "but am open to self-relocation" in plan["value"]
+
+
+def test_a_signature_date_is_today_not_the_applicant_s_birthday():
+    from datetime import date
+
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+
+    intent = classify_intent("Date", "Name Date", kind="date", options=[])
+    assert intent == "SIGNATURE_DATE"
+    plan = policy_action(
+        intent, options=[], facts={},
+        applicant={"personal": {"date_of_birth": "2000-01-15"}}, job={},
+        required=False, question="Date", kind="date",
+    )
+    assert plan is not None
+    assert plan["value"] == date.today().isoformat()
+
+
+def test_a_start_date_is_still_not_a_signature_date():
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent
+
+    assert classify_intent(
+        "Date", "When can you start? | Start date", kind="date", options=[]
+    ) == "START_AVAILABILITY"
