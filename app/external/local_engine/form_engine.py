@@ -8457,10 +8457,16 @@ class FormEngine:
                       // consent could not be given at all.
                       //
                       // A dialog's PURPOSE is its title, not its small print.
+                      // TELUS's dialog has NO heading element -- its title is
+                      // simply the first line of the text, "TELUS | Our
+                      // Privacy Commitment to Job Applicants". So the title is
+                      // the heading when there is one and the opening words
+                      // when there is not.
                       const purposeOf=root=>{
                         const head=root.querySelector('h1,h2,h3,h4,h5,legend,[class*="title" i],[class*="header" i]');
-                        const lede=clean(root.innerText||root.textContent||'').slice(0,160);
-                        return clean((head?clean(head.innerText||head.textContent||''):'')+' '+lede);
+                        const headText=head?clean(head.innerText||head.textContent||''):'';
+                        if(headText) return headText.slice(0,160);
+                        return clean(root.innerText||root.textContent||'').slice(0,120);
                       };
 
                       const acceptIn=root=>actionsIn(root).find(el=>{
@@ -8476,7 +8482,12 @@ class FormEngine:
                         if(!visible(el)) return false;
                         const text=clean(el.innerText||el.textContent||'');
                         if(!legal.test(text)) return false;
-                        if(marketing.test(purposeOf(el))) return false;
+                        // A privacy notice that DISCLOSES marketing is still a
+                        // privacy notice; a newsletter box announces itself as
+                        // one in its title. So marketing only vetoes when the
+                        // title is not also legal.
+                        const purpose=purposeOf(el);
+                        if(marketing.test(purpose)&&!legal.test(purpose)) return false;
                         return !!acceptIn(el);
                       });
 
