@@ -213,3 +213,30 @@ def test_the_attempt_ceiling_still_applies_to_a_fast_failure():
     with pytest.raises(ProviderUnavailable):
         _ask(provider)
     assert transport.calls == 2
+
+
+def test_remaining_field_budget_caps_transport_and_its_retry():
+    """The observed slow 503 must not renew the caller's remaining budget."""
+    clock = _Clock()
+
+    class RecordingTransport(_SlowTransport):
+        timeouts = []
+
+        def post(self, url, *, headers, body, timeout):
+            self.timeouts.append(timeout)
+            return super().post(url, headers=headers, body=body, timeout=timeout)
+
+    transport = RecordingTransport(503, clock, 0.2)
+    provider = _provider(transport, clock, max_retries=1, retry_time_budget_seconds=8.0)
+    with pytest.raises(ProviderUnavailable):
+        provider.complete([{"role": "user", "content": "x"}], time_budget_seconds=0.3)
+    assert transport.timeouts == pytest.approx([0.3, 0.1])
+
+
+def test_exhausted_field_budget_never_starts_an_http_request():
+    from app.external.local_engine.ai.provider import ProviderTimeout
+
+    transport = _Transport(503)
+    with pytest.raises(ProviderTimeout):
+        _provider(transport, _Clock()).complete([], time_budget_seconds=0)
+    assert transport.calls == 0

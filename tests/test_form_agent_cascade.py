@@ -384,3 +384,152 @@ def test_an_unconfigured_route_costs_nothing(monkeypatch):
     coordinator.resolve_field_action(_field(), _state(), job_id="j4")
 
     assert asked == ["fast", "openrouter"], asked
+
+
+def test_role_aliases_do_not_buy_the_same_failed_answer_twice(monkeypatch):
+    coordinator, asked, _ = _per_role_factory(
+        monkeypatch, lambda role: ProviderTimeout("down"), ("fast", "heavy"),
+    )
+    coordinator.config.models["model_heavy"] = coordinator.config.models["model_fast"]
+    coordinator.resolve_field_action(_field(), _state(), job_id="alias")
+    assert asked == ["fast"]
+
+
+def test_working_json_compatibility_is_reused_within_a_job(monkeypatch):
+    """The observed json_validate_failed must not cost two calls per field."""
+    from dataclasses import replace
+    from app.external.local_engine.ai.provider import ProviderBadRequest
+
+    calls = []
+
+    class Provider:
+        def complete(self, messages, **kwargs):
+            calls.append(kwargs)
+            if kwargs.get("json_schema"):
+                raise ProviderBadRequest("json_validate_failed")
+            return SimpleNamespace(model="fast", json=lambda: dict(_GOOD))
+
+    monkeypatch.setattr(rt, "build_provider_factory", lambda *args: lambda *args: Provider())
+    coordinator = _coordinator(("fast",), lambda _: None)
+    coordinator.config.models["model_fast"] = replace(
+        coordinator.config.models["model_fast"], response_mode="strict_json_schema",
+    )
+    for label in ("Kommentar:", "Was Du uns noch von Dir erzaehlen moechtest:"):
+        result = coordinator.resolve_field_action(_field(label=label), _state(label), job_id="json")
+        assert result["action"] == "fill_text"
+    assert len(calls) == 3  # strict + working JSON, then JSON directly
+    assert calls[0]["json_schema"]
+    assert calls[1]["json_schema"] is calls[2]["json_schema"] is None
+    assert all(0 < call["time_budget_seconds"] <= 75 for call in calls)
+    coordinator.start_job("json")
+    coordinator.resolve_field_action(_field(), _state(), job_id="json")
+    assert len(calls) == 5  # a later application may try strict again
+
+
+def test_profile_correction_invalidates_cached_plan_without_extra_prompt_keys(monkeypatch):
+    coordinator, asked, _ = _per_role_factory(monkeypatch, lambda _: _GOOD, ("fast",))
+    for years in (4, 4, 5):
+        coordinator.resolve_field_action(
+            _field(), _state(), job_id="facts", known_facts={"experience_years": years},
+        )
+    assert asked == ["fast", "fast"]  # compression mode alone costs no call
+    before = len(asked)
+    coordinator.resolve_field_action(
+        _field(), _state(), job_id="facts", known_facts={"experience_years": 6},
+    )
+    assert len(asked) == before + 1
+
+
+def test_model_provenance_is_resolved_locally_not_character_by_character(routed):
+    install, _ = routed
+    coordinator, _ = install({**_GOOD, "grounding_keys": "work_experience"})
+    result = coordinator.resolve_field_action(
+        _field(), _state(), applicant_context={"work_experience": [{"role": "Systemadministrator"}]},
+    )
+    assert result["grounding_keys"] == ["work_experience"]
+
+
+def test_non_finite_confidence_cannot_bypass_the_gate(routed):
+    install, lines = routed
+    coordinator, _ = install({**_GOOD, "confidence": "Infinity"})
+    result = coordinator.resolve_field_action(_field(), _state())
+    assert result["confidence"] == 0.0
+    assert result["source"].endswith(":below_gate")
+    assert any("below its route gate" in line for line in lines)
+
+
+def _answer_provider(monkeypatch, data, *, content="", finish="stop"):
+    calls = []
+
+    class Provider:
+        def complete(self, messages, **kwargs):
+            calls.append((messages, kwargs))
+
+            def parsed():
+                if isinstance(data, Exception):
+                    raise data
+                return data
+
+            return SimpleNamespace(
+                model="fast", json=parsed, content=content, finish_reason=finish,
+                usage=SimpleNamespace(input_tokens=0, output_tokens=0, cached_tokens=0),
+                latency_ms=0, retries=0,
+            )
+
+    monkeypatch.setattr(rt, "build_provider_factory", lambda *args: lambda *args: Provider())
+    return _coordinator(("fast",), lambda _: None), calls
+
+
+def test_field_answer_does_not_misfile_authorization_as_sponsorship(monkeypatch):
+    import json
+
+    coordinator, calls = _answer_provider(monkeypatch, {
+        "status": "answered", "answer": "No", "confidence": 0.99,
+        "canonical_intent": "VISA_SPONSORSHIP", "reusable": True,
+    })
+    result = coordinator.resolve_field_answer(_field(
+        kind="text", label="Are you legally authorized to work in the country in which this role is located?",
+    ))
+    assert result is None
+    assert len(calls) == 1
+    assert json.loads(calls[0][0][-1]["content"])["intent_hint"] == "WORK_AUTHORIZATION"
+
+
+def test_truncated_json_never_becomes_a_cover_letter(monkeypatch):
+    from app.external.local_engine.ai.provider import ProviderInvalidResponse
+
+    coordinator, calls = _answer_provider(
+        monkeypatch, ProviderInvalidResponse("truncated JSON"),
+        content='{"status":"answered","answer":"Ich arbeite', finish="length",
+    )
+    assert coordinator.resolve_field_answer(_field()) is None
+    assert len(calls) == 1
+
+
+def test_zero_answer_and_string_false_provenance_are_not_truthiness_coerced(monkeypatch):
+    coordinator, _ = _answer_provider(monkeypatch, {
+        "status": "answered", "answer": 0, "confidence": 0.9,
+        "canonical_intent": "UNKNOWN", "reusable": "false",
+    })
+    assert coordinator.resolve_field_answer(_field(kind="number")) == "0"
+    assert coordinator.last_answer_meta["reusable"] is False
+
+
+def test_manual_free_text_rescue_keeps_the_existing_call_budget(monkeypatch):
+    from dataclasses import replace
+
+    coordinator, calls = _answer_provider(monkeypatch, {
+        "status": "manual_required", "answer": "", "confidence": 0.9,
+    })
+    coordinator.config.budget = replace(coordinator.config.budget, max_field_answer_calls_per_job=1)
+    assert coordinator.resolve_field_answer(_field()) is None
+    assert len(calls) == 1
+
+
+def test_manual_free_text_rescue_is_one_targeted_attempt(monkeypatch):
+    coordinator, calls = _answer_provider(monkeypatch, {
+        "status": "manual_required", "answer": "", "confidence": 0.9,
+    })
+    assert coordinator.resolve_field_answer(_field()) is None
+    assert len(calls) == 2  # original manual decision + one changed-prompt rescue
+    assert calls[1][1]["time_budget_seconds"] <= calls[0][1]["time_budget_seconds"]

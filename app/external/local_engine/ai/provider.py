@@ -749,6 +749,7 @@ class OpenAICompatibleProvider:
         json_schema: dict[str, Any] | None = None,
         max_tokens: int | None = None,
         has_image: bool = False,
+        time_budget_seconds: float | None = None,
     ) -> ProviderResult:
         """One completion, with bounded retry. Raises only ProviderError."""
         remaining, cooldown_kind = self._cooldown_state()
@@ -791,6 +792,13 @@ class OpenAICompatibleProvider:
         attempts = 0
         last_error: ProviderError | None = None
         call_started = self._monotonic()
+        deadline = (
+            call_started + max(0.0, float(time_budget_seconds))
+            if time_budget_seconds is not None else None
+        )
+
+        def remaining_time() -> float:
+            return max(0.0, deadline - self._monotonic()) if deadline is not None else float("inf")
 
         def retry_affordable() -> bool:
             """A retry is only worth making while the call has been cheap.
@@ -803,15 +811,25 @@ class OpenAICompatibleProvider:
             """
             if attempts > self.max_retries:
                 return False
+            if remaining_time() <= 0:
+                return False
             if self.retry_time_budget_seconds <= 0:
                 return True
             return (self._monotonic() - call_started) < self.retry_time_budget_seconds
 
         while True:
+            remaining = remaining_time()
+            if remaining <= 0:
+                # Spending the caller's budget is not a provider outage.
+                raise ProviderTimeout(
+                    "field time budget exhausted", attempts=attempts,
+                    retries=max(0, attempts - 1),
+                )
             started = time.monotonic()
             try:
                 response = self.transport.post(
-                    self.endpoint, headers=headers, body=body, timeout=timeout
+                    self.endpoint, headers=headers, body=body,
+                    timeout=min(timeout, remaining),
                 )
                 attempts += 1
             except ProviderTimeout as exc:
@@ -821,7 +839,8 @@ class OpenAICompatibleProvider:
                 last_error = exc
                 if retry_affordable():
                     continue
-                self._note_outage(exc)
+                if remaining_time() > 0:
+                    self._note_outage(exc)
                 raise
             except ProviderError as exc:
                 attempts += 1
@@ -840,6 +859,7 @@ class OpenAICompatibleProvider:
                 if (
                     retry_affordable()
                     and 0 < wait <= self.max_short_retry_after_seconds
+                    and wait < remaining_time()
                 ):
                     self._sleep(wait)
                     continue
@@ -1161,7 +1181,9 @@ class OllamaCompatibleProvider(OpenAICompatibleProvider):
         json_schema: dict[str, Any] | None = None,
         max_tokens: int | None = None,
         has_image: bool = False,
+        time_budget_seconds: float | None = None,
     ) -> ProviderResult:
+        started = time.monotonic()
         self._discover_model()
         return super().complete(
             messages,
@@ -1169,6 +1191,10 @@ class OllamaCompatibleProvider(OpenAICompatibleProvider):
             json_schema=json_schema,
             max_tokens=max_tokens,
             has_image=has_image,
+            time_budget_seconds=(
+                max(0.0, time_budget_seconds - (time.monotonic() - started))
+                if time_budget_seconds is not None else None
+            ),
         )
 
 

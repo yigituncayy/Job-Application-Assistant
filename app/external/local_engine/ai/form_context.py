@@ -249,7 +249,12 @@ def structural_signature(
         "required": bool(row.get("required")),
         "options": list(row.get("options") or []),
         "intent_hint": row.get("intent_hint"),
-        "dependency": dict(row.get("dependency") or {}),
+        # Changing a parent's answer is a live delta, not a new form. Keep
+        # parent identity/condition in the signature but not its current value.
+        "dependency": {
+            key: value for key, value in dict(row.get("dependency") or {}).items()
+            if key != "parent_value"
+        },
     } for row in rows]
     encoded = json.dumps(
         {"host": _clean(host, 160).casefold(), "ats": _clean(ats, 80).casefold(),
@@ -353,7 +358,7 @@ def _evidence_context(
     job: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Keep full professional evidence only where it can change the answer."""
-    professional = kind == "textarea" or any(token in intent for token in (
+    professional = kind in {"textarea", "contenteditable"} or any(token in intent for token in (
         "WHY_", "MOTIVATION", "BEHAVIOR", "SCENARIO", "EXPERIENCE_SUMMARY",
         "PROJECT", "ACHIEVEMENT", "TROUBLESHOOT", "STRENGTH", "SKILL_EXAMPLE",
     ))
@@ -421,7 +426,12 @@ def prepare_payload(
     manifest: dict[str, Any] | None,
 ) -> tuple[PreparedFormContext, list[dict[str, Any]]]:
     rows = compact_rows(form_state)
-    structure_id = structural_signature(rows, host=host, ats=ats)
+    # Hash raw observed options locally: compact_rows intentionally bounds
+    # their display, but a change beyond that preview still invalidates a map.
+    structure_id = structural_signature([
+        row for row in list(dict(form_state or {}).get("fields_in_dom_order") or [])
+        if isinstance(row, dict)
+    ], host=host, ats=ats)
     try:
         current_index = int(dict(form_state or {}).get("current_index") or 0)
     except (TypeError, ValueError):
@@ -475,7 +485,7 @@ def prepare_payload(
     normalized = normalize_manifest(manifest, rows, applicant=applicant, job=job)
     current_semantics = _field_manifest(normalized, current_index)
     indices = {current_index - 1, current_index, current_index + 1}
-    parent = int(current_semantics.get("depends_on_index", -1) or -1)
+    parent = int(current_semantics.get("depends_on_index", -1))
     if parent >= 0:
         indices.add(parent)
     neighbor_semantics = [
@@ -509,7 +519,10 @@ def prepare_payload(
             "unanswered": sum(1 for row in rows if not row.get("answered")),
             "invalid": sum(1 for row in rows if not row.get("valid", True)),
         },
-        "structured_parent_values": structured_values[:20],
+        # Never lose the actual parent behind the first 20 unrelated answers.
+        "structured_parent_values": sorted(
+            structured_values, key=lambda row: (row["index"] not in indices, row["index"])
+        )[:20],
     }
     if rejected and not current_field.get("previously_rejected"):
         live_delta["previously_rejected"] = rejected

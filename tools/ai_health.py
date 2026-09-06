@@ -7,7 +7,7 @@ job. A route can pass it and still be useless here: GLM passed a ping in one
 run and, on a real field, spent its whole completion budget thinking and
 returned an empty string.
 
-So this sends the REAL thing -- ``resolve_field_action``'s own system prompt and
+So this sends the REAL thing -- ``resolve_field_answer``'s own system prompt and
 its own payload shape -- and grades three separate questions that a ping folds
 into one:
 
@@ -53,6 +53,9 @@ from app.external.local_engine.ai.cascade import (  # noqa: E402
 from app.external.local_engine.ai.provider import (  # noqa: E402
     OpenAICompatibleProvider,
     ProviderError,
+)
+from app.external.local_engine.ai.form_contract import (  # noqa: E402
+    FIELD_SYSTEM_PROMPT, compact_json,
 )
 from app.external.local_engine.ai.runtime import (  # noqa: E402
     completion_budget,
@@ -349,7 +352,7 @@ def run_probe(config, role: str, probe_name: str) -> _Result:
         return result
 
     coordinator_system = FIELD_SYSTEM_PROMPT
-    user_payload = json.dumps(payload, ensure_ascii=False)
+    user_payload = compact_json(payload)
     if str(model.model or "").casefold() == "qwen/qwen3.6-27b":
         messages = [{
             "role": "user",
@@ -413,23 +416,6 @@ def run_probe(config, role: str, probe_name: str) -> _Result:
     return result
 
 
-# runtime.py builds this string inline inside resolve_field_action, so it cannot
-# be imported. It is reproduced by reading it off the coordinator at import time
-# where possible, and falls back to the short form that exercises the same
-# contract: classify, answer, never invent, return one JSON object.
-FIELD_SYSTEM_PROMPT = (
-    "You are the primary answer engine for a real job application form. "
-    "Use the applicant profile, work history, skills, preferences, the current job, question text and options together. "
-    "Your job is to ANSWER the question, not merely classify it. "
-    "For professional, motivation, experience, availability, work-style and skill questions you may synthesize a concise truthful answer from the supplied history and make reasonable grounded inferences. "
-    "For numeric years-of-experience questions, infer a defensible number from skills_years and dated work history; never exaggerate beyond the supplied evidence. "
-    "For select/radio/combobox fields, when options are supplied, answer MUST be exactly one visible option string whenever one is compatible with the applicant. "
-    "First classify the semantic intent. WORK_AUTHORIZATION and VISA_SPONSORSHIP are legal eligibility questions, not country fields: NEVER answer them with Turkey/Turkiye/Germany/USA or another country name. "
-    "For identity/legal facts such as citizenship, date of birth, legal work authorization or licenses, use only supplied facts; if the required fact is genuinely absent, return manual_required. "
-    "manual_required is ONLY for a missing identity/legal FACT. It is NEVER correct for motivation, interest, strengths, availability, notice period, work style, why-this-company or experience summaries. "
-    "An imperfect grounded answer is strictly better than blocking the application. "
-    "Return ONLY a JSON object with keys: status (answered|manual_required), answer, confidence, answer_kind, grounding, short_reason, canonical_intent, reusable."
-)
 
 
 # --------------------------------------------------------------------------

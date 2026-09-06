@@ -22,6 +22,7 @@ never take down an application run that was otherwise fine.
 from __future__ import annotations
 
 import json
+import hashlib
 import time
 import uuid
 import re
@@ -45,6 +46,11 @@ from .memory import AIRepairMemory
 from .observer import ObserverLimits, PageObserver, sanitize_known_facts
 from .progress import ProgressEvidence, ProgressVerifier
 from .provider import ProviderBadRequest, ProviderError, ProviderInvalidResponse, build_provider_factory
+from .form_contract import (
+    COMPACT_FORM_SYSTEM_PROMPT, FIELD_SYSTEM_PROMPT, FORM_SYSTEM_PROMPT,
+    compact_json, grounding_references, provider_identity, scalar_answer,
+)
+from .prompts import coerce_confidence
 from .router import TaskRouter
 from .replay import ReplayPlan, UnusableRepair, bind_plan, load_plan
 from .source_version import external_code_version
@@ -427,18 +433,7 @@ def compact_form_payload_for_provider(
 
 def compact_form_system_prompt() -> str:
     """Short equivalent contract for Compound/Cloudflare/local fallback."""
-    return (
-        "You plan exactly ONE action for CURRENT_FIELD in a job application. "
-        "Use its own label/kind as authoritative and use nearby fields only for dependencies. "
-        "Return JSON with status,intent,action,value,confidence,grounding_keys,short_reason. "
-        "Allowed actions: select_option,fill_text,fill_number,fill_date,check,uncheck,"
-        "skip_optional,manual_required. For select/radio/combobox, value must exactly equal "
-        "one visible CURRENT_FIELD option; never invent an option. Keep work authorization "
-        "separate from visa sponsorship. Use supplied facts/evidence only; never invent identity, "
-        "legal or sensitive facts. Required missing/sensitive fact => manual_required; optional "
-        "voluntary demographic => skip_optional. Do not answer disabled/inapplicable conditional "
-        "children. Output one concise JSON object only."
-    )
+    return COMPACT_FORM_SYSTEM_PROMPT
 
 
 @dataclass(slots=True)
@@ -561,6 +556,10 @@ class RecoveryCoordinator:
         # so a mounted conditional field/changed option set automatically forces
         # a fresh full analysis. Values never contain planned answers/actions.
         self._form_context_cache: dict[tuple[str, str], dict[str, Any]] = {}
+        # Only a successfully parsed relaxed response earns this compatibility
+        # cache. Keep it per job and per output contract, never as a global
+        # declaration that a provider cannot support structured output.
+        self._relaxed_field_routes: set[tuple[Any, ...]] = set()
         # Son cevabın öğrenme metadata'sı (niyet + tekrar kullanılabilirlik).
         self.last_answer_meta: dict[str, Any] = {}
         self.batch_answer_meta: dict[str, dict[str, Any]] = {}
@@ -618,6 +617,9 @@ class RecoveryCoordinator:
             return
         self.budget.start_job(job_id)
         job_key = job_id or "__default_job__"
+        self._relaxed_field_routes = {
+            key for key in self._relaxed_field_routes if key[0] != job_key
+        }
         self._field_calls_by_job[job_key] = 0
         for cache_key in list(self._field_answer_cache):
             if cache_key[0] == job_key:
@@ -870,7 +872,7 @@ class RecoveryCoordinator:
                 data = response.json()
                 if not isinstance(data, dict):
                     raise ValueError("audit response is not an object")
-                confidence = float(data.get("confidence") or 0.0)
+                confidence = coerce_confidence(data.get("confidence"))
                 status = str(data.get("status") or "uncertain").casefold()
                 self.log(
                     f"[AI-AUDIT] purpose={purpose} role={role} status={status} conf={confidence:.2f} "
@@ -1463,17 +1465,18 @@ class RecoveryCoordinator:
         facts = sanitize_known_facts(dict(known_facts or {}), allowed_keys=allowed_fact_keys)
         applicant = dict(applicant_context or {}) if isinstance(applicant_context, dict) else {}
         job = dict(job_context or {}) if isinstance(job_context, dict) else {}
-        options = [str(x)[:180] for x in list(getattr(field, "options", []) or [])[:120]]
+        live_options = [str(x) for x in list(getattr(field, "options", []) or [])]
+        options = [x[:180] for x in live_options[:120]]
         intent = classify_intent(
             str(getattr(field, "label", "") or ""),
             str(getattr(field, "context_text", "") or ""),
             kind=str(getattr(field, "kind", "") or ""),
-            options=options,
+            options=live_options,
         )
 
         deterministic = policy_action(
             intent,
-            options=options,
+            options=live_options,
             facts=facts,
             applicant=applicant,
             job=job,
@@ -1527,7 +1530,7 @@ class RecoveryCoordinator:
         # it goes to AI as one compact FULL_SNAPSHOT. Later fields receive only
         # the cached semantics map plus their live delta. This reduces repeated
         # input without caching/executing future answers.
-        first_pass, _ = prepare_payload(
+        first_pass, first_rows = prepare_payload(
             form_state=state,
             current_field=current_field,
             facts=facts,
@@ -1539,31 +1542,32 @@ class RecoveryCoordinator:
             manifest=None,
         )
         manifest_key = (job_key, first_pass.structure_id)
-        prepared, compact_rows = prepare_payload(
-            form_state=state,
-            current_field=current_field,
-            facts=facts,
-            applicant=applicant,
-            job=job,
-            host=host,
-            ats=ats,
-            rejected=rejected,
-            manifest=self._form_context_cache.get(manifest_key),
-        )
+        prepared, compact_rows = first_pass, first_rows
+        cached_manifest = self._form_context_cache.get(manifest_key)
+        if cached_manifest is not None:
+            prepared, compact_rows = prepare_payload(
+                form_state=state, current_field=current_field, facts=facts,
+                applicant=applicant, job=job, host=host, ats=ats,
+                rejected=rejected, manifest=cached_manifest,
+            )
         payload = prepared.payload
         signature = json.dumps(
             {
                 "structure_id": prepared.structure_id,
-                "mode": prepared.mode,
                 "current_index": state.get("current_index"),
                 "current": current_field,
-                "live_delta": payload.get("live_delta", {}),
+                # Full->delta is a local compression change, not a reason to
+                # ask/pay again for the same live field. Hash the actual state.
+                "live_state": state.get("fields_in_dom_order", []),
+                # Local only: a corrected profile/policy invalidates a plan
+                # without adding a single token to the provider request.
+                "evidence": [facts, applicant, job],
             },
             ensure_ascii=False,
             sort_keys=True,
             default=str,
         )
-        cache_key = (job_key, signature)
+        cache_key = (job_key, hashlib.sha256(signature.encode("utf-8")).hexdigest())
         cached = self._form_agent_plan_cache.get(cache_key)
         if cached:
             out = dict(cached)
@@ -1611,36 +1615,7 @@ class RecoveryCoordinator:
                 },
             },
         }
-        system = (
-            "You are Form Agent v2 for a real job application. You can SEE the entire ordered form, "
-            "but you may plan exactly ONE action for CURRENT_FIELD only. The browser executes it, verifies it, "
-            "re-observes the DOM, and asks again for the next unresolved field. "
-            "First understand the QUESTION INTENT, then choose the browser value. Never confuse a question subject with its answer domain. "
-            "CURRENT_FIELD.label and CURRENT_FIELD.kind are authoritative for what the current control IS. Nearby/context text may explain a short ambiguous label, but must NEVER override an explicit own label such as First Name, Last Name, Email, Phone, Salary, Current Company, Country or LinkedIn Profile. "
-            "PROFILE_* identity/contact intents must use supplied applicant facts only; never answer them with Yes/No, sponsorship, a country name, or text borrowed from a neighboring question. "
-            "CRITICAL: 'Are you legally authorized to work in the country in which this role is located?' is WORK_AUTHORIZATION. "
-            "Answer it with a compatible yes/no/authorization option; NEVER with Turkey, Germany, USA or any country name. "
-            "WORK_AUTHORIZATION and VISA_SPONSORSHIP are different intents. Use supplied legal-policy facts only. "
-            "For residence/citizenship selectors, inspect CURRENT_FIELD.options. If the applicant country is absent but a visible Other/Not listed option exists, "
-            "select that exact option. The following conditional country text field must be filled on the NEXT turn, not now. "
-            "For any select/radio/combobox action, value MUST exactly match one CURRENT_FIELD.options string whenever options are present. Never invent a hidden option. "
-            "CURRENT_FIELD.previously_rejected contains answers the live form already rejected. Never repeat those answers unless the visible option set or validation state changed in a way that proves the old rejection is obsolete. "
-            "Use dependency hints and nearby fields to understand If Yes / If No / If Other chains, but never skip ahead. "
-            "Future-opportunity/talent-pool retention is separate from marketing/newsletters; respect the supplied policy facts. "
-            "Privacy/data-processing consent for evaluating the application is separate from marketing. "
-            "Treat conditional chains as state machines: If Other/If Yes/If No fields depend on their parent value; never answer a disabled/inapplicable child. "
-            "Do not infer disability, health, criminal history, ethnicity, religion, sexual orientation, or other sensitive personal facts. Required sensitive facts -> manual_required; optional voluntary demographics -> skip_optional. "
-            "For ordinary professional questions, use work history/career evidence truthfully and prefer the most role-relevant evidence. "
-            "For a required identity/legal fact that is genuinely absent, return manual_required; never fabricate. "
-            "For a genuinely inapplicable OPTIONAL field, return skip_optional. "
-            "Before returning: verify (1) intent matches the question, (2) action matches control type, (3) select/radio value is a visible option, "
-            "(4) answer is grounded in supplied facts/policies, and (5) it does not contradict earlier visible fields. "
-            "grounding_keys are short citations to supplied facts/policies, not hidden reasoning. "
-            "When context_mode is FULL_SNAPSHOT, analyze the whole supplied form as context but still return only the ONE current-field plan defined by the schema. "
-            "The runtime builds and caches its own semantics-only manifest, so do not repeat the form or emit future-field answers/actions. "
-            "When context_mode is DELTA_FROM_FORM_MANIFEST, use its semantic map and current live delta; do not ask for the full form again. "
-            "Use only the supplied page/profile/job data. Do not browse the web, run code, or call external tools. Return concise JSON only."
-        )
+        system = FORM_SYSTEM_PROMPT
 
         factory = build_provider_factory(self.config, self._transport)
         saved_chars = max(0, prepared.full_payload_chars - prepared.payload_chars)
@@ -1653,6 +1628,12 @@ class RecoveryCoordinator:
             role: str, route: str, model: Any, *, relaxed_json: bool = False,
         ) -> Any:
             """One provider attempt with role-specific payload compatibility."""
+            remaining = cascade_deadline - time.monotonic()
+            if remaining <= 0:
+                raise ProviderInvalidResponse("form field deadline exhausted")
+            relaxed_json = relaxed_json or (
+                job_key, "action", *provider_identity(model)
+            ) in self._relaxed_field_routes
             effective_model = (
                 replace(model, response_mode="") if relaxed_json else model
             )
@@ -1668,10 +1649,7 @@ class RecoveryCoordinator:
             provider_system = (
                 compact_form_system_prompt() if use_compact else system
             )
-            user_payload = json.dumps(
-                provider_payload, ensure_ascii=False, default=str,
-                **({"separators": (",", ":")} if use_compact else {}),
-            )
+            user_payload = compact_json(provider_payload)
             # Logged for every attempt, compacted or not: this is the last
             # line written before the HTTP call, so a route that never returns
             # is named in the log instead of leaving a silent gap.
@@ -1736,6 +1714,7 @@ class RecoveryCoordinator:
                     else 700
                 )),
                 has_image=False,
+                time_budget_seconds=remaining,
             )
 
         cascade_deadline = time.monotonic() + _FORM_AGENT_CASCADE_BUDGET_SECONDS
@@ -1744,6 +1723,7 @@ class RecoveryCoordinator:
         # what the field falls back to instead of a manual stop.
         best_plan: dict[str, Any] | None = None
         optional_skip_votes = 0
+        attempted_providers: set[tuple[str, ...]] = set()
         for role in (
             *TEXT_CASCADE_ROLES,
         ):
@@ -1757,6 +1737,10 @@ class RecoveryCoordinator:
                 continue
             if "replace_me" in str(getattr(model, "base_url", "") or "").casefold():
                 continue
+            identity = provider_identity(model)
+            if identity in attempted_providers:
+                continue
+            attempted_providers.add(identity)
             if time.monotonic() >= cascade_deadline:
                 self.log(
                     f"[FORM-AGENT] cascade budget of "
@@ -1765,6 +1749,7 @@ class RecoveryCoordinator:
                 )
                 break
             role_started = time.monotonic()
+            used_relaxed_retry = False
             try:
                 try:
                     response = _call_form_provider(role, route, model)
@@ -1788,6 +1773,7 @@ class RecoveryCoordinator:
                     response = _call_form_provider(
                         role, route, model, relaxed_json=True
                     )
+                    used_relaxed_retry = True
                 if role == "compound":
                     served_by = ",".join(
                         str(item) for item in response.underlying_models
@@ -1818,6 +1804,8 @@ class RecoveryCoordinator:
                 data = unwrap_json_object(response.json())
                 if data is None:
                     raise ValueError("form-agent response is not object")
+                if used_relaxed_retry and data.get("action"):
+                    self._relaxed_field_routes.add((job_key, "action", *identity))
                 if prepared.mode == "full":
                     supplied_manifest = data.get("form_manifest")
                     self._form_context_cache[manifest_key] = normalize_manifest(
@@ -1850,14 +1838,13 @@ class RecoveryCoordinator:
                             f"[FORM-AGENT] {role} action={action!r} read as {synonym}"
                         )
                         action = synonym
-                value = str(data.get("value") or "").strip()
+                value = scalar_answer(data.get("value"))
                 ai_intent = str(data.get("intent") or intent or "UNKNOWN").upper()[:80]
-                try:
-                    confidence = float(data.get("confidence") or 0.0)
-                except (TypeError, ValueError):
-                    # "high" is not a number, but it is also not a reason to
-                    # throw the whole plan away; the gates below decide.
-                    confidence = 0.0
+                confidence = coerce_confidence(data.get("confidence"))
+                grounding_keys = grounding_references(
+                    data.get("grounding_keys"), facts, applicant, job,
+                    {"known_facts": facts, "applicant": applicant, "job": job},
+                )
 
                 # V67 INTENT LOCK.  A high-confidence own-label classifier is a
                 # semantic boundary, not a suggestion.  Providers may use full
@@ -1908,7 +1895,7 @@ class RecoveryCoordinator:
                             "status": "manual_required", "intent": ai_intent,
                             "action": "manual_required", "value": "",
                             "confidence": confidence,
-                            "grounding_keys": [str(x)[:80] for x in list(data.get("grounding_keys") or [])[:12]],
+                            "grounding_keys": grounding_keys,
                             "short_reason": str(data.get("short_reason") or "")[:240],
                             "source": f"ai:{role}",
                         }
@@ -1986,7 +1973,7 @@ class RecoveryCoordinator:
                     "action": action,
                     "value": value,
                     "confidence": confidence,
-                    "grounding_keys": [str(x)[:80] for x in list(data.get("grounding_keys") or [])[:12]],
+                    "grounding_keys": grounding_keys,
                     "short_reason": str(data.get("short_reason") or "")[:240],
                     "source": f"ai:{role}",
                 }
@@ -2142,6 +2129,7 @@ class RecoveryCoordinator:
             "known_facts": facts,
             "question": str(getattr(field, "label", "") or "")[:500],
             "field_type": field_type,
+            "intent_hint": intent,
             "required": bool(getattr(field, "required", False)),
             "options": options,
             "context": str(getattr(field, "context_text", "") or "")[:1800],
@@ -2169,10 +2157,13 @@ class RecoveryCoordinator:
                 # Doğrulama hatası imzanın parçası olmalı: aynı soru + aynı
                 # bağlam ama farklı hata metni, farklı bir cevap gerektirir.
                 "error": str(getattr(field, "error", "") or "")[:300],
+                "evidence": [facts, applicant, job],
+                "rejected": rejected,
             },
             ensure_ascii=False,
             sort_keys=True,
         )
+        cache_signature = hashlib.sha256(cache_signature.encode("utf-8")).hexdigest()
         cached_answer = self._field_answer_cache.get((job_key, cache_signature))
         if cached_answer is not None:
             self.last_answer_meta = dict(
@@ -2211,30 +2202,7 @@ class RecoveryCoordinator:
             },
         }
 
-        system = (
-            "You are the primary answer engine for a real job application form. "
-            "Use the applicant profile, work history, skills, preferences, the current job, question text and options together. "
-            "Your job is to ANSWER the question, not merely classify it. "
-            "For professional, motivation, experience, availability, work-style and skill questions you may synthesize a concise truthful answer from the supplied history and make reasonable grounded inferences. "
-            "For numeric years-of-experience questions, infer a defensible number from skills_years and dated work history; never exaggerate beyond the supplied evidence. "
-            "For select/radio/combobox fields, when options are supplied, answer MUST be exactly one visible option string whenever one is compatible with the applicant. "
-            "First classify the semantic intent. WORK_AUTHORIZATION and VISA_SPONSORSHIP are legal eligibility questions, not country fields: NEVER answer them with Turkey/Türkiye/Germany/USA or another country name. "
-            "For residence/citizenship country selectors, if the applicant country is not a visible option but Other/Not listed is visible, answer exactly that Other option; the conditional country text field is a separate next field. "
-            "Country aliases are equivalent (for example Türkiye/Turkey). Language/yes-no options may be localized; select the compatible visible option. "
-            "LANGUAGE BOUNDARY: the job country, job location, applicant residence and citizenship are facts only and NEVER choose the response language. Determine language from the current question/label, surrounding form text and visible options. An English question must receive English even when the job is in Türkiye. "
-            "For free-text questions, write a polished, concise application-ready answer in the language of the question unless the form clearly expects another language. "
-            "For behavioral/scenario questions (for example troubleshooting, conflict, ownership, a difficult incident, a project or an achievement), use the most relevant REAL evidence in work_experience/career_knowledge. Prefer a compact Situation-Action-Outcome narrative. If the evidence describes a real responsibility/workflow rather than one named incident, phrase it truthfully as an example from that role; never invent metrics, employers, tools, dates or outcomes. "
-            "career_knowledge is curated evidence and may contain projects, support cases and grounded workflows; use it before making a generic answer. "
-            "For identity/legal facts such as citizenship, date of birth, legal work authorization or licenses, use only supplied facts; if the required fact is genuinely absent, return manual_required. "
-            "manual_required is ONLY for a missing identity/legal FACT (passport number, national id, exact salary history, a licence you do not hold). It is NEVER correct for motivation, interest, strengths, availability, notice period, work style, why-this-company, experience summaries or any question you can answer from the profile. "
-            "If you are tempted to answer manual_required on a free-text question, write the best grounded answer instead. "
-            "An imperfect grounded answer is strictly better than blocking the application. "
-            "If context contains PREVIOUS FAILED ANSWER plus a VALIDATION ERROR, you MUST change the answer format/choice; never return the same semantic answer that already failed. "
-            "previously_rejected lists answers this form already refused for this question; never repeat any of them. "
-            "canonical_intent: give a short SCREAMING_SNAKE_CASE name for what the question MEANS (WHY_THIS_ROLE, WORK_AUTHORIZATION, YEARS_EXPERIENCE, NOTICE_PERIOD, WILLING_TO_RELOCATE, SALARY_EXPECTATION, LANGUAGE_LEVEL, ...). The same meaning must get the same name in any language or wording. "
-            "reusable: true only when the answer is a STABLE fact about the applicant that would be identical on another company's form. Motivation / why-this-company / role-specific text is reusable=false. "
-            "Do not output browser actions or selectors. Return only the required JSON object."
-        )
+        system = FIELD_SYSTEM_PROMPT
 
         incident_id = f"field_{uuid.uuid4().hex[:12]}"
         field_limit = int(
@@ -2262,7 +2230,7 @@ class RecoveryCoordinator:
         role_order = text_cascade(professional_free_text)
 
         def _field_messages(model_id: str) -> list[dict[str, str]]:
-            user_payload = json.dumps(payload, ensure_ascii=False)
+            user_payload = compact_json(payload)
             # Groq recommends user-only instructions for Qwen reasoning models.
             # Keeping this model-specific avoids weakening GPT-OSS's system-role
             # instruction hierarchy.
@@ -2277,6 +2245,12 @@ class RecoveryCoordinator:
             ]
 
         def _call_field_provider(role: str, model: Any, *, relaxed: bool = False):
+            remaining = cascade_deadline - time.monotonic()
+            if remaining <= 0:
+                raise ProviderInvalidResponse("field answer deadline exhausted")
+            relaxed = relaxed or (
+                job_key, "answer", *provider_identity(model)
+            ) in self._relaxed_field_routes
             effective = model
             if relaxed:
                 # Compatibility retry after a 400: remove output-format coupling
@@ -2296,13 +2270,20 @@ class RecoveryCoordinator:
                     effective, 1000 if role in {"gemini", "gemini_lite"} else 700
                 ),
                 has_image=False,
+                time_budget_seconds=remaining,
             )
 
         # Field questions use a separate bounded semantic budget. A technical
         # page-recovery call (for example an early missing Continue button) must
         # never consume the only budget available for Citizenship, work auth,
         # clearance, experience and the rest of a real multi-question form.
+        cascade_deadline = time.monotonic() + _FORM_AGENT_CASCADE_BUDGET_SECONDS
+        attempted_providers: set[tuple[str, ...]] = set()
+        manual_roles: list[str] = []
         for role in role_order:
+            if time.monotonic() >= cascade_deadline:
+                self.log("[AI-FIELD] cascade time budget exhausted")
+                break
             if (
                 field_limit > 0
                 and int(self._field_calls_by_job.get(job_key, 0)) >= field_limit
@@ -2311,6 +2292,11 @@ class RecoveryCoordinator:
             model = self.config.model_for(role)
             if model is None:
                 continue
+            identity = provider_identity(model)
+            if identity in attempted_providers:
+                continue
+            attempted_providers.add(identity)
+            used_relaxed_retry = False
             try:
                 try:
                     response = _call_field_provider(role, model, relaxed=False)
@@ -2331,6 +2317,7 @@ class RecoveryCoordinator:
                         "JSON rejected; relaxed retry"
                     )
                     response = _call_field_provider(role, model, relaxed=True)
+                    used_relaxed_retry = True
                 self._field_calls_by_job[job_key] = int(self._field_calls_by_job.get(job_key, 0)) + 1
                 usage = ModelUsage(
                     model=response.model, route=f"field_{role}",
@@ -2380,7 +2367,9 @@ class RecoveryCoordinator:
                     # plain text, keep a bounded fallback for FREE-TEXT fields so
                     # a perfectly useful application answer is not discarded.
                     raw = str(response.content or "").strip()
-                    if professional_free_text and raw and len(raw) <= 4000:
+                    if (professional_free_text and raw and len(raw) <= 4000
+                        and getattr(response, "finish_reason", "") != "length"
+                        and not raw.startswith(("{", "[", "```"))):
                         data = {
                             "status": "answered",
                             "answer": raw,
@@ -2393,10 +2382,23 @@ class RecoveryCoordinator:
                         raise
                 if not isinstance(data, dict):
                     raise ValueError("field answer response is not an object")
+                if used_relaxed_retry and data.get("status") in {"answered", "manual_required"}:
+                    self._relaxed_field_routes.add((job_key, "answer", *identity))
                 status = str(data.get("status") or "").strip().casefold()
-                answer = str(data.get("answer") or "").strip()
-                confidence = float(data.get("confidence") or 0.0)
+                answer = scalar_answer(data.get("answer"))
+                confidence = coerce_confidence(data.get("confidence"))
                 if status == "answered" and answer:
+                    effective_intent = str(
+                        data.get("canonical_intent")
+                        or intent
+                        or classify_intent(payload["question"], payload["context"], kind=payload["field_type"], options=options)
+                    ).strip().upper()
+                    if intent != "UNKNOWN" and effective_intent != intent:
+                        self.log(
+                            f"[AI-FIELD] intent drift rejected: locked={intent} "
+                            f"model={effective_intent}"
+                        )
+                        continue
                     # If options exist, prefer a visible option. Exact or
                     # normalized match is accepted; country aliases get a tiny
                     # deterministic bridge so Türkiye -> Turkey works even if a
@@ -2443,10 +2445,8 @@ class RecoveryCoordinator:
                                     f"ham cevap yazarak aranacak -> {answer[:80]}"
                                 )
                                 self.last_answer_meta = {
-                                    "canonical_intent": str(
-                                        data.get("canonical_intent") or intent or ""
-                                    ).strip().upper()[:60],
-                                    "reusable": bool(data.get("reusable", True)),
+                                    "canonical_intent": effective_intent[:60],
+                                    "reusable": data.get("reusable") is True,
                                     "confidence": confidence,
                                     "question": payload["question"],
                                     "options": list(options),
@@ -2461,11 +2461,6 @@ class RecoveryCoordinator:
                             )
                             continue
                         answer = matched
-                    effective_intent = str(
-                        data.get("canonical_intent")
-                        or intent
-                        or classify_intent(payload["question"], payload["context"], kind=payload["field_type"], options=options)
-                    ).strip().upper()
                     if not semantic_compatible(effective_intent, answer, options if options else []):
                         self.log(
                             f"[SEMANTIC-GUARD] rejected AI field answer intent={effective_intent} "
@@ -2480,8 +2475,8 @@ class RecoveryCoordinator:
                     # Öğrenme metadata'sını çağırana taşı: form_engine bunu
                     # DB'ye yazarken kullanır.
                     self.last_answer_meta = {
-                        "canonical_intent": str(data.get("canonical_intent") or "").strip().upper()[:60],
-                        "reusable": bool(data.get("reusable", True)),
+                        "canonical_intent": effective_intent[:60],
+                        "reusable": data.get("reusable") is True,
                         "confidence": confidence,
                         "question": payload["question"],
                         "options": list(options),
@@ -2491,6 +2486,8 @@ class RecoveryCoordinator:
                     )
                     return answer
 
+                if status == "manual_required":
+                    manual_roles.append(role)
                 self.log(
                     f"[AI-FIELD] {payload['question']}: {role} requested manual; escalating"
                 )
@@ -2532,9 +2529,10 @@ class RecoveryCoordinator:
         # cevaplanamaz değil; model sadece fazla temkinli. Kimlik/hukuki bir
         # gerçek gerekmeyen, seçeneksiz serbest metin sorularında modelin
         # "manuel" deme HAKKI olmamalı: şemadan o seçeneği kaldırıp tekrar sor.
-        if self._is_free_text_question(field, options):
+        if manual_roles and self._is_free_text_question(field, options):
             forced = self._force_free_text_answer(
-                payload, job_key, cache_signature, host=host, ats=ats
+                payload, job_key, cache_signature, host=host, ats=ats,
+                roles=manual_roles[:1], deadline=cascade_deadline,
             )
             if forced:
                 return forced
@@ -3006,6 +3004,16 @@ class RecoveryCoordinator:
         kind = str(getattr(field, "kind", "") or "").casefold()
         if kind not in {"textarea", "text"}:
             return False
+        intent = classify_intent(
+            str(getattr(field, "label", "") or ""),
+            str(getattr(field, "context_text", "") or ""), kind=kind, options=options,
+        )
+        if intent.startswith("PROFILE_") or intent in {
+            "WORK_AUTHORIZATION", "VISA_SPONSORSHIP", "SENSITIVE_MANUAL",
+            "VOLUNTARY_DEMOGRAPHICS", "SALARY_EXPECTATION", "FORMER_EMPLOYEE",
+            "FORMER_EMPLOYEE_DETAIL", "CURRENT_TARGET_EMPLOYEE",
+        }:
+            return False
         label = str(getattr(field, "label", "") or "").casefold()
         context = str(getattr(field, "context_text", "") or "")[:400].casefold()
         blob = f"{label} {context}"
@@ -3024,6 +3032,8 @@ class RecoveryCoordinator:
         job_key: str,
         cache_signature: str,
         *,
+        roles: list[str],
+        deadline: float,
         host: str = "",
         ats: str = "",
     ) -> str | None:
@@ -3061,9 +3071,14 @@ class RecoveryCoordinator:
             "Return only the JSON object."
         )
         factory = build_provider_factory(self.config, self._transport)
-        for role in (
-            *TEXT_CASCADE_ROLES,
-        ):
+        # A changed prompt may repair an over-cautious manual decision. It
+        # cannot repair an outage or a malformed response: never start another
+        # provider cascade, and never renew the field's budget here.
+        for role in roles[:1]:
+            remaining = deadline - time.monotonic()
+            limit = int(getattr(self.config.budget, "max_field_answer_calls_per_job", 0) or 0)
+            if remaining <= 0 or (limit > 0 and self._field_calls_by_job.get(job_key, 0) >= limit):
+                break
             model = self.config.model_for(role)
             if model is None:
                 continue
@@ -3072,18 +3087,21 @@ class RecoveryCoordinator:
                 response = provider.complete(
                     [
                         {"role": "system", "content": system},
-                        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+                        {"role": "user", "content": compact_json(payload)},
                     ],
                     difficult=(role in DIFFICULT_ROLES),
                     json_schema=schema if model.response_mode == "strict_json_schema" else None,
                     max_tokens=700,
                     has_image=False,
+                    time_budget_seconds=remaining,
                 )
                 self._field_calls_by_job[job_key] = int(
                     self._field_calls_by_job.get(job_key, 0)
                 ) + 1
                 data = response.json()
-                answer = str((data or {}).get("answer") or "").strip()
+                if not isinstance(data, dict) or getattr(response, "finish_reason", "") == "length":
+                    continue
+                answer = scalar_answer(data.get("answer"))
                 if len(answer) >= 8:
                     self.log(
                         f"[AI-FIELD] FORCED free-text answer via {role}: {answer[:120]}"
@@ -3093,7 +3111,7 @@ class RecoveryCoordinator:
                     self.last_answer_meta = {
                         "canonical_intent": "FREE_TEXT_MOTIVATION",
                         "reusable": False,
-                        "confidence": float((data or {}).get("confidence") or 0.0),
+                        "confidence": coerce_confidence(data.get("confidence")),
                         "question": payload.get("question", ""),
                         "options": [],
                     }
