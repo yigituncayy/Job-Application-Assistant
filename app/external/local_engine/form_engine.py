@@ -1602,9 +1602,9 @@ class FormEngine:
         if label not in explicit_labels:
             oracle_like = (
                 label in {"phone", "phone number", "telephone", "mobile"}
-                and any(token in context for token in (
+                and (field.kind in {"select", "combobox"} or any(token in context for token in (
                     "country code", "dial code", "calling code", "phone code"
-                ))
+                )))
             )
             # Some phone libraries expose the flag/calling-code surrogate as a
             # plain ``Country`` combobox.  Treat that ambiguous label as a dial
@@ -1630,7 +1630,7 @@ class FormEngine:
         # An option list made of dial codes settles it without touching the DOM.
         # A residence-country picker lists country names, never "+90" rows.
         try:
-            from app.external.local_engine.utils import looks_like_dial_option_list
+            from .utils import looks_like_dial_option_list
 
             if looks_like_dial_option_list(list(field.options or [])):
                 return True
@@ -2877,7 +2877,7 @@ class FormEngine:
     #: box and opened a preferred-name section nobody had asked for.
     _TEXT_ONLY_PROFILE_FACTS = frozenset({
         "first_name", "last_name", "full_name", "middle_name", "preferred_name",
-        "email", "phone", "linkedin_url", "street_address", "postal_code",
+        "email", "phone", "linkedin_url", "website", "street_address", "postal_code",
         "date_of_birth", "professional_title",
     })
 
@@ -2995,6 +2995,8 @@ class FormEngine:
             return "linkedin_url"
         if field.kind == "url" and "linkedin" in hint:
             return "linkedin_url"
+        if re.search(r"\b(website|portfolio|homepage)\b", label) and field.kind in {"text", "url"}:
+            return "website"
         # V99 TURKISH IDENTITY LABELS.
         #
         # Turkish boards (peoplise/Aygaz, KoçSistem, Turknet, kariyer.net)
@@ -3123,6 +3125,7 @@ class FormEngine:
                 if birth else ""
             ),
             "linkedin_url": str(personal.get("linkedin_url") or "").strip(),
+            "website": str(personal.get("website") or "").strip(),
             "postal_code": str(personal.get("postal_code") or "").strip(),
             "city": city,
             "state": state,
@@ -3164,7 +3167,7 @@ class FormEngine:
             return len(re.sub(r"\D+", "", value)) >= 9
         if semantic in {"first_name", "last_name", "full_name", "middle_name", "preferred_name"}:
             return len(value) <= 110 and "@" not in value and "\n" not in value and not any(x in low for x in paragraph_markers)
-        if semantic == "linkedin_url":
+        if semantic in {"linkedin_url", "website"} or field.kind == "url":
             return bool(re.match(r"^https?://", value, re.I)) and " " not in value
         if semantic == "street_address":
             return len(value) <= 220 and not any(x in low for x in paragraph_markers) and value.count("\n") <= 1
@@ -6676,6 +6679,8 @@ class FormEngine:
                 if(!el) return false;
                 const r=el.getBoundingClientRect(), st=getComputedStyle(el);
                 return r.width>0 && r.height>0 && st.display!=='none'
+                  && st.clip!=='rect(0px, 0px, 0px, 0px)'
+                  && st.clipPath!=='inset(50%)'
                   && st.visibility!=='hidden' && Number(st.opacity||1)>0;
               };
               const applicationRoot=document.querySelector('[data-eaa-application-root="1"]');
@@ -6879,6 +6884,8 @@ class FormEngine:
                         if(!el) return false;
                         const r=el.getBoundingClientRect(), st=getComputedStyle(el);
                         return r.width>0 && r.height>0
+                          && st.clip!=='rect(0px, 0px, 0px, 0px)'
+                          && st.clipPath!=='inset(50%)'
                           && st.display!=='none' && st.visibility!=='hidden';
                       };
                       const applicationRoot=document.querySelector('[data-eaa-application-root="1"]');
@@ -8364,15 +8371,50 @@ class FormEngine:
             print(f"      ! global phone-country fallback skipped: {type(exc).__name__}: {exc}")
         return False
 
-    def accept_privacy_dialog(self) -> int:
-        """Accept an in-form privacy/data-processing modal, never marketing.
+    #: WHAT A CONSENT LOOKS LIKE ONCE IT HAS BEEN GIVEN.
+    #:
+    #: SuccessFactors answers an accepted data-privacy statement by writing
+    #: "Data privacy statement has been accepted." beside the link that opened
+    #: it. Nothing else changes -- the hidden `fbclc_dpcsId` holds the
+    #: statement's id (241) before AND after, so it is not a receipt.
+    #:
+    #: These are COMPLETED statements, never invitations: the opener itself
+    #: reads "Click to read and accept the data privacy statement", so a bare
+    #: /accept/ would read the invitation as proof it had been done.
+    _CONSENT_RECEIPT_JS = r"""
+      /(has been accepted|have been accepted|was accepted|you have accepted
+        |already accepted|accepted on|acceptance recorded
+        |wurde akzeptiert|akzeptiert am|wurde angenommen
+        |a ete accepte|a été accepté|accepte le|accepté le
+        |ha sido aceptado|aceptado el|fue aceptado
+        |e stato accettato|è stato accettato|accettato il
+        |is geaccepteerd|geaccepteerd op
+        |kabul edildi|kabul edilmistir|kabul edilmiştir|onaylandi|onaylandı)/i
+    """
 
-        Some SuccessFactors/Octave pages require opening a privacy statement
-        and pressing an explicit Accept button before the backing form value is
-        committed.  Clicking the link alone is not consent and leaves the page
-        in a validation loop.  This helper only acts inside a visible dialog
-        whose own text is legal/privacy content, and verifies that the modal or
-        its Accept action disappeared.
+    def accept_privacy_dialog(self) -> int:
+        """Open a privacy statement, press its Accept, and prove it took.
+
+        Three things this has to get right, all measured on a live TELUS
+        SuccessFactors account page:
+
+        * **The page's own wrapper is `class="modal"`.** The whole Create
+          Account form sits in one, and its text mentions privacy because the
+          consent LINK is inside it. The old test -- "is there a visible
+          modal-ish container whose text is legal?" -- was therefore satisfied
+          by the form itself, so the opener was never clicked, no Accept button
+          was ever found inside it, and the function returned 0 on every round
+          for as long as the run lasted. A container is only a dialog here if
+          it carries an ACCEPT ACTION of its own.
+        * **The dialog does not arrive in 80ms.** It is fetched. The wait polls
+          to 2.5s instead of sleeping once and giving up.
+        * **An accepted consent has to be legible afterwards, or it is done
+          again.** The receipt is a sentence next to the opener, so it is read
+          BEFORE anything is clicked -- an already-accepted statement is left
+          alone -- and again after, as proof.
+
+        Marketing is never accepted here, and Decline/Print/Close are never
+        pressed.
         """
         self._check_cancelled()
         scopes: list[Scope] = [self._scope]
@@ -8383,64 +8425,189 @@ class FormEngine:
             try:
                 result = scope.evaluate(
                     r"""
-                    async () => {
+                    async (receiptSource) => {
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
-                      const norm=v=>clean(v).normalize('NFKD')
-                        .replace(/[\u0300-\u036f]/g,'').toLowerCase();
                       const visible=el=>{
                         if(!el) return false;
                         const r=el.getBoundingClientRect(),s=getComputedStyle(el);
                         return r.width>0&&r.height>0&&s.display!=='none'
                           &&s.visibility!=='hidden'&&Number(s.opacity||1)>0;
                       };
+                      const RECEIPT=new RegExp(
+                        receiptSource.replace(/^\s*\/|\/i\s*$/g,'')
+                          .replace(/\s*\n\s*/g,''), 'i');
                       const legal=/(privacy|data processing|personal data|data protection|consent statement|privacy notice|datenschutz|personendaten|persoonsgegevens|privacidad|protection des donnees)/i;
                       const marketing=/(newsletter|marketing|promotional|advertis|job alert|product update|commercial communication)/i;
-                      const accept=/^(accept|accept all|agree|i agree|acknowledge|consent|continue|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren)$/i;
-                      const reject=/^(decline|reject|disagree|print|cancel|close|back|weigern|ablehnen)$/i;
-                      let dialogs=[...document.querySelectorAll(
-                        '[role="dialog"],[aria-modal="true"],[class*="modal" i],[class*="dialog" i]'
+                      const accept=/^(accept|accept all|accept and continue|agree|i agree|acknowledge|consent|continue|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren|kabul et|kabul ediyorum)(?:\s*(?:&|and)\s*continue)?$/i;
+                      const reject=/^(decline|reject|disagree|print|cancel|close|back|weigern|ablehnen|reddet)$/i;
+                      const openerRx=/(read and accept|accept|acknowledge).{0,40}(privacy|data)|data privacy statement/i;
+
+                      const actionsIn=root=>[...root.querySelectorAll(
+                        'button,[role="button"],input[type="button"],input[type="submit"]'
                       )].filter(visible);
-                      if(!dialogs.some(dialog=>legal.test(clean(dialog.innerText||dialog.textContent||'')))){
-                        const opener=[...document.querySelectorAll('button,[role="button"],a[href]')]
-                          .filter(visible).find(el=>{
-                            const label=clean(el.innerText||el.textContent||el.getAttribute('aria-label')||'');
-                            if(!/(read and accept|accept|acknowledge).{0,40}(privacy|data)|data privacy statement/i.test(label))return false;
-                            const href=clean(el.getAttribute?.('href')||'');
-                            return !el.matches('a[href]')||!href||href.startsWith('#')||/^javascript:/i.test(href);
-                          });
-                        if(opener){
-                          opener.click();
-                          await new Promise(r=>setTimeout(r,80));
-                          dialogs=[...document.querySelectorAll(
-                            '[role="dialog"],[aria-modal="true"],[class*="modal" i],[class*="dialog" i]'
-                          )].filter(visible);
+                      // WHAT THE CONSENT IS, NOT EVERY WORD IT CONTAINS.
+                      //
+                      // TELUS's privacy commitment runs to 14,918 characters
+                      // and says, twice, that it may "send you custom job
+                      // alerts if you have configured them" -- a disclosure of
+                      // what it does with the applicant's data. Testing the
+                      // whole body for marketing wording vetoed the entire
+                      // legal dialog on that sentence, so the Accept button
+                      // three inches below it was never pressed and a required
+                      // consent could not be given at all.
+                      //
+                      // A dialog's PURPOSE is its title, not its small print.
+                      const purposeOf=root=>{
+                        const head=root.querySelector('h1,h2,h3,h4,h5,legend,[class*="title" i],[class*="header" i]');
+                        const lede=clean(root.innerText||root.textContent||'').slice(0,160);
+                        return clean((head?clean(head.innerText||head.textContent||''):'')+' '+lede);
+                      };
+
+                      const acceptIn=root=>actionsIn(root).find(el=>{
+                        const label=clean(el.innerText||el.value||el.getAttribute('aria-label')||'');
+                        return accept.test(label)&&!reject.test(label);
+                      });
+
+                      // A DIALOG IS A CONTAINER THAT OFFERS TO ACCEPT SOMETHING.
+                      // Without this the page's own class="modal" form qualifies.
+                      const legalDialogs=()=>[...document.querySelectorAll(
+                        '[role="dialog"],[aria-modal="true"],dialog,[class*="modal" i],[class*="dialog" i]'
+                      )].filter(el=>{
+                        if(!visible(el)) return false;
+                        const text=clean(el.innerText||el.textContent||'');
+                        if(!legal.test(text)) return false;
+                        if(marketing.test(purposeOf(el))) return false;
+                        return !!acceptIn(el);
+                      });
+
+                      const findOpener=()=>[...document.querySelectorAll(
+                        'button,[role="button"],a'
+                      )].filter(visible).find(el=>{
+                        const label=clean(el.innerText||el.textContent||el.getAttribute('aria-label')||'');
+                        if(!openerRx.test(label)) return false;
+                        const href=clean(el.getAttribute?.('href')||'');
+                        return !el.matches('a[href]')||!href||href.startsWith('#')
+                          ||/^javascript:/i.test(href);
+                      });
+
+                      // The words that appear BESIDE the opener once it is done.
+                      const receiptNear=opener=>{
+                        if(!opener) return '';
+                        const own=clean(opener.innerText||opener.textContent||'');
+                        let node=opener;
+                        for(let i=0;i<4&&node;i++,node=node.parentElement){
+                          let text=clean(node.innerText||node.textContent||'');
+                          if(!text) continue;
+                          if(own) text=clean(text.split(own).join(' '));
+                          if(RECEIPT.test(text)) return text.slice(0,120);
+                          if(text.length>400) break;
+                        }
+                        return '';
+                      };
+
+                      const opener=findOpener();
+                      const already=receiptNear(opener);
+                      if(already) return {status:'already', receipt:already};
+
+                      let dialogs=legalDialogs();
+                      if(!dialogs.length&&opener){
+                        opener.click();
+                        // FETCHED, NOT INSTANT. 80ms found nothing here.
+                        for(let waited=0;waited<2500&&!dialogs.length;waited+=150){
+                          await new Promise(r=>setTimeout(r,150));
+                          dialogs=legalDialogs();
                         }
                       }
-                      for(const dialog of dialogs){
-                        const text=clean(dialog.innerText||dialog.textContent||'');
-                        if(!legal.test(text)||marketing.test(text)) continue;
-                        const actions=[...dialog.querySelectorAll(
-                          'button,[role="button"],input[type="button"],input[type="submit"]'
-                        )].filter(visible);
-                        const target=actions.find(el=>{
-                          const label=clean(el.innerText||el.value||el.getAttribute('aria-label')||'');
-                          return accept.test(label)&&!reject.test(label);
-                        });
-                        if(!target) continue;
-                        const beforeConnected=dialog.isConnected;
-                        target.click();
-                        await new Promise(r=>setTimeout(r,80));
-                        const targetGone=!target.isConnected||!visible(target);
-                        const dialogGone=!dialog.isConnected||!visible(dialog);
-                        if((beforeConnected&&dialogGone)||targetGone) return 1;
+                      if(!dialogs.length){
+                        // A CONSENT THAT WILL NOT OPEN MAY BE WAITING FOR THE
+                        // FORM. SuccessFactors says so in its own source:
+                        //   function validateAndOpenDpcsDialog(dpcs2Enabled) {
+                        //     // Check if country is selected before opening
+                        //     if(!validateCountry()) { checkforMandatory(...) }
+                        // Clicking the link on an incomplete form opens
+                        // nothing -- it reveals "TELUS Data Privacy Statement
+                        // is required" and focuses the country box. That is
+                        // not a broken opener and not a missing dialog; it is
+                        // "fill the form first", and the caller has to tell
+                        // the difference or it repeats the click for the life
+                        // of the run.
+                        const blockers=[...document.querySelectorAll(
+                          '[class*="alidation" i],[class*="error" i],[role="alert"]'
+                        )].filter(visible)
+                          .map(el=>clean(el.innerText||el.textContent||''))
+                          .filter(Boolean);
+                        if(blockers.length){
+                          return {status:'blocked_by_form', opener:!!opener,
+                                  blockers:blockers.slice(0,4)};
+                        }
+                        return {status:'no_dialog', opener:!!opener};
                       }
-                      return 0;
+
+                      for(const dialog of dialogs){
+                        const target=acceptIn(dialog);
+                        if(!target) continue;
+                        const label=clean(target.innerText||target.value||'');
+                        target.click();
+                        await new Promise(r=>setTimeout(r,150));
+                        await new Promise(requestAnimationFrame);
+                        const gone=!dialog.isConnected||!visible(dialog);
+                        const receipt=receiptNear(opener||findOpener());
+                        if(gone||receipt){
+                          return {status:'accepted', button:label,
+                                  receipt:receipt, dialogGone:gone};
+                        }
+                        return {status:'unverified', button:label};
+                      }
+                      return {status:'no_accept_action'};
                     }
-                    """
+                    """,
+                    self._CONSENT_RECEIPT_JS,
                 )
-                accepted += int(result or 0)
-            except Exception:
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "accept_privacy_dialog")
                 continue
+
+            outcome = str((result or {}).get("status") or "")
+            if outcome == "accepted":
+                accepted += 1
+                print(
+                    "      ✓ gizlilik beyanı kabul edildi"
+                    + (f" ({str((result or {}).get('receipt') or '')[:60]})"
+                       if (result or {}).get("receipt") else "")
+                )
+                obs.event(
+                    "consent.dialog_accepted",
+                    button=str((result or {}).get("button") or "")[:40],
+                    receipt=str((result or {}).get("receipt") or "")[:120],
+                    dialog_gone=bool((result or {}).get("dialogGone")),
+                )
+            elif outcome == "already":
+                # NOT a failure and NOT work to redo. Saying so is the whole
+                # point: without it the next round opens the dialog again.
+                obs.event(
+                    "consent.dialog_already_accepted",
+                    receipt=str((result or {}).get("receipt") or "")[:120],
+                )
+            elif outcome == "unverified":
+                obs.event(
+                    "consent.dialog_unverified", level="WARNING",
+                    button=str((result or {}).get("button") or "")[:40],
+                )
+            elif outcome == "blocked_by_form":
+                # Expected while the form is still being filled, so INFO, not
+                # WARNING: the pre-submit sweep asks again once every field is
+                # answered, which is when the site will actually open it.
+                blockers = [str(x)[:80] for x in ((result or {}).get("blockers") or [])]
+                print(
+                    "      ~ gizlilik beyanı henüz açılmıyor; form eksik: "
+                    + "; ".join(blockers)[:110]
+                )
+                obs.event(
+                    "consent.dialog_blocked_by_form",
+                    blockers="; ".join(blockers)[:200],
+                )
+            elif outcome == "no_accept_action":
+                obs.event("consent.dialog_without_accept", level="WARNING")
         return accepted
 
     def accept_required_consents(self) -> int:
@@ -12836,6 +13003,23 @@ class FormEngine:
             return ""
 
         hinted = from_hint()
+
+        # The visible location label owns the field. In the live Avature form,
+        # Country/Region was included in semantic_hint and the earlier "region"
+        # rule renamed the country dropdown Province / State. Technical hints
+        # repair missing labels; they must not replace an unambiguous one.
+        location_label = re.sub(r"[^a-z0-9]+", " ", raw_n).strip()
+        explicit_locations = {
+            "country": "Country", "country region": "Country",
+            "country of residence": "Country of Residence",
+            "country region of residence": "Country of Residence",
+            "state": "Province / State", "province": "Province / State",
+            "state province": "Province / State", "province state": "Province / State",
+            "city": "City", "city town": "City", "town city": "City",
+            "postal code": "Postal Code", "zip code": "Postal Code",
+        }
+        if location_label in explicit_locations:
+            hinted = explicit_locations[location_label]
 
         # A meaningful visible question owns its control. Weak location-ish
         # data attributes such as ``state`` (often framework state names) must

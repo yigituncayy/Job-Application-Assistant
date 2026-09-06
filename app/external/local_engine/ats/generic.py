@@ -28,6 +28,44 @@ from .... import obs
 class GenericAdapter(ATSAdapter):
     name = "generic"
 
+    def _open_document_method(self) -> bool:
+        """Reveal the upload route before touching controls in a closed panel."""
+        candidate = self.page.get_by_role("button", name=re.compile(r"^(?:from device|from computer|upload (?:a |your )?(?:resume|cv))$", re.I))
+        if not candidate.count():
+            return False
+        visible_candidate = None
+        for item in candidate.all():
+            if item.is_visible():
+                visible_candidate = item
+                break
+        if visible_candidate is None:
+            return False
+        active = self.page.locator('input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select,[role="combobox"]').evaluate_all(
+            "els => els.some(e => {const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>2 && r.height>2 && s.visibility!=='hidden' && !e.disabled;})"
+        )
+        if active:
+            return False
+        key = (self.page.url, self._action_label(visible_candidate))
+        attempted = getattr(self, "_document_method_attempted", set())
+        if key in attempted:
+            return False
+        attempted.add(key)
+        self._document_method_attempted = attempted
+        def choose_file(chooser):
+            chooser.set_files(str(self.files.resume))
+
+        # Some routes reveal a panel AND call input.click() in the same tick.
+        # Intercept before clicking so Windows never opens an orphaned dialog.
+        self.page.on("filechooser", choose_file)
+        try:
+            self.click_application_starter_fast(visible_candidate, "document method")
+            self.page.wait_for_timeout(150)
+            self.page.evaluate("() => new Promise(requestAnimationFrame)")
+        finally:
+            self.page.remove_listener("filechooser", choose_file)
+        obs.event("application.document_method_opened", label=key[1])
+        return True
+
     @staticmethod
     def _is_policy_document_url(url: str) -> bool:
         """True only for obvious legal/privacy document destinations.
@@ -129,7 +167,9 @@ class GenericAdapter(ATSAdapter):
                     if(!text || bad.test(text)) continue;
                     if(!exact.test(text) && !broad.test(text)) continue;
                     const href=clean(el.getAttribute('href')||'');
-                    if(bad.test(href)) continue;
+                    // Login may be the legitimate destination of an explicit
+                    // Apply CTA. Judge auth links by their own action text.
+                    if(/privacy|terms|legal|cookie|policy|linkedin|facebook|twitter|instagram/i.test(href)) continue;
                     let score=exact.test(text)?220:120;
                     if(el.closest('nav,header,footer,[role="navigation"],[class*="menu" i],[class*="nav" i]')) score-=180;
                     if(el.closest('main,[role="main"],[class*="job" i],[class*="career" i],[class*="vacan" i]')) score+=28;
@@ -684,6 +724,8 @@ class GenericAdapter(ATSAdapter):
             # healthy application. Check before *every* step, not only on
             # actionless landing pages.
             self.check_security(defer_if_form_unfinished=True)
+            if self._open_document_method():
+                continue
 
             # Critical-path landing fast path: if a normal Apply/Start CTA is
             # already visible, click it BEFORE cookie-wide crawling and BEFORE

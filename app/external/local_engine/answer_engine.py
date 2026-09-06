@@ -708,10 +708,13 @@ class AnswerEngine:
             (("salutation", "honorific", "anrede", "anredetitel", "civilite", "civilité", "tratamiento"), "title"),
         )
         for markers, key in profile_aliases:
-            if self._contains(q, markers):
+            # A profile alias names a fact, not a substring: German "ort"
+            # must not match "portfolio" when the website fact is absent.
+            if any(re.search(r"(?<!\w)" + re.escape(normalize_text(marker)) + r"(?!\w)", q) for marker in markers):
                 value = personal.get(key)
                 if value not in (None, ""):
                     return str(value)
+                return None
 
         if q in {"title", "academic title", "form of address"}:
             return str(personal.get("title", "Mr."))

@@ -59,6 +59,26 @@ SUBMIT_RE = re.compile(
     r"submit application|send application|başvuruyu gönder|bewerbung absenden|envoyer la candidature|enviar solicitud",
     re.I,
 )
+#: LinkedIn stamps its own footer button with what that button DOES. Read
+#: off live pages and every capture in data/debug: the attribute is there in
+#: every language, whatever the button is labelled, and it is the ONLY thing
+#: that separates a step from the end of an application.
+#:
+#: A CV-parsed "Work experience" / "Education" verification card carries the
+#: next marker; the screen that walks to the summary carries review; only the
+#: submit marker sends the application.
+APPLY_BUTTON_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "next",
+        (
+            "data-easy-apply-next-button",
+            "data-live-test-easy-apply-next-button",
+        ),
+    ),
+    ("review", ("data-live-test-easy-apply-review-button",)),
+    ("submit", ("data-live-test-easy-apply-submit-button",)),
+)
+
 DONE_RE = re.compile(
     r"application submitted|application sent|your application was sent|başvurunuz gönderildi|bewerbung gesendet|candidature envoyée|solicitud enviada",
     re.I,
@@ -1095,6 +1115,16 @@ class LinkedInApplyBot:
                         f"Sorular dolduruldu fakat Next/Review görünmedi. Debug: {self._save_debug(job.job_id, f'step_{step_no}_questions_no_action')}"
                     )
                 continue
+            if stage == "ADVANCE":
+                # A confirm-your-details card: nothing to answer, just walk past it.
+                self._click_action_and_wait(
+                    root,
+                    "next" if self._action_exists(root, "next") else "review",
+                    stage,
+                    job.job_id,
+                    step_no,
+                )
+                continue
             if stage == "REVIEW":
                 return self._submit(root, job.job_id)
 
@@ -1836,8 +1866,14 @@ class LinkedInApplyBot:
         # Real answerable controls therefore win over the wording. The Follow
         # checkbox itself is deliberately not counted, so a genuine summary
         # screen still reads as REVIEW.
+        # A screen is the END of an application only when LinkedIn's own
+        # footer button says so. Both tests below used to conclude "summary"
+        # from the ABSENCE of something - no unanswered question, no field at
+        # all - and a read-only verification card satisfies both.
+        declared = self._declared_action(self._find_action_button(root, "primary"))
+
         if any(marker in text for marker in review_markers):
-            if not self._unanswered_question_count(root):
+            if not self._unanswered_question_count(root) and declared != "next":
                 return "REVIEW"
 
         if root.locator(
@@ -1845,7 +1881,17 @@ class LinkedInApplyBot:
         ).count():
             return "QUESTIONS"
 
-        # Alan kalmadıysa ve sağ altta birincil aksiyon varsa bu son özet ekranıdır.
+        # Nothing left to answer. LinkedIn parses the CV into "Work experience"
+        # and "Education" cards and asks the applicant to confirm them: the
+        # values are rendered as TEXT beside Edit and Remove buttons, so the
+        # screen holds no field, and its button is Next. Reading that as the
+        # final summary made _submit press Next, announce the application as
+        # sent, and then wait ten seconds for a success screen that was never
+        # coming - 12 of the submit_unconfirmed captures in data/debug are
+        # this one screen.
+        if declared in {"next", "review"}:
+            return "ADVANCE"
+
         if self._find_action_button(root, "primary") is not None:
             return "REVIEW"
 
@@ -1944,8 +1990,37 @@ class LinkedInApplyBot:
         except Exception:  # noqa: BLE001
             return 0
 
+    @staticmethod
+    def _declared_action(button: Locator | None) -> str:
+        """What LinkedIn itself says the footer button does.
+
+        Returns "next", "review", "submit", or "" when the button carries no
+        marker at all - which is a real LinkedIn variant, so an empty answer
+        must always mean "decide the old way", never "not a submit".
+        """
+        if button is None:
+            return ""
+        for action, attributes in APPLY_BUTTON_MARKERS:
+            for attribute in attributes:
+                try:
+                    if button.get_attribute(attribute) is not None:
+                        return action
+                except Exception:  # noqa: BLE001 - a detached node decides nothing
+                    return ""
+        return ""
+
     def _action_exists(self, root: Locator, action: str) -> bool:
-        return self._find_action_button(root, action) is not None
+        button = self._find_action_button(root, action)
+        if button is None:
+            return False
+        if action == "primary":
+            return True
+        # _find_action_button picks by position and colour and cannot tell the
+        # three apart, so every caller used to get True for every action and
+        # the first branch tested always won. Where LinkedIn declares what its
+        # button is, answer that question honestly.
+        declared = self._declared_action(button)
+        return declared == action if declared else True
 
     def _find_action_button(self, root: Locator, action: str) -> Locator | None:
         """Aktif Easy Apply panelindeki sağ-alt birincil butonu döndürür.
@@ -3368,6 +3443,19 @@ class LinkedInApplyBot:
             raise ManualIntervention(
                 f"Sağ-alt gönderim butonu bulunamadı. Debug: "
                 f"{self._save_debug(job_id, 'submit_missing')}"
+            )
+
+        # Independent of how this screen was classified: pressing Next and
+        # reporting "başvuru gönderildi" tells the operator an application went
+        # out that did not. Only the button LinkedIn marks as the submit button
+        # sends one; an unmarked button is still trusted, because that variant
+        # exists and has always worked.
+        declared = self._declared_action(button)
+        if declared in {"next", "review"}:
+            raise ManualIntervention(
+                f"Gönderim beklenirken {declared.title()} butonu bulundu; "
+                f"başvuru gönderilmedi. Debug: "
+                f"{self._save_debug(job_id, f'submit_button_is_{declared}')}"
             )
 
         obs.event("apply.submit_clicked")

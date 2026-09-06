@@ -625,6 +625,12 @@ def _work_history_intent(label: str, context: str = "") -> str:
         "employer 1", "employer 2", "employer 3", "employer 4",
     )
     in_history = any(marker in nearby for marker in history_markers)
+    # Some repeatable datasets omit the section heading from their inner
+    # container. The live Avature row still exposes this joint signature.
+    # A neighbouring start date alone is never enough to claim ownership.
+    in_history = in_history or all(marker in nearby for marker in (
+        "company", "position title", "is current position", "start date",
+    ))
 
     # All generic row labels require section ownership so a standalone current
     # employer question elsewhere keeps its separate employment-status meaning.
@@ -726,7 +732,7 @@ def _education_history_intent(label: str, context: str = "") -> str:
     if own in {"degree", "degree name", "degree type", "qualification", "academic degree"}:
         return "EDUCATION_HISTORY_DEGREE"
     if own in {
-        "major", "field of study", "discipline", "subject", "specialization",
+        "major", "field of study", "major field of study", "discipline", "subject", "specialization",
         "specialisation",
     }:
         return "EDUCATION_HISTORY_MAJOR"
@@ -844,6 +850,12 @@ def classify_intent(
         own_only = classify_intent(label, "", kind=kind, options=options)
         if own_only != "UNKNOWN":
             return own_only
+
+    # Search inputs for a skills collection inherit the selected skill chips
+    # as context. English/German plus "Technical Proficiency" on the live
+    # Rippling/Avature widget are skills, not a language-fluency question.
+    if own in {"skills", "type to add skills", "add skills", "search skills"}:
+        return "UNKNOWN"
 
     # V111 AN EMPLOYER RECORD DATE IS NOT THE APPLICANT'S AVAILABILITY.
     #

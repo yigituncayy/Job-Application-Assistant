@@ -1,0 +1,113 @@
+"""Run one existing external job, capturing the actual browser at form boundaries.
+
+Uses the production LinkedIn resolver and ATS processor, with the saved job's
+metadata. Never drains the backlog. Manual checkpoints stay visible for review.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from playwright.sync_api import sync_playwright
+from external_main import _deep_merge
+from app import obs
+from app.external.database import ExternalDatabase
+from app.external.local_fallback import LocalFallbackProcessor
+from app.external.local_engine.form_engine import FormEngine
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("job_id")
+    parser.add_argument("--endpoint", default="http://127.0.0.1:9331")
+    parser.add_argument("--linkedin", action="store_true")
+    parser.add_argument("--inspect", action="store_true")
+    args = parser.parse_args()
+    obs.setup("external")
+    config = _deep_merge(json.loads((ROOT / "config.json").read_text(encoding="utf-8")),
+                         json.loads((ROOT / "external_config.json").read_text(encoding="utf-8")))
+    folder = ROOT / "data" / "live_audit" / (datetime.now().strftime("%Y%m%d_%H%M%S_") + args.job_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    db = ExternalDatabase(ROOT / "data" / "external_apply.db")
+    row = db.get_job(args.job_id)
+    if row is None:
+        raise SystemExit("Job must already exist in the external tracking store")
+    if str(row["status"]) in {"LOCAL_APPLIED", "ALREADY_APPLIED", "SHORTLIST_APPLIED"}:
+        raise SystemExit("Already submitted; refusing a duplicate live audit")
+    counter = 0
+
+    def capture(page, stage):
+        nonlocal counter
+        counter += 1
+        stem = folder / f"{counter:02d}_{stage}"
+        page.bring_to_front()
+        try:
+            page.screenshot(path=str(stem.with_suffix(".png")), full_page=True, timeout=5000)
+        except Exception:
+            cdp = page.context.new_cdp_session(page)
+            try:
+                result = cdp.send("Page.captureScreenshot", {"captureBeyondViewport": True})
+                stem.with_suffix(".png").write_bytes(base64.b64decode(result["data"]))
+            finally:
+                cdp.detach()
+        stem.with_suffix(".html").write_text(page.content(), encoding="utf-8")
+        obs.event("audit.live_capture", stage=stage, url=page.url, path=str(stem.with_suffix(".png")))
+        print(f"[LIVE-CAPTURE] {stem.with_suffix('.png')}", flush=True)
+
+    original_fill = FormEngine.fill_visible_form
+
+    def observed_fill(form, *a, **kw):
+        capture(form.page, "before_form")
+        try:
+            return original_fill(form, *a, **kw)
+        finally:
+            if not form.page.is_closed():
+                capture(form.page, "after_form")
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.connect_over_cdp(args.endpoint, timeout=10000)
+        context = browser.contexts[0]
+        page = context.new_page()
+        page.bring_to_front()
+        print(f"[LIVE-START] {args.job_id}", flush=True)
+        url = str(row["final_url"] or row["external_url"])
+        processor = None
+        try:
+            if args.linkedin:
+                from app.external.linkedin_scanner import ExternalLinkedInScanner
+                page.goto(str(row["linkedin_url"] or f"https://www.linkedin.com/jobs/view/{args.job_id}/"), wait_until="domcontentloaded", timeout=20000)
+                page.bring_to_front()
+                page.locator(".jobs-apply-button").first.wait_for(timeout=15000)
+                capture(page, "linkedin")
+                scanner = ExternalLinkedInScanner(page, db, None, config, ROOT, local_handler=None)
+                scanner.search_page = page
+                scanner.search_template_url = ""
+                url = scanner._resolve_external_from_selected_detail(args.job_id)
+                if not url:
+                    raise RuntimeError("LinkedIn did not resolve an external Apply destination")
+            page.goto(url, wait_until="domcontentloaded", timeout=20000)
+            capture(page, "entry")
+            if args.inspect:
+                print(page.locator("body").inner_text()[:15000])
+                return
+            processor = LocalFallbackProcessor(context, db, config, ROOT)
+            FormEngine.fill_visible_form = observed_fill
+            print("[LIVE-RESULT]", processor._run_one(row, page=page), flush=True)
+            if not page.is_closed():
+                capture(page, "result")
+        finally:
+            FormEngine.fill_visible_form = original_fill
+            if processor is not None:
+                processor.close()
+            db.close()
+
+
+if __name__ == "__main__":
+    main()

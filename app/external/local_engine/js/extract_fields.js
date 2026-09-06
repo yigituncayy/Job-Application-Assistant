@@ -8,6 +8,8 @@
                 return style.display !== 'none'
                   && style.visibility !== 'hidden'
                   && style.opacity !== '0'
+                  && style.clip !== 'rect(0px, 0px, 0px, 0px)'
+                  && style.clipPath !== 'inset(50%)'
                   && rect.width > 0
                   && rect.height > 0;
               };
@@ -505,7 +507,19 @@
                   return direct;
                 }
 
-                const stop = sectionContainer(common || controls?.[0]);
+                // A radiogroup often owns only options. Its question is a
+                // preceding sibling of an outer wrapper, not inside the group.
+                // Climb only while the wrapper owns this SAME set of choices;
+                // stop before another question's controls enter the scope.
+                let stop = common;
+                for (let depth = 0; stop?.parentElement && depth < 4; depth++) {
+                  const parent = stop.parentElement;
+                  if (parent.matches('form,body,main')) break;
+                  const foreign = [...parent.querySelectorAll('input:not([type="hidden"]),textarea,select,[role="combobox"],[role="radio"],[role="checkbox"]')]
+                    .some(node => !(controls || []).some(control => control === node || control.contains(node) || node.contains(control)));
+                  if (foreign) break;
+                  stop = parent;
+                }
                 const preceding = usableLabelText(
                   precedingQuestionText(common || controls?.[0], stop)
                 );
@@ -966,6 +980,9 @@
               // Radio groups are grouped by native name first, then by nearest fieldset/group.
               const radioGroups = new Map();
               for (const radio of document.querySelectorAll('input[type="radio"], [role="radio"]')) {
+                // A styled ARIA option can wrap its native input. They are one
+                // choice, not two groups that overwrite the same container key.
+                if (radio.matches('input[type="radio"]') && radio.parentElement?.closest('[role="radio"]')) continue;
                 if (!choiceVisible(radio)) continue;
                 if (isMediaControl(radio)) continue;
                 const container = fieldContainer(radio);
@@ -1177,6 +1194,19 @@
                 // re-observation loop will then discover it in the right order.
                 if (node.disabled || node.getAttribute('aria-disabled') === 'true') continue;
                 const type = norm(node.getAttribute('type'));
+                // Hidden inputs inside an OPEN dropzone are upload controls.
+                // Inputs inside an unopened method/panel are not active yet.
+                if (type === 'file') {
+                  let hiddenPanel = false;
+                  for (let owner = node.parentElement; owner; owner = owner.parentElement) {
+                    const style = getComputedStyle(owner);
+                    if (style.display === 'none' || style.visibility === 'hidden' || owner.hidden) {
+                      hiddenPanel = true;
+                      break;
+                    }
+                  }
+                  if (hiddenPanel) continue;
+                }
                 const role = norm(node.getAttribute('role'));
                 const hasListbox = norm(node.getAttribute('aria-haspopup')) === 'listbox';
                 if (['hidden','submit','button','radio','image','reset'].includes(type) && role !== 'combobox' && !hasListbox) continue;
@@ -1414,7 +1444,9 @@
                     // A visible nearby filename is strong evidence the upload
                     // actually persisted.
                     const nearby = clean(container?.innerText || '');
-                    const fileMatch = nearby.match(/[^\s]+\.(?:pdf|docx?|rtf|txt|jpg|jpeg|png)/i);
+                    // "Drop or select (.doc / .docx / .pdf)" is an accept
+                    // hint, not an uploaded file. Require a real basename.
+                    const fileMatch = nearby.match(/[^\s()[\]{}\/\\,;]*[\p{L}\p{N}_-][^\s()[\]{}\/\\,;]*\.(?:pdf|docx?|rtf|txt|jpg|jpeg|png)\b/iu);
                     if (fileMatch) value = fileMatch[0];
                   }
                 } else if (kind === 'combobox') {
