@@ -269,6 +269,27 @@ class _FieldUnrecoverable(Exception):
     """
 
 
+#: A <select> that offers nothing but its own placeholder. Written out
+#: without the `x` flag, which JavaScript does not have.
+_EMPTY_SELECT_JS = r"""
+el => {
+  if (String(el.tagName || '').toLowerCase() !== 'select') return false;
+  const placeholder = new RegExp(
+    '^[\\s\\-\u2013\u2014]*(select|select one|choose|choose one|please select'
+    + '|pick one|none|bitte auswahlen|bitte ausw\u00e4hlen|seciniz|se\u00e7iniz'
+    + '|selecteer|seleccione|selezionare|choisir|s\u00e9lectionner)'
+    + '[\\s\\-\u2013\u2014.:]*$', 'i');
+  const real = [...(el.options || [])].filter(o => {
+    const t = String(o.textContent || '').replace(/\s+/g, ' ').trim();
+    const v = String(o.value || '').trim();
+    if (!t && !v) return false;
+    return !placeholder.test(t);
+  });
+  return real.length === 0;
+}
+"""
+
+
 class FormEngine:
     """DOM-driven form reader/filler shared by all ATS adapters.
 
@@ -11854,6 +11875,35 @@ class FormEngine:
                 return
             if state == "cleared":
                 self.page.wait_for_timeout(70)
+
+        # A NATIVE <select> WITH NOTHING IN IT CANNOT BE TYPED INTO.
+        #
+        # SuccessFactors builds "Province / State" from the country, so before
+        # that resolves the element is a real <select> holding only its
+        # placeholder. The pipeline below falls through to its typeahead and
+        # editable-value strategies, and on the live form the box ended up
+        # reading "undefinedIstanbul" -- a value no option ever offered,
+        # sitting in a required field of a real employer's application.
+        #
+        # This is NOT the "a combobox reports no options until it is opened"
+        # case that `_discover_live_options` exists for: those are inputs and
+        # buttons, and a Workday prompt is answered by typing. A native select
+        # is the one control where typing can never produce a choice, so an
+        # empty one is a dependency that has not resolved yet. Say that,
+        # instead of writing something into it.
+        try:
+            empty_select = bool(target.evaluate(_EMPTY_SELECT_JS))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_dependent_select_probe")
+            empty_select = False
+        if empty_select:
+            obs.event(
+                "field.select_has_no_options", level="WARNING",
+                label=str(field.label or "")[:120], answer=str(answer)[:60],
+            )
+            raise RuntimeError(
+                f"Bu liste henüz boş, başka bir alana bağlı: {field.label}"
+            )
 
         choice = find_option(answer, field.options) if field.options else None
         if self._select_virtualized_dropdown(
