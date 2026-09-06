@@ -58,7 +58,9 @@ def build_adapter(
         adapter_type = WorkdayAdapter
     elif "smartrecruiters.com" in host:
         adapter_type = SmartRecruitersAdapter
-    elif any(marker in host for marker in ("successfactors", "jobs.sap.com")):
+    elif any(marker in host for marker in (
+        "successfactors", "sapsf.", "jobs.sap.com",
+    )):
         adapter_type = SuccessFactorsAdapter
     else:
         adapter_type = GenericAdapter

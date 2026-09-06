@@ -69,7 +69,12 @@ def detect_ats(url: str) -> str:
         return "greenhouse"
     if "myworkdayjobs.com" in host or "myworkdaysite.com" in host or "workday" in host:
         return "workday"
-    if "successfactors" in host or host.endswith("jobs2web.com"):
+    if (
+        "successfactors" in host
+        # career<N>.sapsf.com is the applicant-facing domain.
+        or "sapsf." in host
+        or host.endswith("jobs2web.com")
+    ):
         return "successfactors"
     if host.endswith("teamtailor.com"):
         return "teamtailor"

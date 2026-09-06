@@ -26,6 +26,12 @@ _KNOWN_ATS_HOST_MARKERS = (
     "myworkdayjobs.com", "workday.com", "greenhouse.io", "lever.co",
     "smartrecruiters.com", "workable.com", "teamtailor.com", "recruitee.com",
     "erecruiter.pl", "successfactors.", "taleo.net", "oraclecloud.com",
+    # SuccessFactors serves its applicant portal from career<N>.sapsf.com,
+    # which contains the word "successfactors" nowhere. A live TELUS
+    # application on career17.sapsf.com was therefore classified
+    # "no-positive-application-evidence" and refused before any adapter
+    # could look at it -- the same gap myworkdaysite.com left for Workday.
+    "sapsf.com", "sapsf.eu", "sapsf.cn",
     "bamboohr.com", "personio.", "ashbyhq.com", "join.com", "breezy.hr",
     "jobvite.com", "icims.com", "applytojob.com", "jobs2web.com",
     "career5.net", "kariyer.net", "yenibiris.com",

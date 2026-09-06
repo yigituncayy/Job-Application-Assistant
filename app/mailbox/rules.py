@@ -253,7 +253,7 @@ BULK_DOMAINS = (
 #: transactional but genuinely about a live application, so it is never noise.
 ATS_DOMAINS = (
     "greenhouse.io", "myworkday.com", "workday.com", "lever.co", "hire.lever.co",
-    "smartrecruiters.com", "successfactors.com", "icims.com", "ashbyhq.com",
+    "smartrecruiters.com", "successfactors.com", "sapsf.com", "icims.com", "ashbyhq.com",
     "personio.de", "personio.com", "join.com", "teamtailor.com", "workable.com",
     "recruitee.com", "jobvite.com", "bamboohr.com", "taleo.net", "eightfold.ai",
     "pinpointhq.com", "breezy.hr", "applytojob.com", "rippling.com",

@@ -89,7 +89,7 @@ class ExternalUrlResolver:
         tokens = (
             "ashbyhq.com", "lever.co", "smartrecruiters.com", "workable.com",
             "greenhouse.io", "myworkdayjobs.com", "myworkdaysite.com",
-            "successfactors", "teamtailor.com", "recruitee.com", "personio",
+            "successfactors", "sapsf.", "teamtailor.com", "recruitee.com", "personio",
             "icims.com", "taleo.net", "eightfold.ai", "bamboohr.com", "rippling.com",
         )
         return any(token in host for token in tokens)
