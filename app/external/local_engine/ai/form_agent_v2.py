@@ -377,7 +377,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "related to or in a relationship with anyone who works", "family member close friend",
     ):
         return "SENSITIVE_MANUAL"
-    if has("gender", "race", "ethnicity", "veteran", "disability status", "voluntary self identification", "self-identification", "demographic", "sex"):
+    if has("gender", "race", "ethnicity", "veteran", "disability status", "voluntary self identification", "self-identification", "demographic", "sex", "pronoun"):
         return "VOLUNTARY_DEMOGRAPHICS"
     if has(
         "vocational training in information technology", "vocational training in it",
@@ -1038,6 +1038,10 @@ def classify_intent(
     if _contains_any(text, (
         "gender", "sex", "race", "ethnicity", "veteran", "disability status",
         "voluntary self identification", "self-identification", "demographic",
+        # "What are your pronouns?" is a voluntary self-identification with a
+        # free-text box. Left to the model it becomes an invented sentence;
+        # left to the applicant's own recorded answer it is one word.
+        "pronoun",
     )):
         return "VOLUNTARY_DEMOGRAPHICS"
 
@@ -1840,8 +1844,42 @@ _SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("veteran",), ("veteran_status",)),
     (("disability", "disabled"), ("disability_status",)),
     (("criminal", "conviction", "adli sicil"), ("criminal_record",)),
+    (("politically exposed", "government official"),
+     ("politically_exposed", "government_official")),
+    (("related to or in a relationship with anyone who works",
+      "family member close friend", "relative who works"),
+     ("related_to_employee",)),
+    (("pronoun",), ("pronouns",)),
     (("gender", "sex"), ("gender", "sex")),
 )
+
+
+def _stated_spellings(value: str) -> tuple[str, ...]:
+    """The recorded answer, plus the same sentence the other way round.
+
+    The federal disability section is one question with a dozen wordings:
+    "No, I do not have a disability and have not had one in the past" on
+    Greenhouse, "No, I don't have a disability, or a history/record of having
+    a disability" on Ashby, "No, I do not have a disability" on Workday. One
+    recorded string cannot be spelled to match all of them, and a contraction
+    is the difference that breaks the match most often.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ()
+    out = [raw]
+    swaps = (
+        ("do not", "don't"), ("does not", "doesn't"), ("did not", "didn't"),
+        ("have not", "haven't"), ("has not", "hasn't"),
+        ("is not", "isn't"), ("was not", "wasn't"), ("cannot", "can't"),
+    )
+    for long_form, short_form in swaps:
+        for src, dst in ((long_form, short_form), (short_form, long_form)):
+            for text in list(out):
+                swapped = re.sub(re.escape(src), dst, text, flags=re.I)
+                if swapped != text and swapped not in out:
+                    out.append(swapped)
+    return tuple(out)
 
 
 def _explicit_sensitive_answer(
@@ -2232,7 +2270,15 @@ def policy_action(
         if explicit:
             stated, key = explicit
             if options:
-                choice = _match_any(options, (stated,))
+                choice = _match_any(options, _stated_spellings(stated))
+                if not choice:
+                    # Some forms reduce the whole section to Yes / No / decline.
+                    # The recorded answer opens with the word that answers it.
+                    lead = normalize_text(stated).split(" ")[0] if stated else ""
+                    if lead in {"yes", "no", "evet", "hayir"}:
+                        choice = _leading_boolean_option(
+                            options, wanted=lead in {"yes", "evet"}
+                        )
                 if choice:
                     return {
                         "status": "planned", "intent": intent,
@@ -2273,7 +2319,15 @@ def policy_action(
         if explicit:
             stated, key = explicit
             if options:
-                choice = _match_any(options, (stated,))
+                choice = _match_any(options, _stated_spellings(stated))
+                if not choice:
+                    # Some forms reduce the whole section to Yes / No / decline.
+                    # The recorded answer opens with the word that answers it.
+                    lead = normalize_text(stated).split(" ")[0] if stated else ""
+                    if lead in {"yes", "no", "evet", "hayir"}:
+                        choice = _leading_boolean_option(
+                            options, wanted=lead in {"yes", "evet"}
+                        )
                 if choice:
                     return {
                         "status": "planned", "intent": intent,

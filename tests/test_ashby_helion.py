@@ -163,3 +163,43 @@ def test_an_option_list_still_takes_the_form_s_own_spelling():
     )
     assert plan is not None
     assert plan["value"] == "Türkiye"
+
+#: The federal disability section, in four of the wordings it actually ships
+#: with. One recorded string has to answer all of them.
+DISABILITY_OPTION_SETS = [
+    [
+        "Yes, I have a disability, or have had one in the past",
+        "No, I do not have a disability and have not had one in the past",
+        "I do not want to answer",
+    ],
+    [
+        "Yes, I have a disability, or have had one in the past",
+        "No, I don't have a disability, or a history/record of having a disability",
+        "I don't wish to answer",
+    ],
+    [
+        "Yes, I have a disability (or previously had a disability)",
+        "No, I do not have a disability",
+        "I do not wish to answer",
+    ],
+    ["Yes", "No", "I do not wish to answer"],
+]
+
+
+@pytest.mark.parametrize("options", DISABILITY_OPTION_SETS)
+def test_one_recorded_disability_answer_matches_every_wording(options):
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+    from app.answer_engine import AnswerEngine
+
+    question = "Voluntary Self-Identification of Disability"
+    stated = {"disability_status": "No, I do not have a disability"}
+    intent = classify_intent(question, "", kind="radio", options=options)
+    plan = policy_action(
+        intent, options=options, facts={}, applicant={"personal": stated},
+        job={"location": "Everett, WA, United States"}, required=True,
+        question=question, kind="radio",
+    )
+    assert plan is not None
+    assert plan["value"].casefold().startswith("no")
+    # The Easy Apply engine keeps its own copy of this rule and must agree.
+    assert AnswerEngine._stated_spellings("No, I do not have a disability")

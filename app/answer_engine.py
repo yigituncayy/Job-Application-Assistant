@@ -2471,8 +2471,30 @@ class AnswerEngine:
         (("race", "ethnicity", "ethnic", "hispanic", "latino"), ("race", "ethnicity")),
         (("veteran",), ("veteran_status",)),
         (("disability", "disabled"), ("disability_status",)),
+        (("criminal", "conviction", "adli sicil"), ("criminal_record",)),
+        (("pronoun",), ("pronouns",)),
         (("gender", "sex"), ("gender", "sex")),
     )
+
+    @staticmethod
+    def _stated_spellings(value: str) -> tuple[str, ...]:
+        """The recorded answer, plus the same sentence the other way round."""
+        raw = str(value or "").strip()
+        if not raw:
+            return ()
+        out = [raw]
+        swaps = (
+            ("do not", "don't"), ("does not", "doesn't"), ("did not", "didn't"),
+            ("have not", "haven't"), ("has not", "hasn't"),
+            ("is not", "isn't"), ("was not", "wasn't"), ("cannot", "can't"),
+        )
+        for long_form, short_form in swaps:
+            for src, dst in ((long_form, short_form), (short_form, long_form)):
+                for text in list(out):
+                    swapped = re.sub(re.escape(src), dst, text, flags=re.I)
+                    if swapped != text and swapped not in out:
+                        out.append(swapped)
+        return tuple(out)
 
     @classmethod
     def _stated_demographic_answer(
@@ -2502,7 +2524,20 @@ class AnswerEngine:
                 if not isinstance(value, str) or not value.strip():
                     continue
                 if options:
-                    return find_option(value.strip(), list(options))
+                    # One recorded string cannot be spelled the way every EEO
+                    # form spells it; a contraction is the difference that
+                    # breaks the match most often ("I do not have a disability"
+                    # against "I don't have a disability").
+                    for spelling in cls._stated_spellings(value.strip()):
+                        matched = find_option(spelling, list(options))
+                        if matched:
+                            return matched
+                    # Some forms reduce the whole section to Yes / No / decline.
+                    # The recorded answer opens with the word that answers it.
+                    lead = normalize_text(value).split(" ")[0]
+                    if lead in {"yes", "no", "evet", "hayir"}:
+                        return find_option(lead, list(options))
+                    return None
                 return value.strip()
         return None
 
@@ -2518,6 +2553,7 @@ class AnswerEngine:
             "sexual orientation",
             "demographic",
             "voluntary self identification",
+            "pronoun",
         )
         return any(marker in q for marker in markers)
 
