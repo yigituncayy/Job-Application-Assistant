@@ -387,3 +387,28 @@ def test_a_start_date_is_still_not_a_signature_date():
     assert classify_intent(
         "Date", "When can you start? | Start date", kind="date", options=[]
     ) == "START_AVAILABILITY"
+
+def test_a_decorated_country_row_is_still_the_country():
+    """Insight's phone widget commits "🇹🇷 (+90) Türkiye". The engine had asked
+    for Turkey, the committed row matched nothing, and a control that was
+    already correct took the run to a manual checkpoint."""
+    from app.external.local_engine.utils import canonical_country_option
+
+    assert canonical_country_option("🇹🇷 (+90) Türkiye") == "turkiye"
+    assert canonical_country_option("Turkey (+90)") == "turkiye"
+    assert canonical_country_option("Türkiye") == canonical_country_option("Turkey")
+    # Decoration only: a sentence that merely mentions a country is not one.
+    assert canonical_country_option("I am not a citizen of Turkey") is None
+    assert canonical_country_option("🇺🇸 (+1) United States") != "turkiye"
+
+
+def test_a_prose_box_asks_the_model_for_a_paragraph():
+    """"Why Nascent?" came back as one generic sentence that would have read
+    the same for any employer."""
+    import inspect
+
+    from app.external.local_engine.ai import runtime
+
+    source = inspect.getsource(runtime)
+    assert "THIS BOX WANTS A PARAGRAPH" in source
+    assert "4-8 sentences" in source

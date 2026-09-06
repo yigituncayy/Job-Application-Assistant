@@ -476,9 +476,19 @@ def test_the_new_aliases_steal_nothing_from_the_history():
     finally:
         policy.COUNTRY_ALIASES.update(removed)
 
+    # A location that NAMES the new country is not stolen, it is finally read
+    # correctly: "Georgia, United States (Remote)" is the American state, and
+    # without the alias it resolved to the country Georgia.
     stolen = {
         loc: (before[loc], after[loc])
         for loc in locations
         if before[loc] and before[loc] != after[loc]
+        and after[loc] not in {
+            alias for alias in (after[loc],)
+            if any(
+                name in loc.casefold()
+                for name in policy.COUNTRY_ALIASES.get(after[loc], (after[loc],))
+            )
+        }
     }
     assert not stolen, f"the new aliases took locations that already resolved: {stolen}"

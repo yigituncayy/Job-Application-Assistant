@@ -127,10 +127,34 @@ def canonical_gender(value: str) -> str | None:
     return None
 
 
+#: What a picker paints onto a country row: a flag, a dial code, brackets.
+_COUNTRY_ROW_DECORATION_RX = re.compile(r"[+()\[\]{}\d/|-]+")
+
+
 def canonical_country_option(value: str) -> str | None:
     normalized = normalize_text(value)
     for canonical, aliases in COUNTRY_OPTION_CANONICAL.items():
         if normalized == canonical or normalized in {normalize_text(x) for x in aliases}:
+            return canonical
+
+    # A PICKER DECORATES ITS ROWS, AND THE ROW IS STILL THE COUNTRY.
+    #
+    # Insight's phone widget commits "🇹🇷 (+90) Türkiye". The engine had asked
+    # for Turkey, the committed row canonicalised to nothing, verification
+    # reported "exact structured state did not commit", and a control that was
+    # already correct took the run to a manual checkpoint -- then the retry
+    # typed the country name into the phone box beside it.
+    #
+    # Only decoration is removed and the remainder must equal a country name
+    # exactly: a sentence that merely mentions a country ("I am not a citizen
+    # of Turkey") still canonicalises to nothing.
+    stripped = re.sub(
+        r"\s+", " ", _COUNTRY_ROW_DECORATION_RX.sub(" ", normalized)
+    ).strip()
+    if not stripped or stripped == normalized:
+        return None
+    for canonical, aliases in COUNTRY_OPTION_CANONICAL.items():
+        if stripped == canonical or stripped in {normalize_text(x) for x in aliases}:
             return canonical
     return None
 

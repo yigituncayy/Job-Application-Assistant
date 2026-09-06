@@ -2229,6 +2229,29 @@ class RecoveryCoordinator:
         )
         role_order = text_cascade(professional_free_text)
 
+        # A PROSE BOX WANTS PROSE.
+        #
+        # Ashby's "Why Nascent?*" came back as one generic sentence -- "Nascent
+        # is a company that focuses on innovation and growth" -- which says
+        # nothing about the applicant and could have been written about any
+        # employer. The Easy Apply engine already tells its model that such a
+        # box wants 4-8 sentences; the external engine never did, and its
+        # prompt is separate on purpose.
+        if professional_free_text:
+            system = system + (
+                " THIS BOX WANTS A PARAGRAPH: write 4-8 sentences in the "
+                "applicant's own voice, first person, concrete and specific. "
+                "Say what the applicant wants from THIS role and this company "
+                "by name, name the systems and tools the supplied profile "
+                "actually lists, and ground every claim in that profile. A "
+                "single generic sentence, or one that would read the same for "
+                "any other employer, is a WRONG answer here. If the question "
+                "also asks a yes/no, open with it in a full sentence and spend "
+                "the rest on the detail. Respect any word limit the question "
+                "states. Never answer such a box with manual_required: the "
+                "supplied profile always contains enough to write from."
+            )
+
         def _field_messages(model_id: str) -> list[dict[str, str]]:
             user_payload = compact_json(payload)
             # Groq recommends user-only instructions for Qwen reasoning models.
