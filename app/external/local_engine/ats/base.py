@@ -923,7 +923,6 @@ class ATSAdapter(ABC):
                     if (score > bestScore) { best = el; bestScore = score; bestText = text; }
                   }
                   if (!best) return '';
-                  try { best.scrollIntoView({block: 'center', inline: 'nearest'}); } catch (_) {}
                   best.setAttribute('data-eaa-form-submit', '1');
                   return bestText || '(unnamed submit)';
                 }
@@ -1048,6 +1047,16 @@ class ATSAdapter(ABC):
         action = self._find_action_once(submit_only=submit_only, exclude=exclude)
         if action is not None:
             return action
+
+        # Inspect already-mounted actions before moving the viewport. A hidden
+        # header search must not win while a real form submit is on this page.
+        action = self._find_form_submit_control(exclude=exclude)
+        if action is not None:
+            return action
+        if not submit_only:
+            action = self._find_strong_application_href(exclude=exclude)
+            if action is not None:
+                return action
 
         # Many company career pages lazy-load the CTA only after the user scrolls.
         # Keep looking instead of immediately handing the job back for manual work.

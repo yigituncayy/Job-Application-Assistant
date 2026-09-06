@@ -147,7 +147,7 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "back to job posting", "return to job posting", "back to job description",
     "back to search", "back to results", "return to search",
     "search for all opportunities", "view all jobs", "all opportunities",
-    "browse jobs", "similar jobs", "job alerts",
+    "browse jobs", "similar jobs", "job alerts", "view openings", "view all openings",
     "sign in", "log in", "login", "sign up", "register", "create account",
     "save job", "save for later", "share", "share this job", "print",
     "refer a friend", "contact us", "apply later", "später bewerben",

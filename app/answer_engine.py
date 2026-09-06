@@ -753,6 +753,15 @@ class AnswerEngine:
             )
 
         if self._is_optional_demographic(label):
+            stated = self._stated_demographic_answer(label, question.options)
+            if stated:
+                obs.event(
+                    "answer.resolved",
+                    source="demographic_profile",
+                    label=label,
+                    answer=stated,
+                )
+                return stated
             if not question.required:
                 return None
             # A REQUIRED demographic is an American form: EEO race/gender,
@@ -2452,6 +2461,49 @@ class AnswerEngine:
             for option_norm, original in normalized:
                 if wanted and (wanted == option_norm or wanted in option_norm):
                     return original
+        return None
+
+    #: Demographic facts the applicant is allowed to state for himself, and the
+    #: words a form uses to ask for each one. The external engine carries the
+    #: same table; the two engines are separate on purpose and neither reads
+    #: the other's copy.
+    DEMOGRAPHIC_FACT_KEYS = (
+        (("race", "ethnicity", "ethnic", "hispanic", "latino"), ("race", "ethnicity")),
+        (("veteran",), ("veteran_status",)),
+        (("disability", "disabled"), ("disability_status",)),
+        (("gender", "sex"), ("gender", "sex")),
+    )
+
+    @classmethod
+    def _stated_demographic_answer(
+        cls, label: str, options: list[str] | None
+    ) -> str | None:
+        """The applicant's own recorded answer to a demographic question.
+
+        Nothing is inferred here -- only a fact he wrote down himself is used.
+        Declining on his behalf when he HAS stated it is not privacy, it is a
+        wrong answer he then corrects by hand on every American form.
+        """
+        q = normalize_text(label)
+        if not q:
+            return None
+        try:
+            from app.easy_ai import _applicant_profile
+
+            personal = dict(_applicant_profile().get("personal") or {})
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_stated_demographic_answer")
+            return None
+        for needles, keys in cls.DEMOGRAPHIC_FACT_KEYS:
+            if not any(needle in q for needle in needles):
+                continue
+            for key in keys:
+                value = personal.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    continue
+                if options:
+                    return find_option(value.strip(), list(options))
+                return value.strip()
         return None
 
     @staticmethod

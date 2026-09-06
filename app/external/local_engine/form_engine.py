@@ -565,6 +565,15 @@ class FormEngine:
             return None
         return candidate
 
+    #: Captions a control writes on its own answer buttons. They travel in the
+    #: same context text as the question and must never become the label.
+    _ANSWER_CAPTION_WORDS = {
+        "yes", "no", "evet", "hayir", "ja", "nee", "nein", "oui", "non",
+        "si", "sim", "nao", "tak", "ano", "ne", "kylla", "ei", "true",
+        "false", "select", "select one", "choose", "choose one", "sec",
+        "seciniz", "auswahlen", "select an option", "n a", "na",
+    }
+
     @staticmethod
     def _context_question_label(field: DetectedField) -> str:
         """Recover a useful question from section context for unlabeled controls."""
@@ -576,6 +585,25 @@ class FormEngine:
             raw,
             flags=re.I,
         )
+        if not candidates:
+            # A QUESTION MARK IS NOT ALWAYS THE END OF ITS SEGMENT.
+            #
+            # Helion's export-control toggle asks '...are you a "U.S. person"?'
+            # and then spends four more lines defining the term, so the
+            # end-anchored search above found nothing. The split fallback then
+            # took the LAST segment of the context -- the toggle's own "No"
+            # button -- and the control went to the classifier labelled "No".
+            # Reading a US-person question from the neighbouring visa text, it
+            # answered Yes for an applicant who is not a US person.
+            #
+            # A segment that contains a question mark IS the question, however
+            # long its definitions run: the model has to see all of it.
+            asked = [
+                part.strip() for part in raw.split("|")
+                if "?" in part and len(part.strip()) >= 12
+            ]
+            if asked:
+                candidates = asked
         if not candidates:
             parts = [part.strip() for part in raw.split("|") if part.strip()]
             candidates = [
@@ -589,8 +617,14 @@ class FormEngine:
         )
         for candidate in reversed(candidates[-12:]):
             cleaned = FormEngine._clean_label(candidate)
-            if cleaned and not bad.search(cleaned):
-                return cleaned
+            if not cleaned or bad.search(cleaned):
+                continue
+            # A toggle's own captions sit in the same context blob as the
+            # question. They are the ANSWER vocabulary and can never be the
+            # question -- a control labelled "No" is a control with no label.
+            if normalize_text(cleaned) in FormEngine._ANSWER_CAPTION_WORDS:
+                continue
+            return cleaned
         return ""
 
     @staticmethod
@@ -3014,7 +3048,7 @@ class FormEngine:
         ):
             # Same label, different question: a device-type picker beside the
             # number box. Its options say which one this is.
-            if FormEngine._looks_like_phone_type_options(getattr(field, "options", None)):
+            if label in {"phone type", "phone device type", "type of phone", "mobile type"} or FormEngine._looks_like_phone_type_options(getattr(field, "options", None)):
                 return "phone_type"
             return "phone"
         if "linkedin" in label and any(x in label for x in ("url", "profile", "link", "linkedin")):
@@ -3156,9 +3190,10 @@ class FormEngine:
             "city": city,
             "state": state,
             "street_address": street,
-            # The applicant's number is a mobile, and every device-type list
-            # offers that word.
-            "phone_type": "Mobile",
+            # Return the site's own option: US lists commonly say Cell.
+            "phone_type": next((str(option) for alias in (
+                "mobile", "cell", "cell phone", "cellular", "mobile phone", "mobil", "cep",
+            ) for option in field.options if normalize_text(str(option)) == alias), "Mobile"),
             "gender": str(personal.get("gender") or personal.get("sex") or "").strip(),
             "honorific": str(personal.get("honorific") or personal.get("title") or "").strip(),
             "professional_title": str(personal.get("current_position_title") or personal.get("current_job_title") or "").strip(),
@@ -4133,7 +4168,9 @@ class FormEngine:
                         self._invalidate_dom_generation("collapsed section expanded")
                         continue
 
-                if progressive_scroll_passes < 8:
+                # A route chooser/job description with no controls is not a
+                # lazy form. Let the adapter find Apply/Continue first.
+                if fields and progressive_scroll_passes < 8:
                     try:
                         reveal = self._progressive_reveal_more_fields()
                     except Exception:
@@ -6679,6 +6716,27 @@ class FormEngine:
                 continue
             if field.required or has_error or unresolved_question:
                 problems.append(field.label or field.kind)
+                # WHY a finished control is still called unanswered.
+                #
+                # Observed on Ashby: the tel input held +905301234566 -- the
+                # profile number with the dial code the widget adds itself --
+                # and the gate still demanded an AI repair pass for "Phone
+                # Number". Without the live value and the receipt side by side
+                # there is nothing to tell whether the value, the expected
+                # answer or the validity flag disagreed. This line is only
+                # reached for a control the gate already rejected, so it costs
+                # nothing on a clean form.
+                obs.event(
+                    "form.coverage_gap",
+                    label=str(field.label or "")[:120],
+                    kind=str(field.kind or ""),
+                    required=bool(field.required),
+                    valid=bool(field.valid),
+                    error=str(field.error or "")[:120],
+                    value=str(field.value or "")[:80],
+                    expected=str(expected if expected is not None else "")[:80],
+                    unresolved=bool(unresolved_question),
+                )
         self._unresolved_question_operations = unresolved_ops
         result: list[str] = []
         seen: set[str] = set()
@@ -10112,8 +10170,103 @@ class FormEngine:
         if isinstance(unresolved, set):
             unresolved.discard(op_key)
 
+    def _write_target_identity_ok(self, target: Locator, field: DetectedField) -> bool:
+        """Is the node still carrying this field's stamp the SAME question?
+
+        THE STAMP CAN OUTLIVE THE QUESTION. Ashby's location picker expands
+        into City / Province-State / Country sub-inputs; when it collapsed, the
+        node stamped for "Province / State" was gone and the stamp landed on
+        the next input in the form -- the one that reads "By typing my legal
+        name below, I certify...". The engine wrote "Istanbul" into a legal
+        certification, reported it as filled, and nothing downstream disagreed:
+        verification re-read the same wrong node and found exactly what it had
+        just written.
+        `_relocate_field` already exists for the opposite case (the stamp
+        vanished). This is the same repair for the case where the stamp stayed
+        and its meaning changed.
+        Deliberately one-sided: a mismatch is only declared when BOTH the
+        recorded and the live identity are present and disagree. A control with
+        no id and no label of its own is written exactly as before.
+        """
+        if field.kind == "file":
+            # File widgets swap their input by design; the recovery path above
+            # owns that case.
+            return True
+        try:
+            live = target.evaluate(
+                r"""el=>{
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  let labelled='';
+                  if(el.id){
+                    const l=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                    if(l) labelled=clean(l.innerText);
+                  }
+                  if(!labelled && el.closest && el.closest('label'))
+                    labelled=clean(el.closest('label').innerText);
+                  return {
+                    dom_id: clean(el.id || el.getAttribute('data-automation-id')
+                      || el.getAttribute('aria-describedby') || ''),
+                    label: clean(labelled || el.getAttribute('aria-label') || ''),
+                  };
+                }"""
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_write_target_identity_ok")
+            return True
+        if not isinstance(live, dict):
+            return True
+        recorded_id = str(field.dom_id or "").strip()[:160]
+        live_id = str(live.get("dom_id") or "").strip()[:160]
+        if recorded_id and live_id and recorded_id != live_id:
+            return False
+        # The label test is narrower than the id test on purpose. A question
+        # recovered from surrounding prose (a toggle whose own caption is only
+        # "Yes No") never matches its control's own label text, and declaring
+        # THAT a drift would refuse to answer a question the engine had
+        # correctly understood. So: only a short label the control could
+        # plausibly own is compared, and never against an answer caption.
+        recorded_label = normalize_text(field.label)
+        live_label = normalize_text(str(live.get("label") or ""))
+        if (
+            recorded_label
+            and live_label
+            and len(recorded_label) <= 60
+            and len(live_label) >= 4
+            and live_label not in self._ANSWER_CAPTION_WORDS
+            and recorded_label not in self._ANSWER_CAPTION_WORDS
+            and recorded_label not in live_label
+            and live_label not in recorded_label
+        ):
+            return False
+        return True
+
     def fill_field(self, field: DetectedField, answer: str) -> None:
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+        if target.count() and not self._write_target_identity_ok(target, field):
+            relocated = self._relocate_field(field)
+            if relocated is None:
+                raise RuntimeError(
+                    "Alanın kimliği değişti ve yeniden bulunamadı; yazılmadı."
+                )
+            print(
+                f"      [WRITE-GUARD] {str(field.label)[:44]}: işaret başka "
+                f"kontrole kaymış; yeniden bulundu ({field.key} -> {relocated.key})"
+            )
+            obs.event(
+                "field.write_target_drifted",
+                level="WARNING",
+                label=str(field.label or "")[:120],
+                old_key=str(field.key or ""),
+                new_key=str(relocated.key or ""),
+            )
+            field = relocated
+            target = self._scope.locator(
+                f'[data-eaa-field="{relocated.key}"]'
+            ).first
+            if not target.count() or not self._write_target_identity_ok(target, field):
+                raise RuntimeError(
+                    "Alanın kimliği doğrulanamadı; yanlış kontrole yazılmadı."
+                )
         if not target.count():
             # A vanished file control is recoverable: the widget replaced it,
             # it did not disappear from the page. Every other kind is a genuine
@@ -10527,14 +10680,25 @@ class FormEngine:
         ):
             return False
         hint = normalize_text(" ".join(str(attrs.get(k) or "") for k in attrs))
+        # V108: AN INTENT IS NOT A POPUP.
+        #
+        # A plain <input type="text"> that advertises no listbox is answered by
+        # typing the answer, full stop. Ashby asks citizenship in such a box;
+        # NATIONALITY is in the searchable set, so the engine spent five
+        # spellings of Türkiye and ~15s on a suggestion list that does not
+        # exist, committed none of them, and left the value corrupted to 'T'
+        # for the answer guard to repair.
+        #
+        # Location controls keep the old allowance: Lever's city box queries on
+        # keystrokes and advertises nothing, and its answer is only real once a
+        # row is picked. Every other searchable intent must show a popup
+        # signal -- role, aria-autocomplete, a listbox, or a Search placeholder
+        # (Workday's prompts) -- before the alias hunt is worth a second.
         return bool(
-            intent in searchable_intents
-            or
-            attrs.get("auto")
-            or attrs.get("haspopup")
-            or str(attrs.get("role") or "").casefold() == "combobox"
-            or any(x in hint for x in ("autocomplete", "typeahead", "location", "select"))
+            advertises_popup
+            or semantic in {"city", "state", "street_address"}
             or "location" in label
+            or any(x in hint for x in ("autocomplete", "typeahead", "location", "select"))
         )
 
     #: Rows a suggestion list shows while it has nothing to offer yet.

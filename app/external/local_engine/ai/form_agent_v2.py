@@ -559,7 +559,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "CURRENT_COMPANY"
     if has("notice period", "notice days", "kundigungsfrist", "kündigungsfrist"):
         return "NOTICE_PERIOD"
-    if has("how would you like to be notified", "preferred notification", "notification method", "contact preference"):
+    if has("how would you like to be notified", "preferred notification", "notification method", "contact preference", "preferred method of contact", "preferred contact method", "preferred method of communication"):
         return "NOTIFICATION_METHOD"
     if has("notification language", "language for notifications", "preferred communication language"):
         return "NOTIFICATION_LANGUAGE"
@@ -1249,7 +1249,7 @@ def classify_intent(
     )):
         return "NOTICE_PERIOD"
 
-    if _contains_any(text, ("how would you like to be notified", "preferred notification", "notification method", "contact preference")):
+    if _contains_any(text, ("how would you like to be notified", "preferred notification", "notification method", "contact preference", "preferred method of contact", "preferred contact method", "preferred method of communication")):
         return "NOTIFICATION_METHOD"
 
     if _contains_any(text, ("currency salary expectation", "salary expectation currency", "salary currency", "currency of salary")):
@@ -1635,6 +1635,21 @@ def not_applicable_option(options: list[str]) -> str | None:
     ))
 
 
+def _country_text_value(value: str) -> str:
+    """The spelling to TYPE into a free-text country box.
+
+    A text box has no option list to match against, so the only thing that
+    matters is that the reader and any ASCII-only validator accept what is
+    written. "Türkiye" is the country's own name and stays the value used for
+    matching options; "Turkey" is what an English-language form asks for, and
+    it is what goes into a plain input.
+    """
+    raw = str(value or "").strip()
+    if normalize_text(raw) in {"turkiye", "turkey", "turquia", "turkei"}:
+        return "Turkey"
+    return raw
+
+
 def _country_aliases(value: str) -> list[str]:
     raw = str(value or "").strip()
     norm = normalize_text(raw)
@@ -1807,6 +1822,47 @@ def _fact(facts: dict[str, Any], applicant: dict[str, Any], *keys: str) -> Any:
             return personal.get(key)
         if key in preferences and preferences.get(key) not in (None, ""):
             return preferences.get(key)
+    return None
+
+
+#: Sensitive attributes the applicant is allowed to state for himself, and the
+#: words a form uses to ask for each one.
+#:
+#: V108. Nothing here is inferred -- the rule that a sensitive fact is never
+#: guessed still holds. What changed is what happens when the applicant HAS
+#: recorded the answer: declining on his behalf then stops being privacy and
+#: becomes a wrong answer he has to correct by hand on every American form
+#: (observed on Ashby: Race -> "Decline to self-identify" for an applicant
+#: whose profile says White).
+_SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("race", "ethnicity", "ethnic origin", "hispanic", "latino"),
+     ("race", "ethnicity")),
+    (("veteran",), ("veteran_status",)),
+    (("disability", "disabled"), ("disability_status",)),
+    (("criminal", "conviction", "adli sicil"), ("criminal_record",)),
+    (("gender", "sex"), ("gender", "sex")),
+)
+
+
+def _explicit_sensitive_answer(
+    question: str, facts: dict[str, Any], applicant: dict[str, Any]
+) -> tuple[str, str] | None:
+    """The applicant's own recorded answer to a sensitive question, or None.
+
+    Only a non-empty STRING counts: these questions are answered in the form's
+    own vocabulary ("White", "I am not a protected veteran"), and a bare
+    True/False would have to be interpreted -- which is the guessing this rule
+    exists to prevent.
+    """
+    q = normalize_text(question)
+    if not q:
+        return None
+    for needles, keys in _SENSITIVE_FACT_TOPICS:
+        if not _contains_any(q, needles):
+            continue
+        raw = _fact(facts, applicant, *keys)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip(), keys[0]
     return None
 
 
@@ -2169,6 +2225,28 @@ def policy_action(
                 "short_reason":"authoritative applicant profile fact"}
 
     if intent == "SENSITIVE_MANUAL":
+        # The applicant's own recorded answer comes first. Still never inferred
+        # -- but where he has stated it himself, writing "Decline" over it is
+        # not privacy, it is a wrong answer he has to fix by hand.
+        explicit = _explicit_sensitive_answer(question, facts, applicant)
+        if explicit:
+            stated, key = explicit
+            if options:
+                choice = _match_any(options, (stated,))
+                if choice:
+                    return {
+                        "status": "planned", "intent": intent,
+                        "action": "select_option", "value": choice,
+                        "confidence": 0.99, "grounding_keys": [key],
+                        "short_reason": "sensitive attribute stated by the applicant",
+                    }
+            else:
+                return {
+                    "status": "planned", "intent": intent,
+                    "action": "fill_text", "value": stated,
+                    "confidence": 0.98, "grounding_keys": [key],
+                    "short_reason": "sensitive attribute stated by the applicant",
+                }
         # If the form itself offers an explicit non-disclosure choice, use that
         # instead of forcing the user to reveal or manually classify a sensitive
         # attribute. Never infer the underlying fact.
@@ -2188,6 +2266,28 @@ def policy_action(
         }
 
     if intent == "VOLUNTARY_DEMOGRAPHICS":
+        # V108: the same rule as SENSITIVE_MANUAL above -- race, veteran status
+        # and the rest are answered when the applicant recorded them, and left
+        # alone when he did not.
+        explicit = _explicit_sensitive_answer(question, facts, applicant)
+        if explicit:
+            stated, key = explicit
+            if options:
+                choice = _match_any(options, (stated,))
+                if choice:
+                    return {
+                        "status": "planned", "intent": intent,
+                        "action": "select_option", "value": choice,
+                        "confidence": 0.99, "grounding_keys": [key],
+                        "short_reason": "demographic attribute stated by the applicant",
+                    }
+            else:
+                return {
+                    "status": "planned", "intent": intent,
+                    "action": "fill_text", "value": stated,
+                    "confidence": 0.98, "grounding_keys": [key],
+                    "short_reason": "demographic attribute stated by the applicant",
+                }
         # V71: the applicant explicitly supplied gender.  Use that fact only for
         # an actual Gender/Sex question; other demographic categories remain
         # non-inferred and preserve the old privacy-safe behavior.
@@ -3130,14 +3230,14 @@ def policy_action(
     if intent == "RESIDENCE_COUNTRY_DETAIL" and residence:
         return {
             "status": "planned", "intent": intent, "action": "fill_text",
-            "value": residence, "confidence": 0.995,
+            "value": _country_text_value(residence), "confidence": 0.995,
             "grounding_keys": ["country_residence"],
             "short_reason": "conditional residence-country detail",
         }
     if intent == "CITIZENSHIP_COUNTRY_DETAIL" and citizenship:
         return {
             "status": "planned", "intent": intent, "action": "fill_text",
-            "value": citizenship, "confidence": 0.995,
+            "value": _country_text_value(citizenship), "confidence": 0.995,
             "grounding_keys": ["country_citizenship"],
             "short_reason": "conditional citizenship-country detail",
         }
@@ -3292,7 +3392,7 @@ def policy_action(
             return None
         return {
             "status": "planned", "intent": intent, "action": "fill_text",
-            "value": value, "confidence": 0.96,
+            "value": _country_text_value(value), "confidence": 0.96,
             "grounding_keys": ["country_residence" if intent == "RESIDENCE_COUNTRY" else "country_citizenship"],
             "short_reason": "profile country text",
         }
@@ -3330,7 +3430,22 @@ def policy_action(
 
     if intent == "WORK_AUTHORIZATION":
         turkiye_role = _job_is_turkiye(job)
-        if turkiye_role:
+        # "ARE YOU A U.S. PERSON?" ASKS WHO THE APPLICANT IS, NOT WHERE HE MAY
+        # WORK.
+        #
+        # Export-control forms define the term with citizenship words -- US
+        # citizen, US national, lawful permanent resident, asylee -- which is
+        # why the question lands here at all. Answering it from the ROLE's
+        # location would say Yes for a Türkiye-based role, and the applicant is
+        # a citizen of Türkiye who holds no US status. The answer is his, not
+        # the job's.
+        if _contains_any(normalize_text(question), (
+            "u s person", "us person", "u s persons", "us persons",
+        )):
+            authorized = normalize_text(citizenship) in {
+                "united states", "united states of america", "usa", "us",
+            }
+        elif turkiye_role:
             raw_local = _fact(facts, applicant, "turkiye_work_authorized", "local_work_authorized")
             authorized = bool(raw_local) if raw_local is not None else True
         else:

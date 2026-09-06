@@ -1,0 +1,165 @@
+"""The Helion application on Ashby, question by question.
+
+Read off the live page after the run: three of the answers on it were wrong
+and each one failed somewhere different.
+
+* The export-control toggle is a hidden checkbox between two buttons. Its
+  question mark sits mid-paragraph, so the label recovery found no question,
+  took the last thing in the context blob -- the "No" button -- and a control
+  labelled "No" was answered Yes for an applicant who is not a US person.
+* Race and Veteran Status were declined on behalf of an applicant whose
+  profile says White.
+* Citizenship is a plain text box; NATIONALITY counted as "searchable", so the
+  engine spent five spellings of Türkiye hunting a suggestion list that does
+  not exist.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+
+EXPORT_CONTROL = (
+    "The Company complies with U.S. export-control laws and may need to "
+    "determine whether export authorization is required for this role. For "
+    'export-control purposes only, are you a "U.S. person"? For this purpose, '
+    'a "U.S. person" includes a U.S. citizen, U.S. national, lawful permanent '
+    "resident/green card holder, person granted asylum or refugee status, or "
+    "other protected individual under 8 U.S.C. 1324b(a)(3)."
+)
+
+
+def _toggle_field(context_text: str):
+    from app.external.local_engine.models import DetectedField
+
+    return DetectedField(
+        key="k1", fingerprint="f1", kind="checkbox", label="Yes No",
+        options=["Yes", "No"], required=True, value="", valid=True, error="",
+        context_text=context_text, top=0, frame_url="", dom_id="", accept="",
+    )
+
+
+def test_the_whole_question_is_recovered_not_the_button_underneath_it():
+    from app.external.local_engine.form_engine import FormEngine
+
+    label = FormEngine._context_question_label(
+        _toggle_field(f"{EXPORT_CONTROL}*|Yes|No")
+    )
+    assert 'are you a "U.S. person"?' in label
+    assert "export-control" in label
+    assert label.strip().lower() not in {"no", "yes"}
+
+
+def test_a_context_of_nothing_but_answer_captions_yields_no_label():
+    from app.external.local_engine.form_engine import FormEngine
+
+    assert FormEngine._context_question_label(_toggle_field("Yes|No")) == ""
+
+
+@pytest.mark.parametrize(
+    "location", ["Everett, WA, United States", "Istanbul, Türkiye"]
+)
+def test_a_us_person_question_is_answered_from_citizenship_not_from_the_role(location):
+    """It asks who the applicant IS. The role's country cannot answer it."""
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+
+    intent = classify_intent(
+        EXPORT_CONTROL, EXPORT_CONTROL, kind="checkbox", options=["Yes", "No"]
+    )
+    plan = policy_action(
+        intent, options=["Yes", "No"],
+        facts={}, applicant={"personal": {"country_citizenship": "Türkiye"}},
+        job={"location": location}, required=True,
+        question=EXPORT_CONTROL, kind="checkbox",
+    )
+    assert plan is not None
+    assert plan["value"] == "No"
+
+
+RACE_OPTIONS = [
+    "Hispanic or Latino",
+    "White (Not Hispanic or Latino)",
+    "Black or African American (Not Hispanic or Latino)",
+    "Asian (Not Hispanic or Latino)",
+    "Two or More Races (Not Hispanic or Latino)",
+    "Decline to self-identify",
+]
+
+VETERAN_OPTIONS = [
+    "I identify as one or more of the classifications of protected veteran listed above",
+    "I am not a protected veteran",
+    "I decline to self-identify for protected veteran status",
+]
+
+
+@pytest.mark.parametrize(
+    "question, options, stated, expected",
+    [
+        ("Race", RACE_OPTIONS, {"race": "White"}, "White (Not Hispanic or Latino)"),
+        (
+            "Veteran Status", VETERAN_OPTIONS,
+            {"veteran_status": "I am not a protected veteran"},
+            "I am not a protected veteran",
+        ),
+        ("Gender", ["Male", "Female", "Decline to self-identify"], {"gender": "Male"}, "Male"),
+    ],
+)
+def test_a_recorded_demographic_fact_is_used_instead_of_declining(
+    question, options, stated, expected
+):
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+
+    intent = classify_intent(question, "", kind="radio", options=options)
+    plan = policy_action(
+        intent, options=options, facts={}, applicant={"personal": dict(stated)},
+        job={"location": "Everett, WA, United States"}, required=True,
+        question=question, kind="radio",
+    )
+    assert plan is not None
+    assert plan["value"] == expected
+
+
+def test_an_unrecorded_demographic_is_still_declined_never_guessed():
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+
+    question = "Voluntary Self-Identification of Disability"
+    options = [
+        "Yes, I have a disability", "No, I do not have a disability",
+        "I do not want to answer",
+    ]
+    intent = classify_intent(question, "", kind="radio", options=options)
+    plan = policy_action(
+        intent, options=options, facts={}, applicant={"personal": {"race": "White"}},
+        job={"location": "Everett, WA, United States"}, required=True,
+        question=question, kind="radio",
+    )
+    assert plan is not None
+    assert plan["value"] == "I do not want to answer"
+
+
+def test_a_free_text_country_box_gets_the_english_name():
+    """No option list to match, so the only thing that matters is that the
+    form and its ASCII validator accept what is typed."""
+    from app.external.local_engine.ai.form_agent_v2 import policy_action
+
+    plan = policy_action(
+        "NATIONALITY", options=[], facts={},
+        applicant={"personal": {"country_citizenship": "Türkiye"}},
+        job={"location": "Everett, WA, United States"}, required=True,
+        question="Nationality", kind="text",
+    )
+    assert plan is not None
+    assert plan["value"] == "Turkey"
+
+
+def test_an_option_list_still_takes_the_form_s_own_spelling():
+    from app.external.local_engine.ai.form_agent_v2 import policy_action
+
+    plan = policy_action(
+        "CITIZENSHIP_COUNTRY", options=["Germany", "Türkiye", "United States"],
+        facts={}, applicant={"personal": {"country_citizenship": "Türkiye"}},
+        job={"location": "Everett, WA, United States"}, required=True,
+        question="Country of citizenship", kind="select",
+    )
+    assert plan is not None
+    assert plan["value"] == "Türkiye"

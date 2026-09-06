@@ -475,6 +475,14 @@ class AccountFlowManager:
         invisible even though the main FormEngine could understand them.
         """
         text = normalize_text(hint)
+        if re.search(r"preferred.{0,20}method|preferred contact|contact preference", text) and "language" not in text:
+            return "contact_method"
+        if re.search(r"\b(?:zip|postal|postcode|postleitzahl)\b", text):
+            return "postal_code"
+        if re.search(r"\b(?:street|address).{0,15}(?:line\s*2|2)\b|address2|street2", text):
+            return "address_line2"
+        if re.search(r"\bstreet\b|street1|address1|address line|street address", text):
+            return "street_address"
         # "erneut eingeben" is how German SuccessFactors asks for a repeat, and
         # it was in none of these; the confirmation boxes on a live tenant went
         # unclassified.
@@ -650,6 +658,10 @@ class AccountFlowManager:
             "first_name": str(personal.get("first_name") or ""),
             "last_name": str(personal.get("last_name") or ""),
             "phone": full_phone,
+            "street_address": str(personal.get("street_address") or ""),
+            "address_line2": str(personal.get("address_line2") or ""),
+            "postal_code": str(personal.get("postal_code") or ""),
+            "contact_method": "Email",
         }
 
         changed = 0
@@ -693,7 +705,14 @@ class AccountFlowManager:
                 if not loc.count() or not loc.is_visible() or not loc.is_enabled():
                     continue
                 try:
-                    loc.fill(target_value, timeout=1_500)
+                    if loc.evaluate("el => el.tagName === 'SELECT'"):
+                        offered = loc.locator("option").all_text_contents()
+                        choice = next((text for text in offered if normalize_text(text) in {"email", "e mail", "email only", "e mail only"}), None)
+                        if target_value != "Email" or not choice:
+                            continue
+                        loc.select_option(label=choice, timeout=1_500)
+                    else:
+                        loc.fill(target_value, timeout=1_500)
                 except Exception:
                     # Controlled React/legacy fallback: native setter + full
                     # input/change/blur event sequence, never keystroke spam.

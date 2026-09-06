@@ -234,7 +234,8 @@ el => {
 
 
 def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
-    locator.scroll_into_view_if_needed(timeout=timeout)
+    # click() already scrolls when needed. A separate unbounded scroll wait
+    # doubled the cost of stale/hidden targets before any click was attempted.
     try:
         locator.click(timeout=timeout)
         return

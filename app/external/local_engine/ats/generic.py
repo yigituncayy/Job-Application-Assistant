@@ -28,6 +28,24 @@ from .... import obs
 class GenericAdapter(ATSAdapter):
     name = "generic"
 
+    def _wait_application_surface(self) -> None:
+        """Bounded render settling before classifying a redirect/SPA landing."""
+        try:
+            self.page.wait_for_function(r"""() => {
+                if (document.readyState === 'loading' || !document.body) return false;
+                const text=(document.body.innerText||'').trim();
+                const controls=document.querySelectorAll('button,a[href],input,select,textarea,iframe').length;
+                if(text.length<80 && !controls) return false;
+                const signature=location.href+'|'+text.length+'|'+controls;
+                const previous=window.__eaaSurfaceSettled;
+                if(!previous || previous.signature!==signature){
+                    window.__eaaSurfaceSettled={signature,at:performance.now()}; return false;
+                }
+                return document.readyState==='complete' && performance.now()-previous.at>=500;
+            }""", timeout=5000, polling=150)
+        except Exception as exc:
+            obs.swallowed(exc, "application_surface_settle")
+
     def _open_document_method(self) -> bool:
         """Reveal the upload route before touching controls in a closed panel."""
         candidate = self.page.get_by_role("button", name=re.compile(r"^(?:from device|from computer|upload (?:a |your )?(?:resume|cv))$", re.I))
@@ -143,55 +161,56 @@ class GenericAdapter(ATSAdapter):
         visually nearby legal link.  This one-pass scorer only returns a real
         visible application CTA outside navigation/footer chrome.
         """
-        try:
-            meta = self.page.evaluate(
-                r"""
-                () => {
-                  document.querySelectorAll('[data-eaa-starter-v68]')
-                    .forEach(el=>el.removeAttribute('data-eaa-starter-v68'));
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
-                  const visible=el=>{
-                    if(!el) return false;
-                    const st=getComputedStyle(el), r=el.getBoundingClientRect();
-                    return st.display!=='none' && st.visibility!=='hidden'
-                      && Number(st.opacity||1)>0 && r.width>45 && r.height>22
-                      && !el.disabled && el.getAttribute('aria-disabled')!=='true';
-                  };
-                  const exact=/^(?:apply(?: now)?|apply for this job|apply to this job|start application|apply manually|apply as guest|jetzt bewerben|bewerben|solliciteren|solliciteer(?: direct)?|postuler|candidati|candidatar|aplikuj|ansök|ansok|søk|sok)$/i;
-                  const broad=/(?:^|\b)(apply|application|bewerben|sollicit|postuler|candidat|aplikuj)(?:\b|$)/i;
-                  const bad=/(privacy|terms|legal|cookie|policy|job alert|share|linkedin|facebook|twitter|instagram|sign in|log in|login|contact us|learn more)/i;
-                  const nodes=[...document.querySelectorAll('button,a[href],[role="button"],input[type="button"],input[type="submit"]')].filter(visible);
-                  let best=null,bestScore=-1,bestText='';
-                  for(const el of nodes){
-                    const text=clean([el.innerText,el.value,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
-                    if(!text || bad.test(text)) continue;
-                    if(!exact.test(text) && !broad.test(text)) continue;
-                    const href=clean(el.getAttribute('href')||'');
-                    // Login may be the legitimate destination of an explicit
-                    // Apply CTA. Judge auth links by their own action text.
-                    if(/privacy|terms|legal|cookie|policy|linkedin|facebook|twitter|instagram/i.test(href)) continue;
-                    let score=exact.test(text)?220:120;
-                    if(el.closest('nav,header,footer,[role="navigation"],[class*="menu" i],[class*="nav" i]')) score-=180;
-                    if(el.closest('main,[role="main"],[class*="job" i],[class*="career" i],[class*="vacan" i]')) score+=28;
-                    if(/apply|application|career|job/i.test(href)) score+=20;
-                    const r=el.getBoundingClientRect();
-                    if(r.width>120) score+=8;
-                    if(r.top>40 && r.top<innerHeight*1.4) score+=5;
-                    if(score>bestScore){best=el;bestScore=score;bestText=text;}
-                  }
-                  if(!best || bestScore<80) return {found:false};
-                  best.setAttribute('data-eaa-starter-v68','1');
-                  return {found:true,text:bestText,score:bestScore};
-                }
-                """
-            ) or {}
-            if not meta.get("found"):
-                return None
-            loc = self.page.locator('[data-eaa-starter-v68="1"]').first
-            if loc.count() and loc.is_visible() and loc.is_enabled():
-                return loc
-        except Exception:
-            return None
+        for scope in [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]:
+            try:
+                meta = scope.evaluate(
+                    r"""
+                    () => {
+                      document.querySelectorAll('[data-eaa-starter-v68]')
+                        .forEach(el=>el.removeAttribute('data-eaa-starter-v68'));
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const visible=el=>{
+                        if(!el) return false;
+                        const st=getComputedStyle(el), r=el.getBoundingClientRect();
+                        return st.display!=='none' && st.visibility!=='hidden'
+                          && Number(st.opacity||1)>0 && r.width>45 && r.height>22
+                          && !el.disabled && el.getAttribute('aria-disabled')!=='true';
+                      };
+                      const exact=/^(?:apply(?: now)?|apply for (?:this |the )?(?:job|position|role)|apply to this job|start application|apply manually|apply as guest|jetzt bewerben|bewerben|solliciteren|solliciteer(?: direct)?|postuler|candidati|candidatar|aplikuj|ansök|ansok|søk|sok)$/i;
+                      const broad=/(?:^|\b)(apply|application|bewerben|sollicit|postuler|candidat|aplikuj)(?:\b|$)/i;
+                      const bad=/(privacy|terms|legal|cookie|policy|job alert|share|indeed|linkedin|facebook|twitter|instagram|sign in|log in|login|contact us|learn more)/i;
+                      const nodes=[...document.querySelectorAll('button,a[href],[role="button"],[onclick],input[type="button"],input[type="submit"]')].filter(visible);
+                      let best=null,bestScore=-1,bestText='';
+                      for(const el of nodes){
+                        const text=clean(el.innerText||el.value||el.getAttribute('aria-label')||el.getAttribute('title'));
+                        if(!text || bad.test(text)) continue;
+                        if(!exact.test(text) && !broad.test(text)) continue;
+                        const href=clean(el.getAttribute('href')||'');
+                        // Login may be the legitimate destination of an explicit
+                        // Apply CTA. Judge auth links by their own action text.
+                        if(/privacy|terms|legal|cookie|policy|linkedin|facebook|twitter|instagram/i.test(href)) continue;
+                        let score=exact.test(text)?220:120;
+                        if(el.closest('nav,header,footer,[role="navigation"],[class*="menu" i],[class*="nav" i]')) score-=180;
+                        if(el.closest('main,[role="main"],[class*="job" i],[class*="career" i],[class*="vacan" i]')) score+=28;
+                        if(/apply|application|career|job/i.test(href)) score+=20;
+                        const r=el.getBoundingClientRect();
+                        if(r.width>120) score+=8;
+                        if(r.top>40 && r.top<innerHeight*1.4) score+=5;
+                        if(score>bestScore){best=el;bestScore=score;bestText=text;}
+                      }
+                      if(!best || bestScore<80) return {found:false};
+                      best.setAttribute('data-eaa-starter-v68','1');
+                      return {found:true,text:bestText,score:bestScore};
+                    }
+                    """
+                ) or {}
+                if not meta.get("found"):
+                    continue
+                loc = scope.locator('[data-eaa-starter-v68="1"]').first
+                if loc.count() and loc.is_visible() and loc.is_enabled():
+                    return loc
+            except Exception:
+                continue
         return None
 
     def find_supervisor_target_fast(self, target_text: str):
@@ -352,120 +371,120 @@ class GenericAdapter(ATSAdapter):
         application action.  The old generic crawler could spend ~4 seconds
         probing hundreds of nodes before finding the obvious bottom button.
         """
-        try:
-            meta = self.page.evaluate(
-                r"""
-                (words) => {
-                  const rx = k => new RegExp('^(?:' + words[k] + ')$', 'i');
-                  document.querySelectorAll('[data-eaa-fast-post-action]')
-                    .forEach(el=>el.removeAttribute('data-eaa-fast-post-action'));
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
-                  const visible=el=>{
-                    if(!el) return false;
-                    const s=getComputedStyle(el), r=el.getBoundingClientRect();
-                    return s.display!=='none' && s.visibility!=='hidden'
-                      && r.width>28 && r.height>18 && !el.disabled
-                      && el.getAttribute('aria-disabled')!=='true';
-                  };
-                  const finalRx=rx('final');
-                  const nextRx=rx('next');
-                  const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|\\b(?:' + words.furniture + ')\\b|\\b(?:' + words.completed + ')\\b|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
-                  // An open modal owns the page. Scanning the whole document
-                  // while a dialog covers it aimed at the CTA BEHIND the
-                  // overlay - the Workday run reported
-                  //   [PERF] post-form action FAST: target=Apply
-                  // and nothing happened, because that Apply was unreachable.
-                  // With no modal this is the document, exactly as before.
-                  const modal=[...document.querySelectorAll(
-                    '[role="dialog"],[aria-modal="true"],dialog[open]'
-                  )].filter(el=>{
-                    const r=el.getBoundingClientRect();
-                    return visible(el) && r.width>120 && r.height>80
-                      && el.querySelector('button,[role="button"],a[href]');
-                  }).pop();
-                  const root=modal||document;
-                  const els=[...root.querySelectorAll('button,a[href],[role="button"],input[type="submit"],input[type="button"]')].filter(visible);
-                  const explicitFinalRx=rx('submit');
-                  const hasExplicitFinal=els.some(el=>{
-                    const text=clean([el.innerText,el.value,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
-                    return explicitFinalRx.test(text) && !badRx.test(text);
-                  });
-                  let best=null, bestScore=-1, bestText='';
-                  for(const el of els){
-                    const t=clean([el.innerText,el.value,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
-                    const actionText=t.replace(/[\s>›»→]+$/g,'').replace(/^[<‹«←\s]+/g,'').trim();
-                    const typedSubmit=String(el.type||'').toLowerCase()==='submit'
-                      && Boolean(el.closest('form,[data-eaa-application-root="1"]'));
-                    const implicitSubmit=!t && typedSubmit;
-                    if((!t && !implicitSubmit) || badRx.test(actionText)) continue;
-                    // A form's own submit control is still the submit control
-                    // when its label is in no vocabulary: Recruitee ends its
-                    // application with a bare "Send" and the whole filled form
-                    // was handed back for manual intervention because of it.
-                    const ids=clean([el.getAttribute('data-testid'),el.getAttribute('data-cy'),
-                      el.getAttribute('data-qa'),el.getAttribute('data-automation-id'),
-                      el.id,el.name].filter(Boolean).join(' '));
-                    // A SITE'S OWN FURNITURE IS NEVER THE APPLICATION'S
-                    // BUTTON. These guards used to be English-only, so
-                    // skivecollege.dk's header search control -- an
-                    // input[type=submit] inside its own form, labelled "Søg"
-                    // -- scored as the final Submit on a page holding no
-                    // application at all. One vocabulary now, every language.
-                    // Whole words. "ara" is Turkish for search and sits inside
-                    // "separate"; a veto firing on a fragment refuses real
-                    // buttons.
-                    const furnitureRx=new RegExp('\\b(?:' + words.furniture + ')\\b', 'i');
-                    const namedSubmit=/submit|apply|application|bewerb|candidat|sollicit/i.test(ids)
-                      && !furnitureRx.test(ids)
-                      && !/log ?in|sign ?in|register|cancel|back|draft|upload|file|remove|delete/i.test(ids);
-                    const structuralSubmit=(typedSubmit||namedSubmit)
-                      && actionText.length<=48
-                      && !furnitureRx.test(actionText)
-                      && !/(choose file|add another|sign ?in|log ?in|sign ?up|register|share|print|download)/i.test(actionText);
-                    // Oracle Candidate Experience keeps its original sticky
-                    // "Apply Now" CTA mounted above the live application. If
-                    // the actual Submit action exists anywhere on the rendered
-                    // form, that starter can never be a post-form transition.
-                    if(/^apply(?: now)?$/i.test(actionText) && hasExplicitFinal) continue;
-                    let score=-1;
-                    if(finalRx.test(actionText)) score=200;
-                    else if(nextRx.test(actionText)) score=120;
-                    else if(implicitSubmit) score=105;
-                    else if(structuralSubmit) score=95;
-                    else continue;
-                    const r=el.getBoundingClientRect();
-                    score += Math.min(30, Math.max(0, Math.floor(r.top / Math.max(1, innerHeight) * 30)));
-                    if(r.width>120) score+=4;
-                    if(score>bestScore){ best=el; bestScore=score; bestText=t; }
-                  }
-                  if(!best) return {found:false};
-                  try{best.scrollIntoView({block:'center',inline:'nearest'});}catch(_){ }
-                  best.setAttribute('data-eaa-fast-post-action','1');
-                  return {found:true,text:bestText,score:bestScore};
-                }
-                """,
-                {
-                    "next": next_alternation(),
-                    # Ambiguous finals ("Done", "Complete") may be CLICKED last,
-                    # but only a strict submit proves the page has a real final
-                    # button -- see explicitFinalRx.
-                    "final": final_alternation(),
-                    "submit": submit_alternation(),
-                    "back": back_alternation(),
-                    "decoy": decoy_alternation(),
-                    "furniture": non_application_alternation(),
-                    # A relabelled "Submitted" is still type=submit inside
-                    # the form it just sent; structuralSubmit would score it.
-                    "completed": completed_state_alternation(),
-                },
-            ) or {}
-            if not meta.get("found"):
-                return None
-            action = self.page.locator('[data-eaa-fast-post-action="1"]').first
-            if action.count() and action.is_visible() and action.is_enabled():
-                return action
-        except Exception:
-            return None
+        for scope in [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]:
+            try:
+                meta = scope.evaluate(
+                    r"""
+                    (words) => {
+                      const rx = k => new RegExp('^(?:' + words[k] + ')$', 'i');
+                      document.querySelectorAll('[data-eaa-fast-post-action]')
+                        .forEach(el=>el.removeAttribute('data-eaa-fast-post-action'));
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const visible=el=>{
+                        if(!el) return false;
+                        const s=getComputedStyle(el), r=el.getBoundingClientRect();
+                        return s.display!=='none' && s.visibility!=='hidden'
+                          && r.width>28 && r.height>18 && !el.disabled
+                          && el.getAttribute('aria-disabled')!=='true';
+                      };
+                      const finalRx=rx('final');
+                      const nextRx=rx('next');
+                      const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|\\b(?:' + words.furniture + ')\\b|\\b(?:' + words.completed + ')\\b|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
+                      // An open modal owns the page. Scanning the whole document
+                      // while a dialog covers it aimed at the CTA BEHIND the
+                      // overlay - the Workday run reported
+                      //   [PERF] post-form action FAST: target=Apply
+                      // and nothing happened, because that Apply was unreachable.
+                      // With no modal this is the document, exactly as before.
+                      const modal=[...document.querySelectorAll(
+                        '[role="dialog"],[aria-modal="true"],dialog[open]'
+                      )].filter(el=>{
+                        const r=el.getBoundingClientRect();
+                        return visible(el) && r.width>120 && r.height>80
+                          && el.querySelector('button,[role="button"],a[href]');
+                      }).pop();
+                      const root=modal||document;
+                      const els=[...root.querySelectorAll('button,a[href],[role="button"],[onclick],input[type="submit"],input[type="button"]')].filter(visible);
+                      const explicitFinalRx=rx('submit');
+                      const hasExplicitFinal=els.some(el=>{
+                        const text=clean([el.innerText,el.value,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
+                        return explicitFinalRx.test(text) && !badRx.test(text);
+                      });
+                      let best=null, bestScore=-1, bestText='';
+                      for(const el of els){
+                        const t=clean(el.innerText||el.value||el.getAttribute('aria-label')||el.getAttribute('title'));
+                        const actionText=t.replace(/[\s>›»→]+$/g,'').replace(/^[<‹«←\s]+/g,'').trim();
+                        const typedSubmit=String(el.type||'').toLowerCase()==='submit'
+                          && Boolean(el.closest('form,[data-eaa-application-root="1"]'));
+                        const implicitSubmit=!t && typedSubmit;
+                        if((!t && !implicitSubmit) || badRx.test(actionText)) continue;
+                        // A form's own submit control is still the submit control
+                        // when its label is in no vocabulary: Recruitee ends its
+                        // application with a bare "Send" and the whole filled form
+                        // was handed back for manual intervention because of it.
+                        const ids=clean([el.getAttribute('data-testid'),el.getAttribute('data-cy'),
+                          el.getAttribute('data-qa'),el.getAttribute('data-automation-id'),
+                          el.id,el.name].filter(Boolean).join(' '));
+                        // A SITE'S OWN FURNITURE IS NEVER THE APPLICATION'S
+                        // BUTTON. These guards used to be English-only, so
+                        // skivecollege.dk's header search control -- an
+                        // input[type=submit] inside its own form, labelled "Søg"
+                        // -- scored as the final Submit on a page holding no
+                        // application at all. One vocabulary now, every language.
+                        // Whole words. "ara" is Turkish for search and sits inside
+                        // "separate"; a veto firing on a fragment refuses real
+                        // buttons.
+                        const furnitureRx=new RegExp('\\b(?:' + words.furniture + ')\\b', 'i');
+                        const namedSubmit=/submit|apply|application|bewerb|candidat|sollicit/i.test(ids)
+                          && !furnitureRx.test(ids)
+                          && !/log ?in|sign ?in|register|cancel|back|draft|upload|file|remove|delete/i.test(ids);
+                        const structuralSubmit=(typedSubmit||namedSubmit)
+                          && actionText.length<=48
+                          && !furnitureRx.test(actionText)
+                          && !/(choose file|add another|sign ?in|log ?in|sign ?up|register|share|print|download)/i.test(actionText);
+                        // Oracle Candidate Experience keeps its original sticky
+                        // "Apply Now" CTA mounted above the live application. If
+                        // the actual Submit action exists anywhere on the rendered
+                        // form, that starter can never be a post-form transition.
+                        if(/^apply(?: now)?$/i.test(actionText) && hasExplicitFinal) continue;
+                        let score=-1;
+                        if(finalRx.test(actionText)) score=200;
+                        else if(nextRx.test(actionText)) score=120;
+                        else if(implicitSubmit) score=105;
+                        else if(structuralSubmit) score=95;
+                        else continue;
+                        const r=el.getBoundingClientRect();
+                        score += Math.min(30, Math.max(0, Math.floor(r.top / Math.max(1, innerHeight) * 30)));
+                        if(r.width>120) score+=4;
+                        if(score>bestScore){ best=el; bestScore=score; bestText=t; }
+                      }
+                      if(!best) return {found:false};
+                      best.setAttribute('data-eaa-fast-post-action','1');
+                      return {found:true,text:bestText,score:bestScore};
+                    }
+                    """,
+                    {
+                        "next": next_alternation(),
+                        # Ambiguous finals ("Done", "Complete") may be CLICKED last,
+                        # but only a strict submit proves the page has a real final
+                        # button -- see explicitFinalRx.
+                        "final": final_alternation(),
+                        "submit": submit_alternation(),
+                        "back": back_alternation(),
+                        "decoy": decoy_alternation(),
+                        "furniture": non_application_alternation(),
+                        # A relabelled "Submitted" is still type=submit inside
+                        # the form it just sent; structuralSubmit would score it.
+                        "completed": completed_state_alternation(),
+                    },
+                ) or {}
+                if not meta.get("found"):
+                    continue
+                action = scope.locator('[data-eaa-fast-post-action="1"]').first
+                if action.count() and action.is_visible() and action.is_enabled():
+                    return action
+            except Exception:
+                continue
         return None
 
     def _fast_post_starter_probe(self) -> dict:
@@ -706,6 +725,7 @@ class GenericAdapter(ATSAdapter):
         safe_non_policy_url = "" if self._is_policy_document_url(initial_url) else initial_url
         for step in range(1, max_steps + 1):
             self.check_cancelled()
+            self._wait_application_surface()
             self._close_child_policy_tabs()
             current_url = str(getattr(self.page, "url", "") or "")
             if self._is_policy_document_url(current_url):
@@ -746,6 +766,15 @@ class GenericAdapter(ATSAdapter):
             if step == 1 and not starter_preclicked:
                 _find_t0 = time.perf_counter()
                 starter = self._fast_application_starter()
+                if starter is None:
+                    # Embedded ATS content can arrive after the corporate shell
+                    # is complete. Recheck the whole frame tree before asking AI.
+                    for _ in range(4):
+                        self.check_cancelled()
+                        self.page.wait_for_timeout(400)
+                        starter = self._fast_application_starter()
+                        if starter is not None:
+                            break
                 _find_ms = int((time.perf_counter() - _find_t0) * 1000)
                 print(f"[PERF] Apply fast-find: {_find_ms}ms")
                 if starter is not None and not self._starter_is_inside_active_form(starter):
@@ -1385,6 +1414,8 @@ class GenericAdapter(ATSAdapter):
                 action_ms = int((time.perf_counter() - action_t0) * 1000)
                 if action_ms >= 250:
                     print(f"[PERF] action find fallback: {action_ms}ms")
+            if action is not None and is_non_application(self._action_label(action)):
+                action = None
             if action is None:
                 if self.success_evidence(submitted=submitted_once).confirmed:
                     return SubmissionResult("SUBMITTED", "Başarı ekranı doğrulandı.")
@@ -1752,6 +1783,6 @@ class GenericAdapter(ATSAdapter):
                 value = getter()
             except Exception:
                 value = None
-            if value:
+            if value and str(value) not in values:
                 values.append(str(value))
         return " ".join(values)
