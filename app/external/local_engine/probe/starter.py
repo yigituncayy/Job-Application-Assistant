@@ -32,6 +32,7 @@ from ..action_words import (
     is_completed_state,
     is_decoy,
     is_non_application,
+    is_submit,
     is_third_party_apply,
 )
 from .deep_dom import eval_deep, iter_scopes
@@ -90,6 +91,15 @@ _BAD_HREF = re.compile(
 
 def refuse_reason(text: str, href: str = "") -> str:
     """Why this control must not be pressed to enter an application, or ""."""
+    # A FORM'S OWN SUBMIT IS NOT A WAY IN.
+    #
+    # "Submit Application" carries the stem "application", so it scored as an
+    # apply-shaped control and only `_starter_is_inside_active_form` stood
+    # between the scan and pressing it. Observed on a live applytojob.com page
+    # that IS the form: the entry scan's best candidate was the button that
+    # sends it. One veto by name is cheaper than one guard that has to work.
+    if is_submit(text) and not is_apply_entry(text):
+        return "form_submit"
     if is_third_party_apply(text):
         return "third_party_channel"
     if is_decoy(text):

@@ -1,0 +1,134 @@
+"""One step of an application, decided by the page rather than by an order.
+
+WHAT THIS REPLACES.
+
+``run()`` was a 1072-line loop whose shape was the flow: an entry click nested
+inside a step-1 test, a classification nested inside a "not obvious" test, a
+fill nested below both, and a submit at the bottom of it all.  Every page had to
+be expressed as a path through that nesting, so a page that did not fit -- a
+form that is already open, a chooser modal, a registration wall above the
+application -- was handled by adding another condition inside somebody else's
+branch.  That is why an edit anywhere in it could reach anything else.
+
+WHAT IT IS NOW.
+
+A list of phases.  Each one answers ``applies(run)`` from the observed page and
+owns exactly one situation.  The step walks the list and stops at the first
+phase that says the page changed or that the application is finished.  Adding a
+new kind of page means adding a module and a line here -- not a branch inside
+the fill, or the entry, or the submit.
+
+The order in the list is real and it is an order of AUTHORITY, not of time:
+
+* what is on screen is established before anything is pressed;
+* a page that is already finished is recognised before anything is spent on it;
+* the deterministic verdict is asserted before AI is asked;
+* nothing is filled before the page is agreed to be a form;
+* nothing is pressed before the rendered page is agreed to be complete.
+
+Two things happen outside the list, in ``run_step`` itself, because they are
+not situations: the surface guard, which decides whether this is even the
+application any more, and the observation, which is what the phases then read.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from . import (
+    account_gate,
+    action,
+    confirmation,
+    coverage,
+    entry,
+    fill,
+    hard_gate,
+    hydration,
+    submit,
+    supervisor,
+    surface_guard,
+    transition,
+)
+from .outcome import PhaseResult, carry_on, is_terminal
+
+
+@dataclass(frozen=True)
+class Phase:
+    """One situation a page can be in, and what to do about it."""
+
+    name: str
+    applies: Callable[[Any], bool]
+    execute: Callable[[Any], Any]
+
+
+#: Read this list to know what the engine can do to a page, in what order, and
+#: on what evidence. It is the whole control flow.
+PHASES: tuple[Phase, ...] = (
+    # An application that is already finished must be recognised before a
+    # single request is spent looking for a button on it.
+    Phase("confirmation", confirmation.applies, confirmation.execute),
+    # The click opened a chooser, not the form.
+    Phase("entry.choice_dialog", entry.applies_choice_dialog, entry.resolve_choice_dialog),
+    # Assert the structural verdict, or pay for a classification.
+    Phase("supervisor", supervisor.applies, supervisor.execute),
+    # A landing CTA outranks questions that were already in the DOM below it.
+    Phase("entry.reveal", entry.applies_reveal, entry.reveal_same_page_form),
+    # Registration wall, or a form with a password box on it.
+    Phase("account_gate", account_gate.applies, account_gate.execute),
+    # Still not an application: move to one, or hand over the tab.
+    Phase("entry.gate", entry.applies_gate, entry.require_entry),
+    # Build this step's field queue, waking lazy widgets if it is empty.
+    Phase("hydration", hydration.applies, hydration.execute),
+    # Answer it.
+    Phase("fill", fill.applies, fill.execute),
+    # Is every question actually answered?
+    Phase("coverage", coverage.applies, coverage.execute),
+    # What does the RENDERED page still refuse?
+    Phase("hard_gate", hard_gate.applies, hard_gate.execute),
+    # Which control moves this page forward.
+    Phase("action", action.applies, action.execute),
+    # Is pressing it a next step, or the end of the application.
+    Phase("transition", transition.applies, transition.execute),
+    # Press it, and find out what happened.
+    Phase("submit", submit.applies, submit.execute),
+)
+
+
+def run_step(run: Any) -> Any:
+    """Work one step. Returns a SubmissionResult, or a PhaseResult to continue."""
+    guard = surface_guard.execute(run)
+    if guard.stops_step:
+        return guard
+
+    # The entry click happens BEFORE the observation on purpose: on the common
+    # landing page it is the fastest useful thing that can be done, and the
+    # page worth observing is the one it opens.
+    entry.open_from_landing(run)
+
+    started = time.perf_counter()
+    run.reobserve()
+    # React paints the application shell before its fields hydrate, so a click
+    # that DID open the form can still be observed as an empty page. Give the
+    # DOM a bounded local window before paying for a network classification.
+    if run.starter_clicked and not run.state.form_is_ready:
+        hydration.wait_for_form_shell(run)
+    if run.starter_clicked:
+        print(
+            f"[PERF] post-starter structural probe: "
+            f"{int((time.perf_counter() - started) * 1000)}ms "
+            f"{run.state.why} passwords={run.state.passwords}"
+        )
+
+    for phase in PHASES:
+        if not phase.applies(run):
+            continue
+        outcome = phase.execute(run)
+        if is_terminal(outcome):
+            return outcome
+        if outcome.stops_step:
+            if outcome.note:
+                print(f"      [{phase.name}] {outcome.note}")
+            return outcome
+    return carry_on()

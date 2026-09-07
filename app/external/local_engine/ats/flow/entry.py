@@ -96,6 +96,43 @@ def open_from_landing(run: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
+# The click landed on a chooser, not on the form
+# ---------------------------------------------------------------------------
+
+def applies_choice_dialog(run: Any) -> bool:
+    """An entry was pressed and what appeared is not an application."""
+    return run.starter_clicked and not run.state.form_is_ready
+
+
+def resolve_choice_dialog(run: Any) -> PhaseResult:
+    """Answer an application-choice modal instead of pressing Apply again.
+
+    An unqualified post-click page looks exactly like this: Workday answers
+    "Apply" with "Autofill with Resume / Apply Manually / Use My Last
+    Application" and the form never appears. Nothing re-read the dialog, so the
+    run fell through to the page supervisor, which aimed at the page's own
+    Apply button BEHIND the overlay -- answered, never clicked, and spun on one
+    URL for ninety seconds.
+    """
+    adapter = run.adapter
+    print(
+        "[STARTER-VERIFY] click did not reveal a qualified application form; "
+        f"{run.state.why}. Form engine withheld."
+    )
+    choice = adapter._dialog_application_choice()
+    if choice is None:
+        return carry_on()
+    try:
+        choice.click(timeout=6000)
+    except Exception as exc:  # noqa: BLE001 - the normal finders get a turn
+        obs.swallowed(exc, "entry.resolve_choice_dialog")
+        return carry_on()
+    adapter.page.wait_for_timeout(700)
+    adapter.mark_progress()
+    return restart("başvuru rota seçimi yapıldı")
+
+
+# ---------------------------------------------------------------------------
 # After classification: a CTA that reveals its form in place
 # ---------------------------------------------------------------------------
 
@@ -105,10 +142,15 @@ def applies_reveal(run: Any) -> bool:
     Teamtailor-style career pages keep application questions in the DOM before
     the prominent "Apply here" button is ever activated, so filling what is
     already there would answer a form the site does not consider open.
+
+    Asks ``form_is_open`` rather than the classifier alone, so the answer does
+    not depend on whether an earlier phase happened to run first. A page whose
+    STRUCTURE already proves it is the application is not a landing page, and
+    on one live applytojob.com form the classifier-only test said it was.
     """
     return (
         run.step == 1
-        and not run.supervisor_says_form
+        and not run.form_is_open
         and not run.starter_clicked
     )
 

@@ -27,18 +27,7 @@ from ..probe import (
     find_application_starter as probe_application_starter,
     mixed_application_surface,
 )
-from .flow import account_gate as flow_account_gate
-from .flow import action as flow_action
-from .flow import confirmation as flow_confirmation
-from .flow import entry as flow_entry
-from .flow import coverage as flow_coverage
-from .flow import submit as flow_submit
-from .flow import supervisor as flow_supervisor
-from .flow import surface_guard as flow_surface_guard
-from .flow import transition as flow_transition
-from .flow import hard_gate as flow_hard_gate
-from .flow import fill as flow_fill
-from .flow import hydration as flow_hydration
+from .flow import sequencer
 from .flow.context import ApplicationRun
 from .flow.outcome import is_terminal
 from .... import obs
@@ -586,6 +575,13 @@ class GenericAdapter(ATSAdapter):
         return fields
 
     def run(self) -> SubmissionResult:
+        """Work this application one step at a time until it ends.
+
+        The loop is deliberately thin. What happens on a given page is decided
+        by ``flow/sequencer.py``, where each phase says whether it applies to
+        the page that was just observed; this only bounds the number of steps
+        and reports the outcome.
+        """
         initial_url = str(getattr(self.page, "url", "") or "")
         flow = ApplicationRun(
             adapter=self,
@@ -598,308 +594,15 @@ class GenericAdapter(ATSAdapter):
         )
         for step in range(1, flow.max_steps + 1):
             flow.begin_step(step)
-            if flow_surface_guard.execute(flow).stops_step:
+            outcome = sequencer.run_step(flow)
+            if is_terminal(outcome):
+                return outcome
+            if outcome.stops_step:
                 continue
 
-            # Critical-path landing fast path: if a normal Apply/Start CTA is
-            # already visible, click it BEFORE cookie-wide crawling and BEFORE
-            # any network AI supervisor call.  This is the common case and
-            # should happen almost immediately after "[LOCAL NOW]".
-            # MANUEL SEKME MODU: kullanıcı formu zaten açıp hazırlamış.
-            # Yeniden "Apply" aramak hem gereksiz hem riskli — sticky
-            # header'daki bir Apply formu sıfırlayabiliyor veya başka sayfaya
-            # götürüyor. Form yapısal olarak açıksa doğrudan doldurmaya geç.
-            if step == 1 and getattr(self, "assume_form_open", False):
-                if self.application_form_already_open():
-                    print("      -> form zaten açık; Apply araması atlanıyor")
-                    flow.starter_clicked = True
-                else:
-                    print("      -> form açık değil; normal Apply akışı")
-
-            if step == 1 and not flow.starter_clicked:
-                _find_t0 = time.perf_counter()
-                starter = self._fast_application_starter()
-                if starter is None:
-                    # Embedded ATS content can arrive after the corporate shell
-                    # is complete. Recheck the whole frame tree before asking AI.
-                    for _ in range(4):
-                        self.check_cancelled()
-                        self.page.wait_for_timeout(400)
-                        starter = self._fast_application_starter()
-                        if starter is not None:
-                            break
-                _find_ms = int((time.perf_counter() - _find_t0) * 1000)
-                print(f"[PERF] Apply fast-find: {_find_ms}ms")
-                if starter is not None and not self._starter_is_inside_active_form(starter):
-                    starter_label = self._action_label(starter)
-                    starter_before_url = str(getattr(self.page, "url", "") or "")
-                    _click_t0 = time.perf_counter()
-                    try:
-                        self.click_application_starter_fast(
-                            starter, f"{self.name} application starter fast"
-                        )
-                        if self._is_policy_document_url(str(getattr(self.page, "url", "") or "")):
-                            self._recover_from_policy_navigation(starter_before_url or flow.safe_url)
-                            flow.starter_clicked = False
-                            print("      ! starter click reached legal/privacy document; rejected")
-                        else:
-                            flow.starter_clicked = True
-                            flow.safe_url = str(getattr(self.page, "url", "") or flow.safe_url)
-                            print(
-                                f"      -> application starter FAST: {starter_label or 'Apply'} "
-                                f"({int((time.perf_counter() - _click_t0) * 1000)}ms)"
-                            )
-                    except Exception as exc:
-                        print(
-                            f"      ! fast Apply click retrying normally: "
-                            f"{type(exc).__name__}"
-                        )
-
-            # HOT PATH AFTER APPLY:
-            # If the application form is already visible, start filling it
-            # immediately.  Older builds paid for cookie crawling, a full-page
-            # security text scan, Page Supervisor, success extraction and an
-            # account-gate scan BEFORE touching the first field.  On healthy
-            # Teamtailor/HiBob/Workday-like forms that added seconds of dead time.
-            _probe_t0 = time.perf_counter()
-            flow.state = flow.reobserve()
-            # React paints the application shell before its fields hydrate, so
-            # a click that DID open the form can still be observed as an empty
-            # page. Give the DOM a bounded local window before paying for a
-            # network page classification.
-            if flow.starter_clicked and not flow.state.form_is_ready:
-                flow.state = flow_hydration.wait_for_form_shell(flow)
-
-            obvious_form = flow.state.form_is_ready
-            fast_field_count = flow.state.fields
-            strong_markers = flow.state.strong_markers
-            mixed_surface_probe = flow.state.mixed_surface
-
-            if flow.starter_clicked and not obvious_form:
-                print(
-                    "[STARTER-VERIFY] click did not reveal a qualified application form; "
-                    f"{flow.state.why}. Form engine withheld."
-                )
-                # An application-choice modal is exactly what an unqualified
-                # post-click page looks like: Workday answers "Apply" with
-                # "Autofill with Resume / Apply Manually / Use My Last
-                # Application" and the form never appears. Nothing re-read the
-                # dialog here, so the run fell through to the page supervisor,
-                # which aimed at the page's own Apply button BEHIND the
-                # overlay - answered, never clicked, spun on one URL.
-                dialog_choice = self._dialog_application_choice()
-                if dialog_choice is not None:
-                    try:
-                        dialog_choice.click(timeout=6000)
-                    except Exception as _obs_exc:
-                        obs.swallowed(_obs_exc, "dialog_application_choice_click")
-                    else:
-                        self.page.wait_for_timeout(700)
-                        self.mark_progress()
-                        continue
-            if flow.starter_clicked:
-                print(
-                    f"[PERF] post-starter structural probe: "
-                    f"{int((time.perf_counter()-_probe_t0)*1000)}ms "
-                    f"{flow.state.why} passwords={flow.state.passwords}"
-                )
-
-            confirm_outcome = flow_confirmation.execute(flow)
-            if is_terminal(confirm_outcome):
-                return confirm_outcome
-            supervisor_outcome = flow_supervisor.execute(flow)
-            if is_terminal(supervisor_outcome):
-                return supervisor_outcome
-            if supervisor_outcome.stops_step:
-                continue
-
-            # Landing-page CTA must win over below-fold/pre-rendered form
-            # controls.  Sites such as Teamtailor-style career pages can keep
-            # application questions in the DOM even before the prominent
-            # "Apply here" button is activated.  On the first deterministic
-            # step, enter/reveal the application deliberately before scanning
-            # those fields.
-            if step == 1 and not flow.supervisor_says_form and not flow.starter_clicked:
-                starter = self.find_application_starter()
-                if starter is not None:
-                    starter_label = self._action_label(starter)
-                    print(f"      -> application starter: {starter_label or 'Apply'}")
-                    before_url = str(self.page.url or "")
-                    self.click_and_wait(starter, f"{self.name} application starter")
-                    # Same-page ATS forms (BambooHR/Teamtailor/company-hosted)
-                    # often reveal or scroll the application form without URL
-                    # navigation. Process the revealed form immediately instead
-                    # of discarding this iteration and re-running landing logic.
-                    try:
-                        self.page.wait_for_timeout(350)
-                        self.handle_cookie_banner()
-                        self.check_security(defer_if_form_unfinished=True)
-                        revealed = self.form.extract_fields()
-                        # Two-stage Apply dropdowns (notably SuccessFactors)
-                        # reveal a second Apply item instead of the form itself.
-                        # Click that newly revealed menu choice once, then wait
-                        # for the actual form/navigation before proceeding.
-                        if not revealed and str(self.page.url or '') == before_url:
-                            second_stage = self.find_revealed_application_choice()
-                            if second_stage is not None:
-                                second_label = self._action_label(second_stage)
-                                print(f"      -> application dropdown choice: {second_label or 'Apply Now'}")
-                                self.click_and_wait(second_stage, f"{self.name} application dropdown choice")
-                                self.page.wait_for_timeout(450)
-                                self.handle_cookie_banner()
-                                self.check_security(defer_if_form_unfinished=True)
-                                revealed = self.form.extract_fields()
-                        if revealed:
-                            first_open = next((f for f in revealed if not f.answered), None)
-                            if first_open is not None:
-                                self.form.scroll_to_field(first_open.key)
-                        print(
-                            f"      -> application form revealed "
-                            f"({'same-page' if str(self.page.url or '') == before_url else 'navigation'}), "
-                            f"fields={len(revealed)}"
-                        )
-                    except Exception as _obs_exc:
-                        obs.swallowed(_obs_exc, "run")
-                    self.mark_progress()
-
-            if flow_account_gate.execute(flow).stops_step:
-                continue
-            if flow_entry.applies_gate(flow):
-                if flow_entry.require_entry(flow).stops_step:
-                    continue
-
-            # Some ATS pages render the personal-information controls only after
-            # a lazy "Upload Resume" widget is activated (or after hydration a
-            # moment after navigation).  Handle that before declaring the page
-            # actionless.
-            self.check_cancelled()
-            _extract_t0 = time.perf_counter()
-            try:
-                pre_fields = self.form.extract_fields()
-            except Exception:
-                pre_fields = []
-            _extract_ms = int((time.perf_counter() - _extract_t0) * 1000)
-            if _extract_ms >= 500:
-                print(f"[PERF] initial field extraction: {_extract_ms}ms fields={len(pre_fields)}")
-
-            # Custom lazy uploaders can coexist with visible text fields. If the
-            # extractor already found a real resume/CV file control, DO NOT run
-            # a second button crawler before ordered filling; the file field will
-            # be handled in sequence. This removes a long silent pause on
-            # AvePoint/WIZ-style same-page forms with Attach/Dropbox helpers.
-            native_resume_ready = any(
-                f.kind == "file" and re.search(r"(?:resume|curriculum vitae|\bcv\b|lebenslauf|özgeçmiş|ozgecmis)",
-                                               f"{f.label} {f.context_text[:260]}", re.I)
-                for f in pre_fields
-            )
-            if native_resume_ready and not flow.resume_probe_done:
-                flow.resume_probe_done = True
-                print("[PERF] proactive resume-widget probe skipped: native resume field already extracted")
-
-            # Custom lazy uploaders can coexist with visible text fields. V69
-            # keeps the fallback probe bounded and only runs it when no native
-            # resume field was discovered.
-            if not flow.resume_probe_done:
-                flow.resume_probe_done = True
-                try:
-                    resume_before = dict(
-                        getattr(self.form, "_file_upload_receipts", {})
-                    )
-                    _resume_probe_t0 = time.perf_counter()
-                    resume_probe_result = self.form.try_resume_upload_via_button()
-                    _resume_probe_ms = int((time.perf_counter() - _resume_probe_t0) * 1000)
-                    if _resume_probe_ms >= 500:
-                        print(f"[PERF] proactive resume-widget probe: {_resume_probe_ms}ms")
-                    if resume_probe_result:
-                        resume_after = dict(
-                            getattr(self.form, "_file_upload_receipts", {})
-                        )
-                        if resume_after != resume_before:
-                            print("      -> resume upload widget handled (proactive)")
-                            self.mark_progress()
-                        try:
-                            _reextract_t0 = time.perf_counter()
-                            pre_fields = self.form.extract_fields()
-                            _reextract_ms = int((time.perf_counter() - _reextract_t0) * 1000)
-                            if _reextract_ms >= 500:
-                                print(f"[PERF] post-upload field extraction: {_reextract_ms}ms fields={len(pre_fields)}")
-                        except Exception as _obs_exc:
-                            obs.swallowed(_obs_exc, "run")
-                except Exception as exc:
-                    print(f"      ! resume upload widget skipped: {type(exc).__name__}: {exc}")
-
-            if not pre_fields:
-                pre_fields = self._wait_for_real_form_fields(
-                    initial_fields=pre_fields,
-                    after_starter=bool(flow.starter_clicked),
-                )
-
-            # One final extractor call after adaptive hydration.  Do not fall
-            # directly into AI/manual just because the first React paint was
-            # an empty shell.
-            fields_before = pre_fields or self.form.extract_fields()
-            # A SKELETON IS NOT A FINISHED FORM.
-            #
-            # Workday paints My Information as grey placeholders and fills them
-            # in a moment later. Extracted at that instant the step has no
-            # controls at all, so the fill wrote nothing, the coverage gate
-            # called it clean, and Next was pressed on a page whose required
-            # Country and Email had never appeared. Zero controls on a step the
-            # supervisor just called an application form means "not yet", not
-            # "nothing to do".
-            if not fields_before:
-                for _ in range(4):
-                    self.page.wait_for_timeout(900)
-                    fields_before = self.form.extract_fields()
-                    if fields_before:
-                        print(
-                            f"      [HYDRATION] form geç render oldu; "
-                            f"{len(fields_before)} kontrol bulundu"
-                        )
-                        obs.event(
-                            "form.late_hydration",
-                            controls=len(fields_before), step=int(step),
-                        )
-                        break
-            flow.substantive_before = [
-                f for f in fields_before
-                if f.kind != "hidden" and not re.search(r"cookie|newsletter|marketing", f.label or "", re.I)
-            ]
-            flow.qualified_form = bool(flow.substantive_before) and (obvious_form or flow.supervisor_says_form)
-            if flow.qualified_form:
-                flow.form_started = self._application_form_started = True
-
-            fill_outcome = flow_fill.execute(flow)
-            if fill_outcome.stops_step:
-                continue
-            coverage_outcome = flow_coverage.execute(flow)
-            if coverage_outcome.stops_step:
-                continue
-            hard_outcome = flow_hard_gate.execute(flow)
-            if hard_outcome.stops_step:
-                continue
-
-            # A clean live DOM is the authoritative permission for final
-            # Submit. Provider outage/budget exhaustion must not strand a fully
-            # completed form. AI may still choose only from observed ephemeral
-            # actions, and ActionExecutor keeps its final-submit restriction.
-            action_outcome = flow_action.execute(flow)
-            if is_terminal(action_outcome):
-                return action_outcome
-            if action_outcome.stops_step:
-                continue
-            action = flow.action
-            transition_outcome = flow_transition.execute(flow)
-            if is_terminal(transition_outcome):
-                return transition_outcome
-            if transition_outcome.stops_step:
-                continue
-
-            submit_outcome = flow_submit.execute(flow)
-            if is_terminal(submit_outcome):
-                return submit_outcome
-            if submit_outcome.stops_step:
-                continue
+            # Every phase carried on and nothing was pressed: the only thing
+            # that can still make this a finished application is the success
+            # detector.
             evidence = self.success_evidence(submitted=flow.submitted_once)
             if evidence.confirmed:
                 return SubmissionResult(

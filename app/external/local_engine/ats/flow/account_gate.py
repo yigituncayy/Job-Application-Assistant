@@ -30,7 +30,18 @@ NAME = "account_gate"
 
 
 def applies(run: Any) -> bool:
-    return True
+    """Only where an auth wall could actually be.
+
+    Two kinds of evidence, and nothing else counts: the classifier named this
+    an auth page, or the live DOM has a password control on it. A header
+    Sign-in link is neither, and treating one as a gate is what produced false
+    account_gate_unknown skips on pages with no wall at all.
+    """
+    return (
+        run.page_type in {"account_login", "google_oauth"}
+        or run.next_action in {"handle_account", "google_oauth", "login"}
+        or run.state.passwords > 0
+    )
 
 
 def execute(run: Any) -> PhaseResult:
