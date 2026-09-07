@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
-from ..ai.form_agent_v2 import looks_like_salutation_options
+from ..ai.form_agent_v2 import employment_card_context, looks_like_salutation_options
 from ..ai.form_agent_v2 import plan_from_profile_object
 from ..ai.form_agent_v2 import refers_to_prior_employment
 from ..exceptions import ManualCheckpoint
@@ -606,29 +606,13 @@ class AnswerSelectionMixin(FormEngineConstants):
             return ""
         # WHAT A REPEATABLE EMPLOYMENT CARD CALLS ITSELF.
         #
-        # SmartRecruiters heads its card with the single word "Experience" and
-        # nothing else. That was in no marker below, so a bare "Title" beside
-        # Company / Office location / From / To fell through to the honorific
-        # rule and the applicant's SALUTATION was written into the job title
-        # box -- observed live, with "Title is required" still showing under it.
-        history_owned = any(marker in context for marker in (
-            "employment history", "work history", "work experience",
-            "professional experience", "career history", "previous employment",
-            "experience", "employment", "employer", "berufserfahrung",
-            "werkervaring", "expérience professionnelle", "experiencia laboral",
-            "esperienza lavorativa", "iş deneyimi", "is deneyimi",
-            "employer 1", "employer 2", "employer 3", "employer 4",
-        ))
-        # A card that asks for a Company is an employment card whatever its
-        # heading says. The heading is furniture; the neighbouring question is
-        # evidence, and some cards have no heading at all.
-        if not history_owned and label in {"title", "position", "role"}:
-            history_owned = bool(re.search(
-                r"\b(company|employer|organisation|organization|"
-                r"office location|firma|unternehmen|entreprise|azienda|empresa|"
-                r"[sş]irket|kurum)\b",
-                context,
-            ))
+        # One definition, shared with the intent classifier: two matchers that
+        # disagree about where an employment card begins is how a bare "Title"
+        # beside Company / Office location / From / To fell through to the
+        # honorific rule and the applicant's SALUTATION was written into the
+        # job-title box -- observed live on SmartRecruiters, with "Title is
+        # required" still showing underneath it.
+        history_owned = employment_card_context(field.context_text)
         if history_owned and (
             label in {
                 "employer", "employer name", "address city", "address/city",

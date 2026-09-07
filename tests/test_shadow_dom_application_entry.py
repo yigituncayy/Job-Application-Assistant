@@ -203,3 +203,56 @@ def test_a_title_inside_an_employment_card_is_a_job_title(context: str) -> None:
 ])
 def test_a_title_beside_personal_details_is_still_an_honorific(context: str) -> None:
     assert _profile_kind("Title", context) == "honorific"
+
+
+# ---------------------------------------------------------------------------
+# A whole employment card, not one field of it
+# ---------------------------------------------------------------------------
+
+SMARTRECRUITERS_CARD = (
+    "Experience Fields marked with * are required. Title Company Office "
+    "location Description From To I currently work here"
+)
+
+
+@pytest.mark.parametrize(("label", "intent"), [
+    ("Title", "WORK_HISTORY_JOB_TITLE"),
+    ("Company", "WORK_HISTORY_EMPLOYER"),
+    ("Office location", "WORK_HISTORY_LOCATION"),
+    ("Description", "WORK_HISTORY_DESCRIPTION"),
+    ("From", "WORK_HISTORY_START_DATE"),
+    ("To", "WORK_HISTORY_END_DATE"),
+    ("I currently work here", "WORK_HISTORY_CURRENT"),
+])
+def test_every_field_of_the_card_binds_to_the_cv_row(label: str, intent: str) -> None:
+    """Section ownership decides the whole card, or none of it.
+
+    With only the heading list, EVERY one of these came back UNKNOWN on a live
+    SmartRecruiters form: the card was unanswerable and the single box that did
+    get filled was filled by the model, with the required Title left blank.
+    """
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent
+
+    assert classify_intent(
+        label, SMARTRECRUITERS_CARD, kind="text", options=[],
+    ) == intent
+
+
+@pytest.mark.parametrize(("context", "expected"), [
+    (SMARTRECRUITERS_CARD, True),
+    ("Company Office location Description From To", True),
+    ("Work Experience 1 Job Title Company", True),
+    ("Berufserfahrung Titel Unternehmen", True),
+    # One question about the applicant's present job is not an employment card.
+    ("What is your current company and title?", False),
+    ("Which company do you work for now?", False),
+    ("Personal information First name Last name Email", False),
+    # Facts about the EMPLOYER, asked of a recruiter form.
+    ("Company size Company website Company industry", False),
+    # The education card has its own binder and must not be claimed here.
+    ("Education School Degree Field of study From To", False),
+])
+def test_what_counts_as_an_employment_card(context: str, expected: bool) -> None:
+    from app.external.local_engine.ai.form_agent_v2 import employment_card_context
+
+    assert employment_card_context(context) is expected

@@ -627,6 +627,66 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     return "UNKNOWN"
 
 
+#: Headings that name an employment section outright.  The bare word
+#: "Experience" is deliberately NOT here: it is too broad to own a field on its
+#: own, exactly as the bare word "Education" is in the education card below.
+EMPLOYMENT_SECTION_HEADINGS: tuple[str, ...] = (
+    "employment history", "work history", "work experience",
+    "professional experience", "career history", "previous employment",
+    "employer 1", "employer 2", "employer 3", "employer 4",
+    "berufserfahrung", "werkervaring", "expérience professionnelle",
+    "experiencia laboral", "esperienza lavorativa", "iş deneyimi",
+    "is deneyimi", "doświadczenie zawodowe",
+)
+
+#: A card that asks who you worked FOR.
+_EMPLOYER_RX = re.compile(
+    r"\b(company|employer|organisation|organization|firma|unternehmen"
+    r"|entreprise|azienda|empresa|[sş]irket|kurum)\b",
+    re.I,
+)
+
+#: ...and the KINDS of question that only ever sit beside it in one row.
+#:
+#: Counted by kind, not by word. "Current Job Title" mentions both "title" and
+#: "job title"; that is one question, not two, and a form that asks only for a
+#: current employer and a current title must keep its own meaning.
+_EMPLOYMENT_ROW_KINDS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\b(job title|position title|title|position|role)\b", re.I),
+    re.compile(r"\b(office location|work location|job location|employer city)\b", re.I),
+    re.compile(r"\b(description|responsibilities|duties)\b", re.I),
+    re.compile(r"\b(start date|end date|from|to|until)\b", re.I),
+    re.compile(r"\b(currently work here|current position|is current position)\b", re.I),
+    re.compile(r"\b(reason for leaving|supervisor|employment type|type of work)\b", re.I),
+)
+
+
+def employment_card_context(context: str) -> bool:
+    """Is this text the inside of a repeatable employment card?
+
+    Two ways to be sure, and a heading is only one of them.
+
+    SmartRecruiters heads its card with the single word "Experience", which is
+    too broad to trust on its own -- and with only the heading list, EVERY
+    label on that card came back UNKNOWN: Title, Company, Description, From,
+    To, "I currently work here". The card was unanswerable, and the one box
+    that did get filled was filled by the model.
+
+    So the second test is structural and needs no heading at all: a container
+    that asks who you worked FOR, plus two or more KINDS of question that only
+    ever sit beside that one. A stray "Current company / Current job title"
+    pair on a general form clears the first bar and not the second -- that is
+    one kind of question, not two -- and keeps its own employment-status
+    meaning.
+    """
+    nearby = normalize_text(context)
+    if any(marker in nearby for marker in EMPLOYMENT_SECTION_HEADINGS):
+        return True
+    if not _EMPLOYER_RX.search(nearby):
+        return False
+    return sum(1 for pattern in _EMPLOYMENT_ROW_KINDS if pattern.search(nearby)) >= 2
+
+
 def _work_history_intent(label: str, context: str = "") -> str:
     """Classify atomic fields owned by a repeatable employment-history row.
 
@@ -636,23 +696,9 @@ def _work_history_intent(label: str, context: str = "") -> str:
     can turn every text box in the row into SALARY_EXPECTATION.
     """
     own = _strip_required_decoration(normalize_text(label))
-    nearby = normalize_text(context)
-    history_markers = (
-        "employment history", "work history", "work experience",
-        "professional experience", "career history", "previous employment",
-        "employer 1", "employer 2", "employer 3", "employer 4",
-    )
-    in_history = any(marker in nearby for marker in history_markers)
-    # Some repeatable datasets omit the section heading from their inner
-    # container. The live Avature row still exposes this joint signature.
-    # A neighbouring start date alone is never enough to claim ownership.
-    in_history = in_history or all(marker in nearby for marker in (
-        "company", "position title", "is current position", "start date",
-    ))
-
     # All generic row labels require section ownership so a standalone current
     # employer question elsewhere keeps its separate employment-status meaning.
-    if not in_history:
+    if not employment_card_context(context):
         return ""
     if own in {"employer", "employer name", "company employer", "company name", "company"}:
         return "WORK_HISTORY_EMPLOYER"
@@ -663,7 +709,8 @@ def _work_history_intent(label: str, context: str = "") -> str:
         "responsibilities", "description of duties", "duties", "description",
     }:
         return "WORK_HISTORY_DESCRIPTION"
-    if own in {"address city", "address/city", "employer address", "employer city", "work location"}:
+    if own in {"address city", "address/city", "employer address", "employer city",
+               "work location", "office location", "job location"}:
         return "WORK_HISTORY_LOCATION"
     if _is_row_start_date(own):
         return "WORK_HISTORY_START_DATE"
