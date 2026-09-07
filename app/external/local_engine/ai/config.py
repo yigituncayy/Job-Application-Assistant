@@ -55,6 +55,7 @@ class BudgetConfig:
     max_nvidia_calls_per_incident: int = 1
     max_openrouter_calls_per_incident: int = 1
     max_qwen_calls_per_incident: int = 1
+    max_huggingface_calls_per_incident: int = 1
     max_postmortem_calls_per_incident: int = 1
     max_actions_per_incident: int = 4
     max_input_chars: int = 16_000
@@ -385,6 +386,29 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         model="qwen3.6-coder",
         max_completion_tokens=1000,
+    ),
+    IndependentRoute(
+        role="huggingface",
+        model_key="hf_router",
+        env_prefix="HUGGINGFACE",
+        # The router, not the old per-model Inference API: one OpenAI-shaped
+        # endpoint that forwards to whichever partner is serving the id. The
+        # quota it spends is Hugging Face's own monthly credit, which is why
+        # this is a new bucket and not a second door onto a key already here.
+        # It is also a SMALL credit -- that is the reason this route sits late
+        # rather than early: it is a route to have when Groq and Google are
+        # both out, not one to spend the run on.
+        base_url="https://router.huggingface.co/v1",
+        # Unmeasured on this account at the time of writing; picked because it
+        # is the strongest openly-served id the router carries, and picked in
+        # the knowledge that a wrong id here is a 404, which is ``hard`` and
+        # costs one position rather than the cascade. HUGGINGFACE_MODEL is the
+        # fix, and it needs no release.
+        model="openai/gpt-oss-120b",
+        max_completion_tokens=1000,
+        # The router queues behind whichever partner it lands on, and a cold
+        # start there is slower than a warm dedicated endpoint.
+        read_timeout=70.0,
     ),
 )
 

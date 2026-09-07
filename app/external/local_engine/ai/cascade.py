@@ -30,6 +30,7 @@ from .budget import (
     ROLE_GEMINI,
     ROLE_GEMINI_LITE,
     ROLE_HEAVY,
+    ROLE_HUGGINGFACE,
     ROLE_NVIDIA,
     ROLE_LOCAL,
     ROLE_OPENROUTER,
@@ -76,6 +77,7 @@ TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_NVIDIA,        # NVIDIA
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
+    ROLE_HUGGINGFACE,   # Hugging Face
     ROLE_COMPOUND,      # Groq
     ROLE_LOCAL,         # local
 )
@@ -91,6 +93,7 @@ PROFESSIONAL_TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_NVIDIA,        # NVIDIA
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
+    ROLE_HUGGINGFACE,   # Hugging Face
     ROLE_FAST,          # Groq
     ROLE_CLOUDFLARE,    # Cloudflare -- late here on purpose: a paragraph is
                         # where an 8B is most outclassed
@@ -126,6 +129,7 @@ PROFILE_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_NVIDIA,        # NVIDIA
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
+    ROLE_HUGGINGFACE,   # Hugging Face
 )
 
 #: Roles asked with the difficult reasoning effort. Everything but the small
@@ -139,7 +143,14 @@ DIFFICULT_ROLES: frozenset[str] = frozenset(
 #: whatever Ollama the operator has. They are worth asking as a last resort and
 #: are NOT worth trusting on a lower bar, so the relaxed confidence gate that
 #: the strong routes earn deliberately stops before them.
-WEAK_ROLES: frozenset[str] = frozenset({ROLE_CLOUDFLARE, ROLE_LOCAL})
+#: ``huggingface`` is here for the other reason: not because the model is
+#: small -- the router's default id is a 120B -- but because nothing on this
+#: account has been measured yet. ``cloudflare`` was let past the strict gate
+#: only after two health runs said 10/10; until ``tools/ai_health.py`` says the
+#: same about this one, its own confidence is not evidence.
+WEAK_ROLES: frozenset[str] = frozenset(
+    {ROLE_CLOUDFLARE, ROLE_LOCAL, ROLE_HUGGINGFACE}
+)
 
 #: A later route has already watched a cheaper one fail on this field, so its
 #: answer is accepted a little below FAST's bar -- but only if it is a strong

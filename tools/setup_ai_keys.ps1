@@ -43,6 +43,14 @@ $providers = @(
         Url     = "https://bailian.console.alibabacloud.com"
         Note    = "Yeni hesap kotasi, 90 gun. Suresi dolan tek yedek bu."
     }
+    @{
+        Name    = "Hugging Face"
+        Key     = "HUGGINGFACE_API_KEY"
+        Model   = "HUGGINGFACE_MODEL"
+        Default = "openai/gpt-oss-120b"
+        Url     = "https://huggingface.co/settings/tokens"
+        Note    = "Router: tek anahtar, cok saglayici. Aylik kredi kucuk, o yuzden kaskadin sonunda."
+    }
 )
 
 Write-Host ""

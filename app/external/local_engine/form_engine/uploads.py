@@ -834,9 +834,17 @@ class FileUploadMixin(FormEngineConstants):
             "other documents", "optional document", "application document",
             "application documents",
         )
+        # SmartRecruiters labels its avatar control "Upload profile image",
+        # which contains none of the words this list used to know, so the
+        # control fell through to generic, was optional, and the photo was
+        # never uploaded. "image" and "picture" are only trusted next to a
+        # profile word: "upload an image of your certificate" is a certificate.
         photo_tokens = (
-            "photo", "foto", "profile picture", "profile photo", "headshot",
-            "portrait", "passport photo", "candidate photo",
+            "photo", "foto", "fotograf", "fotoğraf", "profile picture",
+            "profile photo", "profile image", "profilbild", "profile pic",
+            "headshot", "portrait", "passport photo", "candidate photo",
+            "avatar", "vesikalik", "vesikalık", "photo de profil",
+            "foto de perfil", "foto del perfil", "profielfoto",
         )
         blocked_tokens = (
             "certificate", "certificat", "reference", "referenz", "diploma",

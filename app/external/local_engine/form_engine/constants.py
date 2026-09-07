@@ -162,10 +162,18 @@ class FormEngineConstants:
     #: applicant's degree and languages are never entered.
     _REPEATABLE_SECTION_WORDS: dict[str, tuple[str, str]] = {
         "work_history": (
-            r"work experience|employment history|work history|professional experience"
-            r"|add(?: another)? position"
+            # A bare "Experience" heading is safe HERE in a way it is not in
+            # the intent classifier: this pattern only ever selects an Add-ish
+            # button that sits under the heading, and a "Years of experience"
+            # question has no Add button. Without it, SmartRecruiters -- whose
+            # heading is exactly that one word -- got no work-history row
+            # opened at all, so two of the three CV entries were never offered
+            # a card to go in.
+            r"\bexperience\b|work experience|employment history|work history"
+            r"|professional experience|add(?: another)? position"
             r"|career history|berufserfahrung|werkervaring|experiencia laboral"
-            r"|experiencia profesional|experience professionnelle|esperienza lavorativa",
+            r"|experiencia profesional|experience professionnelle|esperienza lavorativa"
+            r"|deneyim|is deneyimi|iş deneyimi",
             r"education|school|degree|university|language|skill|certification|referen",
         ),
         "education": (
