@@ -135,6 +135,66 @@ WEAK_FINAL_WORDS: tuple[str, ...] = (
 )
 
 
+#: THE WAY INTO AN APPLICATION, IN THE WORDS SITES ACTUALLY USE.
+#:
+#: This list was inline JavaScript inside one scan, so it could not be shared,
+#: tested or added to from anywhere else -- and it was missing the CTA of one
+#: of the largest ATSs there is. SmartRecruiters does not write "Apply" on its
+#: postings. It writes "I'm interested", and the scan that was supposed to open
+#: the application scored nothing on the page and reported no way in.
+#:
+#: Matched as a WHOLE label, so "Apply" is here and "Apply with SEEK" cannot
+#: reach it.
+APPLY_ENTRY_WORDS: tuple[str, ...] = (
+    # English
+    "apply", "apply now", "apply today", "apply for this job",
+    "apply for this position", "apply for this role", "apply to this job",
+    "apply here", "apply online", "start application", "start your application",
+    "begin application", "begin your application", "apply manually",
+    "apply as guest", "continue application", "continue as guest",
+    "i'm interested", "i am interested", "im interested", "interested",
+    "join us", "submit your cv", "submit your resume",
+    # German
+    "jetzt bewerben", "online bewerben", "bewerben", "zur bewerbung",
+    "hier bewerben", "ich bin interessiert", "interessiert",
+    # French
+    "postuler", "postuler maintenant", "je postule", "poser ma candidature",
+    "ca m'interesse", "ça m'intéresse", "cela m'interesse",
+    # Dutch
+    "solliciteren", "solliciteer", "solliciteer direct", "direct solliciteren",
+    "ik ben geinteresseerd", "ik ben geïnteresseerd",
+    # Italian
+    "candidati", "candidati ora", "invia candidatura spontanea",
+    "sono interessato", "mi interessa",
+    # Spanish / Portuguese
+    "solicitar", "postular", "postularme", "inscribirme", "me interesa",
+    "estoy interesado", "candidatar", "candidatar-se", "candidatura",
+    "tenho interesse", "estou interessado",
+    # Nordics
+    "ansok", "ansök", "ansok nu", "ansök nu", "sok", "søk", "sok stillingen",
+    "søk stillingen", "ansog", "ansøg", "ansog nu", "ansøg nu",
+    "hae", "hae nyt", "hae tyopaikkaa", "hae työpaikkaa",
+    # Polish / Czech / Slovak / Hungarian / Romanian
+    "aplikuj", "aplikuj teraz", "zaaplikuj", "reagovat", "odpovedet na inzerat",
+    "jelentkezem", "jelentkezes", "jelentkezés", "aplica", "aplica acum",
+    # Greek / Bulgarian / Croatian
+    "υποβολη αιτησης", "υποβολή αίτησης", "kandidiraj", "prijavi se",
+    "кандидатствай",
+    # Turkish
+    "basvur", "başvur", "basvuru yap", "başvuru yap", "hemen basvur",
+    "hemen başvur", "ilgileniyorum",
+)
+
+
+#: Word stems that make a label apply-SHAPED. A hit here only earns a look;
+#: the whole label is still judged by is_third_party_apply/is_decoy first.
+APPLY_STEM_WORDS: tuple[str, ...] = (
+    "apply", "application", "bewerb", "sollicit", "postul", "candidat",
+    "aplikuj", "aplica", "basvur", "başvur", "interested", "interesse",
+    "interessiert", "interesa", "ilgileniyorum", "jelentkez",
+)
+
+
 #: Controls that LOOK like a way into an application and are not. Workday's
 #: apply screen offers "Use My Last Application" beside "Apply Manually", and
 #: taking the first one leads to a Sign In wall; the supervisor then reads
@@ -463,3 +523,24 @@ def is_next(label: str) -> bool:
 
 def is_submit(label: str) -> bool:
     return bool(submit_pattern().fullmatch(str(label or "").strip()))
+
+
+def apply_entry_alternation() -> str:
+    """Whole-label alternation for the controls that OPEN an application."""
+    return _alternation(APPLY_ENTRY_WORDS)
+
+
+def apply_stem_alternation() -> str:
+    """Substring alternation of apply-shaped stems, for a second-chance look."""
+    return _alternation(APPLY_STEM_WORDS)
+
+
+def is_apply_entry(label: str) -> bool:
+    """Is this whole label one of the known ways into an application?"""
+    probe = re.sub(r"[\s ]+", " ", str(label or "")).strip().casefold()
+    probe = probe.strip(" .!→>»")
+    if not probe:
+        return False
+    if is_third_party_apply(probe):
+        return False
+    return probe in {word.casefold() for word in APPLY_ENTRY_WORDS}

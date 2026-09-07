@@ -11,6 +11,7 @@ page: that is the defect this package was created to end.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +22,17 @@ _PRELUDE: str | None = None
 
 
 def prelude() -> str:
-    """The deep-DOM helper source, read once."""
+    """The deep-DOM helper source, read once, stamped with its own digest.
+
+    The stamp is what lets an edit to ``deep_dom.js`` reach a browser tab that
+    was already open: the installed copy compares build ids and replaces itself
+    when they differ, instead of returning early forever.
+    """
     global _PRELUDE
     if _PRELUDE is None:
-        _PRELUDE = _JS_PATH.read_text(encoding="utf-8")
+        source = _JS_PATH.read_text(encoding="utf-8")
+        build = hashlib.sha1(source.encode("utf-8")).hexdigest()[:12]
+        _PRELUDE = source.replace("__EAA_BUILD__", build)
     return _PRELUDE
 
 

@@ -1,24 +1,34 @@
 """Find the control that OPENS an application, and refuse the ones that do not.
 
-Two rules decide everything here.
+Three rules decide everything here.
 
 1. The scan reads the composed tree.  A component-based ATS keeps its buttons
    inside shadow roots exactly like its inputs, so a light-DOM scan can see the
    page furniture and miss the real CTA.
 
-2. The vocabulary lives in :mod:`action_words`, on the Python side.  The old
-   scan carried its own inline JavaScript blocklist -- ``indeed|linkedin|
-   facebook`` -- which is a list of vendor names, and there is always one more
-   vendor.  A live run met "Apply with SEEK", which was in no list, pressed it,
-   and left the employer's site.  Ranking happens in the page; judgement
-   happens here, against the one dictionary every other matcher uses.
+2. The page measures, Python judges.  The browser returns geometry and where a
+   control sits in the document; every decision about what a label MEANS is
+   made here, against :mod:`action_words`.  The old scan carried its own inline
+   JavaScript vocabulary, which is how it came to be missing two things at
+   once: it did not know SmartRecruiters writes "I'm interested" instead of
+   "Apply", and its blocklist of vendor names had "indeed" and "linkedin" but
+   not "seek".  On a live posting that combination found no way in at all, and
+   on the application page it found "Apply with SEEK" and pressed it.
+
+3. Nothing apply-shaped is clicked without passing the vetoes first.  A label
+   that hands the applicant to a third party, returns to the job list, or
+   reports an application that has already been sent is refused by name and the
+   refusal is printed.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ..action_words import (
+    APPLY_STEM_WORDS,
+    is_apply_entry,
     is_completed_state,
     is_decoy,
     is_non_application,
@@ -27,9 +37,19 @@ from ..action_words import (
 from .deep_dom import eval_deep, iter_scopes
 from .selectors import ACTION_SELECTOR
 
-#: How confident the structural score has to be before we click anything.
+#: How confident the score has to be before we click anything.
 MIN_STARTER_SCORE = 80
 
+#: A whole-label match is near-certain; a stem match only earns a look.
+EXACT_SCORE = 220
+STEM_SCORE = 120
+
+_STEM_RE = re.compile(
+    "|".join(re.escape(word) for word in sorted(set(APPLY_STEM_WORDS), key=len, reverse=True)),
+    re.I,
+)
+
+#: Structural facts only.  No word list, no verdict.
 _SCAN_JS = (
     r"""
     () => {
@@ -37,42 +57,39 @@ _SCAN_JS = (
       for (const el of E.deepQueryAll('[data-eaa-starter]')) {
         el.removeAttribute('data-eaa-starter');
       }
-      // "Apply" is the exact word; "apply for this role" is the phrase; the
-      // broad pattern catches localized and decorated variants, which are then
-      // judged by the caller.
-      const exact = /^(?:apply(?: now)?|apply for (?:this |the )?(?:job|position|role)|apply to this job|start(?: your)? application|begin application|apply manually|apply as guest|jetzt bewerben|online bewerben|bewerben|solliciteren|solliciteer(?: direct)?|postuler(?: maintenant)?|candidati(?: ora)?|candidatar(?:-se)?|solicitar|aplikuj(?: teraz)?|ans[oö]k|s[oø]k|ans[oø]g|ba[sş]vur(?:u yap)?)$/i;
-      const broad = /(?:^|\b)(apply|application|bewerb|sollicit|postul|candidat|aplikuj|ba[sş]vur)(?:\b|$)/i;
-      // Only structural vetoes belong in the page: a legal document really is
-      // reachable from the href, and nothing outside can see that.
-      const badHref = /privacy|terms|legal|cookie|policy|\/login|\/signin|oauth|authorize/i;
       const out = [];
       for (const el of E.deepQueryAll(ACTIONS)) {
-        if (!E.visible(el, 45, 22) || !E.enabled(el)) continue;
+        if (out.length >= 120) break;
+        if (!E.visible(el, 40, 18) || !E.enabled(el)) continue;
         const text = E.actionText(el);
         if (!text || text.length > 90) continue;
-        const isExact = exact.test(text);
-        if (!isExact && !broad.test(text)) continue;
         const href = E.clean(el.getAttribute && el.getAttribute('href'));
-        if (badHref.test(href)) continue;
-        let score = isExact ? 220 : 120;
-        if (E.closestDeep(el, 'nav,header,footer,[role="navigation"],[class*="menu" i],[class*="nav" i]')) score -= 180;
-        if (E.closestDeep(el, 'main,[role="main"],[class*="job" i],[class*="career" i],[class*="vacan" i]')) score += 28;
-        if (/apply|application|career|job/i.test(href)) score += 20;
         const rect = el.getBoundingClientRect();
-        if (rect.width > 120) score += 8;
-        if (rect.top > 40 && rect.top < innerHeight * 1.4) score += 5;
-        out.push({ text, score, index: out.length });
-        el.setAttribute('data-eaa-starter', String(out.length - 1));
-        if (out.length >= 40) break;
+        el.setAttribute('data-eaa-starter', String(out.length));
+        out.push({
+          text,
+          href,
+          index: out.length,
+          chrome: Boolean(E.closestDeep(el, 'nav,header,footer,[role="navigation"],[class*="menu" i],[class*="nav" i]')),
+          content: Boolean(E.closestDeep(el, 'main,[role="main"],[class*="job" i],[class*="career" i],[class*="vacan" i]')),
+          wide: rect.width > 120,
+          onscreen: rect.top > 40 && rect.top < innerHeight * 1.4,
+        });
       }
       return out;
     }
     """
 ).replace("ACTIONS", repr(ACTION_SELECTOR))
 
+#: An href that leads somewhere an application cannot be.
+_BAD_HREF = re.compile(
+    r"privacy|terms|legal|cookie|policy|/login|/signin|/sign-in|oauth|authorize",
+    re.I,
+)
 
-def refuse_reason(text: str) -> str:
-    """Why this label must not be pressed to enter an application, or ""."""
+
+def refuse_reason(text: str, href: str = "") -> str:
+    """Why this control must not be pressed to enter an application, or ""."""
     if is_third_party_apply(text):
         return "third_party_channel"
     if is_decoy(text):
@@ -81,7 +98,31 @@ def refuse_reason(text: str) -> str:
         return "site_furniture"
     if is_completed_state(text):
         return "already_done"
+    if href and _BAD_HREF.search(href):
+        return "leaves_application"
     return ""
+
+
+def _score(row: dict[str, Any]) -> int:
+    """Structural confidence, once the label has already been accepted."""
+    text = str(row.get("text") or "")
+    if is_apply_entry(text):
+        score = EXACT_SCORE
+    elif _STEM_RE.search(text):
+        score = STEM_SCORE
+    else:
+        return -1
+    if row.get("chrome"):
+        score -= 180
+    if row.get("content"):
+        score += 28
+    if re.search(r"apply|application|career|job|interest", str(row.get("href") or ""), re.I):
+        score += 20
+    if row.get("wide"):
+        score += 8
+    if row.get("onscreen"):
+        score += 5
+    return score
 
 
 def scan_application_starters(page: Any) -> list[dict[str, Any]]:
@@ -99,13 +140,16 @@ def scan_application_starters(page: Any) -> list[dict[str, Any]]:
         for row in rows:
             if not isinstance(row, dict):
                 continue
+            score = _score(row)
+            if score < 0:
+                continue
             text = str(row.get("text") or "")
             found.append({
                 "text": text,
-                "score": int(row.get("score") or 0),
+                "score": score,
                 "index": int(row.get("index") or 0),
                 "scope": scope,
-                "refused": refuse_reason(text),
+                "refused": refuse_reason(text, str(row.get("href") or "")),
             })
     found.sort(key=lambda row: -row["score"])
     return found

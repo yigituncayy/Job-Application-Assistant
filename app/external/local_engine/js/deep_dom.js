@@ -26,7 +26,15 @@
  */
 (() => {
   const NS = (window.__EAA = window.__EAA || {});
-  if (NS.deepQueryAll) return;
+  /* Re-install whenever this file changes.
+   *
+   * The guard used to be `if (NS.deepQueryAll) return;`, which is correct in
+   * production and a trap during development: a tab that has been open since
+   * before an edit keeps running the old helpers, so a fix appears not to
+   * work. Python stamps the build id below with a digest of this file. */
+  const BUILD = '__EAA_BUILD__';
+  if (NS.__build === BUILD) return;
+  NS.__build = BUILD;
 
   /* Bounds. A careers page with a mega-menu can carry thousands of nodes and
    * these helpers run on the critical path before the first field is filled. */
@@ -177,14 +185,40 @@
     return clean(bits.filter(Boolean).join(' ')).toLowerCase().slice(0, 700);
   };
 
-  /** The text a person reads on a button or link. */
+  /* The text a person reads on a button or link.
+   *
+   * FIRST non-empty source, never a join. A button whose aria-label repeats
+   * its own caption would otherwise read "Next Next", and every exact matcher
+   * in this engine is anchored -- /^next$/ against "Next Next" is a miss, so
+   * the page would report zero forward actions while showing one. */
   NS.actionText = (el) => {
     if (!el) return '';
-    const bits = [el.innerText, el.value];
+    const sources = [el.innerText, el.value];
     if (el.getAttribute) {
-      bits.push(el.getAttribute('aria-label'), el.getAttribute('title'));
+      sources.push(el.getAttribute('aria-label'), el.getAttribute('title'));
     }
-    return clean(bits.filter(Boolean).join(' ')).slice(0, 200);
+    for (const source of sources) {
+      const text = clean(source);
+      if (text) return text.slice(0, 200);
+    }
+    /* A web-component button is a bare <button> inside a shadow root whose
+     * only children are <slot>s, and Chrome does not flatten slotted text into
+     * that element's innerText: it reads "". The caption the applicant sees is
+     * a light-DOM child of the HOST.
+     *
+     * Measured on SmartRecruiters OneClick: the Next button and both Add
+     * buttons all reported innerText "" and textContent "", so a page with a
+     * visible Next was counted as having zero forward actions. */
+    for (const host of NS.hostChain(el).slice(0, 3)) {
+      if (!host.getAttribute) continue;
+      const labelled = clean(host.getAttribute('aria-label') || host.getAttribute('label')
+        || host.getAttribute('title'));
+      if (labelled) return labelled.slice(0, 200);
+      const rendered = clean(host.innerText || host.textContent);
+      // A host that wraps half the page is a layout element, not this control.
+      if (rendered && rendered.length <= 90) return rendered;
+    }
+    return '';
   };
 
   /* The composed-tree text walk.
