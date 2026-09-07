@@ -1,0 +1,170 @@
+"""Is this button a next step, or the end of the application?
+
+Getting this wrong is the most expensive mistake the engine can make, in both
+directions: press a Submit while a required field is blank and the employer
+receives a broken application; refuse a real Submit and the run stops one click
+from finished.
+
+So the answer is built from the CONTROL and from the PAGE, never from the label
+alone:
+
+* an explicit Submit word, or a type=submit inside a form -> a hard submit;
+* a bare "Apply" -> the end only if THIS page actually held the application.
+  Infoniqa's applyBy.do offers "Apply with online application form / Prefill
+  with CV / Apply with WhatsApp"; its only controls are a CV upload and the
+  page's own language selector. A document is not an answer and neither is a
+  locale switcher, so that "Apply" is a route, not a send -- and reading it as
+  a send cost 24 seconds of verifying a submission that never happened while
+  the real form sat on screen behind the wait;
+* nothing may be submitted before a form has been processed at all;
+* a submit is refused outright while the rendered page still shows required
+  blanks, unless the success detector says the application is already in --
+  confirmation pages carry newsletter forms of their own.
+
+Config can also withhold the final click entirely, which is a policy answer and
+not a failure.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from ...exceptions import ManualCheckpoint
+from ...models import SubmissionResult
+from ..... import obs
+from .outcome import PhaseResult, carry_on
+
+NAME = "transition"
+
+
+def applies(run: Any) -> bool:
+    """Only with a control in hand."""
+    return run.action is not None
+
+
+def execute(run: Any) -> PhaseResult | SubmissionResult:
+    adapter = run.adapter
+    action = run.action
+    label = run.action_label = adapter._action_label(action)
+    # One vocabulary, so a Portuguese "Seguinte" counts as a
+    # transition here too instead of being read as an implicit submit.
+    explicit_transition = is_next(label)
+    implicit_submit = False
+    try:
+        implicit_submit = bool(
+            str(action.get_attribute("type") or "").casefold() == "submit"
+            and action.evaluate("el => Boolean(el.closest('form'))")
+            and not explicit_transition
+        )
+    except Exception:
+        implicit_submit = False
+    hard_submit = implicit_submit or bool(re.search(
+        r"\bsubmit\b|submit (?:my|your|this) application|"
+        r"send (?:my|your|this)? ?application|finish|"
+        r"confirm and submit|complete and submit|complete application|"
+        r"finali[sz]e application|^complete$|^done$|"
+        r"^send$|^send now$|^submit now$|"
+        r"^gönder$|^gonder$|başvuruyu gönder|basvuruyu gonder|"
+        r"başvuruyu tamamla|^tamamla$|"
+        r"bewerbung (?:absenden|einreichen|senden|abschicken)|^absenden$|^einreichen$|^senden$|^abschicken$|"
+        r"invia candidatura|envoyer .*candidature|sollicitatie (?:versturen|verzenden)|"
+        r"enviar (?:solicitud|candidatura)|wyslij aplikacje|wyślij aplikację",
+        label, re.I,
+    ))
+    apply_like = bool(re.search(
+        r"apply now|^apply$|apply manually|apply as guest|"
+        r"jetzt bewerben|online bewerben|^bewerben$|hier bewerben|direkt bewerben|"
+        r"bewerbung starten|zur bewerbung|zum bewerbungsformular|"
+        r"candidati|postuler|solliciteren|solliciteer|solicitar|postularme|"
+        r"candidatar|aplikuj|ansok|ansök|sok|søk|sog|søg",
+        label, re.I,
+    ))
+    # AN "APPLY" IS THE FINAL ACTION ONLY IF THIS PAGE HELD THE
+    # APPLICATION.
+    #
+    # Infoniqa's applyBy.do is a chooser of ROUTES, not a form: "Apply
+    # with online application form / Prefill online application form
+    # with CV / Apply with WhatsApp", and in its own words "you can
+    # upload your personal documents after you've filled..." Its only
+    # controls are a CV upload and the page's language selector, so
+    # `substantive_before` was non-empty, the bare "Apply" was read as
+    # a submit, and the engine spent 24s verifying a submission that
+    # had not happened -- while the real form, two pages of it, was
+    # already on screen behind the wait.
+    #
+    # A document is not an answer and neither is the page's own
+    # language selector. An explicit Submit (`hard_submit`) is
+    # untouched: a page that says it sends the application still does.
+    answer_bearing_before = [
+        field for field in run.substantive_before
+        if field.kind != "file" and not adapter._is_page_language_selector(field)
+    ]
+    submit_like = run.form_started and (
+        hard_submit or (apply_like and run.qualified_form and bool(answer_bearing_before))
+    )
+    if hard_submit and not run.form_started:
+        raise ManualCheckpoint(
+            "Başvuru formu işlenmeden final gönderim yapılamaz.",
+            code="submit_before_application_form",
+        )
+    if apply_like and not hard_submit and not answer_bearing_before:
+        print(
+            f"      [PRE-FORM] '{label[:40]}' bir gönderim değil; bu sayfa "
+            "yalnızca belge/rota sunuyor, forma geçiliyor"
+        )
+        obs.event(
+            "form.pre_form_action",
+            label=str(label)[:120],
+            controls=len(run.substantive_before),
+            url=str(getattr(adapter.page, "url", ""))[:300],
+        )
+    if submit_like:
+        last_dom_issues = adapter.form.hard_required_dom_issues()
+        last_dom_issues.extend(adapter.form.application_coverage_issues())
+        last_dom_issues = list(dict.fromkeys(x for x in last_dom_issues if x))
+        if last_dom_issues:
+            # An already-finished application can still show required
+            # fields: confirmation pages carry newsletter and
+            # talent-pool forms of their own. Observed live - the page
+            # said "Thanks for applying" while this gate stopped the
+            # run over a marketing checkbox underneath it. Remaining
+            # fields are only a blocker while the application is
+            # unfinished, so ask the success detector first.
+            evidence = adapter.success_evidence(submitted=run.submitted_once)
+            if evidence.confirmed:
+                print(
+                    "      [SUBMIT-GATE] başvuru zaten onaylanmış; "
+                    "sayfadaki diğer formun zorunlu alanları yok sayıldı: "
+                    + ", ".join(last_dom_issues[:4])
+                )
+                adapter._last_success_evidence = evidence
+                return SubmissionResult(
+                    "SUBMITTED", "Başarı ekranı doğrulandı."
+                )
+            raise ManualCheckpoint(
+                "Submit güvenlik kapısı: sayfada hâlâ zorunlu alan var: "
+                + ", ".join(last_dom_issues[:10]),
+                code="hard_required_fields_remaining",
+            )
+    auto_submit = bool(
+        adapter.config.get(
+            "runtime",
+            "auto_submit_supported_sites" if adapter.name != "generic" else "auto_submit_unknown_sites",
+            adapter.name != "generic",
+        )
+    )
+    if submit_like and not auto_submit:
+        raise ManualCheckpoint(
+            "Final gönderim config nedeniyle manuel bırakıldı.",
+            code="final_submit_manual",
+        )
+    if submit_like and run.ai_blocked:
+        raise ManualCheckpoint(
+            f"AI pre-flight somut bir blocker buldu: {run.final_audit.get('reason') or run.final_audit.get('blockers')}",
+            code="ai_preflight_blocked",
+        )
+
+    run.submit_like = submit_like
+
+    return carry_on()

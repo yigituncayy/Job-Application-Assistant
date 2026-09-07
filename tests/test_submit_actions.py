@@ -118,8 +118,11 @@ def test_turkish_transitions_are_recognised(label: str) -> None:
 # The label gate that decides a click is final
 # --------------------------------------------------------------------------
 
+# The final-click vocabulary moved with the code that uses it: run() no longer
+# classifies transitions itself, `flow/transition.py` does.
 HARD_SUBMIT_RX = extract_string(
-    ATS / "generic.py", "run", "confirm and submit|complete and submit"
+    ATS / "flow" / "transition.py", "execute",
+    "confirm and submit|complete and submit",
 )
 
 
@@ -137,9 +140,16 @@ def test_hard_submit_gate_treats_the_label_as_final(label: str) -> None:
 # The divergence guard
 # --------------------------------------------------------------------------
 
+# `generic._fast_post_form_action` is no longer listed: it renders
+# `action_words.submit_alternation()` instead of carrying a list of its own, so
+# it cannot drift from the dictionary. `flow/transition.py` still carries an
+# inline final-click regex and therefore still can.
+# Sites that carry their own final-click REGEX. `action_words.py` is not one:
+# it is the dictionary they are supposed to agree with, written as word tuples,
+# so it is not what this guard is watching for drift.
 VOCABULARY_SITES = {
     "base._action_patterns": ATS / "base.py",
-    "generic._fast_post_form_action": ATS / "generic.py",
+    "flow.transition": ATS / "flow" / "transition.py",
     "ai.observer._FINAL_SUBMIT_RX": (
         ROOT / "app" / "external" / "local_engine" / "ai" / "observer.py"
     ),

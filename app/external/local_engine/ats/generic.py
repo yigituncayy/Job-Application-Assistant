@@ -27,10 +27,13 @@ from ..probe import (
     find_application_starter as probe_application_starter,
     mixed_application_surface,
 )
+from .flow import action as flow_action
 from .flow import coverage as flow_coverage
+from .flow import transition as flow_transition
 from .flow import hard_gate as flow_hard_gate
 from .flow import fill as flow_fill
 from .flow.context import ApplicationRun
+from .flow.outcome import is_terminal
 from .... import obs
 
 
@@ -1096,219 +1099,17 @@ class GenericAdapter(ATSAdapter):
             # Submit. Provider outage/budget exhaustion must not strand a fully
             # completed form. AI may still choose only from observed ephemeral
             # actions, and ActionExecutor keeps its final-submit restriction.
-
-            self.check_cancelled()
-            action_t0 = time.perf_counter()
-            action = self._fast_post_form_action()
-            fast_action_ms = int((time.perf_counter() - action_t0) * 1000)
-            if action is not None:
-                print(f"[PERF] post-form action FAST: {fast_action_ms}ms target={self._action_label(action)}")
-            else:
-                action = self.find_action()
-                action_ms = int((time.perf_counter() - action_t0) * 1000)
-                if action_ms >= 250:
-                    print(f"[PERF] action find fallback: {action_ms}ms")
-            if action is not None and is_non_application(self._action_label(action)):
-                action = None
-            if action is None:
-                if self.success_evidence(submitted=flow.submitted_once).confirmed:
-                    return SubmissionResult("SUBMITTED", "Başarı ekranı doğrulandı.")
-
-                # AI gets real click authority here, but only over CURRENT
-                # observed ephemeral DOM actions. Final Submit is gated by the
-                # clean pre-flight above; security/account targets stay blocked
-                # inside ActionExecutor regardless of model output.
-                ai_submit_before = self._snapshot() if flow.ai_may_submit else None
-                ai_click = self.ai_click_state(
-                    "transition", allow_final_submit=flow.ai_may_submit
-                )
-                if ai_click.get("executed"):
-                    print(
-                        f"      [AI-CLICK] target={ai_click.get('target') or ai_click.get('action_id')} "
-                        f"final={bool(ai_click.get('final_submit'))} "
-                        f"progress={bool(ai_click.get('progressed'))}"
-                    )
-                    self.mark_progress()
-                    if ai_click.get("final_submit") and ai_submit_before is not None:
-                        flow.submitted_once = self._submission_attempted = True
-                        evidence = self.wait_for_submission_outcome(
-                            ai_submit_before,
-                            timeout_seconds=float(
-                                self.config.get("runtime", "post_submit_confirmation_seconds", 24)
-                            ),
-                        )
-                        if evidence.confirmed:
-                            return SubmissionResult(
-                                "SUBMITTED",
-                                "AI kontrollü Submit sonrası başarı doğrulandı.",
-                                confirmation=evidence.confirmation,
-                                metadata={
-                                    "success_score": evidence.score,
-                                    "success_reasons": evidence.reasons,
-                                    "ai_click": True,
-                                },
-                            )
-                    # Non-final Next/Continue click: rescan the new step rather
-                    # than running stale deterministic locators from pre-click.
-                    continue
-
-                # Only pay for another Page-Supervisor call when deterministic
-                # action discovery actually failed.  This preserves AI recovery
-                # while removing a network/observation pass from every healthy
-                # form step.
-                post_supervisor = self.supervisor_state()
-                post_page_type = str(post_supervisor.get("page_type") or "").casefold()
-                post_next_action = str(post_supervisor.get("next_action") or "").casefold()
-                # The page supervisor can discover a CAPTCHA only after Submit
-                # or after a lazy challenge iframe mounts.  This result owns the
-                # current tab: never downgrade it to action_not_found, because
-                # that path re-observes/retries while the human is solving it.
-                if post_page_type == "security_manual" or post_next_action == "manual_security":
-                    # Stale challenge copy is still only a hint. A genuine
-                    # post-submit challenge is raised here; a solved token must
-                    # not trap the application in a manual-confirmation loop.
-                    self.check_security()
-                    print(
-                        "[SECURITY-PROOF] post-submit AI security hint ignored; "
-                        "deterministic challenge state is clear"
-                    )
-                if post_page_type == "submitted":
-                    evidence = self.success_evidence(submitted=flow.submitted_once)
-                    if evidence.confirmed:
-                        return SubmissionResult(
-                            "SUBMITTED",
-                            "Başarı ekranı doğrulandı.",
-                            confirmation=evidence.confirmation,
-                            metadata={"success_score": evidence.score, "success_reasons": evidence.reasons},
-                        )
-                    print("[SUBMIT-VERIFY] post-supervisor submitted hint ignored; success evidence yok.")
-                target_text = str(post_supervisor.get("target_text") or "").strip()
-                if post_next_action in {"click_continue", "click_apply"} and target_text:
-                    action = self.find_supervisor_target_fast(target_text)
-                if action is None:
-                    raise ManualCheckpoint(
-                        "Güvenilir Apply/Continue/Next/Submit butonu bulunamadı.",
-                        code="action_not_found",
-                    )
-
-            label = self._action_label(action)
-            # One vocabulary, so a Portuguese "Seguinte" counts as a
-            # transition here too instead of being read as an implicit submit.
-            explicit_transition = is_next(label)
-            implicit_submit = False
-            try:
-                implicit_submit = bool(
-                    str(action.get_attribute("type") or "").casefold() == "submit"
-                    and action.evaluate("el => Boolean(el.closest('form'))")
-                    and not explicit_transition
-                )
-            except Exception:
-                implicit_submit = False
-            hard_submit = implicit_submit or bool(re.search(
-                r"\bsubmit\b|submit (?:my|your|this) application|"
-                r"send (?:my|your|this)? ?application|finish|"
-                r"confirm and submit|complete and submit|complete application|"
-                r"finali[sz]e application|^complete$|^done$|"
-                r"^send$|^send now$|^submit now$|"
-                r"^gönder$|^gonder$|başvuruyu gönder|basvuruyu gonder|"
-                r"başvuruyu tamamla|^tamamla$|"
-                r"bewerbung (?:absenden|einreichen|senden|abschicken)|^absenden$|^einreichen$|^senden$|^abschicken$|"
-                r"invia candidatura|envoyer .*candidature|sollicitatie (?:versturen|verzenden)|"
-                r"enviar (?:solicitud|candidatura)|wyslij aplikacje|wyślij aplikację",
-                label, re.I,
-            ))
-            apply_like = bool(re.search(
-                r"apply now|^apply$|apply manually|apply as guest|"
-                r"jetzt bewerben|online bewerben|^bewerben$|hier bewerben|direkt bewerben|"
-                r"bewerbung starten|zur bewerbung|zum bewerbungsformular|"
-                r"candidati|postuler|solliciteren|solliciteer|solicitar|postularme|"
-                r"candidatar|aplikuj|ansok|ansök|sok|søk|sog|søg",
-                label, re.I,
-            ))
-            # AN "APPLY" IS THE FINAL ACTION ONLY IF THIS PAGE HELD THE
-            # APPLICATION.
-            #
-            # Infoniqa's applyBy.do is a chooser of ROUTES, not a form: "Apply
-            # with online application form / Prefill online application form
-            # with CV / Apply with WhatsApp", and in its own words "you can
-            # upload your personal documents after you've filled..." Its only
-            # controls are a CV upload and the page's language selector, so
-            # `substantive_before` was non-empty, the bare "Apply" was read as
-            # a submit, and the engine spent 24s verifying a submission that
-            # had not happened -- while the real form, two pages of it, was
-            # already on screen behind the wait.
-            #
-            # A document is not an answer and neither is the page's own
-            # language selector. An explicit Submit (`hard_submit`) is
-            # untouched: a page that says it sends the application still does.
-            answer_bearing_before = [
-                field for field in flow.substantive_before
-                if field.kind != "file" and not self._is_page_language_selector(field)
-            ]
-            submit_like = flow.form_started and (
-                hard_submit or (apply_like and flow.qualified_form and bool(answer_bearing_before))
-            )
-            if hard_submit and not flow.form_started:
-                raise ManualCheckpoint(
-                    "Başvuru formu işlenmeden final gönderim yapılamaz.",
-                    code="submit_before_application_form",
-                )
-            if apply_like and not hard_submit and not answer_bearing_before:
-                print(
-                    f"      [PRE-FORM] '{label[:40]}' bir gönderim değil; bu sayfa "
-                    "yalnızca belge/rota sunuyor, forma geçiliyor"
-                )
-                obs.event(
-                    "form.pre_form_action",
-                    label=str(label)[:120],
-                    controls=len(flow.substantive_before),
-                    url=str(getattr(self.page, "url", ""))[:300],
-                )
-            if submit_like:
-                last_dom_issues = self.form.hard_required_dom_issues()
-                last_dom_issues.extend(self.form.application_coverage_issues())
-                last_dom_issues = list(dict.fromkeys(x for x in last_dom_issues if x))
-                if last_dom_issues:
-                    # An already-finished application can still show required
-                    # fields: confirmation pages carry newsletter and
-                    # talent-pool forms of their own. Observed live - the page
-                    # said "Thanks for applying" while this gate stopped the
-                    # run over a marketing checkbox underneath it. Remaining
-                    # fields are only a blocker while the application is
-                    # unfinished, so ask the success detector first.
-                    evidence = self.success_evidence(submitted=flow.submitted_once)
-                    if evidence.confirmed:
-                        print(
-                            "      [SUBMIT-GATE] başvuru zaten onaylanmış; "
-                            "sayfadaki diğer formun zorunlu alanları yok sayıldı: "
-                            + ", ".join(last_dom_issues[:4])
-                        )
-                        self._last_success_evidence = evidence
-                        return SubmissionResult(
-                            "SUBMITTED", "Başarı ekranı doğrulandı."
-                        )
-                    raise ManualCheckpoint(
-                        "Submit güvenlik kapısı: sayfada hâlâ zorunlu alan var: "
-                        + ", ".join(last_dom_issues[:10]),
-                        code="hard_required_fields_remaining",
-                    )
-            auto_submit = bool(
-                self.config.get(
-                    "runtime",
-                    "auto_submit_supported_sites" if self.name != "generic" else "auto_submit_unknown_sites",
-                    self.name != "generic",
-                )
-            )
-            if submit_like and not auto_submit:
-                raise ManualCheckpoint(
-                    "Final gönderim config nedeniyle manuel bırakıldı.",
-                    code="final_submit_manual",
-                )
-            if submit_like and flow.ai_blocked:
-                raise ManualCheckpoint(
-                    f"AI pre-flight somut bir blocker buldu: {flow.final_audit.get('reason') or flow.final_audit.get('blockers')}",
-                    code="ai_preflight_blocked",
-                )
+            action_outcome = flow_action.execute(flow)
+            if is_terminal(action_outcome):
+                return action_outcome
+            if action_outcome.stops_step:
+                continue
+            action = flow.action
+            transition_outcome = flow_transition.execute(flow)
+            if is_terminal(transition_outcome):
+                return transition_outcome
+            if transition_outcome.stops_step:
+                continue
 
             if submit_like:
                 # Pre-step CAPTCHA checks are deliberately deferrable while the

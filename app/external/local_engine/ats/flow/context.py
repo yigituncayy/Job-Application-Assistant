@@ -61,6 +61,12 @@ class ApplicationRun:
     #: analysis: asking a second provider to re-judge an identical DOM is a
     #: request spent to be told what we already know.
     final_audit: dict[str, Any] = field(default_factory=dict)
+    #: The control this step will press. Valid only until it is pressed: the
+    #: click re-renders the page and every locator taken before it is stale.
+    action: Any = None
+    #: The label on that control, and whether pressing it ENDS the application.
+    action_label: str = ""
+    submit_like: bool = False
 
     # ------------------------------------------------------------------
 
@@ -123,6 +129,9 @@ class ApplicationRun:
         self.qualified_form = False
         self.preflight = {}
         self.final_audit = {}
+        self.action = None
+        self.action_label = ''
+        self.submit_like = False
         return self.reobserve()
 
     def reobserve(self) -> PageState:
