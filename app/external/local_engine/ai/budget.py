@@ -37,17 +37,12 @@ ROLE_LOCAL = "local_backup"
 ROLE_NVIDIA = "nvidia"
 ROLE_OPENROUTER = "openrouter"
 ROLE_QWEN = "qwen"
-# Hugging Face's router is one key in front of many vendors' hardware, so
-# its quota is HF's own credit pool and not the account of whoever ends up
-# serving the model. That is what makes it a separate bucket rather than a
-# second door onto a key already in this list.
-ROLE_HUGGINGFACE = "huggingface"
 
 ALL_ROLES = (
     ROLE_FAST, ROLE_VISION, ROLE_PROFILE, ROLE_HEAVY, ROLE_GEMINI,
     ROLE_GEMINI_LITE,
     ROLE_COMPOUND, ROLE_CLOUDFLARE, ROLE_LOCAL,
-    ROLE_NVIDIA, ROLE_OPENROUTER, ROLE_QWEN, ROLE_HUGGINGFACE,
+    ROLE_NVIDIA, ROLE_OPENROUTER, ROLE_QWEN,
 )
 
 
@@ -154,9 +149,6 @@ class BudgetManager:
             ROLE_NVIDIA: self.config.max_nvidia_calls_per_incident,
             ROLE_OPENROUTER: self.config.max_openrouter_calls_per_incident,
             ROLE_QWEN: self.config.max_qwen_calls_per_incident,
-            ROLE_HUGGINGFACE: (
-                self.config.max_huggingface_calls_per_incident
-            ),
         }.get(role, 0)
 
     def can_call(self, role: str, incident_id: str = "") -> BudgetDenial | None:

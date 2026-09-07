@@ -55,7 +55,6 @@ class BudgetConfig:
     max_nvidia_calls_per_incident: int = 1
     max_openrouter_calls_per_incident: int = 1
     max_qwen_calls_per_incident: int = 1
-    max_huggingface_calls_per_incident: int = 1
     max_postmortem_calls_per_incident: int = 1
     max_actions_per_incident: int = 4
     max_input_chars: int = 16_000
@@ -386,36 +385,6 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         model="qwen3.6-coder",
         max_completion_tokens=1000,
-    ),
-    IndependentRoute(
-        role="huggingface",
-        model_key="hf_router",
-        env_prefix="HUGGINGFACE",
-        # The router, not the old per-model Inference API: one OpenAI-shaped
-        # endpoint that forwards to whichever partner is serving the id. The
-        # quota it spends is Hugging Face's own monthly credit, which is why
-        # this is a new bucket and not a second door onto a key already here.
-        # It is also a SMALL credit -- that is the reason this route sits late
-        # rather than early: it is a route to have when Groq and Google are
-        # both out, not one to spend the run on.
-        base_url="https://router.huggingface.co/v1",
-        # Priced per token out of HF's credit, NOT free by default -- which is
-        # why the id is pinned to a provider rather than left to the router.
-        # From the catalogue of 2026-09-07: this is the only strong model the
-        # router lists at input 0 / output 0 (OVH), and it comes with 262k of
-        # context, JSON schema support, a 355ms first token and 61 tok/s. The
-        # SAME id on deepinfra is $0.40 / $3.00 per million, so an unpinned
-        # "Qwen/Qwen3.8-27B" is a route that quietly bills; ":ovhcloud" is the
-        # difference between free and billed, not a preference.
-        # If OVH ever stops serving it the pin fails closed -- an error the
-        # cascade steps over -- instead of silently spending on somebody else.
-        # HUGGINGFACE_MODEL overrides it with no release; gpt-oss-120b is
-        # there at $0.037/$0.17 for anyone who wants to spend the credit.
-        model="Qwen/Qwen3.8-27B:ovhcloud",
-        max_completion_tokens=1000,
-        # The router queues behind whichever partner it lands on, and a cold
-        # start there is slower than a warm dedicated endpoint.
-        read_timeout=70.0,
     ),
 )
 

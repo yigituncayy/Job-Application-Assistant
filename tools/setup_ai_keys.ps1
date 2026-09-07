@@ -43,14 +43,6 @@ $providers = @(
         Url     = "https://bailian.console.alibabacloud.com"
         Note    = "Yeni hesap kotasi, 90 gun. Suresi dolan tek yedek bu."
     }
-    @{
-        Name    = "Hugging Face"
-        Key     = "HUGGINGFACE_API_KEY"
-        Model   = "HUGGINGFACE_MODEL"
-        Default = "Qwen/Qwen3.8-27B:ovhcloud"
-        Url     = "https://huggingface.co/settings/tokens"
-        Note    = "Router jeton basina ucretlenir; varsayilan id 0/0 fiyatli OVH rotasina sabitli."
-    }
 )
 
 Write-Host ""

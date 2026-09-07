@@ -174,11 +174,11 @@ def _answer_char_budget(label: str, field_type: str) -> int:
 #: is where a small model is most outclassed.
 _VALUE_ROLES = (
     "fast", "gemini", "heavy", "openrouter", "nvidia", "gemini_lite",
-    "qwen", "huggingface", "cloudflare", "compound", "local_backup",
+    "qwen", "cloudflare", "compound", "local_backup",
 )
 _PROSE_ROLES = (
     "heavy", "openrouter", "gemini", "nvidia", "gemini_lite", "qwen",
-    "huggingface", "fast", "cloudflare", "compound", "local_backup",
+    "fast", "cloudflare", "compound", "local_backup",
 )
 
 

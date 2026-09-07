@@ -604,7 +604,6 @@ class OpenAICompatibleProvider:
             or "api.nvidia.com" in base_url
             or "openrouter.ai" in base_url
             or "aliyuncs.com" in base_url
-            or "router.huggingface.co" in base_url
         )
         payload: dict[str, Any] = {
             "model": self.config.model,
