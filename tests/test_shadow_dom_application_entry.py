@@ -160,3 +160,46 @@ def test_the_engine_package_still_exports_what_the_module_did() -> None:
     assert form_engine.COVER_LETTER_INTENTS
     for path in form_engine.SOURCE_FILES:
         assert path.is_file(), f"{path.name} is listed but missing"
+
+
+# ---------------------------------------------------------------------------
+# A job title is not a salutation
+# ---------------------------------------------------------------------------
+
+def _profile_kind(label: str, context: str) -> str:
+    from app.external.local_engine.form_engine.answers import AnswerSelectionMixin
+    from app.external.local_engine.models import DetectedField
+
+    field = DetectedField(
+        key="k", fingerprint="f", kind="text", label=label, options=[],
+        required=True, value="", valid=True, error="",
+        context_text=context, top=0.0, frame_url="",
+    )
+    return AnswerSelectionMixin._semantic_profile_kind_by_label(field)
+
+
+@pytest.mark.parametrize("context", [
+    # SmartRecruiters heads its employment card with this one word, which was
+    # in no marker list -- so a bare "Title" beside Company / Office location /
+    # From / To was read as an honorific and the applicant's SALUTATION was
+    # written into the job-title box. Seen live, with "Title is required" still
+    # showing underneath it.
+    "Experience Fields marked with * are required. Title Company Office location",
+    # And a card with no heading at all: the neighbouring question is the
+    # evidence, because the heading is furniture.
+    "Company Office location Description From To",
+    "Work Experience 1 Job Title Company",
+    "Berufserfahrung Titel Unternehmen",
+])
+def test_a_title_inside_an_employment_card_is_a_job_title(context: str) -> None:
+    assert _profile_kind("Title", context) == "", (
+        "PROFILE-FIRST claimed a job title; it would write the salutation"
+    )
+
+
+@pytest.mark.parametrize("context", [
+    "Personal information First name Last name Email",
+    "Salutation Mr Mrs Dr Prof",
+])
+def test_a_title_beside_personal_details_is_still_an_honorific(context: str) -> None:
+    assert _profile_kind("Title", context) == "honorific"
