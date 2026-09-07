@@ -41,18 +41,49 @@ class RepeatableSectionMixin(FormEngineConstants):
                 prefs = dict(getattr(self.answer_engine.profile, "preferences", {}) or {})
             except Exception:
                 prefs = {}
+        # EVERY LANGUAGE THE RECORD HAS, NOT THE TWO THAT WERE HARD-CODED.
+        #
+        # This asked for "english_level" and "german_level" by name, so the
+        # applicant's NATIVE language -- stored as turkish_level: Native --
+        # was never offered to a form at all. Reading the keys means adding a
+        # language to the profile is enough; nothing here needs editing.
+        #
+        # The CEFR key was wrong too: it asked for "<lang>_cefr_level" while
+        # the record writes "<lang>_cefr", so the grade came back empty every
+        # time and the scale placer never saw the more precise of the two
+        # records. Both spellings are accepted now.
         rows: list[tuple[str, str, str]] = []
-        for language, key, cefr_key in (
-            ("English", "english_level", "english_cefr_level"),
-            ("German", "german_level", "german_cefr_level"),
-        ):
-            value = str(prefs.get(key) or "").strip()
-            if normalize_text(value) in {"", "none", "no", "not applicable", "n a"}:
+        empty = {"", "none", "no", "not applicable", "n a", "yok"}
+        for key in list(prefs):
+            match = re.fullmatch(r"([a-z]+)_level", str(key))
+            if match is None:
                 continue
-            # The CEFR grade travels with the row. It is the more precise of
-            # the two records -- German reads "Conversational" as a level and
-            # "A1" as a grade -- and the scale placer prefers it.
-            rows.append((language, value, str(prefs.get(cefr_key) or "").strip()))
+            value = str(prefs.get(key) or "").strip()
+            if normalize_text(value) in empty:
+                continue
+            language = match.group(1).replace("_", " ").title()
+            cefr = str(
+                prefs.get(f"{match.group(1)}_cefr")
+                or prefs.get(f"{match.group(1)}_cefr_level")
+                or ""
+            ).strip()
+            rows.append((language, value, cefr))
+
+        # A form that accepts only one or two rows must get the strongest ones.
+        # A native language listed last is a native language left out.
+        def strength(row: tuple[str, str, str]) -> int:
+            level = normalize_text(f"{row[1]} {row[2]}")
+            for rank, marker in enumerate((
+                "native", "mother tongue", "bilingual", "c2",
+                "fluent", "professional", "advanced", "c1",
+                "intermediate", "conversational", "b2", "b1",
+                "basic", "elementary", "beginner", "a2", "a1",
+            )):
+                if marker in level:
+                    return rank
+            return 99
+
+        rows.sort(key=strength)
         return rows
 
     @staticmethod

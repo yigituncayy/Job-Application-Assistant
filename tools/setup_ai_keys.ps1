@@ -47,9 +47,9 @@ $providers = @(
         Name    = "Hugging Face"
         Key     = "HUGGINGFACE_API_KEY"
         Model   = "HUGGINGFACE_MODEL"
-        Default = "openai/gpt-oss-120b"
+        Default = "Qwen/Qwen3.8-27B:ovhcloud"
         Url     = "https://huggingface.co/settings/tokens"
-        Note    = "Router: tek anahtar, cok saglayici. Aylik kredi kucuk, o yuzden kaskadin sonunda."
+        Note    = "Router jeton basina ucretlenir; varsayilan id 0/0 fiyatli OVH rotasina sabitli."
     }
 )
 

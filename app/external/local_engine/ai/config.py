@@ -399,12 +399,19 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # rather than early: it is a route to have when Groq and Google are
         # both out, not one to spend the run on.
         base_url="https://router.huggingface.co/v1",
-        # Unmeasured on this account at the time of writing; picked because it
-        # is the strongest openly-served id the router carries, and picked in
-        # the knowledge that a wrong id here is a 404, which is ``hard`` and
-        # costs one position rather than the cascade. HUGGINGFACE_MODEL is the
-        # fix, and it needs no release.
-        model="openai/gpt-oss-120b",
+        # Priced per token out of HF's credit, NOT free by default -- which is
+        # why the id is pinned to a provider rather than left to the router.
+        # From the catalogue of 2026-09-07: this is the only strong model the
+        # router lists at input 0 / output 0 (OVH), and it comes with 262k of
+        # context, JSON schema support, a 355ms first token and 61 tok/s. The
+        # SAME id on deepinfra is $0.40 / $3.00 per million, so an unpinned
+        # "Qwen/Qwen3.8-27B" is a route that quietly bills; ":ovhcloud" is the
+        # difference between free and billed, not a preference.
+        # If OVH ever stops serving it the pin fails closed -- an error the
+        # cascade steps over -- instead of silently spending on somebody else.
+        # HUGGINGFACE_MODEL overrides it with no release; gpt-oss-120b is
+        # there at $0.037/$0.17 for anyone who wants to spend the credit.
+        model="Qwen/Qwen3.8-27B:ovhcloud",
         max_completion_tokens=1000,
         # The router queues behind whichever partner it lands on, and a cold
         # start there is slower than a warm dedicated endpoint.
