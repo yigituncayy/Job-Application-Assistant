@@ -179,6 +179,11 @@ class Question:
     required: bool = True
 
 
+#: Beyan edilen deneyimin tavanı. Kayıt daha büyük bir sayı tutsa da
+#: forma yazılan cevap bunu aşmaz (toplam iş tecrübesi de 3 yıl).
+MAX_EXPERIENCE_YEARS = 3.0
+
+
 def normalize_text(value: str) -> str:
     value = unicodedata.normalize("NFKC", value or "")
     value = value.casefold()
@@ -1450,7 +1455,9 @@ class AnswerEngine:
         except ValueError:
             return None
         # A figure outside this range is a misread, not an estimate.
-        return years if 0.0 <= years <= 15.0 else None
+        if not 0.0 <= years <= 15.0:
+            return None
+        return min(years, MAX_EXPERIENCE_YEARS)
 
     def _experience_answer(self, question: Question, job: JobContext) -> str:
         extracted_skill = self._extract_skill(question.label)
@@ -1514,6 +1521,9 @@ class AnswerEngine:
         return matched if matched is not None else answer
 
     def _derive_experience_answer(self, question: Question, years: float) -> str:
+        # Başvuranın beyanı hiçbir beceride 3 yılı aşmaz. Kayıtta 5-6 yıl
+        # duran eski satırlar formlara olduğu gibi yazılıyordu.
+        years = min(float(years), MAX_EXPERIENCE_YEARS)
         q = normalize_text(question.label)
         threshold_match = re.search(
             r"(?:at least|minimum(?: of)?|more than|over)\s*(\d+(?:[.,]\d+)?)\s*years?",
@@ -1523,14 +1533,18 @@ class AnswerEngine:
             threshold = float(threshold_match.group(1).replace(",", "."))
             return "Yes" if years >= threshold else "No"
 
-        if question.field_type in {"number", "numeric"} or self._contains_any(
-            q,
-            (
-                "how many years", "number of years", "years of experience",
-                "wie viele jahre", "hoeveel jaar", "combien d années",
-                "combien d annees", "cuántos años", "cuantos anos",
-                "quanti anni",
-            ),
+        if (
+            question.field_type in {"number", "numeric"}
+            or self._asks_year_count(question.label)
+            or self._contains_any(
+                q,
+                (
+                    "how many years", "number of years", "years of experience",
+                    "wie viele jahre", "hoeveel jaar", "combien d années",
+                    "combien d annees", "cuántos años", "cuantos anos",
+                    "quanti anni",
+                ),
+            )
         ):
             return str(int(years)) if years.is_integer() else str(years).rstrip("0").rstrip(".")
 
@@ -1825,6 +1839,34 @@ class AnswerEngine:
         "hoeveel jaar", "ile lat", "antal ar",
     )
 
+    #: Bir sayı isteyen soru her formda aynı yazılmıyor. Canlı bir LinkedIn
+    #: formu "How may years of working with DISA STIGs do you have?" diye
+    #: sordu (formun kendi yazım hatası): sabit kelime listesi kaçırdı, kayıtlı
+    #: 3 yıl "do you have" görüp "Yes" oldu ve sayı kutusu kırmızıya döndü.
+    _YEAR_COUNT_RX = re.compile(
+        r"\bhow\s+m\w+\s+(?:years?|yrs?)\b"
+        r"|\b(?:number|no)\s+of\s+(?:years?|yrs?)\b"
+        r"|\b(?:years?|yrs?)\s+(?:of|with|working|in)\b"
+        r"|\bhoeveel\s+jaar\b|\bwie\s+viele\s+jahre\b"
+        r"|\bcombien\s+d\s*annees\b|\bcuantos\s+anos\b|\bquanti\s+anni\b"
+        r"|\bka[cç]\s+y[iı]l\b|\bh[aá]ny\s+[eé]v\b"
+    )
+
+    #: "En az 3 yıl" bir sayı değil, bir eşik sorar; cevabı Evet/Hayır.
+    _YEAR_THRESHOLD_RX = re.compile(
+        r"(?:at least|minimum(?: of)?|more than|over|minimaal|ten minste|"
+        r"mindestens|au moins|al menos|almeno|en az)\s*\d"
+        r"|\d\s*\+\s*(?:years?|yrs?)"
+    )
+
+    @classmethod
+    def _asks_year_count(cls, label: str) -> bool:
+        """True when the form wants a FIGURE for years, not a Yes/No."""
+        q = normalize_text(label)
+        if cls._YEAR_THRESHOLD_RX.search(q):
+            return False
+        return bool(cls._YEAR_COUNT_RX.search(q))
+
     @staticmethod
     def _wants_prose(question: Question, label: str) -> bool:
         """True when this control expects a written answer, not a value.
@@ -1875,6 +1917,7 @@ class AnswerEngine:
         wants_number = (
             str(question.field_type or "").casefold() == "number"
             or any(marker in blob for marker in self._NUMERIC_QUESTION_MARKERS)
+            or self._asks_year_count(label)
         )
         if wants_number:
             return bool(re.fullmatch(r"[-+]?\d+(?:[.,]\d+)?", value.replace(" ", "")))

@@ -471,3 +471,47 @@ def test_easy_apply_has_no_concerns_either():
             label=label, field_type="radio", options=["Yes", "No"], required=True
         )
         assert engine._fixed_global_answer(label, question) == "No"
+
+
+def test_years_question_with_a_typo_still_wants_a_number():
+    """Live LinkedIn Easy Apply, 2026-09-07 (Fort Belvoir / DHA GSP TO7).
+
+    The form asked "How may years of working with DISA STIGs do you have?" --
+    its own typo. No fixed marker matched "how may years", so the 3-year record
+    fell through to the "do you have" branch and the number box was filled
+    "Yes". The page answered "Enter a decimal number larger than 0.0".
+    """
+    from app.answer_engine import AnswerEngine, Question
+
+    engine = AnswerEngine.__new__(AnswerEngine)
+    label = "How may years of working with DISA STIGs do you have?"
+    question = Question(label=label, field_type="text", options=[], required=True)
+
+    assert engine._derive_experience_answer(question, 3.0) == "3"
+    assert engine._stored_answer_fits("Yes", label, question) is False
+
+
+def test_no_skill_is_claimed_beyond_three_years():
+    """The same page reported 6 years of Linux and 5 of scripting.
+
+    Total work experience is fixed at 3 years, so a skill record older than the
+    career it sits in is not a claim this applicant makes.
+    """
+    from app.answer_engine import AnswerEngine, Question
+
+    engine = AnswerEngine.__new__(AnswerEngine)
+    for label, years in (
+        ("How many years of Linux administration do you have?", 6.0),
+        ("How many years of Scripting do you have?", 5.0),
+    ):
+        question = Question(label=label, field_type="text", options=[], required=True)
+        assert engine._derive_experience_answer(question, years) == "3"
+
+    # A threshold above the cap is answered honestly, not talked up.
+    threshold = Question(
+        label="Do you have at least 5 years of experience with Linux?",
+        field_type="radio",
+        options=["Yes", "No"],
+        required=True,
+    )
+    assert engine._derive_experience_answer(threshold, 6.0) == "No"
