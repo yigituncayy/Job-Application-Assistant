@@ -1,0 +1,880 @@
+"""What the form still refuses to accept, and why.
+
+Split out of the single 13,756-line ``form_engine.py``. The methods are
+unchanged; only their address is new.
+"""
+
+from __future__ import annotations
+
+from .... import obs
+from ..models import DetectedField
+from ..utils import normalize_text
+import re
+from .common import (
+    Scope,
+)
+from .constants import FormEngineConstants
+
+
+class ValidationMixin(FormEngineConstants):
+    """What the form still refuses to accept, and why."""
+
+    def required_unanswered(self) -> list[DetectedField]:
+        """Read-only required-field audit over the current live form map."""
+        unresolved: list[DetectedField] = []
+        # V92: validation does not write.  Earlier versions restarted the
+        # contact/profile/resume rescue stack every time this audit ran.  A
+        # harmless check could therefore rewrite a verified phone, trigger a
+        # framework rerender, and make the next snapshot stale.  The ordered
+        # filler already owns bounded rescue passes; this method only observes.
+        fields = self.extract_fields()
+        full_international_phone_present = self._live_applicant_phone_present()
+        for candidate in fields:
+            if candidate.kind in {"select", "combobox"}:
+                continue
+            hint = normalize_text(f"{candidate.label} {candidate.context_text[:240]}")
+            if candidate.kind == "tel" or any(token in hint for token in (
+                "phone", "mobile", "telephone", "telefon", "telefono", "teléfono"
+            )):
+                digits = self._phone_digits(candidate.value)
+                if len(digits) >= 12 and digits.startswith("90") and self._field_effectively_answered(candidate):
+                    full_international_phone_present = True
+                    break
+
+        for field in fields:
+            if field.kind == "file":
+                try:
+                    expected_file = self._file_answer(field)
+                except Exception:
+                    expected_file = None
+                if expected_file and (
+                    self._file_evidence_present(field, expected_file)
+                    or self._file_receipt_accepted(field, expected_file)
+                ):
+                    continue
+
+            if self._is_phone_dial_field_runtime(field):
+                # Dial-country is an implementation detail of the phone widget.
+                # A selected +90 value is complete. If a composite widget stores
+                # the full +90 number directly in its TEL input, the hidden dial
+                # surrogate is also non-blocking.
+                current = normalize_text(str(field.value or ""))
+                if (
+                    "+90" in str(field.value or "")
+                    or any(token in current for token in ("turkey", "turkiye", "turquia"))
+                    or full_international_phone_present
+                ):
+                    continue
+            op_key = self._operation_key(field)
+            expected = getattr(self, "_completed_operations", {}).get(op_key)
+            if expected is not None:
+                answered = self._operation_already_accepted(field, expected)
+            else:
+                answered = self._field_effectively_answered(field)
+            if not answered and self._operation_key(field) == "phone:number":
+                # A successful session receipt plus matching live domestic
+                # format must survive the final audit.  This prevents CSOD-like
+                # fields from being filled three times and then rejected even
+                # though the browser accepted 05xx... without a dial selector.
+                answered = self._operation_already_accepted(field)
+            if not answered:
+                # KRİTİK: bu son denetim, doldurucunun ÇOKTAN düzelttiği stale
+                # çıkarım sorununa hâlâ maruzdu.
+                #
+                # extract_fields() React/Vue formlarında bayat olabiliyor:
+                # kontrol tarayıcıda görünür biçimde dolu ama yeniden çıkarılan
+                # anlık görüntü boş diyor. Doldurucu bu yüzden önce canlı
+                # kontrolü okuyor (_live_control_state) ve doğru kararı
+                # veriyordu — ama bu denetim hâlâ yalnızca çıkarıma bakıyordu.
+                #
+                # Sonuç: form tamamen doldurulmuş, ekranda dolu görünüyor,
+                # doldurucu "duplicate operation suppressed" diyor, ve tam o
+                # anda bu denetim "First Name, Last Name, Email hâlâ açık"
+                # deyip işi manuel'e düşürüyordu. İki taraf artık AYNI
+                # gerçeğe bakıyor.
+                state = (
+                    self._live_control_state(field)
+                    if field.kind not in {
+                        "select", "combobox", "radio", "checkbox",
+                        "checkbox_group", "number",
+                    }
+                    else {}
+                )
+                if state:
+                    live_value = str(state.get("value") or "").strip()
+                    if (
+                        live_value
+                        and not self._looks_like_placeholder(live_value)
+                        and bool(state.get("valid", True))
+                        and not str(state.get("validationMessage") or "").strip()
+                    ):
+                        answered = True
+                        if field.required:
+                            print(
+                                f"      ~ denetim: {field.label} canlı DOM'da "
+                                f"dolu; bayat çıkarım yok sayıldı"
+                            )
+            has_error = bool(str(field.error or "").strip()) or not field.valid
+            if not answered and (field.required or has_error):
+                unresolved.append(field)
+        return unresolved
+
+    def application_coverage_issues(self) -> list[str]:
+        """Return unanswered real application questions before Next/Submit.
+
+        Native HTML ``required`` is not a complete application contract: many
+        ATSs mark radio/select/long-text questions optional in DOM metadata but
+        still expect the automation to answer them. V92 keeps those questions
+        in a fail-closed ledger after a provider miss instead of silently
+        treating the miss as permission to finish the application.
+        """
+        try:
+            fields = self.extract_fields()
+        except Exception:
+            return []
+        unresolved_ops = getattr(self, "_unresolved_question_operations", set())
+        if not isinstance(unresolved_ops, set):
+            unresolved_ops = set()
+        problems: list[str] = []
+        for field in fields:
+            if self._is_explicit_blank_field(field):
+                continue
+            op_key = self._operation_key(field)
+            expected = getattr(self, "_completed_operations", {}).get(op_key)
+            if expected is not None:
+                answered = self._operation_already_accepted(field, expected)
+            else:
+                answered = self._field_effectively_answered(field)
+            if answered:
+                unresolved_ops.discard(op_key)
+                continue
+            has_error = bool(str(field.error or "").strip()) or not field.valid
+            unresolved_question = (
+                op_key in unresolved_ops
+                or (
+                    self._optional_field_worth_ai(field)
+                    and field.kind in {
+                        "radio", "select", "combobox", "checkbox_group",
+                        "textarea",
+                    }
+                    and bool(str(field.label or "").strip())
+                )
+            )
+            # V107 OPTIONAL UPLOAD THE SITE CANNOT ACCEPT.
+            #
+            # The cover letters ship as .docx only, so an upload field declaring
+            # accept=".pdf" rejects the file and the operation is deferred:
+            #   ! Add File: alan atlandi (Dosya turu kabul edilmiyor: ....docx;
+            #     accept=.pdf)
+            # The field then still counted as an unanswered application question
+            # and blocked the transition:
+            #   Next/Submit bloke edildi; cevaplanmamis: Add File
+            # ...on a field the form itself labels optional.
+            #
+            # An OPTIONAL upload we already tried and could not satisfy is not a
+            # missing answer. Required uploads and fields with a real validation
+            # error still block, so nothing is submitted half-finished.
+            if (
+                field.kind == "file"
+                and not field.required
+                and not has_error
+                and op_key in getattr(self, "_deferred_operations", set())
+            ):
+                unresolved_ops.discard(op_key)
+                continue
+            if field.required or has_error or unresolved_question:
+                problems.append(field.label or field.kind)
+                # WHY a finished control is still called unanswered.
+                #
+                # Observed on Ashby: the tel input held +905301234566 -- the
+                # profile number with the dial code the widget adds itself --
+                # and the gate still demanded an AI repair pass for "Phone
+                # Number". Without the live value and the receipt side by side
+                # there is nothing to tell whether the value, the expected
+                # answer or the validity flag disagreed. This line is only
+                # reached for a control the gate already rejected, so it costs
+                # nothing on a clean form.
+                obs.event(
+                    "form.coverage_gap",
+                    label=str(field.label or "")[:120],
+                    kind=str(field.kind or ""),
+                    required=bool(field.required),
+                    valid=bool(field.valid),
+                    error=str(field.error or "")[:120],
+                    value=str(field.value or "")[:80],
+                    expected=str(expected if expected is not None else "")[:80],
+                    unresolved=bool(unresolved_question),
+                )
+        self._unresolved_question_operations = unresolved_ops
+        result: list[str] = []
+        seen: set[str] = set()
+        for value in problems:
+            key = normalize_text(value)
+            if key and key not in seen:
+                seen.add(key)
+                result.append(value)
+        return result[:24]
+
+    def validation_required_issues_all_scopes(self) -> list[str]:
+        """Return explicit server/client required-field errors from every frame.
+
+        Field extraction intentionally uses one selected scope, but a validation
+        summary is often rendered in the top document while the actual controls
+        live in a nested application container/frame.  Explicit server errors are
+        authoritative and safe to merge across scopes; unlike blank-control scans
+        they cannot create the old cross-scope false-positive contradiction.
+        """
+        self._check_cancelled()
+        script = r"""
+            () => {
+              const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+              const visible=el=>{
+                if(!el) return false;
+                const r=el.getBoundingClientRect(), st=getComputedStyle(el);
+                return r.width>0 && r.height>0 && st.display!=='none'
+                  && st.clip!=='rect(0px, 0px, 0px, 0px)'
+                  && st.clipPath!=='inset(50%)'
+                  && st.visibility!=='hidden' && Number(st.opacity||1)>0;
+              };
+              const applicationRoot=document.querySelector('[data-eaa-application-root="1"]');
+              const inApplication=el=>{
+                if(applicationRoot && !applicationRoot.contains(el)) return false;
+                if(el.closest?.('footer,[role="contentinfo"]')) return false;
+                const owner=el.closest?.('[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
+                return !owner || !!owner.closest?.('[data-eaa-application-root="1"]');
+              };
+              const req=/(missing entry for required field|this (?:info|field) is required|field is required|required field|please select|please choose|please enter|must be selected|must be accepted|cannot be blank|is mandatory|erforderlich|pflichtfeld|obligatoire|requerido|obbligatorio|verplicht|wymagane)/i;
+              const instruction=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b/i;
+              const ownsRequiredControl=el=>{
+                const id=clean(el.id||'');
+                if(id){
+                  const described=[...document.querySelectorAll(
+                    '[aria-describedby],[aria-errormessage]'
+                  )].find(control=>clean(
+                    `${control.getAttribute('aria-describedby')||''} ${control.getAttribute('aria-errormessage')||''}`
+                  ).split(' ').includes(id));
+                  if(described) return true;
+                }
+                const wrapper=el.closest?.(
+                  '[class*="field" i],[class*="question" i],[class*="form-group" i],fieldset,[role="group"]'
+                );
+                if(!wrapper) return false;
+                const controls=[...wrapper.querySelectorAll(
+                  'input:not([type="hidden"]),textarea,select,[role="combobox"],[role="radio"],[role="checkbox"]'
+                )].filter(visible);
+                return controls.some(control=>
+                  !!control.required
+                  || control.getAttribute('aria-required')==='true'
+                  || control.getAttribute('aria-invalid')==='true'
+                  || (typeof control.checkValidity==='function' && !control.checkValidity())
+                );
+              };
+              const out=[];
+              const seen=new Set();
+              const candidates=[...new Set([
+                ...document.querySelectorAll('[role="alert"],[aria-live],[class*="error" i],[class*="invalid" i],[class*="feedback" i]'),
+                ...[...document.querySelectorAll('p,span,small,div,li')].filter(el=>{
+                  if(!visible(el)||!inApplication(el)) return false;
+                  const t=clean(el.innerText||el.textContent||'');
+                  if(!t || t.length>520 || !req.test(t)) return false;
+                  if(el.querySelector?.('input,textarea,select,button')) return false;
+                  return true;
+                })
+              ])];
+              for(const el of candidates){
+                if(!visible(el)||!inApplication(el)) continue;
+                const text=clean(el.innerText||el.textContent||'');
+                if(!text || !req.test(text)) continue;
+                if(instruction.test(text)) continue;
+                const explicit=/missing entry for required field\s*:/i.test(text);
+                if(!explicit && !ownsRequiredControl(el)) continue;
+                let label='';
+                const m=text.match(/missing entry for required field\s*:\s*(.+)$/i);
+                if(m && m[1]) label=clean(m[1]);
+                if(!label){
+                  const wrapper=el.closest?.('[class*="field" i],[class*="question" i],[class*="form-group" i],fieldset,[role="group"]');
+                  label=clean(wrapper?.querySelector?.('label,legend,[class*="label" i]')?.innerText||'');
+                }
+                const value=(label||text).slice(0,420);
+                const key=value.toLowerCase();
+                if(value && !seen.has(key)){seen.add(key);out.push(value);}
+              }
+              return out.slice(0,40);
+            }
+        """
+        values: list[str] = []
+        scopes: list[Scope] = [self.page]
+        try:
+            scopes.extend([f for f in self.page.frames if f is not self.page.main_frame])
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "validation_required_issues_all_scopes")
+        for scope in scopes:
+            try:
+                rows = scope.evaluate(script) or []
+                values.extend(str(x).strip() for x in rows if str(x).strip())
+            except Exception:
+                continue
+        result: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            key = normalize_text(value)
+            if key and key not in seen:
+                seen.add(key)
+                result.append(value)
+        return result[:40]
+
+    def activate_validation_targets(self) -> int:
+        """Scroll explicit validation-summary targets into view without clicking links.
+
+        Ashby and similar ATSs render a top error summary whose field name is an
+        anchor.  Scrolling/focusing the referenced control makes lazy/custom
+        widgets observable to the normal ordered extractor and to Active AI.
+        Standalone legal/privacy links are deliberately never activated here.
+        """
+        self._check_cancelled()
+        script = r"""
+            () => {
+              const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+              const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+              const visible=el=>{
+                if(!el) return false;
+                const r=el.getBoundingClientRect(), st=getComputedStyle(el);
+                return r.width>0 && r.height>0 && st.display!=='none' && st.visibility!=='hidden';
+              };
+              const req=/(missing entry for required field|this (?:info|field) is required|field is required|required field|please select|please choose|please enter|must be selected|cannot be blank|is mandatory)/i;
+              let count=0;
+              const nodes=[...document.querySelectorAll('[role="alert"],[aria-live],[class*="error" i],[class*="invalid" i],p,span,small,div,li')]
+                .filter(el=>visible(el) && req.test(clean(el.innerText||el.textContent||'')));
+              for(const node of nodes.slice(0,30)){
+                const text=clean(node.innerText||node.textContent||'');
+                let target=null;
+                const hashLinks=node.querySelectorAll ? [...node.querySelectorAll('a[href^="#"]')] : [];
+                const hashAnchor=hashLinks.find(visible);
+                if(hashAnchor){
+                  const href=hashAnchor.getAttribute('href')||'';
+                  const id=href.slice(1);
+                  if(id) target=document.getElementById(id);
+                }
+                let wanted='';
+                const m=text.match(/missing entry for required field\s*:\s*(.+)$/i);
+                if(m && m[1]) wanted=norm(m[1]);
+                if(!target && wanted){
+                  const labels=[...document.querySelectorAll('label,legend,[aria-label],[class*="label" i]')].filter(visible);
+                  let best=null,bestScore=-1;
+                  for(const lab of labels.slice(0,800)){
+                    const t=norm(lab.innerText||lab.textContent||lab.getAttribute('aria-label')||'');
+                    if(!t) continue;
+                    let score=0;
+                    if(t===wanted) score=100;
+                    else if(wanted.includes(t) || t.includes(wanted)) score=70;
+                    if(score>bestScore){best=lab;bestScore=score;}
+                  }
+                  if(best){
+                    const forId=best.getAttribute?.('for')||'';
+                    target=(forId && document.getElementById(forId))
+                      || best.closest?.('fieldset,[role="group"],[class*="field" i],[class*="question" i],div')
+                      || best;
+                  }
+                }
+                if(target){
+                  try{target.scrollIntoView({block:'center',inline:'nearest'});}catch(_){ }
+                  try{target.focus?.({preventScroll:true});}catch(_){ }
+                  count++;
+                }
+              }
+              return count;
+            }
+        """
+        total = 0
+        scopes: list[Scope] = [self.page]
+        try:
+            scopes.extend([f for f in self.page.frames if f is not self.page.main_frame])
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "activate_validation_targets")
+        for scope in scopes:
+            try:
+                total += int(scope.evaluate(script) or 0)
+            except Exception:
+                continue
+        return total
+
+    def hard_required_dom_issues(self) -> list[str]:
+        """Extractor-independent final safety gate.
+
+        This deliberately scans the rendered DOM directly. It catches required
+        custom radios/comboboxes/numeric inputs that a semantic extractor can
+        miss. A final Submit must never be clicked while this returns issues.
+        """
+        self._check_cancelled()
+        issues: list[str] = []
+        # V92: a safety gate must never mutate the page.  The former repair
+        # call restarted all profile/file rescues while merely checking the
+        # form, causing duplicate writes, rerenders and cross-field leakage.
+        # GenericATS owns the single bounded recovery pass when this read-only
+        # scan reports a real blocker.
+        # MİMARİ ÇELİŞKİ DÜZELTMESİ.
+        #
+        # Gate iki kapsamı (seçilen frame + ana sayfa) tarıyordu, oysa
+        # extract_fields YALNIZCA _select_scope'un seçtiği tek kapsamı görüyor.
+        # Sonuç garanti bir çelişkiydi: doldurucu bir alanı hiç görmüyor, gate
+        # onu "hâlâ açık" diye raporluyor ve iş manuel'e düşüyordu. Logdaki
+        # "AI audit sonrası hâlâ açık: First Name, Last Name, Email..."
+        # satırlarının kaynağı tam olarak budur.
+        #
+        # İki taraf artık AYNI kapsamı görür. Diğer kapsamda gerçekten eksik
+        # bir alan varsa sessizce yutulmaz: aşağıda ayrıca raporlanır.
+        scopes: list[Scope] = [self._scope]
+
+        for scope in scopes:
+            try:
+                found = scope.evaluate(
+                    r"""
+                    () => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const norm=v=>clean(v).normalize('NFKD')
+                        .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                      const visible=el=>{
+                        if(!el) return false;
+                        const r=el.getBoundingClientRect(), st=getComputedStyle(el);
+                        return r.width>0 && r.height>0
+                          && st.clip!=='rect(0px, 0px, 0px, 0px)'
+                          && st.clipPath!=='inset(50%)'
+                          && st.display!=='none' && st.visibility!=='hidden';
+                      };
+                      const applicationRoot=document.querySelector('[data-eaa-application-root="1"]');
+                      const inApplication=el=>{
+                        if(applicationRoot && !applicationRoot.contains(el)) return false;
+                        if(el.closest?.('footer,[role="contentinfo"]')) return false;
+                        const owner=el.closest?.('[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
+                        return !owner || !!owner.closest?.('[data-eaa-application-root="1"]');
+                      };
+                      const placeholder=/^[-–—_: ]*(please )?(select|select one|choose one|choose|pick|enter manually|select an option|choose an option)[-–—_: ]*$/i;
+                      const reqText=/(this field is required|field is required|required field|missing entry for required field|please select|required selection|must be selected|must be accepted|please choose|please enter|cannot be blank|is mandatory|pflichtfeld|erforderlich|obligatoire|requerido|obligatorio|verplicht|wymagane|obligatorisk)/i;
+                      const instructionRx=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b/i;
+                      const strongLegalRx=/(i\s+(?:have\s+)?(?:read|understand|agree|accept|consent)|i\s+confirm|i\s+acknowledge|agree\s+to\s+(?:the\s+)?(?:privacy|terms)|accept\s+(?:the\s+)?(?:privacy|terms)|consent\s+to\s+(?:the\s+)?processing|process(?:ing)?\s+of\s+my\s+personal\s+data|privacy policy|terms and conditions|terms of use|candidate privacy|recruitment privacy|ik\s+ga\s+akkoord|ik\s+heb.*(?:gelezen|begrepen)|akkoord\s+met.*privacy|privacy\s*beleid|algemene\s+voorwaarden|toestemming.*persoonsgegevens|verwerking.*persoonsgegevens)/i;
+                      const marketingRx=/(newsletter|marketing|promotional|advertis|offers|job alerts|job notifications|email updates|receive emails|send me emails|email me|sms updates|text messages)/i;
+                      const futureRx=/(talent pool|talent community|future positions|future job opportunities|other suitable positions|future roles|retain my cv|retain my resume)/i;
+
+                      const labelFor=el=>{
+                        const aria=clean(el.getAttribute?.('aria-label')||'');
+                        if(aria) return aria;
+                        const id=el.id;
+                        if(id){
+                          const lab=document.querySelector(`label[for="${CSS.escape(id)}"]`);
+                          const t=clean(lab?.innerText||lab?.textContent||'');
+                          if(t) return t;
+                        }
+                        const wrapper=el.closest?.(
+                          'label,fieldset,[role="group"],[class*="field" i],'
+                          +'[class*="question" i],[class*="form-group" i],'
+                          +'[class*="input" i],div'
+                        );
+                        const t=clean(
+                          wrapper?.querySelector?.('label,legend,[class*="label" i]')?.innerText
+                          || wrapper?.querySelector?.('label,legend,[class*="label" i]')?.textContent
+                          || ''
+                        );
+                        return t || clean(el.name||el.id||el.getAttribute?.('role')||'field');
+                      };
+
+                      const isCollectionEditor=el=>{
+                        const wrapper=el.closest?.(
+                          'label,fieldset,[role="group"],[class*="field" i],'
+                          +'[class*="question" i],[class*="form-group" i],div'
+                        );
+                        const hint=norm([
+                          labelFor(el),
+                          el.getAttribute?.('placeholder')||'',
+                          el.getAttribute?.('aria-label')||'',
+                          el.getAttribute?.('data-automation-id')||'',
+                          wrapper?.querySelector?.('h1,h2,h3,h4,label,legend')?.innerText||''
+                        ].join(' '));
+                        return /\b(type|search|find)\b.{0,30}\b(add|skills?|languages?|experience|education|certifications?|websites?)\b/.test(hint)
+                          || /\btype to add\b/.test(hint)
+                          || /\badd skills?\b/.test(hint);
+                      };
+
+                      const isRequired=el=>{
+                        const localLabel=labelFor(el);
+                        // A repeatable-collection search box is not itself the
+                        // required answer. If the collection really is required,
+                        // the validation-error scan below will surface that after
+                        // Save/Continue. This prevents Workday "Type to Add Skills"
+                        // from deadlocking an otherwise optional Experience page.
+                        if(isCollectionEditor(el) && !/\*/.test(localLabel)) return false;
+                        if(el.required) return true;
+                        if(el.getAttribute?.('aria-required')==='true') return true;
+                        const wrapper=el.closest?.(
+                          'label,fieldset,[role="group"],[class*="field" i],'
+                          +'[class*="question" i],[class*="form-group" i],div'
+                        );
+                        const text=clean(
+                          wrapper?.querySelector?.('label,legend,[class*="label" i]')?.innerText
+                          || wrapper?.querySelector?.('label,legend,[class*="label" i]')?.textContent
+                          || wrapper?.innerText
+                          || ''
+                        );
+                        if(/\*/.test(localLabel) || /\brequired\b/i.test(localLabel)) return true;
+                        // Keep this gate consistent with extract_fields.requiredFor:
+                        // a visual red star/Required marker in a SINGLE-control
+                        // wrapper is authoritative even when the input lacks
+                        // required/aria-required (micro1/Recruitee style).
+                        try{
+                          const wrapperControls=[...(wrapper?.querySelectorAll?.(
+                            'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select,[role="combobox"],[role="radio"],[role="checkbox"]'
+                          )||[])];
+                          if(wrapperControls.length<=1
+                             && (/\*/.test(text) || /\b(required|wymagane|erforderlich|obligatoire|mandatory)\b/i.test(text))) return true;
+                        }catch(_){}
+                        // V111: the asterisk can be a ::after rule hung on a CSS
+                        // module class (Ashby: `_required_f7cvd_91`), leaving no
+                        // `*` in the text and no required/aria-required on the
+                        // input. This gate is the last thing standing between an
+                        // unanswered mandatory question and Submit, so it reads
+                        // the same author marker extract_fields.requiredFor does.
+                        try{
+                          const requiredToken=/(^|[\s_-])required([\s_-]|$)/i;
+                          const optionalToken=/(^|[\s_-])(optional|not[-_]?required)([\s_-]|$)/i;
+                          const classMarked=node=>{
+                            const tokens=String(node?.className||'');
+                            return !!tokens && requiredToken.test(tokens) && !optionalToken.test(tokens);
+                          };
+                          // Scoped like the visual-star rule above: the marker
+                          // speaks for a container's sole control, or for a
+                          // choice group whose members are collectively the
+                          // answer. Unscoped it made a rich-text editor's
+                          // twelve toolbar controls mandatory.
+                          const choiceMember=!!el.matches?.(
+                            'input[type="radio"],input[type="checkbox"],[role="radio"],[role="checkbox"]'
+                          );
+                          const soleControl=[...(wrapper?.querySelectorAll?.(
+                            'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),textarea,select,[role="combobox"],[role="radio"],[role="checkbox"]'
+                          )||[])].length<=1;
+                          if((choiceMember||soleControl)
+                             && (classMarked(wrapper) || classMarked(wrapper?.querySelector?.('label,legend')))) return true;
+                          // `wrapper` stops at the nearest div, which for a
+                          // radio is the single OPTION row - the marker lives
+                          // on the group heading one level up. Ask the question
+                          // container directly, the way fieldContainer() does.
+                          const groupRoot=el.closest?.(
+                            'fieldset,[role="radiogroup"],[role="group"],'
+                            +'[class*="fieldEntry" i],[class*="field-entry" i],'
+                            +'[class*="form-field" i],[class*="question" i]'
+                          );
+                          if((choiceMember||soleControl)
+                             && (classMarked(groupRoot) || classMarked(groupRoot?.querySelector?.('label,legend')))) return true;
+                        }catch(_){}
+                        const type=String(el.type||'').toLowerCase();
+                        const role=String(el.getAttribute?.('role')||'').toLowerCase();
+                        if((type==='checkbox'||role==='checkbox')
+                          && strongLegalRx.test(text)
+                          && !marketingRx.test(text)
+                          && !futureRx.test(text)) return true;
+                        return false;
+                      };
+
+                      const validationOwnsControl=el=>{
+                        const id=clean(el.id||'');
+                        if(id){
+                          const linked=[...document.querySelectorAll('[aria-describedby],[aria-errormessage]')]
+                            .find(control=>clean(
+                              `${control.getAttribute('aria-describedby')||''} ${control.getAttribute('aria-errormessage')||''}`
+                            ).split(' ').includes(id));
+                          if(linked) return true;
+                        }
+                        const wrapper=el.closest?.(
+                          '[class*="field" i],[class*="question" i],'
+                          +'[class*="form-group" i],fieldset,[role="group"]'
+                        );
+                        if(!wrapper) return false;
+                        const owned=[...wrapper.querySelectorAll(
+                          'input:not([type="hidden"]),textarea,select,'
+                          +'[role="combobox"],[role="radio"],[role="checkbox"]'
+                        )].filter(visible);
+                        return owned.some(control=>
+                          isRequired(control)
+                          || control.getAttribute?.('aria-invalid')==='true'
+                          || (typeof control.checkValidity==='function' && !control.checkValidity())
+                        );
+                      };
+
+                      const problems=[];
+                      const controls=[...document.querySelectorAll(
+                        'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),'
+                        +'textarea,select,[role="combobox"],[role="radio"],[role="checkbox"]'
+                      )].filter(el=>visible(el)&&inApplication(el));
+
+                      // Native/custom controls.
+                      const seenRadioGroups=new Set();
+                      for(const el of controls){
+                        if(!isRequired(el)) continue;
+                        const type=String(el.type||'').toLowerCase();
+                        const role=String(el.getAttribute?.('role')||'').toLowerCase();
+                        let label=labelFor(el);
+                        let missing=false;
+
+                        if(type==='radio' || role==='radio'){
+                          const name=el.name;
+                          let group=[];
+                          if(name){
+                            // One unanswered question, one issue. Reporting each
+                            // option separately turned a single blank language
+                            // question into "C2, C1, B2, B1, A" and pushed the
+                            // real blockers out of the truncated gate message.
+                            if(seenRadioGroups.has(name)) continue;
+                            seenRadioGroups.add(name);
+                            group=[...document.querySelectorAll(
+                              `input[type="radio"][name="${CSS.escape(name)}"]`
+                            )].filter(visible);
+                          }else{
+                            const wrapper=el.closest?.(
+                              'fieldset,[role="radiogroup"],[role="group"],'
+                              +'[class*="radio" i],[class*="question" i],div'
+                            );
+                            group=[...(wrapper?.querySelectorAll?.(
+                              'input[type="radio"],[role="radio"]'
+                            )||[])].filter(visible);
+                          }
+                          missing=!group.some(r=>
+                            !!r.checked || r.getAttribute?.('aria-checked')==='true'
+                          );
+                        }else if(type==='checkbox' || role==='checkbox'){
+                          missing=!(
+                            !!el.checked
+                            || el.getAttribute?.('aria-checked')==='true'
+                            || ['checked','on','true'].includes(
+                              norm(el.getAttribute?.('data-state')||'')
+                            )
+                          );
+                        }else if(el.tagName==='SELECT'){
+                          const opt=el.options?.[el.selectedIndex];
+                          const text=clean(opt?.text||'');
+                          const value=clean(el.value||'');
+                          missing=!value || placeholder.test(text) || placeholder.test(value);
+                        }else if(role==='combobox'){
+                          let value=clean(
+                            el.value
+                            || el.getAttribute?.('aria-valuetext')
+                            || el.getAttribute?.('data-value')
+                            || ''
+                          );
+                          if(!value || placeholder.test(value)){
+                            const ids=clean(`${el.getAttribute?.('aria-controls')||''} ${el.getAttribute?.('aria-owns')||''}`)
+                              .split(' ').filter(Boolean);
+                            for(const id of ids){
+                              const owned=document.getElementById(id);
+                              const selected=owned?.querySelector?.(
+                                '[aria-selected="true"],[data-selected="true"],[data-state="checked"],[data-state="selected"]'
+                              );
+                              const text=clean(selected?.innerText||selected?.textContent||'');
+                              if(text){ value=text; break; }
+                            }
+                          }
+                          if(!value || placeholder.test(value)){
+                            let owner=el;
+                            for(let depth=0;owner&&depth<5;depth++,owner=owner.parentElement){
+                              const selected=owner.querySelector?.(
+                                '[class*="single-value" i],[class*="singleValue" i],'
+                                +'[data-testid*="single-value" i],[class*="multi-value" i],'
+                                +'[class*="multiValue" i],[data-testid*="multi-value" i],'
+                                +'[data-selected="true"],[data-state="selected"],'
+                                +'[data-state="checked"]'
+                              );
+                              const text=clean(selected?.innerText||selected?.textContent||'');
+                              if(text){value=text;break;}
+                            }
+                          }
+                          missing=!value || placeholder.test(value);
+                        }else if(type==='file'){
+                          // Persisted upload chips are handled by the semantic
+                          // file ledger. Only a native file with a visible error
+                          // is a hard DOM blocker here.
+                          missing=false;
+                        }else{
+                          // Okuyucu _live_control_state ile aynı yetenekte
+                          // olmalı. Sadece value/textContent okumak, Workday
+                          // gibi custom widget'larda seçili değeri
+                          // göremiyordu: doldurucu "dolu" diyor, gate "boş"
+                          // diyordu ve ikisi asla anlaşamıyordu.
+                          const value=clean(
+                            el.value
+                            || el.getAttribute?.('aria-valuetext')
+                            || el.getAttribute?.('data-value')
+                            || (el.isContentEditable ? el.innerText : '')
+                            || el.textContent
+                            || ''
+                          );
+                          missing=!value || placeholder.test(value);
+                        }
+
+                        // Tekrarlanabilir koleksiyon editörleri (Workday
+                        // "Type to Add Skills", "Add Languages" vb.) arama
+                        // kutusudur, cevabın kendisi değil. aria-required
+                        // arama kutusuna miras kalabildiği için burada da
+                        // dışlanmalı; aksi halde tamamen opsiyonel bir
+                        // Experience sayfası submit'i sonsuza dek blokluyordu.
+                        // Koleksiyon gerçekten zorunluysa yıldız veya alana
+                        // özel doğrulama metni aşağıdaki taramada yakalanır.
+                        if(missing && isCollectionEditor(el) && !/\*/.test(label)){
+                          missing=false;
+                        }
+                        if(missing && (type==='radio' || role==='radio')){
+                          const groupRoot=el.closest?.(
+                            'fieldset,[role="radiogroup"],[role="group"],'
+                            +'[class*="fieldEntry" i],[class*="field-entry" i],'
+                            +'[class*="form-field" i],[class*="question" i]'
+                          );
+                          const heading=clean(
+                            groupRoot?.querySelector?.('legend,label,[class*="label" i],[class*="title" i]')?.innerText || ''
+                          );
+                          if(heading) label=heading;
+                        }
+                        if(missing) problems.push(label || 'required field');
+                      }
+
+                      // Visible validation text catches required custom components
+                      // that do not expose aria-required/native required at all.
+                      const validationNodes=[...new Set([
+                        ...document.querySelectorAll(
+                          '[role="alert"],[aria-live],[class*="error" i],'
+                          +'[class*="invalid" i],[class*="feedback" i]'
+                        ),
+                        // Many modern forms render plain red <p>/<span> text with
+                        // no semantic error class. Scan only SHORT leaf-like
+                        // nodes so ordinary privacy/job copy cannot become a blocker.
+                        ...[...document.querySelectorAll('span,p,small,div')].filter(el=>{
+                          const t=clean(el.innerText||el.textContent||'');
+                          if(!visible(el) || !t || t.length>180 || !reqText.test(t)) return false;
+                          if(el.querySelector?.('input,textarea,select,button,[role="button"]')) return false;
+                          return true;
+                        })
+                      ])];
+                      for(const el of validationNodes.filter(el=>visible(el)&&inApplication(el))){
+                        const text=clean(el.innerText||el.textContent||'');
+                        if(text && reqText.test(text)){
+                          if(instructionRx.test(text)) continue;
+                          // A permanent "(required)" decoration is not a
+                          // validation message. Personio prints
+                          // "(erforderlich)" inside the LABEL of every
+                          // mandatory field, so a completely filled German
+                          // application reported E-Mail, Telefon, Verfuegbar ab
+                          // and Ort as blank and Submit was blocked on a
+                          // finished form. Two things disqualify the text:
+                          // it lives inside a label, or the field it belongs
+                          // to already holds a value.
+                          if(el.closest?.('label')) continue;
+                          const decorated=el.closest?.(
+                            '[class*="field" i],[class*="question" i],'
+                            +'[class*="form-group" i],fieldset,div'
+                          );
+                          const owner=decorated?.querySelector?.(
+                            'input:not([type="hidden"]),textarea,select'
+                          );
+                          if(owner && clean(owner.value||'')) continue;
+                          const explicit=/missing entry for required field\s*:/i.test(text);
+                          if(!explicit && !validationOwnsControl(el)) continue;
+                          const wrapper=el.closest?.(
+                            '[class*="field" i],[class*="question" i],'
+                            +'[class*="form-group" i],fieldset,div'
+                          );
+                          const label=clean(
+                            wrapper?.querySelector?.('label,legend,[class*="label" i]')?.innerText
+                            || wrapper?.querySelector?.('label,legend,[class*="label" i]')?.textContent
+                            || text
+                          );
+                          problems.push(label || text);
+                        }
+                      }
+
+                      // Custom resume dropzones can exist before any native
+                      // input[type=file] is created. Treat a required resume
+                      // slot with no visible filename as a hard blocker so Next
+                      // can never be clicked five times hoping server validation
+                      // will eventually explain the problem.
+                      const resumeRx=/(resume|curriculum vitae|lebenslauf|özgeçmiş|ozgecmis|\bcv\b)/i;
+                      const uploadRx=/(upload|choose|attach|browse|drag\s*&?\s*drop|click to upload)/i;
+                      const fileNameRx=/[^\s]+\.(pdf|docx?|rtf)\b/i;
+                      // A FILENAME IS NOT ALWAYS TEXT.
+                      //
+                      // innerText never contains an input's value, and Infoniqa
+                      // reads each attachment back into a text box beside its
+                      // "SELECT..." button. A page with the photo, the covering
+                      // letter and the CV all attached therefore looked empty
+                      // here and blocked its own SEND APPLICATION -- twice, with
+                      // the finished form on screen. A native file input holding
+                      // a file is the same proof, and unambiguous.
+                      const attachedWithin=node=>{
+                        if(!node || !node.querySelectorAll) return false;
+                        for(const input of node.querySelectorAll('input')){
+                          if(input.type==='file' && input.files && input.files.length) return true;
+                          if(fileNameRx.test(clean(input.value||''))) return true;
+                        }
+                        return false;
+                      };
+                      for(const el of [...document.querySelectorAll('button,[role="button"],label,[tabindex]')].filter(el=>visible(el)&&inApplication(el))){
+                        let wrapper=el.parentElement, context=clean(el.innerText||el.textContent||'');
+                        let attached=false;
+                        for(let d=0;wrapper && d<4;d++,wrapper=wrapper.parentElement){
+                          const t=clean(wrapper.innerText||wrapper.textContent||'');
+                          if(t && t.length<900) context += ' ' + t;
+                          if(attachedWithin(wrapper)){ attached=true; break; }
+                          if(resumeRx.test(t)) break;
+                        }
+                        if(attached) continue;
+                        if(!resumeRx.test(context) || !uploadRx.test(context)) continue;
+                        if(fileNameRx.test(context)) continue;
+                        if(/\*/.test(context) || reqText.test(context)) problems.push('CV / Resume');
+                      }
+                      return [...new Set(problems)].slice(0,40);
+                    }
+                    """
+                ) or []
+                issues.extend(str(x) for x in found if str(x).strip())
+            except Exception:
+                continue
+
+        # Session file receipts are authoritative for accepted uploads, but an
+        # extractor-visible required file without a receipt remains a blocker.
+        try:
+            for field in self.extract_fields():
+                if field.kind != "file" or not field.required:
+                    continue
+                expected = self._file_answer(field)
+                if expected and (
+                    self._file_evidence_present(field, expected)
+                    or self._file_receipt_accepted(field, expected)
+                ):
+                    continue
+                if expected:
+                    issues.append(field.label or self._file_slot(field))
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "hard_required_dom_issues")
+
+        # V68: explicit server/client validation summaries may be rendered
+        # outside the selected form scope (top document vs iframe/container).
+        # They are authoritative and must interrupt submit/retry immediately.
+        try:
+            issues.extend(self.validation_required_issues_all_scopes())
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "hard_required_dom_issues")
+
+        # Frameworks can leave a stale "Phone is required" summary mounted
+        # after the controlled input has accepted its value. Trust the same live
+        # composite-widget proof used by required_unanswered(), but only suppress
+        # phone-specific messages; unrelated validation remains authoritative.
+        if self._live_applicant_phone_present():
+            phone_issue = re.compile(
+                r"\b(phone|phone number|telephone|mobile|cell phone|gsm|"
+                r"telefon|telefonnummer|telefono|teléfono)\b",
+                re.I,
+            )
+            issues = [value for value in issues if not phone_issue.search(str(value or ""))]
+
+        result: list[str] = []
+        seen: set[str] = set()
+        for value in issues:
+            key = normalize_text(value)
+            if key and key not in seen:
+                seen.add(key)
+                result.append(value)
+        return result[:20]

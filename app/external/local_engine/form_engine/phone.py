@@ -1,0 +1,1285 @@
+"""Phone numbers, dial codes and the country selector beside them.
+
+Split out of the single 13,756-line ``form_engine.py``. The methods are
+unchanged; only their address is new.
+"""
+
+from __future__ import annotations
+
+from .... import obs
+from ..models import DetectedField
+from ..utils import normalize_text
+from playwright.sync_api import Locator
+import re
+from .constants import FormEngineConstants
+
+
+class PhoneNumberMixin(FormEngineConstants):
+    """Phone numbers, dial codes and the country selector beside them."""
+
+    @staticmethod
+    def _is_phone_dial_field(field: DetectedField) -> bool:
+        """Recognise the country/+dial-code half of a composite phone widget.
+
+        Custom ATS controls often expose ``Code*`` as a combobox with zero
+        options until opened.  Structural label/context evidence therefore
+        precedes the old large-option-list heuristic.
+
+        V102: the dial half is NOT always a select. Skeeled renders it as a
+        numeric input with a spinner and a dropdown arrow, so the old
+        select/combobox gate rejected it, the control was treated as an
+        ordinary field, and the SUBSCRIBER NUMBER was typed into the country
+        code box:
+
+            Code*         + 5301234566      <- wrong, expects 90
+            Phone number*   05301234566
+
+        Text-like kinds are therefore admitted, but only through the strict
+        "explicit code label + phone context" path below; the looser
+        zero-option and long-option-list heuristics stay select/combobox only.
+        """
+        text_like = field.kind in {"text", "number", "tel"}
+        if field.kind not in {"select", "combobox"} and not text_like:
+            return False
+
+        label = normalize_text(field.label)
+        context = normalize_text(field.context_text[:500])
+        hint = normalize_text(f"{field.label} {field.context_text[:500]}")
+        explicit_code = label in {
+            "code", "phone code", "country code", "dial code", "calling code",
+            "prefix", "phone prefix", "telefon code", "telefonvorwahl",
+            "landervorwahl", "laendervorwahl",
+        }
+        phone_context = any(token in context for token in (
+            "phone number", "phone", "mobile", "telephone", "telefonnummer",
+            "telefono", "teléfono", "numero de telefono",
+        ))
+        if explicit_code and phone_context:
+            return True
+        if text_like:
+            # Everything below relies on option lists, which a text input does
+            # not have. Without the explicit label above it is not a dial box.
+            return False
+        # Oracle HCM/Redwood often exposes the left half of the composite phone
+        # widget as a zero-option combobox whose extracted label is merely
+        # "Phone Number" while the visible placeholder says "Country code".
+        # Context evidence is sufficient here because the control is already a
+        # select/combobox.
+        if (
+            any(token in hint for token in ("country code", "dial code", "calling code", "phone code"))
+            and any(token in hint for token in ("phone", "telephone", "mobile"))
+        ):
+            return True
+
+        options = [str(x or "") for x in (field.options or [])]
+        if len(options) < 8:
+            return False
+        dial_count = sum(
+            1 for value in options if re.search(r"\+\s*\d{1,4}\b", value)
+        )
+        if dial_count < min(8, max(4, len(options) // 6)):
+            return False
+        return (
+            any(token in hint for token in (
+                "phone", "mobile", "telephone", "telefon", "telefono", "teléfono",
+                "dial", "calling code", "country code", "prefix"
+            ))
+            or dial_count >= 20
+        )
+
+    def _is_phone_dial_field_runtime(self, field: DetectedField) -> bool:
+        """Static semantics + local DOM adjacency for ambiguous ``Code`` fields."""
+        if self._is_phone_dial_field(field):
+            return True
+        # V102: a text/number "Code" box is still a dial control when the DOM
+        # below proves a separate subscriber input in the same phone widget.
+        if field.kind not in {"select", "combobox", "text", "number", "tel"}:
+            return False
+        label = normalize_text(field.label)
+        context = normalize_text(field.context_text[:520])
+        explicit_labels = {
+            "code", "prefix", "dial", "dial code", "phone code",
+            "country code", "calling code", "telefonvorwahl",
+            "landervorwahl", "laendervorwahl",
+        }
+        if label not in explicit_labels:
+            oracle_like = (
+                label in {"phone", "phone number", "telephone", "mobile"}
+                and (field.kind in {"select", "combobox"} or any(token in context for token in (
+                    "country code", "dial code", "calling code", "phone code"
+                )))
+            )
+            # Some phone libraries expose the flag/calling-code surrogate as a
+            # plain ``Country`` combobox.  Treat that ambiguous label as a dial
+            # field ONLY when local DOM adjacency below proves that a distinct
+            # subscriber-number input lives in the same phone widget.
+            # V111. Requiring "phone" in the extracted CONTEXT was too strict:
+            # Greenhouse puts the flag/dial picker and the number input in
+            # SEPARATE containers, so the picker's context never mentions the
+            # phone. The field was therefore treated as a residence country,
+            # answered with fill_text "Türkiye", and the widget pushed "90"
+            # into the number box - destroying a phone number that had already
+            # been filled correctly one step earlier.
+            #
+            # The DOM adjacency test below is the reliable gate anyway: it
+            # requires a distinct subscriber input inside the same phone widget.
+            # Let that decide instead of the surrounding prose.
+            ambiguous_phone_country = label in {
+                "country", "country region", "country/region", "phone country",
+                "country code", "phone country code",
+            }
+            if not oracle_like and not ambiguous_phone_country:
+                return False
+        # An option list made of dial codes settles it without touching the DOM.
+        # A residence-country picker lists country names, never "+90" rows.
+        try:
+            from .utils import looks_like_dial_option_list
+
+            if looks_like_dial_option_list(list(field.options or [])):
+                return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_is_phone_dial_field_runtime")
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return False
+            # A label that literally says "code"/"prefix"/"dial" is already
+            # explicit about being the dial half. Such a control only needs a
+            # phone peer somewhere near it: the strict container rule below
+            # exists to protect the ambiguous plain "Country" case, and
+            # applying it to these would reject genuine dial boxes.
+            explicit_code = any(
+                token in label for token in ("code", "prefix", "dial", "vorwahl")
+            ) and not any(
+                # A post code sits next to the phone box on most address forms
+                # and would otherwise be handed "+90".
+                token in label for token in (
+                    "postal", "post code", "postcode", "zip", "eircode",
+                    "plz", "posta kodu", "codice postale", "codigo postal",
+                )
+            )
+            return bool(target.evaluate(
+                r"""
+                (node, explicitCode) => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
+                  const TEL='input[type="tel"],input[name*="phone" i],input[id*="phone" i],'
+                    +'input[name*="mobile" i],input[id*="mobile" i]';
+                  if(explicitCode){
+                    let node2=node;
+                    for(let d=0; node2 && d<6; d++, node2=node2.parentElement){
+                      const t=clean(node2.innerText||node2.textContent||'');
+                      if(!/phone|mobile|telephone|telefon|tel[eé]fono/.test(t)) continue;
+                      if([...node2.querySelectorAll(TEL)].some(el=>el!==node)) return true;
+                    }
+                  }
+                  // Never treat a page/form/section wrapper as "the phone
+                  // widget": every country question on the page would then
+                  // look like a dial control.
+                  const WRAP=new Set(['FORM','FIELDSET','BODY','HTML','MAIN','SECTION','ARTICLE']);
+                  // Geometry settles the cases the DOM tree cannot. Greenhouse
+                  // puts the dial half and the subscriber box in unrelated
+                  // branches, but they are drawn as one row: same vertical
+                  // band, a few pixels apart. A residence-country or city
+                  // question always sits on its own line.
+                  const adjacentPhone=()=>{
+                    let shell=node, r=node.getBoundingClientRect();
+                    for(let d=0; d<5 && shell.parentElement; d++){
+                      shell=shell.parentElement;
+                      const s=shell.getBoundingClientRect();
+                      if(s.width>=60 && s.height>=20 && s.height<=140){ r=s; break; }
+                    }
+                    if(!r.width || !r.height) return false;
+                    const mid=r.top+r.height/2;
+                    for(const el of document.querySelectorAll(TEL)){
+                      if(el===node) continue;
+                      const b=el.getBoundingClientRect();
+                      if(!b.width || !b.height) continue;
+                      // Same row: the phone box straddles this control's centre.
+                      if(mid < b.top-4 || mid > b.bottom+4) continue;
+                      const gapRight=b.left-r.right, gapLeft=r.left-b.right;
+                      if(gapRight>=-6 && gapRight<=80) return true;
+                      if(gapLeft>=-6 && gapLeft<=80) return true;
+                    }
+                    return false;
+                  };
+                  // The SUBSCRIBER input is never the dial half of its own
+                  // widget. Identify it by name, not by type: plenty of real
+                  // dial controls are also rendered as input[type=tel].
+                  try{
+                    if(node.matches('input[type="tel"]')){
+                      const self=clean((node.getAttribute('name')||'')+' '
+                        +(node.id||'')+' '+(node.getAttribute('aria-label')||''));
+                      if(/phone|mobile|telefon/.test(self)
+                         && !/code|prefix|dial|country|region/.test(self)) return false;
+                    }
+                  }catch(e){}
+                  try{ if(adjacentPhone()) return true; }catch(e){}
+                  let cur=node;
+                  for(let depth=0; cur && depth<5; depth++,cur=cur.parentElement){
+                    if(WRAP.has(cur.tagName)) break;
+                    const own=clean(cur.innerText||cur.textContent||'');
+                    // Greenhouse renders the dial half as a react-select whose
+                    // subscriber input is in a different branch entirely, so no
+                    // walk from here can find it. What it does show is its own
+                    // value: "+90". A residence-country control shows a country
+                    // name, never a dial code, so this is decisive on its own.
+                    if(/^\+\s?\d{1,4}$/.test(own)) return true;
+                    // Flag/country switchers name themselves, and only phone
+                    // widgets have one.
+                    const switcher=[...cur.querySelectorAll('button,[role="button"]')].some(el=>{
+                      const t=clean(el.getAttribute('aria-label')||el.getAttribute('title')||'');
+                      return /change country|select country|country code|calling code/.test(t)
+                        || /selected .*\(\+\d/.test(t);
+                    });
+                    if(switcher) return true;
+                    const peers=[...cur.querySelectorAll(TEL)].filter(el=>el!==node);
+                    if(!peers.length) continue;
+                    // A composite phone widget is a TIGHT row: the country half
+                    // plus the subscriber input. A residence-country question
+                    // sits in its own block alongside many other controls.
+                    const controls=[...cur.querySelectorAll('input,select,textarea')]
+                      .filter(el=>clean(el.getAttribute('type'))!=='hidden');
+                    if(controls.length>3) continue;
+                    if(/phone|mobile|telephone|telefon|tel[eé]fono|numero de telefono/.test(own))
+                      return true;
+                  }
+                  return false;
+                }
+                """,
+                explicit_code,
+            ))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _turkey_dial_option(options: list[str]) -> str | None:
+        """Return the exact visible +90 option from a dial-code list."""
+        candidates = [str(x or "").strip() for x in (options or []) if str(x or "").strip()]
+        for value in candidates:
+            norm = normalize_text(value)
+            if re.search(r"\+\s*90\b", value) and any(
+                token in norm for token in ("turkey", "turkiye", "turquia")
+            ):
+                return value
+        for value in candidates:
+            if re.search(r"\+\s*90\b", value):
+                return value
+        return None
+
+    @staticmethod
+    def _phone_digits(value: str) -> str:
+        return re.sub(r"\D", "", str(value or ""))
+
+    @staticmethod
+    def _phone_value_matches_expected(
+        current: str,
+        expected: str,
+        *,
+        allow_local: bool,
+    ) -> bool:
+        """Country-aware phone comparison.
+
+        The old verifier compared only the last 10 digits.  That made an
+        explicitly wrong international value such as ``+53 7...`` look equal
+        to the desired Turkish ``+90 537...`` because both ended with the same
+        subscriber digits. Ambiguous local numbers require a separate verified
+        Türkiye/+90 selector; an explicit Turkish domestic 0 + 10-digit
+        subscriber format is also accepted when it matches the profile number.
+        """
+        raw_current = str(current or "").strip()
+        raw_expected = str(expected or "").strip()
+        have = re.sub(r"\D", "", raw_current)
+        want = re.sub(r"\D", "", raw_expected)
+        if not have or not want:
+            return False
+
+        # "0090 537..." is the same international claim as "+90 537...".
+        # Only the prefix spelling differs, so remember that it WAS one:
+        # without this the value fell through to the domestic branch, hit the
+        # ">= 12 digits" guard and a correctly filled field was reported as
+        # unverified.
+        current_is_international = raw_current.lstrip().startswith("+")
+        if have.startswith("00"):
+            have = have[2:]
+            current_is_international = True
+        if want.startswith("00"):
+            want = want[2:]
+
+        if have == want:
+            return True
+
+        # Any explicit international value ('+90...' or '0090...') is a country
+        # claim.  A +53/+31/etc. value must never pass by subscriber-tail
+        # coincidence.
+        if current_is_international:
+            # Some composite widgets keep +90 in the country control but also
+            # normalize the subscriber input to a full +90... E.164 value.
+            # Accept that exact Turkish international representation when the
+            # profile stores the same number in national form.
+            local_want = want[2:] if len(want) >= 12 and want.startswith("90") else want
+            if have.startswith("90") and len(local_want) == 10:
+                return have[2:] == local_want
+            return False
+
+        # A full digits-only international value must also match exactly.
+        if len(have) >= 12:
+            return False
+
+        # National Turkish forms may be 537... or 0537... only when +90/Turkey
+        # is verified in the sibling selector.  A leading-zero 11-digit value
+        # is already an explicit Turkish domestic representation and can be
+        # accepted without a separate selector when its subscriber digits match.
+        local_have = have[1:] if len(have) == 11 and have.startswith("0") else have
+        local_want = want[2:] if len(want) >= 12 and want.startswith("90") else want
+        if len(local_have) != 10 or len(local_want) != 10:
+            return False
+        explicit_turkish_domestic = len(have) == 11 and have.startswith("0")
+        if not allow_local and not explicit_turkish_domestic:
+            return False
+        return local_have == local_want
+
+    def _phone_country_verified_near_target(self, target: Locator) -> bool:
+        """Verify the ACTUAL selected phone country next to one tel input.
+
+        Never trusts an earlier click attempt or cache flag.  It inspects live
+        select/button/combobox/data attributes around the phone control and
+        requires Turkey/Türkiye/TR/+90 evidence on the selected country widget.
+        """
+        try:
+            return bool(target.evaluate(
+                r"""
+                node => {
+                  if(!node) return false;
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).normalize('NFKD')
+                    .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  const turkey=v=>{
+                    const t=norm(v);
+                    return /(^|\b)(turkey|turkiye|turquia|turkei|turquie|turchia)(\b|$)/.test(t)
+                      || /(^|[^a-z])tr([^a-z]|$)/.test(t);
+                  };
+                  const dial90=v=>/(^|\D)\+?\s*90(\D|$)/.test(clean(v));
+                  const selectedEvidence=el=>{
+                    if(!el || el===node) return false;
+                    if(el.matches?.('select')){
+                      const selected=el.options?.[el.selectedIndex];
+                      return !!selected && (turkey(selected.text) || dial90(selected.text));
+                    }
+                    if(el.querySelector?.('select,[role="listbox"]')) return false;
+                    const attrs=[
+                      el.innerText, el.textContent, el.value,
+                      el.getAttribute?.('aria-label'), el.getAttribute?.('title'),
+                      el.getAttribute?.('data-country'),
+                      el.getAttribute?.('data-country-code'),
+                      el.getAttribute?.('data-dial-code'),
+                      el.getAttribute?.('data-phone-code')
+                    ].filter(Boolean).join(' ');
+                    return turkey(attrs) || dial90(attrs);
+                  };
+
+                  let current=node.parentElement;
+                  for(let depth=0; current && depth<6; depth++,current=current.parentElement){
+                    for(const sel of current.querySelectorAll?.('select')||[]){
+                      const opt=sel.options?.[sel.selectedIndex];
+                      if(opt && selectedEvidence(opt)) return true;
+                      if(selectedEvidence(sel)) return true;
+                    }
+                    const controls=current.querySelectorAll?.(
+                      'button,[role="button"],[role="combobox"],'
+                      +'[aria-haspopup="listbox"],[class*="country" i],'
+                      +'[class*="dial" i],[class*="flag" i],'
+                      +'[data-country],[data-country-code],[data-dial-code]'
+                    )||[];
+                    for(const el of controls){
+                      if(selectedEvidence(el)) return true;
+                    }
+                    const hidden=current.querySelectorAll?.(
+                      'input[type="hidden"][name*="country" i],'
+                      +'input[type="hidden"][name*="dial" i],'
+                      +'input[type="hidden"][name*="phone" i]'
+                    )||[];
+                    for(const el of hidden){
+                      if(selectedEvidence(el)) return true;
+                    }
+                  }
+                  return false;
+                }
+                """
+            ))
+        except Exception:
+            return False
+
+    def _any_verified_turkey_phone_country(self) -> bool:
+        """Return True only when a live phone widget visibly stores Türkiye/+90."""
+        scopes = [self.page, *[
+            frame for frame in self.page.frames
+            if frame is not self.page.main_frame
+        ]]
+        for scope in scopes:
+            try:
+                tels = scope.locator(
+                    'input[type="tel"], input[autocomplete="tel"], '
+                    'input[autocomplete="tel-national"], input[name*="phone" i], '
+                    'input[id*="phone" i], input[name*="mobile" i], input[id*="mobile" i]'
+                )
+                for i in range(min(tels.count(), 8)):
+                    tel = tels.nth(i)
+                    if tel.is_visible(timeout=100) and self._phone_country_verified_near_target(tel):
+                        return True
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_any_verified_turkey_phone_country")
+
+            # Oracle HCM can render the number as a plain text input. Verify the
+            # visible Country-code control directly rather than requiring a TEL
+            # neighbour.
+            try:
+                if bool(scope.evaluate(r"""
+                    () => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                      const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>1&&r.height>1&&s.display!=='none'&&s.visibility!=='hidden';};
+                      const good=v=>{const raw=clean(v),t=norm(raw);return /\+?\s*90\b/.test(raw)||/(turkey|turkiye|turquia)/.test(t);};
+                      for(const el of [...document.querySelectorAll('select,[role="combobox"],[aria-haspopup="listbox"],button,input,[data-country-code],[data-dial-code]')].filter(visible)){
+                        const own=norm([el.getAttribute?.('aria-label'),el.getAttribute?.('placeholder'),el.getAttribute?.('title'),el.name,el.id].filter(Boolean).join(' '));
+                        let wrap=''; let cur=el;
+                        for(let d=0;cur&&d<5;d++,cur=cur.parentElement){const t=norm(cur.innerText||cur.textContent||'');if(/phone number|telephone|mobile/.test(t)){wrap=t;break;}}
+                        if(!(/country code|dial code|calling code|phone code/.test(own)||(/country code|dial code|calling code|phone code/.test(wrap)&&/phone number|telephone|mobile/.test(wrap)))) continue;
+                        if(String(el.tagName||'').toLowerCase()==='select'){const opt=el.options?.[el.selectedIndex];if(opt&&good(opt.text))return true;continue;}
+                        const evidence=[el.innerText,el.textContent,el.value,el.getAttribute?.('aria-valuetext'),el.getAttribute?.('data-value'),el.getAttribute?.('data-country-code'),el.getAttribute?.('data-dial-code')].filter(Boolean).join(' ');
+                        if(good(evidence)) return true;
+                      }
+                      return false;
+                    }
+                """)):
+                    return True
+            except Exception:
+                continue
+        return False
+
+    @staticmethod
+    def _phone_part_probe(field: DetectedField) -> str:
+        """The words that name this control, id first.
+
+        THE SITE'S OWN ID OUTRANKS A REPAIRED LABEL. Immediately after Apply
+        Manually, Workday has not yet drawn the `label[for]` relations, and
+        extraction named BOTH `phoneNumber--phoneType` and
+        `phoneNumber--countryPhoneCode` "Phone Number" from the section
+        heading. Every receipt then landed on the number's operation, so the
+        engine believed the applicant's phone number was "Türkiye (+90)" and
+        typed it into the box, which Workday answered with "Enter a valid
+        format for Phone Number."
+
+        `phoneNumber--countryPhoneCode` is not ambiguous, and neither is any
+        other author's id: camel case and separators are just word breaks.
+        """
+        machine = " ".join(
+            str(getattr(field, name, "") or "")
+            for name in ("dom_id", "name", "automation_id")
+        )
+        machine = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", machine)
+        machine = re.sub(r"[_\-.:\[\]]+", " ", machine)
+        return normalize_text(machine)
+
+    def _phone_part_role(self, field: DetectedField) -> str:
+        """Which HALF of a phone widget this control is.
+
+        A PHONE WIDGET IS SEVERAL QUESTIONS, NOT ONE. Every control whose label
+        contains "phone" used to share the single operation key
+        `phone:number`, so on Workday -- which renders Phone Device Type,
+        Country Phone Code, Phone Number and Phone Extension as four separate
+        required controls -- one receipt satisfied all four. The country code
+        was committed as `Türkiye (+90)` and the engine then believed the
+        SUBSCRIBER NUMBER had been answered with a country name, looked for
+        5301234566 among that control's options, and stopped the run.
+
+        A bare "Phone" or "Mobile" is still the number, which is what every
+        single-input form asks for.
+        """
+        label_hint = normalize_text(
+            f"{field.label} {getattr(field, 'placeholder', '') or ''}"
+        )
+        # The id is asked first and, when it names a part, it decides.
+        for hint in (self._phone_part_probe(field), label_hint):
+            if not hint:
+                continue
+            best_role, best_len = "number", 0
+            for role, words in self._PHONE_PART_WORDS.items():
+                for word in words:
+                    if word in hint and len(word) > best_len:
+                        best_role, best_len = role, len(word)
+            if best_role != "number":
+                return best_role
+        return "number"
+
+    def _revalidate_phone_number_after(self, field: DetectedField) -> None:
+        """Drop an accepted phone number the widget clobbered on country change."""
+        expected = getattr(self, "_completed_operations", {}).get("phone:number")
+        if not expected:
+            return
+        # THE NUMBER'S OWN FIELD IS NOT A COUNTRY FIELD. This guard exists to
+        # notice a subscriber number the widget wiped when its COUNTRY changed,
+        # and it reads the surrounding text to recognise one. On Workday the
+        # Phone Number box sits directly beneath "Country Phone Code", so its
+        # context matched, and answering the number invalidated the number:
+        # the receipt was dropped, the value was declared missing, and three
+        # retries later a correctly filled required field ended the run.
+        if self._operation_key(field) == "phone:number":
+            return
+        hint = normalize_text(f"{field.label} {field.context_text[:200]}")
+        if not any(token in hint for token in (
+            "country", "dial", "calling code", "phone code", "prefix",
+            "ulke", "pays", "land", "paese", "pais",
+        )):
+            return
+        digits = re.sub(r"[^0-9]", "", str(expected))[-7:]
+        if not digits:
+            return
+        try:
+            live = self._scope.evaluate(
+                r"""
+                () => [...document.querySelectorAll(
+                  'input[type="tel"],input[name*="phone" i],input[id*="phone" i]'
+                )].map(el => String(el.value || ''))
+                """
+            )
+        except Exception:
+            return
+        if any(digits in re.sub(r"[^0-9]", "", str(value)) for value in (live or [])):
+            return
+        self._completed_operations.pop("phone:number", None)
+        self._deferred_operations.discard("phone:number")
+        # The format that was accepted is still the right one - the widget
+        # wiped it, it was not rejected. Rewind the candidate rotation so the
+        # rewrite repeats that format instead of trying a worse variant.
+        self._phone_fill_attempts.pop("phone:number", None)
+        self._phone_country_ready = False
+
+        # Queueing the rewrite was not enough. Observed on a live Greenhouse
+        # form: the guard fired, the rewrite was queued - and then the country
+        # field itself failed twice and stopped the run, so the loop never came
+        # back and the number stayed "90" on a submitted-looking form.
+        #
+        # Restore it here instead. Writing the value back is deterministic and
+        # does not depend on the loop surviving whatever went wrong in the
+        # field that clobbered it; the queue flags above stay as a second
+        # chance if this direct write is refused.
+        restored = self._restore_phone_number(str(expected))
+        print(
+            f"      [PHONE-GUARD] {field.label[:50]}: country change wiped the "
+            f"phone number; {'restored immediately' if restored else 'queued for rewrite'}"
+        )
+
+    def _restore_phone_number(self, expected: str) -> bool:
+        """Write the known-good number straight back into the subscriber box."""
+        wanted = re.sub(r"[^0-9]", "", str(expected))
+        if not wanted:
+            return False
+        try:
+            written = self._scope.evaluate(
+                r"""
+                (wanted) => {
+                  const nodes = [...document.querySelectorAll(
+                    'input[type="tel"],input[name*="phone" i],input[id*="phone" i]'
+                  )];
+                  let done = 0;
+                  for (const el of nodes) {
+                    if (el.disabled || el.readOnly) continue;
+                    const digits = String(el.value || '').replace(/[^0-9]/g, '');
+                    // Leave a box that already holds the number alone; repair
+                    // the one the widget reduced to a dial code or emptied.
+                    if (digits.endsWith(wanted.slice(-7))) continue;
+                    if (digits && digits.length > 4 && !wanted.endsWith(digits)) continue;
+                    const setter = Object.getOwnPropertyDescriptor(
+                      window.HTMLInputElement.prototype, 'value').set;
+                    setter.call(el, wanted);
+                    el.dispatchEvent(new Event('input', {bubbles: true}));
+                    el.dispatchEvent(new Event('change', {bubbles: true}));
+                    done++;
+                  }
+                  return done;
+                }
+                """,
+                wanted,
+            )
+        except Exception:  # noqa: BLE001 - the queued rewrite is the fallback
+            return False
+        if not written:
+            return False
+        # Only claim success when the value is actually there afterwards.
+        try:
+            live = self._scope.evaluate(
+                r"""
+                () => [...document.querySelectorAll(
+                  'input[type="tel"],input[name*="phone" i],input[id*="phone" i]'
+                )].map(el => String(el.value || ''))
+                """
+            )
+        except Exception:  # noqa: BLE001
+            return False
+        tail = wanted[-7:]
+        return any(tail in re.sub(r"[^0-9]", "", str(v)) for v in (live or []))
+
+    def _live_applicant_phone_present(self) -> bool:
+        """Verify the live composite applicant-phone widget as one unit."""
+        self._scope = self._select_scope()
+        try:
+            return bool(self._scope.evaluate(
+                r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).normalize('NFKD')
+                    .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  const visible=el=>{
+                    if(!el)return false;
+                    const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                    return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
+                  };
+                  const ownLabel=el=>{
+                    const parts=[el.getAttribute?.('aria-label')||'',el.name||'',el.id||'',el.placeholder||''];
+                    if(el.id){
+                      const lab=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                      if(lab)parts.unshift(lab.innerText||lab.textContent||'');
+                    }
+                    const owner=el.closest?.('label,fieldset,[role="group"],[class*="field" i],[class*="form-group" i]');
+                    const lab=owner?.querySelector?.('label,legend,[class*="label" i]');
+                    if(lab)parts.unshift(lab.innerText||lab.textContent||'');
+                    return norm(parts.join(' '));
+                  };
+                  const phoneRx=/(^|\b)(phone|phone number|telephone|mobile|cell phone|gsm|telefon|telefonnummer|telefono|telephone portable)(\b|$)/i;
+                  const nonPhone=/(address|street|city|state|province|postal|zip|first name|last name|email)/i;
+                  const candidates=[...document.querySelectorAll('input:not([type="hidden"]),[role="textbox"]')]
+                    .filter(el=>visible(el)&&!el.closest?.('footer,[role="contentinfo"]'))
+                    .filter(el=>{
+                      const hint=ownLabel(el);
+                      return (String(el.type||'').toLowerCase()==='tel'||phoneRx.test(hint))&&!nonPhone.test(hint);
+                    });
+                  for(const el of candidates){
+                    const digits=String(el.value||'').replace(/\D/g,'');
+                    if(digits.length<10||digits.length>15)continue;
+                    if(el.validity && !el.validity.valid)continue;
+                    if(clean(el.validationMessage||''))continue;
+                    let widget=el.parentElement;
+                    for(let depth=0;widget&&depth<4;depth++,widget=widget.parentElement){
+                      const dial=[...widget.querySelectorAll('select,[role="combobox"]')].filter(visible)
+                        .find(x=>/(country|dial|calling|phone code|prefix)/i.test(ownLabel(x)));
+                      if(!dial)continue;
+                      const selected=clean(
+                        dial.options?.[dial.selectedIndex]?.text
+                        ||dial.value||dial.getAttribute?.('aria-valuetext')||dial.innerText||''
+                      );
+                      if(!/(\+\s*90\b|turkey|turkiye|türkiye)/i.test(selected))return false;
+                      break;
+                    }
+                    return true;
+                  }
+                  return false;
+                }
+                """
+            ))
+        except Exception:
+            return False
+
+    def _try_global_phone_country_selector(self) -> bool:
+        """Handle split phone widgets whose dial control is not adjacent to a TEL input.
+
+        Oracle HCM/Redwood is the main example: the visible left control says
+        ``Country code`` and the subscriber-number input is a plain text input.
+        Older logic started from ``input[type=tel]`` and therefore never even
+        discovered the country-code trigger.
+        """
+        scopes = [self.page, *[
+            frame for frame in self.page.frames
+            if frame is not self.page.main_frame
+        ]]
+        for scope in scopes:
+            self._check_cancelled()
+            try:
+                status = scope.evaluate(r"""
+                    () => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const norm=v=>clean(v).normalize('NFKD')
+                        .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                      const visible=el=>{
+                        if(!el) return false;
+                        const r=el.getBoundingClientRect(), st=getComputedStyle(el);
+                        return r.width>1 && r.height>1 && st.display!=='none'
+                          && st.visibility!=='hidden';
+                      };
+                      const turkeyRx=/(turkey|turkiye|turquia|türkiye)/i;
+                      const dial90=/\+?\s*90\b/;
+                      document.querySelectorAll('[data-eaa-global-phone-trigger]').forEach(
+                        el=>el.removeAttribute('data-eaa-global-phone-trigger')
+                      );
+
+                      const ownHint=el=>norm([
+                        el.getAttribute?.('aria-label'), el.getAttribute?.('placeholder'),
+                        el.getAttribute?.('title'), el.name, el.id, el.innerText
+                      ].filter(Boolean).join(' '));
+                      const wrapperText=el=>{
+                        let cur=el.parentElement;
+                        for(let depth=0;cur&&depth<5;depth++,cur=cur.parentElement){
+                          const t=norm(cur.innerText||cur.textContent||'');
+                          if(/phone number|telephone|mobile/.test(t)) return t.slice(0,700);
+                        }
+                        return '';
+                      };
+                      const candidates=[...document.querySelectorAll(
+                        'select,[role="combobox"],[aria-haspopup="listbox"],button,'
+                        +'input[role="combobox"],input[aria-haspopup="listbox"],'
+                        +'[class*="selected-flag" i],[class*="flag-container" i],'
+                        +'[class*="selected-country" i],[class*="country-selector" i],'
+                        +'[class*="dial-code" i],[data-country-code],[data-dial-code]'
+                      )].filter(visible);
+                      for(const el of candidates){
+                        const own=ownHint(el), wrap=wrapperText(el);
+                        const codeOwn=/country code|dial code|calling code|phone code/.test(own);
+                        const codeWrap=/country code|dial code|calling code|phone code/.test(wrap);
+                        const phoneWrap=/phone number|telephone|mobile/.test(wrap);
+                        const structuralHint=norm([
+                          el.className, el.getAttribute?.('data-country-code'),
+                          el.getAttribute?.('data-dial-code')
+                        ].filter(Boolean).join(' '));
+                        const structuralDial=/selected flag|flag container|selected country|country selector|dial code|iti/.test(structuralHint);
+                        const tag=String(el.tagName||'').toLowerCase();
+                        const role=norm(el.getAttribute?.('role'));
+                        const popup=norm(el.getAttribute?.('aria-haspopup'));
+                        const subscriberOwn=/phone number|telephone|mobile|subscriber/.test(own) && !codeOwn;
+
+                        // Subscriber inputs MUST NEVER become a country-code
+                        // trigger merely because their wrapper also contains a
+                        // dial-code control. The v66 global fallback focused the
+                        // phone input then typed 90,+90,Turkey,Türkiye into it.
+                        if(tag==='input' && subscriberOwn) continue;
+                        if(tag==='input' && !codeOwn && role!=='combobox' && popup!=='listbox') continue;
+                        if(!(
+                          codeOwn
+                          || ((tag!=='input' || role==='combobox' || popup==='listbox') && codeWrap && phoneWrap)
+                          || (structuralDial && phoneWrap)
+                        )) continue;
+
+                        if(tag==='select'){
+                          const opts=[...(el.options||[])];
+                          const wanted=opts.find(o=>dial90.test(clean(o.text)) && turkeyRx.test(norm(o.text)))
+                            || opts.find(o=>dial90.test(clean(o.text)));
+                          if(wanted){
+                            const cur=el.options?.[el.selectedIndex];
+                            if(cur && dial90.test(clean(cur.text)) && turkeyRx.test(norm(cur.text))){
+                              return {status:'ready'};
+                            }
+                            el.value=wanted.value; wanted.selected=true;
+                            el.dispatchEvent(new Event('input',{bubbles:true}));
+                            el.dispatchEvent(new Event('change',{bubbles:true}));
+                            return {status:'changed'};
+                          }
+                        }
+
+                        const current=clean([
+                          el.innerText,el.textContent,el.value,
+                          el.getAttribute?.('aria-valuetext'),el.getAttribute?.('data-value'),
+                          el.getAttribute?.('title')
+                        ].filter(Boolean).join(' '));
+                        if(dial90.test(current) && (turkeyRx.test(norm(current)) || /\+?\s*90\b/.test(current))){
+                          return {status:'ready'};
+                        }
+                        el.setAttribute('data-eaa-global-phone-trigger','1');
+                        return {status:'trigger'};
+                      }
+                      return {status:'none'};
+                    }
+                """) or {}
+            except Exception:
+                continue
+
+            state = str(status.get("status") or "")
+            if state in {"ready", "changed"}:
+                self.page.wait_for_timeout(80)
+                if self._any_verified_turkey_phone_country():
+                    self._phone_country_ready = True
+                    return state == "changed"
+            if state != "trigger":
+                continue
+
+            try:
+                trigger = scope.locator('[data-eaa-global-phone-trigger="1"]').first
+                if not trigger.count() or not trigger.is_visible(timeout=300):
+                    continue
+                trigger.click(force=True, timeout=1200)
+                self.page.wait_for_timeout(120)
+            except Exception:
+                continue
+
+            # Search/typeahead is deterministic and bounded. Oracle JET, MUI,
+            # React-Select and many custom listboxes all respond to one of these.
+            for term in ("Turkey", "Türkiye", "+90", "90"):
+                self._check_cancelled()
+                try:
+                    searches = scope.locator(
+                        'input[role="searchbox"]:not([type="tel"]),'
+                        'input[placeholder*="search" i]:not([type="tel"]):not([name*="phone" i]):not([id*="phone" i]),'
+                        'input[aria-label*="search" i]:not([type="tel"]):not([name*="phone" i]):not([id*="phone" i]),'
+                        'input[placeholder*="country" i]:not([type="tel"]):not([name*="phone" i]):not([id*="phone" i])'
+                    )
+                    typed = False
+                    for i in range(min(searches.count(), 6)):
+                        box = searches.nth(i)
+                        if box.is_visible(timeout=120):
+                            box.fill(term, timeout=500)
+                            typed = True
+                            self.page.wait_for_timeout(70)
+                            break
+                    # Fail closed when the widget exposes no dedicated
+                    # search/typeahead input. Global keyboard typing can land in
+                    # the subscriber phone box and corrupt it. We can still click
+                    # an already-rendered option below without typing anything.
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_try_global_phone_country_selector")
+
+                try:
+                    clicked = bool(scope.evaluate(r"""
+                        () => {
+                          const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                          const norm=v=>clean(v).normalize('NFKD')
+                            .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                          const visible=el=>{
+                            const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                            return r.width>1&&r.height>1&&s.display!=='none'&&s.visibility!=='hidden';
+                          };
+                          const nodes=[...document.querySelectorAll(
+                            '[role="option"],[role="menuitem"],li,oj-option,oj-list-item-layout,'
+                            +'[class*="option" i],[class*="result" i],[data-value]'
+                          )].filter(visible);
+                          const score=el=>{
+                            const raw=clean((el.innerText||el.textContent||'')+' '+(el.getAttribute?.('aria-label')||''));
+                            const t=norm(raw);
+                            if(/turkey|turkiye|turquia/.test(t) && /\+?\s*90\b/.test(raw)) return 4;
+                            if(/^\+?\s*90\b/.test(raw) || /\(\+?\s*90\)/.test(raw)) return 3;
+                            if(/turkey|turkiye|turquia/.test(t)) return 2;
+                            return 0;
+                          };
+                          const best=nodes.map(el=>({el,s:score(el)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s)[0];
+                          if(!best) return false;
+                          best.el.click();
+                          return true;
+                        }
+                    """))
+                except Exception:
+                    clicked = False
+                if clicked:
+                    self.page.wait_for_timeout(120)
+                    if self._any_verified_turkey_phone_country():
+                        self._phone_country_ready = True
+                        return True
+
+                try:
+                    self.page.keyboard.press("Escape")
+                    trigger.click(force=True, timeout=600)
+                    self.page.wait_for_timeout(60)
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_try_global_phone_country_selector")
+
+            try:
+                self.page.keyboard.press("Escape")
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_try_global_phone_country_selector")
+        return False
+
+    def _ensure_phone_country_selector(self) -> bool:
+        """Set a split phone-country widget to Türkiye/+90 without list crawling.
+
+        Fast path:
+        1. native select -> one browser-side option scan/change;
+        2. custom dropdown -> open once, use its country-search input when
+           available, then click Turkey/Türkiye/+90 in one DOM pass;
+        3. bounded 4-pass virtual-list fallback.
+
+        The successful country state is cached for the whole application session,
+        so the same 200+ country widget is never scanned again.
+        """
+        if self._phone_country_ready:
+            if self._any_verified_turkey_phone_country():
+                return False
+            self._phone_country_ready = False
+
+        self._check_cancelled()
+        scopes = [self.page, *[
+            frame for frame in self.page.frames
+            if frame is not self.page.main_frame
+        ]]
+
+        # Native and custom phone widgets are identified only around tel-like
+        # inputs, so the applicant's separate Country field is never touched.
+        for scope in scopes:
+            self._check_cancelled()
+            try:
+                result = scope.evaluate(
+                    r"""
+                    () => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const norm=v=>clean(v).normalize('NFKD')
+                        .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                      const visible=el=>{
+                        if(!el) return false;
+                        const r=el.getBoundingClientRect(), st=getComputedStyle(el);
+                        return r.width>0 && r.height>0
+                          && st.display!=='none' && st.visibility!=='hidden';
+                      };
+                      const turkeyRx=/(turkey|turkiye|turquia|türkiye)/i;
+                      const dialRx=/\+\s*90\b/;
+
+                      const tels=[...document.querySelectorAll(
+                        'input[type="tel"], input[autocomplete="tel"], '
+                        + 'input[autocomplete="tel-national"], '
+                        + 'input[name*="phone" i], input[id*="phone" i], '
+                        + 'input[name*="mobile" i], input[id*="mobile" i]'
+                      )].filter(visible);
+
+                      for(const tel of tels.slice(0,8)){
+                        const wrapper=tel.parentElement.closest(
+                          '[class*="phone" i], [class*="tel" i], '
+                          + '[class*="mobile" i], .form-group, .field, '
+                          + '[class*="input-container" i], section, fieldset'
+                        ) || tel.parentElement;
+
+                        // Hidden styled native SELECTs are common.  Visibility is
+                        // intentionally NOT required here.
+                        for(const sel of [...wrapper.querySelectorAll('select')].slice(0,10)){
+                          const opts=[...(sel.options||[])];
+                          const dialCount=opts.filter(o=>/\+\s*\d{1,4}\b/.test(clean(o.text))).length;
+                          const own=norm((sel.name||'')+' '+(sel.getAttribute('aria-label')||''));
+                          const namedPhoneCountry=/phone.*country|country.*phone|calling.*code|dial.*code/.test(own);
+                          if(dialCount < 8 && !namedPhoneCountry) continue;
+                          const wanted=opts.find(o=>
+                            dialRx.test(clean(o.text))
+                            && turkeyRx.test(norm(o.text))
+                          ) || opts.find(o=>dialRx.test(clean(o.text)))
+                            || (namedPhoneCountry && opts.find(o=>turkeyRx.test(norm(o.text))));
+                          if(!wanted) continue;
+                          const current=sel.options?.[sel.selectedIndex];
+                          const already=current
+                            && current.value === wanted.value;
+                          if(!already){
+                            sel.value=wanted.value;
+                            wanted.selected=true;
+                            sel.dispatchEvent(new Event('input',{bubbles:true}));
+                            sel.dispatchEvent(new Event('change',{bubbles:true}));
+                          }
+                          return {status: already ? 'ready' : 'changed'};
+                        }
+
+                        // Detect an already selected custom +90 button.
+                        const nodes=[...wrapper.querySelectorAll(
+                          'button,[role="button"],[role="combobox"],'
+                          + '[aria-haspopup="listbox"],[class*="country" i],'
+                          + '[class*="dial" i],[class*="flag" i]'
+                        )].filter(visible);
+                        for(const node of nodes){
+                          const txt=clean(
+                            (node.innerText||'')+' '
+                            +(node.getAttribute('aria-label')||'')+' '
+                            +(node.getAttribute('title')||'')
+                          );
+                          if(dialRx.test(txt) && turkeyRx.test(norm(txt))){
+                            return {status:'ready'};
+                          }
+                        }
+
+                        // Return one likely trigger for Python to click.
+                        for(const node of nodes){
+                          const txt=clean(
+                            (node.innerText||'')+' '
+                            +(node.getAttribute('aria-label')||'')+' '
+                            +(node.getAttribute('title')||'')
+                          );
+                          if(
+                            /\+\s*\d{1,4}\b/.test(txt)
+                            || /country|dial|calling|flag|phone/i.test(txt)
+                            || node.getAttribute('role')==='combobox'
+                            || node.getAttribute('aria-haspopup')==='listbox'
+                          ){
+                            if(!node.dataset.eaaPhoneTrigger){
+                              node.dataset.eaaPhoneTrigger='1';
+                            }
+                            return {status:'trigger'};
+                          }
+                        }
+                      }
+                      return {status:'none'};
+                    }
+                    """
+                ) or {}
+            except Exception:
+                continue
+
+            status = str(result.get("status") or "")
+            if status in {"ready", "changed"}:
+                self.page.wait_for_timeout(55)
+                self.page.evaluate("() => new Promise(requestAnimationFrame)")
+                if self._any_verified_turkey_phone_country():
+                    self._phone_country_ready = True
+                    return status == "changed"
+                # A framework may ignore raw select.value/change on a styled
+                # widget. Never cache an attempted mutation as accepted state.
+                self._phone_country_ready = False
+            if status != "trigger":
+                continue
+
+            # Open the custom country dropdown once.
+            try:
+                trigger = scope.locator('[data-eaa-phone-trigger="1"]').first
+                if not trigger.count():
+                    continue
+                trigger.click(force=True, timeout=1200)
+                self.page.wait_for_timeout(80)
+            except Exception:
+                continue
+
+            # Prefer the widget's search box. Between-style forms expose exactly
+            # this ("Search by country..."), which turns a 200-option crawl into
+            # two tiny DOM operations.
+            try:
+                search = scope.locator(
+                    'input[placeholder*="country" i], '
+                    'input[aria-label*="country" i], '
+                    'input[placeholder*="search" i][role!="combobox"]'
+                )
+                for i in range(min(search.count(), 8)):
+                    box = search.nth(i)
+                    try:
+                        if not box.is_visible():
+                            continue
+                        box.fill("Turkey")
+                        self.page.wait_for_timeout(70)
+                        break
+                    except Exception:
+                        continue
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_ensure_phone_country_selector")
+
+            # One-pass option click, with a tiny virtual-list fallback.
+            for _ in range(4):
+                self._check_cancelled()
+                try:
+                    clicked = bool(scope.evaluate(
+                        r"""
+                        () => {
+                          const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                          const norm=v=>clean(v).normalize('NFKD')
+                            .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                          const visible=el=>{
+                            if(!el) return false;
+                            const r=el.getBoundingClientRect(), st=getComputedStyle(el);
+                            return r.width>0 && r.height>0
+                              && st.display!=='none' && st.visibility!=='hidden';
+                          };
+                          const candidates=[...document.querySelectorAll(
+                            '[role="option"],[role="listbox"] li,[role="menuitem"],'
+                            +'[class*="option" i],[class*="country" i] li'
+                          )].filter(visible);
+                          const score=el=>{
+                            const t=norm(el.innerText||el.textContent||'');
+                            if(/turkey|turkiye|turquia/.test(t) && /\+\s*90\b/.test(t)) return 3;
+                            if(/\+\s*90\b/.test(t)) return 2;
+                            if(/turkey|turkiye|turquia/.test(t)) return 1;
+                            return 0;
+                          };
+                          const best=candidates
+                            .map(el=>({el,s:score(el)}))
+                            .filter(x=>x.s>0)
+                            .sort((a,b)=>b.s-a.s)[0];
+                          if(best){
+                            best.el.click();
+                            return true;
+                          }
+
+                          // Scroll only the open listbox, never the page.
+                          const boxes=[...document.querySelectorAll(
+                            '[role="listbox"],[class*="menu" i],[class*="dropdown" i]'
+                          )].filter(visible);
+                          const box=boxes.find(el=>el.scrollHeight>el.clientHeight+20);
+                          if(box){
+                            box.scrollTop=Math.min(
+                              box.scrollHeight,
+                              box.scrollTop+Math.max(240,box.clientHeight*.9)
+                            );
+                          }
+                          return false;
+                        }
+                        """
+                    ))
+                except Exception:
+                    clicked = False
+                if clicked:
+                    self.page.wait_for_timeout(90)
+                    if self._any_verified_turkey_phone_country():
+                        self._phone_country_ready = True
+                        return True
+                    # Click happened, but the widget did not actually select
+                    # Türkiye/+90. Continue with the next deterministic route.
+                    self._phone_country_ready = False
+                self.page.wait_for_timeout(60)
+
+            try:
+                self.page.keyboard.press("Escape")
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_ensure_phone_country_selector")
+
+        # Oracle/Redwood fallback: discover a visible Country-code control even
+        # when the subscriber number is a plain text input rather than TEL.
+        try:
+            if self._try_global_phone_country_selector():
+                return True
+        except Exception as exc:
+            print(f"      ! global phone-country fallback skipped: {type(exc).__name__}: {exc}")
+        return False
+
+    @staticmethod
+    def _phone_prefix_selector_present_near_target(target: Locator) -> bool:
+        """Detect a distinct dial-country control without trusting its value.
+
+        Presence and correctness are separate facts.  A widget showing the UK
+        flag still has a split prefix selector, so its subscriber input must not
+        receive ``90537...``.  Correctness continues to be verified independently
+        by :meth:`_phone_country_verified_near_target`.
+        """
+        try:
+            return bool(target.evaluate(
+                r"""
+                node => {
+                  if(!node) return false;
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const visible=el=>{
+                    if(!el) return false;
+                    const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                    return r.width>1&&r.height>1&&s.display!=='none'&&s.visibility!=='hidden';
+                  };
+                  const selectors=[
+                    'select','button','[role="button"]','[role="combobox"]',
+                    '[aria-haspopup="listbox"]','[class*="selected-flag" i]',
+                    '[class*="flag-container" i]','[class*="selected-country" i]',
+                    '[class*="country-selector" i]','[class*="dial-code" i]',
+                    '[data-country-code]','[data-dial-code]'
+                  ].join(',');
+                  let current=node.parentElement;
+                  for(let depth=0;current&&depth<7;depth++,current=current.parentElement){
+                    const peers=[...current.querySelectorAll?.(selectors)||[]]
+                      .filter(el=>el!==node && (visible(el)||el.tagName==='SELECT'));
+                    for(const el of peers){
+                      if(el.tagName==='SELECT'){
+                        const opts=[...(el.options||[])];
+                        const dialCount=opts.filter(o=>/\+\s*\d{1,4}\b/.test(clean(o.text))).length;
+                        if(dialCount>=8) return true;
+                      }
+                      const evidence=clean([
+                        el.className,el.innerText,el.getAttribute?.('aria-label'),
+                        el.getAttribute?.('title'),el.getAttribute?.('data-country-code'),
+                        el.getAttribute?.('data-dial-code')
+                      ].filter(Boolean).join(' '));
+                      if(/selected[-_ ]?flag|flag[-_ ]?container|selected[-_ ]?country|country[-_ ]?selector|dial[-_ ]?code|\biti\b/i.test(evidence)) return true;
+                      if(/\+\s*\d{1,4}\b/.test(evidence)) return true;
+                    }
+                  }
+                  return false;
+                }
+                """
+            ))
+        except Exception:
+            return False
+
+    def _phone_has_separate_prefix_selector(self, target: Locator) -> bool:
+        """Return structural split state; cache only a verified Türkiye state."""
+        verified = self._phone_country_verified_near_target(target)
+        if verified:
+            self._phone_country_ready = True
+            return True
+        if self._phone_country_ready:
+            # React rerender or an earlier false-positive invalidated the cache.
+            self._phone_country_ready = False
+        return self._phone_prefix_selector_present_near_target(target)
+
+    @staticmethod
+    def _format_phone_for_widget(
+        answer: str,
+        *,
+        split_prefix: bool,
+        leading_zero: bool = False,
+    ) -> str:
+        digits = re.sub(r"\D", "", str(answer or ""))
+        if not digits:
+            return str(answer or "")
+
+        # Canonical Turkish subscriber digits.
+        if digits.startswith("90") and len(digits) >= 12:
+            subscriber = digits[2:]
+        elif digits.startswith("0") and len(digits) >= 11:
+            subscriber = digits[1:]
+        else:
+            subscriber = digits[-10:] if len(digits) >= 10 else digits
+
+        if split_prefix:
+            return ("0" + subscriber) if leading_zero else subscriber
+        return "+90" + subscriber
+
+    def _phone_candidates_for_target(
+        self,
+        target: Locator,
+        answer: str,
+    ) -> list[str]:
+        """Return deterministic phone formats in the site's most likely order."""
+        split = self._phone_has_separate_prefix_selector(target)
+        try:
+            state = target.evaluate(
+                r"""
+                node => ({
+                  placeholder: node.placeholder || '',
+                  pattern: node.getAttribute('pattern') || '',
+                  maxLength: Number(node.maxLength || 0),
+                  minLength: Number(node.minLength || 0),
+                  value: node.value || ''
+                })
+                """
+            ) or {}
+        except Exception:
+            state = {}
+
+        placeholder_digits = re.sub(
+            r"\D", "", str(state.get("placeholder") or "")
+        )
+        pattern = str(state.get("pattern") or "")
+        max_length = int(state.get("maxLength") or 0)
+
+        # Turkish local examples like 0501 234 56 78 are a strong signal that
+        # the widget expects the domestic trunk 0 after a separate +90 selector.
+        zero_hint = (
+            split
+            and (
+                (placeholder_digits.startswith("0") and len(placeholder_digits) >= 10)
+                or max_length == 11
+                or bool(re.search(r"\\?0.{0,6}\\d", pattern))
+            )
+        )
+
+        local = self._format_phone_for_widget(
+            answer, split_prefix=True, leading_zero=False
+        )
+        local_zero = self._format_phone_for_widget(
+            answer, split_prefix=True, leading_zero=True
+        )
+        international = self._format_phone_for_widget(
+            answer, split_prefix=False
+        )
+        international_digits = re.sub(r"\D", "", international)
+
+        if split:
+            ordered = (
+                [local_zero, local, international_digits]
+                if zero_hint
+                else [local, local_zero, international_digits]
+            )
+        else:
+            ordered = [international, international_digits, local_zero]
+
+        result: list[str] = []
+        for value in ordered:
+            if value and value not in result:
+                result.append(value)
+        return result

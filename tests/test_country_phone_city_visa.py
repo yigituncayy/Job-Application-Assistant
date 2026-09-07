@@ -21,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from engine_source import engine_source  # noqa: E402
 from app.external.local_engine.utils import (  # noqa: E402
     dial_code_of,
     find_option,
@@ -660,8 +661,7 @@ class RadioGroupStateTests(unittest.TestCase):
 
         js = (ROOT / "app" / "external" / "local_engine" / "js"
               / "extract_fields.js").read_text(encoding="utf-8")
-        engine_src = (ROOT / "app" / "external" / "local_engine"
-                      / "form_engine.py").read_text(encoding="utf-8")
+        engine_src = engine_source()
         reader = None
         for node in _ast.walk(_ast.parse(engine_src)):
             if isinstance(node, _ast.FunctionDef) and node.name == "_live_control_state":
@@ -774,8 +774,7 @@ class CoverLetterFirewallTests(unittest.TestCase):
         self.assertIn("COVER_LETTER", type(self).intents)
 
     def test_the_firewall_is_wired_into_plan_validation(self):
-        source = (ROOT / "app" / "external" / "local_engine"
-                  / "form_engine.py").read_text(encoding="utf-8")
+        source = engine_source()
         block = source[source.index("V108 COVER-LETTER FIREWALL."):][:1400]
         self.assertIn("COVER_LETTER_INTENTS", block)
         self.assertIn("return None", block, "a foreign intent must be refused")
@@ -925,8 +924,7 @@ class PhoneCountryPickerTests(unittest.TestCase):
         # into the phone box and destroyed a number filled correctly one step
         # earlier. The runtime test must now fall through to DOM adjacency
         # instead of refusing on the missing word.
-        source = (ROOT / "app" / "external" / "local_engine"
-                  / "form_engine.py").read_text(encoding="utf-8")
+        source = engine_source()
         block = source[source.index("ambiguous_phone_country = "):][:400]
         self.assertNotIn("token in context", block,
                          "the context requirement must be gone")

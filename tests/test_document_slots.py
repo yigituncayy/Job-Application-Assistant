@@ -31,8 +31,7 @@ import pytest
 from app.external.local_engine.form_engine import FormEngine
 from app.external.local_engine.models import DetectedField, FileBundle
 
-ENGINE_SOURCE = Path(FormEngine.__module__.replace(".", "/") + ".py")
-ENGINE_SOURCE = Path(__file__).resolve().parents[1] / ENGINE_SOURCE
+from engine_source import engine_source, find_script
 
 
 RESUME = Path("C:/Users/me/Desktop/Candidate_CV.pdf")
@@ -287,22 +286,8 @@ def test_a_control_without_an_accessible_name_does_not_override_the_step():
 # ---------------------------------------------------------------------------
 
 def _script(name: str, marker: str) -> str:
-    """Pull a JS string literal out of the engine source by its content.
-
-    Matching on a marker rather than a position, so moving the literal does not
-    silently test nothing.
-    """
-    tree = ast.parse(ENGINE_SOURCE.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and marker in node.value
-            # Docstrings quote these selectors too; a script is a function.
-            and "=>" in node.value
-        ):
-            return node.value
-    raise AssertionError(f"{name}: no script containing {marker!r}")
+    """Pull a JS string literal out of the engine source by its content."""
+    return find_script(marker)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

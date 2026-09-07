@@ -1,0 +1,357 @@
+"""Type-ahead text controls that commit only on a real suggestion.
+
+Split out of the single 13,756-line ``form_engine.py``. The methods are
+unchanged; only their address is new.
+"""
+
+from __future__ import annotations
+
+from .... import obs
+from ..ai.form_agent_v2 import classify_intent
+from ..models import DetectedField
+from ..utils import normalize_text
+from playwright.sync_api import Locator
+import re
+from .constants import FormEngineConstants
+
+
+class AutocompleteMixin(FormEngineConstants):
+    """Type-ahead text controls that commit only on a real suggestion."""
+
+    def _text_autocomplete_expected(self, target: Locator, field: DetectedField) -> bool:
+        """True for text controls that require committing a popup suggestion."""
+        semantic = self._semantic_profile_kind(field)
+        label = normalize_text(field.label)
+        intent = classify_intent(
+            field.label,
+            field.context_text,
+            kind=field.kind,
+            options=list(field.options or []),
+        )
+        searchable_intents = {
+            "REFERRAL_SOURCE", "AREA_OF_INTEREST", "PREFERRED_LOCATION",
+            "CURRENT_LOCATION", "LOCATION", "RESIDENCE_COUNTRY",
+            "RESIDENCE_COUNTRY_DETAIL", "CITIZENSHIP_COUNTRY",
+            "CITIZENSHIP_COUNTRY_DETAIL", "NATIONALITY",
+            "EDUCATION_SCHOOL", "EDUCATION_DEGREE_NAME",
+            "HIGHEST_EDUCATION", "EDUCATION_DISCIPLINE",
+        }
+        try:
+            attrs = target.evaluate(self._POPUP_SIGNAL_SCRIPT) or {}
+        except Exception:
+            attrs = {}
+        if semantic in {"first_name", "last_name", "full_name", "email", "phone", "linkedin"} and not (
+            attrs.get("auto") or attrs.get("owns")
+            or attrs.get("role") == "combobox"
+            or attrs.get("haspopup") in {"listbox", "true"}
+        ):
+            # A sibling's listbox in the surrounding form does not turn a
+            # plain identity input into a searchable picker.
+            return False
+        # A control that ADVERTISES a popup needs its suggestion committed,
+        # whatever its label says. Workday's "Type to Add Skills" is a
+        # multiselect that matched none of the intents above, so the engine
+        # typed "Microsoft 365" into it, never picked the row that appeared,
+        # and the widget still read "0 items selected" -- which the verifier
+        # correctly rejected, after which the field was skipped entirely.
+        # A Workday prompt advertises NOTHING: no role, no aria-haspopup, no
+        # aria-controls, no aria-autocomplete. Read live off the Flex form, its
+        # entire signature is placeholder="Search" plus a listbox that appears
+        # in its container when clicked. Degree, Field of Study, Skills,
+        # Languages and the phone country code are all that control, and all of
+        # them were typed into and left uncommitted.
+        placeholder = normalize_text(str(attrs.get("placeholder") or ""))
+        search_placeholder = placeholder in self._SEARCH_PLACEHOLDERS
+        advertises_popup = bool(
+            attrs.get("auto")
+            or attrs.get("multi")
+            or attrs.get("listbox")
+            or search_placeholder
+            or str(attrs.get("role") or "").casefold() == "combobox"
+            or str(attrs.get("haspopup") or "").casefold() in {"listbox", "true", "menu"}
+        )
+        if (
+            semantic not in {"city", "state", "street_address"}
+            and "location" not in label
+            and intent not in searchable_intents
+            and not advertises_popup
+        ):
+            return False
+        hint = normalize_text(" ".join(str(attrs.get(k) or "") for k in attrs))
+        # V108: AN INTENT IS NOT A POPUP.
+        #
+        # A plain <input type="text"> that advertises no listbox is answered by
+        # typing the answer, full stop. Ashby asks citizenship in such a box;
+        # NATIONALITY is in the searchable set, so the engine spent five
+        # spellings of Türkiye and ~15s on a suggestion list that does not
+        # exist, committed none of them, and left the value corrupted to 'T'
+        # for the answer guard to repair.
+        #
+        # Location controls keep the old allowance: Lever's city box queries on
+        # keystrokes and advertises nothing, and its answer is only real once a
+        # row is picked. Every other searchable intent must show a popup
+        # signal -- role, aria-autocomplete, a listbox, or a Search placeholder
+        # (Workday's prompts) -- before the alias hunt is worth a second.
+        return bool(
+            advertises_popup
+            or semantic in {"city", "state", "street_address"}
+            or "location" in label
+            or any(x in hint for x in ("autocomplete", "typeahead", "location", "select"))
+        )
+
+    def _autocomplete_search_terms(self, answer: str) -> list[str]:
+        """Search strings to try, most specific first.
+
+        Turkish forms are the reason for the folded variant: the profile holds
+        "Istanbul" while the widget lists "Istanbul, TUR" next to a Turkish
+        "Istanbul" spelled with a dotted capital I. Typing either spelling must
+        end up selecting the same row.
+        """
+        terms: list[str] = []
+
+        def add(value: str) -> None:
+            text = str(value or "").strip()
+            if text and text not in terms:
+                terms.append(text)
+
+        add(answer)
+        # A Turkish widget lists "İstanbul" while the profile says "Istanbul";
+        # the ASCII spelling matches no row there, so try the native one early.
+        try:
+            from app.external.local_engine.utils import turkish_spelling_variants
+
+            for variant in turkish_spelling_variants(answer):
+                add(variant)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_autocomplete_search_terms")
+        for alias in self._dropdown_aliases(answer):
+            add(alias)
+        folded = normalize_text(answer)
+        if folded:
+            add(folded.title())
+        first = re.split(r"[,/|]", str(answer or ""))[0].strip()
+        add(first)
+        for variant in (first, *terms[:1]):
+            head = variant.split()[0] if variant.split() else ""
+            if len(head) >= 4:
+                add(head)
+        return terms[:6]
+
+    @classmethod
+    def _split_search_term(cls, term: str) -> tuple[str, str]:
+        """Split into (assigned head, typed tail)."""
+        text = str(term or "")
+        if len(text) <= cls.AUTOCOMPLETE_FULL_TYPE_MAX:
+            return "", text
+        cut = len(text) - cls.AUTOCOMPLETE_TAIL_KEYS
+        return text[:cut], text[cut:]
+
+    def _type_keystrokes(self, target: Locator, text: str) -> bool:
+        """Send ``text`` as real key events, whatever the Playwright vintage."""
+        for method in ("press_sequentially", "type"):
+            action = getattr(target, method, None)
+            if action is None:
+                continue
+            try:
+                action(text, delay=self.AUTOCOMPLETE_KEY_DELAY_MS)
+                return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, f"_type_keystrokes.{method}")
+        return False
+
+    def _type_search_term(self, target: Locator, field: DetectedField, term: str) -> bool:
+        """Enter ``term`` as keystrokes and confirm the box really holds it.
+
+        ``Locator.fill()`` assigns the value and dispatches a single ``input``
+        event. A widget that queries on keystrokes never hears that, which is
+        exactly why a pasted city produced no suggestion list on Lever while a
+        typed one did: ``input#location-input`` searched, but only for text
+        that arrived through the keyboard.
+        """
+        try:
+            self._clear_text_control(field)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_type_search_term.clear")
+        try:
+            target.click(timeout=1500)
+        except Exception:
+            try:
+                target.focus(timeout=800)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_type_search_term.focus")
+                return False
+        try:
+            target.press("Control+A")
+            target.press("Delete")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_type_search_term.select_all")
+
+        head, tail = self._split_search_term(term)
+        if head:
+            try:
+                target.fill(head, timeout=900)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_type_search_term.head")
+        if not self._type_keystrokes(target, tail):
+            self._restore_search_text(target, term)
+            return False
+
+        # A half-typed box searches for the wrong city. Restore the intended
+        # text programmatically rather than leaving a truncated one behind.
+        try:
+            current = str(target.input_value(timeout=900) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_type_search_term.input_value")
+            return True
+        if normalize_text(current) == normalize_text(term):
+            return True
+        self._restore_search_text(target, term)
+        return False
+
+    def _restore_search_text(self, target: Locator, term: str) -> None:
+        try:
+            target.fill(term, timeout=900)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_restore_search_text")
+
+    def _nudge_autocomplete(self, target: Locator, term: str) -> bool:
+        """Ask a silent search box to query again without changing its text.
+
+        Deleting the last character and typing it back produces a fresh
+        keydown/input/keyup triple. This is the "click once more" case: the
+        box already reads the right city, but the widget never searched for it.
+        """
+        tail = str(term or "")[-1:]
+        if not tail:
+            return False
+        try:
+            target.click(timeout=1200)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_nudge_autocomplete.click")
+        try:
+            target.press("End")
+            target.press("Backspace")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_nudge_autocomplete.backspace")
+            return False
+        self.page.wait_for_timeout(120)
+        if self._type_keystrokes(target, tail):
+            return True
+        # The character never went back in; do not leave a truncated city.
+        self._restore_search_text(target, term)
+        return False
+
+    def _submit_search_term(self, target: Locator) -> bool:
+        """Press Enter to make a silent prompt run its query.
+
+        Workday's Skills prompt keeps showing the PREVIOUS search's rows until
+        the box is submitted: observed live on the Flex form, where typing a
+        new term left the old results on screen and one Enter replaced them.
+        Enter here only asks the widget to search -- it selects nothing, and
+        the caller still has to pick a row from what comes back.
+        """
+        try:
+            target.press("Enter", timeout=900)
+            self.page.wait_for_timeout(160)
+            return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_submit_search_term")
+            return False
+
+    def _commit_text_autocomplete(self, target: Locator, field: DetectedField, answer: str) -> bool:
+        """Type a location, WAIT for the suggestion list, then pick a real row.
+
+        V104. Every attempt now types its term as real keystrokes, the first
+        one included. Before this, attempt #0 trusted the ``fill()`` the caller
+        had already done and then waited 2.4s for a list the widget had never
+        been asked to build -- Lever's location box queries on keystrokes, so
+        the assigned value produced no suggestions and an unselected city was
+        left behind (``Current location: alan dolu/secili gorunmedi``).
+        """
+        if not self._text_autocomplete_expected(target, field):
+            return False
+
+        import time as _time
+
+        deadline = _time.monotonic() + (self.AUTOCOMPLETE_TOTAL_BUDGET_MS / 1000.0)
+        terms = self._autocomplete_search_terms(answer)
+        # A PLAIN BOX HAS NO SECOND SPELLING TO OFFER.
+        #
+        # City/State/street and anything labelled "location" enter this loop on
+        # their label alone, because Lever's city box really does query on
+        # keystrokes while advertising nothing. Jobvite's City is a bare
+        # <input type="text">: the engine typed Istanbul, waited 2.4s, nudged,
+        # pressed Enter into a form with a Submit button, waited again, then did
+        # the whole thing over for 'Istanbul' and two more spellings -- twelve
+        # seconds and an unrelated Enter keystroke to learn what the first
+        # search already knew. When nothing on the control advertises a popup,
+        # one empty search is the answer: the typed text stands.
+        advertises = self._control_advertises_popup(target)
+        for index, term in enumerate(terms):
+            self._check_cancelled()
+            if index and _time.monotonic() >= deadline:
+                # Six spellings against a widget that offers nothing is a
+                # minute of nothing. Leave the field to verification/repair.
+                print(f"      [AUTOCOMPLETE] {field.label[:60]}: arama bütçesi doldu")
+                break
+            if index:
+                print(f"      [AUTOCOMPLETE] {field.label[:60]}: '{term}' ile yeniden aranıyor")
+            self._type_search_term(target, field, term)
+
+            # A widget that advertises a popup is worth waiting on; one that
+            # advertises nothing is only here because its LABEL says "city".
+            # Lever's box answers in a few hundred ms, so 1.2s is a full
+            # chance -- and on a plain <input> it is the whole cost of asking.
+            options = self._wait_for_real_dropdown_options(
+                (2400 if index == 0 else 1600) if advertises else 1200
+            )
+            # The box reads correctly but the widget never searched. Retype the
+            # last character to fire its query once more. Worth one round on
+            # the first spellings only; past those the list is simply empty.
+            # Lever's box needs exactly this and advertises nothing, so the
+            # nudge stays on both paths; it is what a plain-looking control
+            # gets before we conclude it has no list to give.
+            if not options and index < 2:
+                if self._nudge_autocomplete(target, term):
+                    options = self._wait_for_real_dropdown_options(
+                        1600 if advertises else 1200
+                    )
+            # Still nothing: some prompts only query on Enter. Workday's Skills
+            # box is one, and without this the engine reads the previous
+            # search's rows -- or none at all -- and gives the field up.
+            if not options and advertises and self._submit_search_term(target):
+                options = self._wait_for_real_dropdown_options(1800)
+            if not options:
+                if not advertises:
+                    print(
+                        f"      [AUTOCOMPLETE] {field.label[:60]}: öneri listesi yok; "
+                        "yazılan değer kabul edildi"
+                    )
+                    return False
+                continue
+
+            # A LIST THAT IS OPEN IS NOT A LIST THAT HAS SEARCHED.
+            #
+            # Workday's "How Did You Hear About Us?" opens on its TOP LEVEL --
+            # Career Websites / Employee Referral / Job Sites -- and runs the
+            # typed query only when Enter is pressed; LinkedIn then appears as
+            # a row. The Enter was gated behind an EMPTY list, so a prompt that
+            # answered with three categories looked like a real list missing
+            # the answer: the engine tried every spelling of LinkedIn against
+            # three category names and left the field unanswered.
+            searched = False
+            for _ in range(2):
+                picked = self._pick_matching_option(target, answer, term, options)
+                if picked is not None:
+                    return picked
+                if searched or not advertises or not self._submit_search_term(target):
+                    break
+                searched = True
+                options = self._wait_for_real_dropdown_options(1800)
+                if not options:
+                    break
+                print(
+                    f"      [AUTOCOMPLETE] {field.label[:60]}: arama Enter ile "
+                    f"çalıştırıldı; {len(options)} satır"
+                )
+        return False

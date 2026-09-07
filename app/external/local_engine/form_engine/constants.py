@@ -1,0 +1,427 @@
+"""Class-level vocabularies, regexes and injected scripts.
+
+Every mixin inherits this, so a constant is written once and read from
+wherever it is needed -- including from a @classmethod called on a single
+mixin rather than on the composed engine.
+"""
+
+from __future__ import annotations
+
+import re
+from .common import (
+    _MONTH_NAMES,
+)
+
+
+class FormEngineConstants:
+    """The vocabularies and injected scripts the mixins share."""
+
+    #: Captions a control writes on its own answer buttons. They travel in the
+    #: same context text as the question and must never become the label.
+    _ANSWER_CAPTION_WORDS = {
+        "yes", "no", "evet", "hayir", "ja", "nee", "nein", "oui", "non",
+        "si", "sim", "nao", "tak", "ano", "ne", "kylla", "ei", "true",
+        "false", "select", "select one", "choose", "choose one", "sec",
+        "seciniz", "auswahlen", "select an option", "n a", "na",
+    }
+
+    #: Month names in the languages these forms use, normalised.
+    _MONTH_NAMES = {
+        "january", "february", "march", "april", "may", "june", "july",
+        "august", "september", "october", "november", "december",
+        "januar", "februar", "marz", "april", "mai", "juni", "juli",
+        "august", "september", "oktober", "november", "dezember",
+        "ocak", "subat", "mart", "nisan", "mayis", "haziran", "temmuz",
+        "agustos", "eylul", "ekim", "kasim", "aralik",
+        "janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet",
+        "aout", "septembre", "octobre", "novembre", "decembre",
+        "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+        "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+        "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno",
+        "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre",
+        # Abbreviated forms. The captured failure that motivated this whole
+        # check reported `seçenekler=['Jan...`, so the full-name set alone did
+        # not match the very case it was written for. Most pickers render the
+        # short form; a few append a period.
+        "jan", "feb", "mar", "apr", "may", "jun",
+        "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+        "oca", "sub", "nis", "haz", "tem", "agu", "eyl", "eki", "kas", "ara",
+        "mrz", "mai", "okt", "dez",
+        "janv", "fevr", "avr", "juin", "juil", "aou", "dec",
+    }
+
+    #: The parts of a composite phone widget, and the words each answers to.
+    #: Only the subscriber number is "phone:number"; every other part is its
+    #: own question with its own answer.
+    _PHONE_PART_WORDS: dict[str, tuple[str, ...]] = {
+        "country": (
+            "country phone code", "country code", "phone code", "dial code",
+            "calling code", "area code", "phone prefix", "prefix",
+            "telefonvorwahl", "landervorwahl", "laendervorwahl", "vorwahl",
+            "ulke kodu", "alan kodu", "indicatif", "prefijo", "prefisso",
+        ),
+        "device_type": (
+            "phone device type", "device type", "phone type", "type of phone",
+            "telefontyp", "telefon turu", "telefon tipi", "tipo de telefono",
+        ),
+        "extension": (
+            "phone extension", "extension", "durchwahl", "dahili", "poste",
+            "extensao", "interno",
+        ),
+    }
+
+    #: Controls a value can be forced back into without opening a widget.
+    _TEXT_LIKE_KINDS = {"text", "email", "tel", "url", "number", "textarea", "date"}
+
+    #: How a form spells "I would rather not say". A control sitting on one of
+    #: these was not necessarily answered -- JazzHR ships its EEO selects with
+    #: "Decline to answer" preselected.
+    _DECLINE_VALUE_MARKERS = (
+        "decline to", "prefer not", "rather not", "do not wish", "don t wish",
+        "do not want to answer", "don t want to answer", "not disclosed",
+        "choose not to", "keine angabe",
+    )
+
+    _PLACEHOLDER_RX = re.compile(
+        r"^[\s\-–—_:*]*("
+        r"select( one| an option)?|choose( one| an option)?|please select|"
+        r"pick( one)?|no selection|none selected|--+|"
+        # JazzHR's questionnaire selects sit on "-- No answer --" and its
+        # citizenship select on "No answer". Both counted as real answers, so
+        # four required questions were never asked and the coverage gate
+        # declared the form clean.
+        r"no answer|no response|not answered|no selection made|nothing selected|"
+        r"enter [a-z ]{0,24}(here)?|type [a-z ]{0,24}(here)?|"
+        r"your [a-z ]{0,24}(here)?|"
+        r"bitte (w[aä]hlen|ausw[aä]hlen)|ausw[aä]hlen|"
+        r"s[eé]lectionner|choisir|seleccionar|selecciona|"
+        r"seleziona|selecteer|kies|wybierz|v[aä]lj|v[aæ]lg|"
+        r"se[cç]iniz|se[cç]im yap[iı]n[iı]z|l[uü]tfen se[cç]"
+        r")[\s\-–—_:*.]*$",
+        re.I,
+    )
+
+    #: Words that identify a cover-letter surface in any of the supported
+    #: application languages. Shared by the field test and the rescue guard.
+    COVER_LETTER_MARKERS: tuple[str, ...] = (
+        "cover letter", "motivation letter", "motivation statement",
+        "why are you interested", "why you are interested",
+        "why do you want to join", "why would you like to join",
+        "interest in joining", "why are you applying", "why this role",
+        "anschreiben", "motivationsschreiben", "lettre de motivation",
+        "lettera di presentazione", "carta de presentacion",
+        "motivatiebrief", "list motywacyjny", "motiveret ansogning",
+        "personligt brev", "on yazi", "niyet mektubu",
+    )
+
+    #: A phone DEVICE-TYPE picker, which Workday labels "Phone Number" just
+    #: like the number box beside it. The engine tried to select 5301234566
+    #: among ["Select One", "Mobile", "Telephone", "VoIP"] and stopped the run
+    #: for manual intervention on a field whose answer is one word.
+    _PHONE_TYPE_WORDS = frozenset({
+        "mobile", "cell", "cell phone", "cellular", "home", "home phone",
+        "work", "work phone", "business", "telephone", "landline", "land line",
+        "voip", "fax", "pager", "mobil", "festnetz", "privat", "geschaftlich",
+        "cep", "ev",
+    })
+
+    #: Facts that are a piece of TEXT. A tick box asking "I have a preferred
+    #: name" is a claim about the applicant, not a place to put one: the
+    #: engine wrote "Yigit" into it on a live Workday form, which ticked the
+    #: box and opened a preferred-name section nobody had asked for.
+    _TEXT_ONLY_PROFILE_FACTS = frozenset({
+        "first_name", "last_name", "full_name", "middle_name", "preferred_name",
+        "email", "phone", "linkedin_url", "website", "street_address", "postal_code",
+        "date_of_birth", "professional_title",
+    })
+
+    #: What a language row calls its own skill columns. Workday splits one
+    #: language into Comprehension / Overall / Reading / Speaking / Writing and
+    #: names NONE of them "proficiency" -- so the deterministic resolver never
+    #: recognised them, every column went to the model, and the model answered
+    #: "5 - Fluent" for a language the record grades A1.
+    _LANGUAGE_SKILL_LABELS: frozenset[str] = frozenset({
+        "comprehension", "overall", "reading", "speaking", "writing",
+        "listening", "understanding", "spoken", "written",
+        "leseverstehen", "sprechen", "schreiben", "horverstehen",
+        "okuma", "yazma", "konusma", "anlama",
+    })
+
+    #: Which half of a split date a control is, from its own label.
+    _DATE_SECTION_WORDS: dict[str, tuple[str, ...]] = {
+        "month": ("month", "mm", "monat", "mois", "mese", "mes", "maand", "ay"),
+        "year": ("year", "yyyy", "jahr", "annee", "année", "anno", "ano", "jaar", "yil", "yıl"),
+        "day": ("day", "dd", "tag", "jour", "giorno", "dia", "dag", "gun", "gün"),
+    }
+
+    #: What a repeatable section's heading says, and what proves a button
+    #: belongs to a DIFFERENT one. Workday renders Work Experience, Education,
+    #: Languages and Skills as four empty sections whose only control is a bare
+    #: "Add" -- so a matcher that looks for the words "Add education", or that
+    #: needs an existing control to anchor on, finds nothing at all and the
+    #: applicant's degree and languages are never entered.
+    _REPEATABLE_SECTION_WORDS: dict[str, tuple[str, str]] = {
+        "work_history": (
+            r"work experience|employment history|work history|professional experience"
+            r"|add(?: another)? position"
+            r"|career history|berufserfahrung|werkervaring|experiencia laboral"
+            r"|experiencia profesional|experience professionnelle|esperienza lavorativa",
+            r"education|school|degree|university|language|skill|certification|referen",
+        ),
+        "education": (
+            r"education|school|university|degree|academic|ausbildung|bildung"
+            r"|opleiding|formacion|formacao|educacao|scolarite|istruzione|formazione",
+            r"work experience|employment|work history|language|skill|certification|referen",
+        ),
+        "languages": (
+            r"language|proficiency|sprachen|sprachkenntnisse|talen|idiomas|langues"
+            r"|lingue|diller",
+            r"work experience|employment|education|school|degree|skill|certification",
+        ),
+    }
+
+    #: One JS pass: every visible Add-ish button, walked up to its own section
+    #: heading. The work-history expander proved the approach on a live
+    #: Workday form; education and languages had their own weaker matchers and
+    #: found nothing.
+    _SECTION_ADD_JS = r"""
+        ({section, wanted, forbidden}) => {
+          const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+          const norm=v=>clean(v).normalize('NFKD').replace(/[̀-ͯ]/g,'').toLowerCase();
+          const visible=el=>{
+            if(!el) return false;
+            const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+            return r.width>2 && r.height>2 && s.display!=='none'
+              && s.visibility!=='hidden' && !el.disabled
+              && el.getAttribute('aria-disabled')!=='true';
+          };
+          const wantedRx=new RegExp(wanted,'i');
+          const forbiddenRx=new RegExp(forbidden,'i');
+          const addRx=/^(?:\+\s*)?(?:add|add another|add more|hinzufugen|hinzufügen|toevoegen|ajouter|aggiungi|anadir|anadir otro|agregar|adicionar|dodaj|ekle|lagg till|lägg till|legg til|tilfoj|tilføj|lisaa|lisää)(?:\s+.{0,40})?$/i;
+          const app=document.querySelector('[data-eaa-application-root="1"]')||document;
+          app.querySelectorAll(`[data-eaa-repeat-add="${section}"]`)
+            .forEach(el=>el.removeAttribute('data-eaa-repeat-add'));
+          const buttons=[...app.querySelectorAll(
+            'button,[role="button"],input[type="button"],a'
+          )].filter(visible);
+          for(const button of buttons){
+            const own=clean(
+              button.innerText||button.value||button.getAttribute('aria-label')
+              ||button.getAttribute('title')||''
+            );
+            if(!addRx.test(own)) continue;
+            // A button that names its own section decides immediately.
+            const ownNorm=norm(own);
+            if(wantedRx.test(ownNorm) && !forbiddenRx.test(ownNorm)){
+              button.setAttribute('data-eaa-repeat-add',section);
+              return true;
+            }
+            let node=button.parentElement;
+            for(let depth=0;node&&depth<8;depth++,node=node.parentElement){
+              const headings=clean([...(node.querySelectorAll?.(
+                'h1,h2,h3,h4,h5,h6,legend,[class*="heading" i],[class*="section-title" i],[class*="title" i]'
+              )||[])].slice(0,6).map(el=>el.innerText||el.textContent||'').join(' '));
+              const probe=norm(headings||clean(node.innerText||node.textContent||'').slice(0,600));
+              if(!probe) { if(node.matches?.('form,[data-eaa-application-root]')) break; continue; }
+              if(wantedRx.test(probe)){
+                // The nearest heading wins: an ancestor wide enough to contain
+                // another section's heading is not this button's owner.
+                if(forbiddenRx.test(probe)) break;
+                button.setAttribute('data-eaa-repeat-add',section);
+                return true;
+              }
+              if(forbiddenRx.test(probe)) break;
+              if(node.matches?.('form,[data-eaa-application-root]')) break;
+            }
+          }
+          return false;
+        }
+    """
+
+    #: JS to install a mutation counter once per document. The attribute filter
+    #: deliberately omits our own data-eaa-* tags, so extraction cannot
+    #: invalidate its own cache.
+    _DOM_SIGNATURE_JS = r"""
+        () => {
+          if (window.__eaaMutations === undefined) {
+            window.__eaaMutations = 0;
+            try {
+              new MutationObserver(records => {
+                window.__eaaMutations += records.length;
+              }).observe(document.documentElement, {
+                childList: true, subtree: true, characterData: true,
+                attributes: true,
+                attributeFilter: ['value', 'disabled', 'aria-invalid', 'hidden',
+                                  'style', 'class', 'required', 'aria-expanded',
+                                  'selected', 'checked', 'aria-checked'],
+              });
+            } catch (e) { window.__eaaMutations = -1; }
+          }
+          // Values must be part of the signature. React writes a control's
+          // value as a PROPERTY, which fires no attribute mutation, so a
+          // counter alone would happily serve a cached "this field is empty"
+          // after the engine had just filled it. A digest of the live values
+          // is the only honest way to notice.
+          let digest = 0;
+          const controls = document.querySelectorAll('input,select,textarea');
+          for (let i = 0; i < controls.length; i++) {
+            const el = controls[i];
+            const state = (el.value || '') + '|' + (el.checked ? 1 : 0)
+              + '|' + (el.selectedIndex === undefined ? '' : el.selectedIndex)
+              + '|' + (el.getAttribute('aria-invalid') || '');
+            for (let k = 0; k < state.length; k++) {
+              digest = (digest * 31 + state.charCodeAt(k)) | 0;
+            }
+            digest = (digest * 131 + i) | 0;
+          }
+          return [String(location.href), window.__eaaMutations,
+                  controls.length
+                    + document.querySelectorAll('button').length,
+                  digest];
+        }
+    """
+
+    #: WHAT A CONSENT LOOKS LIKE ONCE IT HAS BEEN GIVEN.
+    #:
+    #: SuccessFactors answers an accepted data-privacy statement by writing
+    #: "Data privacy statement has been accepted." beside the link that opened
+    #: it. Nothing else changes -- the hidden `fbclc_dpcsId` holds the
+    #: statement's id (241) before AND after, so it is not a receipt.
+    #:
+    #: These are COMPLETED statements, never invitations: the opener itself
+    #: reads "Click to read and accept the data privacy statement", so a bare
+    #: /accept/ would read the invitation as proof it had been done.
+    _CONSENT_RECEIPT_JS = r"""
+      /(has been accepted|have been accepted|was accepted|you have accepted
+        |already accepted|accepted on|acceptance recorded
+        |wurde akzeptiert|akzeptiert am|wurde angenommen
+        |a ete accepte|a été accepté|accepte le|accepté le
+        |ha sido aceptado|aceptado el|fue aceptado
+        |e stato accettato|è stato accettato|accettato il
+        |is geaccepteerd|geaccepteerd op
+        |kabul edildi|kabul edilmistir|kabul edilmiştir|onaylandi|onaylandı)/i
+    """
+
+    #: Menu items that reveal a real file input. A "+" tile on SuccessFactors
+    #: opens a small menu and only then mounts the input; the tagged element the
+    #: engine was holding is gone by that point.
+    _UPLOAD_MENU_TEXT = (
+        "upload from device", "upload from computer", "upload a file",
+        "from device", "from computer", "browse", "choose file", "select file",
+        "cihazdan yukle", "dosya sec", "vom gerat hochladen", "datei auswahlen",
+        "telecharger depuis", "choisir un fichier", "subir desde", "elegir archivo",
+    )
+
+
+    #: A box whose placeholder is the word "search" filters a list; it does not
+    #: take free text. Workday gives its prompts no other clue at all.
+    _SEARCH_PLACEHOLDERS = frozenset({
+        "search", "ara", "arama", "aramak", "suche", "suchen", "rechercher",
+        "recherche", "buscar", "busqueda", "cerca", "ricerca", "zoeken",
+        "szukaj", "wyszukaj", "hledat", "sok", "sök", "søk", "haku", "hae",
+        "otsi", "meklet", "paieska", "cauta", "keres", "search here",
+        "type to search", "start typing", "search or select",
+    })
+
+    #: What a control tells us about a suggestion list it may open. Read once
+    #: per decision; both the "should I hunt?" and the "should I stop?" checks
+    #: below run off this same snapshot.
+    _POPUP_SIGNAL_SCRIPT = (
+        "el=>({role:String(el.getAttribute('role')||''),"
+        "auto:String(el.getAttribute('aria-autocomplete')||''),"
+        "haspopup:String(el.getAttribute('aria-haspopup')||''),"
+        "expanded:String(el.getAttribute('aria-expanded')||''),"
+        "cls:String(el.className||''),"
+        "owns:String(el.getAttribute('aria-controls')||el.getAttribute('aria-owns')||''),"
+        "multi:String(el.closest('[data-automation-id*=\"multiselect\" i],"
+        "[class*=\"multiselect\" i],[class*=\"multi-select\" i]')?'1':''),"
+        "placeholder:String(el.getAttribute('placeholder')||''),"
+        "listbox:String((()=>{let n=el;for(let i=0;i<5&&n;i++,n=n.parentElement){"
+        "if(n.querySelector?.('[role=\"listbox\"],[data-automation-id*=\"promptOption\" i],"
+        "[data-automation-id=\"promptSearch\"]'))return '1';}return '';})())})"
+    )
+
+    #: Rows a suggestion list shows while it has nothing to offer yet.
+    _DROPDOWN_PLACEHOLDER_RX = re.compile(
+        r"^(loading|searching|please wait|working|no results?|no options?|"
+        r"no items?|no data|keine (?:eintrage|einträge|ergebnisse)|"
+        r"no matches?|nothing found|type to search|start typing|"
+        r"aranyor|araniyor|yukleniyor|sonuc yok|sonuclar yok|"
+        r"laden|suche|chargement|cargando|caricamento)\b",
+        re.I,
+    )
+
+    #: Keystroke pacing for a search box: slow enough that a per-key handler
+    #: and its debounce both get to run before the next key lands, cheap enough
+    #: that a 13-character city costs 0.7s.
+    AUTOCOMPLETE_KEY_DELAY_MS = 55
+
+    #: Whole-field ceiling for the spelling ladder. Each spelling costs a
+    #: keystroke burst plus a wait for rows, so an unanswerable widget must
+    #: not be allowed to spend a minute proving it.
+    AUTOCOMPLETE_TOTAL_BUDGET_MS = 12000
+
+    #: Above this length only the tail is typed. A 60-character street address
+    #: does not need 60 key events to make a search box query: the widget reads
+    #: the input's whole value when the last keystroke lands.
+    AUTOCOMPLETE_FULL_TYPE_MAX = 16
+    AUTOCOMPLETE_TAIL_KEYS = 3
+
+    #: Süpürme sınırları. Uzun ülke listeleri ~250 satır; 0.12'lik adım
+    #: yaklaşık 8-9 ekran demek ve tipik bir listeyi tamamen kapsıyor.
+    SWEEP_STEP_RATIO = 0.12
+    SWEEP_MAX_STEPS = 12
+    SWEEP_BUDGET_MS = 3500
+
+
+    #: Documents a whole application STEP can be dedicated to, in the
+    #: languages the supported boards ship. Ordered so that a compound phrase
+    #: is tested before the bare word it contains.
+    DOCUMENT_SLOT_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("cover", (
+            "cover letter", "coverletter", "cover-letter",
+            "motivation letter", "motivationletter", "motivation statement",
+            "anschreiben", "motivationsschreiben", "lettre de motivation",
+            "lettera di presentazione", "carta de presentacion",
+            "carta de motivacion", "motivatiebrief", "list motywacyjny",
+            "personligt brev", "motivationsbrev", "on yazi", "niyet mektubu",
+        )),
+        ("photo", (
+            "profile photo", "profile picture", "profilephoto", "headshot",
+            "passport photo", "candidate photo", "profilfoto", "photo", "foto",
+        )),
+        ("resume", (
+            "curriculum vitae", "lebenslauf", "ozgecmis", "resume", "cv",
+        )),
+    )
+
+    _PAGE_HEADING_JS = r"""
+    () => {
+      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+      const visible=el=>{
+        if(!el) return false;
+        const s=getComputedStyle(el), r=el.getBoundingClientRect();
+        return s.display!=='none' && s.visibility!=='hidden'
+          && r.width>0 && r.height>0;
+      };
+      const nodes=[...document.querySelectorAll(
+        'h1,h2,[role="heading"][aria-level="1"]'
+      )];
+      for(const el of nodes){
+        if(!visible(el)) continue;
+        const text=clean(el.innerText||el.textContent||'');
+        if(text && text.length<=160) return text;
+      }
+      return '';
+    }
+    """
+
+    #: A heading has to ASK for the document, not merely contain its name.
+    #: Without this, the h1 of a photography advert ("Senior Photo Editor")
+    #: reads as a photo-upload step and blocks the CV on an ordinary form.
+    _DOCUMENT_REQUEST_WORDS: tuple[str, ...] = (
+        "upload", "attach", "add", "confirm", "provide", "choose", "select",
+        "drag", "drop", "share", "include", "your", "please", "hochladen",
+        "hinzufugen", "bestatigen", "ihren", "ihre", "deine", "votre",
+        "telecharger", "ajouter", "tu ", "su ", "yukle", "ekle",
+    )

@@ -1,0 +1,852 @@
+"""The per-field AI agent: observation, plan, policy gate.
+
+Split out of the single 13,756-line ``form_engine.py``. The methods are
+unchanged; only their address is new.
+"""
+
+from __future__ import annotations
+
+from .... import obs
+from ..ai.form_agent_v2 import STRUCTURED_KINDS
+from ..ai.form_agent_v2 import action_compatible
+from ..ai.form_agent_v2 import classify_intent
+from ..ai.form_agent_v2 import dependency_hint
+from ..ai.form_agent_v2 import is_boolean_intent
+from ..ai.form_agent_v2 import plan_from_profile_object
+from ..ai.form_agent_v2 import semantic_compatible
+from ..models import DetectedField
+from ..utils import find_option
+from ..utils import normalize_text
+from dataclasses import replace
+from datetime import date
+from typing import Any
+import re
+from .common import (
+    COVER_LETTER_INTENTS,
+    _MONTH_NAMES,
+)
+from .constants import FormEngineConstants
+
+from .answers import AnswerSelectionMixin
+
+
+class FieldAgentMixin(FormEngineConstants):
+    """The per-field AI agent: observation, plan, policy gate."""
+
+    @staticmethod
+    def _agent_option_semantic_key(field: DetectedField) -> str:
+        return "semantic:" + "|".join((
+            normalize_text(field.label),
+            normalize_text(field.kind),
+        ))
+
+    @staticmethod
+    def _agent_options_need_probe(field: DetectedField) -> bool:
+        if field.kind not in STRUCTURED_KINDS:
+            return False
+        options = [str(x).strip() for x in list(field.options or []) if str(x).strip()]
+        meaningful = [
+            x for x in options
+            if normalize_text(x) not in {
+                "select", "select one", "select an option", "choose one",
+                "please select", "selecteer een optie", "kies een optie",
+            }
+            and not AnswerSelectionMixin._is_stepper_pseudo_option(x)
+        ]
+        # Never click a radio/checkbox merely to observe it: that would mutate
+        # the application before a decision. Native/custom dropdowns are safe to
+        # open and close without selecting an option.
+        return field.kind in {"select", "combobox"} and len(meaningful) < 2
+
+    def _discover_live_options(self, field: DetectedField) -> list[str]:
+        """Open ONLY the current structured control and read visible options.
+
+        This is observation, not decision/execution: no option is clicked.  The
+        old engine frequently sent ``options=[]`` to AI for React/MUI/WIZ
+        comboboxes, making even a perfect model unable to know that ``Other``
+        existed.  V66 gives the planner the browser's real choices first.
+        """
+        if field.kind not in STRUCTURED_KINDS:
+            return list(field.options or [])
+        cache_key = f"{field.fingerprint}:{normalize_text(field.value)}"
+        semantic_key = self._agent_option_semantic_key(field)
+        cached = (
+            self._agent_live_option_cache.get(cache_key)
+            or self._agent_live_option_cache.get(semantic_key)
+        )
+        if cached:
+            return list(cached)
+
+        target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+        if not target.count():
+            return list(field.options or [])
+
+        options: list[str] = []
+        # Native select/radio values are cheap and should not be opened.
+        try:
+            tag = str(target.evaluate("el => String(el.tagName||'').toLowerCase()") or "")
+        except Exception:
+            tag = ""
+        if tag == "select":
+            try:
+                options = [str(x).strip() for x in target.locator("option").all_text_contents() if str(x).strip()]
+            except Exception:
+                options = []
+        elif field.kind in {"radio", "checkbox_group"} and field.options:
+            options = list(field.options)
+        else:
+            try:
+                target_meta = dict(target.evaluate(
+                    r"""
+                    el => {
+                      const r=el.getBoundingClientRect();
+                      const ids=[el.getAttribute('aria-controls'),el.getAttribute('aria-owns')]
+                        .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean);
+                      return {ids,x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};
+                    }
+                    """
+                ) or {})
+            except Exception:
+                target_meta = {}
+            try:
+                target.scroll_into_view_if_needed(timeout=700)
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_discover_live_options")
+            opened = False
+            try:
+                target.click(force=True, timeout=1000)
+                opened = True
+            except Exception:
+                try:
+                    target.press("Space", timeout=650)
+                    opened = True
+                except Exception:
+                    opened = False
+            if opened:
+                try:
+                    self.page.wait_for_timeout(80)
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_discover_live_options")
+                try:
+                    rows = self._scope.evaluate(
+                        r"""
+                        meta => {
+                          const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                          const visible=el=>{
+                            if(!el) return false;
+                            const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                            return r.width>2 && r.height>2 && s.display!=='none'
+                              && s.visibility!=='hidden' && Number(s.opacity||1)>0;
+                          };
+                          // A LIST OF WHAT YOU ALREADY CHOSE IS NOT A MENU.
+                          //
+                          // Workday renders a committed multiselect answer as
+                          // <ul role="listbox" data-automation-id="selectedItemList">
+                          //   <div role="option" data-automation-id="selectedItem">
+                          // -- the same two roles a real popup uses. That list
+                          // sits beside its input, so the proximity score below
+                          // handed the Phone Number box the country code's own
+                          // chip: the engine then looked for 5301234566 among
+                          // ['Türkiye (+90)'] and stopped the application for a
+                          // human. Every multiselect does this (react-select
+                          // multiValue, Ant selection-item); the honest signal
+                          // is the word the author used, "selected".
+                          const CHOSEN='[data-automation-id*="selectedItem" i],'
+                            +'[class*="selectedItem" i],[class*="selected-item" i],'
+                            +'[class*="multiValue" i],[class*="multi-value" i],'
+                            +'[class*="selection-item" i]';
+                          const alreadyChosen=el=>{
+                            if(!el) return false;
+                            try{ return !!(el.matches?.(CHOSEN) || el.closest?.(CHOSEN)); }
+                            catch(_){ return false; }
+                          };
+                          const containers=[...document.querySelectorAll(
+                            '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],'
+                            +'[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
+                            +'[class*="menu-list" i],[class*="autocomplete" i]'
+                          )].filter(el=>visible(el) && !alreadyChosen(el));
+                          const ids=new Set((meta?.ids||[]).map(String));
+                          const referenced=containers.filter(el=>el.id && ids.has(el.id));
+                          let roots=referenced;
+                          if(!roots.length && meta && Number.isFinite(meta.bottom)){
+                            const scored=containers.map(el=>{
+                              const r=el.getBoundingClientRect();
+                              const overlap=Math.max(0, Math.min(r.right,meta.right)-Math.max(r.left,meta.x));
+                              const xRatio=overlap/Math.max(1,Math.min(r.width,meta.width));
+                              const vertical=Math.min(Math.abs(r.top-meta.bottom),Math.abs(r.bottom-meta.y));
+                              const near=vertical<=Math.max(240,innerHeight*.35);
+                              const score=(xRatio*1000)+(near?500:0)-vertical;
+                              return {el,score};
+                            }).filter(row=>row.score>100);
+                            scored.sort((a,b)=>b.score-a.score);
+                            if(scored.length) roots=[scored[0].el];
+                          }
+                          // Fail closed: global document options can belong to
+                          // a different open dropdown and must never be merged.
+                          if(!roots.length) return [];
+                          const out=[];
+                          const seen=new Set();
+                          for(const root of roots.slice(0,1)){
+                            const nodes=[...root.querySelectorAll(
+                              '[role="option"],[role="menuitemradio"],[role="menuitem"],'
+                              +'[data-value],li,[class*="option" i]'
+                            )].filter(visible);
+                            for(const node of nodes){
+                              if(alreadyChosen(node)) continue;
+                              const t=clean(node.innerText||node.textContent||node.getAttribute('aria-label'));
+                              if(!t || t.length>180) continue;
+                              const n=t.toLowerCase();
+                              if(seen.has(n)) continue;
+                              seen.add(n); out.push(t);
+                            }
+                          }
+                          return out;
+                        }
+                        """,
+                        target_meta,
+                    ) or []
+                    options = [str(x).strip() for x in rows if str(x).strip()]
+                except Exception:
+                    options = []
+                try:
+                    self.page.keyboard.press("Escape")
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_discover_live_options")
+
+        # Merge extractor options first, then live observations, keeping order.
+        merged: list[str] = []
+        seen: set[str] = set()
+        for item in [*list(field.options or []), *options]:
+            raw = str(item or "").strip()
+            key = normalize_text(raw)
+            if raw and key and key not in seen and not self._is_stepper_pseudo_option(raw):
+                seen.add(key)
+                merged.append(raw)
+        if merged:
+            self._agent_live_option_cache[cache_key] = merged
+            self._agent_live_option_cache[semantic_key] = merged
+            if len(merged) != len(list(field.options or [])):
+                print(f"      [FORM-AGENT] live options discovered: {field.label[:80]} -> {len(merged)}")
+        return merged
+
+    @classmethod
+    def _is_calendar_part(cls, options: list[str]) -> str:
+        """Return "month", "year" or "" for a date-picker's own control.
+
+        A calendar renders its month and year pickers as ordinary selects. The
+        engine saw one of them as the question's answer control and wrote
+        "Immediately" into a list of month names - the question itself ("When
+        are you available to start working with us?") is answered by clicking a
+        day, not by typing into the widget's furniture.
+        """
+        values = [normalize_text(str(x)) for x in (options or []) if str(x).strip()]
+        if len(values) < 4:
+            return ""
+        months = sum(1 for value in values if value in cls._MONTH_NAMES)
+        if months >= max(4, int(len(values) * 0.6)):
+            return "month"
+        years = sum(
+            1 for value in values
+            if value.isdigit() and 1900 <= int(value) <= 2100
+        )
+        if years >= max(4, int(len(values) * 0.8)):
+            return "year"
+        return ""
+
+    def _dial_option_plan(self, intent: str, options: list[str]) -> dict[str, Any] | None:
+        """Answer a dial-code picker with the applicant's own calling code."""
+        try:
+            from .utils import dial_code_of, looks_like_dial_option_list
+
+            if not looks_like_dial_option_list(options):
+                return None
+            personal = dict(self.profile_data.get("personal") or {}) if self.profile_data else {}
+            wanted = "".join(
+                ch for ch in str(personal.get("phone_country_code") or "") if ch.isdigit()
+            )
+            if not wanted:
+                return None
+            for option in options:
+                code = "".join(ch for ch in str(dial_code_of(option) or "") if ch.isdigit())
+                if code and code == wanted:
+                    print(
+                        f"      [DIAL-PICKER] ülke kutusu dial kodu listesi; "
+                        f"seçilen: {option[:40]}"
+                    )
+                    return {
+                        "status": "planned", "intent": intent,
+                        "action": "select_option", "value": option,
+                        "confidence": 0.99,
+                        "grounding_keys": ["personal.phone_country_code"],
+                        "short_reason": "dial-code picker answered with the applicant's code",
+                    }
+        except Exception:  # noqa: BLE001 - fall back to the country path
+            return None
+        return None
+
+    def _agent_prepare_field(self, field: DetectedField) -> DetectedField:
+        # Oracle/Hermes and several legacy ATSs put our extraction marker on a
+        # visual wrapper while the actual native <select> lives just inside it.
+        # Rebind ownership before option discovery; otherwise the planner sees
+        # options=[] and an LLM is forced to guess a country/instruction.
+        prepared = field
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            rebound_native = bool(target.count() and target.evaluate(
+                r"""
+                node => {
+                  if(node.matches?.('input,textarea,select')) return false;
+                  const visible=el=>{
+                    if(!el) return false;
+                    const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                    return r.width>2&&r.height>2&&s.display!=='none'&&s.visibility!=='hidden';
+                  };
+                  const key=node.getAttribute('data-eaa-field');
+                  if(!key) return false;
+                  let candidates=[...(node.querySelectorAll?.('select')||[])].filter(visible);
+                  if(candidates.length!==1){
+                    const root=node.closest?.(
+                      'label,fieldset,[role="group"],[class*="question" i],'
+                      +'[class*="field" i],[class*="form-group" i],div'
+                    );
+                    candidates=[...(root?.querySelectorAll?.('select')||[])].filter(visible);
+                  }
+                  if(candidates.length!==1) return false;
+                  node.removeAttribute('data-eaa-field');
+                  candidates[0].setAttribute('data-eaa-field',key);
+                  return true;
+                }
+                """
+            ))
+            if rebound_native:
+                prepared = replace(field, kind="select")
+                print(f"      [FORM-AGENT] structural rebind: wrapper -> native select ({field.label[:80]})")
+        except Exception:
+            prepared = field
+
+        # Some ATS libraries expose a visual combobox as an <input type=text>.
+        # Promote it structurally before deciding whether options need probing.
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if target.count() and prepared.kind == "text":
+                role = normalize_text(str(target.get_attribute("role") or ""))
+                popup = normalize_text(str(target.get_attribute("aria-haspopup") or ""))
+                controls = str(target.get_attribute("aria-controls") or "").strip()
+                expanded = str(target.get_attribute("aria-expanded") or "").casefold()
+                if role == "combobox" or popup in {"listbox", "menu"} or controls or expanded in {"true", "false"}:
+                    prepared = replace(prepared, kind="combobox")
+                    print(f"      [FORM-AGENT] structural promotion: text -> combobox ({field.label[:80]})")
+        except Exception:
+            prepared = field
+
+        # Micro1-style counters expose their +/- buttons as list/menu items.
+        # They are numeric controls, not two answer choices. Rebind the field
+        # marker to the editable value inside the same question when needed.
+        intent = classify_intent(
+            prepared.label, prepared.context_text,
+            kind=prepared.kind, options=list(prepared.options or []),
+        )
+        if intent in {"START_DELAY_DAYS", "WEEKLY_AVAILABILITY_HOURS"}:
+            try:
+                target = self._scope.locator(f'[data-eaa-field="{prepared.key}"]').first
+                rebound = bool(target.count() and target.evaluate(
+                    r"""
+                    node => {
+                      const visible=el=>{
+                        if(!el) return false;
+                        const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                        return r.width>2 && r.height>2 && s.display!=='none' && s.visibility!=='hidden';
+                      };
+                      const key=node.getAttribute('data-eaa-field');
+                      if(!key) return false;
+                      if(node.matches('input:not([type="hidden"]),textarea,[contenteditable="true"]')) return true;
+                      const root=node.closest(
+                        'fieldset,[role="group"],[class*="question" i],[class*="field" i],[class*="form-group" i],div'
+                      );
+                      const input=[...(root?.querySelectorAll?.(
+                        'input:not([type="hidden"]):not([type="button"]):not([type="submit"]),textarea,[contenteditable="true"]'
+                      )||[])].find(visible);
+                      if(!input) return false;
+                      node.removeAttribute('data-eaa-field');
+                      input.setAttribute('data-eaa-field',key);
+                      return true;
+                    }
+                    """
+                ))
+                if rebound:
+                    prepared = replace(prepared, kind="number", options=[])
+                    print(f"      [FORM-AGENT] structural promotion: stepper -> number ({field.label[:80]})")
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_agent_prepare_field")
+
+        if not self._agent_options_need_probe(prepared):
+            return prepared
+        try:
+            options = self._discover_live_options(prepared)
+        except Exception:
+            options = list(prepared.options or [])
+        if options and options != list(prepared.options or []):
+            return replace(prepared, options=options)
+        return prepared
+
+    def _agent_form_observation(self, fields: list[DetectedField], current: DetectedField) -> dict[str, Any]:
+        """Compact full-form context for AI; execution remains one-field-at-a-time."""
+        packed=[]
+        current_index=0
+        for index, raw_field in enumerate(fields[:64]):
+            f = current if raw_field.fingerprint == current.fingerprint else raw_field
+            if f.fingerprint == current.fingerprint:
+                current_index=index
+            intent=classify_intent(f.label, f.context_text, kind=f.kind, options=list(f.options or []))
+            packed.append({
+                "index": index,
+                "label": str(f.label or "")[:420],
+                "kind": str(f.kind or "")[:32],
+                "required": bool(f.required),
+                "answered": bool(f.answered),
+                "valid": bool(f.valid),
+                "value": str(f.value or "")[:220],
+                "error": str(f.error or "")[:360],
+                "options": [str(x)[:150] for x in list(f.options or [])[:40]],
+                "intent_hint": intent,
+                "dependency": dependency_hint(f.label, f.context_text),
+                "context": str(f.context_text or "")[:500],
+            })
+        # Link conditional fields to the nearest preceding decision control.
+        # The model gets explicit dependency structure instead of having to infer
+        # it from prose such as "If Yes" / "If Other" every time.
+        for i, row in enumerate(packed):
+            if not row.get("dependency"):
+                continue
+            for j in range(i - 1, -1, -1):
+                parent = packed[j]
+                if parent.get("kind") in {"select", "combobox", "radio", "checkbox", "checkbox_group"}:
+                    row["dependency"] = {**dict(row.get("dependency") or {}),
+                                         "parent_index": j,
+                                         "parent_label": str(parent.get("label") or "")[:220],
+                                         "parent_value": str(parent.get("value") or "")[:120]}
+                    break
+
+        return {
+            "execution_contract": "ONLY_CURRENT_FIELD_ONE_ACTION_THEN_REOBSERVE",
+            "current_index": current_index,
+            "current_fingerprint": current.fingerprint,
+            "fields_in_dom_order": packed,
+            "job": {
+                "title": str(self.job.title or "")[:240],
+                "company": str(self.job.company or "")[:180],
+                "location": str(self.job.location or "")[:180],
+                "description": str(self.job.description or "")[:2400],
+            },
+        }
+
+    def _agent_dependency_state(
+        self, fields: list[DetectedField], current: DetectedField
+    ) -> tuple[str, DetectedField | None]:
+        """Return active/inactive/unknown for simple conditional child fields.
+
+        A conditional child such as ``If Yes...`` must never be answered merely
+        because the ATS leaves it visible.  We bind it to the nearest preceding
+        structured decision and evaluate that parent's LIVE value.  This makes
+        dependencies executable state, not just extra text for the model.
+        """
+        own = str(current.label or "").strip()
+        dep = dependency_hint(own, own if own else str(current.context_text or "")[:500])
+        if not dep:
+            return "active", None
+        try:
+            idx = next(
+                i for i, item in enumerate(fields)
+                if item.fingerprint == current.fingerprint
+            )
+        except StopIteration:
+            return "unknown", None
+        parent = None
+        for item in reversed(fields[:idx]):
+            if item.kind in {"select", "combobox", "radio", "checkbox", "checkbox_group"}:
+                parent = item
+                break
+        if parent is None:
+            return "unknown", None
+        raw = normalize_text(str(parent.value or ""))
+        if not raw or self._looks_like_placeholder(raw):
+            return "unknown", parent
+        condition = str(dep.get("condition") or "")
+        yes_tokens = {"yes", "evet", "ja", "oui", "si", "tak", "ano", "da", "sim", "checked", "true", "1"}
+        no_tokens = {"no", "hayir", "nein", "non", "nie", "nee", "nej", "nu", "nao", "false", "0"}
+        other_tokens = ("other", "not listed", "andere", "anders", "autre", "otro", "altro", "diger")
+        if condition == "OTHER_SELECTED":
+            active = any(token in raw for token in other_tokens)
+        elif condition == "PARENT_YES":
+            active = raw in yes_tokens or raw.startswith("yes ") or raw.startswith("ja ")
+        elif condition == "PARENT_NO":
+            active = raw in no_tokens or raw.startswith("no ") or raw.startswith("nein ")
+        else:
+            return "unknown", parent
+        return ("active" if active else "inactive"), parent
+
+    def _agent_policy_plan(self, field: DetectedField) -> dict[str, Any] | None:
+        # V67: profile/contact identity has an authoritative local source and
+        # must NEVER inherit policy intent from neighboring wrapper text.
+        # Teamtailor exposed Visa Sponsorship in the same section as First Name
+        # and the old policy-first order wrote ``Yes`` into name/email fields.
+        if self._semantic_profile_kind(field):
+            return None
+
+        # V70: policy decisions for custom selects/radios need the REAL choices.
+        # This is especially important for required Gender fields where the only
+        # safe automatic action is an explicit "Prefer not to say"-style option.
+        # Observe options before deciding policy instead of escalating to manual
+        # merely because the extractor saw an unopened combobox.
+        policy_field = field
+        if field.kind in STRUCTURED_KINDS and not field.options:
+            try:
+                policy_field = self._agent_prepare_field(field)
+            except Exception:
+                policy_field = field
+        policy_options = list(policy_field.options or [])
+        intent=classify_intent(policy_field.label, policy_field.context_text, kind=policy_field.kind, options=policy_options)
+        if intent == "UNKNOWN":
+            return None
+        if intent.startswith("WORK_HISTORY_"):
+            # Repeatable history rows are filled only by the CV-grounded
+            # collection resolver.  Missing supervisor/phone/salary/type facts
+            # are never invented by an LLM or borrowed from another field.
+            return {
+                "status": "manual_required" if policy_field.required else "planned",
+                "intent": intent,
+                "action": "manual_required" if policy_field.required else "skip_optional",
+                "value": "", "confidence": 1.0, "grounding_keys": [],
+                "short_reason": "work-history fact absent from canonical profile",
+            }
+        if intent.startswith("EDUCATION_HISTORY_"):
+            return {
+                "status": "manual_required" if policy_field.required else "planned",
+                "intent": intent,
+                "action": "manual_required" if policy_field.required else "skip_optional",
+                "value": "", "confidence": 1.0, "grounding_keys": [],
+                "short_reason": "education-row fact absent from canonical profile",
+            }
+        try:
+            policy_question = str(policy_field.label or "")
+            if intent == "SALARY_EXPECTATION":
+                # Salary period/currency instructions are commonly helper text
+                # below the label (Ashby: "annual gross ... and the currency").
+                # Include bounded local context only for this domain; other
+                # policy fields retain own-label dominance.
+                policy_question = f"{policy_question} {str(policy_field.context_text or '')[:900]}".strip()
+            plan=plan_from_profile_object(
+                intent, options=policy_options,
+                profile=self.answer_engine.profile, job=self.job, required=policy_field.required,
+                question=policy_question, profile_data=dict(self.profile_data or {}),
+                kind=policy_field.kind,
+            )
+            # A searchable/virtualized combobox exposes only its currently
+            # rendered window.  "Turkey is not among these 90 rows" does not
+            # prove that Turkey is absent from the full list.  Keep the
+            # authoritative profile value and let the executor type/filter it;
+            # the live suggestion click + committed-state check remains the
+            # acceptance boundary.
+            # A "Country" combobox whose LIVE options are dial codes is the
+            # left half of a phone widget, not a residence question. The
+            # virtual-list branch below deliberately passes options=[] and
+            # writes the profile country, which is right for a real country
+            # picker and wrong here: Greenhouse took "Türkiye", refused it,
+            # and the run stopped every single time. The options were already
+            # discovered a few lines above - use them.
+            # A calendar's own month/year select is not the question. Writing a
+            # semantic answer into it corrupts the widget and leaves the real
+            # question unanswered.
+            calendar_part = self._is_calendar_part(policy_options)
+            if calendar_part:
+                today = date.today()
+                wanted = (
+                    str(today.year) if calendar_part == "year"
+                    else today.strftime("%B")
+                )
+                match = find_option(wanted, policy_options)
+                if match:
+                    print(
+                        f"      [CALENDAR] {policy_field.label[:44]}: takvim "
+                        f"{calendar_part} kutusu; bugün seçiliyor ({match})"
+                    )
+                    return {
+                        "status": "planned", "intent": "START_AVAILABILITY",
+                        "action": "select_option", "value": match,
+                        "confidence": 0.97, "grounding_keys": [],
+                        "short_reason": "calendar month/year control set to today",
+                    }
+                return None
+            if (
+                plan is None
+                and policy_options
+                and intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY", "PHONE_COUNTRY_CODE"}
+            ):
+                dial_plan = self._dial_option_plan(intent, policy_options)
+                if dial_plan is not None:
+                    plan = dial_plan
+            if plan is None and policy_field.kind == "combobox" and intent in {
+                "RESIDENCE_COUNTRY", "RESIDENCE_COUNTRY_DETAIL",
+                "CITIZENSHIP_COUNTRY", "CITIZENSHIP_COUNTRY_DETAIL",
+                "NATIONALITY", "EDUCATION_SCHOOL", "EDUCATION_DEGREE_NAME",
+                "HIGHEST_EDUCATION", "EDUCATION_DISCIPLINE",
+                "REFERRAL_SOURCE",
+            }:
+                plan = plan_from_profile_object(
+                    intent, options=[],
+                    profile=self.answer_engine.profile, job=self.job,
+                    required=policy_field.required, question=policy_question,
+                    profile_data=dict(self.profile_data or {}),
+                )
+                if plan:
+                    plan["short_reason"] = (
+                        "profile value routed through searchable virtual list"
+                    )
+            # A profile value of "Immediately" is semantic availability, not a
+            # valid HTML date. Required Date Available controls receive today's
+            # date so the same fact can be executed without an AI/provider call.
+            date_hint = normalize_text(
+                f"{policy_field.label} {policy_field.context_text[:300]}"
+            )
+            date_shaped = policy_field.kind == "date" or any(token in date_hint for token in (
+                "mm/dd/yyyy", "dd/mm/yyyy", "yyyy-mm-dd", "start date",
+                "date available", "available date",
+            ))
+            if plan and intent == "START_AVAILABILITY" and date_shaped:
+                value = normalize_text(str(plan.get("value") or ""))
+                if value in {"immediately", "immediate", "now", "as soon as possible", "asap"}:
+                    plan["action"] = "fill_date" if policy_field.kind == "date" else "fill_text"
+                    plan["value"] = date.today().isoformat()
+                    plan["short_reason"] = "immediate availability mapped to today's date"
+        except Exception:
+            return None
+        if not plan:
+            return None
+        action = str(plan.get("action") or "").casefold()
+        plan["intent"] = intent
+        if action in {"manual_required", "skip_optional"}:
+            return plan
+
+        # V108 COVER-LETTER FIREWALL.
+        #
+        # Observed on a live application: the Cover letter box was submitted
+        # containing
+        #     "No, I am not currently working at LCKY Group."
+        # First a WORK_AUTHORIZATION plan wrote "No" into it, then the
+        # free-text rescue decided the box was asking "Already working at LCKY
+        # Group?" and overwrote it with that sentence. Either way the applicant
+        # would have sent a one-line answer to an unrelated question as their
+        # cover letter.
+        #
+        # A cover-letter box only ever holds cover-letter prose. Any other
+        # intent is a mis-binding, so it is refused here and the field is left
+        # for the cover-letter path (or a manual stop) instead.
+        if self._is_cover_letter_field(policy_field) and intent not in COVER_LETTER_INTENTS:
+            print(
+                f"      [COVER-LETTER-FIREWALL] {intent or 'UNKNOWN'} reddedildi: "
+                f"{policy_field.label[:60]} kapak mektubu alanı"
+            )
+            return None
+        # Never force raw profile text into a native select/radio whose live
+        # options could not be observed. Re-observe or escalate instead. This is
+        # the exact failure mode that kept typing Türkiye into WIZ legal fields.
+        # A CHOOSER IS ANSWERED BY CHOOSING, NOT BY TYPING.
+        #
+        # "Would you consider relocating for this role?" is a combobox and the
+        # policy answered it `fill_text: Yes`. Nothing opened the control, so
+        # the executor tried to write into it with no options in hand and died
+        # on `Dropdown eşleşmedi/seçilemedi: Yes; seçenekler=[]` -- on the last
+        # question of an otherwise finished page. The value was right; only the
+        # gesture was wrong, so the gesture is corrected rather than the plan
+        # thrown away.
+        if policy_field.kind == "combobox" and action == "fill_text":
+            plan = dict(plan)
+            plan["action"] = "select_option"
+            action = "select_option"
+        if policy_field.kind in {"select", "radio"} and action != "select_option":
+            return None
+        value=str(plan.get("value") or "").strip()
+        if not value or not semantic_compatible(intent, value, policy_options if action=="select_option" else []):
+            return None
+        # A YES/NO CONTROL CANNOT HOLD A COUNTRY, WHATEVER ITS LABEL SAYS.
+        #
+        # Workday's Application Questions opens with "Do you currently have the
+        # right/entitlement to work in the COUNTRY where the job is located?".
+        # The word country carried the classification, the policy answered
+        # "Türkiye" with 0.96 confidence, and the executor died on
+        # `Dropdown eşleşmedi/seçilemedi: Türkiye; seçenekler=['Select One',
+        # 'Yes', 'No']` -- three retries and the whole AI budget spent on a
+        # required question whose answer is one word.
+        #
+        # The options are read from the live cache as well as the field,
+        # because a combobox reports none until it has been opened and the
+        # shape is the only thing that can overrule a label.
+        if self._plan_value_cannot_fit_the_control(policy_field, policy_options, value):
+            obs.event(
+                "policy.refused_wrong_shape", level="WARNING",
+                intent=str(intent)[:40], value=value[:40],
+                label=str(policy_field.label or "")[:120],
+                dom_id=str(getattr(policy_field, "dom_id", "") or "")[:80],
+                kind=str(policy_field.kind or "")[:20],
+                options=[str(x)[:30] for x in (policy_options or [])][:8],
+                context=str(getattr(policy_field, "context_text", "") or "")[:160],
+            )
+            return None
+        return plan
+
+    def _plan_value_cannot_fit_the_control(
+        self, field: DetectedField, options: list[str], value: str
+    ) -> bool:
+        """Is this a boolean control being handed something that is not one?"""
+        if field.kind not in {"select", "combobox", "radio"}:
+            return False
+        live = [str(x) for x in (options or [])]
+        if not live:
+            try:
+                cached = (
+                    self._agent_live_option_cache.get(
+                        f"{field.fingerprint}:{normalize_text(field.value)}"
+                    )
+                    or self._agent_live_option_cache.get(
+                        self._agent_option_semantic_key(field)
+                    )
+                )
+                live = [str(x) for x in (cached or [])]
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_plan_value_cannot_fit_the_control")
+                return False
+        if not live:
+            return False
+        try:
+            from .ai.form_agent_v2 import _options_are_boolean
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_plan_value_cannot_fit_the_control")
+            return False
+        if not _options_are_boolean(live):
+            return False
+        answer = normalize_text(value)
+        return answer not in {
+            "yes", "no", "ja", "nein", "nee", "oui", "non", "si", "sim", "nao",
+            "evet", "hayir", "true", "false",
+        }
+
+    @staticmethod
+    def _agent_plan_answer(plan: dict[str, Any] | None, field: DetectedField) -> str | None:
+        if not isinstance(plan, dict):
+            return None
+        action=str(plan.get("action") or "").strip().casefold()
+        if action not in {"select_option", "fill_text", "fill_number", "fill_date", "check", "uncheck"}:
+            return None
+        value=str(plan.get("value") or "").strip()
+        if action == "check" and not value:
+            value="Yes"
+        elif action == "uncheck" and not value:
+            value="No"
+        intent=str(plan.get("intent") or classify_intent(field.label, field.context_text, kind=field.kind, options=list(field.options or [])))
+        # V74 CUSTOM AUTOCOMPLETE BRIDGE. Some ATSs expose searchable dropdowns
+        # as plain text inputs with no ARIA metadata until they are focused.
+        # Policy still owns a bounded option (for example LinkedIn), and the
+        # text filler commits a real popup suggestion afterwards. Treating this
+        # as an arbitrary select->text coercion would be unsafe, so allow only
+        # the small set of explicitly searchable semantic domains.
+        searchable_intents = {
+            "REFERRAL_SOURCE", "AREA_OF_INTEREST", "PREFERRED_LOCATION",
+            "CURRENT_LOCATION", "LOCATION", "RESIDENCE_COUNTRY",
+            "RESIDENCE_COUNTRY_DETAIL", "CITIZENSHIP_COUNTRY",
+            "CITIZENSHIP_COUNTRY_DETAIL", "NATIONALITY",
+            "EDUCATION_SCHOOL", "EDUCATION_DEGREE_NAME",
+            "HIGHEST_EDUCATION", "EDUCATION_DISCIPLINE",
+        }
+        compatible_action = (
+            "fill_text"
+            if field.kind == "text" and action == "select_option" and intent in searchable_intents
+            else action
+        )
+        if not action_compatible(field.kind, compatible_action, list(field.options or [])):
+            return None
+
+        # Salary plans keep a numeric execution value for genuine number inputs
+        # and a currency-qualified presentation for text inputs whose prompt
+        # explicitly requests the currency.
+        if (
+            intent == "SALARY_EXPECTATION"
+            and field.kind in {"text", "textarea"}
+            and bool(plan.get("currency_requested"))
+            and str(plan.get("formatted_value") or "").strip()
+        ):
+            value = str(plan.get("formatted_value") or "").strip()
+        options=list(field.options or []) if action == "select_option" else []
+        if not semantic_compatible(intent, value, options):
+            return None
+
+        # V112 A YES/NO IS NOT AN ANSWER TO "PLEASE SPECIFY".
+        #
+        # Observed live: "This role will be based in either our Waterford or
+        # Dublin based office ... Please specify the location you are based
+        # closest to and if you are able to commute on a 3 day per week basis"
+        # classifies as COMMUTABLE_DISTANCE, so the free-text box received
+        # "No". The autocomplete recovery then retyped it as "Nej" and "Nie".
+        # A compound question that asks the applicant to NAME something needs
+        # prose; refusing here hands it to the model instead of sending a bare
+        # negative to an employer.
+        if (
+            is_boolean_intent(intent)
+            and field.kind in {"text", "textarea"}
+            and not field.options
+            and len(normalize_text(value).split()) <= 2
+        ):
+            prompt = normalize_text(f"{field.label} {field.context_text[:200]}")
+            if any(token in prompt for token in (
+                "specify", "please state", "please indicate", "describe",
+                "tell us", "let us know which", "which office", "which location",
+                "bitte geben sie an", "bitte nennen", "veuillez preciser",
+                "precisez", "indique", "especifique", "specificare",
+                "belirtiniz", "belirtin", "vermeld",
+            )):
+                print(
+                    f"      [SHAPE-GUARD] {field.label[:44]}: serbest metin "
+                    f"sorusu evet/hayir ile cevaplanmayacak ({value[:20]})"
+                )
+                obs.event(
+                    "field.shape_rejected", level="WARNING",
+                    field=field.key, label=field.label, kind=field.kind,
+                    intent=intent, value=value,
+                    reason="boolean_into_specify_prompt",
+                )
+                return None
+
+        # V111 A CALENDAR DATE ONLY GOES INTO A DATE FIELD.
+        #
+        # Last gate before a planned value is written. On a leaked ATS import
+        # block the section context turned eleven unrelated optional fields
+        # into START_AVAILABILITY, and today's date was written into `source`,
+        # `system id`, `status`, `bin` and - worst - `IBAN`. The classifier
+        # fixes above stop the known wordings; this stops the SHAPE, whatever
+        # future label or provider produces it.
+        #
+        # A field is date-capable when the control itself is a date control, or
+        # when its own label/prompt asks for one. Everything else refuses the
+        # value and lets the field fall through unanswered, which is the cheap
+        # failure: one extra prompt instead of a wrong fact sent to an employer.
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            date_prompt = normalize_text(f"{field.label} {field.context_text[:200]}")
+            date_capable = (
+                field.kind in {"date", "month", "week", "datetime-local"}
+                or any(token in date_prompt for token in (
+                    "date", "tarih", "datum", "fecha", "data", "dato", "paiva",
+                    "when can you start", "available", "availability",
+                    "mm/dd/yyyy", "dd/mm/yyyy", "yyyy-mm-dd",
+                ))
+            )
+            if not date_capable:
+                print(
+                    f"      [SHAPE-GUARD] {field.label[:44]}: tarih değeri "
+                    f"tarih alanı olmayan kutuya yazılmayacak ({value})"
+                )
+                obs.event(
+                    "field.shape_rejected", level="WARNING",
+                    field=field.key, label=field.label, kind=field.kind,
+                    intent=intent, value=value, reason="date_into_non_date_field",
+                )
+                return None
+        return value

@@ -1,0 +1,564 @@
+"""Construction, cancellation, DOM generation and the operation ledger.
+
+Split out of the single 13,756-line ``form_engine.py``. The methods are
+unchanged; only their address is new.
+"""
+
+from __future__ import annotations
+
+from .... import obs
+from ..ai.form_agent_v2 import classify_intent
+from ..answer_engine import AnswerEngine
+from ..database import Database
+from ..models import DetectedField
+from ..models import FileBundle
+from ..models import JobContext
+from ..utils import normalize_text
+from ..utils import stable_hash
+from pathlib import Path
+from playwright.sync_api import Page
+from typing import Any
+from typing import Callable
+from .common import (
+    Scope,
+)
+from .constants import FormEngineConstants
+
+
+class FormEngineCore(FormEngineConstants):
+    """Construction, cancellation, DOM generation and the operation ledger."""
+
+    def __init__(
+        self,
+        page: Page,
+        answer_engine: AnswerEngine,
+        database: Database,
+        job: JobContext,
+        files: FileBundle,
+        site_name: str,
+    ) -> None:
+        self.page = page
+        self.answer_engine = answer_engine
+        self.db = database
+        self.job = job
+        self.files = files
+        self.site_name = site_name
+        self._scope: Scope = page
+        # Set by the External runtime when AI recovery is enabled.  Known
+        # deterministic/profile answers are still filled normally; only a
+        # genuinely unknown required field is deferred to the central AI
+        # recovery boundary instead of immediately blocking on console input.
+        self.defer_unknown_required_to_ai = False
+        # Field-specific semantic AI resolver. The runtime injects this when
+        # AI is enabled. It receives ONE unresolved field and returns a bounded
+        # answer resolved from known applicant facts, or None when the fact is
+        # genuinely unknown. This is intentionally earlier than page-level AI
+        # recovery so the model reasons about the actual question instead of
+        # an unrelated missing Continue button.
+        self.ai_field_resolver: Callable[[DetectedField], str | None] | None = None
+        self.ai_answer_meta_provider: Callable[[], dict[str, Any]] | None = None
+        # V66 Form Agent v2: structured next-action resolver.  Unlike the old
+        # string-only field resolver it receives a compact FULL-FORM observation
+        # while still being allowed to execute exactly one current-field action.
+        self.ai_field_action_resolver: Callable[[DetectedField, dict[str, Any]], dict[str, Any] | None] | None = None
+        # Tüm formu tek çağrıda cevaplayan toplu çözücü. Kept for backward
+        # compatibility only; V66 no longer executes batch answers because a
+        # stale whole-form answer map can cross-wire fields after React rerenders.
+        self.ai_form_resolver: Callable[[list[DetectedField]], dict[str, str]] | None = None
+        # Reddedilen cevabı AI katmanına bildiren geri çağrı (negatif kanıt).
+        self.ai_reject_reporter: Callable[[DetectedField, str, str], None] | None = None
+        # Positive feedback is staged here after exact live verification, but
+        # becomes reusable only after the outer runtime confirms ATS success.
+        self.ai_accept_reporter: Callable[[DetectedField, str, dict[str, Any]], None] | None = None
+        self._batch_answers: dict[str, str] = {}
+        self._batch_done = False
+        self.cancel_check: Callable[[], int | None] | None = None
+        self._manual_pause_generation = 0
+
+        # Application-session idempotency ledger.  Unlike the old local
+        # successful_answers dict, this survives every fill_visible_form() call
+        # for the current job and is keyed by semantic operations rather than
+        # volatile React DOM fingerprints.
+        self._completed_operations: dict[str, str] = {}
+        # Durable learning is two-phase.  A successful local DOM write is kept
+        # only in this application-session ledger; it is promoted to the DB
+        # after the outer runtime independently verifies the ATS success page.
+        self._learning_candidates: dict[str, dict[str, Any]] = {}
+        self._operation_attempts: dict[str, int] = {}
+        self._deferred_operations: set[str] = set()
+        #: Optional questions the planner DECIDED to leave blank, as opposed
+        #: to ones it merely failed to reach. `_deferred_operations` collects
+        #: both -- a bounded-retry give-up lands there too -- so the coverage
+        #: gate cannot use it to tell "answered by leaving it empty" from
+        #: "never answered". These are the deliberate ones.
+        self._resolved_blank_operations: set[str] = set()
+        self._logged_suppressed_operations: set[str] = set()
+        self._file_upload_receipts: dict[str, str] = {}
+        # Which document the current application STEP is asking for, and the
+        # (url, dom signature) it was read at. See _page_document_slot.
+        self._page_document_slot_cache: tuple[tuple[str, Any], str] | None = None
+        self._last_dom_signature: tuple | None = None
+        #: DOM signature + cursor at which the profile barrier last swept
+        #: and repaired nothing. Re-sweeping that same state is two JS
+        #: document scans that cannot find anything new.
+        self._profile_barrier_clean_at: tuple | None = None
+        # ANSWER-GUARD may re-answer a field whose value we can no longer
+        # read back. Without a cap that is an infinite loop: drop receipt
+        # -> re-answer -> still unreadable -> drop receipt. Observed live
+        # on an Ashby Yes/No that never reports a committed value and on
+        # every CV upload. One repair per field is enough to undo real
+        # collateral damage; a second identical failure means the value
+        # simply cannot be read, not that the field is broken.
+        self._answer_guard_repairs: dict[str, int] = {}
+        self._phone_country_ready = False
+        self._phone_fill_attempts: dict[str, int] = {}
+        # alan+değer -> "profil ile çelişiyor mu" kararı. O(n²) answer-engine
+        # trafiğini O(n)'e indirir.
+        self._prefill_decisions: dict[str, bool] = {}
+        # V58: bounded DOM-level rescue for core contact fields. Some ATSs
+        # visually mark Email/Phone/Last Name as required but expose broken or
+        # placeholder-only label relations, so the semantic extractor may treat
+        # them as optional and skip them. The final gate then sees the blanks.
+        self._core_contact_rescue_attempts: dict[str, int] = {}
+        # V61: direct DOM rescue for application-specific long-form questions.
+        # Some ATSs render the visible prompt and the textarea/rich editor as
+        # separate React nodes.  In that layout the generic extractor can see a
+        # blank control but classify it as optional/unrelated, so batch AI may
+        # omit it and the ordered filler never invokes field-scoped AI.  Keep a
+        # bounded per-question ledger and repair these controls before the
+        # normal form pass.
+        self._free_text_rescue_attempts: dict[str, int] = {}
+        self._free_text_rescue_completed: set[str] = set()
+        # V62: one deterministic profile/file preflight owns the boring fields
+        # that should never need AI.  This closes an architectural gap where
+        # extractor semantics, hard-gate semantics and custom upload widgets
+        # could disagree about the same visible control.
+        self._profile_identity_rescue_attempts: dict[str, int] = {}
+        self._resume_widget_rescue_attempts = 0
+        # V66: live option discovery + semantic plans are cached only for the
+        # current application session.  Options are refreshed after a rerender
+        # because conditional ATS controls can change their visible choices.
+        self._agent_live_option_cache: dict[str, list[str]] = {}
+        self._agent_plan_attempts: dict[str, int] = {}
+        # V70 repeatable collection state.  ATSs such as RecruitCRM expose
+        # Language/Proficiency rows with a small "+" button and only mount the
+        # next row after the previous one is valid.  Keep the canonical profile
+        # beside the form engine so these deterministic collections do not depend
+        # on an LLM/provider being available.
+        self.profile_data: dict[str, Any] = {}
+        self._repeatable_expand_attempts: dict[str, int] = {}
+        self._repeatable_completed: set[str] = set()
+        # V92 keeps one live field map for the current DOM generation. Open
+        # ShadowRoot discovery is expensive on SmartRecruiters; rebuilding the
+        # identical 14-control inventory after every successful fill made a
+        # simple form feel frozen. The cache is reused only while URL, total
+        # pierced-control count and every tagged node remain stable.
+        self._shadow_field_cache: list[DetectedField] = []
+        self._shadow_field_cache_url = ""
+        self._shadow_field_cache_control_count = -1
+        self._shadow_field_cache_hits = 0
+        # Optional application questions are never silently converted into a
+        # submit permission. If every provider is unavailable, this ledger
+        # keeps the exact question open for the central recovery/manual gate.
+        self._unresolved_question_operations: set[str] = set()
+
+    def _check_cancelled(self) -> None:
+        callback = getattr(self, "cancel_check", None)
+        if callable(callback):
+            generation = callback()
+            if (
+                isinstance(generation, int)
+                and generation > self._manual_pause_generation
+            ):
+                self._manual_pause_generation = generation
+                self._invalidate_after_manual_resume()
+
+    def _invalidate_after_manual_resume(self) -> None:
+        """Drop observations that may be stale after direct browser edits."""
+        self._shadow_field_cache = []
+        self._shadow_field_cache_url = ""
+        self._shadow_field_cache_control_count = -1
+        self._shadow_field_cache_hits = 0
+        self._agent_live_option_cache.clear()
+        self._agent_plan_attempts.clear()
+        self._deferred_operations.clear()
+        self._unresolved_question_operations.clear()
+        self._resolved_blank_operations.clear()
+        self._prefill_decisions.clear()
+        self._profile_identity_rescue_attempts.clear()
+        self._core_contact_rescue_attempts.clear()
+        self._repeatable_expand_attempts.clear()
+        self._repeatable_completed.clear()
+        self._phone_country_ready = False
+        print("      [MANUAL-RESUME] stale field/option caches cleared; DOM will be rescanned")
+
+    def _invalidate_dom_generation(self, reason: str = "rerender") -> None:
+        """Forget locator-derived observations after a framework rerender.
+
+        Oracle Recruiting and several React ATS widgets replace the control
+        node after a country/option click.  Losing that old node is not answer
+        rejection; all verification must continue against the new generation.
+        Session receipts and answer attempts deliberately remain intact.
+        """
+        # A rerender means the cached extraction describes nodes that no
+        # longer exist; drop it so the next call re-reads the DOM.
+        self._extract_cache = None
+        self._profile_barrier_clean_at = None
+        self._shadow_field_cache = []
+        self._shadow_field_cache_url = ""
+        self._shadow_field_cache_control_count = -1
+        self._shadow_field_cache_hits = 0
+        self._agent_live_option_cache.clear()
+        try:
+            self._scope = self._select_scope()
+        except Exception:
+            self._scope = self.page
+        print(f"      [DOM-GENERATION] {reason}; live controls will be re-observed")
+
+    def _operation_key(self, field: DetectedField) -> str:
+        """Stable identity for one logical form operation across DOM rerenders."""
+        if field.kind == "file":
+            return f"file:{self._file_slot(field)}:{normalize_text(field.label)[:80]}"
+        if self._is_phone_dial_field_runtime(field):
+            return "phone:dial_country"
+        intent = classify_intent(
+            field.label, field.context_text,
+            kind=field.kind, options=list(field.options or []),
+        )
+        # Numeric question widgets frequently inherit a stale Phone label/name
+        # from a previous SPA step.  Their own question intent is stronger than
+        # the broad contact hint, and the receipt must stay bound to THIS prompt.
+        numeric_intents = {
+            "START_DELAY_DAYS", "WEEKLY_AVAILABILITY_HOURS",
+            "SALARY_EXPECTATION", "EXPERIENCE_YEARS", "NOTICE_PERIOD",
+        }
+        if intent in numeric_intents and (
+            field.kind == "number"
+            or any(self._is_stepper_pseudo_option(x) for x in list(field.options or []))
+        ):
+            return f"numeric:{intent}:{stable_hash(normalize_text(field.label)[:180])}"
+        own_hint = normalize_text(field.label)
+        if field.kind == "tel" or any(token in own_hint for token in (
+            "phone", "mobile", "telephone", "telefon", "telefono", "teléfono"
+        )):
+            return f"phone:{self._phone_part_role(field)}"
+        # fingerprint is now deliberately rerender-stable.  The old
+        # operation key mixed in context_text/options, both of which mutate
+        # after validation and virtual-list hydration. That made the same
+        # Country/Source field look like a brand-new operation forever.
+        if str(field.fingerprint or "").strip():
+            return f"field:{field.fingerprint}"
+        return stable_hash(normalize_text(field.label)[:160], str(field.kind or ""))
+
+    @staticmethod
+    def _describe_field(field: DetectedField) -> dict[str, Any]:
+        """Log-shaped view of one control.
+
+        This is the answer to "what did the form actually look like": the
+        widget kind, whether it was required, what options it offered and what
+        was already in it. Without the option list a later
+        ``option not found`` line is unreadable, and without ``value`` there is
+        no way to tell a field the engine filled from one the site prefilled.
+        """
+        options = [str(option) for option in (field.options or [])][:30]
+        return {
+            "key": str(field.key or ""),
+            "kind": str(field.kind or ""),
+            "label": str(field.label or "")[:160],
+            "required": bool(field.required),
+            "option_count": len(field.options or []),
+            "options": options,
+            "value": str(field.value or "")[:120],
+            "answered": bool(field.answered),
+            "valid": bool(field.valid),
+            "error": str(field.error or "")[:200],
+            "frame": str(field.frame_url or "")[:120],
+        }
+
+    def _log_form_snapshot(self, fields: list[DetectedField]) -> None:
+        """Emit the whole visible form once per distinct shape.
+
+        ``extract_fields`` is called from 37 places, several inside the
+        per-field loop, so logging on every extraction would bury the file.
+        Keying on the fingerprint set means one record per real change of the
+        form -- which is exactly when the shape is worth reading.
+        """
+        try:
+            shape = tuple(sorted(str(item.fingerprint or item.key) for item in fields))
+            if shape == getattr(self, "_logged_form_shape", None):
+                return
+            self._logged_form_shape = shape
+            described = [self._describe_field(item) for item in fields]
+            obs.event(
+                "form.detected",
+                url=str(getattr(self.page, "url", ""))[:200],
+                field_count=len(described),
+                required_count=sum(1 for d in described if d["required"]),
+                unanswered_count=sum(1 for d in described if not d["answered"]),
+                kinds=sorted({d["kind"] for d in described}),
+                fields=described,
+            )
+        except Exception as _obs_exc:  # noqa: BLE001 - never break the fill loop
+            obs.swallowed(_obs_exc, "_log_form_snapshot")
+
+    def _record_successful_operation(self, field: DetectedField, answer: str) -> None:
+        obs.event(
+            "field.filled",
+            field=str(field.key or ""),
+            kind=str(field.kind or ""),
+            label=str(field.label or "")[:160],
+            required=bool(field.required),
+            answer=str(answer)[:200],
+            option_count=len(field.options or []),
+        )
+        key = self._operation_key(field)
+        self._completed_operations[key] = str(answer)
+        self._operation_attempts[key] = 0
+        unresolved = getattr(self, "_unresolved_question_operations", None)
+        if isinstance(unresolved, set):
+            unresolved.discard(key)
+        if key == "phone:number":
+            self._phone_fill_attempts.pop(key, None)
+        else:
+            # react-phone-input style widgets REWRITE the subscriber input when
+            # their country half changes: a correct 5301234566 becomes "90".
+            # Any country/dial write therefore invalidates an earlier accepted
+            # phone number so the main loop writes it again.
+            self._revalidate_phone_number_after(field)
+            # Same idea, every field: a write must not leave another answer
+            # that was already accepted in a worse state than it found it.
+            try:
+                self._reassert_damaged_answers(key)
+            except Exception as _obs_exc:  # noqa: BLE001 - never break a fill
+                obs.swallowed(_obs_exc, "reassert_damaged_answers")
+        if field.kind == "file":
+            self._file_upload_receipts[self._file_slot(field)] = Path(str(answer)).name
+
+    def _queue_learning_candidate(
+        self,
+        field: DetectedField,
+        answer: str,
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        """Stage one exact field answer until final submission proof exists."""
+        if field.kind in {"password", "file"} or not str(answer or "").strip():
+            return
+        self._learning_candidates[self._operation_key(field)] = {
+            "field": field,
+            "answer": str(answer),
+            "meta": dict(meta or {}),
+        }
+        # V104. Persist the weaker DOM-verified tier right away so a run that
+        # never reaches a success screen still teaches the engine something.
+        # remember_verified_answer() accepts this tier for choice controls only,
+        # and the store ranks it below any submission-proven row.
+        try:
+            self.answer_engine.remember_verified_answer(
+                label=field.label,
+                field_type=field.kind,
+                options=list(field.options or []),
+                answer=str(answer),
+                context_text=field.context_text,
+                job=self.job,
+                canonical_intent=str((meta or {}).get("intent") or ""),
+                source=str((meta or {}).get("source") or "DOM_VERIFIED"),
+                confidence=float((meta or {}).get("confidence") or 0.0),
+                evidence_level="DOM_VERIFIED",
+                widget_signature="",
+            )
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_queue_learning_candidate")
+
+    def confirm_application_accepted(self) -> int:
+        """Promote staged answers after a confirmed ATS success screen.
+
+        This is intentionally called by the outer runtime, not by the filler:
+        local DOM state cannot prove that the server accepted the application.
+        """
+        promoted = 0
+        for candidate in list(self._learning_candidates.values()):
+            field = candidate.get("field")
+            if not isinstance(field, DetectedField):
+                continue
+            answer = str(candidate.get("answer") or "")
+            meta = dict(candidate.get("meta") or {})
+            signature = stable_hash(
+                str(field.kind or ""),
+                normalize_text(field.label)[:180],
+                "||".join(normalize_text(x) for x in list(field.options or [])),
+            )
+            try:
+                remembered = self.answer_engine.remember_verified_answer(
+                    label=field.label,
+                    field_type=field.kind,
+                    options=list(field.options or []),
+                    answer=answer,
+                    context_text=field.context_text,
+                    job=self.job,
+                    canonical_intent=str(meta.get("intent") or ""),
+                    source=str(meta.get("source") or "FORM_ACCEPTED"),
+                    confidence=float(meta.get("confidence") or 1.0),
+                    evidence_level="SUBMISSION",
+                    widget_signature=signature,
+                )
+                if remembered:
+                    promoted += 1
+            except Exception as exc:
+                print(f"      [FEEDBACK] submission learn skipped: {type(exc).__name__}: {exc}")
+            if self.ai_accept_reporter is not None:
+                try:
+                    meta["evidence_level"] = "SUBMISSION"
+                    self.ai_accept_reporter(field, answer, meta)
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "confirm_application_accepted")
+        if promoted or self._learning_candidates:
+            print(
+                f"      [FEEDBACK] submission-confirmed candidates="
+                f"{len(self._learning_candidates)} promoted={promoted}"
+            )
+        self._learning_candidates.clear()
+        return promoted
+
+    def _operation_already_accepted(
+        self,
+        field: DetectedField,
+        expected: str | None = None,
+    ) -> bool:
+        key = self._operation_key(field)
+        previous = getattr(self, "_completed_operations", {}).get(key)
+        if previous is None:
+            return False
+        expected_answer = str(expected if expected is not None else previous)
+        if field.kind == "file":
+            return (
+                self._file_evidence_present(field, expected_answer)
+                or self._file_receipt_accepted(field, expected_answer)
+            )
+        # Freshly tagged live DOM is the strongest source after rerender. This
+        # prevents an already-selected Workday/React combobox from re-entering
+        # the operation loop merely because the extractor wrapper is stale.
+        try:
+            if self._live_field_matches(field, expected_answer):
+                return True
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_operation_already_accepted")
+        if field.kind in {
+            "select", "combobox", "radio", "checkbox", "checkbox_group", "number"
+        }:
+            # Structured controls require exact live state.  Extracted wrapper
+            # text can contain every option, duplicate chips, or a stale value.
+            return False
+        return self._field_effectively_answered(
+            field,
+            expected_answer=expected_answer,
+        )
+
+    def _suppress_completed_operation(
+        self,
+        field: DetectedField,
+        expected: str | None = None,
+    ) -> bool:
+        if not self._operation_already_accepted(field, expected):
+            return False
+        key = self._operation_key(field)
+        if key not in self._logged_suppressed_operations:
+            print(
+                f"      ✓ {field.label or field.kind}: "
+                "session receipt found; duplicate operation suppressed"
+            )
+            self._logged_suppressed_operations.add(key)
+        return True
+
+    def _select_scope(self) -> Scope:
+        """Choose the frame that most resembles an application form.
+
+        Raw input-count alone is unreliable: cookie/login/analytics iframes can
+        contain more controls than the real five-field application.  Weight
+        required/contact/file semantics so the actual candidate form wins.
+        """
+        best: Scope = self.page
+        best_score = -1
+        scopes = [self.page, *[frame for frame in self.page.frames if frame is not self.page.main_frame]]
+        for scope in scopes:
+            try:
+                score = int(
+                    scope.evaluate(
+                        """
+                        () => {
+                          const visible = el => {
+                            const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                            return s.display!=='none' && s.visibility!=='hidden' && r.width>0 && r.height>0;
+                          };
+                          const controls=[...document.querySelectorAll(
+                            'input:not([type=hidden]), textarea, select, [role=combobox]'
+                          )].filter(visible);
+                          let score=controls.length;
+                          for (const el of controls) {
+                            const t=(el.type||'').toLowerCase();
+                            const hint=[el.name,el.id,el.getAttribute('autocomplete'),el.getAttribute('aria-label'),el.placeholder]
+                              .filter(Boolean).join(' ').toLowerCase();
+                            if (el.required || el.getAttribute('aria-required')==='true') score += 4;
+                            if (t==='file') score += 10;
+                            if (t==='email' || /email/.test(hint)) score += 7;
+                            if (t==='tel' || /phone|telephone|mobile/.test(hint)) score += 5;
+                            if (/first.?name|given.?name|last.?name|surname|family.?name/.test(hint)) score += 5;
+                            if (/country|nationality|citizenship/.test(hint)) score += 4;
+                          }
+                          if ([...document.querySelectorAll('button,input[type=submit]')].filter(visible).length) score += 2;
+                          return score;
+                        }
+                        """
+                    )
+                )
+            except Exception:
+                continue
+            if scope is self.page:
+                score += 1
+            if score > best_score:
+                best = scope
+                best_score = score
+        return best
+
+    @property
+    def scope(self) -> Scope:
+        """The Page or Frame most recently chosen by ``extract_fields``.
+
+        Read-only accessor added so callers can resolve a detected field in the
+        SAME scope the engine read it from. Previously ``_scope`` was private
+        and external callers had to guess the top document, which silently
+        broke for forms inside an iframe. Behaviour of the engine itself is
+        unchanged; this only exposes state that already existed.
+        """
+        return self._scope
+
+    def field_locator(self, key: str):
+        """Locator for a detected field, resolved in the engine's own scope.
+
+        Uses exactly the same expression as ``fill_field``/``scroll_to_field``
+        so there is one field-addressing contract in the engine rather than a
+        duplicated one elsewhere.
+        """
+        return self._scope.locator(f'[data-eaa-field="{key}"]').first
+
+    def scroll_to_field(self, key: str) -> None:
+        target = self._scope.locator(f'[data-eaa-field="{key}"]').first
+        if not target.count():
+            return
+        try:
+            needs_scroll = bool(target.evaluate("""el => {
+              const r=el.getBoundingClientRect();
+              return r.top < 72 || r.bottom > innerHeight - 72;
+            }"""))
+        except Exception:
+            needs_scroll = True
+        if not needs_scroll:
+            return
+        try:
+            target.scroll_into_view_if_needed(timeout=2_000)
+            self.page.wait_for_timeout(55)
+        except Exception:
+            try:
+                target.evaluate("el => el.scrollIntoView({block:'center', inline:'nearest'})")
+                self.page.wait_for_timeout(55)
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "scroll_to_field")

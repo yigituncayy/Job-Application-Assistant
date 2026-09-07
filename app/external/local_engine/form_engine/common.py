@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import copy
+import re
+from dataclasses import replace
+from datetime import date
+from pathlib import Path, PurePath
+from typing import Any, Callable
+from urllib.parse import urlsplit
+
+from playwright.sync_api import Frame, Locator, Page
+
+from ..answer_engine import AnswerEngine
+from ..ai.form_agent_v2 import (
+    STRUCTURED_KINDS,
+    action_compatible,
+    classify_intent,
+    is_boolean_intent,
+    dependency_hint,
+    language_level_option,
+    level_is_fluent,
+    looks_like_degree_options,
+    looks_like_salutation_options,
+    not_applicable_option,
+    plan_from_profile_object,
+    refers_to_prior_employment,
+    semantic_compatible,
+)
+from ..database import Database
+from ..action_words import forward_alternation
+from ..exceptions import ManualCheckpoint, SkipCurrentJob
+from ..models import AnswerRequest, DetectedField, FileBundle, JobContext
+from ..pdf_writer import pdf_rendition
+from ..utils import (
+    canonical_country_option,
+    distinctive_tokens as _distinctive_tokens,
+    find_option,
+    looks_like_country_option_list,
+    normalize_text,
+    semantic_search_terms,
+    semantically_equivalent,
+    stable_hash,
+)
+from .... import obs
+
+Scope = Page | Frame
+
+
+
+#: ``local_engine/js``, one level ABOVE this package.  The scripts are shared
+#: with the ATS adapters and the probes, so they did not move when the engine
+#: became a package -- and anchoring on ``parent`` alone silently pointed at a
+#: ``form_engine/js`` directory that does not exist.
+_JS_DIR = Path(__file__).resolve().parent.parent / "js"
+_JS_CACHE: dict[str, str] = {}
+
+
+def _browser_script(name: str) -> str:
+    """Load a page script from ``local_engine/js`` (read once, then cached).
+
+    These scripts used to live as multi-thousand-line string literals inside
+    this module. As plain .js files they can be linted, diffed and reviewed
+    like the code they are -- which matters, because every field-detection
+    defect this project has shipped lived in exactly that script.
+    """
+    cached = _JS_CACHE.get(name)
+    if cached is None:
+        cached = (_JS_DIR / name).read_text(encoding="utf-8")
+        _JS_CACHE[name] = cached
+    return cached
+
+
+#: The only intents allowed to write into a cover-letter box.
+COVER_LETTER_INTENTS = frozenset({
+    "COVER_LETTER", "MOTIVATION_LETTER", "WHY_THIS_ROLE", "WHY_THIS_COMPANY",
+    "ADDITIONAL_INFORMATION", "FREE_TEXT_COVER_LETTER",
+})
+
+
+#: Countries that write a date month-first. Everywhere else the fallback below
+#: stays day-first, which is what it has always been.
+_MONTH_FIRST_COUNTRIES = frozenset({"united states", "canada"})
+
+
+def _format_birth_date_for_field(value: str, field, location: str = "") -> str:
+    """Format canonical YYYY-MM-DD DOB for the current control.
+
+    The hint is read from the LABEL as well as the placeholder, because an
+    American form usually writes the format in its label -- "Date of Birth
+    (MM/DD/YYYY)" -- and leaves the input bare. Without that, 15/01/2000 goes
+    into a month-first field, where month 19 is either rejected outright or,
+    worse, silently accepted as a different date.
+
+    With no hint at all, the role's own country decides.
+    """
+    if not value:
+        return value
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", str(value).strip())
+    if not m:
+        return value
+    yyyy, mm, dd = m.groups()
+    input_type = str(getattr(field, "input_type", "") or "").lower()
+    # ONLY A NATIVE DATE INPUT IS OWED ISO.
+    #
+    # `kind == "date"` is this engine's CLASSIFICATION, and it is given to any
+    # text box whose label writes a date format -- which is precisely the box
+    # that needs the format converted. Returning ISO for it put 2000-01-15
+    # into Infoniqa's "Birthday (MM/DD/YYYY)", the site answered "Date of
+    # birth must be a valid date", and Next stayed blocked on an otherwise
+    # complete form. The browser's own type=date is the one control that
+    # requires ISO, and it says so itself.
+    if input_type == "date":
+        return f"{yyyy}-{mm}-{dd}"
+    hint = " ".join(
+        str(getattr(field, name, "") or "")
+        for name in ("placeholder", "label", "context_text", "format_hint")
+    ).lower()
+    if "mm/dd/yyyy" in hint or "mm/dd/yy" in hint:
+        return f"{mm}/{dd}/{yyyy}"
+    if "dd.mm.yyyy" in hint or "tt.mm.jjjj" in hint:
+        return f"{dd}.{mm}.{yyyy}"
+    if "dd/mm/yyyy" in hint or "dd/mm/yy" in hint:
+        return f"{dd}/{mm}/{yyyy}"
+    if "yyyy-mm-dd" in hint or "jjjj-mm-tt" in hint:
+        return f"{yyyy}-{mm}-{dd}"
+    try:
+        from app.country_pay import country_of
+
+        if country_of(location) in _MONTH_FIRST_COUNTRIES:
+            return f"{mm}/{dd}/{yyyy}"
+    except Exception as _obs_exc:
+        obs.swallowed(_obs_exc, "birth_date_country_format")
+    return f"{dd}/{mm}/{yyyy}"
+
+
+#: Month names the CV rows are written in, and the ones an ATS is likely to
+#: echo back. Index 0 is unused so the list reads 1..12.
+_MONTH_NAMES: tuple[tuple[str, ...], ...] = (
+    (),
+    ("january", "jan", "januar", "ocak", "enero", "janvier", "gennaio", "januari"),
+    ("february", "feb", "februar", "subat", "şubat", "febrero", "fevrier", "febbraio", "februari"),
+    ("march", "mar", "marz", "märz", "mart", "marzo", "mars"),
+    ("april", "apr", "nisan", "abril", "avril", "aprile"),
+    ("may", "mai", "mayis", "mayıs", "mayo", "maggio", "mei"),
+    ("june", "jun", "juni", "haziran", "junio", "juin", "giugno"),
+    ("july", "jul", "juli", "temmuz", "julio", "juillet", "luglio"),
+    ("august", "aug", "agustos", "ağustos", "agosto", "aout", "août", "augustus"),
+    ("september", "sep", "sept", "eylul", "eylül", "septiembre", "septembre", "settembre"),
+    ("october", "oct", "okt", "oktober", "ekim", "octubre", "octobre", "ottobre"),
+    ("november", "nov", "kasim", "kasım", "noviembre", "novembre"),
+    ("december", "dec", "dez", "dezember", "aralik", "aralık", "diciembre", "decembre", "dicembre"),
+)
+
+
+def _parse_history_date(value: str) -> tuple[int, int, int] | None:
+    """(year, month, day) from any shape a CV row is written in.
+
+    Month and day are 0 when the source did not say. The profile writes
+    "April 2025" for employment and "01/01/2020" for education, and an ATS
+    asks for whichever shape it likes.
+    """
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    if not text:
+        return None
+    iso = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text)
+    if iso:
+        return int(iso.group(1)), int(iso.group(2)), int(iso.group(3))
+    dmy = re.fullmatch(r"(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})", text)
+    if dmy:
+        first, second, year = int(dmy.group(1)), int(dmy.group(2)), int(dmy.group(3))
+        # DD/MM/YYYY unless the first number can only be a month.
+        if first > 12:
+            return year, second, first
+        if second > 12:
+            return year, first, second
+        return year, second, first
+    my = re.fullmatch(r"(\d{1,2})[/.\-](\d{4})", text)
+    if my:
+        return int(my.group(2)), int(my.group(1)), 0
+    ym = re.fullmatch(r"(\d{4})[/.\-](\d{1,2})", text)
+    if ym:
+        return int(ym.group(1)), int(ym.group(2)), 0
+    year_only = re.fullmatch(r"(\d{4})", text)
+    if year_only:
+        return int(year_only.group(1)), 0, 0
+    lowered = normalize_text(text)
+    year_match = re.search(r"\b((?:19|20)\d{2})\b", lowered)
+    if not year_match:
+        return None
+    year = int(year_match.group(1))
+    for index, names in enumerate(_MONTH_NAMES):
+        if index and any(re.search(rf"(?:^|\s){name}", lowered) for name in names):
+            return year, index, 0
+    return year, 0, 0
+
+
+def _same_calendar_date(current: str, expected: str) -> bool:
+    """Do two written dates name the same day?
+
+    A date control answers in ITS OWN format. Ashby's picker was given
+    2026-09-03 and re-rendered "09/03/2026" on blur; compared as strings that
+    is a mismatch, so a field that had been filled correctly was reported
+    empty and a required control ended the application.
+
+    "09/03/2026" is 3 September read one way and 9 March read the other, and
+    nothing in the DOM says which. Both readings are accepted, because this
+    is confirming a value we have just written rather than deciding one: the
+    only question is whether the widget kept what it was given.
+
+    A component the source did not state is a wildcard, so a month-only
+    control reporting "09/2026" still confirms a day in September 2026.
+    """
+    want = _parse_history_date(expected)
+    if not want:
+        return False
+    candidates: list[tuple[int, int, int]] = []
+    got = _parse_history_date(current)
+    if got:
+        candidates.append(got)
+    swapped = re.fullmatch(
+        r"\s*(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})\s*", str(current or "")
+    )
+    if swapped:
+        first, second, year = (int(part) for part in swapped.groups())
+        if first <= 12 and second <= 12:
+            candidates.append((year, first, second))
+    for candidate in candidates:
+        if all(
+            left == 0 or right == 0 or left == right
+            for left, right in zip(candidate, want)
+        ):
+            return True
+    return False
+
+
+def _format_history_date_for_field(value: str, field) -> str:
+    """Reshape a CV date to the shape THIS control asks for.
+
+    A Workday education card asks "From (YYYY)" and an employment card asks
+    "From (MM/YYYY)". Handing either the stored "01/01/2020" or "April 2025"
+    fails their validation, and the row is then reported as incomplete on a
+    page that says an unreviewed profile loses the opportunity.
+    """
+    parsed = _parse_history_date(value)
+    if not parsed:
+        return str(value or "")
+    year, month, day = parsed
+    kind = str(getattr(field, "kind", "") or "").casefold()
+    input_type = str(getattr(field, "input_type", "") or "").casefold()
+    if kind == "date" or input_type == "date":
+        return f"{year:04d}-{month or 1:02d}-{day or 1:02d}"
+    hint = normalize_text(" ".join(
+        str(getattr(field, name, "") or "")
+        for name in ("label", "placeholder", "context_text")
+    ))
+    if re.search(r"\bdd\s*[/.\-]\s*mm\s*[/.\-]\s*yyyy\b", hint):
+        return f"{day or 1:02d}/{month or 1:02d}/{year:04d}"
+    if re.search(r"\bmm\s*[/.\-]\s*dd\s*[/.\-]\s*yyyy\b", hint):
+        return f"{month or 1:02d}/{day or 1:02d}/{year:04d}"
+    if re.search(r"\bmm\s*[/.\-]\s*yyyy\b", hint) or re.search(r"\bmm\s*[/.\-]\s*yy\b", hint):
+        return f"{month or 1:02d}/{year:04d}"
+    if re.search(r"\byyyy\s*[/.\-]\s*mm\b", hint):
+        return f"{year:04d}-{month or 1:02d}"
+    if re.search(r"\byyyy\b", hint) and not re.search(r"\bmm\b", hint):
+        return f"{year:04d}"
+    return str(value or "")
+
+
+class _FieldUnrecoverable(Exception):
+    """Internal signal: a single field could not be filled after retrying.
+
+    Never leaves this module uncaught -- fill_visible_form turns it into
+    either a skip (optional field) or a ManualCheckpoint (required field),
+    both of which are handled by the existing job-recovery flow instead of
+    killing the run.
+    """
+
+
+#: A <select> that offers nothing but its own placeholder. Written out
+#: without the `x` flag, which JavaScript does not have.
+_EMPTY_SELECT_JS = r"""
+el => {
+  if (String(el.tagName || '').toLowerCase() !== 'select') return false;
+  const placeholder = new RegExp(
+    '^[\\s\\-\u2013\u2014]*(select|select one|choose|choose one|please select'
+    + '|pick one|none|bitte auswahlen|bitte ausw\u00e4hlen|seciniz|se\u00e7iniz'
+    + '|selecteer|seleccione|selezionare|choisir|s\u00e9lectionner)'
+    + '[\\s\\-\u2013\u2014.:]*$', 'i');
+  const real = [...(el.options || [])].filter(o => {
+    const t = String(o.textContent || '').replace(/\s+/g, ' ').trim();
+    const v = String(o.value || '').trim();
+    if (!t && !v) return false;
+    return !placeholder.test(t);
+  });
+  return real.length === 0;
+}
+"""

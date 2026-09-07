@@ -27,12 +27,17 @@ _TARGET_MAP: dict[RootCause, tuple[str, ...]] = {
         "app/external/local_engine/dom_utils.py",
         "app/external/local_engine/ats/generic.py",
     ),
+    # The form engine is a package now, so a root cause names the ONE file
+    # that owns the behaviour instead of a 13,756-line module the model had to
+    # read in full before it could propose a two-line change.
     RootCause.AUTOCOMPLETE_PROTOCOL: (
-        "app/external/local_engine/form_engine.py",
+        "app/external/local_engine/form_engine/autocomplete.py",
+        "app/external/local_engine/form_engine/dropdowns.py",
         "app/external/local_engine/ats/{ats}.py",
     ),
     RootCause.CUSTOM_COMPONENT: (
-        "app/external/local_engine/form_engine.py",
+        "app/external/local_engine/form_engine/writing.py",
+        "app/external/local_engine/form_engine/extraction.py",
         "app/external/local_engine/dom_utils.py",
         "app/external/local_engine/ats/{ats}.py",
     ),
@@ -42,11 +47,11 @@ _TARGET_MAP: dict[RootCause, tuple[str, ...]] = {
         "app/external/ats_router.py",
     ),
     RootCause.FORM_ASSOCIATION: (
-        "app/external/local_engine/form_engine.py",
+        "app/external/local_engine/form_engine/extraction.py",
         "app/external/local_engine/dom_utils.py",
     ),
     RootCause.VALIDATION_PATTERN_UNKNOWN: (
-        "app/external/local_engine/form_engine.py",
+        "app/external/local_engine/form_engine/validation.py",
         "app/external/local_engine/answer_engine.py",
     ),
 }
@@ -82,8 +87,11 @@ def ats_module_path(ats: str) -> str:
     return f"app/external/local_engine/ats/{name}" if name else ""
 
 #: Existing tests to run for a given target, chosen by Python (spec 13).
+#:
+#: Keys are path FRAGMENTS, matched anywhere in the path. "form_engine/" covers
+#: every mixin in the package; a suffix match would cover none of them.
 _TARGETED_TESTS: dict[str, tuple[str, ...]] = {
-    "form_engine.py": (
+    "form_engine/": (
         "tests/test_external_field_hardening_v40.py",
         "tests/test_v42_missing_form_answers.py",
     ),
@@ -181,7 +189,7 @@ def related_tests_for(paths: list[str], project_root: Path) -> list[str]:
     tests: list[str] = []
     for path in paths:
         for name, candidates in _TARGETED_TESTS.items():
-            if path.endswith(name):
+            if name in path:
                 for candidate in candidates:
                     if (
                         candidate not in tests

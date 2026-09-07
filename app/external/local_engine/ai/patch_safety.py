@@ -107,7 +107,7 @@ PROTECTED_PATHS: frozenset[str] = (
 #: outside this set is HIGH risk and therefore proposal-only.
 MEDIUM_RISK_PREFIXES: tuple[str, ...] = (
     "app/external/local_engine/ats/",
-    "app/external/local_engine/form_engine.py",
+    "app/external/local_engine/form_engine/",
     "app/external/local_engine/answer_engine.py",
     "app/external/local_engine/dom_utils.py",
     "app/external/local_engine/models.py",

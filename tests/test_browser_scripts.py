@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from engine_source import find_script
+
 ROOT = Path(__file__).resolve().parents[1]
 JS_DIR = Path(__file__).resolve().parent / "js"
 
@@ -53,11 +55,7 @@ def extract_script(module: Path, function: str, marker: str) -> str:
 
 @pytest.fixture(scope="module")
 def expand_sections_js(tmp_path_factory) -> Path:
-    js = extract_script(
-        ROOT / "app" / "external" / "local_engine" / "form_engine.py",
-        "_expand_collapsed_sections",
-        "EXPAND_ALL",
-    )
+    js = find_script("EXPAND_ALL", inside="_expand_collapsed_sections")
     out = tmp_path_factory.mktemp("js") / "under_test.js"
     out.write_text("module.exports = " + js + ";\n", encoding="utf-8")
     return out
@@ -133,11 +131,7 @@ def test_expand_all_matcher_is_narrow(label: str, should_expand: bool) -> None:
 
 @pytest.fixture(scope="module")
 def upload_menu_js(tmp_path_factory) -> Path:
-    js = extract_script(
-        ROOT / "app" / "external" / "local_engine" / "form_engine.py",
-        "_open_upload_menu",
-        "NEVER",
-    )
+    js = find_script("NEVER", inside="_open_upload_menu")
     out = tmp_path_factory.mktemp("js") / "upload_menu.js"
     out.write_text("module.exports = " + js + ";\n", encoding="utf-8")
     return out

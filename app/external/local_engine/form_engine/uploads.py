@@ -1,0 +1,1231 @@
+"""Document slots, accepted formats and upload receipts.
+
+Split out of the single 13,756-line ``form_engine.py``. The methods are
+unchanged; only their address is new.
+"""
+
+from __future__ import annotations
+
+from .... import obs
+from ..action_words import forward_alternation
+from ..models import DetectedField
+from ..pdf_writer import pdf_rendition
+from ..utils import normalize_text
+from pathlib import Path
+from playwright.sync_api import Locator
+from urllib.parse import urlsplit
+import re
+from .common import (
+    Scope,
+)
+from .constants import FormEngineConstants
+
+
+class FileUploadMixin(FormEngineConstants):
+    """Document slots, accepted formats and upload receipts."""
+
+    @staticmethod
+    def _file_error_is_blocking(field: DetectedField) -> bool:
+        error = normalize_text(str(field.error or ""))
+        return bool(error) and any(token in error for token in (
+            "required", "upload", "file", "resume", "cv", "attachment",
+            "unsupported", "invalid type", "file type", "too large", "size",
+            "document", "dosya", "belge",
+        ))
+
+    def _file_receipt_accepted(
+        self,
+        field: DetectedField,
+        expected: str | Path | None = None,
+    ) -> bool:
+        if field.kind != "file":
+            return False
+        slot = self._file_slot(field)
+        receipt = self._file_upload_receipts.get(slot)
+        if not receipt:
+            return False
+        if self._file_error_is_blocking(field):
+            self._file_upload_receipts.pop(slot, None)
+            return False
+        # A session receipt is never allowed to overrule live server/UI
+        # validation. Custom uploaders may clear/reset the native input and
+        # leave a visible "Resume is required" message after a failed upload.
+        if slot == "resume" and self._resume_required_error_visible():
+            self._file_upload_receipts.pop(slot, None)
+            return False
+        if slot == "resume":
+            # A slot-level receipt cannot prove that THIS required upload control
+            # is populated.  RecruitCRM/BambooHR can expose multiple Resume-like
+            # controls; one successful upload previously suppressed another blank
+            # "Job Application Resume" field.  Trust the receipt only when this
+            # field has live filename evidence or the page does not explicitly say
+            # that its chooser is empty.
+            try:
+                if bool(self._scope.evaluate(r"""
+                    ({key}) => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
+                      const node=document.querySelector(`[data-eaa-field="${CSS.escape(key)}"]`);
+                      if(!node) return false;
+                      let cur=node;
+                      for(let d=0;cur&&d<5;d++,cur=cur.parentElement){
+                        const t=clean(cur.innerText||cur.textContent||'');
+                        if(/no file selected|no file chosen|choose file\*?|resume is required|cv is required/.test(t)) return true;
+                      }
+                      return false;
+                    }
+                """, {"key": field.key})):
+                    return False
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_file_receipt_accepted")
+        if expected:
+            expected_name = Path(str(expected)).name.casefold()
+            if expected_name and receipt.casefold() != expected_name:
+                return False
+        return True
+
+    def _resume_upload_persisted_anywhere(self, filename: str) -> bool:
+        """Verify resume persistence from live DOM, never from a stale receipt."""
+        wanted = Path(str(filename)).name.strip()
+        if not wanted:
+            return False
+        # Playwright CSS locators pierce open shadow roots.  Keep the older JS
+        # verification below for ordinary DOMs, but inspect native inputs this
+        # way first so web-component ATSs are verified from their real FileList.
+        scopes: list[Scope] = [self.page]
+        scopes.extend(frame for frame in self.page.frames if frame is not self.page.main_frame)
+        seen_scope_ids: set[int] = set()
+        for scope in scopes:
+            if id(scope) in seen_scope_ids:
+                continue
+            seen_scope_ids.add(id(scope))
+            try:
+                inputs = scope.locator('input[type="file"]')
+                for index in range(min(inputs.count(), 40)):
+                    inp = inputs.nth(index)
+                    names = inp.evaluate(
+                        "el => [...(el.files || [])].map(file => String(file.name || ''))"
+                    ) or []
+                    if any(Path(str(name)).name.casefold() == wanted.casefold() for name in names):
+                        return True
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_resume_upload_persisted_anywhere")
+            try:
+                if bool(scope.evaluate(
+                    r"""
+                    filename => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
+                      const wanted=clean(filename);
+                      for(const inp of document.querySelectorAll('input[type="file"]')){
+                        if(inp.files?.length && [...inp.files].some(f=>clean(f.name)===wanted)) return true;
+                      }
+                      const body=clean(document.body?.innerText||'');
+                      if(body.includes(wanted)) return true;
+                      const dot=wanted.lastIndexOf('.');
+                      const stem=dot>0 ? wanted.slice(0,dot) : wanted;
+                      const ext=dot>0 ? wanted.slice(dot) : '';
+                      if(stem.length>=10){
+                        const prefix=stem.slice(0,6), suffix=stem.slice(-6);
+                        if(body.includes(prefix) && body.includes(suffix)
+                           && (!ext || body.includes(ext))) return true;
+                      }
+                      return false;
+                    }
+                    """,
+                    wanted,
+                )):
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _attachment_review_step_visible(self, filename: str = "") -> bool:
+        """Recognize a file-confirmation step after an upload changed the DOM.
+
+        Some multi-step ATSs navigate immediately after ``set_input_files``.
+        The native input then vanishes before the normal verifier can see its
+        FileList, even though the next page shows a document preview, a
+        file-specific Remove action and a forward action.  Those three live UI
+        facts are stronger evidence than the stale missing input.
+
+        This deliberately uses interaction semantics and multilingual action
+        labels, not a hostname or JOIN-specific selector.
+        """
+        wanted = Path(str(filename)).name.strip()
+        scopes: list[Scope] = [self.page]
+        scopes.extend(
+            frame for frame in self.page.frames
+            if frame is not self.page.main_frame
+        )
+        seen_scope_ids: set[int] = set()
+        for scope in scopes:
+            if id(scope) in seen_scope_ids:
+                continue
+            seen_scope_ids.add(id(scope))
+            try:
+                if bool(scope.evaluate(
+                    r"""
+                    ({filename, FORWARD_WORDS}) => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
+                      const visible=el=>{
+                        if(!el) return false;
+                        const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                        return r.width>1 && r.height>1 && s.display!=='none'
+                          && s.visibility!=='hidden' && s.opacity!=='0';
+                      };
+                      const text=el=>clean([
+                        el.innerText, el.textContent, el.value,
+                        el.getAttribute?.('aria-label'), el.getAttribute?.('title')
+                      ].filter(Boolean).join(' '));
+                      const interactive=[...document.querySelectorAll(
+                        'button,a,[role="button"],input[type="button"],input[type="submit"]'
+                      )].filter(visible);
+                      const removeRx=/(remove|delete|discard|clear|detach|entfernen|löschen|loeschen|verwijderen|supprimer|retirer|rimuovi|elimina|eliminar|quitar|kaldır|kaldir|sil).{0,30}(file|document|datei|bestand|fichier|allegato|archivo|dosya)|(file|document|datei|bestand|fichier|allegato|archivo|dosya).{0,30}(remove|delete|entfernen|löschen|loeschen|verwijderen|supprimer|rimuovi|elimina|eliminar|quitar|kaldır|kaldir|sil)/i;
+                      const forwardRx=new RegExp('^(?:' + FORWARD_WORDS + ')$', 'i');
+                      const hasRemove=interactive.some(el=>removeRx.test(text(el)));
+                      const hasForward=interactive.some(el=>forwardRx.test(text(el)));
+                      if(!hasRemove || !hasForward) return false;
+
+                      const wanted=clean(filename);
+                      const body=clean(document.body?.innerText||'');
+                      const filenameVisible=Boolean(wanted && body.includes(wanted));
+                      const preview=[...document.querySelectorAll(
+                        'iframe,embed,object,canvas,img,[aria-label],[title]'
+                      )].some(el=>{
+                        if(!visible(el)) return false;
+                        const r=el.getBoundingClientRect();
+                        if((el.tagName==='CANVAS'||el.tagName==='IFRAME'||
+                            el.tagName==='EMBED'||el.tagName==='OBJECT') &&
+                           r.width>120 && r.height>120) return true;
+                        return /(pdf|document|file|resume|curriculum|cv|anschreiben|preview)/i.test(text(el));
+                      });
+                      return filenameVisible || preview;
+                    }
+                    """,
+                    {"filename": wanted, "FORWARD_WORDS": forward_alternation()},
+                )):
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _file_step_transition_accepted(
+        self,
+        field: DetectedField,
+        answer: str | Path,
+    ) -> bool:
+        """Accept an upload only when the old control left a proven next step."""
+        if field.kind != "file" or self._file_error_is_blocking(field):
+            return False
+        slot = self._file_slot(field)
+        if slot == "resume" and self._resume_required_error_visible():
+            return False
+        name = Path(str(answer)).name.strip()
+        if not name:
+            return False
+        if self._resume_upload_persisted_anywhere(name):
+            return True
+        try:
+            current_fields = self.extract_fields()
+            if self._match_field(current_fields, field) is not None:
+                return False
+        except Exception as _obs_exc:
+            # The review-page evidence below still has to pass; extraction
+            # failure alone is never treated as upload success.
+            obs.swallowed(_obs_exc, "_file_step_transition_accepted")
+        return self._attachment_review_step_visible(name)
+
+    def _rescue_shadow_resume_upload(self) -> int:
+        """Upload CV through native or lazy controls inside open Shadow DOM."""
+        resume = Path(str(self.files.resume))
+        if not resume.exists() or not resume.is_file():
+            return 0
+        # A single unlabelled file input scores 50 below and would be filled
+        # with the CV. On a step asking for another document that input is that
+        # document's dropzone, not a CV slot the page forgot to label.
+        if self._page_document_slot() not in ("", "resume"):
+            return 0
+        if self._resume_upload_persisted_anywhere(resume.name):
+            self._file_upload_receipts["resume"] = resume.name
+            return 0
+        scopes: list[Scope] = [self.page]
+        scopes.extend(frame for frame in self.page.frames if frame is not self.page.main_frame)
+
+        def native_upload() -> bool:
+            candidates: list[tuple[int, Locator]] = []
+            for scope in scopes:
+                try:
+                    inputs = scope.locator('input[type="file"]')
+                    count = min(inputs.count(), 40)
+                except Exception:
+                    continue
+                for index in range(count):
+                    inp = inputs.nth(index)
+                    info = self._shadow_control_info(inp)
+                    hint = normalize_text(str(info.get("hint") or ""))
+                    if re.search(r"\b(cover letter|photo|certificate|diploma|transcript)\b", hint):
+                        continue
+                    score = 200 if re.search(r"\b(resume|curriculum vitae|cv|lebenslauf)\b", hint) else 0
+                    if count == 1:
+                        score += 50
+                    candidates.append((score, inp))
+            for score, inp in sorted(candidates, key=lambda item: item[0], reverse=True):
+                if score <= 0 and len(candidates) > 1:
+                    continue
+                try:
+                    accept = str(inp.get_attribute("accept") or "")
+                    if accept and not self._file_allowed_by_accept(resume, accept):
+                        continue
+                    inp.set_input_files(str(resume), timeout=1_800)
+                    self.page.wait_for_timeout(180)
+                    if self._resume_upload_persisted_anywhere(resume.name):
+                        return True
+                except Exception:
+                    continue
+            return False
+
+        if native_upload():
+            self._file_upload_receipts["resume"] = resume.name
+            print("      [SHADOW-RESCUE] resume: native upload verified")
+            return 1
+
+        for scope in scopes:
+            try:
+                controls = scope.locator(
+                    'button,[role="button"],label,[role="combobox"],input:not([type="hidden"])'
+                )
+                count = min(controls.count(), 250)
+            except Exception:
+                continue
+            for index in range(count):
+                control = controls.nth(index)
+                try:
+                    if not control.is_visible(timeout=100) or not control.is_enabled(timeout=100):
+                        continue
+                except Exception:
+                    continue
+                info = self._shadow_control_info(control)
+                hint = normalize_text(str(info.get("hint") or ""))
+                if re.search(r"\b(cover letter|photo|certificate|diploma|transcript)\b", hint):
+                    continue
+                if not re.search(r"\b(resume|curriculum vitae|cv|lebenslauf)\b", hint):
+                    continue
+                if not re.search(r"\b(upload|choose|attach|attachment|browse|select the attachment|drag|drop)\b", hint):
+                    continue
+                chooser = None
+                try:
+                    with self.page.expect_file_chooser(timeout=850) as info_event:
+                        control.click(force=True, timeout=850)
+                    chooser = info_event.value
+                except Exception:
+                    try:
+                        control.click(force=True, timeout=850)
+                    except Exception:
+                        continue
+                try:
+                    if chooser is not None:
+                        chooser.set_files(str(resume))
+                    else:
+                        self.page.wait_for_timeout(120)
+                        if not native_upload():
+                            continue
+                    self.page.wait_for_timeout(180)
+                    if self._resume_upload_persisted_anywhere(resume.name):
+                        self._file_upload_receipts["resume"] = resume.name
+                        print("      [SHADOW-RESCUE] resume: custom upload verified")
+                        return 1
+                except Exception:
+                    continue
+        return 0
+
+    def _resume_required_error_visible(self) -> bool:
+        """Detect custom upload validation even without a native file input."""
+        try:
+            return bool(self._scope.evaluate(
+                r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const visible=el=>{
+                    if(!el) return false;
+                    const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                    return r.width>0 && r.height>0 && s.display!=='none' && s.visibility!=='hidden';
+                  };
+                  const rx=/(resume|curriculum vitae|\bcv\b).{0,50}(is )?(required|mandatory|wymagane|erforderlich|obligatoire)|(?:required|mandatory).{0,40}(resume|\bcv\b)/i;
+                  return [...document.querySelectorAll('span,p,small,div,label')]
+                    .some(el=>visible(el) && clean(el.innerText||el.textContent||'').length<180
+                      && rx.test(clean(el.innerText||el.textContent||'')));
+                }
+                """
+            ))
+        except Exception:
+            return False
+
+    def _rescue_resume_upload_widgets(self) -> int:
+        """Upload the primary CV through native OR custom/lazy upload widgets.
+
+        Success is recorded only after persisted DOM evidence exists.  This
+        prevents the previous "session receipt" false-positive where a failed
+        set_files/click was remembered forever and the final form still showed
+        "Resume is required".
+        """
+        resume = Path(str(self.files.resume))
+        if not resume.exists() or not resume.is_file():
+            return 0
+        self._scope = self._select_scope()
+        # ``inputs.length===1 && required`` below accepts an unlabelled input as
+        # the CV slot. That inference only holds on a page that is not itself
+        # dedicated to a different document.
+        if self._page_document_slot() not in ("", "resume"):
+            return 0
+        resume_name = resume.name
+        if self._resume_upload_persisted_anywhere(resume_name):
+            self._file_upload_receipts["resume"] = resume_name
+            return 0
+        if self._resume_widget_rescue_attempts >= 3:
+            return 0
+        self._resume_widget_rescue_attempts += 1
+
+        # First: native file inputs, even when visually hidden by a custom dropzone.
+        try:
+            tagged = self._scope.evaluate(
+                r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).toLowerCase();
+                  const resumeRx=/(resume|curriculum vitae|lebenslauf|özgeçmiş|ozgecmis|\bcv\b)/i;
+                  const blockedRx=/(cover letter|motivation|photo|foto|certificate|diploma|transcript|portfolio sample)/i;
+                  document.querySelectorAll('[data-eaa-v62-resume-input]').forEach(el=>el.removeAttribute('data-eaa-v62-resume-input'));
+                  const inputs=[...document.querySelectorAll('input[type="file"]')];
+                  let seq=0;
+                  const out=[];
+                  for(const el of inputs){
+                    const parts=[el.name,el.id,el.getAttribute('aria-label'),el.getAttribute('title'),el.getAttribute('accept')];
+                    if(el.id){
+                      const lab=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                      if(lab) parts.push(lab.innerText||lab.textContent||'');
+                    }
+                    let cur=el.parentElement;
+                    for(let d=0;cur && d<4;d++,cur=cur.parentElement){
+                      const text=clean(cur.innerText||cur.textContent||'');
+                      if(text && text.length<900) parts.push(text);
+                    }
+                    const hint=clean(parts.join(' '));
+                    if(blockedRx.test(hint)) continue;
+                    const required=!!el.required || el.getAttribute('aria-required')==='true' || /\*/.test(hint);
+                    const strong=resumeRx.test(hint);
+                    if(!strong && !(inputs.length===1 && required)) continue;
+                    const key=`n${seq++}`;
+                    el.setAttribute('data-eaa-v62-resume-input',key);
+                    out.push({key,accept:clean(el.getAttribute('accept')||''),hint:hint.slice(0,220)});
+                  }
+                  return out;
+                }
+                """
+            ) or []
+        except Exception:
+            tagged = []
+
+        for item in tagged:
+            try:
+                accept = str(item.get("accept") or "")
+                if accept and not self._file_allowed_by_accept(resume, accept):
+                    continue
+                loc = self._scope.locator(
+                    f'[data-eaa-v62-resume-input="{item.get("key")}"]'
+                ).first
+                if not loc.count():
+                    continue
+                loc.set_input_files(str(resume), timeout=2200)
+                for _ in range(5):
+                    self.page.wait_for_timeout(220)
+                    if self._resume_upload_persisted_anywhere(resume_name):
+                        self._file_upload_receipts["resume"] = resume_name
+                        print("      [PROFILE-RESCUE] resume: native upload verified")
+                        return 1
+            except Exception:
+                continue
+
+        # Second: custom dropzones/buttons.  The clickable text itself may only
+        # say "Click to upload" while the parent carries "Upload your resume".
+        try:
+            buttons = self._scope.evaluate(
+                r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const visible=el=>{
+                    if(!el) return false;
+                    const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                    return r.width>8 && r.height>8 && s.display!=='none' && s.visibility!=='hidden';
+                  };
+                  const resumeRx=/(resume|curriculum vitae|lebenslauf|özgeçmiş|ozgecmis|\bcv\b)/i;
+                  const uploadRx=/(upload|choose|attach|attachment|select the attachment|add file|browse|drag\s*&?\s*drop|click to upload)/i;
+                  const blockedRx=/(cover letter|motivation|photo|foto|certificate|diploma|transcript)/i;
+                  document.querySelectorAll('[data-eaa-v62-resume-button]').forEach(el=>el.removeAttribute('data-eaa-v62-resume-button'));
+                  const candidates=[...document.querySelectorAll('button,[role="button"],label,[tabindex]')].filter(visible);
+                  const out=[]; let seq=0;
+                  for(const el of candidates){
+                    const own=clean([el.innerText,el.textContent,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
+                    let context=own, cur=el.parentElement;
+                    for(let d=0;cur && d<4;d++,cur=cur.parentElement){
+                      const t=clean(cur.innerText||cur.textContent||'');
+                      if(t && t.length<900){ context += ' ' + t; if(resumeRx.test(t)) break; }
+                    }
+                    if(blockedRx.test(context)) continue;
+                    if(!resumeRx.test(context) || !uploadRx.test(context)) continue;
+                    const key=`b${seq++}`;
+                    el.setAttribute('data-eaa-v62-resume-button',key);
+                    out.push({key,text:own.slice(0,180),context:context.slice(0,300)});
+                    if(out.length>=4) break;
+                  }
+                  return out;
+                }
+                """
+            ) or []
+        except Exception:
+            buttons = []
+
+        for item in buttons:
+            loc = self._scope.locator(
+                f'[data-eaa-v62-resume-button="{item.get("key")}"]'
+            ).first
+            try:
+                if not loc.count() or not loc.is_visible(timeout=300):
+                    continue
+                chooser = None
+                try:
+                    with self.page.expect_file_chooser(timeout=750) as info:
+                        loc.click(force=True, timeout=750)
+                    chooser = info.value
+                except Exception:
+                    try:
+                        loc.click(force=True, timeout=750)
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_rescue_resume_upload_widgets")
+                if chooser is not None:
+                    chooser.set_files(str(resume))
+                else:
+                    self.page.wait_for_timeout(160)
+                    # A lazy uploader may create the native input only after click.
+                    inputs = self._scope.locator('input[type="file"]')
+                    for j in range(min(inputs.count(), 30)):
+                        inp = inputs.nth(j)
+                        try:
+                            accept = str(inp.get_attribute("accept") or "")
+                            if accept and not self._file_allowed_by_accept(resume, accept):
+                                continue
+                            inp.set_input_files(str(resume), timeout=1500)
+                            break
+                        except Exception:
+                            continue
+                for _ in range(4):
+                    self.page.wait_for_timeout(180)
+                    if self._resume_upload_persisted_anywhere(resume_name):
+                        self._file_upload_receipts["resume"] = resume_name
+                        print("      [PROFILE-RESCUE] resume: custom upload verified")
+                        return 1
+            except Exception:
+                continue
+        return 0
+
+    def _recover_file_input(self, field: DetectedField, answer: str = ""):
+        """Find a usable file input after the tagged one disappeared.
+
+        Observed three times in one run against SuccessFactors::
+
+            kind=file label='CV / Resume'  RuntimeError: Alan DOM'dan kayboldu.
+
+        The "+" tile under "Upload a Resume" is not the input. Clicking it opens
+        a menu ("Upload from Device") and the real ``input[type=file]`` is
+        mounted only afterwards, so the element the extractor tagged is detached
+        by the time the fill runs. Retrying by the same key can never succeed,
+        which is why all three attempts failed identically.
+
+        Recovery looks for any file input the answer is actually allowed into,
+        rather than the one key that vanished. Hidden inputs are fine and are
+        the normal case: ``set_input_files`` does not require visibility, and
+        most ATS uploaders keep the real input off-screen behind a styled tile.
+        """
+        try:
+            inputs = self._scope.locator('input[type="file"]')
+            count = min(int(inputs.count()), 12)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_recover_file_input")
+            return None
+        if not count:
+            return None
+
+        wanted = Path(str(answer)) if answer else None
+        fallback = None
+        for index in range(count):
+            candidate = inputs.nth(index)
+            try:
+                if not candidate.count():
+                    continue
+                accept = str(candidate.get_attribute("accept") or "").casefold().strip()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_recover_file_input")
+                continue
+            if fallback is None:
+                fallback = candidate
+            # An uploader that declares `accept` is telling us which slot this
+            # file belongs in. A CV must not land in the cover-letter input just
+            # because that one came first in the DOM.
+            if wanted is not None and accept:
+                if self._file_allowed_by_accept(wanted, accept):
+                    return candidate
+                continue
+            return candidate
+        return fallback
+
+    def _open_upload_menu(self) -> bool:
+        """Click an "Upload from Device"-style menu item to mount a file input.
+
+        Only used when no file input exists at all. The text filter is
+        deliberately narrow and refuses anything that reads as submit/apply/
+        delete: a stray click here would send a half-filled application.
+        """
+        try:
+            result = self._scope.evaluate(
+                r"""
+                (wanted) => {
+                  const NEVER = /(submit|apply|save|send|delete|remove|withdraw|cancel|sign\s*out|log\s*out)/i;
+                  const vis = el => {
+                    if (!el) return false;
+                    const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                    return r.width > 4 && r.height > 4 && s.display !== 'none' &&
+                           s.visibility !== 'hidden' && s.pointerEvents !== 'none';
+                  };
+                  const norm = s => (s || '').toLowerCase()
+                      .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+                      .replace(/\s+/g, ' ').trim();
+                  const nodes = [...document.querySelectorAll(
+                    'button,a,[role="button"],[role="menuitem"],li,span,div')].filter(vis);
+                  for (const el of nodes) {
+                    const t = norm(el.innerText || el.textContent || el.getAttribute('aria-label'));
+                    if (!t || t.length > 40 || NEVER.test(t)) continue;
+                    if (wanted.some(w => t === w || t.includes(w))) {
+                      el.click();
+                      return {clicked: true, text: t.slice(0, 50)};
+                    }
+                  }
+                  return {clicked: false};
+                }
+                """,
+                list(self._UPLOAD_MENU_TEXT),
+            ) or {}
+            if bool(result.get("clicked")):
+                obs.event("file.upload_menu_opened", text=str(result.get("text") or ""))
+                print(f"      [FILE-MENU] açıldı: {result.get('text')}")
+                self.page.wait_for_timeout(280)
+                return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_open_upload_menu")
+        return False
+
+    @staticmethod
+    def _file_allowed_by_accept(path: Path, accept: str) -> bool:
+        if not accept:
+            return True
+        suffix = path.suffix.casefold()
+        tokens = [token.strip().casefold() for token in accept.split(",") if token.strip()]
+        if not tokens:
+            return True
+        if any(token in {"*/*", "application/*"} for token in tokens):
+            return True
+        ext_map = {
+            ".pdf": {".pdf", "application/pdf"},
+            ".doc": {".doc", "application/msword"},
+            ".docx": {
+                ".docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/msword",
+            },
+            ".jpg": {".jpg", ".jpeg", "image/jpeg", "image/*"},
+            ".jpeg": {".jpg", ".jpeg", "image/jpeg", "image/*"},
+            ".png": {".png", "image/png", "image/*"},
+        }
+        allowed = ext_map.get(suffix, {suffix})
+        return any(token in allowed for token in tokens)
+
+    @classmethod
+    def _document_slots_in(cls, text: str) -> set[str]:
+        """Every document type a piece of text names."""
+        blob = normalize_text(text)
+        if not blob:
+            return set()
+        found: set[str] = set()
+        for slot, tokens in cls.DOCUMENT_SLOT_TOKENS:
+            for token in tokens:
+                if " " in token:
+                    hit = token in blob
+                else:
+                    # "cv" must not match "cvent"; "photo" must not match
+                    # "photos of the team".
+                    hit = re.search(rf"(?:^|\s){re.escape(token)}(?:$|\s)", blob) is not None
+                if hit:
+                    found.add(slot)
+                    break
+        return found
+
+    @classmethod
+    def _document_slot_in(cls, text: str) -> str:
+        """The single document a text names; "" when it names none or several.
+
+        Ambiguity is evidence, not a tie to break: a step page that mentions
+        both the CV and the cover letter has told us nothing.
+        """
+        found = cls._document_slots_in(text)
+        return next(iter(found)) if len(found) == 1 else ""
+
+    @classmethod
+    def _document_slot_requested_in(cls, text: str) -> str:
+        """The document a heading is ASKING for, as opposed to mentioning."""
+        blob = normalize_text(text)
+        if not any(word.strip() in blob for word in cls._DOCUMENT_REQUEST_WORDS):
+            return ""
+        return cls._document_slot_in(blob)
+
+    def _page_document_slot(self) -> str:
+        """Which single document this application STEP is asking for.
+
+        "" for an ordinary form. Only two signals are trusted: the step's own
+        URL tail and its main heading. Body text is deliberately ignored --
+        a step page keeps the finished steps drawn in its progress bar, and on
+        join.com that is exactly the wording ("CV / Resume") that reached the
+        bare dropzone on ``/apply/coverLetter`` as its label and got the
+        applicant's CV uploaded as their cover letter.
+
+        The heading has to ask for a document rather than merely name one, so
+        the job title an ATS renders as its h1 decides nothing. The read is
+        cached against the URL plus the last DOM signature taken by
+        ``extract_fields``, so a step transition that does not change the URL
+        still invalidates it.
+        """
+        try:
+            url = str(getattr(self._scope, "url", "") or self.page.url or "")
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_page_document_slot")
+            return ""
+
+        # The URL tail is free to read and survives any DOM churn.
+        tail = " ".join(urlsplit(url).path.split("/")[-2:])
+        tail = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", tail)
+        tail = re.sub(r"[_\-.+]+", " ", tail)
+        slot = self._document_slot_in(tail)
+        if slot:
+            return slot
+
+        key = (url, self._last_dom_signature)
+        cached = self._page_document_slot_cache
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        try:
+            heading = str(self._scope.evaluate(self._PAGE_HEADING_JS) or "")
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_page_document_slot")
+            return ""
+        slot = self._document_slot_requested_in(heading)
+        self._page_document_slot_cache = (key, slot)
+        return slot
+
+    def _control_own_document_slot(self, field: DetectedField) -> str:
+        """The document THIS control names through its own accessible name.
+
+        Deliberately narrower than every other label read in this file: only an
+        associated ``<label for>``, an ``aria-label`` or an ``aria-labelledby``
+        counts. Surrounding text is excluded on purpose -- it is precisely the
+        wording a step page leaves on screen for the steps already finished, so
+        admitting it here would let the bug defeat its own fix.
+
+        "" for a bare dropzone, which is the point: a control that states no
+        name of its own is described by the step it is on.
+        """
+        if not field.key:
+            return ""
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return ""
+            own = target.evaluate(
+                r"""
+                node => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const bits=[clean(node.getAttribute('aria-label'))];
+                  if(node.id){
+                    const l=document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+                    if(l) bits.push(clean(l.innerText||l.textContent));
+                  }
+                  clean(node.getAttribute('aria-labelledby')).split(' ')
+                    .filter(Boolean)
+                    .forEach(id=>{
+                      const el=document.getElementById(id);
+                      if(el) bits.push(clean(el.innerText||el.textContent));
+                    });
+                  return clean(bits.filter(Boolean).join(' ')).slice(0,160);
+                }
+                """
+            ) or ""
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_control_own_document_slot")
+            return ""
+        return self._document_slot_in(str(own))
+
+    def _file_slot(self, field: DetectedField) -> str:
+        """Which document an upload control is asking for.
+
+        The label-derived answer is then checked against the step the control
+        lives on, so the receipt, the operation key and the file actually
+        uploaded can never disagree about what this control is.
+        """
+        slot = self._file_slot_from_label(field)
+
+        # A step page dedicated to one document owns every control on it that
+        # does not speak for itself. Observed on join.com: /apply/coverLetter
+        # still draws the finished "CV / Resume" step in its progress bar, that
+        # wording reached the bare dropzone as its label, and the CV was
+        # uploaded as the applicant's cover letter. Only a non-CV step
+        # overrides -- the CV is already the fallback for an ambiguous control,
+        # so a CV step needs no help and must never pull another document into
+        # its place.
+        page_slot = self._page_document_slot()
+        if page_slot in ("", "resume") or page_slot == slot:
+            return slot
+        resolved = self._control_own_document_slot(field) or page_slot
+        if resolved != slot:
+            obs.event(
+                "file.slot_overridden",
+                label=field.label,
+                detected=slot,
+                page=page_slot,
+                used=resolved,
+            )
+        return resolved
+
+    @staticmethod
+    def _file_slot_from_label(field: DetectedField) -> str:
+        """Classify upload controls without conflating Photo/CV ``Add File``.
+
+        Strong own-label semantics still win. If the control label is generic,
+        use the nearest extracted context so two identical ``Add File`` buttons
+        in Photo and CV sections receive different application-session receipts.
+        """
+        label = normalize_text(field.label)
+        context = normalize_text(field.context_text[:600])
+        def contains(text: str, tokens: tuple[str, ...]) -> bool:
+            for token in tokens:
+                if token == "cv":
+                    if re.search(r"(^|\s)cv($|\s)", text):
+                        return True
+                elif token in text:
+                    return True
+            return False
+
+        resume_tokens = (
+            "resume", "curriculum vitae", "lebenslauf", "upload cv", "upload your cv",
+            "upload resume", "upload your resume", "resume/cv", "cv upload", "cv",
+        )
+        cover_tokens = (
+            "cover letter", "motivation letter", "anschreiben", "motivationsschreiben",
+            "lettre de motivation", "lettera di presentazione", "carta de presentacion",
+            "motivatiebrief", "personligt brev",
+        )
+        attachment_tokens = (
+            "additional file", "additional files", "attachment", "attachments",
+            "supporting document", "supporting documents", "other document",
+            "other documents", "optional document", "application document",
+            "application documents",
+        )
+        photo_tokens = (
+            "photo", "foto", "profile picture", "profile photo", "headshot",
+            "portrait", "passport photo", "candidate photo",
+        )
+        blocked_tokens = (
+            "certificate", "certificat", "reference", "referenz", "diploma",
+            "transcript", "portfolio sample", "zeugnis",
+        )
+
+        if contains(label, resume_tokens):
+            return "resume"
+        if contains(label, cover_tokens):
+            return "cover"
+        if contains(label, attachment_tokens):
+            return "attachment"
+        if contains(label, photo_tokens):
+            return "photo"
+        if contains(label, blocked_tokens):
+            return "blocked"
+
+        generic_label = (
+            not label
+            or label in {
+                "add file", "upload", "upload file", "choose file", "browse",
+                "file", "document", "attachment",
+            }
+        )
+        if generic_label:
+            # Broad containers can contain Photo + Resume + Cover controls at
+            # once. Multiple semantic hits are ambiguity evidence, not a reason
+            # to pick whichever keyword happens to be checked first.
+            hits = {
+                slot for slot, tokens in (
+                    ("resume", resume_tokens), ("cover", cover_tokens),
+                    ("attachment", attachment_tokens), ("photo", photo_tokens),
+                    ("blocked", blocked_tokens),
+                ) if contains(context, tokens)
+            }
+            if len(hits) == 1:
+                return next(iter(hits))
+        return "generic"
+
+    def _file_evidence_present(self, field: DetectedField, answer: str | Path) -> bool:
+        """Detect a persisted upload even when the native file input is cleared."""
+        path = Path(str(answer))
+        name = path.name.strip()
+        if not name:
+            return False
+        try:
+            return bool(
+                self._scope.evaluate(
+                    r"""
+                    ({key, filename}) => {
+                        const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
+                        const wanted=clean(filename);
+                        const node=document.querySelector(`[data-eaa-field="${CSS.escape(key)}"]`);
+                        if(node?.files?.length){
+                            return [...node.files].some(file=>clean(file.name)===wanted);
+                        }
+                        let current=node;
+                        for(let depth=0; current && depth<6; depth++, current=current.parentElement){
+                            const text=clean(current.innerText || current.textContent || '');
+                            if(text.includes(wanted)) return true;
+                        }
+                        // Global body filename evidence is only safe when the page
+                        // has a single file input. With multiple Resume/Cover/
+                        // Additional-file controls, a filename rendered for one slot
+                        // must not mark every other blank file control as answered.
+                        const fileControls=[...document.querySelectorAll('input[type="file"]')];
+                        if(fileControls.length > 1 && node) return false;
+                        const body=clean(document.body?.innerText || '');
+                        if(body.includes(wanted)) return true;
+                        const dot=wanted.lastIndexOf('.');
+                        const stem=dot>0 ? wanted.slice(0,dot) : wanted;
+                        const ext=dot>0 ? wanted.slice(dot) : '';
+                        if(stem.length>=12){
+                            const prefix=stem.slice(0,7);
+                            const suffix=stem.slice(-7);
+                            if(body.includes(prefix) && body.includes(suffix)
+                               && (!ext || body.includes(ext))) return true;
+                        }
+                        return false;
+                    }
+                    """,
+                    {"key": field.key, "filename": name},
+                )
+            )
+        except Exception:
+            return False
+
+    def _apply_persisted_file_evidence(
+        self,
+        fields: list[DetectedField],
+    ) -> list[DetectedField]:
+        """Treat an upload slot as answered when its intended filename is visible."""
+        for field in fields:
+            if field.kind != "file" or field.answered:
+                continue
+            try:
+                answer = self._file_answer(field)
+            except Exception:
+                answer = None
+            if not answer:
+                continue
+            if (
+                self._file_evidence_present(field, answer)
+                or self._file_receipt_accepted(field, answer)
+            ):
+                field.value = Path(str(answer)).name
+                field.valid = True
+                field.error = ""
+        return fields
+
+    def _profile_photo_path(self) -> Path | None:
+        raw = str(self.answer_engine.profile.personal.get("photo_file") or "").strip()
+        if not raw:
+            return None
+        path = Path(raw)
+        if not path.is_absolute():
+            path = self.answer_engine.profile.config.project_root / path
+        return path if path.exists() else None
+
+    def _file_answer(self, field: DetectedField) -> str | None:
+        """Choose the correct artifact for one upload control.
+
+        The field's OWN label wins over surrounding section text.  Several ATS
+        pages place Resume, Additional files and Cover letter in the same large
+        container; concatenating that context previously caused an explicit
+        "Upload CV" control to receive a cover-letter document.
+        """
+        if field.kind != "file":
+            return None
+
+        slot = self._file_slot(field)
+
+        # Slot classification is conflict-aware: a generic Browse button inside
+        # a large Photo+Resume wrapper remains generic instead of inheriting CV.
+        chosen: Path | None = None
+        if slot == "resume":
+            chosen = Path(str(self.files.resume))
+        elif slot == "cover":
+            chosen = Path(str(self.files.cover_letter_file)) if self.files.cover_letter_file else None
+        elif slot == "photo":
+            photo = self._profile_photo_path()
+            chosen = Path(str(photo)) if photo else None
+        elif slot == "blocked":
+            chosen = None
+        elif slot == "attachment":
+            if self.files.cover_letter_file:
+                chosen = Path(str(self.files.cover_letter_file))
+            elif field.required:
+                chosen = Path(str(self.files.resume))
+        elif field.required:
+            # A completely generic required file input is most likely the
+            # primary application document. Optional generic controls are left
+            # alone rather than spraying files into arbitrary attachment slots.
+            chosen = Path(str(self.files.resume))
+
+        if chosen is None:
+            return None
+        acceptable = self._document_in_accepted_format(chosen, field)
+        return str(acceptable) if acceptable else None
+
+    def _document_in_accepted_format(
+        self, document: Path, field: DetectedField
+    ) -> Path | None:
+        """The same document in a shape this upload control will take.
+
+        join.com's cover-letter dropzone declares ``accept=".pdf"`` and the
+        applicant's letters ship as ``.docx``, so the upload was refused, the
+        operation deferred, and two applications went to two employers with no
+        cover letter at all. The letter's text is readable without any
+        dependency, and a PDF carrying that text is the same document -- so
+        render one rather than sending nothing.
+
+        The decision happens HERE, while the answer is being chosen, so the
+        upload receipt, the operation key and the file actually sent all name
+        the same file. Deciding it at the point of upload would leave the
+        verification pass hunting the page for a filename it never sent.
+        """
+        accept = str(field.accept or "").casefold().strip()
+        if not accept or self._file_allowed_by_accept(document, accept):
+            return document
+        # Only PDF is worth synthesising: it is the one format every ATS takes
+        # and the one this renderer can produce faithfully.
+        if not self._file_allowed_by_accept(Path("letter.pdf"), accept):
+            print(
+                f"      [UPLOAD-FORMAT] {str(field.label)[:40]}: accept={accept} "
+                f"kabul etmiyor, PDF de kabul edilmiyor -> dosya gonderilmedi"
+            )
+            obs.event(
+                "file.format_unsupported",
+                field=str(field.key or ""),
+                label=str(field.label or "")[:120],
+                accept=accept[:160],
+                document=document.name,
+                level="WARNING",
+            )
+            return None
+        rendered = pdf_rendition(document)
+        if rendered is None:
+            return None
+        print(
+            f"      [UPLOAD-FORMAT] {document.name} -> {rendered.name} "
+            f"(accept={accept})"
+        )
+        obs.event(
+            "file.rendered_as_pdf",
+            field=str(field.key or ""),
+            label=str(field.label or "")[:120],
+            accept=accept[:160],
+            source=document.name,
+            rendered=rendered.name,
+        )
+        return rendered
+
+    def try_resume_upload_via_button(self) -> bool:
+        """Handle lazy/custom Resume/CV upload widgets without unbounded crawling.
+
+        V65 root fix: the previous implementation inspected up to 300 clickable
+        nodes through Playwright and, for EACH one, read up to four ancestors with
+        300ms calls. A busy career page could therefore spend minutes here after
+        Page Supervisor had already said "application_form", making the process
+        look frozen before [ORDERED] ever appeared.
+
+        Candidate discovery now happens in ONE browser-side DOM pass per scope.
+        Only a small tagged shortlist is crossed back into Playwright, and every
+        chooser/click/upload wait is explicitly bounded.
+        """
+        self._check_cancelled()
+        # Never go looking for a CV slot on a step that is asking for another
+        # document. The scoring below reads up to six ancestors, and on a
+        # dedicated cover-letter step those ancestors contain the finished
+        # "CV / Resume" step from the progress bar.
+        if self._page_document_slot() not in ("", "resume"):
+            return False
+        resume_name = Path(str(self.files.resume)).name
+        if self._file_upload_receipts.get("resume", "").casefold() == resume_name.casefold():
+            if "file:resume" not in self._logged_suppressed_operations:
+                print(
+                    "      ✓ Resume/CV: proactive upload already completed; "
+                    "duplicate upload suppressed"
+                )
+                self._logged_suppressed_operations.add("file:resume")
+            return True
+
+        scopes = [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]
+        for scope_index, scope in enumerate(scopes):
+            self._check_cancelled()
+            marker = f"data-eaa-resume-upload-v65-{scope_index}"
+            root_marker = f"data-eaa-resume-root-v72-{scope_index}"
+            try:
+                count = int(scope.evaluate(
+                    r"""
+                    ({marker, rootMarker}) => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const visible=el=>{
+                        if(!el) return false;
+                        const s=getComputedStyle(el), r=el.getBoundingClientRect();
+                        return s.display!=='none' && s.visibility!=='hidden'
+                          && r.width>18 && r.height>14
+                          && !el.disabled && el.getAttribute('aria-disabled')!=='true';
+                      };
+                      const ownText=el=>clean([
+                        el.innerText, el.textContent, el.value,
+                        el.getAttribute('aria-label'), el.getAttribute('title')
+                      ].filter(Boolean).join(' '));
+                      const resumeRx=/\b(resume|cv|curriculum vitae)\b/i;
+                      const actionRx=/\b(upload|choose|attach|add|browse|select|drop|drag)\b/i;
+                      const fileRx=/\.(pdf|docx?|rtf)\b/i;
+                      const foreignSlotRx=/\b(photo|foto|profile picture|profile photo|headshot|portrait|passport photo|cover letter|motivation letter|additional files?|supporting documents?|certificate|diploma|transcript)\b/i;
+                      document.querySelectorAll(`[${marker}]`).forEach(el=>el.removeAttribute(marker));
+                      document.querySelectorAll(`[${rootMarker}]`).forEach(el=>el.removeAttribute(rootMarker));
+                      const nodes=[...document.querySelectorAll(
+                        'button,[role="button"],a,label,[tabindex],input[type="button"]'
+                      )].filter(visible);
+                      const scored=[];
+                      for(const el of nodes){
+                        const own=ownText(el);
+                        let semanticRoot=null;
+                        let semanticText='';
+                        let cur=el;
+                        for(let depth=0; cur && depth<6; depth++, cur=cur.parentElement){
+                          const t=clean(cur.innerText || cur.textContent || '');
+                          if(!t || t.length>=1000 || !resumeRx.test(t)) continue;
+                          // The nearest bounded ancestor carrying Resume/CV is
+                          // the only admissible semantic slot. If it also names
+                          // Photo/Cover/another attachment, ownership is
+                          // ambiguous and proactive upload must fail closed.
+                          if(foreignSlotRx.test(t) && !resumeRx.test(own)) break;
+                          semanticRoot=cur;
+                          semanticText=t;
+                          break;
+                        }
+                        if(!semanticRoot && resumeRx.test(own)){
+                          semanticRoot=el.parentElement || el;
+                          semanticText=own;
+                        }
+                        if(!semanticRoot) continue;
+                        const combined=clean(own+' '+semanticText);
+                        if(!resumeRx.test(combined)) continue;
+                        if(!(actionRx.test(combined) || /^attach$/i.test(own))) continue;
+                        // Already-rendered filename means this widget is done.
+                        if(fileRx.test(semanticText)) continue;
+                        let score=0;
+                        if(resumeRx.test(own)) score+=80;
+                        if(actionRx.test(own) || /^attach$/i.test(own)) score+=50;
+                        if(resumeRx.test(semanticText)) score+=35;
+                        if(/resume\s*\/\s*cv/i.test(semanticText)) score+=20;
+                        const r=el.getBoundingClientRect();
+                        score += Math.max(0, 20-Math.floor(Math.abs(r.top-innerHeight/2)/100));
+                        scored.push({el,root:semanticRoot,score});
+                      }
+                      scored.sort((a,b)=>b.score-a.score);
+                      scored.slice(0,8).forEach((item,i)=>{
+                        item.el.setAttribute(marker,String(i));
+                        item.root.setAttribute(rootMarker,String(i));
+                      });
+                      return Math.min(8, scored.length);
+                    }
+                    """,
+                    {"marker": marker, "rootMarker": root_marker},
+                ) or 0)
+            except Exception:
+                count = 0
+
+            if count <= 0:
+                continue
+
+            candidates = scope.locator(f'[{marker}]')
+            for index in range(min(count, 8)):
+                self._check_cancelled()
+                loc = candidates.nth(index)
+                try:
+                    if not loc.is_visible(timeout=180) or not loc.is_enabled(timeout=180):
+                        continue
+                except Exception:
+                    continue
+
+                # Primary path: clicking opens a native file chooser.
+                try:
+                    with self.page.expect_file_chooser(timeout=1_200) as info:
+                        loc.click(force=True, timeout=900)
+                    info.value.set_files(str(self.files.resume))
+                    for _ in range(5):
+                        self._check_cancelled()
+                        self.page.wait_for_timeout(180)
+                        if self._resume_upload_persisted_anywhere(resume_name):
+                            self._file_upload_receipts["resume"] = resume_name
+                            return True
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "try_resume_upload_via_button")
+
+                # Secondary path: click reveals/activates a native file input.
+                try:
+                    loc.click(force=True, timeout=900)
+                except Exception:
+                    continue
+                self.page.wait_for_timeout(120)
+                try:
+                    # Bind the revealed native input to THIS resume slot. The
+                    # v65 fallback iterated every file input on the page, which
+                    # could inject the CV into an earlier Photo control.
+                    bound_attr = f"data-eaa-resume-input-v72-{scope_index}-{index}"
+                    loc.evaluate(
+                        r"""
+                        (node, payload) => {
+                          const root=node.closest(`[${payload.rootMarker}]`);
+                          const input=root?.querySelector?.('input[type="file"]');
+                          if(input) input.setAttribute(payload.boundAttr,'1');
+                        }
+                        """,
+                        {"rootMarker": root_marker, "boundAttr": bound_attr},
+                    )
+                    inputs = scope.locator(f'input[type="file"][{bound_attr}]')
+                    input_count = min(inputs.count(), 1)
+                except Exception:
+                    input_count = 0
+                for j in range(input_count):
+                    self._check_cancelled()
+                    inp = inputs.nth(j)
+                    try:
+                        accept = str(inp.get_attribute("accept") or "")
+                        if accept and not self._file_allowed_by_accept(self.files.resume, accept):
+                            continue
+                        inp.set_input_files(str(self.files.resume), timeout=1_000)
+                        for _ in range(5):
+                            self._check_cancelled()
+                            self.page.wait_for_timeout(180)
+                            if self._resume_upload_persisted_anywhere(resume_name):
+                                self._file_upload_receipts["resume"] = resume_name
+                                return True
+                    except Exception:
+                        continue
+        return False

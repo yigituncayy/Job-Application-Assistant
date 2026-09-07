@@ -1,0 +1,792 @@
+"""Sections the applicant adds rows to: languages, work history, education.
+
+Split out of the single 13,756-line ``form_engine.py``. The methods are
+unchanged; only their address is new.
+"""
+
+from __future__ import annotations
+
+from .... import obs
+from ..ai.form_agent_v2 import STRUCTURED_KINDS
+from ..ai.form_agent_v2 import classify_intent
+from ..ai.form_agent_v2 import language_level_option
+from ..ai.form_agent_v2 import level_is_fluent
+from ..models import DetectedField
+from ..utils import find_option
+from ..utils import normalize_text
+from dataclasses import replace
+import re
+from .common import (
+    _format_history_date_for_field,
+    _parse_history_date,
+)
+from .constants import FormEngineConstants
+
+
+class RepeatableSectionMixin(FormEngineConstants):
+    """Sections the applicant adds rows to: languages, work history, education."""
+
+    def _preferred_language_rows(self) -> list[tuple[str, str, str]]:
+        """Return deterministic language rows in the order we want to submit.
+
+        The project profile stores human-friendly levels (Professional,
+        Conversational) while many ATSs use LinkedIn-style proficiency labels.
+        Keep the source value here and map it against each form's *real* options
+        at execution time.
+        """
+        data = dict(getattr(self, "profile_data", {}) or {})
+        prefs = dict(data.get("preferences") or {})
+        if not prefs:
+            try:
+                prefs = dict(getattr(self.answer_engine.profile, "preferences", {}) or {})
+            except Exception:
+                prefs = {}
+        rows: list[tuple[str, str, str]] = []
+        for language, key, cefr_key in (
+            ("English", "english_level", "english_cefr_level"),
+            ("German", "german_level", "german_cefr_level"),
+        ):
+            value = str(prefs.get(key) or "").strip()
+            if normalize_text(value) in {"", "none", "no", "not applicable", "n a"}:
+                continue
+            # The CEFR grade travels with the row. It is the more precise of
+            # the two records -- German reads "Conversational" as a level and
+            # "A1" as a grade -- and the scale placer prefers it.
+            rows.append((language, value, str(prefs.get(cefr_key) or "").strip()))
+        return rows
+
+    @staticmethod
+    def _is_language_name_field(field: DetectedField) -> bool:
+        label = normalize_text(field.label)
+        return (
+            field.kind in STRUCTURED_KINDS
+            and label in {
+                "language", "language name", "spoken language", "language spoken",
+                "sprache", "taal",
+            }
+        )
+
+    @classmethod
+    def _is_language_proficiency_field(cls, field: DetectedField) -> bool:
+        label = normalize_text(field.label)
+        if field.kind not in STRUCTURED_KINDS:
+            return False
+        if any(token in label for token in (
+            "proficiency", "language level", "proficiency level", "sprachkenntnis",
+            "kenntnisniveau", "taalniveau",
+        )):
+            return True
+        # A bare skill name is only a language column INSIDE a language row.
+        # "Overall" and "Reading" are ordinary words; the caller checks that a
+        # Language control precedes this one before trusting the match.
+        return label in cls._LANGUAGE_SKILL_LABELS
+
+    @staticmethod
+    def _is_language_fluent_flag_field(field: DetectedField) -> bool:
+        """Workday's "I am fluent in this language." tick, per language row.
+
+        It names no language and asks no level, so it reached the model as a
+        bare yes/no and came back ticked for a language the record grades A1 --
+        a fluency claim the applicant never made.
+        """
+        label = normalize_text(field.label)
+        return field.kind in {"checkbox", "checkbox_group", "radio", "select"} and (
+            "fluent in this language" in label
+            or "i am fluent in this" in label
+        )
+
+    @staticmethod
+    def _language_option_aliases(language: str) -> tuple[str, ...]:
+        if normalize_text(language) == "english":
+            return ("English", "Englisch", "Anglais", "Ingles", "Inglés", "Inglese")
+        if normalize_text(language) == "german":
+            return ("German", "Deutsch", "Almanca", "Allemand", "Tedesco", "Alemán")
+        return (language,)
+
+    @staticmethod
+    def _proficiency_option_candidates(language: str, level: str) -> tuple[str, ...]:
+        norm = normalize_text(level)
+        if any(token in norm for token in ("native", "bilingual", "mother tongue", "c2")):
+            return ("Native or bilingual proficiency", "Native", "Bilingual", "C2", level)
+        if normalize_text(language) == "english" and any(token in norm for token in ("professional", "advanced", "c1")):
+            return (
+                "Professional working proficiency", "Full professional proficiency",
+                "Professional", "Advanced", "C1", level,
+            )
+        if "b1" in norm:
+            return (
+                "B1", "Intermediate", "Conversational",
+                "Limited working proficiency", level,
+            )
+        if "b2" in norm:
+            return (
+                "B2", "Upper intermediate", "Professional working proficiency",
+                "Intermediate", level,
+            )
+        if any(token in norm for token in ("conversational", "intermediate")):
+            return (
+                "B1", "Intermediate", "Conversational",
+                "Limited working proficiency", level,
+            )
+        if any(token in norm for token in ("elementary", "basic", "a1", "a2")):
+            return ("Elementary proficiency", "Basic", "A2", "A1", level)
+        return (level,)
+
+    def _repeatable_language_answer(
+        self,
+        fields: list[DetectedField],
+        field: DetectedField,
+    ) -> str | None:
+        """Resolve Language + Proficiency rows without AI.
+
+        The row index is derived from DOM order, so this works for both a single
+        pre-rendered row and additional rows mounted after a "+" click.
+        """
+        desired = self._preferred_language_rows()
+        if not desired:
+            return None
+        try:
+            field_index = next(i for i, item in enumerate(fields) if item.fingerprint == field.fingerprint)
+        except StopIteration:
+            field_index = 0
+
+        language_positions = [
+            i for i, item in enumerate(fields) if self._is_language_name_field(item)
+        ]
+        if self._is_language_name_field(field):
+            try:
+                row_index = language_positions.index(field_index)
+            except ValueError:
+                row_index = sum(1 for pos in language_positions if pos < field_index)
+            if row_index >= len(desired):
+                return None
+            language = desired[row_index][0]
+            if field.options:
+                for candidate in self._language_option_aliases(language):
+                    choice = find_option(candidate, field.options)
+                    if choice:
+                        return choice
+                return None
+            return language
+
+        if self._is_language_proficiency_field(field) or self._is_language_fluent_flag_field(field):
+            preceding = [pos for pos in language_positions if pos < field_index]
+            if not preceding:
+                # A bare "Overall" or "Reading" with no Language control above
+                # it is not a language column. Do not answer it from the
+                # language record just because the word matched.
+                return None
+            row_index = len(preceding) - 1
+            if row_index >= len(desired):
+                return None
+            language, level, cefr = desired[row_index]
+
+            if self._is_language_fluent_flag_field(field):
+                # Fluency is a claim, so it is made only where the record
+                # supports it. English is C1; German is A1 and this stays No.
+                fluent = level_is_fluent(level, cefr)
+                if field.options:
+                    return find_option("Yes" if fluent else "No", field.options)
+                return "Yes" if fluent else "No"
+
+            candidates = self._proficiency_option_candidates(language, level)
+            if field.options:
+                # Place the documented grade on the scale THIS form offers,
+                # before the hand-written candidate list. Workday's own scale
+                # reads "1 - Beginner / 2 - Classroom Study / 3 - Intermediate
+                # / 4 - Advanced / 5 - Fluent": none of those words appear in
+                # the candidates below, so every column fell through to the
+                # model. The placer never reaches for a rung above the
+                # documented one, which is what keeps A1 off "5 - Fluent".
+                placed = language_level_option(list(field.options), level, cefr)
+                if placed:
+                    return placed
+                for candidate in candidates:
+                    choice = find_option(candidate, field.options)
+                    if choice:
+                        return choice
+                return None
+            # Custom comboboxes often expose their options only after click.
+            # Seed the selector with the strongest ATS-standard label rather
+            # than the profile shorthand (e.g. Professional -> Professional
+            # working proficiency).
+            return candidates[0] if candidates else level
+        return None
+
+    @classmethod
+    def _date_section_part(cls, field: DetectedField) -> str:
+        """"month" / "year" / "day" for one half of a split date control.
+
+        Workday renders a date as two spinbuttons whose only labels are
+        "Month" and "Year" -- there is no "From (MM/YYYY)" box to format. A
+        Workday work-history card therefore reached Review with empty dates,
+        because nothing mapped either half to the CV row it belongs to.
+        """
+        probe = normalize_text(
+            f"{field.label} {getattr(field, 'dom_id', '')}"
+        )
+        if not probe:
+            return ""
+        # The id says it outright ("dateSectionMonth-input"); the label is the
+        # bare word.
+        for part, words in cls._DATE_SECTION_WORDS.items():
+            if f"datesection{part}" in probe.replace(" ", ""):
+                return part
+        label = normalize_text(field.label)
+        for part, words in cls._DATE_SECTION_WORDS.items():
+            if label in words:
+                return part
+        return ""
+
+    @staticmethod
+    def _date_section_role(field: DetectedField) -> str:
+        """"start" / "end" for a split date, read from the control's id."""
+        probe = normalize_text(
+            f"{getattr(field, 'dom_id', '')} {field.label}"
+        ).replace(" ", "")
+        if any(token in probe for token in (
+            "startdate", "firstyear", "fromdate", "datefrom", "begin",
+        )):
+            return "start"
+        if any(token in probe for token in (
+            "enddate", "lastyear", "todate", "dateto", "graduation", "completion",
+        )):
+            return "end"
+        return ""
+
+    @classmethod
+    def _date_section_value(cls, stored: str, field: DetectedField) -> str | None:
+        """The month or year of a CV date, for one half of a split control."""
+        part = cls._date_section_part(field)
+        if not part:
+            return None
+        parsed = _parse_history_date(stored)
+        if not parsed:
+            return None
+        year, month, day = parsed
+        if part == "year":
+            return f"{year:04d}"
+        if part == "month" and month:
+            return f"{month:02d}"
+        if part == "day" and day:
+            return f"{day:02d}"
+        return None
+
+    def _repeatable_work_history_answer(
+        self,
+        fields: list[DetectedField],
+        field: DetectedField,
+    ) -> str | None:
+        """Map repeatable employment rows to canonical CV records by DOM order.
+
+        Only facts actually present in ``work_experience`` are eligible.  There
+        is deliberately no fallback for supervisor phone, previous salary,
+        employment type or leaving reason.
+        """
+        intent = classify_intent(
+            field.label, field.context_text,
+            kind=field.kind, options=list(field.options or []),
+        )
+        key_by_intent = {
+            "WORK_HISTORY_EMPLOYER": "company",
+            "WORK_HISTORY_JOB_TITLE": "job_title",
+            "WORK_HISTORY_DESCRIPTION": "description",
+            "WORK_HISTORY_LOCATION": "location",
+            "WORK_HISTORY_START_DATE": "start_date",
+            "WORK_HISTORY_END_DATE": "end_date",
+            "WORK_HISTORY_CURRENT": "is_current",
+        }
+        source_key = key_by_intent.get(intent)
+        if not source_key:
+            # A split date has no intent of its own: its label is the bare word
+            # "Month" or "Year". The control's id says which date it belongs to.
+            role = self._date_section_role(field)
+            if role and self._date_section_part(field):
+                source_key = "start_date" if role == "start" else "end_date"
+            else:
+                return None
+
+        rows = list((dict(getattr(self, "profile_data", {}) or {})).get("work_experience") or [])
+        if not rows:
+            return None
+        try:
+            field_index = next(i for i, item in enumerate(fields) if item.fingerprint == field.fingerprint)
+        except StopIteration:
+            field_index = 0
+        same_positions = [
+            i for i, item in enumerate(fields)
+            if classify_intent(
+                item.label, item.context_text,
+                kind=item.kind, options=list(item.options or []),
+            ) == intent
+        ]
+        try:
+            row_index = same_positions.index(field_index)
+        except ValueError:
+            row_index = sum(1 for pos in same_positions if pos < field_index)
+        # Some ATSs collapse a saved employment card and mount only the next
+        # editor. In that DOM there is always one visible Employer/Title field,
+        # so pure occurrence order would keep replaying profile row 0. The local
+        # Add ledger provides the missing collection index without persisting a
+        # site-specific selector.
+        if len(same_positions) == 1:
+            expansion = int(self._repeatable_expand_attempts.get("work_history", 0) or 0)
+            if expansion > 0:
+                row_index = expansion - 1
+        if row_index >= len(rows) or not isinstance(rows[row_index], dict):
+            return None
+        raw_value = rows[row_index].get(source_key)
+        if source_key == "is_current" and raw_value is not None:
+            return "Yes" if bool(raw_value) else "No"
+        value = str(raw_value or "").strip()
+        if value and source_key in {"start_date", "end_date"}:
+            part = self._date_section_value(value, field)
+            value = part if part is not None else _format_history_date_for_field(value, field)
+        return value or None
+
+    def _repeatable_education_answer(
+        self,
+        fields: list[DetectedField],
+        field: DetectedField,
+    ) -> str | None:
+        """Map one repeatable education control to its canonical profile row."""
+        intent = classify_intent(
+            field.label, field.context_text,
+            kind=field.kind, options=list(field.options or []),
+        )
+        key_by_intent = {
+            "EDUCATION_HISTORY_SCHOOL": "school",
+            "EDUCATION_HISTORY_DEGREE": "degree",
+            "EDUCATION_HISTORY_MAJOR": "major",
+            "EDUCATION_HISTORY_DESCRIPTION": "description",
+            "EDUCATION_HISTORY_LOCATION": "location",
+            "EDUCATION_HISTORY_START_DATE": "start_date",
+            "EDUCATION_HISTORY_END_DATE": "end_date",
+            "EDUCATION_HISTORY_CURRENT": "is_current",
+        }
+        source_key = key_by_intent.get(intent)
+        if not source_key:
+            role = self._date_section_role(field)
+            if role and self._date_section_part(field):
+                source_key = "start_date" if role == "start" else "end_date"
+            else:
+                return None
+        rows = [
+            row for row in list((dict(getattr(self, "profile_data", {}) or {})).get("education") or [])
+            if isinstance(row, dict)
+        ]
+        if not rows:
+            return None
+        try:
+            field_index = next(i for i, item in enumerate(fields) if item.fingerprint == field.fingerprint)
+        except StopIteration:
+            field_index = 0
+        same_positions = [
+            i for i, item in enumerate(fields)
+            if classify_intent(
+                item.label, item.context_text,
+                kind=item.kind, options=list(item.options or []),
+            ) == intent
+        ]
+        try:
+            row_index = same_positions.index(field_index)
+        except ValueError:
+            row_index = sum(1 for pos in same_positions if pos < field_index)
+        if len(same_positions) == 1:
+            expansion = int(self._repeatable_expand_attempts.get("education", 0) or 0)
+            if expansion > 0:
+                row_index = expansion - 1
+        if row_index >= len(rows):
+            return None
+        raw_value = rows[row_index].get(source_key)
+        if source_key == "is_current" and raw_value is not None:
+            return "Yes" if bool(raw_value) else "No"
+        value = str(raw_value or "").strip()
+        if value and source_key in {"start_date", "end_date"}:
+            part = self._date_section_value(value, field)
+            value = part if part is not None else _format_history_date_for_field(value, field)
+        return value or None
+
+    def _dependent_source_detail_answer(
+        self,
+        fields: list[DetectedField],
+        field: DetectedField,
+    ) -> str | None:
+        """Resolve generic ``Please Specify`` children from their live parent.
+
+        Dependency semantics belong to the ordered form, not a site adapter.
+        After a referral-source parent is answered, many ATSs enable a second
+        control whose own label contains no domain information.  Bind only to
+        the nearest preceding structured parent and only when that parent is a
+        referral-source question; unrelated ``Please Specify`` fields remain
+        unknown and fail closed.
+        """
+        own = normalize_text(field.label)
+        if own not in {
+            "please specify", "please specify source", "specify source",
+            "please specify where", "source detail", "source details",
+        }:
+            return None
+        try:
+            index = next(
+                i for i, item in enumerate(fields)
+                if item.fingerprint == field.fingerprint
+            )
+        except StopIteration:
+            return None
+        parent = next((
+            item for item in reversed(fields[:index])
+            if item.kind in {"select", "combobox", "radio", "checkbox_group"}
+        ), None)
+        if parent is None:
+            return None
+        parent_intent = classify_intent(
+            parent.label, parent.context_text,
+            kind=parent.kind, options=list(parent.options or []),
+        )
+        parent_value = str(parent.value or "").strip()
+        if (
+            parent_intent != "REFERRAL_SOURCE"
+            or not parent_value
+            or self._looks_like_placeholder(parent_value)
+        ):
+            return None
+        candidates = (
+            "LinkedIn", "Linkedin", "LinkedIn Job Board",
+            "Job board - LinkedIn", "Social media - LinkedIn",
+        )
+        if field.options:
+            for candidate in candidates:
+                choice = find_option(candidate, field.options)
+                if choice:
+                    return choice
+            return None
+        return "LinkedIn"
+
+    def _mark_section_add_button(self, section: str) -> bool:
+        """Tag the Add button that belongs to one repeatable section."""
+        words = self._REPEATABLE_SECTION_WORDS.get(section)
+        if not words:
+            return False
+        wanted, forbidden = words
+        try:
+            return bool(self._scope.evaluate(
+                self._SECTION_ADD_JS,
+                {"section": section, "wanted": wanted, "forbidden": forbidden},
+            ))
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_mark_section_add_button")
+            return False
+
+    def _click_section_add_button(self, section: str) -> bool:
+        """Press the tagged Add button and let the caller re-observe."""
+        try:
+            button = self._scope.locator(f'[data-eaa-repeat-add="{section}"]').first
+            if not button.count():
+                return False
+            if not button.is_visible(timeout=300) or not button.is_enabled(timeout=300):
+                return False
+            button.click(force=True, timeout=1200)
+            self.page.wait_for_timeout(450)
+            self._agent_live_option_cache.clear()
+            return True
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_click_section_add_button")
+            return False
+
+    def _expand_repeatable_language_row(self, fields: list[DetectedField]) -> bool:
+        """Click the local Add/+ control when another configured language remains.
+
+        This is intentionally scoped to the nearest Language/Proficiency section;
+        a page-wide "+" is never clicked.  It also verifies that a new logical
+        Language control appeared before reporting progress.
+        """
+        desired = self._preferred_language_rows()
+        if not desired:
+            return False
+        current = [field for field in fields if self._is_language_name_field(field)]
+        if len(current) >= len(desired):
+            self._repeatable_completed.add("languages")
+            return False
+        if self._repeatable_expand_attempts.get("languages", 0) >= len(desired) + 1:
+            return False
+        # An EMPTY Languages section has no control to anchor on -- Workday
+        # renders the heading and a bare "Add", nothing else -- so the
+        # anchor-based pass below returns nothing and the applicant's
+        # languages are never entered. Open the first row by its heading.
+        if not current:
+            self._scope = self._select_scope()
+            if self._mark_section_add_button("languages") and self._click_section_add_button("languages"):
+                self._repeatable_expand_attempts["languages"] = (
+                    self._repeatable_expand_attempts.get("languages", 0) + 1
+                )
+                self._invalidate_dom_generation("language section opened")
+                print("      [COLLECTION] language section opened")
+                return True
+            return False
+
+        # Do not add the next row while the current one is still incomplete.
+        profs = [field for field in fields if self._is_language_proficiency_field(field)]
+        if current and any(not self._field_effectively_answered(field) for field in current):
+            return False
+        if profs and any(field.required and not self._field_effectively_answered(field) for field in profs):
+            return False
+
+        self._scope = self._select_scope()
+        before = len(current)
+        try:
+            marked = bool(self._scope.evaluate(
+                r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  const visible=el=>{if(!el)return false;const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>2&&r.height>2&&s.display!=='none'&&s.visibility!=='hidden';};
+                  document.querySelectorAll('[data-eaa-repeat-add="language"]').forEach(el=>el.removeAttribute('data-eaa-repeat-add'));
+                  const controls=[...document.querySelectorAll('select,[role="combobox"],[aria-haspopup="listbox"]')].filter(visible);
+                  const anchors=controls.filter(el=>{
+                    const id=el.id||'';
+                    const lab=id?document.querySelector(`label[for="${CSS.escape(id)}"]`):null;
+                    const wrap=el.closest('fieldset,[role="group"],[class*="field" i],[class*="form" i],div');
+                    const t=norm([lab?.innerText,el.getAttribute('aria-label'),wrap?.querySelector('label')?.innerText].filter(Boolean).join(' '));
+                    return /(^|\b)language(\b|$)|proficiency/.test(t);
+                  });
+                  if(!anchors.length) return false;
+                  let roots=[];
+                  for(const anchor of anchors.slice(0,8)){
+                    let node=anchor.parentElement;
+                    for(let depth=0;node&&depth<7;depth++,node=node.parentElement){
+                      const t=norm((node.innerText||'').slice(0,2200));
+                      if(/language/.test(t)&&/proficiency/.test(t)) roots.push(node);
+                    }
+                  }
+                  roots=[...new Set(roots)].sort((a,b)=>a.querySelectorAll('*').length-b.querySelectorAll('*').length);
+                  for(const root of roots.slice(0,10)){
+                    const buttons=[...root.querySelectorAll('button,[role="button"]')].filter(visible);
+                    let best=null,bestScore=-1;
+                    for(const btn of buttons){
+                      const text=norm([btn.innerText,btn.getAttribute('aria-label'),btn.getAttribute('title'),btn.getAttribute('data-testid')].filter(Boolean).join(' '));
+                      if(/remove|delete|minus|trash|close|clear/.test(text)) continue;
+                      let score=0;
+                      if(/add.{0,18}language|language.{0,18}add/.test(text)) score+=30;
+                      if(text==='+'||/\badd\b/.test(text)) score+=18;
+                      const raw=clean(btn.innerText||btn.getAttribute('aria-label')||btn.getAttribute('title')||'');
+                      if(raw==='+'||raw==='＋') score+=25;
+                      const r=btn.getBoundingClientRect();
+                      if(r.width<=70&&r.height<=70&&btn.querySelector('svg')) score+=7;
+                      if(score>bestScore){best=btn;bestScore=score;}
+                    }
+                    if(best&&bestScore>=7){best.setAttribute('data-eaa-repeat-add','language');return true;}
+                  }
+                  return false;
+                }
+                """
+            ))
+        except Exception:
+            marked = False
+        if not marked:
+            return False
+        self._repeatable_expand_attempts["languages"] = self._repeatable_expand_attempts.get("languages", 0) + 1
+        try:
+            button = self._scope.locator('[data-eaa-repeat-add="language"]').first
+            if not button.count() or not button.is_visible() or not button.is_enabled():
+                return False
+            button.click(force=True, timeout=1200)
+            self.page.wait_for_timeout(140)
+            refreshed = self.extract_fields()
+            after = len([item for item in refreshed if self._is_language_name_field(item)])
+            if after > before:
+                print(f"      [COLLECTION] language row added: {before} -> {after}")
+                self._agent_live_option_cache.clear()
+                return True
+        except Exception:
+            return False
+        return False
+
+    def handle_structured_history(self) -> bool:
+        """Advance legacy ATS work/education card editors deterministically.
+
+        Taleo and similar ATSes expose an inline editor that must be saved before
+        the page-level Next arrow becomes actionable.  They may also require an
+        explicit "Add Education" click before those fields exist in the DOM.
+        """
+        self._check_cancelled()
+        try:
+            body = normalize_text(self.page.locator("body").inner_text(timeout=1200))
+        except Exception:
+            body = ""
+
+        # If a work/education editor is open and all required visible fields are
+        # answered, commit the card with its local Save button.
+        try:
+            saves = self.page.get_by_role("button", name=re.compile(r"^save$", re.I))
+            for i in range(min(saves.count(), 12)):
+                self._check_cancelled()
+                btn = saves.nth(i)
+                if not btn.is_visible() or not btn.is_enabled():
+                    continue
+                try:
+                    nearby = normalize_text(btn.evaluate("el => (el.closest('section,fieldset,.form-group,.card,[class*=history],[class*=experience]') || el.parentElement)?.innerText || ''"))
+                except Exception:
+                    nearby = ""
+                if any(x in nearby for x in ("employment history", "work history", "education history", "title", "company name", "school", "degree")):
+                    unresolved = [f for f in self.extract_fields() if f.required and not f.answered and abs(f.top - float(btn.bounding_box()["y"] if btn.bounding_box() else 0)) < 900]
+                    if unresolved:
+                        continue
+                    btn.click()
+                    self.page.wait_for_timeout(450)
+                    return True
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "handle_structured_history")
+
+        # Required history section not instantiated yet -> reveal it.
+        reveal_patterns = []
+        work_required = any(token in body for token in (
+            "additional work history is required", "employment history",
+            "work experience is required", "employment experience is required",
+            "please add work experience", "please add employment",
+        ))
+        education_required = any(token in body for token in (
+            "additional education history is required", "education history",
+            "education is required", "please add education",
+        ))
+        if work_required:
+            reveal_patterns.append(re.compile(
+                r"^(?:\+\s*)?add(?: another)? (?:work experience|work history|employment|employment history|experience)$",
+                re.I,
+            ))
+        if education_required:
+            reveal_patterns.append(re.compile(
+                r"^(?:\+\s*)?add(?: another)? (?:education|education history|school|degree)$",
+                re.I,
+            ))
+        for rx in reveal_patterns:
+            try:
+                loc = self.page.get_by_role("button", name=rx)
+                for i in range(min(loc.count(), 6)):
+                    self._check_cancelled()
+                    btn = loc.nth(i)
+                    if btn.is_visible() and btn.is_enabled():
+                        btn.click()
+                        self.page.wait_for_timeout(450)
+                        return True
+            except Exception:
+                continue
+
+        # V95 PROFILE-DRIVEN EDUCATION COLLECTION. Open one locally-owned
+        # education card only when the canonical row is not already visible or
+        # rendered as a saved card. Oracle/Siemens often pre-populate history
+        # from the uploaded CV; in that state an always-visible "Add another"
+        # button must not create duplicates.
+        education_rows = [
+            row for row in list((dict(getattr(self, "profile_data", {}) or {})).get("education") or [])
+            if isinstance(row, dict) and str(row.get("school") or "").strip()
+        ]
+        education_attempt = int(self._repeatable_expand_attempts.get("education", 0) or 0)
+        education_limit = min(len(education_rows), 3)
+        if education_rows and education_attempt < education_limit:
+            known_schools = [normalize_text(str(row.get("school") or "")) for row in education_rows]
+            if known_schools and all(name and name in body for name in known_schools):
+                self._repeatable_expand_attempts["education"] = education_limit
+            else:
+                try:
+                    visible_fields = self.extract_fields()
+                    open_education_editor = any(
+                        classify_intent(
+                            item.label, item.context_text,
+                            kind=item.kind, options=list(item.options or []),
+                        ).startswith("EDUCATION_HISTORY_")
+                        and not self._field_effectively_answered(item)
+                        for item in visible_fields
+                    )
+                except Exception:
+                    open_education_editor = False
+                if not open_education_editor:
+                    opened = False
+                    try:
+                        button = self.page.get_by_role(
+                            "button",
+                            name=re.compile(
+                                r"^(?:\+\s*)?add(?: another)? (?:education|education history|school|degree)$",
+                                re.I,
+                            ),
+                        ).first
+                        if button.count() and button.is_visible(timeout=300) and button.is_enabled(timeout=300):
+                            button.click()
+                            self.page.wait_for_timeout(450)
+                            opened = True
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "handle_structured_history")
+                    if not opened:
+                        # Workday's button says only "Add". The named matcher
+                        # above finds nothing, so the degree was never entered
+                        # on a form that warns in bold that an unreviewed
+                        # profile loses the opportunity.
+                        self._scope = self._select_scope()
+                        opened = (
+                            self._mark_section_add_button("education")
+                            and self._click_section_add_button("education")
+                        )
+                    if opened:
+                        self._repeatable_expand_attempts["education"] = education_attempt + 1
+                        self._invalidate_dom_generation("education row opened")
+                        print(
+                            f"      [COLLECTION] education row opened: "
+                            f"{education_attempt + 1}/{education_limit}"
+                        )
+                        return True
+
+        # V91 PROFILE-DRIVEN WORK COLLECTION. Modern career pages may expose a
+        # bare "Add" button under Work Experience even when no validation text
+        # says the section is required. Expand only that locally-owned button,
+        # one row at a time, while canonical CV rows remain. Never click a
+        # document-wide Add or an Education/Add-another control.
+        profile_rows = [
+            row for row in list((dict(getattr(self, "profile_data", {}) or {})).get("work_experience") or [])
+            if isinstance(row, dict) and str(row.get("company") or "").strip()
+        ]
+        work_attempt = int(self._repeatable_expand_attempts.get("work_history", 0) or 0)
+        known_companies = [normalize_text(str(row.get("company") or "")) for row in profile_rows]
+        visible_fields = self.extract_fields()
+        employer_fields = [field for field in visible_fields if classify_intent(
+            field.label, field.context_text, kind=field.kind, options=list(field.options or []),
+        ) == "WORK_HISTORY_EMPLOYER"]
+        represented = [normalize_text(field.value) for field in employer_fields if field.value]
+        # input.value is absent from innerText. Count the actual editor values
+        # as well as saved cards, otherwise inline collections keep adding rows.
+        all_present = bool(known_companies) and all(
+            represented.count(name) >= known_companies.count(name)
+            or (name in body and not employer_fields)
+            for name in known_companies
+        )
+        if all_present:
+            return False
+        if not profile_rows or work_attempt >= len(profile_rows):
+            return False
+        try:
+            open_work_editor = any(
+                classify_intent(
+                    field.label, field.context_text,
+                    kind=field.kind, options=list(field.options or []),
+                ).startswith("WORK_HISTORY_")
+                and not self._field_effectively_answered(field)
+                and (field.required or self._repeatable_work_history_answer(visible_fields, field) is not None)
+                for field in visible_fields
+            )
+            if open_work_editor:
+                return False
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "handle_structured_history")
+        # The same heading walk that now opens Education and Languages: this
+        # section proved it works on a live Workday form, and the other two
+        # had their own weaker matchers that found nothing.
+        if not self._mark_section_add_button("work_history"):
+            return False
+        if not self._click_section_add_button("work_history"):
+            return False
+        self._repeatable_expand_attempts["work_history"] = work_attempt + 1
+        self._invalidate_dom_generation("work-history row opened")
+        print(
+            f"      [COLLECTION] work-history row opened: "
+            f"{work_attempt + 1}/{len(profile_rows)}"
+        )
+        return True

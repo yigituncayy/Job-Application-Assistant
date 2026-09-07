@@ -1,0 +1,601 @@
+"""Privacy dialogs, required consents and marketing opt-ins.
+
+Split out of the single 13,756-line ``form_engine.py``. The methods are
+unchanged; only their address is new.
+"""
+
+from __future__ import annotations
+
+from .... import obs
+from ..utils import normalize_text
+import re
+from .common import (
+    Scope,
+)
+from .constants import FormEngineConstants
+
+
+class ConsentMixin(FormEngineConstants):
+    """Privacy dialogs, required consents and marketing opt-ins."""
+
+    def _rescue_shadow_required_consent(self) -> int:
+        """Check only explicit required Terms/Privacy consent in Shadow DOM."""
+        scopes: list[Scope] = [self.page]
+        scopes.extend(frame for frame in self.page.frames if frame is not self.page.main_frame)
+        for scope in scopes:
+            try:
+                boxes = scope.locator('input[type="checkbox"], [role="checkbox"]')
+                count = min(boxes.count(), 80)
+            except Exception:
+                continue
+            for index in range(count):
+                box = boxes.nth(index)
+                try:
+                    if not box.is_visible(timeout=120) or not box.is_enabled(timeout=120):
+                        continue
+                except Exception:
+                    continue
+                info = self._shadow_control_info(box)
+                hint = normalize_text(str(info.get("hint") or ""))
+                if not re.search(r"\b(i agree|agree to|accept|terms(?: and conditions)?|privacy policy|consent)\b", hint):
+                    continue
+                if bool(info.get("checked")):
+                    return 0
+                try:
+                    box.click(timeout=1_200)
+                    self.page.wait_for_timeout(80)
+                    now = self._shadow_control_info(box)
+                    if bool(now.get("checked")):
+                        print("      [SHADOW-RESCUE] required terms/privacy consent checked")
+                        return 1
+                except Exception:
+                    continue
+        return 0
+
+    def accept_privacy_dialog(self) -> int:
+        """Open a privacy statement, press its Accept, and prove it took.
+
+        Three things this has to get right, all measured on a live TELUS
+        SuccessFactors account page:
+
+        * **The page's own wrapper is `class="modal"`.** The whole Create
+          Account form sits in one, and its text mentions privacy because the
+          consent LINK is inside it. The old test -- "is there a visible
+          modal-ish container whose text is legal?" -- was therefore satisfied
+          by the form itself, so the opener was never clicked, no Accept button
+          was ever found inside it, and the function returned 0 on every round
+          for as long as the run lasted. A container is only a dialog here if
+          it carries an ACCEPT ACTION of its own.
+        * **The dialog does not arrive in 80ms.** It is fetched. The wait polls
+          to 2.5s instead of sleeping once and giving up.
+        * **An accepted consent has to be legible afterwards, or it is done
+          again.** The receipt is a sentence next to the opener, so it is read
+          BEFORE anything is clicked -- an already-accepted statement is left
+          alone -- and again after, as proof.
+
+        Marketing is never accepted here, and Decline/Print/Close are never
+        pressed.
+        """
+        self._check_cancelled()
+        scopes: list[Scope] = [self._scope]
+        if self._scope is not self.page:
+            scopes.append(self.page)
+        accepted = 0
+        for scope in scopes:
+            try:
+                result = scope.evaluate(
+                    r"""
+                    async (receiptSource) => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const visible=el=>{
+                        if(!el) return false;
+                        const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                        return r.width>0&&r.height>0&&s.display!=='none'
+                          &&s.visibility!=='hidden'&&Number(s.opacity||1)>0;
+                      };
+                      const RECEIPT=new RegExp(
+                        receiptSource.replace(/^\s*\/|\/i\s*$/g,'')
+                          .replace(/\s*\n\s*/g,''), 'i');
+                      const legal=/(privacy|data processing|personal data|data protection|consent statement|privacy notice|datenschutz|personendaten|persoonsgegevens|privacidad|protection des donnees)/i;
+                      const marketing=/(newsletter|marketing|promotional|advertis|job alert|product update|commercial communication)/i;
+                      const accept=/^(accept|accept all|accept and continue|agree|i agree|acknowledge|consent|continue|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren|kabul et|kabul ediyorum)(?:\s*(?:&|and)\s*continue)?$/i;
+                      const reject=/^(decline|reject|disagree|print|cancel|close|back|weigern|ablehnen|reddet)$/i;
+                      const openerRx=/(read and accept|accept|acknowledge).{0,40}(privacy|data)|data privacy statement/i;
+
+                      const actionsIn=root=>[...root.querySelectorAll(
+                        'button,[role="button"],input[type="button"],input[type="submit"]'
+                      )].filter(visible);
+                      // WHAT THE CONSENT IS, NOT EVERY WORD IT CONTAINS.
+                      //
+                      // TELUS's privacy commitment runs to 14,918 characters
+                      // and says, twice, that it may "send you custom job
+                      // alerts if you have configured them" -- a disclosure of
+                      // what it does with the applicant's data. Testing the
+                      // whole body for marketing wording vetoed the entire
+                      // legal dialog on that sentence, so the Accept button
+                      // three inches below it was never pressed and a required
+                      // consent could not be given at all.
+                      //
+                      // A dialog's PURPOSE is its title, not its small print.
+                      // TELUS's dialog has NO heading element -- its title is
+                      // simply the first line of the text, "TELUS | Our
+                      // Privacy Commitment to Job Applicants". So the title is
+                      // the heading when there is one and the opening words
+                      // when there is not.
+                      const purposeOf=root=>{
+                        const head=root.querySelector('h1,h2,h3,h4,h5,legend,[class*="title" i],[class*="header" i]');
+                        const headText=head?clean(head.innerText||head.textContent||''):'';
+                        if(headText) return headText.slice(0,160);
+                        return clean(root.innerText||root.textContent||'').slice(0,120);
+                      };
+
+                      const acceptIn=root=>actionsIn(root).find(el=>{
+                        const label=clean(el.innerText||el.value||el.getAttribute('aria-label')||'');
+                        return accept.test(label)&&!reject.test(label);
+                      });
+
+                      // A DIALOG IS A CONTAINER THAT OFFERS TO ACCEPT SOMETHING.
+                      // Without this the page's own class="modal" form qualifies.
+                      const legalDialogs=()=>[...document.querySelectorAll(
+                        '[role="dialog"],[aria-modal="true"],dialog,[class*="modal" i],[class*="dialog" i]'
+                      )].filter(el=>{
+                        if(!visible(el)) return false;
+                        const text=clean(el.innerText||el.textContent||'');
+                        if(!legal.test(text)) return false;
+                        // A privacy notice that DISCLOSES marketing is still a
+                        // privacy notice; a newsletter box announces itself as
+                        // one in its title. So marketing only vetoes when the
+                        // title is not also legal.
+                        const purpose=purposeOf(el);
+                        if(marketing.test(purpose)&&!legal.test(purpose)) return false;
+                        return !!acceptIn(el);
+                      });
+
+                      const findOpener=()=>[...document.querySelectorAll(
+                        'button,[role="button"],a'
+                      )].filter(visible).find(el=>{
+                        const label=clean(el.innerText||el.textContent||el.getAttribute('aria-label')||'');
+                        if(!openerRx.test(label)) return false;
+                        const href=clean(el.getAttribute?.('href')||'');
+                        return !el.matches('a[href]')||!href||href.startsWith('#')
+                          ||/^javascript:/i.test(href);
+                      });
+
+                      // The words that appear BESIDE the opener once it is done.
+                      const receiptNear=opener=>{
+                        if(!opener) return '';
+                        const own=clean(opener.innerText||opener.textContent||'');
+                        let node=opener;
+                        for(let i=0;i<4&&node;i++,node=node.parentElement){
+                          let text=clean(node.innerText||node.textContent||'');
+                          if(!text) continue;
+                          if(own) text=clean(text.split(own).join(' '));
+                          if(RECEIPT.test(text)) return text.slice(0,120);
+                          if(text.length>400) break;
+                        }
+                        return '';
+                      };
+
+                      const opener=findOpener();
+                      const already=receiptNear(opener);
+                      if(already) return {status:'already', receipt:already};
+
+                      let dialogs=legalDialogs();
+                      if(!dialogs.length&&opener){
+                        opener.click();
+                        // FETCHED, NOT INSTANT. 80ms found nothing here.
+                        for(let waited=0;waited<2500&&!dialogs.length;waited+=150){
+                          await new Promise(r=>setTimeout(r,150));
+                          dialogs=legalDialogs();
+                        }
+                      }
+                      if(!dialogs.length){
+                        // A CONSENT THAT WILL NOT OPEN MAY BE WAITING FOR THE
+                        // FORM. SuccessFactors says so in its own source:
+                        //   function validateAndOpenDpcsDialog(dpcs2Enabled) {
+                        //     // Check if country is selected before opening
+                        //     if(!validateCountry()) { checkforMandatory(...) }
+                        // Clicking the link on an incomplete form opens
+                        // nothing -- it reveals "TELUS Data Privacy Statement
+                        // is required" and focuses the country box. That is
+                        // not a broken opener and not a missing dialog; it is
+                        // "fill the form first", and the caller has to tell
+                        // the difference or it repeats the click for the life
+                        // of the run.
+                        const blockers=[...document.querySelectorAll(
+                          '[class*="alidation" i],[class*="error" i],[role="alert"]'
+                        )].filter(visible)
+                          .map(el=>clean(el.innerText||el.textContent||''))
+                          .filter(Boolean);
+                        if(blockers.length){
+                          return {status:'blocked_by_form', opener:!!opener,
+                                  blockers:blockers.slice(0,4)};
+                        }
+                        return {status:'no_dialog', opener:!!opener};
+                      }
+
+                      for(const dialog of dialogs){
+                        const target=acceptIn(dialog);
+                        if(!target) continue;
+                        const label=clean(target.innerText||target.value||'');
+                        target.click();
+                        await new Promise(r=>setTimeout(r,150));
+                        await new Promise(requestAnimationFrame);
+                        const gone=!dialog.isConnected||!visible(dialog);
+                        const receipt=receiptNear(opener||findOpener());
+                        if(gone||receipt){
+                          return {status:'accepted', button:label,
+                                  receipt:receipt, dialogGone:gone};
+                        }
+                        return {status:'unverified', button:label};
+                      }
+                      return {status:'no_accept_action'};
+                    }
+                    """,
+                    self._CONSENT_RECEIPT_JS,
+                )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "accept_privacy_dialog")
+                continue
+
+            outcome = str((result or {}).get("status") or "")
+            if outcome == "accepted":
+                accepted += 1
+                print(
+                    "      ✓ gizlilik beyanı kabul edildi"
+                    + (f" ({str((result or {}).get('receipt') or '')[:60]})"
+                       if (result or {}).get("receipt") else "")
+                )
+                obs.event(
+                    "consent.dialog_accepted",
+                    button=str((result or {}).get("button") or "")[:40],
+                    receipt=str((result or {}).get("receipt") or "")[:120],
+                    dialog_gone=bool((result or {}).get("dialogGone")),
+                )
+            elif outcome == "already":
+                # NOT a failure and NOT work to redo. Saying so is the whole
+                # point: without it the next round opens the dialog again.
+                obs.event(
+                    "consent.dialog_already_accepted",
+                    receipt=str((result or {}).get("receipt") or "")[:120],
+                )
+            elif outcome == "unverified":
+                obs.event(
+                    "consent.dialog_unverified", level="WARNING",
+                    button=str((result or {}).get("button") or "")[:40],
+                )
+            elif outcome == "blocked_by_form":
+                # Expected while the form is still being filled, so INFO, not
+                # WARNING: the pre-submit sweep asks again once every field is
+                # answered, which is when the site will actually open it.
+                blockers = [str(x)[:80] for x in ((result or {}).get("blockers") or [])]
+                print(
+                    "      ~ gizlilik beyanı henüz açılmıyor; form eksik: "
+                    + "; ".join(blockers)[:110]
+                )
+                obs.event(
+                    "consent.dialog_blocked_by_form",
+                    blockers="; ".join(blockers)[:200],
+                )
+            elif outcome == "no_accept_action":
+                obs.event("consent.dialog_without_accept", level="WARNING")
+        return accepted
+
+    def accept_required_consents(self) -> int:
+        """Accept mandatory legal/privacy/data-processing consent controls.
+
+        Handles both native checkboxes and modern custom controls implemented as
+        hidden inputs + label/span/button/div widgets.  The matcher is deliberately
+        narrow: required/legal consent is accepted, marketing/newsletter/SMS stays
+        off, while talent-pool/future-role retention remains owned by the separate
+        future-opportunity policy.
+        """
+        self._check_cancelled()
+        scopes: list[Scope] = [self._scope]
+        if self._scope is not self.page:
+            scopes.append(self.page)
+
+        total = 0
+        for scope in scopes:
+            self._check_cancelled()
+            try:
+                clicked = int(scope.evaluate(
+                    r"""
+                    async () => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const norm=v=>clean(v).normalize('NFKD')
+                        .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                      const visible=el=>{
+                        if(!el) return false;
+                        const s=getComputedStyle(el), r=el.getBoundingClientRect();
+                        return s.display!=='none' && s.visibility!=='hidden'
+                          && r.width>0 && r.height>0;
+                      };
+
+                      const legalRx=/(consent|agree|accept|terms|privacy|privacy policy|data processing|personal data|processing your data|processing of.*data|candidate privacy|recruitment privacy|datenschutz|einwillig|zustimm|bedingungen|acepto|aceptar|consentimiento|privacidad|j'accepte|accepte|consenso|politica de privacidad|política de privacidad|informativa privacy|tratamiento de datos|proteccion de datos|protección de datos|akkoord|privacy\s*beleid|voorwaarden|toestemming|persoonsgegevens|gegevensverwerking)/i;
+                      const strongLegalRx=/(i\s+(?:have\s+)?(?:read|understand|agree|accept|consent)|i\s+confirm|i\s+acknowledge|i\s+hereby\s+consent|agree\s+to\s+(?:the\s+)?(?:privacy|terms)|accept\s+(?:the\s+)?(?:privacy|terms)|consent\s+to\s+(?:the\s+)?processing|process(?:ing)?\s+of\s+my\s+personal\s+data|ik\s+ga\s+akkoord|ik\s+heb.*(?:gelezen|begrepen)|akkoord\s+met.*privacy|toestemming.*persoonsgegevens|verwerking.*persoonsgegevens)/i;
+                      const requiredRx=/(must be accepted|must accept|please accept|required field|required|is required|please agree|accept.*required|consent.*required|mandatory|muss akzeptiert|erforderlich|pflichtfeld|obligatoire|requerido|debe aceptar|debe ser aceptado|obbligatorio|verplicht|vereist|moet.*akkoord|akkoord.*verplicht)/i;
+                      const marketingRx=/(newsletter|marketing|promotional|advertis|offers|job alerts|job notifications|email updates|receive emails|send me emails|email me|email communications|sms updates|text messages|commercial communications|product updates)/i;
+                      const futureRx=/(talent pool|talent community|future positions|future job opportunities|other suitable positions|retain my cv|retain my resume|keep my cv|keep my resume|future roles|12 months|24 months)/i;
+
+                      const stateOf=el=>{
+                        if(!el) return false;
+                        if(el.matches?.('input[type="checkbox"]')) return !!el.checked;
+                        if(el.getAttribute?.('aria-checked')==='true') return true;
+                        const state=norm(el.getAttribute?.('data-state')||'');
+                        if(['checked','on','true','selected'].includes(state)) return true;
+                        const pressed=el.getAttribute?.('aria-pressed');
+                        if(pressed==='true') return true;
+                        const cls=norm(el.className||'');
+                        return /(^|\s)(checked|is-checked|selected)(\s|$)/.test(cls);
+                      };
+
+                      const errorTextFor=wrapper=>{
+                        if(!wrapper) return '';
+                        const nodes=[...wrapper.querySelectorAll?.(
+                          '[role="alert"],[aria-live],[class*="error" i],'
+                          +'[class*="invalid" i],[class*="feedback" i]'
+                        )||[]];
+                        return clean(nodes.filter(visible).map(n=>n.innerText||n.textContent||'').join(' '));
+                      };
+
+                      const wrapperFor=el=>el?.closest?.(
+                        'label,fieldset,[role="group"],[class*="field" i],'
+                        +'[class*="consent" i],[class*="privacy" i],'
+                        +'[class*="checkbox" i],[class*="check" i],div,li'
+                      ) || el?.parentElement;
+
+                      const textFor=(el,wrapper)=>{
+                        const id=el?.id||'';
+                        const explicit=id
+                          ? document.querySelector(`label[for="${CSS.escape(id)}"]`)
+                          : null;
+                        // Prefer the control's OWN label. Broad wrapper text may
+                        // contain two neighbouring checkboxes (legal + future
+                        // roles) and would contaminate policy classification.
+                        const local=clean([
+                          explicit?.innerText,
+                          el?.closest?.('label')?.innerText,
+                          el?.getAttribute?.('aria-label'),
+                          el?.getAttribute?.('title')
+                        ].filter(Boolean).join(' '));
+                        if(local) return local.slice(0,1800);
+                        const nearest=wrapper?.querySelector?.(
+                          'label,[class*="label" i],[class*="text" i],p,span'
+                        );
+                        const contextual=clean(
+                          nearest?.innerText || nearest?.textContent
+                          || wrapper?.innerText || wrapper?.textContent || ''
+                        );
+                        return contextual.slice(0,2600);
+                      };
+
+                      const isRequired=(el,wrapper,text)=>{
+                        const err=errorTextFor(wrapper);
+                        const explicitRequired=!!el?.required
+                          || el?.getAttribute?.('aria-required')==='true'
+                          || wrapper?.getAttribute?.('aria-required')==='true'
+                          || /(^|\s)\*(\s|$)/.test(text)
+                          || requiredRx.test(err)
+                          || requiredRx.test(text);
+                        if(explicitRequired) return true;
+
+                        // Many ATS legal acknowledgements omit native `required`
+                        // until submit.  A strong privacy/terms acknowledgement
+                        // is functionally mandatory unless it is clearly an
+                        // optional communication/future-role opt-in.
+                        return strongLegalRx.test(text)
+                          && !marketingRx.test(text)
+                          && !futureRx.test(text);
+                      };
+
+                      const clickAndVerify=async(target,stateNode,wrapper)=>{
+                        const node=stateNode||target;
+                        const native=(node?.matches?.('input[type="checkbox"]') ? node : null)
+                          || wrapper?.querySelector?.('input[type="checkbox"]');
+                        const stateful=!!native
+                          || node?.getAttribute?.('role')==='checkbox'
+                          || node?.hasAttribute?.('aria-checked')
+                          || node?.hasAttribute?.('aria-pressed')
+                          || node?.hasAttribute?.('data-state')
+                          || wrapper?.querySelector?.('[role="checkbox"],[aria-checked],[aria-pressed],[data-state]');
+                        // V68: a Privacy Policy / Terms hyperlink is INFORMATION,
+                        // never a consent control. Refuse any click whose state
+                        // cannot be verified as checkbox/toggle state.
+                        if(!stateful) return false;
+                        if(target?.matches?.('a[href],[role="link"]')) return false;
+                        if(stateOf(node) || stateOf(wrapper)) return false;
+                        try{ target.click(); }
+                        catch(_){
+                          try{ target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true})); }
+                          catch(__){ return false; }
+                        }
+                        await new Promise(resolve=>setTimeout(resolve,35));
+                        if(stateOf(node) || stateOf(wrapper)) return true;
+
+                        // Framework-neutral fallback for a real native checkbox.
+                        // This is legal-consent-only and still verifies state.
+                        if(native && !native.checked){
+                          try{
+                            const setter=Object.getOwnPropertyDescriptor(
+                              HTMLInputElement.prototype,'checked'
+                            )?.set;
+                            setter?.call(native,true);
+                            native.dispatchEvent(new Event('input',{bubbles:true}));
+                            native.dispatchEvent(new Event('change',{bubbles:true}));
+                          }catch(_){}
+                          await new Promise(resolve=>setTimeout(resolve,25));
+                        }
+                        return stateOf(native||node) || stateOf(wrapper);
+                      };
+
+                      let count=0;
+                      const handled=new Set();
+
+                      // PASS 1 — native/ARIA/stateful checkbox controls.
+                      const controls=[...document.querySelectorAll(
+                        'input[type="checkbox"],[role="checkbox"],'
+                        +'button[aria-pressed],[data-state],'
+                        +'[class*="checkbox" i],[class*="check-box" i]'
+                      )];
+                      for(const el of controls){
+                        if(handled.has(el)) continue;
+                        const wrapper=wrapperFor(el);
+                        const clickable=(
+                          el.closest?.('label')
+                          || wrapper?.querySelector?.('label')
+                          || (visible(el) ? el : null)
+                          || wrapper
+                        );
+                        if(!clickable || !visible(clickable)) continue;
+                        const text=textFor(el,wrapper);
+                        if(!legalRx.test(text)) continue;
+                        if(marketingRx.test(text)) continue;
+                        if(futureRx.test(text)) continue; // separate policy
+                        if(stateOf(el)) continue;
+                        if(!isRequired(el,wrapper,text)) continue;
+
+                        if(await clickAndVerify(clickable,el,wrapper)){
+                          count++;
+                          handled.add(el);
+                        }
+                      }
+
+                      // PASS 2 — label/text driven custom widgets.  Covers ATS
+                      // components where the visible square is only a span/div
+                      // and the real input is hidden or absent.
+                      const textNodes=[...document.querySelectorAll(
+                        'label,p,span,div,li'
+                      )].filter(visible);
+                      for(const textNode of textNodes){
+                        const raw=clean(textNode.innerText||textNode.textContent||'');
+                        if(raw.length<12 || raw.length>1800) continue;
+                        if(!legalRx.test(raw)) continue;
+                        if(marketingRx.test(raw) || futureRx.test(raw)) continue;
+
+                        const wrapper=textNode.closest(
+                          'label,[class*="field" i],[class*="consent" i],'
+                          +'[class*="privacy" i],[class*="checkbox" i],'
+                          +'[class*="check" i],div,li'
+                        ) || textNode.parentElement;
+                        if(!wrapper || !visible(wrapper)) continue;
+
+                        const native=wrapper.querySelector?.(
+                          'input[type="checkbox"],[role="checkbox"]'
+                        );
+                        if(native && stateOf(native)) continue;
+                        if(!isRequired(native,wrapper,raw)) continue;
+
+                        const candidate=(
+                          wrapper.querySelector?.(
+                            'input[type="checkbox"],[role="checkbox"],'
+                            +'[aria-checked],[aria-pressed],[data-state],'
+                            +'label[for] [class*="checkbox" i],label[for] [class*="checkmark" i],'
+                            +'[class*="checkbox" i],[class*="checkmark" i],[class*="check-box" i]'
+                          )
+                          || (native ? textNode.closest?.('label') : null)
+                        );
+                        // Never fall back to arbitrary legal text. In particular
+                        // a bare <a href="...privacy-policy">Privacy Policy</a>
+                        // must not become a clickable consent candidate.
+                        if(!candidate || !visible(candidate)) continue;
+                        if(candidate.matches?.('a[href],[role="link"]')) continue;
+
+                        const stateNode=native || candidate;
+                        if(stateOf(stateNode)) continue;
+                        if(await clickAndVerify(candidate,stateNode,wrapper)) count++;
+                      }
+
+                      return count;
+                    }
+                    """
+                ) or 0)
+                total += clicked
+            except Exception:
+                continue
+
+        if total:
+            self.page.wait_for_timeout(90)
+        return total
+
+    def accept_future_opportunity_opt_ins(self) -> int:
+        """Enable optional talent-pool/future-role/CV-retention consent.
+
+        This is deliberately separate from marketing communications.  If the
+        same control explicitly asks for newsletters, marketing, email updates,
+        job alerts, SMS or promotional messages, the communication opt-out wins
+        and the control is left unchecked.
+        """
+        self._check_cancelled()
+        scopes: list[Scope] = [self._scope]
+        if self._scope is not self.page:
+            scopes.append(self.page)
+        total = 0
+        for scope in scopes:
+            try:
+                changed = int(scope.evaluate(
+                    r"""
+                    () => {
+                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                      const visible=el=>{
+                        if(!el) return false;
+                        const s=getComputedStyle(el), r=el.getBoundingClientRect();
+                        return s.display!=='none' && s.visibility!=='hidden' && r.width>=0 && r.height>=0;
+                      };
+                      const futureRx=/(talent\s*pool|talent\s*community|talent\s*network|future positions?|future job opportunities|future opportunities|future roles?|other suitable positions|other suitable roles|consider(?:ed)? me for future|retain my (?:cv|resume)|keep my (?:cv|resume|application|details|profile)|store my (?:cv|resume|application)|(?:12|24) months)/i;
+                      const communicationRx=/(newsletter|marketing|promotional|stay up to date|follow company|job alerts?|job notifications?|email updates?|email notifications?|receive emails?|send me emails?|email me|email communications?|promotional emails?|sms updates?|text messages?)/i;
+                      let count=0;
+                      for(const el of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')){
+                        const clickable=el.closest('label') || el;
+                        if(!visible(clickable)) continue;
+                        const id=el.id || '';
+                        const explicit=id ? document.querySelector(`label[for="${CSS.escape(id)}"]`) : null;
+                        const wrapper=el.closest('label,fieldset,[role="group"],[class*="field" i],[class*="form" i],div') || el.parentElement;
+                        const text=clean([
+                          explicit?.innerText,
+                          clickable?.innerText,
+                          el.getAttribute('aria-label'),
+                          wrapper?.innerText
+                        ].filter(Boolean).join(' ')).slice(0,2200);
+                        if(!futureRx.test(text)) continue;
+                        if(communicationRx.test(text)) continue;
+                        const checked=el.matches('input') ? !!el.checked : el.getAttribute('aria-checked')==='true';
+                        if(checked) continue;
+                        try { clickable.click(); } catch(_) { try { el.click(); } catch(__) { continue; } }
+                        const nowChecked=el.matches('input') ? !!el.checked : el.getAttribute('aria-checked')==='true';
+                        if(nowChecked) count++;
+                      }
+                      return count;
+                    }
+                    """
+                ) or 0)
+                total += changed
+            except Exception:
+                continue
+        if total:
+            self.page.wait_for_timeout(60)
+        return total
+
+    def clear_marketing_opt_ins(self) -> int:
+        try:
+            return int(
+                self._scope.evaluate(
+                    r"""
+                    () => {
+                      const rx = /(newsletter|marketing|stay up to date|follow company|job alerts|job notifications|email updates|email notifications|receive emails|send me emails|email me|email communications|promotional|promotional emails|sms updates|text messages)/i;
+                      let changed = 0;
+                      for (const checkbox of document.querySelectorAll('input[type="checkbox"]')) {
+                        const label = (checkbox.id ? document.querySelector(`label[for="${CSS.escape(checkbox.id)}"]`) : null) || checkbox.closest('label');
+                        const text = String(label?.innerText || checkbox.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+                        if (checkbox.checked && rx.test(text)) {
+                          checkbox.click();
+                          changed++;
+                        }
+                      }
+                      return changed;
+                    }
+                    """
+                )
+            )
+        except Exception:
+            return 0

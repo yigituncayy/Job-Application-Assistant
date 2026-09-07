@@ -1,0 +1,889 @@
+"""Deciding WHAT to write, from the record and from policy.
+
+Split out of the single 13,756-line ``form_engine.py``. The methods are
+unchanged; only their address is new.
+"""
+
+from __future__ import annotations
+
+from .... import obs
+from ..ai.form_agent_v2 import classify_intent
+from ..ai.form_agent_v2 import looks_like_salutation_options
+from ..ai.form_agent_v2 import plan_from_profile_object
+from ..ai.form_agent_v2 import refers_to_prior_employment
+from ..exceptions import ManualCheckpoint
+from ..models import AnswerRequest
+from ..models import DetectedField
+from ..utils import canonical_country_option
+from ..utils import find_option
+from ..utils import normalize_text
+from ..utils import semantically_equivalent
+from typing import Any
+import re
+from .common import (
+    _format_birth_date_for_field,
+)
+from .constants import FormEngineConstants
+
+from .constants import FormEngineConstants
+
+
+class AnswerSelectionMixin(FormEngineConstants):
+    """Deciding WHAT to write, from the record and from policy."""
+
+    @staticmethod
+    def _strongly_unsuitable_title(title: str) -> bool:
+        value = normalize_text(title)
+        markers = (
+            "schnupperpraktikum", "schulerpraktikum", "schülerpraktikum",
+            "schulpraktikum", "pupil internship", "school internship",
+            "ausbildung", "auszubildende", "apprenticeship", "lehrstelle",
+        )
+        return any(normalize_text(marker) in value for marker in markers)
+
+    @staticmethod
+    def _guardian_required(fields: list[DetectedField]) -> bool:
+        markers = (
+            "erziehungsberechtigten", "erziehungsberechtigter",
+            "parent guardian", "parent/guardian", "guardian name",
+            "legal guardian", "parental consent",
+        )
+        for field in fields:
+            text = normalize_text(f"{field.label} {field.context_text}")
+            if field.required and any(normalize_text(marker) in text for marker in markers):
+                return True
+        return False
+
+    def _answer_for_field(
+        self,
+        field: DetectedField,
+        *,
+        allow_prompt: bool,
+    ) -> str | None:
+        if field.kind == "password":
+            credentials = self.answer_engine.profile.credentials_for(self.page.url)
+            answer = credentials.get("password")
+            if not answer and allow_prompt:
+                raise ManualCheckpoint(
+                    "Bu site parola istiyor. data/secrets.json ekle veya tarayıcıda manuel giriş yap.",
+                    code="credentials_required",
+                )
+            return answer
+
+        answer = self._file_answer(field)
+        if answer is not None:
+            return answer
+
+        # V74 LONG-TEXT DOMAIN OWNER. Cover/motivation fields are not generic
+        # learned questions. A stale Yes/No answer from an adjacent decision
+        # control must never be allowed to own this textarea. Generate the
+        # already-configured company/role-specific letter locally, before DB or
+        # provider-backed answer paths are considered.
+        if self._is_cover_letter_field(field):
+            return self.answer_engine.profile.cover_letter_text(
+                company=self.job.company,
+                title=self.job.title,
+                description=self.job.description,
+            )
+
+        # V63 semantic firewall: boring profile facts never go through learned
+        # DB/LLM text generation.  This prevents cross-field contamination such
+        # as a cover letter being written into Address or a surname into Email.
+        semantic = self._semantic_profile_kind(field)
+        if semantic:
+            deterministic = self._deterministic_profile_answer(field)
+            if deterministic is not None:
+                return deterministic
+            # Missing identity/contact fact must fail closed rather than being
+            # invented by the answer engine. Optional identity fields are simply
+            # left blank by the ordered loop.
+            return None
+
+        candidate = self.answer_engine.answer(
+            AnswerRequest(
+                label=field.label,
+                field_type=field.kind,
+                options=field.options,
+                required=field.required,
+                context_text=field.context_text,
+            ),
+            self.job,
+            allow_prompt=allow_prompt,
+        )
+        if candidate is not None and str(candidate).strip() and not self._answer_shape_safe(field, str(candidate)):
+            print(f"      [SEMANTIC-GUARD] unsafe deterministic/learned answer rejected: {field.label}")
+            return None
+        return candidate
+
+    @staticmethod
+    def _is_stepper_pseudo_option(value: Any) -> bool:
+        token = normalize_text(str(value or ""))
+        raw = str(value or "").strip()
+        return raw in {"+", "-", "−", "–", "—", "＋"} or token in {
+            "increment", "decrement", "increase", "decrease",
+            "plus", "minus", "add", "subtract",
+        }
+
+    def _should_correct_prefilled(self, field: DetectedField) -> bool:
+        """Correct ATS defaults that conflict with authoritative profile facts.
+
+        Sonuç alan+değer başına önbelleklenir.  Bu kontrol ``pending`` liste
+        kavrayışı içinde her iterasyonda, cevaplanmış HER alan için
+        çalışıyordu ve her çağrı answer-engine + DB sorgusu tetikliyordu:
+        30 alanlı bir formda ~600 gereksiz sorgu.  Karar aynı değer için
+        değişmediğinden önbellek güvenli.
+        """
+        cache_key = f"{field.fingerprint}|{normalize_text(str(field.value or ''))}"
+        cached = self._prefill_decisions.get(cache_key)
+        if cached is not None:
+            return cached
+        decision = self._should_correct_prefilled_uncached(field)
+        self._prefill_decisions[cache_key] = decision
+        return decision
+
+    def _should_correct_prefilled_uncached(self, field: DetectedField) -> bool:
+        if not field.answered or field.kind in {"file", "password", "checkbox_group"}:
+            return False
+        # Counters and salary inputs often ship with arbitrary UI defaults
+        # (Micro1 showed 3 start-days, 1 hour/week and USD 1/hour). A non-empty
+        # default is not applicant evidence. Correct only stable profile/policy
+        # domains; ordinary user-entered fields remain untouched.
+        intent = classify_intent(
+            field.label, field.context_text,
+            kind=field.kind, options=list(field.options or []),
+        )
+        if intent in {
+            "START_DELAY_DAYS", "WEEKLY_AVAILABILITY_HOURS", "SALARY_EXPECTATION",
+            "APPLICATION_PRIVACY_CONSENT", "FUTURE_OPPORTUNITIES_CONSENT",
+            "MARKETING_CONSENT",
+            # LEGAL STATEMENTS ARE NEVER INHERITED. Workday keeps a draft
+            # server-side, so a wrong answer from an earlier session comes back
+            # already selected: "Have you previously worked at Flex?" was
+            # answered Yes by a model in one run and arrived pre-selected in
+            # the next, where `answered=true` meant nothing re-examined it.
+            # These four say something about the applicant to an employer, so
+            # a value that contradicts the policy is corrected, not inherited.
+            "WORK_AUTHORIZATION", "VISA_SPONSORSHIP",
+            "FORMER_EMPLOYEE", "FORMER_EMPLOYEE_DETAIL",
+            "CURRENT_TARGET_EMPLOYEE",
+        }:
+            try:
+                plan = plan_from_profile_object(
+                    intent,
+                    options=list(field.options or []),
+                    profile=self.answer_engine.profile,
+                    job=self.job,
+                    required=field.required,
+                    question=f"{field.label} {str(field.context_text or '')[:500]}",
+                    profile_data=dict(self.profile_data or {}),
+                )
+                expected = str((plan or {}).get("value") or "").strip()
+                if expected:
+                    return not self._value_matches_expected(field, str(field.value or ""), expected)
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_should_correct_prefilled_uncached")
+        label = normalize_text(f"{field.label} {field.context_text[:240]}")
+        authoritative = (
+            "citizenship", "nationality", "country", "country of residence",
+            "country region", "city", "town", "state", "province", "region",
+            "linkedin", "website", "portfolio",
+        )
+        if not any(marker in label for marker in authoritative):
+            return False
+        try:
+            expected = self._answer_for_field(field, allow_prompt=False)
+        except Exception:
+            return False
+        if expected is None or not str(expected).strip():
+            return False
+
+        current = str(field.value or "").strip()
+        if field.options:
+            expected_option = find_option(str(expected), field.options)
+            current_option = find_option(current, field.options)
+            if expected_option is not None:
+                return normalize_text(current_option or current) != normalize_text(expected_option)
+
+        if any(marker in label for marker in ("country", "citizenship", "nationality")):
+            from .utils import canonical_country_option
+            expected_country = canonical_country_option(str(expected))
+            current_country = canonical_country_option(current)
+            if expected_country:
+                return current_country != expected_country
+
+        return normalize_text(current) != normalize_text(str(expected))
+
+    def _demographic_decline_is_only_the_default(self, field: DetectedField) -> bool:
+        """A declined demographic the applicant has actually answered elsewhere.
+
+        JazzHR renders Gender and Race/Ethnicity as selects whose FIRST option
+        -- the one the browser selects for you -- is "Decline to answer". The
+        control therefore reads as answered before anyone has touched it, so
+        the engine skipped both and the applicant's recorded White/Male never
+        reached the form.
+        Only fires when the profile actually holds the answer AND this control
+        offers it. Without a recorded fact the decline stands, which is still
+        the right answer for a question the applicant has not answered.
+        """
+        if field.kind not in {"select", "combobox", "radio", "checkbox_group"}:
+            return False
+        current = normalize_text(field.value)
+        if not current or not any(
+            marker in current for marker in self._DECLINE_VALUE_MARKERS
+        ):
+            return False
+        options = [str(x) for x in list(field.options or []) if str(x).strip()]
+        if not options:
+            return False
+        try:
+            from .ai.form_agent_v2 import (
+                _explicit_sensitive_answer,
+                _stated_spellings,
+                ethnic_origin_option,
+            )
+            from .ai.form_agent_v2 import find_option as _agent_find_option
+
+            personal = dict(self.answer_engine.profile.personal)
+            stated = _explicit_sensitive_answer(
+                f"{field.label} {str(field.context_text or '')[:200]}",
+                {}, {"personal": personal},
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_demographic_decline_is_only_the_default")
+            return False
+        if not stated:
+            return False
+        if any(
+            _agent_find_option(spelling, options)
+            for spelling in _stated_spellings(stated[0])
+        ):
+            return True
+        # "Ethnic Origin" offers Hispanic/Latino and its negation, and the
+        # record spells the fact "White" -- a preselected decline over an
+        # answer the applicant has given.
+        return bool(ethnic_origin_option(stated[0], options))
+
+    def _field_effectively_answered(
+        self,
+        field: DetectedField,
+        *,
+        expected_answer: str | None = None,
+    ) -> bool:
+        """Verify accepted values semantically, not merely by non-empty state."""
+        current = str(field.value or "").strip()
+
+        # A decline the applicant never chose is not an answer. Guarded by an
+        # expected value: once the engine has written a decline ON PURPOSE, the
+        # receipt comparison owns the field and this cannot re-open it.
+        if expected_answer is None and self._demographic_decline_is_only_the_default(field):
+            return False
+
+        # A required structural dial-code is complete when 90/+90/Türkiye is
+        # selected, regardless of the widget's display formatting.
+        if self._is_phone_dial_field_runtime(field):
+            if not current:
+                return False
+            digits = self._phone_digits(current)
+            if digits == "90" or any(
+                token in normalize_text(current)
+                for token in ("turkey", "turkiye", "turquia", "turkei", "turquie")
+            ):
+                return bool(field.valid)
+            if expected_answer:
+                wanted_digits = self._phone_digits(expected_answer)
+                if wanted_digits and digits == wanted_digits:
+                    return bool(field.valid)
+            return False
+
+        phone_hint = normalize_text(f"{field.label} {field.context_text[:300]}")
+        phone_like = field.kind == "tel" or any(token in phone_hint for token in (
+            "phone", "mobile", "telephone", "telefon", "telefono", "teléfono"
+        ))
+        if phone_like and field.kind not in {"select", "combobox"}:
+            digits = self._phone_digits(current)
+            if not (10 <= len(digits) <= 15):
+                return False
+            error = normalize_text(field.error)
+            if error and any(token in error for token in (
+                "phone", "telephone", "mobile", "number format", "must be between",
+                "only contain", "invalid number", "numero de telefono", "teléfono"
+            )):
+                return False
+            if expected_answer:
+                allow_local = False
+                try:
+                    target = self.field_locator(field.key)
+                    allow_local = bool(
+                        target.count()
+                        and self._phone_country_verified_near_target(target)
+                    )
+                except Exception:
+                    allow_local = False
+                return self._phone_value_matches_expected(
+                    current, str(expected_answer), allow_local=allow_local
+                )
+            # With no expected answer, explicit international numbers still need
+            # to be structurally plausible; local numbers require verified +90.
+            if str(current).lstrip().startswith("+"):
+                return str(current).lstrip().startswith("+90") and bool(field.valid)
+            try:
+                target = self.field_locator(field.key)
+                return bool(
+                    target.count()
+                    and self._phone_country_verified_near_target(target)
+                    and field.valid
+                )
+            except Exception:
+                return False
+
+        # For ordinary text-like values, extraction can inherit stale/shared
+        # aria-describedby validity from a neighbouring required field. Presence
+        # + expected-value comparison below is more reliable than field.answered
+        # here. Structured empty/placeholders are still rejected above/by models.
+        if not str(field.value or "").strip():
+            return False
+        # Yer tutucu bir CEVAP DEĞİLDİR. Bazı ATS'lerde çıkarım placeholder
+        # metnini değer sanabiliyor ("Enter email here"); alan o anda
+        # "cevaplanmış" görünüp kuyruğa hiç girmiyor, sonra submit gate'i
+        # doğru biçimde "hâlâ boş" diyor ve iş manuel'e düşüyordu.
+        if self._looks_like_placeholder(str(field.value or "")):
+            return False
+        if not expected_answer:
+            # Kırmızı doğrulama hatası taşıyan bir alan, içi dolu olsa bile
+            # "cevaplanmış" sayılamaz; aksi halde düzeltme turu hiç başlamaz.
+            if str(field.error or "").strip() or not field.valid:
+                return False
+            return field.answered or field.kind in {
+                "text", "email", "url", "password", "textarea", "date", "number"
+            }
+
+        # Structured options may be rendered in another language. Resolve both
+        # through the option list first, then fall back to canonical semantics.
+        if field.options:
+            expected_option = find_option(str(expected_answer), field.options)
+            current_option = find_option(current, field.options)
+            if expected_option is not None and current_option is not None:
+                return normalize_text(expected_option) == normalize_text(current_option)
+
+        if semantically_equivalent(current, str(expected_answer)):
+            return True
+
+        # Text controls should not pass verification merely because *something*
+        # is present. This catches Full Name in First Name, stale prefilled
+        # country/city, and similar semantic drift.
+        return normalize_text(current) == normalize_text(str(expected_answer))
+
+    def _needs_processing(self, field: DetectedField) -> bool:
+        """Bir alanın bu turda işlenmesi gerekiyor mu?
+
+        Eski koşul ``A or (B and A) or C`` biçimindeydi ve mantıksal olarak
+        ``A or C``'ye eşitti; ``field.valid`` kontrolü tamamen ölüydü.  Sonuç:
+        DOLU ama GEÇERSİZ (kırmızı doğrulama hatası gösteren) bir alan asla
+        yeniden kuyruğa girmiyordu.  Düzeltme yalnızca doldurma anında patlarsa
+        çalışıyor, sunucu tarafı / blur sonrası / Next sonrası gelen hatalar
+        hiç ele alınmıyordu.
+
+        Sınırlama önemli: hata taşıyan alan ``_field_effectively_answered``
+        tarafından zaten "cevaplanmamış" sayıldığı için, deneme sınırı bu
+        koşuldan ÖNCE uygulanmazsa düzeltilemeyen bir alan sonsuz döner.
+        """
+        # A same-session receipt is only an expected value, never acceptance
+        # proof. Re-check every completed operation against the exact live
+        # control. This also prevents a stale extractor snapshot from refilling
+        # an already-correct phone/contact input on every cursor iteration.
+        previous = getattr(self, "_completed_operations", {}).get(
+            self._operation_key(field)
+        )
+        if previous is not None:
+            try:
+                return not self._operation_already_accepted(field, previous)
+            except Exception:
+                return True
+
+        answered = self._field_effectively_answered(field)
+        has_error = bool(str(field.error or "").strip()) or not field.valid
+
+        # Dosya alanları: React yükleyiciler input.files'ı temizler, bu yüzden
+        # "hatalı" görünmeleri normaldir; tekrarları ledger bastırır.
+        if field.kind == "file":
+            return not answered
+
+        # Retry budget MUST precede prefill-correction. Otherwise an invalid
+        # prefilled field bypasses the bound forever because the old early
+        # _should_correct_prefilled() return never reached the attempt check.
+        if has_error:
+            attempts = self._operation_attempts.get(self._operation_key(field), 0)
+            if attempts >= 3:
+                # A REQUIRED invalid/blank field is a hard ordering barrier.
+                # Dropping it from ``pending`` after the retry budget is
+                # exhausted allowed the cursor to continue to lower fields and
+                # eventually invoke AI/manual handling while Email/Phone/etc.
+                # were still visibly empty.  Keep required fields pending: the
+                # operation loop guard below will stop on THIS field with a
+                # precise checkpoint instead of silently skipping it. Optional
+                # invalid controls remain bounded and non-blocking.
+                return bool(field.required)
+            return True
+
+        if self._should_correct_prefilled(field):
+            return True
+        return not answered
+
+    @staticmethod
+    def _single_choice_field(field: DetectedField) -> bool:
+        if field.kind in {"radio", "select"}:
+            return True
+        if field.kind != "combobox":
+            return False
+        hint = normalize_text(f"{field.label} {field.context_text[:400]}")
+        multi = (
+            "select all that apply", "choose all that apply", "multiple selections",
+            "select multiple", "choose multiple", "more than one", "skills",
+        )
+        return not any(token in hint for token in multi)
+
+    @staticmethod
+    def _optional_field_worth_ai(field: DetectedField) -> bool:
+        """Resolve optional questions only when an answer is professionally useful."""
+        if field.required:
+            return True
+        label = normalize_text(field.label)
+        # Never infer optional identity/honorific facts.  This is the root cause
+        # of fields such as Oracle Title being guessed as "Doctor".
+        if any(token in label for token in (
+            "title", "honorific", "salutation", "middle name", "preferred name",
+            "maiden name", "former name"
+        )):
+            return False
+        if bool(field.options) and field.kind in {
+            "select", "radio", "checkbox_group", "combobox"
+        }:
+            return True
+        return field.kind == "textarea"
+
+    @classmethod
+    def _prompt_is_cover_letter(cls, text: str) -> bool:
+        blob = normalize_text(text)
+        return any(marker in blob for marker in cls.COVER_LETTER_MARKERS)
+
+    def _cover_letter_label_for_key(self, key: str) -> str:
+        """The control's OWN cover-letter label, read live from the DOM.
+
+        Returns "" unless the box itself is presented as a cover letter, so the
+        guard can tell "this box is a cover letter" from "some neighbour
+        mentions one".
+        """
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{key}"]').first
+            if not target.count():
+                return ""
+            own = target.evaluate(
+                r"""
+                node => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const bits=[];
+                  if(node.id){
+                    const l=document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+                    if(l) bits.push(l.innerText||'');
+                  }
+                  bits.push(node.getAttribute('aria-label')||'');
+                  bits.push(node.getAttribute('placeholder')||'');
+                  bits.push(node.getAttribute('name')||'');
+                  const wrap=node.closest('label,[class*="field" i],[class*="form-group" i]');
+                  if(wrap) bits.push(clean(wrap.innerText).slice(0,120));
+                  return clean(bits.filter(Boolean).join(' '));
+                }
+                """
+            ) or ""
+        except Exception:
+            return ""
+        return str(own) if self._prompt_is_cover_letter(str(own)) else ""
+
+    @staticmethod
+    def _is_cover_letter_field(field: DetectedField) -> bool:
+        """Return True only for a long-text cover/motivation prompt.
+
+        Own-label evidence dominates. Context is consulted only when the
+        extractor had to use its explicit generic free-text fallback; this
+        prevents an adjacent Cover Letter heading from capturing an unrelated
+        textarea in a broad ATS section.
+        """
+        if field.kind != "textarea":
+            return False
+        own = normalize_text(field.label)
+        markers = (
+            "cover letter", "motivation letter", "motivation statement",
+            "why are you interested", "why you are interested",
+            "why do you want to join", "why would you like to join",
+            "interest in joining", "why are you applying", "why this role",
+            "anschreiben", "motivationsschreiben", "lettre de motivation",
+            "lettera di presentazione", "carta de presentacion",
+            # A live Spanish form headed its box "Carta de motivacion" and the
+            # firewall did not know the wording, so a SALUTATION plan wrote
+            # "Mr" into the applicant's motivation letter.
+            "carta de motivacion", "carta de apresentacao", "carta motivacional",
+            "lettera motivazionale", "motivasyon mektubu", "on yazi",
+            "motivatiebrief", "list motywacyjny", "motiveret ansogning",
+            "personligt brev", "motivationsbrev", "hakemuskirje",
+        )
+        if any(marker in own for marker in markers):
+            return True
+        if own not in {"application free text question", "application question", ""}:
+            return False
+        context = normalize_text(field.context_text[:700])
+        return any(marker in context for marker in markers)
+
+    @classmethod
+    def _looks_like_phone_type_options(cls, options) -> bool:
+        """True when a list offers device types rather than numbers."""
+        values = [normalize_text(str(option)) for option in list(options or [])]
+        values = [v for v in values if v and not cls._PLACEHOLDER_RX.match(v)]
+        if len(values) < 2:
+            return False
+        hits = sum(1 for v in values if v in cls._PHONE_TYPE_WORDS)
+        return hits >= 2 and hits >= (len(values) + 1) // 2
+
+    @staticmethod
+    def _semantic_profile_kind(field: DetectedField) -> str:
+        """Profile firewall, with the control's own shape as the last word."""
+        semantic = AnswerSelectionMixin._semantic_profile_kind_by_label(field)
+        if not semantic:
+            return ""
+        kind = str(getattr(field, "kind", "") or "").casefold()
+        if (
+            kind in {"checkbox", "checkbox_group", "radio"}
+            and semantic in FormEngineConstants._TEXT_ONLY_PROFILE_FACTS
+        ):
+            return ""
+        # A "TITLE" CHOOSER IS ONLY THE HONORIFIC IF IT OFFERS HONORIFICS.
+        #
+        # "Title" is four questions wearing one word: Mr/Mrs, an academic
+        # degree (DI / Mag. / BSc / PhD), a job, or a free-text box beside
+        # First Name. PROFILE-FIRST runs before every planner, so whatever it
+        # claims here nothing else will ever see.
+        #
+        # Infoniqa's "Title" offers DI (FH) / Dipl.-Ing. / Eng. / Mag. (FH) /
+        # Mast. / PhD. This claimed it, went looking for the profile's "Mr"
+        # among those, did not find it, and skipped the field -- so the
+        # planner that knows the applicant's degree never saw it and the box
+        # reached the employer empty.
+        #
+        # A LIST is evidence and a label is not, so a chooser keeps the
+        # honorific only while its options are forms of address. Anything else
+        # -- degrees, job titles, a vocabulary nobody here recognises -- is
+        # released to the intent planner and the cascade, which can still
+        # decline. Free-text "Title" is untouched: with no options to read,
+        # the label beside First Name is the best evidence there is.
+        options = list(getattr(field, "options", None) or [])
+        if semantic == "honorific" and options and not looks_like_salutation_options(options):
+            return ""
+        return semantic
+
+    @staticmethod
+    def _semantic_profile_kind_by_label(field: DetectedField) -> str:
+        """High-confidence semantic firewall for boring profile fields.
+
+        These fields must never receive an LLM-generated paragraph or a stale
+        learned answer.  The classifier deliberately prefers input type and the
+        field's own label over broad surrounding section text.
+        """
+        label = normalize_text(field.label)
+        context = normalize_text(field.context_text[:260])
+        hint = f"{label} {context}".strip()
+        own_intent = classify_intent(
+            field.label, field.context_text,
+            kind=field.kind, options=list(field.options or []),
+        )
+        if own_intent in {
+            "START_DELAY_DAYS", "WEEKLY_AVAILABILITY_HOURS",
+            "SALARY_EXPECTATION", "EXPERIENCE_YEARS", "NOTICE_PERIOD",
+        } and (
+            field.kind == "number"
+            or any(AnswerSelectionMixin._is_stepper_pseudo_option(x) for x in list(field.options or []))
+        ):
+            # A counter/rate/quantity control is never a contact phone field,
+            # even when a reused React input carries stale tel/name metadata.
+            return ""
+        history_owned = any(marker in context for marker in (
+            "employment history", "work history", "work experience",
+            "professional experience", "career history", "previous employment",
+            "employer 1", "employer 2", "employer 3", "employer 4",
+        ))
+        if history_owned and (
+            label in {
+                "employer", "employer name", "address city", "address/city",
+                "employer address", "employer city", "from", "to", "supervisor",
+                "supervisor name", "manager", "manager name", "phone", "phone number",
+                "telephone", "salary", "type of work", "employment type",
+                "type of employment", "reason for leaving",
+                # A repeatable employment card owns these outright. Workday
+                # writes "Job Title", "Company", "Location", "Role Description"
+                # inside "Work Experience 1", and each one has a canonical CV
+                # row behind it -- PROFILE-FIRST has no business answering them.
+                "job title", "title", "position", "position title", "role",
+                "company", "company name", "organization", "organisation",
+                "location", "work location", "city", "city town",
+                "job description", "role description", "description",
+                "responsibilities", "duties", "description of duties",
+                "current position", "is current position",
+                "is this your current position", "i currently work here",
+            }
+            or re.fullmatch(r"(?:from|to)\s+mm\s*[/.-]\s*yyyy", label)
+        ):
+            return ""
+        # A detail only a returning employee could give is not a profile fact.
+        # Workday's "Please provide your Flex email address that you used when
+        # you were a worker" says "email address", so this firewall filled it
+        # with the applicant's personal address -- and it runs before any
+        # planner, so guarding only the intent classifier would have arrived
+        # after the box was written.
+        if refers_to_prior_employment(label):
+            return ""
+        if field.kind == "email" or re.search(
+            r"(^|\b)(e ?mail|email address|emailadresse"
+            r"|e[- ]?posta(?: adresi)?|elektronik posta)(\b|$)", label
+        ):
+            return "email"
+        if field.kind == "tel" or re.search(
+            r"(^|\b)(phone|phone number|telephone|mobile|gsm"
+            r"|telefon\w*|cep telefonu|cep no|cep numarasi)(\b|$)", label
+        ):
+            # Same label, different question: a device-type picker beside the
+            # number box. Its options say which one this is.
+            if label in {"phone type", "phone device type", "type of phone", "mobile type"} or AnswerSelectionMixin._looks_like_phone_type_options(getattr(field, "options", None)):
+                return "phone_type"
+            return "phone"
+        if "linkedin" in label and any(x in label for x in ("url", "profile", "link", "linkedin")):
+            return "linkedin_url"
+        if field.kind == "url" and "linkedin" in hint:
+            return "linkedin_url"
+        if re.search(r"\b(website|portfolio|homepage)\b", label) and field.kind in {"text", "url"}:
+            return "website"
+        # V99 TURKISH IDENTITY LABELS.
+        #
+        # Turkish boards (peoplise/Aygaz, KoçSistem, Turknet, kariyer.net)
+        # label identity fields "Ad" / "Soyad" / "E-posta". No classifier here
+        # knew them, so those fields fell through this firewall to the LLM --
+        # which once read "Ad" as EXPERIENCE_YEARS and submitted the applicant's
+        # first name as "3". Identity facts must never reach a model.
+        #
+        # Matched as WHOLE normalized labels rather than substrings: "ad" is two
+        # letters and occurs inside unrelated words (address, ad hoc, Active
+        # Directory). normalize_text() already folds "Adınız" -> "adiniz" and
+        # strips the required marker "*", so equality is enough here.
+        if label in {
+            "ad soyad", "ad-soyad", "ad/soyad", "ad ve soyad",
+            "adi soyadi", "adiniz soyadiniz", "isim soyisim",
+        }:
+            return "full_name"
+        if label in {"ad", "adi", "adiniz", "isim", "isminiz"}:
+            return "first_name"
+        if label in {"soyad", "soyadi", "soyadiniz", "soyisim", "soyisminiz"}:
+            return "last_name"
+
+        # V102 DATE OF BIRTH.
+        #
+        # There was no birth-date fact and no policy for it, so every
+        # "Date of Birth *" escalated to the model and then to a manual stop
+        # -- the exact failure captured on Ultahost/Keka and interviweb.
+        # It is an authoritative identity fact and belongs in this firewall.
+        if re.search(
+            r"(^|\b)(date of birth|birth date|birthday|date of birth dd mm yyyy|dob"
+            r"|dogum tarihi|geburtsdatum|geboortedatum|data di nascita"
+            r"|date de naissance|fecha de nacimiento)(\b|$)", label
+        ):
+            return "date_of_birth"
+
+        if re.search(r"(^|\b)(first name|given name|firstname|givenname|forename)(\b|$)", label):
+            return "first_name"
+        if re.search(r"(^|\b)(last name|surname|family name|lastname|familyname)(\b|$)", label):
+            return "last_name"
+        if re.search(r"(^|\b)(full name|applicant name|candidate name)(\b|$)", label):
+            return "full_name"
+        if label in {"name", "your name"}:
+            return "full_name"
+        if re.search(r"(^|\b)(postal code|postcode|post code|zip code|zip)(\b|$)", label):
+            return "postal_code"
+        if re.search(r"(^|\b)(city|town)(\b|$)", label):
+            return "city"
+        if re.search(r"(^|\b)(state|province|region)(\b|$)", label):
+            return "state"
+        # Address Line 2 is not a contact-phone fallback. Broad wrappers on
+        # SuccessFactors can contain Cell Phone above Address Line 2; treating
+        # surrounding text as ownership wrote +90... into the address field.
+        if re.search(
+            r"(^|\b)(address line 2|address 2|street address 2|second address line|"
+            r"adresszusatz|addresszusatz)(\b|$)",
+            label,
+        ):
+            return ""
+        # "Email address" must not be treated as street address.
+        if label == "address" or re.search(
+            r"(^|\b)(street address|address line 1|street and number|"
+            r"indirizzo di domicilio|indirizzo di residenza|indirizzo completo)(\b|$)",
+            label,
+        ):
+            return "street_address"
+        # A JOB title is never an honorific. "Job Title" contains the word
+        # "title", so the honorific rule below claimed it and a live Workday
+        # work-history row was filled with Job Title = "Mr". Any title
+        # qualified by a job word belongs to employment history or to Form
+        # Agent policy, never to PROFILE-FIRST.
+        if re.search(
+            r"(^|\b)(?:current|present|previous|prior|former|most recent|desired|"
+            r"preferred|job|position|role|work|occupation|employment|professional)\s+"
+            r"(?:job\s+|position\s+)?title(\b|$)",
+            label,
+        ) or re.search(r"(^|\b)title\s+of\s+(?:your\s+)?(?:job|position|role)(\b|$)", label):
+            return ""
+        if label in {"gender", "sex"} or re.search(r"(^|\b)(gender|sex)(\b|$)", label):
+            return "gender"
+        if re.search(r"(^|\b)(title|honorific|salutation)(\b|$)", label):
+            return "honorific"
+        if re.search(r"(^|\b)(middle name)(\b|$)", label):
+            return "middle_name"
+        if re.search(r"(^|\b)(preferred name)(\b|$)", label):
+            return "preferred_name"
+        return ""
+
+    def _deterministic_profile_answer(self, field: DetectedField) -> str | None:
+        semantic = self._semantic_profile_kind(field)
+        if not semantic:
+            return None
+        try:
+            personal = dict(getattr(self.answer_engine.profile, "personal", {}) or {})
+        except Exception:
+            personal = {}
+        first = str(personal.get("first_name") or "").strip()
+        last = str(personal.get("last_name") or "").strip()
+        full = str(personal.get("full_name") or "").strip() or " ".join(x for x in (first, last) if x)
+        country = str(personal.get("country") or personal.get("country_residence") or "").strip()
+        city = str(personal.get("city") or "").strip()
+        state = str(personal.get("state") or "").strip()
+        district = str(personal.get("district") or personal.get("county") or "").strip()
+        street = str(personal.get("street_address") or personal.get("address") or "").strip()
+        if not street and (district or city or country):
+            parts=[]
+            for item in (district, city, country):
+                if item and normalize_text(item) not in {normalize_text(x) for x in parts}:
+                    parts.append(item)
+            street = ", ".join(parts)
+        phone = re.sub(r"\D+", "", str(personal.get("phone") or ""))
+        birth = str(personal.get("date_of_birth") or "").strip()
+        values = {
+            "first_name": first,
+            "last_name": last,
+            "full_name": full,
+            "email": str(personal.get("email") or "").strip(),
+            "phone": phone,
+            # _format_birth_date_for_field() reshapes the canonical
+            # YYYY-MM-DD to whatever the control asks for (native date input,
+            # dd/mm/yyyy, mm/dd/yyyy, dd.mm.jjjj ...). It existed but was never
+            # wired to a caller before V102.
+            "date_of_birth": (
+                _format_birth_date_for_field(
+                    birth, field, str(getattr(self.job, "location", "") or "")
+                )
+                if birth else ""
+            ),
+            "linkedin_url": str(personal.get("linkedin_url") or "").strip(),
+            "website": str(personal.get("website") or "").strip(),
+            "postal_code": str(personal.get("postal_code") or "").strip(),
+            "city": city,
+            "state": state,
+            "street_address": street,
+            # Return the site's own option: US lists commonly say Cell.
+            "phone_type": next((str(option) for alias in (
+                "mobile", "cell", "cell phone", "cellular", "mobile phone", "mobil", "cep",
+            ) for option in field.options if normalize_text(str(option)) == alias), "Mobile"),
+            "gender": str(personal.get("gender") or personal.get("sex") or "").strip(),
+            "honorific": str(personal.get("honorific") or personal.get("title") or "").strip(),
+            "professional_title": str(personal.get("current_position_title") or personal.get("current_job_title") or "").strip(),
+            "middle_name": str(personal.get("middle_name") or "").strip(),
+            "preferred_name": str(personal.get("preferred_name") or first or "").strip(),
+        }
+        value = str(values.get(semantic) or "").strip()
+        return value or None
+
+    def _answer_shape_safe(self, field: DetectedField, answer: str) -> bool:
+        """Reject obviously cross-wired answers before they ever touch the DOM."""
+        value = str(answer or "").strip()
+        if not value:
+            return False
+        if self._is_explicit_blank_field(field):
+            return False
+        semantic = self._semantic_profile_kind(field)
+        low = normalize_text(value)
+        paragraph_markers = ("dear hiring manager", "sincerely", "kind regards", "to whom it may concern")
+        if self._is_cover_letter_field(field):
+            boolean_atoms = {
+                "yes", "no", "true", "false", "evet", "hayir", "hayır",
+                "ja", "nein", "oui", "non", "si", "sim", "nee", "nej",
+            }
+            # A cover letter can use many valid styles, so do not require a
+            # particular greeting. It must, however, be actual prose rather
+            # than an option token or a neighbouring field's tiny answer.
+            return low not in boolean_atoms and len(value) >= 60 and len(value.split()) >= 10
+        if semantic == "email":
+            return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value))
+        if semantic == "phone":
+            return len(re.sub(r"\D+", "", value)) >= 9
+        if semantic in {"first_name", "last_name", "full_name", "middle_name", "preferred_name"}:
+            return len(value) <= 110 and "@" not in value and "\n" not in value and not any(x in low for x in paragraph_markers)
+        if semantic in {"linkedin_url", "website"} or field.kind == "url":
+            return bool(re.match(r"^https?://", value, re.I)) and " " not in value
+        if semantic == "street_address":
+            return len(value) <= 220 and not any(x in low for x in paragraph_markers) and value.count("\n") <= 1
+        if semantic == "gender":
+            return low in {"male", "man", "m", "erkek", "female", "woman", "f", "kadin", "kadın", "other", "non binary", "non-binary"}
+        if semantic in {"city", "state", "postal_code", "honorific", "professional_title"}:
+            return len(value) <= 100 and "\n" not in value and not any(x in low for x in paragraph_markers)
+        if field.kind == "number":
+            return bool(re.fullmatch(r"[-+]?\d+(?:[.,]\d+)?", value))
+        return True
+
+    def _clear_stale_current_employment_values(self) -> int:
+        """Clear browser/ATS autofill that claims a former job is CURRENT.
+
+        The canonical profile is sanitized from work_experience.is_current. If
+        there is no current role, values such as NORTHWIND or an honorific accidentally
+        sitting in "Current title" must not be trusted merely because the input is
+        already non-empty.
+        """
+        try:
+            personal = dict(getattr(self.answer_engine.profile, "personal", {}) or {})
+        except Exception:
+            personal = {}
+        if personal.get("currently_employed") is not False:
+            return 0
+        self._scope = self._select_scope()
+        try:
+            return int(self._scope.evaluate(
+                r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>1&&r.height>1&&s.display!=='none'&&s.visibility!=='hidden';};
+                  const rx=/(^|\b)(current company|current employer|present employer|current job title|current title|present job title|current position title)(\b|$)/i;
+                  const neutral=/^(not currently employed|not employed|unemployed|n\/?a|not applicable|none)$/i;
+                  let changed=0;
+                  for(const el of [...document.querySelectorAll('input:not([type=hidden]):not([type=file]):not([type=password]),textarea')].filter(visible)){
+                    const parts=[];
+                    if(el.id){const l=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);if(l)parts.push(l.innerText||'');}
+                    parts.push(el.getAttribute('aria-label')||'',el.getAttribute('placeholder')||'',el.name||'',el.id||'');
+                    const wrap=el.closest('label,fieldset,[role=group],[class*=field i],[class*=form-group i],div');
+                    if(wrap){const l=wrap.querySelector('label,legend,[class*=label i]');if(l)parts.push(l.innerText||'');}
+                    const own=norm(parts.join(' '));
+                    const value=clean(el.value||'');
+                    if(!rx.test(own)||!value||neutral.test(value)) continue;
+                    el.value='';
+                    el.dispatchEvent(new Event('input',{bubbles:true}));
+                    el.dispatchEvent(new Event('change',{bubbles:true}));
+                    changed++;
+                  }
+                  return changed;
+                }
+                """
+            ))
+        except Exception:
+            return 0
