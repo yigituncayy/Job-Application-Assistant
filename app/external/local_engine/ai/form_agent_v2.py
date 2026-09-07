@@ -393,7 +393,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "related to or in a relationship with anyone who works", "family member close friend",
     ):
         return "SENSITIVE_MANUAL"
-    if has("gender", "race", "ethnicity", "veteran", "disability status", "voluntary self identification", "self-identification", "demographic", "sex", "pronoun"):
+    if has("gender", "race", "ethnicity", "veteran", "disability status", "voluntary self identification", "self-identification", "demographic", "sex", "pronoun", "self identify", "hispanic or latino"):
         return "VOLUNTARY_DEMOGRAPHICS"
     if has(
         "vocational training in information technology", "vocational training in it",
@@ -825,6 +825,22 @@ def classify_intent(
     own = _text(label)
     text = _text(label, context)
 
+    # A LABEL THAT SAYS NOTHING LETS ITS ROWS SPEAK.
+    #
+    # A UKG form puts the whole disability statement in a heading and labels
+    # the control "Please choose one of the options below:". Nothing in the
+    # label or its context names the subject; the options name all of it.
+    # Deliberately limited to labels that are pure chooser furniture, so an
+    # ordinary question is never classified from its answer list.
+    label_is_chooser_furniture = own.strip(" :*.-") in {
+        "please choose one of the options below", "please choose one of the options",
+        "please choose an option", "please select an option", "please select one",
+        "please select", "select an option", "select one", "choose one",
+        "choose an option", "seciniz", "lutfen seciniz", "bir secenek seciniz",
+    }
+    if label_is_chooser_furniture and options:
+        text = _text(label, context, " ".join(str(x) for x in options))
+
     history_intent = _work_history_intent(label, context)
     if history_intent:
         return history_intent
@@ -946,7 +962,11 @@ def classify_intent(
     # Long explicit labels that did not match a known policy are safer as
     # UNKNOWN than borrowing an unrelated neighbor's intent.  Context fallback
     # is reserved for genuinely short/generic controls such as ``Eligibility``.
-    if len(own) >= 24:
+    #
+    # "Please choose one of the options below:" is 37 characters of furniture,
+    # not an explicit label: it says nothing that could be borrowed FROM, and
+    # the guard was keeping the UKG disability dropdown at UNKNOWN.
+    if len(own) >= 24 and not label_is_chooser_furniture:
         # The guard above exists so a long label cannot borrow a neighbouring
         # field's meaning from context. The lexicon reads the LABEL only, never
         # context, so consulting it here breaks nothing - and without it every
@@ -1091,6 +1111,9 @@ def classify_intent(
     if _contains_any(text, (
         "gender", "sex", "race", "ethnicity", "veteran", "disability status",
         "voluntary self identification", "self-identification", "demographic",
+        # An EEO row list never says "race"; it says "Hispanic or Latino" and
+        # offers to decline. Those words ARE the question.
+        "self identify", "hispanic or latino",
         # "What are your pronouns?" is a voluntary self-identification with a
         # free-text box. Left to the model it becomes an invented sentence;
         # left to the applicant's own recorded answer it is one word.
@@ -1937,7 +1960,10 @@ def _stated_spellings(value: str) -> tuple[str, ...]:
 
 
 def _explicit_sensitive_answer(
-    question: str, facts: dict[str, Any], applicant: dict[str, Any]
+    question: str,
+    facts: dict[str, Any],
+    applicant: dict[str, Any],
+    options: list[str] | None = None,
 ) -> tuple[str, str] | None:
     """The applicant's own recorded answer to a sensitive question, or None.
 
@@ -1946,7 +1972,11 @@ def _explicit_sensitive_answer(
     True/False would have to be interpreted -- which is the guessing this rule
     exists to prevent.
     """
-    q = normalize_text(question)
+    # THE OPTIONS SAY WHAT THE QUESTION IS. A UKG form puts the whole
+    # disability statement in a heading and labels the control "Please choose
+    # one of the options below:" -- the label carries no topic and the rows
+    # carry all of it.
+    q = normalize_text(" ".join([str(question or ""), *[str(x) for x in (options or [])]]))
     if not q:
         return None
     for needles, keys in _SENSITIVE_FACT_TOPICS:
@@ -2320,7 +2350,7 @@ def policy_action(
         # The applicant's own recorded answer comes first. Still never inferred
         # -- but where he has stated it himself, writing "Decline" over it is
         # not privacy, it is a wrong answer he has to fix by hand.
-        explicit = _explicit_sensitive_answer(question, facts, applicant)
+        explicit = _explicit_sensitive_answer(question, facts, applicant, options)
         if explicit:
             stated, key = explicit
             if options:
@@ -2369,7 +2399,7 @@ def policy_action(
         # V108: the same rule as SENSITIVE_MANUAL above -- race, veteran status
         # and the rest are answered when the applicant recorded them, and left
         # alone when he did not.
-        explicit = _explicit_sensitive_answer(question, facts, applicant)
+        explicit = _explicit_sensitive_answer(question, facts, applicant, options)
         if explicit:
             stated, key = explicit
             if options:

@@ -412,3 +412,62 @@ def test_a_prose_box_asks_the_model_for_a_paragraph():
     source = inspect.getsource(runtime)
     assert "THIS BOX WANTS A PARAGRAPH" in source
     assert "4-8 sentences" in source
+
+# ---------------------------------------------------------------------------
+# The same rules, in the Easy Apply engine
+# ---------------------------------------------------------------------------
+
+
+UKG_DISABILITY_OPTIONS = [
+    "Yes, I have a disability, or have had one in the past",
+    "No, I do not have a disability and have not had one in the past",
+    "I do not want to answer",
+]
+
+
+def test_a_label_that_says_nothing_lets_its_rows_speak():
+    """UKG puts the disability statement in a heading and labels the control
+    "Please choose one of the options below:". Both engines read UNKNOWN from
+    that label, and the dropdown took "I do not want to answer"."""
+    from app.answer_engine import AnswerEngine
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent, policy_action
+
+    question = "Please choose one of the options below:"
+    assert AnswerEngine._stated_demographic_answer(
+        question, UKG_DISABILITY_OPTIONS
+    ) == "No, I do not have a disability and have not had one in the past"
+
+    intent = classify_intent(
+        question, question, kind="select", options=UKG_DISABILITY_OPTIONS
+    )
+    plan = policy_action(
+        intent, options=UKG_DISABILITY_OPTIONS, facts={},
+        applicant={"personal": {"disability_status": "No, I do not have a disability"}},
+        job={}, required=True, question=question, kind="select",
+    )
+    assert plan is not None
+    assert plan["value"].casefold().startswith("no")
+
+
+def test_a_bare_yes_no_chooser_is_not_classified_from_its_rows():
+    """The rows may only speak when the label is pure furniture AND they name
+    a subject. "Yes/No" names nothing."""
+    from app.external.local_engine.ai.form_agent_v2 import classify_intent
+
+    assert classify_intent(
+        "Please select an option", "", kind="select", options=["Yes", "No"]
+    ) == "UNKNOWN"
+
+
+def test_easy_apply_has_no_concerns_either():
+    from app.answer_engine import AnswerEngine, Question
+
+    engine = AnswerEngine.__new__(AnswerEngine)
+    for label in (
+        "Do you have any concerns with a full-time on-site schedule in Washington, DC?",
+        "Do you have any concerns with the background investigation process?",
+    ):
+        question = Question(
+            label=label, field_type="radio", options=["Yes", "No"], required=True
+        )
+        assert engine._fixed_global_answer(label, question) == "No"

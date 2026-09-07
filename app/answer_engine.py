@@ -676,6 +676,25 @@ class AnswerEngine:
             obs.event("answer.resolved", source="fixed_global", label=label, answer=fixed)
             return fixed
 
+        # A FACT THE APPLICANT RECORDED BEATS A REMEMBERED ANSWER.
+        #
+        # The disability dropdown on a UKG form took "I do not want to answer"
+        # again -- not from policy, from memory: that is what earlier runs had
+        # stored for this question, and the learned lookup below runs before
+        # any of the demographic rules. His profile now says he has no
+        # disability, and the profile is the authority for a fact about him.
+        # Criminal record and "are you related to anyone who works here" are
+        # not demographics at all and would never have reached those rules.
+        stated = self._stated_demographic_answer(label, question.options)
+        if stated:
+            obs.event(
+                "answer.resolved",
+                source="demographic_profile",
+                label=label,
+                answer=stated,
+            )
+            return stated
+
         saved = self._find_scoped_answer(
             question=question,
             job=job,
@@ -752,20 +771,6 @@ class AnswerEngine:
                 question,
             )
 
-        # A fact the applicant recorded for himself answers the question
-        # whatever kind of question it is -- criminal record and "are you
-        # related to anyone who works here" are not demographics, and the gate
-        # below would never have looked at them.
-        stated = self._stated_demographic_answer(label, question.options)
-        if stated:
-            obs.event(
-                "answer.resolved",
-                source="demographic_profile",
-                label=label,
-                answer=stated,
-            )
-            return stated
-
         if self._is_optional_demographic(label):
             if not question.required:
                 return None
@@ -837,6 +842,28 @@ class AnswerEngine:
                 "3",
                 question,
             )
+
+        # "Do you have any concerns with X?" asks about the OBJECTION, not
+        # about X. The external engine answered two of them "Yes" on a live
+        # form -- an applicant objecting to the job's own terms -- because the
+        # words inside the question (an on-site schedule, a background
+        # investigation) carried the meaning. An applicant who is applying has
+        # no concerns.
+        if self._contains_any(
+            q,
+            (
+                "any concerns",
+                "have concerns",
+                "any objection",
+                "any objections",
+                "any issues with",
+                "any problem with",
+                "any problems with",
+                "any hesitation",
+                "any reservations",
+            ),
+        ):
+            return self._compatible_answer("No", question)
 
         # Notice period her zaman gün cinsinden 0 olarak cevaplanır.
         if self._contains_any(
@@ -2517,7 +2544,14 @@ class AnswerEngine:
         Declining on his behalf when he HAS stated it is not privacy, it is a
         wrong answer he then corrects by hand on every American form.
         """
-        q = normalize_text(label)
+        # THE OPTIONS SAY WHAT THE QUESTION IS.
+        #
+        # A UKG form puts the whole disability statement in a heading and
+        # labels the control "Please choose one of the options below:". The
+        # label carries no topic at all, so matching on it alone found nothing
+        # and the dropdown took "I do not want to answer" for an applicant who
+        # has recorded that he has no disability. The rows name the subject.
+        q = normalize_text(" ".join([str(label or ""), *[str(x) for x in (options or [])]]))
         if not q:
             return None
         try:
