@@ -17,6 +17,8 @@ from .ai.form_agent_v2 import (
     classify_intent,
     is_boolean_intent,
     dependency_hint,
+    language_level_option,
+    level_is_fluent,
     looks_like_degree_options,
     looks_like_salutation_options,
     not_applicable_option,
@@ -3356,7 +3358,7 @@ class FormEngine:
         except Exception:
             return 0
 
-    def _preferred_language_rows(self) -> list[tuple[str, str]]:
+    def _preferred_language_rows(self) -> list[tuple[str, str, str]]:
         """Return deterministic language rows in the order we want to submit.
 
         The project profile stores human-friendly levels (Professional,
@@ -3371,12 +3373,18 @@ class FormEngine:
                 prefs = dict(getattr(self.answer_engine.profile, "preferences", {}) or {})
             except Exception:
                 prefs = {}
-        rows: list[tuple[str, str]] = []
-        for language, key in (("English", "english_level"), ("German", "german_level")):
+        rows: list[tuple[str, str, str]] = []
+        for language, key, cefr_key in (
+            ("English", "english_level", "english_cefr_level"),
+            ("German", "german_level", "german_cefr_level"),
+        ):
             value = str(prefs.get(key) or "").strip()
             if normalize_text(value) in {"", "none", "no", "not applicable", "n a"}:
                 continue
-            rows.append((language, value))
+            # The CEFR grade travels with the row. It is the more precise of
+            # the two records -- German reads "Conversational" as a level and
+            # "A1" as a grade -- and the scale placer prefers it.
+            rows.append((language, value, str(prefs.get(cefr_key) or "").strip()))
         return rows
 
     @staticmethod
@@ -3390,13 +3398,46 @@ class FormEngine:
             }
         )
 
-    @staticmethod
-    def _is_language_proficiency_field(field: DetectedField) -> bool:
+    #: What a language row calls its own skill columns. Workday splits one
+    #: language into Comprehension / Overall / Reading / Speaking / Writing and
+    #: names NONE of them "proficiency" -- so the deterministic resolver never
+    #: recognised them, every column went to the model, and the model answered
+    #: "5 - Fluent" for a language the record grades A1.
+    _LANGUAGE_SKILL_LABELS: frozenset[str] = frozenset({
+        "comprehension", "overall", "reading", "speaking", "writing",
+        "listening", "understanding", "spoken", "written",
+        "leseverstehen", "sprechen", "schreiben", "horverstehen",
+        "okuma", "yazma", "konusma", "anlama",
+    })
+
+    @classmethod
+    def _is_language_proficiency_field(cls, field: DetectedField) -> bool:
         label = normalize_text(field.label)
-        return field.kind in STRUCTURED_KINDS and any(token in label for token in (
+        if field.kind not in STRUCTURED_KINDS:
+            return False
+        if any(token in label for token in (
             "proficiency", "language level", "proficiency level", "sprachkenntnis",
             "kenntnisniveau", "taalniveau",
-        ))
+        )):
+            return True
+        # A bare skill name is only a language column INSIDE a language row.
+        # "Overall" and "Reading" are ordinary words; the caller checks that a
+        # Language control precedes this one before trusting the match.
+        return label in cls._LANGUAGE_SKILL_LABELS
+
+    @staticmethod
+    def _is_language_fluent_flag_field(field: DetectedField) -> bool:
+        """Workday's "I am fluent in this language." tick, per language row.
+
+        It names no language and asks no level, so it reached the model as a
+        bare yes/no and came back ticked for a language the record grades A1 --
+        a fluency claim the applicant never made.
+        """
+        label = normalize_text(field.label)
+        return field.kind in {"checkbox", "checkbox_group", "radio", "select"} and (
+            "fluent in this language" in label
+            or "i am fluent in this" in label
+        )
 
     @staticmethod
     def _language_option_aliases(language: str) -> tuple[str, ...]:
@@ -3472,14 +3513,38 @@ class FormEngine:
                 return None
             return language
 
-        if self._is_language_proficiency_field(field):
+        if self._is_language_proficiency_field(field) or self._is_language_fluent_flag_field(field):
             preceding = [pos for pos in language_positions if pos < field_index]
-            row_index = max(0, len(preceding) - 1)
+            if not preceding:
+                # A bare "Overall" or "Reading" with no Language control above
+                # it is not a language column. Do not answer it from the
+                # language record just because the word matched.
+                return None
+            row_index = len(preceding) - 1
             if row_index >= len(desired):
                 return None
-            language, level = desired[row_index]
+            language, level, cefr = desired[row_index]
+
+            if self._is_language_fluent_flag_field(field):
+                # Fluency is a claim, so it is made only where the record
+                # supports it. English is C1; German is A1 and this stays No.
+                fluent = level_is_fluent(level, cefr)
+                if field.options:
+                    return find_option("Yes" if fluent else "No", field.options)
+                return "Yes" if fluent else "No"
+
             candidates = self._proficiency_option_candidates(language, level)
             if field.options:
+                # Place the documented grade on the scale THIS form offers,
+                # before the hand-written candidate list. Workday's own scale
+                # reads "1 - Beginner / 2 - Classroom Study / 3 - Intermediate
+                # / 4 - Advanced / 5 - Fluent": none of those words appear in
+                # the candidates below, so every column fell through to the
+                # model. The placer never reaches for a rung above the
+                # documented one, which is what keeps A1 off "5 - Fluent".
+                placed = language_level_option(list(field.options), level, cefr)
+                if placed:
+                    return placed
                 for candidate in candidates:
                     choice = find_option(candidate, field.options)
                     if choice:
@@ -11213,30 +11278,66 @@ class FormEngine:
                     return False
                 continue
 
-            aliases = [answer, term, *self._dropdown_aliases(answer)]
-            if self._click_visible_dropdown_choice(target, answer, aliases):
-                self.page.wait_for_timeout(110)
-                if self._dropdown_choice_committed(target, answer):
-                    return True
-
-            # The list is real but no alias matched exactly. Accept a row that
-            # clearly contains the answer ("Istanbul, TUR" for "Istanbul").
-            wanted = normalize_text(answer)
-            contained = [
-                item for item in options
-                if wanted and wanted in normalize_text(item)
-            ]
-            if contained:
-                choice = min(contained, key=len)
-                if self._click_visible_dropdown_choice(target, choice, [choice]):
-                    self.page.wait_for_timeout(110)
-                    if self._dropdown_choice_committed(target, choice):
-                        print(
-                            f"      [AUTOCOMPLETE] {field.label[:60]} -> "
-                            f"listeden seçildi: {choice[:60]}"
-                        )
-                        return True
+            # A LIST THAT IS OPEN IS NOT A LIST THAT HAS SEARCHED.
+            #
+            # Workday's "How Did You Hear About Us?" opens on its TOP LEVEL --
+            # Career Websites / Employee Referral / Job Sites -- and runs the
+            # typed query only when Enter is pressed; LinkedIn then appears as
+            # a row. The Enter was gated behind an EMPTY list, so a prompt that
+            # answered with three categories looked like a real list missing
+            # the answer: the engine tried every spelling of LinkedIn against
+            # three category names and left the field unanswered.
+            searched = False
+            for _ in range(2):
+                picked = self._pick_matching_option(target, answer, term, options)
+                if picked is not None:
+                    return picked
+                if searched or not advertises or not self._submit_search_term(target):
+                    break
+                searched = True
+                options = self._wait_for_real_dropdown_options(1800)
+                if not options:
+                    break
+                print(
+                    f"      [AUTOCOMPLETE] {field.label[:60]}: arama Enter ile "
+                    f"çalıştırıldı; {len(options)} satır"
+                )
         return False
+
+    def _pick_matching_option(
+        self, target: Locator, answer: str, term: str, options: list[str]
+    ) -> bool | None:
+        """Commit the row that answers the question, or None if none does.
+
+        None means "these rows do not contain the answer" -- which is the
+        caller's cue that the list may not have searched yet. False means a row
+        matched but the widget refused to commit it.
+        """
+        aliases = [answer, term, *self._dropdown_aliases(answer)]
+        if self._click_visible_dropdown_choice(target, answer, aliases):
+            self.page.wait_for_timeout(110)
+            if self._dropdown_choice_committed(target, answer):
+                return True
+
+        # The list is real but no alias matched exactly. Accept a row that
+        # clearly contains the answer ("Istanbul, TUR" for "Istanbul").
+        wanted = normalize_text(answer)
+        contained = [
+            item for item in options
+            if wanted and wanted in normalize_text(item)
+        ]
+        if contained:
+            choice = min(contained, key=len)
+            if self._click_visible_dropdown_choice(target, choice, [choice]):
+                self.page.wait_for_timeout(110)
+                if self._dropdown_choice_committed(target, choice):
+                    print(
+                        f"      [AUTOCOMPLETE] {answer[:40]} -> "
+                        f"listeden seçildi: {choice[:60]}"
+                    )
+                    return True
+            return False
+        return None
 
     def _fill_textual(self, target: Locator, field: DetectedField, answer: str) -> None:
         value = answer

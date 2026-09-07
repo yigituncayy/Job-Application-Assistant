@@ -307,12 +307,12 @@ def test_a_language_scale_is_answered_from_the_documented_level(question, option
 
 def test_a_language_level_is_never_overstated():
     """B1 German may answer "Gut"; it may never answer "Muttersprache"."""
-    from app.external.local_engine.ai.form_agent_v2 import _language_level_option
+    from app.external.local_engine.ai.form_agent_v2 import language_level_option
 
     scale = ["Muttersprache", "Verhandlungssicher", "Gut", "Grundkenntnisse"]
-    assert _language_level_option(scale, "Basic", "A1") == "Grundkenntnisse"
-    assert _language_level_option(scale, "Professional", "C1") == "Verhandlungssicher"
-    assert _language_level_option(scale, "", "") is None
+    assert language_level_option(scale, "Basic", "A1") == "Grundkenntnisse"
+    assert language_level_option(scale, "Professional", "C1") == "Verhandlungssicher"
+    assert language_level_option(scale, "", "") is None
 
 
 def test_the_free_text_questions_that_stayed_empty_are_answered():

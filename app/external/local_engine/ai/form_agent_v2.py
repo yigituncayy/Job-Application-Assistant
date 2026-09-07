@@ -1505,7 +1505,27 @@ _LANGUAGE_LEVEL_ALIASES: dict[str, str] = {
 }
 
 
-def _language_level_option(
+#: Rungs at or above which the applicant may call themselves fluent.
+_FLUENT_RUNGS: frozenset[str] = frozenset({"native", "professional"})
+
+
+def level_is_fluent(level: str, cefr: str) -> bool:
+    """Does the record support a claim of fluency in this language?
+
+    One reading of the rungs, shared by the policy below and by the engine's
+    language-row resolver. Workday asks it as a bare tick -- "I am fluent in
+    this language." -- with no language and no scale in the label, so without
+    this the question reached the model and came back ticked for a language
+    the record grades A1.
+    """
+    rung = (
+        _LANGUAGE_LEVEL_ALIASES.get(normalize_text(cefr))
+        or _LANGUAGE_LEVEL_ALIASES.get(normalize_text(level))
+    )
+    return rung in _FLUENT_RUNGS
+
+
+def language_level_option(
     options: list[str], level: str, cefr: str
 ) -> str | None:
     """Place a documented language level on the scale this form offers.
@@ -2756,12 +2776,9 @@ def policy_action(
         raw = _fact(facts, applicant, f"{lang_key}_level" if lang_key else "", f"{lang_key}_cefr" if lang_key else "") if lang_key else None
         level=normalize_text(raw or "")
         cefr=normalize_text(_fact(facts, applicant, f"{lang_key}_cefr") or "") if lang_key else ""
-        fluent = bool(
-            level in {"fluent","professional","advanced","native","native or bilingual","full professional proficiency","professional working proficiency"}
-            or cefr in {"c1","c2"}
-        )
-        if level in {"none","no","basic","elementary","conversational","beginner"} or cefr in {"a1","a2","b1"}:
-            fluent=False
+        # One reading of the rungs for both callers; the CEFR grade wins,
+        # which is what keeps "Conversational" + A1 out of "fluent".
+        fluent = level_is_fluent(level, cefr)
         # An undocumented language is not a documented "no". Declining
         # sends the question to the model, which answers it from the
         # profile; a confident negative here would tell an employer the
@@ -2773,7 +2790,7 @@ def policy_action(
             # Native / Professional fluency / Advance / Basic Knowledge has no
             # yes-option, so this returned None, spent five providers on the
             # field and left it empty on a live Austrian application.
-            choice = _language_level_option(options, level, cefr)
+            choice = language_level_option(options, level, cefr)
             if choice:
                 return {"status":"planned","intent":intent,"action":"select_option","value":choice,
                         "confidence":0.99,"grounding_keys":[f"{lang_key}_level"],
