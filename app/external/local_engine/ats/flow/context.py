@@ -1,0 +1,137 @@
+"""Everything one application run carries between phases and across steps.
+
+These were local variables inside a 1072-line ``run()``.  As locals they were
+invisible: whether ``form_started`` had been set, and by which branch, could
+only be answered by reading the whole function, and a phase that wanted to know
+had to be physically inside it.
+
+Named here, the data flow between phases is something you can look at.  Fields
+are grouped by lifetime, because that is the property that actually matters
+when reasoning about them: a per-step field is meaningless once the page has
+re-rendered, and treating one as if it survived is how stale locators get
+clicked.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from .state import PageState, observe
+
+
+@dataclass
+class ApplicationRun:
+    """One application, from the first landing page to a terminal result."""
+
+    adapter: Any
+    max_steps: int
+
+    # ---- lifetime: the whole application ---------------------------------
+    #: A qualified application form has been processed at least once. Nothing
+    #: may press a final Submit before this is true.
+    form_started: bool = False
+    #: A final Submit has been attempted. Changes what a bare page means: an
+    #: actionless page after a submit is a candidate confirmation, not a dead
+    #: end.
+    submitted_once: bool = False
+    #: The last URL that was NOT a standalone privacy/terms document, to
+    #: return to when a click leaks into one.
+    safe_url: str = ""
+    #: The proactive resume-widget crawl is worth doing once per application.
+    resume_probe_done: bool = False
+
+    # ---- lifetime: one step ----------------------------------------------
+    step: int = 0
+    state: PageState | None = None
+    #: An entry action was clicked during THIS step.
+    starter_clicked: bool = False
+    #: The page classification in force for this step, from AI or asserted
+    #: deterministically when the structure already proves it.
+    supervisor: dict[str, Any] = field(default_factory=dict)
+    #: The field queue this step started from, and the answer-bearing subset.
+    fields_before: list[Any] = field(default_factory=list)
+    substantive_before: list[Any] = field(default_factory=list)
+    #: This step's page held a real form, by structure or by classification.
+    qualified_form: bool = False
+    #: The coverage/pre-flight audit for this step's DOM state, reused rather
+    #: than re-requested at the submit gate.
+    preflight: dict[str, Any] = field(default_factory=dict)
+    #: The same audit, as the submit gate sees it. Deliberately the SAME
+    #: analysis: asking a second provider to re-judge an identical DOM is a
+    #: request spent to be told what we already know.
+    final_audit: dict[str, Any] = field(default_factory=dict)
+
+    # ------------------------------------------------------------------
+
+    @property
+    def page(self) -> Any:
+        return self.adapter.page
+
+    @property
+    def page_type(self) -> str:
+        return str(self.supervisor.get("page_type") or "").casefold()
+
+    @property
+    def next_action(self) -> str:
+        return str(self.supervisor.get("next_action") or "").casefold()
+
+    @property
+    def supervisor_says_form(self) -> bool:
+        """Did the page classifier call this an application form?
+
+        A hint, never proof. It opens the form phase; it never authorises a
+        submit, and it never overrides a deterministic security or coverage
+        gate.
+        """
+        return self.page_type in {
+            "application_form", "multistep_form", "validation_error",
+        } or self.next_action in {"run_form", "fix_validation"}
+
+    @property
+    def form_is_open(self) -> bool:
+        """Structural proof, or the classifier's word for it."""
+        return bool(self.state and self.state.form_is_ready) or self.supervisor_says_form
+
+    @property
+    def ai_blocked(self) -> bool:
+        """Did the audit name a CONCRETE blocker, rather than merely fail?
+
+        A provider outage or an exhausted budget must never strand a form that
+        the live DOM says is complete, so only a named blocker counts.
+        """
+        return bool(
+            str(self.final_audit.get("status") or "").casefold() == "fix"
+            and (
+                self.final_audit.get("blockers")
+                or self.final_audit.get("failed_repairs")
+            )
+        )
+
+    @property
+    def ai_may_submit(self) -> bool:
+        """AI gets click authority over the final action only on a clean form."""
+        return self.form_started and not self.ai_blocked
+
+    def begin_step(self, step: int) -> PageState:
+        """Start a step: clear what belonged to the last one, read the page."""
+        self.step = step
+        self.starter_clicked = False
+        self.supervisor = {}
+        self.fields_before = []
+        self.substantive_before = []
+        self.qualified_form = False
+        self.preflight = {}
+        self.final_audit = {}
+        return self.reobserve()
+
+    def reobserve(self) -> PageState:
+        """Take a fresh reading. Call this after anything that changed the page."""
+        self.state = observe(
+            self.adapter,
+            step=self.step,
+            starter_clicked=self.starter_clicked,
+            form_started=self.form_started,
+            submitted_once=self.submitted_once,
+        )
+        return self.state

@@ -27,7 +27,10 @@ from ..probe import (
     find_application_starter as probe_application_starter,
     mixed_application_surface,
 )
-from .flow.state import observe
+from .flow import coverage as flow_coverage
+from .flow import hard_gate as flow_hard_gate
+from .flow import fill as flow_fill
+from .flow.context import ApplicationRun
 from .... import obs
 
 
@@ -600,19 +603,24 @@ class GenericAdapter(ATSAdapter):
         return fields
 
     def run(self) -> SubmissionResult:
-        max_steps = int(self.config.get("runtime", "max_steps_per_application", 30))
-        resume_button_probe_done = False
-        submitted_once = getattr(self, "_submission_attempted", False)
-        form_started = getattr(self, "_application_form_started", False)
         initial_url = str(getattr(self.page, "url", "") or "")
-        safe_non_policy_url = "" if self._is_policy_document_url(initial_url) else initial_url
-        for step in range(1, max_steps + 1):
+        flow = ApplicationRun(
+            adapter=self,
+            max_steps=int(
+                self.config.get("runtime", "max_steps_per_application", 30)
+            ),
+            form_started=getattr(self, "_application_form_started", False),
+            submitted_once=getattr(self, "_submission_attempted", False),
+            safe_url="" if self._is_policy_document_url(initial_url) else initial_url,
+        )
+        for step in range(1, flow.max_steps + 1):
+            flow.begin_step(step)
             self.check_cancelled()
             self._wait_application_surface()
             self._close_child_policy_tabs()
             current_url = str(getattr(self.page, "url", "") or "")
             if self._is_policy_document_url(current_url):
-                if self._recover_from_policy_navigation(safe_non_policy_url):
+                if self._recover_from_policy_navigation(flow.safe_url):
                     continue
                 raise ManualCheckpoint(
                     "Başvuru akışı bağımsız privacy/terms sayfasına saptı; güvenli form yüzeyi geri yüklenemedi.",
@@ -620,7 +628,7 @@ class GenericAdapter(ATSAdapter):
                     recoverable=True,
                 )
             if current_url:
-                safe_non_policy_url = current_url
+                flow.safe_url = current_url
 
             # V81 SECURITY INTERRUPT. A post-Submit CAPTCHA often overlays the
             # original form, so field_count can still make the page look like a
@@ -634,7 +642,6 @@ class GenericAdapter(ATSAdapter):
             # already visible, click it BEFORE cookie-wide crawling and BEFORE
             # any network AI supervisor call.  This is the common case and
             # should happen almost immediately after "[LOCAL NOW]".
-            starter_preclicked = False
             # MANUEL SEKME MODU: kullanıcı formu zaten açıp hazırlamış.
             # Yeniden "Apply" aramak hem gereksiz hem riskli — sticky
             # header'daki bir Apply formu sıfırlayabiliyor veya başka sayfaya
@@ -642,11 +649,11 @@ class GenericAdapter(ATSAdapter):
             if step == 1 and getattr(self, "assume_form_open", False):
                 if self.application_form_already_open():
                     print("      -> form zaten açık; Apply araması atlanıyor")
-                    starter_preclicked = True
+                    flow.starter_clicked = True
                 else:
                     print("      -> form açık değil; normal Apply akışı")
 
-            if step == 1 and not starter_preclicked:
+            if step == 1 and not flow.starter_clicked:
                 _find_t0 = time.perf_counter()
                 starter = self._fast_application_starter()
                 if starter is None:
@@ -669,12 +676,12 @@ class GenericAdapter(ATSAdapter):
                             starter, f"{self.name} application starter fast"
                         )
                         if self._is_policy_document_url(str(getattr(self.page, "url", "") or "")):
-                            self._recover_from_policy_navigation(starter_before_url or safe_non_policy_url)
-                            starter_preclicked = False
+                            self._recover_from_policy_navigation(starter_before_url or flow.safe_url)
+                            flow.starter_clicked = False
                             print("      ! starter click reached legal/privacy document; rejected")
                         else:
-                            starter_preclicked = True
-                            safe_non_policy_url = str(getattr(self.page, "url", "") or safe_non_policy_url)
+                            flow.starter_clicked = True
+                            flow.safe_url = str(getattr(self.page, "url", "") or flow.safe_url)
                             print(
                                 f"      -> application starter FAST: {starter_label or 'Apply'} "
                                 f"({int((time.perf_counter() - _click_t0) * 1000)}ms)"
@@ -692,29 +699,23 @@ class GenericAdapter(ATSAdapter):
             # account-gate scan BEFORE touching the first field.  On healthy
             # Teamtailor/HiBob/Workday-like forms that added seconds of dead time.
             _probe_t0 = time.perf_counter()
-            state = observe(
-                self,
-                step=step,
-                starter_clicked=starter_preclicked,
-                form_started=form_started,
-                submitted_once=submitted_once,
-            )
+            flow.state = flow.reobserve()
             # React paints the application shell before its fields hydrate, so
             # a click that DID open the form can still be observed as an empty
             # page. Give the DOM a bounded local window before paying for a
             # network page classification.
-            if starter_preclicked and not state.form_is_ready:
-                state = self._wait_for_hydrated_state(state)
+            if flow.starter_clicked and not flow.state.form_is_ready:
+                flow.state = self._wait_for_hydrated_state(flow.state)
 
-            obvious_form = state.form_is_ready
-            fast_field_count = state.fields
-            strong_markers = state.strong_markers
-            mixed_surface_probe = state.mixed_surface
+            obvious_form = flow.state.form_is_ready
+            fast_field_count = flow.state.fields
+            strong_markers = flow.state.strong_markers
+            mixed_surface_probe = flow.state.mixed_surface
 
-            if starter_preclicked and not obvious_form:
+            if flow.starter_clicked and not obvious_form:
                 print(
                     "[STARTER-VERIFY] click did not reveal a qualified application form; "
-                    f"{state.why}. Form engine withheld."
+                    f"{flow.state.why}. Form engine withheld."
                 )
                 # An application-choice modal is exactly what an unqualified
                 # post-click page looks like: Workday answers "Apply" with
@@ -733,11 +734,11 @@ class GenericAdapter(ATSAdapter):
                         self.page.wait_for_timeout(700)
                         self.mark_progress()
                         continue
-            if starter_preclicked:
+            if flow.starter_clicked:
                 print(
                     f"[PERF] post-starter structural probe: "
                     f"{int((time.perf_counter()-_probe_t0)*1000)}ms "
-                    f"{state.why} passwords={state.passwords}"
+                    f"{flow.state.why} passwords={flow.state.passwords}"
                 )
 
             # CONFIRMATION HOT PATH:
@@ -746,8 +747,8 @@ class GenericAdapter(ATSAdapter):
             # verify the confirmation deterministically and return immediately.
             # This prevents real success pages (e.g. Applitrak submit.cgi) from
             # being misclassified as action_not_found/manual_required.
-            if submitted_once and not obvious_form:
-                early_success = self.success_evidence(submitted=submitted_once)
+            if flow.submitted_once and not obvious_form:
+                early_success = self.success_evidence(submitted=flow.submitted_once)
                 if early_success.confirmed:
                     print(
                         "[SUBMIT-VERIFY] EARLY SUCCESS — "
@@ -769,14 +770,14 @@ class GenericAdapter(ATSAdapter):
                 # overlay did not block us.  Defer heavyweight cookie/security
                 # scans until deterministic form processing actually reports a
                 # problem.  Field/submit validation still catches real blockers.
-                supervisor = {
+                flow.supervisor = {
                     "page_type": "application_form",
                     "next_action": "run_form",
                     "target_text": "",
                     "confidence": 1.0,
                     "deterministic": True,
                 }
-                if starter_preclicked:
+                if flow.starter_clicked:
                     print(
                         "[PERF] form visible -> AI supervisor BYPASSED; "
                         "deterministic fill starts immediately"
@@ -788,10 +789,10 @@ class GenericAdapter(ATSAdapter):
                 precheck_ms = int((time.perf_counter()-_precheck_t0)*1000)
                 if precheck_ms >= 250:
                     print(f"[PERF] landing cookie/security precheck: {precheck_ms}ms")
-                supervisor = self.supervisor_state()
-            page_type = str(supervisor.get("page_type") or "").casefold()
+                flow.supervisor = self.supervisor_state()
+            page_type = str(flow.supervisor.get("page_type") or "").casefold()
             self.stage = page_type or self.stage
-            next_action = str(supervisor.get("next_action") or "").casefold()
+            next_action = str(flow.supervisor.get("next_action") or "").casefold()
 
             # AI sometimes correctly identifies a localized CTA that is not in
             # our built-in language table (e.g. German "Anwenden").  Previously
@@ -799,12 +800,12 @@ class GenericAdapter(ATSAdapter):
             # back to an allowlisted clickable in one DOM pass and execute it.
             if (
                 step == 1
-                and not starter_preclicked
+                and not flow.starter_clicked
                 and page_type == "landing"
                 and next_action == "click_apply"
-                and str(supervisor.get("target_text") or "").strip()
+                and str(flow.supervisor.get("target_text") or "").strip()
             ):
-                ai_target = self.find_supervisor_target_fast(str(supervisor.get("target_text") or ""))
+                ai_target = self.find_supervisor_target_fast(str(flow.supervisor.get("target_text") or ""))
                 if ai_target is not None and not self._starter_is_inside_active_form(ai_target):
                     ai_label = self._action_label(ai_target)
                     ai_t0 = time.perf_counter()
@@ -812,9 +813,9 @@ class GenericAdapter(ATSAdapter):
                         self.click_application_starter_fast(
                             ai_target, f"{self.name} supervisor application starter"
                         )
-                        starter_preclicked = True
+                        flow.starter_clicked = True
                         print(
-                            f"      -> AI target FAST: {ai_label or supervisor.get('target_text') or 'Apply'} "
+                            f"      -> AI target FAST: {ai_label or flow.supervisor.get('target_text') or 'Apply'} "
                             f"({int((time.perf_counter()-ai_t0)*1000)}ms)"
                         )
                         fast_field_count = self._fast_visible_application_field_count()
@@ -831,15 +832,15 @@ class GenericAdapter(ATSAdapter):
                 self.check_security(defer_if_form_unfinished=True)
                 page_type = "application_form"
                 next_action = "run_form"
-                supervisor["security_hint_overridden"] = True
+                flow.supervisor["security_hint_overridden"] = True
                 print(
                     "      [SECURITY-PROOF] AI security hint rejected; "
                     "live widget/token state permits form processing"
                 )
-            if submitted_once and (page_type == "submitted" or next_action == "submitted"):
+            if flow.submitted_once and (page_type == "submitted" or next_action == "submitted"):
                 # AI classification is a hint, never submission proof.  Require
                 # the deterministic success detector to confirm the live page.
-                evidence = self.success_evidence(submitted=submitted_once)
+                evidence = self.success_evidence(submitted=flow.submitted_once)
                 if evidence.confirmed:
                     return SubmissionResult(
                         "SUBMITTED",
@@ -869,7 +870,7 @@ class GenericAdapter(ATSAdapter):
             # "Apply here" button is activated.  On the first deterministic
             # step, enter/reveal the application deliberately before scanning
             # those fields.
-            if step == 1 and not supervisor_form_ready and not starter_preclicked:
+            if step == 1 and not supervisor_form_ready and not flow.starter_clicked:
                 starter = self.find_application_starter()
                 if starter is not None:
                     starter_label = self._action_label(starter)
@@ -937,7 +938,7 @@ class GenericAdapter(ATSAdapter):
             # before the first field fill and look like a frozen process.
             structural_account_gate = False
             should_structural_account_probe = bool(
-                account_state or state.passwords > 0
+                account_state or flow.state.passwords > 0
             ) and not mixed_surface
             if should_structural_account_probe:
                 _account_probe_t0 = time.perf_counter()
@@ -962,7 +963,7 @@ class GenericAdapter(ATSAdapter):
             # Navigate landing/route pages before invoking any field writer,
             # upload probe, coverage audit or submission gate. Apply can lead
             # through several sites, so this applies on every step, not just 1.
-            if not obvious_form and not supervisor_form_ready and not form_started:
+            if not obvious_form and not supervisor_form_ready and not flow.form_started:
                 starter = self.find_application_starter()
                 if starter is not None and not self._starter_is_inside_active_form(starter):
                     label = self._action_label(starter)
@@ -1004,15 +1005,15 @@ class GenericAdapter(ATSAdapter):
                                                f"{f.label} {f.context_text[:260]}", re.I)
                 for f in pre_fields
             )
-            if native_resume_ready and not resume_button_probe_done:
-                resume_button_probe_done = True
+            if native_resume_ready and not flow.resume_probe_done:
+                flow.resume_probe_done = True
                 print("[PERF] proactive resume-widget probe skipped: native resume field already extracted")
 
             # Custom lazy uploaders can coexist with visible text fields. V69
             # keeps the fallback probe bounded and only runs it when no native
             # resume field was discovered.
-            if not resume_button_probe_done:
-                resume_button_probe_done = True
+            if not flow.resume_probe_done:
+                flow.resume_probe_done = True
                 try:
                     resume_before = dict(
                         getattr(self.form, "_file_upload_receipts", {})
@@ -1043,7 +1044,7 @@ class GenericAdapter(ATSAdapter):
             if not pre_fields:
                 pre_fields = self._wait_for_real_form_fields(
                     initial_fields=pre_fields,
-                    after_starter=bool(starter_preclicked),
+                    after_starter=bool(flow.starter_clicked),
                 )
 
             # One final extractor call after adaptive hydration.  Do not fall
@@ -1073,190 +1074,28 @@ class GenericAdapter(ATSAdapter):
                             controls=len(fields_before), step=int(step),
                         )
                         break
-            substantive_before = [
+            flow.substantive_before = [
                 f for f in fields_before
                 if f.kind != "hidden" and not re.search(r"cookie|newsletter|marketing", f.label or "", re.I)
             ]
-            qualified_form = bool(substantive_before) and (obvious_form or supervisor_form_ready)
-            if qualified_form:
-                form_started = self._application_form_started = True
+            flow.qualified_form = bool(flow.substantive_before) and (obvious_form or supervisor_form_ready)
+            if flow.qualified_form:
+                flow.form_started = self._application_form_started = True
 
-            _fill_t0 = time.perf_counter()
-            filled = self.form.fill_visible_form(initial_fields=fields_before)
-            fill_ms = int((time.perf_counter()-_fill_t0)*1000)
-            if fill_ms >= 250 or starter_preclicked:
-                print(f"[PERF] ordered field fill: {fill_ms}ms filled={filled}")
-
-            # V92: fill_visible_form() is the sole ordered writer.  The former
-            # broad deterministic preflight repeated six independent rescue
-            # scans after that pass.  Besides being slow, it could rediscover a
-            # neighbouring/footer control and overwrite an already verified
-            # operation (for example Phone -> Address Line 2 or a stepper).
-            # Validation below is intentionally read-only; a bounded recovery
-            # pass is started only when the live coverage gate proves a gap.
-
-            privacy_dialog = self.form.accept_privacy_dialog()
-            if privacy_dialog:
-                print(f"      ✓ privacy/data-processing dialog accepted: {privacy_dialog}")
-                self.mark_progress()
-            cover_text = self.form.fill_cover_letter_textareas()
-            self.clear_marketing()
-            future_opt_ins = self.form.accept_future_opportunity_opt_ins()
-            if future_opt_ins:
-                print(f"      ✓ future-role/talent-pool consent accepted: {future_opt_ins}")
-            consent_count = self.form.accept_required_consents()
-            if consent_count:
-                print(f"      ✓ required consent accepted: {consent_count}")
-            if filled or privacy_dialog or cover_text or future_opt_ins or consent_count:
-                self.mark_progress()
-
-            # Legacy ATS history editors require a local Save/Add action before
-            # the page-level Next arrow becomes usable. Handle that transition
-            # and rescan on the next deterministic step.
-            if self.form.handle_structured_history():
-                print("      -> structured work/education history advanced")
-                self.mark_progress()
+            fill_outcome = flow_fill.execute(flow)
+            if fill_outcome.stops_step:
                 continue
-
-            # V92 SINGLE LIVE FORM MAP. Deterministic/profile-backed fields are
-            # already handled. Spend one page-level AI analysis only when the
-            # live coverage ledger still contains a real unanswered question.
-            # This keeps AI authority for unknown widgets while eliminating the
-            # old pre_transition -> validation_repair -> final_preflight storm.
-            coverage_issues = self.form.application_coverage_issues()
-            if coverage_issues:
-                print(
-                    "      [FORM-COVERAGE] AI analysis required for: "
-                    + ", ".join(coverage_issues[:8])
-                )
-                preflight = self.ai_preflight_state("coverage_repair")
-            else:
-                preflight = {
-                    "ready": True,
-                    "skipped": True,
-                    "coverage_clean": True,
-                    "repairs": 0,
-                    "confidence": 1.0,
-                }
-                print("      [FORM-COVERAGE] clean; duplicate page-level AI audit skipped")
-            if preflight.get("manual_security"):
-                raise ManualCheckpoint(
-                    str(preflight.get("reason") or "AI preflight security checkpoint"),
-                    code="security_checkpoint", recoverable=False,
-                )
-            if int(preflight.get("repairs") or 0):
-                print(
-                    f"      [AI-AUTOPILOT] coverage repaired={preflight.get('repairs')} "
-                    f"ready={preflight.get('ready')}"
-                )
-                self.mark_progress()
-                self.page.wait_for_timeout(80)
-
-            # Legal state may be committed by a modal button rather than the
-            # visible checkbox itself. Close/verify it before the final map.
-            privacy_repaired = self.form.accept_privacy_dialog()
-            repaired_legal = self.form.accept_required_consents()
-            if privacy_repaired or repaired_legal:
-                print(
-                    "      ✓ legal state repaired after coverage analysis: "
-                    f"dialog={privacy_repaired} consent={repaired_legal}"
-                )
-                self.mark_progress()
-                self.page.wait_for_timeout(80)
-
-            required = self.form.required_unanswered()
-            coverage_issues = self.form.application_coverage_issues()
-            if required or coverage_issues:
-                labels = [field.label for field in required]
-                labels.extend(coverage_issues)
-                labels = list(dict.fromkeys(x for x in labels if x))
-                raise ManualCheckpoint(
-                    "Next/Submit bloke edildi; cevaplanmamış başvuru alanları: "
-                    + ", ".join(labels[:10]),
-                    code="application_questions_remaining",
-                )
-
-            # The single coverage audit is also the final audit for this exact
-            # DOM state. Never ask a second provider to re-analyse identical
-            # inputs immediately before the transition.
-            final_audit = dict(preflight)
-            final_audit["reused_coverage_map"] = True
-            # FINAL CONSENT GATE. Some ATS frameworks create or reveal their
-            # mandatory privacy acknowledgement only at the bottom of the form,
-            # after other fields/audits have completed. Sweep once more directly
-            # before finding Submit so a custom hidden-input/span checkbox cannot
-            # strand an otherwise complete application.
-            final_privacy = self.form.accept_privacy_dialog()
-            final_consents = self.form.accept_required_consents()
-            if final_privacy:
-                print(f"      ✓ final privacy dialog accepted: {final_privacy}")
-                self.mark_progress()
-            if final_consents:
-                print(f"      ✓ final required consent accepted: {final_consents}")
-                self.mark_progress()
-                # Do NOT immediately trust a second full extractor snapshot
-                # after a checkbox click. React/Vue wrappers can be stale for a
-                # render tick. The extractor-independent HARD DOM gate below is
-                # the authoritative final state check.
-                self.page.wait_for_timeout(80)
-
-            # HARD FINAL DOM GATE. This is intentionally independent from
-            # extract_fields()/AI semantics: no final action discovery or click
-            # is allowed while the rendered page still contains required blanks
-            # or visible required-validation errors.
-            hard_issues = self.form.hard_required_dom_issues()
-            hard_issues.extend(self.form.application_coverage_issues())
-            hard_issues = list(dict.fromkeys(x for x in hard_issues if x))
-            if hard_issues:
-                print(
-                    "      [HARD-GATE] required DOM issues before submit: "
-                    + ", ".join(hard_issues[:8])
-                )
-
-                # One bounded recovery pass: deterministic ordered fill first,
-                # then AI audit only because a real blocker exists.
-                try:
-                    recovered = self.form.fill_visible_form(max_fields=48)
-                    if recovered:
-                        self.mark_progress()
-                except ManualCheckpoint:
-                    raise
-                except Exception as _obs_exc:
-                    obs.swallowed(_obs_exc, "run")
-
-                self.clear_marketing()
-                self.form.accept_future_opportunity_opt_ins()
-                self.form.accept_privacy_dialog()
-                self.form.accept_required_consents()
-
-                if preflight.get("skipped"):
-                    hard_audit = self.ai_preflight_state("hard_required_gate")
-                else:
-                    hard_audit = dict(preflight)
-                    hard_audit["reused_coverage_map"] = True
-                    print("      [AI-AUTOPILOT] hard gate reused coverage analysis")
-                if int(hard_audit.get("repairs") or 0):
-                    self.mark_progress()
-
-                hard_issues = self.form.hard_required_dom_issues()
-                hard_issues.extend(self.form.application_coverage_issues())
-                hard_issues = list(dict.fromkeys(x for x in hard_issues if x))
-                if hard_issues:
-                    raise ManualCheckpoint(
-                        "Final Submit bloke edildi; doldurulmamış/zorunlu alanlar: "
-                        + ", ".join(hard_issues[:10]),
-                        code="hard_required_fields_remaining",
-                    )
+            coverage_outcome = flow_coverage.execute(flow)
+            if coverage_outcome.stops_step:
+                continue
+            hard_outcome = flow_hard_gate.execute(flow)
+            if hard_outcome.stops_step:
+                continue
 
             # A clean live DOM is the authoritative permission for final
             # Submit. Provider outage/budget exhaustion must not strand a fully
             # completed form. AI may still choose only from observed ephemeral
             # actions, and ActionExecutor keeps its final-submit restriction.
-            concrete_ai_blocker = bool(
-                str(final_audit.get("status") or "").casefold() == "fix"
-                and (final_audit.get("blockers") or final_audit.get("failed_repairs"))
-            )
-            ai_final_gate = form_started and not concrete_ai_blocker
 
             self.check_cancelled()
             action_t0 = time.perf_counter()
@@ -1272,16 +1111,16 @@ class GenericAdapter(ATSAdapter):
             if action is not None and is_non_application(self._action_label(action)):
                 action = None
             if action is None:
-                if self.success_evidence(submitted=submitted_once).confirmed:
+                if self.success_evidence(submitted=flow.submitted_once).confirmed:
                     return SubmissionResult("SUBMITTED", "Başarı ekranı doğrulandı.")
 
                 # AI gets real click authority here, but only over CURRENT
                 # observed ephemeral DOM actions. Final Submit is gated by the
                 # clean pre-flight above; security/account targets stay blocked
                 # inside ActionExecutor regardless of model output.
-                ai_submit_before = self._snapshot() if ai_final_gate else None
+                ai_submit_before = self._snapshot() if flow.ai_may_submit else None
                 ai_click = self.ai_click_state(
-                    "transition", allow_final_submit=ai_final_gate
+                    "transition", allow_final_submit=flow.ai_may_submit
                 )
                 if ai_click.get("executed"):
                     print(
@@ -1291,7 +1130,7 @@ class GenericAdapter(ATSAdapter):
                     )
                     self.mark_progress()
                     if ai_click.get("final_submit") and ai_submit_before is not None:
-                        submitted_once = self._submission_attempted = True
+                        flow.submitted_once = self._submission_attempted = True
                         evidence = self.wait_for_submission_outcome(
                             ai_submit_before,
                             timeout_seconds=float(
@@ -1334,7 +1173,7 @@ class GenericAdapter(ATSAdapter):
                         "deterministic challenge state is clear"
                     )
                 if post_page_type == "submitted":
-                    evidence = self.success_evidence(submitted=submitted_once)
+                    evidence = self.success_evidence(submitted=flow.submitted_once)
                     if evidence.confirmed:
                         return SubmissionResult(
                             "SUBMITTED",
@@ -1403,13 +1242,13 @@ class GenericAdapter(ATSAdapter):
             # language selector. An explicit Submit (`hard_submit`) is
             # untouched: a page that says it sends the application still does.
             answer_bearing_before = [
-                field for field in substantive_before
+                field for field in flow.substantive_before
                 if field.kind != "file" and not self._is_page_language_selector(field)
             ]
-            submit_like = form_started and (
-                hard_submit or (apply_like and qualified_form and bool(answer_bearing_before))
+            submit_like = flow.form_started and (
+                hard_submit or (apply_like and flow.qualified_form and bool(answer_bearing_before))
             )
-            if hard_submit and not form_started:
+            if hard_submit and not flow.form_started:
                 raise ManualCheckpoint(
                     "Başvuru formu işlenmeden final gönderim yapılamaz.",
                     code="submit_before_application_form",
@@ -1422,7 +1261,7 @@ class GenericAdapter(ATSAdapter):
                 obs.event(
                     "form.pre_form_action",
                     label=str(label)[:120],
-                    controls=len(substantive_before),
+                    controls=len(flow.substantive_before),
                     url=str(getattr(self.page, "url", ""))[:300],
                 )
             if submit_like:
@@ -1437,7 +1276,7 @@ class GenericAdapter(ATSAdapter):
                     # run over a marketing checkbox underneath it. Remaining
                     # fields are only a blocker while the application is
                     # unfinished, so ask the success detector first.
-                    evidence = self.success_evidence(submitted=submitted_once)
+                    evidence = self.success_evidence(submitted=flow.submitted_once)
                     if evidence.confirmed:
                         print(
                             "      [SUBMIT-GATE] başvuru zaten onaylanmış; "
@@ -1465,9 +1304,9 @@ class GenericAdapter(ATSAdapter):
                     "Final gönderim config nedeniyle manuel bırakıldı.",
                     code="final_submit_manual",
                 )
-            if submit_like and concrete_ai_blocker:
+            if submit_like and flow.ai_blocked:
                 raise ManualCheckpoint(
-                    f"AI pre-flight somut bir blocker buldu: {final_audit.get('reason') or final_audit.get('blockers')}",
+                    f"AI pre-flight somut bir blocker buldu: {flow.final_audit.get('reason') or flow.final_audit.get('blockers')}",
                     code="ai_preflight_blocked",
                 )
 
@@ -1489,7 +1328,7 @@ class GenericAdapter(ATSAdapter):
             self._capture_before_transition(label, step, final=submit_like)
             self.click_and_wait(action, f"{self.name} step {step}")
             if submit_like:
-                submitted_once = self._submission_attempted = True
+                flow.submitted_once = self._submission_attempted = True
                 obs.event("apply.submit_attempted", step=step, label=label)
 
             if submit_like and submit_before is not None:
@@ -1618,7 +1457,7 @@ class GenericAdapter(ATSAdapter):
                 # click Submit in a tight loop.
                 continue
 
-            evidence = self.success_evidence(submitted=submitted_once)
+            evidence = self.success_evidence(submitted=flow.submitted_once)
             if evidence.confirmed:
                 return SubmissionResult(
                     "SUBMITTED",

@@ -1,0 +1,211 @@
+"""Getting from an advert to an application form.
+
+A posting is not an application, and neither is a career landing page with
+questions pre-rendered below the fold.  Something has to be pressed, and which
+thing depends entirely on what the page is:
+
+* the form is already on screen        -> press nothing
+* a plain Apply CTA is visible         -> press it, fast, before any AI call
+* pressing it revealed a form in place -> work that form, do not re-enter
+* pressing it revealed a second menu   -> press the real choice once
+* nothing here is an application       -> transition, or hand over the tab
+
+That branching is why this is a phase and not a step in a pipeline.  Each entry
+below is one of those situations, named, so a new one can be added without
+touching the others.
+
+The vetoes matter as much as the finding.  A control that hands the applicant
+to a third-party login is not an entry, and a run that pressed one lost the
+application: see ``probe/starter.py``.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from ..... import obs
+from ...exceptions import ManualCheckpoint
+from .outcome import PhaseResult, carry_on, restart
+
+NAME = "entry"
+
+
+# ---------------------------------------------------------------------------
+# Before the page is classified: the common case, made fast
+# ---------------------------------------------------------------------------
+
+def open_from_landing(run: Any) -> None:
+    """Press a visible Apply CTA before paying for anything else.
+
+    Only on the first step, and only when the applicant has not already opened
+    the form by hand.  Sets ``run.starter_clicked`` so the phases after this
+    know a click happened and the page they are about to read is a NEW one.
+    """
+    adapter = run.adapter
+    if run.step != 1:
+        return
+
+    # MANUEL SEKME MODU: kullanıcı formu zaten açıp hazırlamış. Yeniden "Apply"
+    # aramak hem gereksiz hem riskli -- sticky header'daki bir Apply formu
+    # sıfırlayabiliyor ya da başka sayfaya götürüyor.
+    if getattr(adapter, "assume_form_open", False):
+        if adapter.application_form_already_open():
+            print("      -> form zaten açık; Apply araması atlanıyor")
+            run.starter_clicked = True
+            return
+        print("      -> form açık değil; normal Apply akışı")
+
+    started = time.perf_counter()
+    starter = adapter._fast_application_starter()
+    if starter is None:
+        # Embedded ATS content can arrive after the corporate shell is
+        # complete. Recheck the whole frame tree before asking AI.
+        for _ in range(4):
+            adapter.check_cancelled()
+            adapter.page.wait_for_timeout(400)
+            starter = adapter._fast_application_starter()
+            if starter is not None:
+                break
+    print(f"[PERF] Apply fast-find: {int((time.perf_counter() - started) * 1000)}ms")
+    if starter is None or adapter._starter_is_inside_active_form(starter):
+        return
+
+    label = adapter._action_label(starter)
+    before_url = str(getattr(adapter.page, "url", "") or "")
+    clicked_at = time.perf_counter()
+    try:
+        adapter.click_application_starter_fast(
+            starter, f"{adapter.name} application starter fast"
+        )
+    except Exception as exc:  # noqa: BLE001 - the slower finder gets a turn
+        print(f"      ! fast Apply click retrying normally: {type(exc).__name__}")
+        return
+
+    if adapter._is_policy_document_url(str(getattr(adapter.page, "url", "") or "")):
+        adapter._recover_from_policy_navigation(before_url or run.safe_url)
+        print("      ! starter click reached legal/privacy document; rejected")
+        return
+
+    run.starter_clicked = True
+    run.safe_url = str(getattr(adapter.page, "url", "") or run.safe_url)
+    print(
+        f"      -> application starter FAST: {label or 'Apply'} "
+        f"({int((time.perf_counter() - clicked_at) * 1000)}ms)"
+    )
+
+
+# ---------------------------------------------------------------------------
+# After classification: a CTA that reveals its form in place
+# ---------------------------------------------------------------------------
+
+def applies_reveal(run: Any) -> bool:
+    """A landing CTA must win over below-fold controls, on the first step only.
+
+    Teamtailor-style career pages keep application questions in the DOM before
+    the prominent "Apply here" button is ever activated, so filling what is
+    already there would answer a form the site does not consider open.
+    """
+    return (
+        run.step == 1
+        and not run.supervisor_says_form
+        and not run.starter_clicked
+    )
+
+
+def reveal_same_page_form(run: Any) -> PhaseResult:
+    """Press the landing CTA and work whatever it reveals, without re-entering."""
+    adapter = run.adapter
+    starter = adapter.find_application_starter()
+    if starter is None:
+        return carry_on()
+
+    label = adapter._action_label(starter)
+    print(f"      -> application starter: {label or 'Apply'}")
+    before_url = str(adapter.page.url or "")
+    adapter.click_and_wait(starter, f"{adapter.name} application starter")
+
+    # Same-page ATS forms (BambooHR/Teamtailor/company-hosted) often reveal or
+    # scroll the application into view without a URL change. Process what
+    # appeared instead of discarding the step and re-running landing logic.
+    try:
+        adapter.page.wait_for_timeout(350)
+        adapter.handle_cookie_banner()
+        adapter.check_security(defer_if_form_unfinished=True)
+        revealed = adapter.form.extract_fields()
+
+        # Two-stage Apply menus (notably SuccessFactors) reveal a second Apply
+        # item rather than the form. Press that revealed choice once.
+        if not revealed and str(adapter.page.url or "") == before_url:
+            second_stage = adapter.find_revealed_application_choice()
+            if second_stage is not None:
+                second_label = adapter._action_label(second_stage)
+                print(f"      -> application dropdown choice: {second_label or 'Apply Now'}")
+                adapter.click_and_wait(
+                    second_stage, f"{adapter.name} application dropdown choice"
+                )
+                adapter.page.wait_for_timeout(450)
+                adapter.handle_cookie_banner()
+                adapter.check_security(defer_if_form_unfinished=True)
+                revealed = adapter.form.extract_fields()
+
+        if revealed:
+            first_open = next((f for f in revealed if not f.answered), None)
+            if first_open is not None:
+                adapter.form.scroll_to_field(first_open.key)
+        same_page = str(adapter.page.url or "") == before_url
+        print(
+            f"      -> application form revealed "
+            f"({'same-page' if same_page else 'navigation'}), fields={len(revealed)}"
+        )
+    except Exception as exc:  # noqa: BLE001 - a revealed form still gets filled
+        obs.swallowed(exc, "entry.reveal_same_page_form")
+
+    adapter.mark_progress()
+    return carry_on()
+
+
+# ---------------------------------------------------------------------------
+# No form here: transition, or hand the tab over
+# ---------------------------------------------------------------------------
+
+def applies_gate(run: Any) -> bool:
+    """Only when nothing on this page is an application, by any reading.
+
+    A chat widget or a site search does not turn an advert into an application,
+    and neither does a newsletter box. Apply can lead through several sites, so
+    this is checked on every step, not only the first.
+    """
+    return not run.form_is_open and not run.form_started
+
+
+def require_entry(run: Any) -> PhaseResult:
+    """Move to the application, or stop and say what the page offered instead."""
+    adapter = run.adapter
+    starter = adapter.find_application_starter()
+    if starter is not None and not adapter._starter_is_inside_active_form(starter):
+        label = adapter._action_label(starter)
+        obs.event(
+            "form.entry_transition",
+            step=run.step, label=label, url=str(adapter.page.url),
+        )
+        print(f"      [ENTRY] başvuru formuna geçiliyor: {label}")
+        adapter.click_application_starter_fast(
+            starter, f"{adapter.name} entry {run.step}"
+        )
+        return restart(f"giriş aksiyonu: {label}")
+
+    # Ne form ne de giriş aksiyonu var. Sayfa başvuranın konumunu reddediyorsa
+    # bu bir checkpoint değil, kapalı bir kapıdır: recovery de manuel yardım da
+    # aynı cümleyi bulur.
+    adapter.check_location_blocked(allow_dead_end=True)
+
+    # What the page DID offer is the only useful thing to say here, and the
+    # refusals are usually the answer: a page whose every apply-shaped control
+    # is a third-party login has no entry we are willing to take.
+    for row in (run.state.refused_entries if run.state else [])[:4]:
+        print(f"      [ENTRY-VETO] {row['refused']}: {row['text'][:60]}")
+    raise ManualCheckpoint(
+        "Başvuru formu henüz açılmadı; güvenilir giriş aksiyonu bulunamadı.",
+        code="application_entry_not_found",
+    )

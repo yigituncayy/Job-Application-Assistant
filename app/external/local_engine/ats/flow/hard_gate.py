@@ -1,0 +1,80 @@
+"""The last gate before anything is pressed: what does the RENDERED page say?
+
+Deliberately independent of ``extract_fields`` and of every AI judgement.  The
+extractor reads a form the way this engine models one; a framework can disagree
+with that model and still refuse the submit.  So this asks the page itself --
+native validity, visible required-validation text, empty required controls --
+and no final action may be discovered or clicked while it answers back.
+
+One bounded recovery pass is allowed when it does: an ordered re-fill first,
+and an AI audit only because a real blocker exists, never speculatively.  If
+the page still refuses afterwards, the tab goes to the applicant with the
+blockers named.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..... import obs
+from ...exceptions import ManualCheckpoint
+from .outcome import PhaseResult, carry_on
+
+NAME = "hard_gate"
+
+
+def applies(run: Any) -> bool:
+    return run.form_is_open
+
+
+def execute(run: Any) -> PhaseResult:
+    adapter = run.adapter
+    # HARD FINAL DOM GATE. This is intentionally independent from
+    # extract_fields()/AI semantics: no final action discovery or click
+    # is allowed while the rendered page still contains required blanks
+    # or visible required-validation errors.
+    hard_issues = adapter.form.hard_required_dom_issues()
+    hard_issues.extend(adapter.form.application_coverage_issues())
+    hard_issues = list(dict.fromkeys(x for x in hard_issues if x))
+    if hard_issues:
+        print(
+            "      [HARD-GATE] required DOM issues before submit: "
+            + ", ".join(hard_issues[:8])
+        )
+
+        # One bounded recovery pass: deterministic ordered fill first,
+        # then AI audit only because a real blocker exists.
+        try:
+            recovered = adapter.form.fill_visible_form(max_fields=48)
+            if recovered:
+                adapter.mark_progress()
+        except ManualCheckpoint:
+            raise
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "run")
+
+        adapter.clear_marketing()
+        adapter.form.accept_future_opportunity_opt_ins()
+        adapter.form.accept_privacy_dialog()
+        adapter.form.accept_required_consents()
+
+        if run.preflight.get("skipped"):
+            hard_audit = adapter.ai_preflight_state("hard_required_gate")
+        else:
+            hard_audit = dict(run.preflight)
+            hard_audit["reused_coverage_map"] = True
+            print("      [AI-AUTOPILOT] hard gate reused coverage analysis")
+        if int(hard_audit.get("repairs") or 0):
+            adapter.mark_progress()
+
+        hard_issues = adapter.form.hard_required_dom_issues()
+        hard_issues.extend(adapter.form.application_coverage_issues())
+        hard_issues = list(dict.fromkeys(x for x in hard_issues if x))
+        if hard_issues:
+            raise ManualCheckpoint(
+                "Final Submit bloke edildi; doldurulmamış/zorunlu alanlar: "
+                + ", ".join(hard_issues[:10]),
+                code="hard_required_fields_remaining",
+            )
+
+    return carry_on()
