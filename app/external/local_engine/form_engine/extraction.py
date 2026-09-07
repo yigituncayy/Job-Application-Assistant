@@ -155,6 +155,47 @@ class FieldExtractionMixin(FormEngineConstants):
                     // every ancestor can leak an Email label into Full Name.
                     if(!context && text && text.length<320) context=text;
                   }
+                  // THE SECTION THIS CONTROL LIVES IN.
+                  //
+                  // The walk above uses parentElement, which STOPS at a shadow
+                  // boundary. Inside a web-component ATS it therefore never
+                  // leaves <spl-input>, and every field's context came back as
+                  // its own label repeated: Title's was
+                  // "text off spl-form-element_15 Title* Title* Title is required."
+                  //
+                  // With no section text, nothing could tell that Title sat in
+                  // an employment card beside Company / Office location / From
+                  // / To. It fell through to the honorific rule and the
+                  // applicant's salutation was typed into the job-title box --
+                  // where the site's autocomplete turned "Mr" into "Señor".
+                  //
+                  // Climb the COMPOSED tree instead: parentElement, and when
+                  // that runs out, the shadow host. Stop at the first ancestor
+                  // that says more than this one field does.
+                  let section='';
+                  {
+                    let node=el;
+                    for(let depth=0;node && depth<14;depth++){
+                      const root=node.getRootNode?.();
+                      const parent=node.parentElement
+                        || ((root && root.nodeType===11) ? root.host : null);
+                      if(!parent) break;
+                      node=parent;
+                      // Composed-tree text: a light-DOM ancestor's innerText
+                      // omits everything its web-component children render, so
+                      // the Experience card read as "Fields marked with * are
+                      // required. I currently work here Cancel Save" -- with
+                      // Title, Company and Office location all missing.
+                      const text=clean(window.__EAA.deepTextOf(node,900));
+                      // The LARGEST ancestor that still fits, not the first.
+                      // Taking the first one over a length floor gave Title a
+                      // "section" of "Title * Title is required." -- its own
+                      // error message, which is not a section and told the
+                      // classifier nothing about the card it sits in.
+                      if(text.length>700) break;
+                      if(text.length>=40) section=text;
+                    }
+                  }
                   const ownText=clean(own.filter(Boolean).join(' '));
                   // The applicant-facing name, resolved the same way every
                   // other probe resolves it: aria-label, then <label for=> in
@@ -173,7 +214,8 @@ class FieldExtractionMixin(FormEngineConstants):
                     declared:declared.slice(0,300),
                     label:labelText.slice(0,500),
                     context:context.slice(0,500),
-                    hint:clean([ownText,labelText,context].filter(Boolean).join(' ')).slice(0,1200)
+                    section:section.slice(0,700),
+                    hint:clean([ownText,labelText,context,section].filter(Boolean).join(' ')).slice(0,1400)
                   };
                 }
                 """

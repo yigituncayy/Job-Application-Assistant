@@ -153,6 +153,17 @@
     if (el.getAttribute && el.getAttribute('placeholder')) {
       parts.push(el.getAttribute('placeholder'));
     }
+    /* A checkbox's caption is not an attribute of anything: it is the text the
+     * component was given. <spl-checkbox>I currently work here</spl-checkbox>
+     * renders that through a slot, so neither the inner input nor any label[for]
+     * knows it, and the field arrived labelled "checkbox off" -- the values of
+     * its type and autocomplete attributes. Ask the host what it says. */
+    if (!parts.some((part) => clean(part))) {
+      for (const host of NS.hostChain(el).slice(0, 3)) {
+        const spoken = clean(NS.deepTextOf ? NS.deepTextOf(host, 200) : host.textContent);
+        if (spoken && spoken.length <= 90) { parts.push(spoken); break; }
+      }
+    }
     const seen = new Set();
     const kept = [];
     for (const part of parts) {
@@ -229,7 +240,17 @@
    * already showing First name, Last name and Email. */
   const TEXT_SKIP = new Set(['STYLE', 'SCRIPT', 'TEMPLATE', 'NOSCRIPT', 'HEAD', 'SVG']);
 
-  NS.deepText = (limit) => {
+  /* Composed-tree text of ONE node.
+   *
+   * `innerText` on a light-DOM ancestor does not include what its
+   * web-component children render, so the container holding an application's
+   * Experience card read as "Fields marked with * are required. I currently
+   * work here Cancel Save" -- every actual question missing, because Title,
+   * Company and Office location live inside <spl-input> shadow roots. A
+   * section context without the section's questions in it is no context. */
+  NS.deepTextOf = (node, limit) => NS.deepText(limit, node);
+
+  NS.deepText = (limit, root) => {
     const cap = Number(limit || 120000);
     const out = [];
     let total = 0;
@@ -261,7 +282,7 @@
       }
       for (const child of node.childNodes) visit(child, depth + 1);
     };
-    visit(document.body || document, 0);
+    visit(root || document.body || document, 0);
     return out.join('\n').slice(0, cap);
   };
 })();

@@ -742,8 +742,17 @@ def _work_history_intent(label: str, context: str = "") -> str:
 #: "Start Date". The old matcher knew one of those three shapes, so a Workday
 #: education card was left with empty required dates.
 _ROW_DATE_NOISE = re.compile(
+    # A date picker's PLACEHOLDER is not part of its question. SmartRecruiters
+    # renders "From" over an input that says "Pick a date", the extractor joins
+    # the two, and "from pick a date" matched none of the row-date shapes -- so
+    # the required From and To of an employment card were never bound to the CV
+    # row's start and end dates.
     r"\((?:[^)]*)\)|\b(?:mm|yy|yyyy|dd|month|year|actual or expected|expected|"
-    r"aa|jjjj|tt)\b|[/.\-]", re.I
+    r"aa|jjjj|tt)\b|"
+    r"\b(?:pick|select|choose|enter)\s+a?\s*date\b|\btarih\s+se[cç]\w*\b|"
+    r"\bdatum\s+w[äa]hlen\b|\bchoisir\s+une\s+date\b|\bseleccionar\s+fecha\b|"
+    r"[/.\-]",
+    re.I,
 )
 
 
@@ -768,6 +777,41 @@ def _is_row_end_date(own: str) -> bool:
     return _row_date_role(own) == "end"
 
 
+#: A card that asks WHERE you studied.
+_SCHOOL_RX = re.compile(
+    r"\b(school|university|college|institution|universit[eäà]t|hochschule"
+    r"|universiteit|universidad|universidade|universit[àé]|okul|üniversite"
+    r"|uniwersytet)\b",
+    re.I,
+)
+
+#: ...and the KINDS of question that only ever sit beside it in one row.
+_EDUCATION_ROW_KINDS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\b(degree|qualification|diploma|abschluss|titulo|título)\b", re.I),
+    re.compile(r"\b(major|field of study|discipline|subject|specciali[sz]ation"
+               r"|specialisation|specialization|studienfach)\b", re.I),
+    re.compile(r"\b(school location|education location|city country)\b", re.I),
+    re.compile(r"\b(start date|end date|graduation date|from|to|until)\b", re.I),
+    re.compile(r"\b(currently study|current study|still studying)\b", re.I),
+    re.compile(r"\b(description|details|grade|gpa|overall result)\b", re.I),
+)
+
+
+def _education_card_shape(nearby: str) -> bool:
+    """An education card recognised by its questions rather than its heading.
+
+    The bare word "Education" was deliberately never trusted as a section name
+    -- and with only the heading list, a SmartRecruiters education card
+    (Institution / Major / Degree / School location / From / To) owned none of
+    its own fields. Same rule as the employment card: a container that asks
+    WHERE you studied, plus two or more kinds of question that only appear
+    beside that one.
+    """
+    if not _SCHOOL_RX.search(nearby):
+        return False
+    return sum(1 for pattern in _EDUCATION_ROW_KINDS if pattern.search(nearby)) >= 2
+
+
 def _education_history_intent(label: str, context: str = "") -> str:
     """Classify one field inside a repeatable education card.
 
@@ -787,7 +831,7 @@ def _education_history_intent(label: str, context: str = "") -> str:
         # no section and the degree dates were left empty.
         "school or university", "overall result", "field of study",
     )
-    if not any(marker in nearby for marker in markers):
+    if not any(marker in nearby for marker in markers) and not _education_card_shape(nearby):
         return ""
     if own in {
         "school", "school name", "university", "college", "institution",
@@ -812,6 +856,10 @@ def _education_history_intent(label: str, context: str = "") -> str:
     if own in {
         "is current study", "current study", "currently studying",
         "is this your current study", "still studying",
+        # SmartRecruiters writes the checkbox caption verbatim, the way
+        # Workday writes "I currently work here" on the employment card.
+        "i currently attend", "i currently attend this school",
+        "i currently study here", "i am currently studying here",
     }:
         return "EDUCATION_HISTORY_CURRENT"
     return ""
