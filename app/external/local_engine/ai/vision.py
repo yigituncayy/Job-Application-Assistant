@@ -348,12 +348,3 @@ class VisionCapture:
             options["path"] = self.policy.persist_path
         raw = self.page.screenshot(**options)
         return raw if isinstance(raw, (bytes, bytearray)) else b""
-
-
-def secret_field_labels(observation: RecoveryObservation) -> list[str]:
-    """Labels that must never be transcribed from an image."""
-    return [
-        item.label
-        for item in observation.fields
-        if item.kind == "password" or is_secret_label(item.label)
-    ]

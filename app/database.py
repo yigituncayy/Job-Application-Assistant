@@ -209,21 +209,6 @@ class Database:
             )
         self.conn.commit()
 
-    def get_jobs_for_run(self, job_ids: list[str]) -> list[sqlite3.Row]:
-        if not job_ids:
-            return []
-        placeholders = ",".join("?" for _ in job_ids)
-        rows = self.conn.execute(
-            f"""
-            SELECT * FROM jobs
-            WHERE job_id IN ({placeholders})
-              AND status NOT IN ('SUBMITTED', 'ALREADY_APPLIED', 'NOT_EASY_APPLY', 'SKIPPED')
-            ORDER BY queue_position ASC
-            """,
-            job_ids,
-        ).fetchall()
-        return list(rows)
-
     def get_job(self, job_id: str) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
 

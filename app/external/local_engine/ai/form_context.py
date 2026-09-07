@@ -541,37 +541,3 @@ def prepare_payload(
         "current_field": current_field,
     }
     return PreparedFormContext("delta", structure_id, delta_payload, full_chars), rows
-
-
-def manifest_schema() -> dict[str, Any]:
-    """Strict-schema fragment; no answer/action properties by construction."""
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["form_summary", "candidate_summary", "job_summary", "fields"],
-        "properties": {
-            "form_summary": {"type": "string"},
-            "candidate_summary": {"type": "string"},
-            "job_summary": {"type": "string"},
-            "fields": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": [
-                        "index", "intent", "semantic_context",
-                        "depends_on_index", "relevant_fact_keys",
-                    ],
-                    "properties": {
-                        "index": {"type": "integer"},
-                        "intent": {"type": "string"},
-                        "semantic_context": {"type": "string"},
-                        "depends_on_index": {"type": "integer"},
-                        "relevant_fact_keys": {
-                            "type": "array", "items": {"type": "string"},
-                        },
-                    },
-                },
-            },
-        },
-    }

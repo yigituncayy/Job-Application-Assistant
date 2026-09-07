@@ -1599,35 +1599,6 @@ class AnswerEngine:
 
         return str(int(years)) if years.is_integer() else str(years)
 
-    def _get_semantic_saved_answer(self, label: str):
-        semantic_key = self._semantic_key(label)
-        if not semantic_key:
-            return None
-
-        db_key = f"semantic::{semantic_key}"
-        saved = self.db.get_question_answer(db_key)
-        if saved:
-            return saved
-
-        # Eski kayıtlar semantic anahtarla kaydedilmemiş olabilir.
-        # Var olan soruları tarayıp aynı anlam grubundakini bir kez alias olarak kaydet.
-        for row in self.db.list_questions():
-            raw_question = str(row["raw_question"] or "")
-            if self._semantic_key(raw_question) != semantic_key:
-                continue
-
-            self.db.save_question_answer(
-                normalized_question=db_key,
-                raw_question=raw_question,
-                field_type=str(row["field_type"]),
-                answer=str(row["answer"]),
-                options=[],
-                source="semantic_alias",
-            )
-            return self.db.get_question_answer(db_key)
-
-        return None
-
     def _semantic_key(
         self,
         label: str,

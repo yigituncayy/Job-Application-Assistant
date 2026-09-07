@@ -163,13 +163,6 @@ class SafetyVerdict:
     def reasons(self) -> str:
         return "; ".join(str(item) for item in self.findings) or "ok"
 
-    def as_gate(self, name: str = "patch_safety") -> GateResult:
-        return GateResult(
-            name=name,
-            status=GateStatus.PASS if self.allowed else GateStatus.FAIL,
-            detail=self.reasons,
-        )
-
 
 # --------------------------------------------------------------------------
 # Path normalisation
@@ -490,62 +483,6 @@ def validate_paths(
     return findings
 
 
-def validate_candidate(
-    *,
-    target_paths: list[str],
-    before_sources: dict[str, str],
-    after_sources: dict[str, str],
-    project_root: Path,
-    max_changed_lines: int = 160,
-    allow_medium_auto: bool = True,
-) -> SafetyVerdict:
-    """Full pre-staging validation of a patch candidate."""
-    findings = validate_paths(target_paths, project_root)
-
-    changed_lines = 0
-    for path, after in after_sources.items():
-        normalized = normalize_relative(path)
-        before = before_sources.get(path, "")
-        before_lines = before.splitlines()
-        after_lines = after.splitlines()
-        changed_lines += abs(len(after_lines) - len(before_lines)) + sum(
-            1
-            for a, b in zip(after_lines, before_lines)
-            if a != b
-        )
-        findings.extend(scan_source(after, normalized))
-        findings.extend(scan_for_new_endpoints(before, after, normalized))
-
-    if changed_lines > max_changed_lines:
-        findings.append(
-            SafetyFinding(
-                "PATCH_TOO_LARGE",
-                f"{changed_lines} changed lines exceeds {max_changed_lines}",
-            )
-        )
-
-    tier = classify_risk(target_paths)
-    allowed = not findings
-    if allowed and tier is RiskTier.HIGH:
-        allowed = False
-        findings.append(
-            SafetyFinding(
-                "HIGH_RISK",
-                "high-risk target is proposal-only and never auto-promoted",
-            )
-        )
-    if allowed and tier is RiskTier.MEDIUM and not allow_medium_auto:
-        allowed = False
-        findings.append(
-            SafetyFinding(
-                "AUTO_PROMOTE_DISABLED",
-                "medium-risk auto-promotion is disabled by configuration",
-            )
-        )
-
-    return SafetyVerdict(allowed=allowed, risk_tier=tier, findings=findings)
-
-
 def assert_changed_set(
     changed: list[str], declared: list[str], project_root: Path
 ) -> list[SafetyFinding]:
@@ -578,11 +515,3 @@ def assert_changed_set(
                 )
             )
     return findings
-
-
-def sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()

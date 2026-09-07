@@ -57,8 +57,3 @@ def external_code_version(project_root: Path) -> str:
     if not count:
         return "unknown"
     return digest.hexdigest()
-
-
-def short_code_version(project_root: Path, length: int = 12) -> str:
-    full = external_code_version(project_root)
-    return full if full == "unknown" else full[: max(8, int(length))]

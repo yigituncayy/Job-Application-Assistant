@@ -211,14 +211,6 @@ class LocalFallbackProcessor:
         except Exception:
             return None
 
-    def _start_watchdog(self) -> None:
-        # Kept as a compatibility no-op.  Never touch Playwright from a thread.
-        self._watchdog = None
-
-    def _force_close_job_pages(self) -> None:
-        # Main-thread only.  Callers use this from the HotSkip unwind path.
-        self._abort_external_page(None)
-
     def _track_job_page(self, page: Any) -> None:
         if page is not None and page not in self._job_pages:
             self._job_pages.append(page)
@@ -668,31 +660,6 @@ class LocalFallbackProcessor:
                 # Learning is auxiliary. The form continues even if this
                 # diagnostic check itself cannot complete.
                 print(f"[DB-RECOVERY] AI-learning health check failed: {type(exc).__name__}: {exc}")
-
-    def _ai_resolve_form(
-        self, fields: Any, job: Any, job_id: str, page: Any
-    ) -> dict:
-        """Tüm görünür formu tek AI çağrısıyla cevapla."""
-        if not getattr(self._ai, "enabled", False):
-            return {}
-        try:
-            return self._ai.resolve_form_answers(
-                list(fields or []),
-                job_id=str(job_id),
-                ats=str(getattr(job, "ats_name", "") or ""),
-                host=str(urlparse(str(getattr(page, "url", "") or "")).hostname or ""),
-                known_facts=self._ai_known_facts(),
-                applicant_context=self._ai_applicant_context(),
-                job_context={
-                    "title": str(getattr(job, "title", "") or ""),
-                    "company": str(getattr(job, "company", "") or ""),
-                    "location": str(getattr(job, "location", "") or ""),
-                    "description": str(getattr(job, "description", "") or "")[:6000],
-                },
-            )
-        except Exception as exc:  # noqa: BLE001
-            print(f"[AI-BATCH] toplu cevap atlandı: {type(exc).__name__}: {exc}")
-            return {}
 
     def _ai_resolve_field_action(
         self, field: Any, form_state: dict[str, Any], job: Any, job_id: str, page: Any
@@ -1353,14 +1320,6 @@ class LocalFallbackProcessor:
         }
         return bool(self._run_one(row, page=page))
 
-    @classmethod
-    def _is_application_tab(cls, page: Any) -> bool:
-        """Compatibility wrapper retained for older tests/callers."""
-        try:
-            return bool(inspect_open_tab(page).processable)
-        except Exception:
-            return False
-
     def process_pending(self, *, process_all: bool = False) -> int:
         rows = self.tracking_db.list_by_status("LOCAL_PENDING", "LOCAL_MANUAL_REQUIRED", "LOCAL_FAILED")
         if not rows:
@@ -1688,10 +1647,14 @@ class LocalFallbackProcessor:
             # not free: it costs a pass and it is exactly what triggers the
             # widget side effects the answer guard then has to repair.
             carried_receipts: dict[str, str] = {}
+            carried_form_started = False
+            carried_submission_attempted = False
             while True:
                 self._check_hot_skip()
                 _adapter_t0 = __import__("time").perf_counter()
                 adapter = build_adapter(page, job, memory_db, profile, app_config, self.debug)
+                adapter._application_form_started = carried_form_started
+                adapter._submission_attempted = carried_submission_attempted
                 if carried_receipts:
                     try:
                         adapter.form._completed_operations.update(carried_receipts)
@@ -1779,6 +1742,8 @@ class LocalFallbackProcessor:
                     try:
                         result = adapter.run()
                     finally:
+                        carried_form_started = bool(getattr(adapter, "_application_form_started", False))
+                        carried_submission_attempted = bool(getattr(adapter, "_submission_attempted", False))
                         # Keep whatever this attempt managed to answer, however
                         # it ended.
                         try:

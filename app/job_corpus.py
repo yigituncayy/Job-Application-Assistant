@@ -136,20 +136,6 @@ def save(
         connection.close()
 
 
-def total_captured() -> int:
-    connection = _connect()
-    if connection is None:
-        return 0
-    try:
-        return int(
-            connection.execute("SELECT COUNT(*) FROM job_descriptions").fetchone()[0]
-        )
-    except Exception:  # noqa: BLE001
-        return 0
-    finally:
-        connection.close()
-
-
 def capture_from_page(page, job_id: str, **meta: str) -> int:
     """Read the open detail pane and store it. Never raises."""
     try:

@@ -333,8 +333,9 @@ class SubmissionSuccessDetector:
     )
 
     CONFIRMATION_RE = re.compile(
-        r"(?:confirmation|application|reference|bewerbung|referenz|candidature|solicitud)"
-        r"\s*(?:number|no\.?|nr\.?|id|#|numero|n°)?\s*[:#-]?\s*([A-Z0-9][A-Z0-9_-]{5,})",
+        r"\b(?:confirmation|application|reference|bewerbung|referenz|candidature|solicitud)"
+        r"\s*(?:(?:number|no\.?|nr\.?|id|numero|n°)\b\s*[:#-]?|[:#])"
+        r"\s*([A-Z0-9][A-Z0-9_-]{5,})\b",
         re.I,
     )
 

@@ -650,16 +650,6 @@ def remove_query_key(url: str, key_name: str) -> str:
     )
 
 
-def set_query_value(url: str, key_name: str, value: str) -> str:
-    base = remove_query_key(url, key_name)
-    parts = urlsplit(base)
-    query = parse_qsl(parts.query, keep_blank_values=True)
-    query.append((key_name, value))
-    return urlunsplit(
-        (parts.scheme, parts.netloc, parts.path, urlencode(query, doseq=True), parts.fragment)
-    )
-
-
 def timed_console_input(
     prompt: str,
     timeout_seconds: int,

@@ -478,9 +478,6 @@ class OpenAICompatibleProvider:
         ).strip().casefold()
         return f"{origin}|{group}" if origin else group
 
-    def _cooldown_remaining(self) -> float:
-        return self._cooldown_state()[0]
-
     def _cooldown_state(self) -> tuple[float, str]:
         """Seconds left on this provider's cooldown, and why it was started."""
         if not self.shared_rate_limit_cooldown:
@@ -719,10 +716,6 @@ class OpenAICompatibleProvider:
                 if self.config.reasoning_format:
                     payload["reasoning_format"] = self.config.reasoning_format
         return payload
-
-    @staticmethod
-    def text_message(role: str, text: str) -> dict[str, Any]:
-        return {"role": role, "content": text}
 
     @staticmethod
     def image_message(

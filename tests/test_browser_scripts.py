@@ -210,6 +210,26 @@ def test_label_guard_rejects_the_captured_form_blob() -> None:
     assert "TUM KONTROLLER GECTI" in result.stdout
 
 
+def test_a_styled_icon_is_not_a_second_choice() -> None:
+    """Runs the real mirrorsNativeControl against the markup that broke a run.
+
+    Jobvite writes every option as <label><i role="checkbox"/><input>Yes</label>.
+    The icon carried its own role and aria-checked, so a two-option question
+    arrived as four controls -- and the sponsorship question came out as two
+    fields: the real inputs plus a phantom group built from the icons alone.
+    Filling the phantom failed with "Alan DOM'dan kayboldu".
+    """
+    result = subprocess.run(
+        ["node", str(JS_DIR / "test_mirror_control.js")],
+        capture_output=True,
+        text=True,
+        cwd=str(JS_DIR),
+        env=dict(os.environ, EAA_JS_SOURCE=str(EXTRACT_JS)),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "TUM KONTROLLER GECTI" in result.stdout
+
+
 def test_extract_script_is_syntactically_valid() -> None:
     result = subprocess.run(
         ["node", "--check", str(EXTRACT_JS)], capture_output=True, text=True

@@ -102,18 +102,6 @@ class MailDatabase:
 
     # -- state -------------------------------------------------------------
 
-    def get_state(self, key: str, default: str = "") -> str:
-        row = self.conn.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
-        return row["value"] if row else default
-
-    def set_state(self, key: str, value: str) -> None:
-        self.conn.execute(
-            "INSERT INTO state(key, value) VALUES(?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (key, str(value)),
-        )
-        self.conn.commit()
-
     # -- messages ----------------------------------------------------------
 
     def known_ids(self, message_ids: Iterable[str]) -> set[str]:
@@ -265,18 +253,6 @@ class MailDatabase:
             ):
                 out[row["message_id"]] = row
         return out
-
-    def upcoming_meetings(self, *, days: int = 14) -> list[sqlite3.Row]:
-        horizon = (datetime.now() + timedelta(days=days)).isoformat()
-        now = datetime.now().isoformat()
-        return list(
-            self.conn.execute(
-                "SELECT * FROM messages WHERE meeting_at != '' AND meeting_at >= ? "
-                "AND meeting_at <= ? AND category IN ('MEETING','INTERVIEW') "
-                "ORDER BY meeting_at ASC",
-                (now, horizon),
-            )
-        )
 
     def recent(self, *, days: int = 14, limit: int = 2000) -> list[sqlite3.Row]:
         """Everything triaged in the window, most urgent first.

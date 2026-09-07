@@ -102,17 +102,10 @@ class BudgetManager:
         self._current_job = key
         self.jobs.setdefault(key, 0)
 
-    def finish_job(self, job_id: str = "") -> dict[str, int]:
-        key = job_id or self._current_job
-        return {"job_id": key, "calls": self.jobs.get(key, 0)}
-
     @property
     def job_calls(self) -> int:
         """Calls charged to the current job."""
         return self.jobs.get(self._current_job, 0)
-
-    def job_calls_for(self, job_id: str) -> int:
-        return self.jobs.get(job_id or DEFAULT_JOB, 0)
 
     def start_incident(
         self, incident_id: str, job_id: str = ""
@@ -188,11 +181,6 @@ class BudgetManager:
                 scope="role",
             )
         return None
-
-    def remaining_roles(self, incident_id: str = "") -> list[str]:
-        return [
-            role for role in ALL_ROLES if self.can_call(role, incident_id) is None
-        ]
 
     # -- recording --------------------------------------------------------
 

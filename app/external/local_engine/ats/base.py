@@ -103,6 +103,7 @@ class ATSAdapter(ABC):
         )
         self.success_detector = SubmissionSuccessDetector()
         self._last_success_evidence = SuccessEvidence()
+        self._submission_attempted = False
         self._last_progress = self._snapshot()
         # The outer processor installs its current-job cancellation callback
         # immediately after adapter construction.  Keep the contract on the
@@ -678,6 +679,11 @@ class ATSAdapter(ABC):
         before: ProgressSnapshot | None = None,
         submitted: bool = False,
     ) -> SuccessEvidence:
+        # A landing page (including a bootstrap adapter) cannot confirm an
+        # application this adapter has never attempted to send. This guard is
+        # before every DOM read: calling it during navigation costs no scans.
+        if not submitted and not getattr(self, "_submission_attempted", False):
+            return SuccessEvidence()
         after_fields = None
         if not self.page.is_closed():
             try:

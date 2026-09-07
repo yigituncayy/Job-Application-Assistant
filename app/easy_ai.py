@@ -240,12 +240,6 @@ def _ordered_providers(open_ended: bool) -> list[tuple[str, Any]]:
     return [(role, providers[role]) for role in order if role in providers]
 
 
-def _load_provider() -> Any:
-    """Back-compat: the first configured route, or None."""
-    providers = _load_providers()
-    return providers[0][1] if providers else None
-
-
 _APPLICANT_PROFILE = _PROJECT_ROOT / "app" / "external" / "profile.json"
 _APPLICANT_CACHE: dict[str, Any] | None = None
 

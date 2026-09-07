@@ -125,6 +125,3 @@ class ResumeSelector:
         return matches[0][1]
 
     # Eski testler veya çağrılar için uyumluluk.
-    @staticmethod
-    def detect_country(location: str) -> str:
-        return ResumeSelector.detect_no_photo_country(location)

@@ -340,10 +340,6 @@ class Database:
         row = self.get_job(job_id)
         return str(row["status"]) if row else None
 
-    def is_job_terminal(self, job_id: str) -> bool:
-        status = self.get_job_status(job_id)
-        return status in TERMINAL_JOB_STATUSES
-
     def set_job_status(
         self,
         job_id: str,
@@ -374,18 +370,6 @@ class Database:
                 (status, error or None, 1 if increment_attempt else 0, now, job_id),
             )
         self.conn.commit()
-
-    def increment_detection_failure(self, job_id: str) -> int:
-        existing = self.get_job(job_id)
-        if existing is None:
-            self.set_job_status(job_id, "DETECTION_RETRY", increment_attempt=False)
-        self.conn.execute(
-            "UPDATE jobs SET detection_failures=detection_failures+1, updated_at=? WHERE job_id=?",
-            (utc_now(), job_id),
-        )
-        self.conn.commit()
-        row = self.get_job(job_id)
-        return int(row["detection_failures"]) if row else 1
 
     @staticmethod
     def _field_family(field_type: str) -> str:

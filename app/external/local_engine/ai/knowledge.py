@@ -72,11 +72,6 @@ def content_tokens(value: str) -> list[str]:
     return [token for token in tokens_of(value) if token not in _STOPWORDS]
 
 
-def contains_token(haystack: str, token: str) -> bool:
-    """Whole-token containment. Never a substring match."""
-    return token in set(tokens_of(haystack))
-
-
 @dataclass(slots=True)
 class IntentMatch:
     knowledge_id: str
@@ -248,28 +243,6 @@ class KnowledgeStore:
 
     # -- validation phrases ----------------------------------------------
 
-    def classify_validation(
-        self, message: str, *, host: str = "", ats: str = ""
-    ) -> str | None:
-        """Map an unrecognised validation message to a canonical intent."""
-        message_tokens = set(tokens_of(message))
-        if not message_tokens:
-            return None
-        best = None
-        best_specificity = -1
-        for rule in self._rules(RULE_VALIDATION):
-            if not self._in_scope(rule, host, ats):
-                continue
-            rule_tokens = [str(t) for t in rule.get("tokens") or []]
-            if len(rule_tokens) < MIN_RULE_TOKENS:
-                continue
-            if not all(token in message_tokens for token in rule_tokens):
-                continue
-            if len(rule_tokens) > best_specificity:
-                best_specificity = len(rule_tokens)
-                best = str(rule.get("canonical_intent") or "")
-        return best
-
     # -- writing ----------------------------------------------------------
 
     def propose_intent_rule(
@@ -371,18 +344,6 @@ class KnowledgeStore:
     def reject(self, knowledge_id: str) -> None:
         self.memory.record_knowledge_failure(knowledge_id)
         self.invalidate()
-
-
-def validate_pattern(pattern: str) -> str:
-    """Validate a stored regex before it is ever compiled at match time."""
-    if len(pattern) > MAX_PATTERN_LENGTH:
-        raise ValueError(f"pattern exceeds {MAX_PATTERN_LENGTH} characters")
-    if re.search(r"\(\s*\?\s*R\s*\)", pattern):
-        raise ValueError("recursive patterns are not permitted")
-    if re.search(r"(\([^)]*[+*]\)[+*])", pattern):
-        raise ValueError("nested quantifier risks catastrophic backtracking")
-    re.compile(pattern)
-    return pattern
 
 
 def canonical_question_key(label: str, context: str = "") -> str:

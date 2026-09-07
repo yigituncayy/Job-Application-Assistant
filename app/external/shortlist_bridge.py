@@ -104,47 +104,6 @@ class ShortlistBridge:
             requireSponsorship=True,
         )
 
-    def queue_job(self, linkedin_job_id: str, final_url: str, *, title: str = "", company: str = "", location: str = "", linkedin_url: str = "") -> str:
-        self.db.set_status(linkedin_job_id, "SHORTLIST_QUEUEING")
-        try:
-            queue_context = {
-                "source": "linkedin", "linkedinJobId": linkedin_job_id,
-                "linkedinUrl": linkedin_url, "title": title, "company": company,
-                "location": location, "url": final_url,
-            }
-            add_result = self._a().add_to_queue(final_url, context=queue_context)
-            queue_result: dict[str, Any] = {}
-            try:
-                queue_result = self._a().get_queue()
-            except MCPError as exc:
-                # Add succeeded; inability to list queue should not erase that fact.
-                self.db.log_event(
-                    "SHORTLIST_QUEUE_LIST_WARNING",
-                    str(exc),
-                    linkedin_job_id=linkedin_job_id,
-                    level="WARNING",
-                )
-            queued = self._a().find_queue_job(final_url, add_result, queue_result)
-            shortlist_id = queued.shortlist_id
-            if shortlist_id:
-                self.db.set_shortlist_id(linkedin_job_id, shortlist_id)
-            self.db.set_status(linkedin_job_id, "SHORTLIST_QUEUED")
-            self.db.log_event(
-                "SHORTLIST_QUEUED",
-                tool_result_text(add_result)[:4000],
-                linkedin_job_id=linkedin_job_id,
-            )
-            return shortlist_id
-        except Exception as exc:  # noqa: BLE001
-            self.db.set_status(linkedin_job_id, "SHORTLIST_QUEUE_FAILED", str(exc))
-            self.db.log_event(
-                "SHORTLIST_QUEUE_FAILED",
-                str(exc),
-                linkedin_job_id=linkedin_job_id,
-                level="ERROR",
-            )
-            raise
-
     def prefill_pending(self) -> int:
         rows = self.db.list_by_status("SHORTLIST_QUEUED", "SHORTLIST_PREFILL_FAILED")
         if not rows:
@@ -464,9 +423,3 @@ class ShortlistBridge:
             # success; the Shortlist history remains the source of truth.
             for row in self.db.list_by_status("SHORTLIST_APPLY_STARTED"):
                 self.db.set_status(str(row["linkedin_job_id"]), "SHORTLIST_BATCH_FINISHED")
-
-    def print_tool_catalog(self) -> None:
-        a = self._a()
-        print("\nShortlist tool catalog:")
-        for tool in a.tools:
-            print(f"- {tool.name}")

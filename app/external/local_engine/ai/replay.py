@@ -336,28 +336,3 @@ def bind_plan(
 _SELECTOR_MARKERS: tuple[str, ...] = (
     "data-eaa", "xpath", "css=", "iframe", "querySelector", "//", "::",
 )
-
-
-def plan_contains_selector(payload: Any) -> bool:
-    """Guard: a stored plan must never contain a selector or ephemeral id.
-
-    Inspects VALUES only. Serialising the whole plan and grepping for "[" or
-    "#" matches JSON punctuation, not content, and would report a false
-    positive on every well-formed plan.
-    """
-    import re
-
-    def walk(node: Any) -> bool:
-        if isinstance(node, dict):
-            return any(walk(key) or walk(value) for key, value in node.items())
-        if isinstance(node, (list, tuple)):
-            return any(walk(item) for item in node)
-        if isinstance(node, str):
-            lowered = node.casefold()
-            if any(marker in lowered for marker in _SELECTOR_MARKERS):
-                return True
-            # field_3 / action_1 / option_2 are ephemeral and must not persist.
-            return bool(re.fullmatch(r"(?:field|action|option)_\d+", lowered))
-        return False
-
-    return walk(payload)

@@ -181,15 +181,3 @@ def evaluate_job(
 
     accepted = best_score >= int(min_score)
     return MatchDecision(accepted, max(0, min(100, best_score)), best_reason)
-
-
-def unique_jobs_by_url(jobs: Iterable[object]) -> list[object]:
-    seen: set[str] = set()
-    out: list[object] = []
-    for job in jobs:
-        url = str(getattr(job, 'url', '') or '')
-        if not url or url in seen:
-            continue
-        seen.add(url)
-        out.append(job)
-    return out

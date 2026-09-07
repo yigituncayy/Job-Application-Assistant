@@ -825,6 +825,13 @@ def classify_intent(
     own = _text(label)
     text = _text(label, context)
 
+    # Greenhouse calls the phone-prefix picker simply Country. Its own
+    # options (e.g. Turkey +90) disambiguate it without neighbouring labels.
+    if own in {"country", "country code", "phone country"} and options:
+        from ..utils import looks_like_dial_option_list
+        if looks_like_dial_option_list(options):
+            return "PHONE_COUNTRY_CODE"
+
     # A LABEL THAT SAYS NOTHING LETS ITS ROWS SPEAK.
     #
     # A UKG form puts the whole disability statement in a heading and labels

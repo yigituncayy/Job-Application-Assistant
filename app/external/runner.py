@@ -119,14 +119,6 @@ class ExternalRunner:
         if approved and bool(self.external_cfg.get("start_shortlist_after_page_approval",True)):
             bridge.start_and_monitor()
 
-    def _process_local_page(self, context, db, processor):
-        """Deprecated safety-net: intentionally does NOT drain LOCAL_PENDING.
-
-        Local ATS jobs are handled immediately by ExternalLinkedInScanner via
-        local_handler while the corresponding LinkedIn card is active.
-        """
-        return processor
-
     @staticmethod
     def _wait(scanner,seconds):
         left=seconds

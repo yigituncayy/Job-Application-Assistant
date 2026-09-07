@@ -415,13 +415,6 @@ class AIRepairMemory:
         )
         self.conn.commit()
 
-    def count_incidents(self, structural_fingerprint: str) -> int:
-        row = self.conn.execute(
-            "SELECT COUNT(*) AS n FROM incidents WHERE structural_fingerprint=?",
-            (structural_fingerprint,),
-        ).fetchone()
-        return int(row["n"]) if row else 0
-
     def get_incident(self, incident_id: str) -> sqlite3.Row | None:
         return self.conn.execute(
             "SELECT * FROM incidents WHERE incident_id=?", (incident_id,)
@@ -532,13 +525,6 @@ class AIRepairMemory:
                     "UPDATE repair_rules SET status=?, updated_at=? WHERE repair_id=?",
                     (RuleStatus.DISABLED.value, _now(), repair_id),
                 )
-        self.conn.commit()
-
-    def promote_repair(self, repair_id: str) -> None:
-        self.conn.execute(
-            "UPDATE repair_rules SET status=?, updated_at=? WHERE repair_id=?",
-            (RuleStatus.VERIFIED.value, _now(), repair_id),
-        )
         self.conn.commit()
 
     # -- knowledge rules --------------------------------------------------
@@ -1018,28 +1004,6 @@ class AIRepairMemory:
             )
         )
 
-    def count_patch_attempts(self, structural_fingerprint: str) -> int:
-        """Attempt-budget input: count occurrences, not only deduplicated rows.
-
-        Stage 5.1 intentionally coalesces equivalent open patch candidates into a
-        single row.  The retry/attempt budget still needs to reflect how many
-        times that structural defect was observed, so a deduplicated row
-        contributes its ``occurrence_count`` (minimum 1).
-        """
-        rows = self.conn.execute(
-            "SELECT structural_fingerprints, occurrence_count FROM patch_candidates"
-        ).fetchall()
-        total = 0
-        for row in rows:
-            try:
-                if structural_fingerprint in json.loads(
-                    row["structural_fingerprints"] or "[]"
-                ):
-                    total += max(1, int(row["occurrence_count"] or 1))
-            except (ValueError, TypeError, KeyError):
-                continue
-        return total
-
     # -- usage ------------------------------------------------------------
 
     def record_usage(self, usage: ModelUsage, *, incident_id: str = "") -> None:
@@ -1064,15 +1028,3 @@ class AIRepairMemory:
             ),
         )
         self.conn.commit()
-
-    def usage_totals(self) -> dict[str, Any]:
-        row = self.conn.execute(
-            """
-            SELECT COUNT(*) AS calls,
-                   COALESCE(SUM(input_tokens),0) AS input_tokens,
-                   COALESCE(SUM(output_tokens),0) AS output_tokens,
-                   COALESCE(SUM(cached_tokens),0) AS cached_tokens
-            FROM model_usage
-            """
-        ).fetchone()
-        return dict(row) if row else {}

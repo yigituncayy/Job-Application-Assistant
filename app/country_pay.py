@@ -343,11 +343,6 @@ _EXTRA_CODES: frozenset[str] = frozenset({
 })
 
 
-def known_currency_codes() -> frozenset[str]:
-    """Every code the detector recognises, whether or not it has a rate."""
-    return frozenset(EUR_RATES) | _EXTRA_CODES | frozenset(_CURRENCY_MARKERS)
-
-
 #: Markers that name a dollar without saying whose. In Toronto "$" means CAD
 #: and in Austin it means USD, so the role's own currency decides -- otherwise
 #: a Canadian question converts CAD to USD and understates the ask by a third.
@@ -438,8 +433,3 @@ def round_for_period(amount: int, currency: str, period: str) -> int:
             1_000 if currency in _MEDIUM_MONTHLY else 500
         )
     return max(step, int(round(amount / step) * step))
-
-
-def round_for_currency(amount: int, currency: str, *, monthly: bool) -> int:
-    """Annual/monthly rounding, kept for callers that predate hourly pay."""
-    return round_for_period(amount, currency, "monthly" if monthly else "annual")

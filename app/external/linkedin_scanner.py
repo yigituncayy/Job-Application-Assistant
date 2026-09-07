@@ -765,11 +765,6 @@ class ExternalLinkedInScanner:
         """Compatibility wrapper around the shared CTA source of truth."""
         return str(self._detail_apply_snapshot().get("kind") or "none")
 
-
-    def _easy_apply_visible(self) -> bool:
-        """Compatibility wrapper for older tests/callers."""
-        return self._detail_apply_kind() == "easy"
-
     def _save_debug(self, job_id: str, reason: str) -> Path:
         stamp=datetime.now().strftime("%Y%m%d_%H%M%S")
         base=self.debug_dir/f"external_{job_id}_{stamp}_{reason}"

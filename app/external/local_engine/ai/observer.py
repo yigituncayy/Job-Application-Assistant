@@ -358,13 +358,6 @@ class ElementRegistry:
         self._refs[ref.element_id] = ref
         return ref
 
-    def options_for(self, field_id: str) -> list[ElementRef]:
-        return [
-            ref
-            for ref in self._refs.values()
-            if ref.kind == "option" and ref.parent_field_id == field_id
-        ]
-
     def get(self, element_id: str) -> ElementRef | None:
         return self._refs.get(str(element_id or ""))
 

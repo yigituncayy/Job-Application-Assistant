@@ -19,6 +19,7 @@ from .ai.form_agent_v2 import (
     dependency_hint,
     looks_like_degree_options,
     looks_like_salutation_options,
+    not_applicable_option,
     plan_from_profile_object,
     refers_to_prior_employment,
     semantic_compatible,
@@ -369,6 +370,10 @@ class FormEngine:
         # (url, dom signature) it was read at. See _page_document_slot.
         self._page_document_slot_cache: tuple[tuple[str, Any], str] | None = None
         self._last_dom_signature: tuple | None = None
+        #: DOM signature + cursor at which the profile barrier last swept
+        #: and repaired nothing. Re-sweeping that same state is two JS
+        #: document scans that cannot find anything new.
+        self._profile_barrier_clean_at: tuple | None = None
         # ANSWER-GUARD may re-answer a field whose value we can no longer
         # read back. Without a cap that is an infinite loop: drop receipt
         # -> re-answer -> still unreadable -> drop receipt. Observed live
@@ -470,6 +475,7 @@ class FormEngine:
         # A rerender means the cached extraction describes nodes that no
         # longer exist; drop it so the next call re-reads the DOM.
         self._extract_cache = None
+        self._profile_barrier_clean_at = None
         self._shadow_field_cache = []
         self._shadow_field_cache_url = ""
         self._shadow_field_cache_control_count = -1
@@ -794,14 +800,13 @@ class FormEngine:
                               '[role="option"],[role="menuitemradio"],[role="menuitem"],'
                               +'[data-value],li,[class*="option" i]'
                             )].filter(visible);
-                            for(const node of nodes.slice(0,180)){
+                            for(const node of nodes){
                               if(alreadyChosen(node)) continue;
                               const t=clean(node.innerText||node.textContent||node.getAttribute('aria-label'));
                               if(!t || t.length>180) continue;
                               const n=t.toLowerCase();
                               if(seen.has(n)) continue;
                               seen.add(n); out.push(t);
-                              if(out.length>=120) return out;
                             }
                           }
                           return out;
@@ -827,11 +832,11 @@ class FormEngine:
                 seen.add(key)
                 merged.append(raw)
         if merged:
-            self._agent_live_option_cache[cache_key] = merged[:120]
-            self._agent_live_option_cache[semantic_key] = merged[:120]
+            self._agent_live_option_cache[cache_key] = merged
+            self._agent_live_option_cache[semantic_key] = merged
             if len(merged) != len(list(field.options or [])):
                 print(f"      [FORM-AGENT] live options discovered: {field.label[:80]} -> {len(merged)}")
-        return merged[:120]
+        return merged
 
     #: Month names in the languages these forms use, normalised.
     _MONTH_NAMES = {
@@ -1209,7 +1214,7 @@ class FormEngine:
             if (
                 plan is None
                 and policy_options
-                and intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY"}
+                and intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY", "PHONE_COUNTRY_CODE"}
             ):
                 dial_plan = self._dial_option_plan(intent, policy_options)
                 if dial_plan is not None:
@@ -2295,7 +2300,7 @@ class FormEngine:
             if not expected:
                 continue
             live = str(getattr(field, "value", "") or "")
-            if self._value_matches_expected(field, live, str(expected)):
+            if field.valid and not field.error and self._value_matches_expected(field, live, str(expected)):
                 continue
 
             kind = str(field.kind or "").casefold()
@@ -2331,28 +2336,23 @@ class FormEngine:
         return restored
 
     def _force_text_value(self, field: DetectedField, value: str) -> bool:
-        """Write a value straight into a text-like control and confirm it."""
+        """Restore through browser input events, then check the site's state."""
         try:
             target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
             if not target.count():
                 return False
-            written = target.evaluate(
-                r"""
-                (el, wanted) => {
-                  if (el.disabled || el.readOnly) return false;
-                  const proto = el.tagName === 'TEXTAREA'
-                    ? window.HTMLTextAreaElement.prototype
-                    : window.HTMLInputElement.prototype;
-                  const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-                  setter.call(el, wanted);
-                  el.dispatchEvent(new Event('input', {bubbles: true}));
-                  el.dispatchEvent(new Event('change', {bubbles: true}));
-                  return String(el.value || '') === wanted;
-                }
-                """,
-                value,
-            )
-            return bool(written)
+            # Clear first: fill(same_value) may emit no change when a previous
+            # DOM-only write left React's state empty.
+            target.fill("", timeout=1800)
+            target.fill(value, timeout=1800)
+            target.press("Tab", timeout=650)
+            self.page.wait_for_timeout(80)
+            return bool(target.evaluate(
+                """el => new Promise(resolve => requestAnimationFrame(() => resolve(
+                  el.getAttribute('aria-invalid') !== 'true'
+                  && (!el.validity || el.validity.valid)
+                )))"""
+            )) and str(target.input_value()) == value
         except Exception:  # noqa: BLE001
             return False
 
@@ -4170,8 +4170,22 @@ class FormEngine:
                 # The repairs themselves are cheap and independent, so run them
                 # to convergence and rescan ONCE. Identical DOM writes, same
                 # ordering guarantees, ~2 rescans saved on a typical form.
+                #
+                # V109 BARRIER COST. The block below is two full-document JS
+                # scans, and it ran on EVERY iteration -- once per field, on a
+                # DOM it had already swept and found nothing in. A form of
+                # twenty fields paid for forty scans to repair nothing.
+                #
+                # A sweep that found nothing can only find something after the
+                # DOM changes, and `extract_fields` just published the live
+                # signature. Same signature and same cursor: skip it.
+                barrier_state = (self._last_dom_signature, cursor_key)
+                pending_barrier = (
+                    self._last_dom_signature is None
+                    or barrier_state != self._profile_barrier_clean_at
+                )
                 profile_barrier_repairs = 0
-                for _ in range(3):
+                for _ in range(3 if pending_barrier else 0):
                     round_repairs = 0
                     try:
                         round_repairs += int(
@@ -4192,7 +4206,10 @@ class FormEngine:
                     profile_barrier_repairs += round_repairs
                     if not round_repairs:
                         break
+                if pending_barrier and not profile_barrier_repairs:
+                    self._profile_barrier_clean_at = barrier_state
                 if profile_barrier_repairs:
+                    self._profile_barrier_clean_at = None
                     print(
                         f"      [PROFILE-BARRIER] repaired={profile_barrier_repairs} "
                         "at/before ordered cursor; DOM yeniden taranıyor"
@@ -4473,6 +4490,29 @@ class FormEngine:
                 if profile_answer and self._answer_shape_safe(field, profile_answer):
                     if field.kind in STRUCTURED_KINDS and field.options:
                         visible_profile_choice = find_option(str(profile_answer), list(field.options or []))
+                        if visible_profile_choice is None and protected_semantic in {"city", "state"}:
+                            # A JURISDICTION LIST THE APPLICANT IS NOT IN.
+                            #
+                            # Jobvite's "Province / State" on a Fremont, CA role
+                            # lists the 50 US states and offers "Not Applicable"
+                            # as its first row. The applicant lives in Istanbul,
+                            # so no state matched and the run stopped dead on an
+                            # unrecoverable checkpoint -- with the form's own
+                            # answer for exactly this case sitting in the list.
+                            #
+                            # Only city/state, and only a row the list itself
+                            # offers: this picks the truthful option, it never
+                            # invents a residence. Country keeps the hard stop,
+                            # because a country list that omits Türkiye is a
+                            # list the applicant genuinely cannot answer.
+                            escape_row = not_applicable_option(list(field.options or []))
+                            if escape_row:
+                                print(
+                                    f"      [PROFILE-FIRST] {field.label[:60]}: "
+                                    f"{profile_answer} listede yok; listenin kendi "
+                                    f"karşılığı seçildi: {escape_row}"
+                                )
+                                visible_profile_choice = escape_row
                         if visible_profile_choice is None:
                             if field.required:
                                 raise ManualCheckpoint(
@@ -7505,24 +7545,6 @@ class FormEngine:
                 result.append(value)
         return result[:20]
 
-    def raw_visible_control_count(self) -> int:
-        """Count visible controls with Playwright's shadow-piercing locators."""
-        try:
-            loc = self.page.locator(
-                'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), '
-                'textarea, select, [role="combobox"], [role="radio"], [role="checkbox"]'
-            )
-            total = 0
-            for i in range(min(loc.count(), 100)):
-                try:
-                    if loc.nth(i).is_visible(timeout=100):
-                        total += 1
-                except Exception:
-                    continue
-            return total
-        except Exception:
-            return 0
-
     def _refresh_shadow_field_cache(
         self, control_count: int
     ) -> list[DetectedField] | None:
@@ -10270,6 +10292,10 @@ class FormEngine:
             obs.swallowed(_obs_exc, "_relocate_field")
             return None
         match = self._match_field(refreshed, field)
+        if field.dom_id:
+            exact = [item for item in refreshed if item.dom_id == field.dom_id]
+            if len(exact) == 1:
+                match = exact[0]
         if match is None:
             return None
         # The key may well be the same one: extraction re-stamps
@@ -10351,8 +10377,18 @@ class FormEngine:
             return True
         recorded_id = str(field.dom_id or "").strip()[:160]
         live_id = str(live.get("dom_id") or "").strip()[:160]
-        if recorded_id and live_id and recorded_id != live_id:
-            return False
+        if recorded_id and live_id:
+            # THE ID IS THE IDENTITY. A node carrying the same id IS the same
+            # control, and the label test below must not get a second opinion:
+            # `label` here is the label the ENGINE settled on, which
+            # `_repair_extracted_label` may have rewritten from a semantic hint.
+            # Jobvite's consent select is #jv-country-select under a label that
+            # reads "Location of Residence and Language:"; the repair pass named
+            # it "Country", this guard then read the DOM label back, found no
+            # overlap, and declared the engine's own control foreign. Relocation
+            # re-found the same node, the same comparison failed again, and the
+            # run stopped at "Alanin kimligi dogrulanamadi" every single time.
+            return recorded_id == live_id
         # The label test is narrower than the id test on purpose. A question
         # recovered from surrounding prose (a toggle whose own caption is only
         # "Yes No") never matches its control's own label text, and declaring
@@ -10382,6 +10418,12 @@ class FormEngine:
                 raise RuntimeError(
                     "Alanın kimliği değişti ve yeniden bulunamadı; yazılmadı."
                 )
+            # No second guard pass on the relocated node. `_match_field`
+            # identified this question on a freshly extracted DOM by
+            # fingerprint, then operation identity, then label+kind -- that IS
+            # the identity check, done against live data. Asking the stamp
+            # comparison again just replayed the failure that sent us here and
+            # turned every drift into an unrecoverable checkpoint.
             print(
                 f"      [WRITE-GUARD] {str(field.label)[:44]}: işaret başka "
                 f"kontrole kaymış; yeniden bulundu ({field.key} -> {relocated.key})"
@@ -10397,7 +10439,7 @@ class FormEngine:
             target = self._scope.locator(
                 f'[data-eaa-field="{relocated.key}"]'
             ).first
-            if not target.count() or not self._write_target_identity_ok(target, field):
+            if not target.count():
                 raise RuntimeError(
                     "Alanın kimliği doğrulanamadı; yanlış kontrole yazılmadı."
                 )
@@ -10760,6 +10802,47 @@ class FormEngine:
         "type to search", "start typing", "search or select",
     })
 
+    #: What a control tells us about a suggestion list it may open. Read once
+    #: per decision; both the "should I hunt?" and the "should I stop?" checks
+    #: below run off this same snapshot.
+    _POPUP_SIGNAL_SCRIPT = (
+        "el=>({role:String(el.getAttribute('role')||''),"
+        "auto:String(el.getAttribute('aria-autocomplete')||''),"
+        "haspopup:String(el.getAttribute('aria-haspopup')||''),"
+        "expanded:String(el.getAttribute('aria-expanded')||''),"
+        "cls:String(el.className||''),"
+        "owns:String(el.getAttribute('aria-controls')||el.getAttribute('aria-owns')||''),"
+        "multi:String(el.closest('[data-automation-id*=\"multiselect\" i],"
+        "[class*=\"multiselect\" i],[class*=\"multi-select\" i]')?'1':''),"
+        "placeholder:String(el.getAttribute('placeholder')||''),"
+        "listbox:String((()=>{let n=el;for(let i=0;i<5&&n;i++,n=n.parentElement){"
+        "if(n.querySelector?.('[role=\"listbox\"],[data-automation-id*=\"promptOption\" i],"
+        "[data-automation-id=\"promptSearch\"]'))return '1';}return '';})())})"
+    )
+
+    def _control_advertises_popup(self, target: Locator) -> bool:
+        """Does this control itself say it opens a suggestion list?
+
+        One DOM round trip, shared by the two callers that used to make it
+        separately: the decision to hunt for suggestions, and the decision to
+        stop hunting once the first search came back empty.
+        """
+        try:
+            attrs = target.evaluate(self._POPUP_SIGNAL_SCRIPT) or {}
+        except Exception:
+            return False
+        if not isinstance(attrs, dict):
+            return False
+        placeholder = normalize_text(str(attrs.get("placeholder") or ""))
+        return bool(
+            attrs.get("auto")
+            or attrs.get("multi")
+            or attrs.get("listbox")
+            or placeholder in self._SEARCH_PLACEHOLDERS
+            or str(attrs.get("role") or "").casefold() == "combobox"
+            or str(attrs.get("haspopup") or "").casefold() in {"listbox", "true", "menu"}
+        )
+
     def _text_autocomplete_expected(self, target: Locator, field: DetectedField) -> bool:
         """True for text controls that require committing a popup suggestion."""
         semantic = self._semantic_profile_kind(field)
@@ -10779,11 +10862,17 @@ class FormEngine:
             "HIGHEST_EDUCATION", "EDUCATION_DISCIPLINE",
         }
         try:
-            attrs = target.evaluate(
-                """el=>({role:String(el.getAttribute('role')||''), auto:String(el.getAttribute('aria-autocomplete')||''), haspopup:String(el.getAttribute('aria-haspopup')||''), expanded:String(el.getAttribute('aria-expanded')||''), cls:String(el.className||''), owns:String(el.getAttribute('aria-controls')||el.getAttribute('aria-owns')||''), multi:String(el.closest('[data-automation-id*="multiselect" i],[class*="multiselect" i],[class*="multi-select" i]')?'1':''), placeholder:String(el.getAttribute('placeholder')||''), listbox:String((()=>{let n=el;for(let i=0;i<5&&n;i++,n=n.parentElement){if(n.querySelector?.('[role="listbox"],[data-automation-id*="promptOption" i],[data-automation-id="promptSearch"]'))return '1';}return '';})())})"""
-            ) or {}
+            attrs = target.evaluate(self._POPUP_SIGNAL_SCRIPT) or {}
         except Exception:
             attrs = {}
+        if semantic in {"first_name", "last_name", "full_name", "email", "phone", "linkedin"} and not (
+            attrs.get("auto") or attrs.get("owns")
+            or attrs.get("role") == "combobox"
+            or attrs.get("haspopup") in {"listbox", "true"}
+        ):
+            # A sibling's listbox in the surrounding form does not turn a
+            # plain identity input into a searchable picker.
+            return False
         # A control that ADVERTISES a popup needs its suggestion committed,
         # whatever its label says. Workday's "Type to Add Skills" is a
         # multiselect that matched none of the intents above, so the engine
@@ -11069,6 +11158,18 @@ class FormEngine:
 
         deadline = _time.monotonic() + (self.AUTOCOMPLETE_TOTAL_BUDGET_MS / 1000.0)
         terms = self._autocomplete_search_terms(answer)
+        # A PLAIN BOX HAS NO SECOND SPELLING TO OFFER.
+        #
+        # City/State/street and anything labelled "location" enter this loop on
+        # their label alone, because Lever's city box really does query on
+        # keystrokes while advertising nothing. Jobvite's City is a bare
+        # <input type="text">: the engine typed Istanbul, waited 2.4s, nudged,
+        # pressed Enter into a form with a Submit button, waited again, then did
+        # the whole thing over for 'Istanbul' and two more spellings -- twelve
+        # seconds and an unrelated Enter keystroke to learn what the first
+        # search already knew. When nothing on the control advertises a popup,
+        # one empty search is the answer: the typed text stands.
+        advertises = self._control_advertises_popup(target)
         for index, term in enumerate(terms):
             self._check_cancelled()
             if index and _time.monotonic() >= deadline:
@@ -11080,19 +11181,36 @@ class FormEngine:
                 print(f"      [AUTOCOMPLETE] {field.label[:60]}: '{term}' ile yeniden aranıyor")
             self._type_search_term(target, field, term)
 
-            options = self._wait_for_real_dropdown_options(2400 if index == 0 else 1600)
+            # A widget that advertises a popup is worth waiting on; one that
+            # advertises nothing is only here because its LABEL says "city".
+            # Lever's box answers in a few hundred ms, so 1.2s is a full
+            # chance -- and on a plain <input> it is the whole cost of asking.
+            options = self._wait_for_real_dropdown_options(
+                (2400 if index == 0 else 1600) if advertises else 1200
+            )
             # The box reads correctly but the widget never searched. Retype the
             # last character to fire its query once more. Worth one round on
             # the first spellings only; past those the list is simply empty.
+            # Lever's box needs exactly this and advertises nothing, so the
+            # nudge stays on both paths; it is what a plain-looking control
+            # gets before we conclude it has no list to give.
             if not options and index < 2:
                 if self._nudge_autocomplete(target, term):
-                    options = self._wait_for_real_dropdown_options(1600)
+                    options = self._wait_for_real_dropdown_options(
+                        1600 if advertises else 1200
+                    )
             # Still nothing: some prompts only query on Enter. Workday's Skills
             # box is one, and without this the engine reads the previous
             # search's rows -- or none at all -- and gives the field up.
-            if not options and self._submit_search_term(target):
+            if not options and advertises and self._submit_search_term(target):
                 options = self._wait_for_real_dropdown_options(1800)
             if not options:
+                if not advertises:
+                    print(
+                        f"      [AUTOCOMPLETE] {field.label[:60]}: öneri listesi yok; "
+                        "yazılan değer kabul edildi"
+                    )
+                    return False
                 continue
 
             aliases = [answer, term, *self._dropdown_aliases(answer)]
@@ -11160,6 +11278,10 @@ class FormEngine:
                 label=field.label,
             )
         try:
+            if target.get_attribute("aria-invalid") == "true":
+                # Replaying the same DOM value is a no-op for some controlled
+                # inputs. Make the repair an actual edit before filling it.
+                target.fill("")
             target.fill(value)
         except Exception:
             target.click(force=True)
@@ -11200,6 +11322,8 @@ class FormEngine:
                 target.press("Tab")
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_fill_textual")
+        self.page.wait_for_timeout(80)
+        target.evaluate("el => new Promise(resolve => requestAnimationFrame(() => resolve(true)))")
 
     @staticmethod
     def _normalize_date(
@@ -11515,7 +11639,7 @@ class FormEngine:
               const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
               const wantedSet = new Set(wanted.map(norm));
-              const controls = [...document.querySelectorAll(`[data-eaa-checkbox-group="${CSS.escape(key)}"]`)];
+              const stamped = [...document.querySelectorAll(`[data-eaa-checkbox-group="${CSS.escape(key)}"]`)];
               const optionText = control => {
                 if (control.id) {
                   const label = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
@@ -11523,6 +11647,25 @@ class FormEngine:
                 }
                 return clean(control.getAttribute('aria-label') || control.closest('label')?.innerText || control.value || control.innerText);
               };
+              // ONE OPTION IS ONE ANSWER, NOT ONE NODE.
+              //
+              // Jobvite draws each checkbox twice: the real <input> and an <i>
+              // that carries the tick and its own aria-checked. Both got the
+              // group stamp, so a two-option Yes/No question arrived here as
+              // four controls -- the loop below toggled the same answer twice
+              // (the <i> click flips the <input>, which the next pass then
+              // reads as already done or undoes), and the verifier counted one
+              // checked "No" as two and rejected a form that was correct.
+              // Collapse to one control per option text, preferring the real
+              // input, which is the node that actually holds the state.
+              const byOption = new Map();
+              for (const control of stamped) {
+                const optionKey = norm(optionText(control));
+                if (!byOption.has(optionKey) || control.matches('input')) {
+                  byOption.set(optionKey, control);
+                }
+              }
+              const controls = [...byOption.values()];
               for (const control of controls) {
                 const want = wantedSet.has(norm(optionText(control)));
                 const checked = control.matches('input') ? Boolean(control.checked) : control.getAttribute('aria-checked') === 'true';
@@ -13237,32 +13380,6 @@ class FormEngine:
             self.fill_field(field, text)
             changed += 1
         return changed
-
-    @staticmethod
-    def _find_dependency_field(
-        fields: list[DetectedField], blocked: DetectedField
-    ) -> DetectedField | None:
-        blocked_label = normalize_text(blocked.label)
-        if "end date" not in blocked_label and "graduation date" not in blocked_label:
-            return None
-        blocked_context = normalize_text(blocked.context_text)
-        for candidate in fields:
-            if candidate.answered or candidate.fingerprint == blocked.fingerprint:
-                continue
-            label = normalize_text(candidate.label)
-            if not any(marker in label for marker in (
-                "current position", "currently working", "current study", "currently studying"
-            )):
-                continue
-            context = normalize_text(candidate.context_text)
-            same_context = bool(
-                blocked_context
-                and context
-                and (blocked_context == context or blocked_context in context or context in blocked_context)
-            )
-            if same_context or abs(candidate.top - blocked.top) < 700:
-                return candidate
-        return None
 
     def _verify_field(self, original: DetectedField) -> DetectedField | None:
         matched: DetectedField | None = None

@@ -163,10 +163,6 @@ class ProfileStore:
             obs.swallowed(_obs_exc, "_turkish_resume")
         return None
 
-    def files_for_location(self, location: str) -> FileBundle:
-        # Backward-compatible wrapper for older adapters/tests.
-        return self.files_for_job(location)
-
     def credentials_for(self, url: str) -> dict[str, str]:
         # Current user-maintained fixed password wins over older generated
         # per-host vault entries.

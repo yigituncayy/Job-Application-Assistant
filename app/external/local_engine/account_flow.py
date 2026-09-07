@@ -128,12 +128,6 @@ class AccountFlowManager:
         self.config = config
         self.vault = vault
 
-    def _has_password(self) -> bool:
-        try:
-            return self.page.locator('input[type="password"]:visible').count() > 0
-        except Exception:
-            return False
-
     def _text(self) -> str:
         return normalize_text(page_text(self.page, limit=30_000))
 
@@ -359,57 +353,6 @@ class AccountFlowManager:
                     sel.dispatchEvent(new Event('input',{bubbles:true}));
                     sel.dispatchEvent(new Event('change',{bubbles:true}));
                     changed++;
-                  }
-                  return changed;
-                }
-                """
-            ) or 0)
-        except Exception:
-            return 0
-
-    def _apply_registration_checkbox_policy_legacy(self) -> int:
-        """Legacy native-only policy retained for reference; not used."""
-        try:
-            return int(self.page.evaluate(
-                r"""
-                () => {
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
-                  const norm=v=>clean(v).normalize('NFKD')
-                    .replace(/[\u0300-\u036f]/g,'').toLowerCase();
-                  const visible=el=>{
-                    if(!el) return false;
-                    const r=el.getBoundingClientRect(), s=getComputedStyle(el);
-                    return r.width>0 && r.height>0
-                      && s.display!=='none' && s.visibility!=='hidden';
-                  };
-                  const legal=/(privacy|terms|data processing|personal data|consent|datenschutz|nutzungsbedingungen)/;
-                  const marketing=/(notification|job posting notification|newsletter|marketing|promotional|job alerts|email updates|sms)/;
-                  const future=/(future job|future role|other suitable role|other suitable position|talent pool|talent community|contacted regarding other)/;
-                  const setChecked=(box,want)=>{
-                    if(Boolean(box.checked)===want) return false;
-                    const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'checked')?.set;
-                    setter?.call(box,want);
-                    box.dispatchEvent(new Event('input',{bubbles:true}));
-                    box.dispatchEvent(new Event('change',{bubbles:true}));
-                    return Boolean(box.checked)===want;
-                  };
-                  let changed=0;
-                  for(const box of [...document.querySelectorAll('input[type="checkbox"]')]){
-                    const id=box.id||'';
-                    const explicit=id ? document.querySelector(`label[for="${CSS.escape(id)}"]`) : null;
-                    const wrapper=box.closest('tr,label,fieldset,[class*="field" i],div,li');
-                    const text=norm([
-                      explicit?.innerText, box.getAttribute('aria-label'),
-                      wrapper?.innerText, wrapper?.textContent
-                    ].filter(Boolean).join(' ')).slice(0,1600);
-                    const required=Boolean(box.required)
-                      || box.getAttribute('aria-required')==='true'
-                      || /\*/.test(text);
-                    let want=null;
-                    if(marketing.test(text) && !future.test(text)) want=false;
-                    if(future.test(text)) want=true;
-                    if(required && legal.test(text)) want=true;
-                    if(want!==null && setChecked(box,want)) changed++;
                   }
                   return changed;
                 }

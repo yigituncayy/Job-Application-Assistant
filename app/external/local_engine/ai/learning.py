@@ -474,16 +474,3 @@ class LearningEngine:
             )
         except Exception as exc:  # noqa: BLE001
             self.log(f"[LEARN] repair penalty failed: {type(exc).__name__}")
-
-    def penalize_knowledge(self, knowledge_id: str) -> None:
-        try:
-            self.knowledge.reject(knowledge_id)
-        except Exception as exc:  # noqa: BLE001
-            self.log(f"[LEARN] knowledge penalty failed: {type(exc).__name__}")
-
-    def rollback_override(self, override_id: str) -> None:
-        try:
-            self.memory.set_override_status(override_id, RuleStatus.ROLLED_BACK)
-            self.log("[LEARN] override rolled back after failed verification")
-        except Exception as exc:  # noqa: BLE001
-            self.log(f"[LEARN] override rollback failed: {type(exc).__name__}")

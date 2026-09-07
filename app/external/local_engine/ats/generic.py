@@ -720,7 +720,8 @@ class GenericAdapter(ATSAdapter):
     def run(self) -> SubmissionResult:
         max_steps = int(self.config.get("runtime", "max_steps_per_application", 30))
         resume_button_probe_done = False
-        submitted_once = False
+        submitted_once = getattr(self, "_submission_attempted", False)
+        form_started = getattr(self, "_application_form_started", False)
         initial_url = str(getattr(self.page, "url", "") or "")
         safe_non_policy_url = "" if self._is_policy_document_url(initial_url) else initial_url
         for step in range(1, max_steps + 1):
@@ -901,7 +902,7 @@ class GenericAdapter(ATSAdapter):
             # verify the confirmation deterministically and return immediately.
             # This prevents real success pages (e.g. Applitrak submit.cgi) from
             # being misclassified as action_not_found/manual_required.
-            if not obvious_form:
+            if submitted_once and not obvious_form:
                 early_success = self.success_evidence(submitted=submitted_once)
                 if early_success.confirmed:
                     print(
@@ -991,7 +992,7 @@ class GenericAdapter(ATSAdapter):
                     "      [SECURITY-PROOF] AI security hint rejected; "
                     "live widget/token state permits form processing"
                 )
-            if page_type == "submitted" or next_action == "submitted":
+            if submitted_once and (page_type == "submitted" or next_action == "submitted"):
                 # AI classification is a hint, never submission proof.  Require
                 # the deterministic success detector to confirm the live page.
                 evidence = self.success_evidence(submitted=submitted_once)
@@ -1003,21 +1004,6 @@ class GenericAdapter(ATSAdapter):
                         metadata={"success_score": evidence.score, "success_reasons": evidence.reasons},
                     )
                 print("[SUBMIT-VERIFY] AI submitted hint ignored; success evidence yok.")
-
-            # Success detection reads body text + extracts fields.  Do not pay
-            # that cost while an obvious live application form is in front of us.
-            # Submission is still verified after actual Continue/Submit actions.
-            if not obvious_form:
-                evidence = self.success_evidence(submitted=submitted_once)
-            else:
-                evidence = None
-            if evidence is not None and evidence.confirmed:
-                return SubmissionResult(
-                    "SUBMITTED",
-                    "Başarı ekranı doğrulandı.",
-                    confirmation=evidence.confirmation,
-                    metadata={"success_score": evidence.score, "success_reasons": evidence.reasons},
-                )
 
             print(f"    {self.name} adım {step}: {self.page.url}")
             # Adapter hook: a step may open on a screen only that ATS knows how
@@ -1128,6 +1114,24 @@ class GenericAdapter(ATSAdapter):
                 self.mark_progress()
                 continue
 
+            # A chat/search field does not turn an advert into an application.
+            # Navigate landing/route pages before invoking any field writer,
+            # upload probe, coverage audit or submission gate. Apply can lead
+            # through several sites, so this applies on every step, not just 1.
+            if not obvious_form and not supervisor_form_ready and not form_started:
+                starter = self.find_application_starter()
+                if starter is not None and not self._starter_is_inside_active_form(starter):
+                    label = self._action_label(starter)
+                    obs.event("form.entry_transition", step=step, label=label,
+                              url=str(self.page.url))
+                    print(f"      [ENTRY] başvuru formuna geçiliyor: {label}")
+                    self.click_application_starter_fast(starter, f"{self.name} entry {step}")
+                    continue
+                raise ManualCheckpoint(
+                    "Başvuru formu henüz açılmadı; güvenilir giriş aksiyonu bulunamadı.",
+                    code="application_entry_not_found",
+                )
+
             # Some ATS pages render the personal-information controls only after
             # a lazy "Upload Resume" widget is activated (or after hydration a
             # moment after navigation).  Handle that before declaring the page
@@ -1225,6 +1229,9 @@ class GenericAdapter(ATSAdapter):
                 f for f in fields_before
                 if f.kind != "hidden" and not re.search(r"cookie|newsletter|marketing", f.label or "", re.I)
             ]
+            qualified_form = bool(substantive_before) and (obvious_form or supervisor_form_ready)
+            if qualified_form:
+                form_started = self._application_form_started = True
 
             _fill_t0 = time.perf_counter()
             filled = self.form.fill_visible_form(initial_fields=fields_before)
@@ -1401,7 +1408,7 @@ class GenericAdapter(ATSAdapter):
                 str(final_audit.get("status") or "").casefold() == "fix"
                 and (final_audit.get("blockers") or final_audit.get("failed_repairs"))
             )
-            ai_final_gate = not concrete_ai_blocker
+            ai_final_gate = form_started and not concrete_ai_blocker
 
             self.check_cancelled()
             action_t0 = time.perf_counter()
@@ -1436,7 +1443,7 @@ class GenericAdapter(ATSAdapter):
                     )
                     self.mark_progress()
                     if ai_click.get("final_submit") and ai_submit_before is not None:
-                        submitted_once = True
+                        submitted_once = self._submission_attempted = True
                         evidence = self.wait_for_submission_outcome(
                             ai_submit_before,
                             timeout_seconds=float(
@@ -1551,7 +1558,14 @@ class GenericAdapter(ATSAdapter):
                 field for field in substantive_before
                 if field.kind != "file" and not self._is_page_language_selector(field)
             ]
-            submit_like = hard_submit or (apply_like and bool(answer_bearing_before))
+            submit_like = form_started and (
+                hard_submit or (apply_like and qualified_form and bool(answer_bearing_before))
+            )
+            if hard_submit and not form_started:
+                raise ManualCheckpoint(
+                    "Başvuru formu işlenmeden final gönderim yapılamaz.",
+                    code="submit_before_application_form",
+                )
             if apply_like and not hard_submit and not answer_bearing_before:
                 print(
                     f"      [PRE-FORM] '{label[:40]}' bir gönderim değil; bu sayfa "
@@ -1616,8 +1630,6 @@ class GenericAdapter(ATSAdapter):
                 # by the user before any Submit click is attempted.
                 self.check_security()
             submit_before = self._snapshot() if submit_like else None
-            if submit_like:
-                submitted_once = True
             # WHAT THE EMPLOYER IS ABOUT TO RECEIVE.
             #
             # Everything after this click is either a new step or a sent
@@ -1628,6 +1640,9 @@ class GenericAdapter(ATSAdapter):
             # ✓ (see "The log is not the page").
             self._capture_before_transition(label, step, final=submit_like)
             self.click_and_wait(action, f"{self.name} step {step}")
+            if submit_like:
+                submitted_once = self._submission_attempted = True
+                obs.event("apply.submit_attempted", step=step, label=label)
 
             if submit_like and submit_before is not None:
                 # Submit may reveal a reCAPTCHA/hCaptcha/Turnstile/slider puzzle
@@ -1721,8 +1736,8 @@ class GenericAdapter(ATSAdapter):
                 # job hanging forever.  Preserve lower confidence in metadata.
                 if evidence.probable and "visible_error" not in evidence.reasons:
                     return SubmissionResult(
-                        "SUBMITTED",
-                        "Başvuru gönderimi yüksek olasılıkla tamamlandı (probable confirmation).",
+                        "UNCONFIRMED",
+                        "Gönderim denendi; başarı kanıtı henüz yeterli değil.",
                         confirmation=evidence.confirmation,
                         metadata={
                             "success_score": evidence.score,

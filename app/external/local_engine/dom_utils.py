@@ -31,26 +31,6 @@ def iter_scopes(page: Page) -> list[Page | Frame]:
     return scopes
 
 
-def _variants(locator: Locator) -> list[str]:
-    values: list[str] = []
-    for getter in (
-        lambda: locator.inner_text(timeout=500),
-        lambda: locator.get_attribute("aria-label"),
-        lambda: locator.get_attribute("title"),
-        lambda: locator.get_attribute("value"),
-        lambda: locator.get_attribute("name"),
-    ):
-        try:
-            value = getter()
-        except Exception:
-            value = None
-        if value:
-            cleaned = re.sub(r"\s+", " ", str(value)).strip()
-            if cleaned and cleaned not in values:
-                values.append(cleaned)
-    return values
-
-
 def _compile_patterns(patterns: str | Pattern[str] | Iterable[str | Pattern[str]]) -> list[Pattern[str]]:
     if isinstance(patterns, (str, re.Pattern)):
         patterns = [patterns]

@@ -329,9 +329,6 @@ class ProgressFingerprint:
             self.state_signature,
         )
 
-    def changed_from(self, other: "ProgressFingerprint") -> bool:
-        return self.as_tuple() != other.as_tuple()
-
 
 @dataclass(slots=True)
 class ViewportGeometry:
@@ -466,10 +463,6 @@ class AIAction:
     y: float = 0.0
     canonical_question_key: str = ""
     reason: str = ""
-
-    @property
-    def is_mutating(self) -> bool:
-        return self.action in MUTATING_ACTIONS
 
     @property
     def is_terminal(self) -> bool:

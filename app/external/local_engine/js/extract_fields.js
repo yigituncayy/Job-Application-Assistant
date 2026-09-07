@@ -990,7 +990,30 @@
 
               // Radio groups are grouped by native name first, then by nearest fieldset/group.
               const radioGroups = new Map();
+              // A STYLED ICON IS NOT A SECOND CHOICE.
+              //
+              // Jobvite writes every option as
+              //   <label><i role="checkbox" aria-checked=""></i><input type="checkbox">Yes</label>
+              // The <i> is only the tick mark, but it carries a role and its
+              // own aria-checked, so it was collected as a control in its own
+              // right. Every Yes/No question arrived as four controls instead
+              // of two, and the sponsorship question came out as TWO fields:
+              // the real inputs, plus a phantom group built from the icons
+              // alone. The phantom had no writable control, so filling it
+              // failed with "Alan DOM'dan kayboldu" and stopped the run.
+              //
+              // A node that CONTAINS the native input is the option wrapper,
+              // not decoration -- that shape is already handled below by
+              // skipping the inner input, and must keep working.
+              const mirrorsNativeControl = node => {
+                if (!node || node.matches('input')) return false;
+                if (node.querySelector?.('input[type="radio"],input[type="checkbox"]')) return false;
+                const row = node.closest('label') || node.parentElement;
+                return Boolean(row?.querySelector('input[type="radio"],input[type="checkbox"]'));
+              };
+
               for (const radio of document.querySelectorAll('input[type="radio"], [role="radio"]')) {
+                if (mirrorsNativeControl(radio)) continue;
                 // A styled ARIA option can wrap its native input. They are one
                 // choice, not two groups that overwrite the same container key.
                 if (radio.matches('input[type="radio"]') && radio.parentElement?.closest('[role="radio"]')) continue;
@@ -1144,6 +1167,7 @@
               // or a common non-empty name. This avoids combining unrelated consent boxes.
               const checkboxGroups = new Map();
               for (const checkbox of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) {
+                if (mirrorsNativeControl(checkbox)) continue;
                 if (!choiceVisible(checkbox)) continue;
                 const explicitGroup = checkbox.closest('fieldset, [role="group"]');
                 const name = checkbox.getAttribute('name') || '';

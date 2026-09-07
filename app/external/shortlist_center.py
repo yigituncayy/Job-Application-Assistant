@@ -460,16 +460,6 @@ class ShortlistCenter:
             except Exception as exc:
                 print(f"Queue hatası: {exc}")
 
-    def _job_specific_profile(self, job: dict[str, Any], details_text: str) -> dict[str, Any]:
-        values = shortlist_profile_values(
-            location=str(job.get("location") or ""),
-            form_text=details_text,
-            policy=self.config.get("salary_policy", {}),
-        )
-        if values:
-            self._a().update_application_questions(**values)
-        return values
-
     def _restore_profile(self) -> None:
         salary = str(self.config.get("shortlist", {}).get("global_default_salary", 45000))
         self._a().update_application_questions(
@@ -560,16 +550,6 @@ class ShortlistCenter:
             summary = " | ".join(f"{k}:{v}" for k, v in sorted(counts.items())) or "queue boş"
             print(f"Server queue sync: {len(records)} job | {summary}")
         return records
-
-    def _record_for_local_job(self, job: dict[str, Any], records: list[QueueRecord]) -> QueueRecord | None:
-        sid = str(job.get("shortlist_id") or "")
-        url = str(job.get("url") or "")
-        for record in records:
-            if sid and record.queue_id == sid:
-                return record
-            if url and record.url and record.url.rstrip("/") == url.rstrip("/"):
-                return record
-        return None
 
     def _server_ready_records(self, records: list[QueueRecord]) -> list[QueueRecord]:
         return [r for r in records if self._server_record_state(r) == "PREFILLED"]

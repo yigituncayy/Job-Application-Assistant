@@ -6,6 +6,7 @@ metadata. Never drains the backlog. Manual checkpoints stay visible for review.
 from __future__ import annotations
 
 import argparse
+import time
 import base64
 import json
 import sys
@@ -62,6 +63,17 @@ def main() -> None:
         print(f"[LIVE-CAPTURE] {stem.with_suffix('.png')}", flush=True)
 
     original_fill = FormEngine.fill_visible_form
+    for method_name in ("_clear_obvious_semantic_corruption", "_clear_stale_current_employment_values", "_select_scope", "_write_target_identity_ok"):
+        original_method = getattr(FormEngine, method_name)
+        def measured(self, *a, _method=original_method, _name=method_name, **kw):
+            started = time.perf_counter()
+            print(f"[LIVE-CALL] {_name}", flush=True)
+            result = _method(self, *a, **kw)
+            print(f"[LIVE-TIME] {_name} {time.perf_counter()-started:.3f}s", flush=True)
+            if _name == "_write_target_identity_ok" and not result:
+                print("[LIVE-IDENTITY]", a[1], a[0].evaluate("e => ({id:e.id,label:e.getAttribute('aria-label'),html:e.outerHTML})"), flush=True)
+            return result
+        setattr(FormEngine, method_name, measured)
 
     def observed_fill(form, *a, **kw):
         capture(form.page, "before_form")
