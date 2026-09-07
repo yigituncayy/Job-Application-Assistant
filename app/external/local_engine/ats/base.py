@@ -9,6 +9,7 @@ from playwright.sync_api import Page
 
 from ..probe import (
     application_form_open,
+    find_application_starter as probe_application_starter,
     starter_inside_active_form,
 )
 from ..action_words import (
@@ -390,6 +391,16 @@ class ATSAdapter(ABC):
             prefer_bottom=True,
             skip_navigation=True,
         )
+        if candidate is None:
+            # `find_clickable` reads the light DOM. A component-based ATS keeps
+            # its buttons inside shadow roots, so on those pages this finder
+            # reported "no way in" while the CTA was on screen. The deep probe
+            # sees them, and refuses third-party channels and site furniture by
+            # the same vocabulary this exclude list uses.
+            deep_candidate, deep_label, _scan = probe_application_starter(self.page)
+            if deep_candidate is not None:
+                print(f"      [ENTRY] shadow DOM giriş aksiyonu: {deep_label[:60]}")
+                candidate = deep_candidate
         if candidate is None or self._starter_is_inside_active_form(candidate):
             return None
         try:
