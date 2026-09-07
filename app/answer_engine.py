@@ -532,6 +532,16 @@ def find_option(answer: str, options: list[str]) -> str | None:
     return exact[match[0]] if match else None
 
 
+#: Recorded facts a form may spell its own way. Each group is one fact.
+DEMOGRAPHIC_SYNONYMS: tuple[tuple[str, ...], ...] = (
+    ("Heterosexual", "Straight", "Heterosexual/Straight", "Straight/Heterosexual",
+     "Heterosexual (straight)", "Straight (heterosexual)",
+     "Heterosexual or straight"),
+    ("Male", "Man", "M"),
+    ("Female", "Woman", "F"),
+)
+
+
 def ethnic_origin_option(stated: str, options: list[str]) -> str | None:
     """A Hispanic/Latino question answered from the recorded race or ethnicity.
 
@@ -2587,6 +2597,17 @@ class AnswerEngine:
           "family member close friend", "relative who works"),
          ("related_to_employee",)),
         (("pronoun",), ("pronouns",)),
+        # These three come BEFORE gender on purpose. "Transgender" and
+        # "gender identity" both contain the word "gender", so the gender row
+        # used to claim them and answer "Male" -- which no Yes/No transgender
+        # question can take, and the form fell through to a decline.
+        (("sexual orientation", "orientation sexuelle", "orientacion sexual",
+          "sexuelle orientierung", "seksuele gerichtheid", "cinsel yonelim"),
+         ("sexual_orientation",)),
+        (("transgender", "trans gender"), ("transgender",)),
+        (("lgbt", "lgbtq", "lgbtq+", "lgbtqia"), ("lgbtq",)),
+        (("gender identity", "identify your gender", "gender you identify"),
+         ("gender_identity", "gender")),
         (("gender", "sex"), ("gender", "sex")),
     )
 
@@ -2608,6 +2629,13 @@ class AnswerEngine:
                     swapped = re.sub(re.escape(src), dst, text, flags=re.I)
                     if swapped != text and swapped not in out:
                         out.append(swapped)
+        # One fact, several house spellings. A form that lists only "Straight"
+        # cannot be answered by the word "Heterosexual" and would take the
+        # decline instead.
+        for group in DEMOGRAPHIC_SYNONYMS:
+            if normalize_text(raw) in {normalize_text(x) for x in group}:
+                out.extend(x for x in group if x not in out)
+                break
         return tuple(out)
 
     @classmethod

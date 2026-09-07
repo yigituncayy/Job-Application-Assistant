@@ -579,3 +579,57 @@ def test_external_engine_answers_ethnic_origin_too():
     )
     assert plan is not None
     assert plan["value"] == "Not Hispanic/Latino"
+
+
+@pytest.mark.parametrize("label,options,expected", [
+    ("What is your sexual orientation?",
+     ["Heterosexual/Straight", "Gay or Lesbian", "Bisexual", "I decline to say"],
+     "Heterosexual/Straight"),
+    # A form that lists only the other spelling of the same fact.
+    ("Sexual Orientation",
+     ["Straight", "Gay", "Lesbian", "Bisexual", "Prefer not to say"],
+     "Straight"),
+    # "Transgender" and "gender identity" both contain the word "gender": the
+    # gender row used to claim them and answer "Male".
+    ("Do you identify as transgender?", ["Yes", "No", "I decline to say"], "No"),
+    ("Gender Identity", ["Male", "Female", "Non-binary", "I decline to say"], "Male"),
+    ("Do you identify as a member of the LGBTQ+ community?",
+     ["Yes", "No", "I decline to say"], "No"),
+])
+def test_self_identification_never_declines_a_recorded_fact(label, options, expected):
+    from app.answer_engine import AnswerEngine
+
+    assert AnswerEngine._stated_demographic_answer(label, options) == expected
+
+
+@pytest.mark.parametrize("label,options,expected", [
+    ("What is your sexual orientation?",
+     ["Heterosexual/Straight", "Gay or Lesbian", "Bisexual", "I decline to say"],
+     "Heterosexual/Straight"),
+    ("Sexual Orientation",
+     ["Straight", "Gay", "Lesbian", "Bisexual", "Prefer not to say"],
+     "Straight"),
+    ("Do you identify as transgender?", ["Yes", "No", "I decline to say"], "No"),
+    ("Gender Identity", ["Male", "Female", "Non-binary", "I decline to say"], "Male"),
+])
+def test_external_self_identification_never_declines_either(label, options, expected):
+    import json
+    from types import SimpleNamespace
+
+    from app.external.local_engine.ai.form_agent_v2 import (
+        classify_intent,
+        plan_from_profile_object,
+    )
+
+    raw = json.loads(Path("app/external/profile.json").read_text(encoding="utf-8"))
+    profile = SimpleNamespace(
+        personal=dict(raw["personal"]), preferences=dict(raw["preferences"])
+    )
+    intent = classify_intent(
+        label, "Voluntary self identification", kind="select", options=options
+    )
+    plan = plan_from_profile_object(
+        intent, options=options, profile=profile, job=None, required=True,
+        question=label, profile_data=raw, kind="select",
+    )
+    assert plan is not None and plan["value"] == expected
