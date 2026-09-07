@@ -30,6 +30,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ...action_words import is_next
 from ...exceptions import ManualCheckpoint
 from ...models import SubmissionResult
 from ..... import obs

@@ -1,0 +1,193 @@
+"""Pressing it, and finding out what happened.
+
+The click is the point of no return for a step: every locator read before it is
+stale afterwards, and a final Submit cannot be re-examined at all.  So the last
+thing before the press is a full-page capture of what the employer is about to
+receive -- that record is how three wrong answers were found that the log had
+reported as OK.
+
+After a final Submit there are four possible worlds, checked in the order that
+costs least to be wrong about:
+
+1. the server rendered a validation error -> focus it, repair, stay on the
+   step. Never press Submit again against a form the server just rejected;
+2. a challenge mounted over the form -> the applicant owns the tab;
+3. success is confirmed -> done, with the evidence recorded;
+4. nothing conclusive -> re-enter once so conditional fields can hydrate,
+   without hammering the button.
+
+The error poll breaks the moment the page navigates or the form empties: a
+submit that worked has no error to find, and waiting out the full loop cost a
+second and a half of sleeping plus eight security scans on every successful
+application.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..... import obs
+from ...exceptions import ManualCheckpoint
+from ...models import SubmissionResult
+from .outcome import PhaseResult, carry_on, restart
+
+NAME = "submit"
+
+
+def applies(run: Any) -> bool:
+    """A control was chosen and classified; press it."""
+    return run.action is not None
+
+
+def execute(run: Any) -> PhaseResult | SubmissionResult:
+    adapter = run.adapter
+    action = run.action
+    step = run.step
+    if run.submit_like:
+        # Pre-step CAPTCHA checks are deliberately deferrable while the
+        # application is being filled. At the final action boundary the
+        # challenge becomes authoritative again and must be completed
+        # by the user before any Submit click is attempted.
+        adapter.check_security()
+    submit_before = adapter._snapshot() if run.submit_like else None
+    # WHAT THE EMPLOYER IS ABOUT TO RECEIVE.
+    #
+    # Everything after this click is either a new step or a sent
+    # application, and neither can be re-examined afterwards. One
+    # full-page shot of the finished form is the only record of what
+    # was actually on screen at the moment it left -- and reading it
+    # is how three wrong answers were found that the log reported as
+    # ✓ (see "The log is not the page").
+    adapter._capture_before_transition(run.action_label, step, final=run.submit_like)
+    adapter.click_and_wait(action, f"{adapter.name} step {step}")
+    if run.submit_like:
+        run.submitted_once = adapter._submission_attempted = True
+        obs.event("apply.submit_attempted", step=step, label=run.action_label)
+
+    if run.submit_like and submit_before is not None:
+        # Submit may reveal a reCAPTCHA/hCaptcha/Turnstile/slider puzzle
+        # while leaving every original form field mounted. Stop before
+        # validation scans or another loop can click Submit again.
+        adapter.check_security()
+        # V68 POST-SUBMIT VALIDATION INTERRUPT.  Server-rendered errors
+        # are authoritative and frequently appear before any URL/state
+        # transition. Detect them immediately (across top document and
+        # frames), focus their target controls, and re-run ordered fill
+        # instead of waiting for a long confirmation timeout or pressing
+        # Submit again against the same invalid form.
+        post_click_issues: list[str] = []
+        # This loop exists to catch a server-rendered rejection, and
+        # it breaks the moment one appears. When the submit actually
+        # WORKED there is nothing to find, so it used to run all eight
+        # turns - 1.4 s of sleeping plus eight security scans on every
+        # successful application. A navigation or an emptied form is
+        # proof the submit went through, so stop waiting for an error
+        # that cannot arrive.
+        before_url = str(getattr(submit_before, "url", "") or "")
+        for _ in range(8):
+            adapter.page.wait_for_timeout(180)
+            adapter.check_security()
+            try:
+                post_click_issues = adapter.form.validation_required_issues_all_scopes()
+            except Exception:
+                post_click_issues = []
+            if post_click_issues:
+                break
+            try:
+                moved = before_url and str(adapter.page.url or "") != before_url
+                emptied = not adapter.form.extract_fields()
+            except Exception:  # noqa: BLE001 - keep waiting if unsure
+                moved = emptied = False
+            if moved or emptied:
+                break
+        if not post_click_issues:
+            # One full hard-gate pass catches native invalid controls
+            # that do not render explicit text. Avoid doing this heavy
+            # scan eight times while a success page is still loading.
+            post_click_issues = adapter.form.hard_required_dom_issues()
+        if post_click_issues:
+            print(
+                "      [VALIDATION-INTERRUPT] server rejected submit: "
+                + ", ".join(post_click_issues[:12])
+            )
+            try:
+                focused = adapter.form.activate_validation_targets()
+                if focused:
+                    print(f"      [VALIDATION-INTERRUPT] focused/scrolled targets={focused}")
+                    adapter.page.wait_for_timeout(120)
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "run")
+            try:
+                repaired = adapter.form.fill_visible_form(max_fields=32)
+                if repaired:
+                    print(f"      [VALIDATION-INTERRUPT] deterministic repaired={repaired}")
+                    adapter.mark_progress()
+            except ManualCheckpoint:
+                raise
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "run")
+            remaining = adapter.form.hard_required_dom_issues()
+            if remaining:
+                raise ManualCheckpoint(
+                    "Submit sonrası doğrulama hataları: "
+                    + ", ".join(remaining[:12]),
+                    code="hard_required_fields_remaining",
+                )
+            return restart('gönderim sonrası sayfa yeniden okunacak')
+
+        evidence = adapter.wait_for_submission_outcome(
+            submit_before,
+            timeout_seconds=float(
+                adapter.config.get("runtime", "post_submit_confirmation_seconds", 24)
+            ),
+        )
+        if evidence.confirmed:
+            return SubmissionResult(
+                "SUBMITTED",
+                "Başvuru gönderildi ve çoklu başarı sinyaliyle doğrulandı.",
+                confirmation=evidence.confirmation,
+                metadata={
+                    "success_score": evidence.score,
+                    "success_reasons": evidence.reasons,
+                },
+            )
+        # A final-submit click that leads to a closed confirmation popup
+        # or a convincing state transition should not leave the whole
+        # job hanging forever.  Preserve lower confidence in metadata.
+        if evidence.probable and "visible_error" not in evidence.reasons:
+            return SubmissionResult(
+                "UNCONFIRMED",
+                "Gönderim denendi; başarı kanıtı henüz yeterli değil.",
+                confirmation=evidence.confirmation,
+                metadata={
+                    "success_score": evidence.score,
+                    "success_reasons": evidence.reasons,
+                    "confidence": "probable",
+                },
+            )
+        # If the form rejected the submit, first repair mandatory
+        # consent/terms checkboxes exposed by the validation state, then
+        # loop so conditional fields can be processed in DOM order.
+        repaired_consents = adapter.form.accept_required_consents()
+        if repaired_consents:
+            print(f"      ✓ validation consent repaired: {repaired_consents}")
+            adapter.mark_progress()
+
+        # V64 VALIDATION INTERRUPT: never hammer Submit after the server
+        # has already rejected the form. Re-read the rendered validation
+        # state immediately and hand the blocker to the active page AI.
+        # This is critical for ATSs such as Ashby where required custom
+        # radios/comboboxes are revealed only AFTER the first submit.
+        post_submit_issues = adapter.form.hard_required_dom_issues()
+        if post_submit_issues:
+            raise ManualCheckpoint(
+                "Submit sonrası doğrulama hataları: "
+                + ", ".join(post_submit_issues[:12]),
+                code="hard_required_fields_remaining",
+            )
+        # No concrete validation blocker was rendered. Re-enter once so
+        # conditional fields/navigation can hydrate, but do not blindly
+        # click Submit in a tight loop.
+        return restart('gönderim sonrası sayfa yeniden okunacak')
+
+    return carry_on()

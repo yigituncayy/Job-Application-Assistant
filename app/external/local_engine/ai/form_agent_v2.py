@@ -12,6 +12,8 @@ import re
 import unicodedata
 from typing import Any, Iterable
 
+from .... import obs
+
 
 def normalize_text(value: Any) -> str:
     """Small dependency-free normalizer used by the semantic layer."""

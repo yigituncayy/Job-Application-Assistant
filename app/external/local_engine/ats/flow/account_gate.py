@@ -1,0 +1,84 @@
+"""Is this an account wall, or a form with a password box on it?
+
+The distinction decides who owns the page, and getting it wrong loses the
+application either way.
+
+Career landing pages expose harmless Sign in / Create account links in headers
+and footers; treating those as a mandatory auth gate produced false
+account_gate_unknown skips on pages that had no wall at all.  And
+SuccessFactors-style ATSs put registration controls ABOVE the applicant form,
+so a password alone must not hand the whole page to AccountFlow while resume,
+address and salary questions sit beside it.
+
+Structure outranks the classifier here: a provider outage, or a model that
+calls the registration page an application form, must not bypass deterministic
+account creation.  The expensive structural crawler is only run when the live
+DOM actually shows password controls or the classifier explicitly says auth --
+on a large careers page it can walk hundreds of controls before the first field
+is filled and look like a frozen process.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from ...probe import mixed_application_surface
+from .outcome import PhaseResult, carry_on, restart
+
+NAME = "account_gate"
+
+
+def applies(run: Any) -> bool:
+    return True
+
+
+def execute(run: Any) -> PhaseResult:
+    adapter = run.adapter
+    # Account/login handling belongs after the landing Apply/Start action.
+    # Career landing pages often expose harmless Sign in/Create account
+    # links in headers/footers; treating them as mandatory auth before the
+    # real application opens caused false account_gate_unknown skips.
+    account_state = run.page_type in {"account_login", "google_oauth"} or run.next_action in {
+        "handle_account", "google_oauth", "login"
+    }
+    mixed_surface = (
+        run.state.mixed_surface or mixed_application_surface(adapter.page)
+    )
+    should_probe_account = account_state and not mixed_surface
+    if mixed_surface and account_state:
+        print("[FORM-OWNERSHIP] mixed registration/application page; form engine retained")
+    # Password/retype/registration structure is stronger evidence than
+    # an AI page label. A provider outage or a supervisor mistakenly
+    # calling the registration page "application_form" must not bypass
+    # deterministic account creation. `_looks_like_account_gate` is
+    # already guarded against harmless header Sign-in links.
+    # V65: never run the expensive structural account crawler on an
+    # already-recognized application form unless the live DOM actually
+    # exposes password controls (or the supervisor explicitly says auth).
+    # On large career pages this probe could crawl hundreds of controls
+    # before the first field fill and look like a frozen process.
+    structural_account_gate = False
+    should_structural_account_probe = bool(
+        account_state or run.state.passwords > 0
+    ) and not mixed_surface
+    if should_structural_account_probe:
+        _account_probe_t0 = time.perf_counter()
+        try:
+            structural_account_gate = adapter.account_flow._looks_like_account_gate()
+        except Exception:
+            structural_account_gate = False
+        _account_probe_ms = int((time.perf_counter() - _account_probe_t0) * 1000)
+        if _account_probe_ms >= 400:
+            print(f"[PERF] structural account probe: {_account_probe_ms}ms")
+    if structural_account_gate:
+        should_probe_account = True
+    elif not should_probe_account and not run.supervisor_says_form:
+        should_probe_account = False
+    if should_probe_account and adapter.account_flow.handle_if_needed(adapter.click_and_wait):
+        adapter.stage = "account_gate"
+        print("      -> account/login gate handled")
+        adapter.mark_progress()
+        return restart('hesap/giriş kapısı işlendi')
+
+    return carry_on()

@@ -3252,7 +3252,8 @@ class RecoveryCoordinator:
 
             # ---- 3. RecoveryAgent ----------------------------------------
             return self._run_agent(
-                observer, executor, record, request, adapter_can_resume, report
+                observer, executor, record, request, adapter_can_resume, report,
+                form=form,
             )
         except Exception as exc:  # noqa: BLE001
             report.outcome = "ERROR"
@@ -3361,6 +3362,7 @@ class RecoveryCoordinator:
         request: RecoveryRequest,
         adapter_can_resume: Callable[[], bool] | None,
         report: RecoveryReport,
+        form: Any = None,
     ) -> RecoveryReport:
         router = TaskRouter(self.config, self.budget)
         factory = build_provider_factory(self.config, self._transport)

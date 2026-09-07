@@ -1,0 +1,131 @@
+"""What kind of page is this, when the structure does not already say?
+
+A page whose structure proves it is a form never reaches here: the deterministic
+verdict is asserted directly and the network request is not made.  That is the
+point of the phase -- on a healthy application the classifier is never called at
+all, and it used to be called on every single step.
+
+When it IS called, its answer is a hint and never proof:
+
+* a "security" label is checked against the live widget/token state, because
+  vendors leave the challenge copy mounted after a solved token;
+* a "submitted" label is checked against the success detector, because a model
+  reading a thank-you banner is not evidence that the application was sent;
+* a named Apply target is bound back to a real, allowlisted clickable, and the
+  same third-party and site-furniture vetoes apply to it as to any other entry.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from ..... import obs
+from ...models import SubmissionResult
+from .outcome import PhaseResult, carry_on
+
+NAME = "supervisor"
+
+
+def applies(run: Any) -> bool:
+    """Always: either it asserts the structural verdict, or it asks."""
+    return True
+
+
+def execute(run: Any) -> PhaseResult | SubmissionResult:
+    adapter = run.adapter
+    obvious_form = run.state.form_is_ready
+    step = run.step
+    if obvious_form:
+        # The successful starter click itself is evidence that a landing
+        # overlay did not block us.  Defer heavyweight cookie/security
+        # scans until deterministic form processing actually reports a
+        # problem.  Field/submit validation still catches real blockers.
+        run.supervisor = {
+            "page_type": "application_form",
+            "next_action": "run_form",
+            "target_text": "",
+            "confidence": 1.0,
+            "deterministic": True,
+        }
+        if run.starter_clicked:
+            print(
+                "[PERF] form visible -> AI supervisor BYPASSED; "
+                "deterministic fill starts immediately"
+            )
+    else:
+        _precheck_t0 = time.perf_counter()
+        adapter._handle_cookie_banner_once()
+        adapter.check_security(defer_if_form_unfinished=True)
+        precheck_ms = int((time.perf_counter()-_precheck_t0)*1000)
+        if precheck_ms >= 250:
+            print(f"[PERF] landing cookie/security precheck: {precheck_ms}ms")
+        run.supervisor = adapter.supervisor_state()
+    adapter.stage = run.page_type or adapter.stage
+
+    # AI sometimes correctly identifies a localized CTA that is not in
+    # our built-in language table (e.g. German "Anwenden").  Previously
+    # that target was logged and ignored.  Bind the visible target text
+    # back to an allowlisted clickable in one DOM pass and execute it.
+    if (
+        step == 1
+        and not run.starter_clicked
+        and run.page_type == "landing"
+        and run.next_action == "click_apply"
+        and str(run.supervisor.get("target_text") or "").strip()
+    ):
+        ai_target = adapter.find_supervisor_target_fast(str(run.supervisor.get("target_text") or ""))
+        if ai_target is not None and not adapter._starter_is_inside_active_form(ai_target):
+            ai_label = adapter._action_label(ai_target)
+            ai_t0 = time.perf_counter()
+            try:
+                adapter.click_application_starter_fast(
+                    ai_target, f"{adapter.name} supervisor application starter"
+                )
+                run.starter_clicked = True
+                print(
+                    f"      -> AI target FAST: {ai_label or run.supervisor.get('target_text') or 'Apply'} "
+                    f"({int((time.perf_counter()-ai_t0)*1000)}ms)"
+                )
+                if adapter._fast_visible_application_field_count() >= 1:
+                    run.classify_as_form("ai_target_revealed_controls")
+            except Exception as exc:
+                print(f"      ! AI target click fallback: {type(exc).__name__}: {exc}")
+    if run.page_type == "security_manual" or run.next_action == "manual_security":
+        # Page text such as VERIFY is not CAPTCHA proof.  Vendors keep
+        # it mounted after a successful token, so let the deterministic
+        # widget/token checker decide. It raises for a live challenge
+        # and returns for a solved or safely deferred inline challenge.
+        adapter.check_security(defer_if_form_unfinished=True)
+        run.classify_as_form("security_hint_overridden")
+        run.supervisor["security_hint_overridden"] = True
+        print(
+            "      [SECURITY-PROOF] AI security hint rejected; "
+            "live widget/token state permits form processing"
+        )
+    if run.submitted_once and (run.page_type == "submitted" or run.next_action == "submitted"):
+        # AI classification is a hint, never submission proof.  Require
+        # the deterministic success detector to confirm the live page.
+        evidence = adapter.success_evidence(submitted=run.submitted_once)
+        if evidence.confirmed:
+            return SubmissionResult(
+                "SUBMITTED",
+                "Başarı ekranı doğrulandı.",
+                confirmation=evidence.confirmation,
+                metadata={"success_score": evidence.score, "success_reasons": evidence.reasons},
+            )
+        print("[SUBMIT-VERIFY] AI submitted hint ignored; success evidence yok.")
+
+    print(f"    {adapter.name} adım {step}: {adapter.page.url}")
+    # Adapter hook: a step may open on a screen only that ATS knows how
+    # to get past (Workday's three-door apply screen, for one).
+    try:
+        adapter.before_step()
+    except Exception as _obs_exc:  # noqa: BLE001 - never block a step
+        obs.swallowed(_obs_exc, "before_step")
+    supervisor_form_ready = run.supervisor_says_form
+    if supervisor_form_ready:
+        adapter.stage = "application_form"
+        print(f"      -> AI supervisor: {run.page_type or run.next_action}; form işleniyor")
+
+    return carry_on()
