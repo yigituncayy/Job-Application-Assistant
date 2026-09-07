@@ -1931,6 +1931,39 @@ _SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 )
 
 
+def ethnic_origin_option(stated: str, options: list[str] | None) -> str | None:
+    """A Hispanic/Latino question answered from the recorded race or ethnicity.
+
+    A live form offered exactly "Hispanic/Latino", "Not Hispanic/Latino" and
+    "I decline to say". The record says White, which is neither spelling, so
+    the match failed and the decline was taken -- for a fact the applicant had
+    written down. The EEO race list ("White (Not Hispanic or Latino)", "Asian
+    (Not Hispanic or Latino)", ...) is NOT this question: there the race name
+    picks the row, so more than two Hispanic rows means this is not an
+    ethnic-origin pair.
+    """
+    rows = [(normalize_text(option), option) for option in options or []]
+    hispanic_rows = [
+        (text, original) for text, original in rows
+        if "hispanic" in text or "latino" in text or "latina" in text
+    ]
+    if not 1 <= len(hispanic_rows) <= 2:
+        return None
+    said = normalize_text(stated)
+    if not said:
+        return None
+    claims_hispanic = (
+        ("hispanic" in said or "latino" in said or "latina" in said)
+        and "not hispanic" not in said
+        and "non hispanic" not in said
+    )
+    for text, original in hispanic_rows:
+        negated = "not " in text or text.startswith("non ")
+        if claims_hispanic != negated:
+            return original
+    return None
+
+
 def _stated_spellings(value: str) -> tuple[str, ...]:
     """The recorded answer, plus the same sentence the other way round.
 
@@ -2363,6 +2396,8 @@ def policy_action(
                         choice = _leading_boolean_option(
                             options, wanted=lead in {"yes", "evet"}
                         )
+                if not choice:
+                    choice = ethnic_origin_option(stated, options)
                 if choice:
                     return {
                         "status": "planned", "intent": intent,
@@ -2412,6 +2447,8 @@ def policy_action(
                         choice = _leading_boolean_option(
                             options, wanted=lead in {"yes", "evet"}
                         )
+                if not choice:
+                    choice = ethnic_origin_option(stated, options)
                 if choice:
                     return {
                         "status": "planned", "intent": intent,

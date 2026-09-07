@@ -16,6 +16,8 @@ and each one failed somewhere different.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 
@@ -515,3 +517,65 @@ def test_no_skill_is_claimed_beyond_three_years():
         required=True,
     )
     assert engine._derive_experience_answer(threshold, 6.0) == "No"
+
+
+def test_ethnic_origin_is_answered_from_the_recorded_race():
+    """Live LinkedIn Easy Apply, 2026-09-07.
+
+    "Ethnic Origin*" offered Hispanic/Latino, Not Hispanic/Latino and "I
+    decline to say". The record says White -- neither spelling -- so the match
+    failed and the decline was taken for a fact the applicant had written down.
+    """
+    from app.answer_engine import AnswerEngine
+
+    options = ["Hispanic/Latino", "Not Hispanic/Latino", "I decline to say"]
+    assert AnswerEngine._stated_demographic_answer(
+        "Ethnic Origin*", options
+    ) == "Not Hispanic/Latino"
+
+    # The EEO race list is a different question: the race name picks the row.
+    eeo = [
+        "Hispanic or Latino",
+        "White (Not Hispanic or Latino)",
+        "Asian (Not Hispanic or Latino)",
+        "Two or More Races (Not Hispanic or Latino)",
+        "I decline to self-identify",
+    ]
+    assert AnswerEngine._stated_demographic_answer(
+        "Race/Ethnicity", eeo
+    ) == "White (Not Hispanic or Latino)"
+
+
+def test_external_engine_answers_ethnic_origin_too():
+    """The same question on an external ATS, planned without a token."""
+    import json
+    from types import SimpleNamespace
+
+    from app.external.local_engine.ai.form_agent_v2 import (
+        classify_intent,
+        plan_from_profile_object,
+    )
+
+    raw = json.loads(Path("app/external/profile.json").read_text(encoding="utf-8"))
+    profile = SimpleNamespace(
+        personal=dict(raw["personal"]), preferences=dict(raw["preferences"])
+    )
+    options = ["Hispanic/Latino", "Not Hispanic/Latino", "I decline to say"]
+    intent = classify_intent(
+        "Ethnic Origin*",
+        "Voluntary self identification Ethnic Origin",
+        kind="select",
+        options=options,
+    )
+    plan = plan_from_profile_object(
+        intent,
+        options=options,
+        profile=profile,
+        job=None,
+        required=True,
+        question="Ethnic Origin*",
+        profile_data=raw,
+        kind="select",
+    )
+    assert plan is not None
+    assert plan["value"] == "Not Hispanic/Latino"

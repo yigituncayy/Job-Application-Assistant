@@ -532,6 +532,39 @@ def find_option(answer: str, options: list[str]) -> str | None:
     return exact[match[0]] if match else None
 
 
+def ethnic_origin_option(stated: str, options: list[str]) -> str | None:
+    """A Hispanic/Latino question answered from the recorded race or ethnicity.
+
+    A live LinkedIn form offered exactly "Hispanic/Latino", "Not
+    Hispanic/Latino" and "I decline to say". The record says White, which is
+    neither spelling, so the match failed and the decline was taken -- for a
+    fact the applicant had written down. The EEO race list ("White (Not
+    Hispanic or Latino)", "Asian (Not Hispanic or Latino)", ...) is NOT this
+    question: there the race name picks the row, so more than two Hispanic
+    rows means this is not an ethnic-origin pair.
+    """
+    rows = [(normalize_text(option), option) for option in options or []]
+    hispanic_rows = [
+        (text, original) for text, original in rows
+        if "hispanic" in text or "latino" in text or "latina" in text
+    ]
+    if not 1 <= len(hispanic_rows) <= 2:
+        return None
+    said = normalize_text(stated)
+    if not said:
+        return None
+    claims_hispanic = (
+        ("hispanic" in said or "latino" in said or "latina" in said)
+        and "not hispanic" not in said
+        and "non hispanic" not in said
+    )
+    for text, original in hispanic_rows:
+        negated = "not " in text or text.startswith("non ")
+        if claims_hispanic != negated:
+            return original
+    return None
+
+
 class AnswerEngine:
     EXPERIENCE_MARKERS = (
         "experience",
@@ -2624,8 +2657,18 @@ class AnswerEngine:
                     # The recorded answer opens with the word that answers it.
                     lead = normalize_text(value).split(" ")[0]
                     if lead in {"yes", "no", "evet", "hayir"}:
-                        return find_option(lead, list(options))
-                    return None
+                        boolean = find_option(lead, list(options))
+                        if boolean:
+                            return boolean
+                    ethnic = ethnic_origin_option(value, list(options))
+                    if ethnic:
+                        return ethnic
+                    # A key that cannot be spelled in this form's words is not
+                    # the end of the topic: race and ethnicity are two records
+                    # and the form asks for one of them. Aborting here is what
+                    # sent "I decline to say" to a form the applicant had
+                    # already answered.
+                    continue
                 return value.strip()
         return None
 

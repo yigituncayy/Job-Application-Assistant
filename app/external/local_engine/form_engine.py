@@ -2634,6 +2634,7 @@ class FormEngine:
             from .ai.form_agent_v2 import (
                 _explicit_sensitive_answer,
                 _stated_spellings,
+                ethnic_origin_option,
             )
             from .ai.form_agent_v2 import find_option as _agent_find_option
 
@@ -2647,10 +2648,15 @@ class FormEngine:
             return False
         if not stated:
             return False
-        return any(
+        if any(
             _agent_find_option(spelling, options)
             for spelling in _stated_spellings(stated[0])
-        )
+        ):
+            return True
+        # "Ethnic Origin" offers Hispanic/Latino and its negation, and the
+        # record spells the fact "White" -- a preselected decline over an
+        # answer the applicant has given.
+        return bool(ethnic_origin_option(stated[0], options))
 
     def _field_effectively_answered(
         self,
