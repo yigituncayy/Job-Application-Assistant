@@ -37,9 +37,11 @@ from .local_engine.dom_utils import has_security_challenge
 from .local_engine.exceptions import (
     ApplicationTimeout,
     HotSkip,
+    LocationBlocked,
     ManualCheckpoint,
     SkipCurrentJob,
 )
+from .local_engine.location_block import LOCATION_BLOCK_STATUS, detect_location_block
 from .local_engine.models import JobContext
 from .local_engine.manual_security import (
     SECURITY_CHECKPOINT_CODES,
@@ -1618,6 +1620,26 @@ class LocalFallbackProcessor:
                 )
                 return False
 
+            # Coğrafi duvar: işveren ilanı değil BAŞVURUYU kilitlemiş olabilir
+            # ("Sorry, this job is not available in your location"). Sayfa daha
+            # açılırken görülür; adapter kurup iki tur recovery yakmanın anlamı
+            # yok. Kanıt sayfanın kendi cümlesidir, tahmin değil.
+            landing_block = detect_location_block(page)
+            if landing_block is not None:
+                memory_db.set_job_status(job_id, LOCATION_BLOCK_STATUS, landing_block.reason)
+                self.tracking_db.set_status(str(job_id), LOCATION_BLOCK_STATUS, landing_block.reason)
+                obs.event(
+                    "job.location_blocked",
+                    level="WARNING",
+                    kind=landing_block.kind,
+                    phrase=landing_block.phrase[:200],
+                    url=landing_block.url,
+                    stage="landing",
+                )
+                print(f"      ! Coğrafi ret: {landing_block.phrase}")
+                print("Local ilan atlandı: başvuru bu konuma kapalı.")
+                return False
+
             self._ai.start_job(job_id)
             max_technical = int(self.local_cfg.get("technical_retry_attempts", 2))
             manual_attempt = 0
@@ -2260,7 +2282,12 @@ class LocalFallbackProcessor:
                     continue
 
                 except SkipCurrentJob as exc:
-                    status = "LOCAL_TIMEOUT" if isinstance(exc, ApplicationTimeout) else "LOCAL_SKIPPED"
+                    if isinstance(exc, ApplicationTimeout):
+                        status = "LOCAL_TIMEOUT"
+                    elif isinstance(exc, LocationBlocked):
+                        status = LOCATION_BLOCK_STATUS
+                    else:
+                        status = "LOCAL_SKIPPED"
                     memory_db.set_job_status(job_id, status, str(exc))
                     self.tracking_db.set_status(job_id, status, str(exc))
                     print(f"Local ilan atlandı: {exc}")
@@ -2350,11 +2377,12 @@ class LocalFallbackProcessor:
                 print("\n[HOT-SKIP] Ctrl+C — external sekme kapatıldı, LinkedIn'e dönüldü; sıradaki ilana geçiliyor.")
             return False
         except SkipCurrentJob as exc:
+            skip_status = LOCATION_BLOCK_STATUS if isinstance(exc, LocationBlocked) else "LOCAL_SKIPPED"
             try:
-                memory_db.set_job_status(job_id, "LOCAL_SKIPPED", str(exc))
+                memory_db.set_job_status(job_id, skip_status, str(exc))
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_run_one")
-            self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", str(exc))
+            self.tracking_db.set_status(job_id, skip_status, str(exc))
             self._abort_external_page(page)
             print(f"\n[HOT-SKIP] {exc} — external sekme kapatıldı, LinkedIn'e dönüldü; sıradaki ilana geçiliyor.")
             return False

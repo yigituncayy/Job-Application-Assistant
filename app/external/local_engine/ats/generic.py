@@ -22,6 +22,11 @@ from ..action_words import (
 )
 from ..exceptions import ManualCheckpoint
 from ..models import SubmissionResult
+from ..probe import (
+    control_census,
+    find_application_starter as probe_application_starter,
+    mixed_application_surface,
+)
 from .... import obs
 
 
@@ -154,64 +159,36 @@ class GenericAdapter(ATSAdapter):
         return closed
 
     def _fast_application_starter(self):
-        """Find a landing Apply CTA while refusing header/legal/navigation links.
+        """Find a landing Apply CTA while refusing every look-alike.
 
-        The inherited generic finder was intentionally permissive.  On corporate
-        career pages with mega-menus that can target a header/nav control or a
-        visually nearby legal link.  This one-pass scorer only returns a real
-        visible application CTA outside navigation/footer chrome.
+        The scan itself lives in ``probe.starter``: it reads the composed tree,
+        so a component-based ATS is scanned like any other, and it judges each
+        candidate against the one shared vocabulary in ``action_words`` rather
+        than an inline list of vendor names.
+
+        Refusals are printed. When a run ends in ``application_entry_not_found``
+        the only useful question is what the page DID offer, and this is the
+        record of it.
         """
-        for scope in [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]:
-            try:
-                meta = scope.evaluate(
-                    r"""
-                    () => {
-                      document.querySelectorAll('[data-eaa-starter-v68]')
-                        .forEach(el=>el.removeAttribute('data-eaa-starter-v68'));
-                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
-                      const visible=el=>{
-                        if(!el) return false;
-                        const st=getComputedStyle(el), r=el.getBoundingClientRect();
-                        return st.display!=='none' && st.visibility!=='hidden'
-                          && Number(st.opacity||1)>0 && r.width>45 && r.height>22
-                          && !el.disabled && el.getAttribute('aria-disabled')!=='true';
-                      };
-                      const exact=/^(?:apply(?: now)?|apply for (?:this |the )?(?:job|position|role)|apply to this job|start application|apply manually|apply as guest|jetzt bewerben|bewerben|solliciteren|solliciteer(?: direct)?|postuler|candidati|candidatar|aplikuj|ansök|ansok|søk|sok)$/i;
-                      const broad=/(?:^|\b)(apply|application|bewerben|sollicit|postuler|candidat|aplikuj)(?:\b|$)/i;
-                      const bad=/(privacy|terms|legal|cookie|policy|job alert|share|indeed|linkedin|facebook|twitter|instagram|sign in|log in|login|contact us|learn more)/i;
-                      const nodes=[...document.querySelectorAll('button,a[href],[role="button"],[onclick],input[type="button"],input[type="submit"]')].filter(visible);
-                      let best=null,bestScore=-1,bestText='';
-                      for(const el of nodes){
-                        const text=clean(el.innerText||el.value||el.getAttribute('aria-label')||el.getAttribute('title'));
-                        if(!text || bad.test(text)) continue;
-                        if(!exact.test(text) && !broad.test(text)) continue;
-                        const href=clean(el.getAttribute('href')||'');
-                        // Login may be the legitimate destination of an explicit
-                        // Apply CTA. Judge auth links by their own action text.
-                        if(/privacy|terms|legal|cookie|policy|linkedin|facebook|twitter|instagram/i.test(href)) continue;
-                        let score=exact.test(text)?220:120;
-                        if(el.closest('nav,header,footer,[role="navigation"],[class*="menu" i],[class*="nav" i]')) score-=180;
-                        if(el.closest('main,[role="main"],[class*="job" i],[class*="career" i],[class*="vacan" i]')) score+=28;
-                        if(/apply|application|career|job/i.test(href)) score+=20;
-                        const r=el.getBoundingClientRect();
-                        if(r.width>120) score+=8;
-                        if(r.top>40 && r.top<innerHeight*1.4) score+=5;
-                        if(score>bestScore){best=el;bestScore=score;bestText=text;}
-                      }
-                      if(!best || bestScore<80) return {found:false};
-                      best.setAttribute('data-eaa-starter-v68','1');
-                      return {found:true,text:bestText,score:bestScore};
-                    }
-                    """
-                ) or {}
-                if not meta.get("found"):
-                    continue
-                loc = scope.locator('[data-eaa-starter-v68="1"]').first
-                if loc.count() and loc.is_visible() and loc.is_enabled():
-                    return loc
-            except Exception:
-                continue
-        return None
+        locator, label, scan = probe_application_starter(self.page)
+        refused = [row for row in scan if row["refused"]][:4]
+        for row in refused:
+            print(
+                f"      [ENTRY-VETO] {row['refused']}: {row['text'][:60]}"
+            )
+            obs.event(
+                "action.starter_refused",
+                reason=row["refused"], label=row["text"][:120],
+            )
+        if locator is None:
+            if scan and not refused:
+                print(
+                    "      [ENTRY] apply-shaped kontrol var ama skoru düşük: "
+                    f"{scan[0]['text'][:60]} ({scan[0]['score']})"
+                )
+            return None
+        self._last_starter_label = label
+        return locator
 
     def find_supervisor_target_fast(self, target_text: str):
         """Bind Page-Supervisor text to a safe visible action outside site chrome."""
@@ -488,95 +465,15 @@ class GenericAdapter(ATSAdapter):
         return None
 
     def _fast_post_starter_probe(self) -> dict:
-        """Cheap structural probe immediately after the landing Apply click.
+        """Structural census of the richest application surface on screen.
 
-        V65: inspect the top document AND child frames. The old probe only used
-        document.querySelectorAll() in the main page, so an iframe-hosted form
-        could be visibly ready while we logged fields=0 and unnecessarily called
-        network Page Supervisor before touching deterministic fields.
+        The whole body of this method used to be an inline
+        ``document.querySelectorAll`` scan, which returns nothing at all on an
+        ATS that renders its inputs inside web components -- measured as 0
+        controls on a live SmartRecruiters form that had 14. See
+        ``probe/census.py``.
         """
-        script = r"""
-            () => {
-              const visible = el => {
-                if (!el) return false;
-                const r = el.getBoundingClientRect(), st = getComputedStyle(el);
-                return r.width > 0 && r.height > 0
-                  && st.display !== 'none' && st.visibility !== 'hidden';
-              };
-              const controls = [...document.querySelectorAll(
-                'input:not([type=hidden]):not([type=submit]):not([type=button]), textarea, select, [role=combobox], [role=radiogroup], [role=radio], [role=checkbox]'
-              )].filter(visible);
-              const semantic = el => [
-                el.name, el.id, el.type, el.autocomplete, el.placeholder,
-                el.getAttribute('aria-label'), el.getAttribute('data-testid'),
-                el.getAttribute('data-qa'), el.getAttribute('data-field'),
-                el.getAttribute('data-automation-id')
-              ].filter(Boolean).join(' ').toLowerCase();
-              const strongRx = /first.?name|last.?name|given.?name|family.?name|e.?mail|phone|mobile|resume|curriculum|(?:^|\s)cv(?:\s|$)|cover.?letter|linkedin/;
-              const appRx = /first.?name|last.?name|given.?name|family.?name|e.?mail|phone|mobile|city|postal|zip|address|resume|curriculum|(?:^|\s)cv(?:\s|$)|cover.?letter|linkedin|nationality|country|sponsor|authorization|authorisation|salary|current.?company/;
-              const passwords = controls.filter(el => String(el.type || '').toLowerCase() === 'password').length;
-              const files = controls.filter(el => String(el.type || '').toLowerCase() === 'file').length;
-              const markers = controls.filter(el => appRx.test(semantic(el))).length;
-              const strongMarkers = controls.filter(el => strongRx.test(semantic(el))).length;
-              const body = String(document.body?.innerText || '').slice(0, 9000).toLowerCase();
-              const accountWords = /\b(sign in|log in|login|create account|register account|account password|forgot password)\b/.test(body);
-              const transitionRx = /^(?:next(?:\s+step)?|continue|save\s*(?:and|&)\s*(?:continue|next)|proceed|review(?:\s+application)?|submit(?:\s+(?:application|answers?|responses?))?|submit\s+(?:my|your|this)\s+application|send(?:\s+(?:my|your|this))?\s+application|finish|confirm\s+and\s+submit|complete(?:\s+(?:application|profile))?|complete\s+and\s+submit|finali[sz]e\s+application|done)$/i;
-              const transitionActions = [...document.querySelectorAll(
-                'button, input[type=submit], input[type=button], [role=button], a'
-              )].filter(visible).filter(el => {
-                if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
-                const text = [el.innerText, el.value, el.getAttribute('aria-label'), el.getAttribute('title')]
-                  .filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-                return transitionRx.test(text);
-              }).length;
-              return {
-                field_count: controls.length,
-                password_count: passwords,
-                file_count: files,
-                application_markers: markers,
-                strong_application_markers: strongMarkers,
-                transition_actions: transitionActions,
-                account_gate: passwords > 0 && accountWords,
-              };
-            }
-        """
-        best = {
-            "field_count": 0,
-            "password_count": 0,
-            "file_count": 0,
-            "application_markers": 0,
-            "strong_application_markers": 0,
-            "transition_actions": 0,
-            "account_gate": False,
-        }
-        best_score = -1
-        scopes = [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]
-        for scope in scopes:
-            try:
-                value = scope.evaluate(script) or {}
-                candidate = {
-                    "field_count": int(value.get("field_count") or 0),
-                    "password_count": int(value.get("password_count") or 0),
-                    "file_count": int(value.get("file_count") or 0),
-                    "application_markers": int(value.get("application_markers") or 0),
-                    "strong_application_markers": int(value.get("strong_application_markers") or 0),
-                    "transition_actions": int(value.get("transition_actions") or 0),
-                    "account_gate": bool(value.get("account_gate")),
-                }
-                score = (
-                    candidate["field_count"]
-                    + candidate["application_markers"] * 5
-                    + candidate["strong_application_markers"] * 8
-                    + candidate["file_count"] * 4
-                    + candidate["password_count"] * 2
-                    + candidate["transition_actions"] * 3
-                )
-                if score > best_score:
-                    best = candidate
-                    best_score = score
-            except Exception:
-                continue
-        return best
+        return control_census(self.page)
 
     def _host_is_smartrecruiters(self) -> bool:
         try:
@@ -585,51 +482,8 @@ class GenericAdapter(ATSAdapter):
             return "smartrecruiters.com" in str(self.page.url or "").casefold()
 
     def _mixed_application_surface_present(self) -> bool:
-        """Detect combined registration + application pages without AI.
-
-        SuccessFactors and similar ATSs put password/account controls above the
-        actual applicant form.  A password alone must not hand ownership of the
-        whole page to AccountFlow when resume, address, salary or application
-        questions are already visible on the same surface.
-        """
-        script = r"""
-            () => {
-              const visible=el=>{
-                if(!el) return false;
-                const r=el.getBoundingClientRect(),s=getComputedStyle(el);
-                return r.width>0&&r.height>0&&s.display!=='none'
-                  &&s.visibility!=='hidden'&&Number(s.opacity||1)>0;
-              };
-              const excluded=el=>Boolean(el.closest?.(
-                'footer,[role="contentinfo"],[class*="newsletter" i],'
-                +'[class*="subscribe" i]'
-              ));
-              const controls=[...document.querySelectorAll(
-                'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),'
-                +'textarea,select,[role="combobox"],[role="radio"],[role="checkbox"]'
-              )].filter(el=>visible(el)&&!excluded(el));
-              const app=controls.filter(el=>String(el.type||'').toLowerCase()!=='password');
-              const semantic=el=>[
-                el.name,el.id,el.type,el.autocomplete,el.placeholder,
-                el.getAttribute?.('aria-label'),el.getAttribute?.('data-automation-id'),
-                el.closest?.('label,fieldset,[role="group"],[class*="field" i],[class*="question" i],div')?.innerText
-              ].filter(Boolean).join(' ').replace(/\s+/g,' ').toLowerCase().slice(0,700);
-              const strong=/(resume|curriculum|\bcv\b|cover letter|address|city|country|postal|zip|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
-              const primary=/(resume|curriculum|\bcv\b|cover letter|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
-              const markerCount=app.filter(el=>strong.test(semantic(el))).length;
-              const primaryCount=app.filter(el=>primary.test(semantic(el))).length;
-              const files=app.filter(el=>String(el.type||'').toLowerCase()==='file').length;
-              return app.length>=4 && (files>=1 || (primaryCount>=1 && markerCount>=2));
-            }
-        """
-        scopes = [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]
-        for scope in scopes:
-            try:
-                if bool(scope.evaluate(script)):
-                    return True
-            except Exception:
-                continue
-        return False
+        """Combined registration + application page, decided without AI."""
+        return mixed_application_surface(self.page)
 
     def _raw_form_control_count(self) -> int:
         """Cheap Playwright locator probe across top page and child frames."""
@@ -1127,6 +981,10 @@ class GenericAdapter(ATSAdapter):
                     print(f"      [ENTRY] başvuru formuna geçiliyor: {label}")
                     self.click_application_starter_fast(starter, f"{self.name} entry {step}")
                     continue
+                # Ne form ne de giriş aksiyonu var. Sayfa başvuranın konumunu
+                # reddediyorsa bu bir checkpoint değil, kapalı bir kapıdır:
+                # recovery de manuel yardım da aynı cümleyi bulur.
+                self.check_location_blocked(allow_dead_end=True)
                 raise ManualCheckpoint(
                     "Başvuru formu henüz açılmadı; güvenilir giriş aksiyonu bulunamadı.",
                     code="application_entry_not_found",

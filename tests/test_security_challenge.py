@@ -29,7 +29,7 @@ import re
 import pytest
 
 from app.external.local_engine.dom_utils import (
-    _rendered_body_text,
+    rendered_body_text,
     classify_security_challenge_text,
 )
 
@@ -110,7 +110,7 @@ class _Scope:
 def test_rendered_body_text_measures_the_body_before_reading_it() -> None:
     """The zero-size guard is the fix; innerText alone reintroduces the bug."""
     scope = _Scope(result="visible copy")
-    assert _rendered_body_text(scope) == "visible copy"
+    assert rendered_body_text(scope) == "visible copy"
     assert "getBoundingClientRect" in scope.script
     assert re.search(r"rect\.width\s*<\s*1", scope.script)
     assert "innerText" in scope.script
@@ -118,10 +118,10 @@ def test_rendered_body_text_measures_the_body_before_reading_it() -> None:
 
 def test_rendered_body_text_is_capped() -> None:
     scope = _Scope(result="x" * 500_000)
-    assert len(_rendered_body_text(scope)) == 120_000
+    assert len(rendered_body_text(scope)) == 120_000
 
 
 def test_rendered_body_text_survives_a_dead_frame() -> None:
     """A frame that navigated away must not take the run down with it."""
     scope = _Scope(raises=RuntimeError("Execution context was destroyed"))
-    assert _rendered_body_text(scope) == ""
+    assert rendered_body_text(scope) == ""

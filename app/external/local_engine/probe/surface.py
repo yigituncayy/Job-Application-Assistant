@@ -1,0 +1,116 @@
+"""What KIND of surface is on screen: an open application, a mixed
+registration page, or a landing page with a button on it.
+
+Each answer is structural and cheap.  None of them may raise: a probe that
+cannot tell must say "no", never stop a run.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .deep_dom import eval_deep, iter_scopes
+from .selectors import CONTROL_SELECTOR
+
+_FORM_OPEN_JS = (
+    r"""
+    (minControls) => {
+      const E = window.__EAA;
+      const controls = E.deepQueryAll(SELECTOR).filter(el => E.visible(el));
+      if (controls.length < minControls) return false;
+      const semantic = [E.deepText(12000)]
+        .concat(controls.map(el => E.semantic(el)))
+        .join(' ')
+        .toLowerCase();
+      return /(first.?name|last.?name|given.?name|family.?name|e.?mail|phone|resume|curriculum|cover.?letter|work authorization|work authorisation|sponsor|education|experience|ad[ıi]n[ıi]z|soyad|e.?posta|telefon|özgeçmiş)/
+        .test(semantic);
+    }
+    """
+).replace("SELECTOR", repr(CONTROL_SELECTOR))
+
+
+def application_form_open(page: Any, min_controls: int = 3) -> bool:
+    """Is a real application form already mounted and visible?
+
+    Used by manual-tab mode, where the applicant has opened the form by hand
+    and a fresh hunt for "Apply" would reset it or navigate away.
+    """
+    for scope in iter_scopes(page):
+        if bool(eval_deep(scope, _FORM_OPEN_JS, int(min_controls), default=False)):
+            return True
+    return False
+
+
+_MIXED_SURFACE_JS = (
+    r"""
+    () => {
+      const E = window.__EAA;
+      const controls = E.deepQueryAll(SELECTOR).filter(el =>
+        E.visible(el)
+        && !E.closestDeep(el, 'footer,[role="contentinfo"],[class*="newsletter" i],[class*="subscribe" i]')
+      );
+      const app = controls.filter(el => String(el.type || '').toLowerCase() !== 'password');
+      const strong = /(resume|curriculum|\bcv\b|cover letter|address|city|country|postal|zip|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
+      const primary = /(resume|curriculum|\bcv\b|cover letter|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
+      let markers = 0, primaries = 0, files = 0;
+      for (const el of app) {
+        const semantic = E.semantic(el);
+        if (strong.test(semantic)) markers++;
+        if (primary.test(semantic)) primaries++;
+        if (String(el.type || '').toLowerCase() === 'file') files++;
+      }
+      return app.length >= 4 && (files >= 1 || (primaries >= 1 && markers >= 2));
+    }
+    """
+).replace("SELECTOR", repr(CONTROL_SELECTOR))
+
+
+def mixed_application_surface(page: Any) -> bool:
+    """Registration controls and application controls on one page.
+
+    SuccessFactors and friends put a password box above the applicant form.  A
+    password alone must not hand the whole page to AccountFlow when resume,
+    address, salary or application questions are visible beside it.
+    """
+    for scope in iter_scopes(page):
+        if bool(eval_deep(scope, _MIXED_SURFACE_JS, default=False)):
+            return True
+    return False
+
+
+_INSIDE_FORM_JS = (
+    r"""
+    (el) => {
+      const E = window.__EAA;
+      // A web-component ATS often has no <form> at all, so fall back to the
+      // nearest container that actually holds the application's controls.
+      const owner = E.closestDeep(el, 'form')
+        || E.closestDeep(el, '[role="form"],[class*="application" i],[class*="form" i]');
+      if (!owner) return false;
+      const roots = [owner];
+      for (const node of owner.querySelectorAll('*')) {
+        if (node.shadowRoot) roots.push(node.shadowRoot);
+      }
+      const controls = E.deepQueryAll(SELECTOR, roots).filter(node => E.visible(node));
+      if (!controls.length) return false;
+      const semantic = controls.map(node => E.semantic(node)).join(' ');
+      const evidence = /(first.?name|last.?name|e.?mail|phone|resume|curriculum|cover.?letter|linkedin|work authorization|work authorisation|sponsor|salary|education|experience)/
+        .test(semantic);
+      return evidence || controls.length >= 3;
+    }
+    """
+).replace("SELECTOR", repr(CONTROL_SELECTOR))
+
+
+def starter_inside_active_form(locator: Any) -> bool:
+    """Does this apply-shaped control belong to a form that is already open?
+
+    Such a control is the form's own submit, not a way in, and pressing it
+    would send an empty application.
+    """
+    try:
+        from .deep_dom import deep_script
+
+        return bool(locator.evaluate(deep_script(_INSIDE_FORM_JS)))
+    except Exception:  # noqa: BLE001 - advisory only
+        return False

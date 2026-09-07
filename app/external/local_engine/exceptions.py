@@ -26,6 +26,20 @@ class UnsupportedSite(SkipCurrentJob):
     """The external site is not supported safely enough to continue."""
 
 
+class LocationBlocked(SkipCurrentJob):
+    """The employer refuses applications from the applicant's location.
+
+    A skip, not a checkpoint: there is no field to fill and no human action
+    that can open the page from here, so the job is dropped for good and its
+    LinkedIn card is dismissed.
+    """
+
+    def __init__(self, message: str, *, phrase: str = "", kind: str = "explicit") -> None:
+        super().__init__(message)
+        self.phrase = phrase
+        self.kind = kind
+
+
 class LinkedInDiscoveryError(ApplicationError):
     """LinkedIn search results could not be read reliably.
 

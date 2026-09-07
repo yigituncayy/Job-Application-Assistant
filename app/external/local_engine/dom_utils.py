@@ -9,6 +9,7 @@ from playwright.sync_api import Frame, Locator, Page
 
 from .utils import normalize_text
 from ... import obs
+from .probe.text import deep_page_text
 
 
 class LocatorScope(Protocol):
@@ -292,11 +293,20 @@ def _refuse_force_onto_a_way_out(locator: Locator) -> None:
 
 
 def page_text(page: Page, *, limit: int = 120_000) -> str:
+    """Visible text of the top document, shadow roots included.
+
+    ``inner_text`` walks the light tree only.  On an ATS that renders its form
+    inside web components it returns the page furniture and none of the
+    questions, which is what every text-based classifier downstream then judged
+    the page by.
+    """
+    text = deep_page_text(page, limit)
+    if text:
+        return text
     try:
-        text = page.locator("body").inner_text(timeout=4_000)
+        return str(page.locator("body").inner_text(timeout=4_000) or "")[:limit]
     except Exception:
         return ""
-    return text[:limit]
 
 
 EMAIL_MARKERS = (
@@ -567,7 +577,7 @@ def has_security_challenge(page: Page) -> str | None:
     return verdict
 
 
-def _rendered_body_text(scope: Page | Frame) -> str:
+def rendered_body_text(scope: Page | Frame) -> str:
     """Visible text of a scope, or "" when the scope renders nothing.
 
     V112 innerText DEGRADES TO textContent ON AN UNRENDERED BODY.
@@ -581,25 +591,15 @@ def _rendered_body_text(scope: Page | Frame) -> str:
     as if the page had displayed it, which is how a plain Recruitee form was
     reported as a 2FA challenge and left waiting for a human.
 
-    Frames with no layout are skipped outright.  A body that does have a box
-    gets plain `innerText`, which is the rendered text and nothing else: no
-    script source, no `display:none` branch, no `hidden` alternate-language
-    copy of the page.
+    Frames with no layout are skipped outright.  A body that does have a box is
+    walked node by node through the COMPOSED tree, which keeps every one of
+    those guarantees -- `<script>`, `<style>` and `<template>` are skipped by
+    tag, and a `display:none` or `visibility:hidden` subtree is never entered --
+    and adds the one `innerText` could not give: the text inside open shadow
+    roots.  A security challenge rendered by a web component is still something
+    the applicant can see, and so is an application form.
     """
-    try:
-        text = scope.evaluate(
-            r"""() => {
-              const body = document.body;
-              if (!body) return "";
-              const rect = body.getBoundingClientRect();
-              if (rect.width < 1 || rect.height < 1) return "";
-              return body.innerText || "";
-            }"""
-        )
-    except Exception as _obs_exc:
-        obs.swallowed(_obs_exc, "_rendered_body_text")
-        return ""
-    return str(text or "")[:120_000]
+    return deep_page_text(scope, 120_000)
 
 
 def _compute_security_challenge(page: Page) -> str | None:
@@ -609,7 +609,7 @@ def _compute_security_challenge(page: Page) -> str | None:
     # challenges expose their only strong marker ("Please drag the element")
     # inside the challenge frame, so page_text(page) alone misses them.
     for scope in iter_scopes(page):
-        text = _rendered_body_text(scope)
+        text = rendered_body_text(scope)
         kind = classify_security_challenge_text(text, active_captcha=active)
         if kind == "captcha" and solved:
             # The iframe can still say "I'm not a robot" after the checkbox is

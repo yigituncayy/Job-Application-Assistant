@@ -7,6 +7,10 @@ from abc import ABC, abstractmethod
 
 from playwright.sync_api import Page
 
+from ..probe import (
+    application_form_open,
+    starter_inside_active_form,
+)
 from ..action_words import (
     completed_state_alternation,
     completed_state_regexes,
@@ -26,8 +30,9 @@ from ..dom_utils import (
     page_text,
     safe_click,
 )
-from ..exceptions import ApplicationTimeout, ManualCheckpoint
+from ..exceptions import ApplicationTimeout, LocationBlocked, ManualCheckpoint
 from ..form_engine import FormEngine
+from ..location_block import detect_location_block
 from ..account_flow import AccountFlowManager
 from ..credential_vault import CredentialVault
 from ..submission_state import SubmissionSuccessDetector, SuccessEvidence
@@ -229,71 +234,13 @@ class ATSAdapter(ABC):
         bir Apply'a basmak formu sıfırlayabiliyor ya da başka sekmeye
         götürebiliyor.
 
-        Karar yapısal: görünür kontrol sayısı + başvuru semantiği. Bir landing
-        sayfasındaki "hızlı iletişim" kutusu bu eşiği geçmez.
+        Karar yapısal ve shadow DOM'u da okur; gövdesi ``probe/surface.py``.
         """
-        try:
-            return bool(self.page.evaluate(
-                r"""
-                (minControls) => {
-                  const visible=node=>{
-                    if(!node) return false;
-                    const s=getComputedStyle(node), r=node.getBoundingClientRect();
-                    return s.display!=='none' && s.visibility!=='hidden'
-                      && r.width>1 && r.height>1 && !node.disabled;
-                  };
-                  const controls=[...document.querySelectorAll(
-                    'input:not([type=hidden]):not([type=submit]):not([type=button]),'
-                    +'textarea,select,[role=combobox],[role=radio],[role=checkbox]'
-                  )].filter(visible);
-                  if(controls.length < minControls) return false;
-                  const semantic=[
-                    document.body?.innerText||'',
-                    ...controls.map(node=>[
-                      node.name,node.id,node.type,node.placeholder,
-                      node.getAttribute('aria-label'),node.getAttribute('autocomplete')
-                    ].filter(Boolean).join(' '))
-                  ].join(' ').toLowerCase();
-                  return /(first.?name|last.?name|given.?name|family.?name|e.?mail|phone|resume|cv\b|curriculum|cover.?letter|work authorization|sponsor|education|experience|ad[ıi]n[ıi]z|soyad|e.?posta|telefon|özgeçmiş)/.test(semantic);
-                }
-                """,
-                int(min_controls),
-            ))
-        except Exception:
-            return False
+        return application_form_open(self.page, min_controls)
 
     def _starter_is_inside_active_form(self, locator) -> bool:
         """Reject landing-CTA candidates that actually belong to a live form."""
-        try:
-            return bool(locator.evaluate(
-                r"""
-                el => {
-                  const form=el && el.closest ? el.closest('form') : null;
-                  if(!form) return false;
-                  const visible=node=>{
-                    if(!node) return false;
-                    const s=getComputedStyle(node), r=node.getBoundingClientRect();
-                    return s.display!=='none' && s.visibility!=='hidden'
-                      && r.width>1 && r.height>1 && !node.disabled;
-                  };
-                  const controls=[...form.querySelectorAll(
-                    'input:not([type=hidden]):not([type=submit]):not([type=button]),textarea,select,[role=combobox],[role=radio],[role=checkbox]'
-                  )].filter(visible);
-                  if(!controls.length) return false;
-                  const semantic=[
-                    form.innerText,
-                    ...controls.map(node=>[
-                      node.name,node.id,node.type,node.placeholder,
-                      node.getAttribute('aria-label'),node.getAttribute('autocomplete')
-                    ].filter(Boolean).join(' '))
-                  ].join(' ').toLowerCase();
-                  const applicationEvidence=/(first.?name|last.?name|e.?mail|phone|resume|curriculum|cover.?letter|linkedin|work authorization|sponsor|salary|education|experience)/.test(semantic);
-                  return applicationEvidence || controls.length>=3;
-                }
-                """
-            ))
-        except Exception:
-            return False
+        return starter_inside_active_form(locator)
 
     def _fast_visible_application_field_count(self) -> int:
         """Return the current structural form-control count without AI."""
@@ -672,6 +619,35 @@ class ATSAdapter(ABC):
                 code=challenge,
                 recoverable=False,
             )
+
+    def check_location_blocked(self, *, allow_dead_end: bool = False) -> None:
+        """Coğrafi ret varsa ilanı burada bırak.
+
+        ManualCheckpoint değil skip: "bu ilan bulunduğunuz konumda mevcut
+        değil" diyen sayfada insanın da yapabileceği bir şey yok, tekrar
+        analiz de aynı cümleyi bulur. `allow_dead_end` yalnızca çağıran taraf
+        ne form ne de giriş aksiyonu bulabildiğinde açılır.
+        """
+        try:
+            block = detect_location_block(self.page, allow_dead_end=allow_dead_end)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "check_location_blocked")
+            return
+        if block is None:
+            return
+        obs.event(
+            "job.location_blocked",
+            level="WARNING",
+            kind=block.kind,
+            phrase=block.phrase[:200],
+            url=block.url,
+        )
+        print(f"      ! Coğrafi ret ({block.kind}): {block.phrase}")
+        raise LocationBlocked(
+            f"Başvuru bu konuma kapalı: {block.phrase}",
+            phrase=block.phrase,
+            kind=block.kind,
+        )
 
     def success_evidence(
         self,

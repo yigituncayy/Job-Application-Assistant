@@ -314,7 +314,76 @@ def decoy_regexes() -> tuple[str, ...]:
 
 def is_decoy(label: str) -> bool:
     probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
+    if is_third_party_apply(probe):
+        return True
     return any(word in probe for word in DECOY_ACTION_WORDS)
+
+
+#: "APPLY WITH <SOMEONE ELSE>" IS NOT THE WAY INTO THIS APPLICATION.
+#:
+#: A SmartRecruiters OneClick page shows the finished application - name,
+#: e-mail, phone, resume, Next - and above it two shortcuts that offer to
+#: autocomplete it from a job board account: "Apply With Indeed" and "Apply
+#: with SEEK".  Both leave the employer's site for a third-party login wall.
+#:
+#: The old veto was a list of provider names, and it had "indeed" and
+#: "linkedin" in it but not "seek", so a live run pressed "Apply with SEEK",
+#: landed on login.seek.com and lost the application.  Naming providers cannot
+#: work: there is always one more board.  The SHAPE is the signal -- an apply
+#: verb, then a preposition, then somebody else's name.
+#:
+#: The exceptions below are the routes that lead to a form we can actually
+#: fill, and they are the reason this is a regex and not a blanket ban on the
+#: word "with": "Apply with e-mail" beside "Apply with LinkedIn" is the good
+#: one, and Workday's "Autofill with Resume" uses the applicant's own file.
+_THIRD_PARTY_APPLY_VERBS = (
+    r"apply|applying|autofill|auto-fill|prefill|pre-fill|import|fill"
+    r"|continue|proceed|sign\s?in|sign\s?up|log\s?in|register|connect"
+    # Same shape in the languages this engine already speaks.
+    r"|bewerben|bewerbung|weiter|anmelden|registrieren"
+    r"|postuler|candidature|continuer|se\s+connecter"
+    r"|candidati|candidarsi|continua|accedi"
+    r"|solliciteren|solliciteer|doorgaan|inloggen"
+    r"|solicitar|postular|continuar|iniciar\s+sesi[oó]n"
+    r"|candidatar|aplikuj|ans[oö]k|s[oø]k|ans[oø]g|hae|jatka"
+    r"|ba[sş]vur|devam|giri[sş]\s+yap"
+)
+
+#: What may legitimately follow the preposition.  Anything else is a vendor.
+_OWN_CHANNEL_WORDS = (
+    r"e-?mail|mail|e-?posta|correo|courriel|posta"
+    r"|guest|gast|invitado|convidado|misafir"
+    r"|manual(?:ly|e|mente)?|direct(?:ly|e|amente)?|form(?:ular)?"
+    r"|resume|r[ée]sum[ée]|cv|curriculum|lebenslauf|[oö]zge[cç]mi[sş]"
+    r"|profil(?:e|im)?|account\s+details|my\s+(?:details|information|profile)"
+    r"|without"
+)
+
+_THIRD_PARTY_APPLY_RE = re.compile(
+    r"\b(?:" + _THIRD_PARTY_APPLY_VERBS + r")\b"
+    r"[^a-z0-9]{0,12}"
+    r"\b(?:with|using|via|through|w/|mit|avec|con|com|met|med|z|za|ile|przez)\b"
+    # "Apply with your CV" is the same route as "Apply with CV", so a
+    # determiner in front of an own-channel word must not turn it into a vendor.
+    r"\s+(?!(?:(?:your|my|our|the|a|an|this|ihr(?:em|er|e)?|mein(?:em|er|e)?"
+    r"|votre|mon|ma|mio|mia|su|seu|sua|uw|jouw|kendi)\s+)?"
+    r"(?:" + _OWN_CHANNEL_WORDS + r")\b)"
+    r"[a-z0-9][\w.\- ]{1,30}",
+    re.I,
+)
+
+
+def is_third_party_apply(label: str) -> bool:
+    """Does this control hand the applicant to somebody else's login?
+
+    True for "Apply with SEEK", "Apply With Indeed", "Continue with Google",
+    "Bewerben mit LinkedIn", "Autofill with Xing".  False for "Apply with
+    e-mail", "Apply manually", "Autofill with Resume", and for a bare "Apply".
+    """
+    probe = re.sub(r"\s+", " ", str(label or "")).strip()
+    if not probe or len(probe) > 120:
+        return False
+    return bool(_THIRD_PARTY_APPLY_RE.search(probe))
 
 
 def completed_state_alternation() -> str:

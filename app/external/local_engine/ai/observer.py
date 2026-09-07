@@ -25,6 +25,7 @@ from typing import Any, Protocol, runtime_checkable
 from urllib.parse import urlsplit
 
 from ..models import DetectedField
+from ..probe import deep_script
 from ..utils import normalize_text, stable_hash
 from .types import (
     AnnotationTarget,
@@ -425,27 +426,24 @@ class FieldSource(Protocol):
 #: One bounded DOM read for everything FormEngine does not already provide.
 #: Caps are applied inside the script so an enormous page cannot produce an
 #: enormous payload before Python ever sees it.
-PAGE_PROBE_JS = r"""
+PAGE_PROBE_JS = deep_script(r"""
 () => {
-  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
-  const visible = node => {
-    if (!node) return false;
-    const style = getComputedStyle(node);
-    const rect = node.getBoundingClientRect();
-    return style.display !== 'none' && style.visibility !== 'hidden'
-      && style.opacity !== '0' && rect.width > 0 && rect.height > 0;
-  };
+  const E = window.__EAA;
+  const clean = E.clean;
   const ACTION_CAP = 40, MSG_CAP = 12, DIALOG_CAP = 4;
 
+  // Every scan below reads the COMPOSED tree. A page whose buttons live in
+  // shadow roots used to reach the model as a page with no buttons -- and a
+  // page whose form lives in shadow roots reached it as a landing page, which
+  // is exactly how "click_apply" came back for a form that was already open.
   const actions = [];
   const seen = new Set();
-  const nodes = document.querySelectorAll(
-    'button, a[href], input[type=submit], input[type=button], [role=button], [onclick], [tabindex=\"0\"], [class*=\"button\" i], [class*=\"btn\" i], [class*=\"cta\" i], [data-testid*=\"apply\" i]'
-  );
-  for (const node of nodes) {
+  for (const node of E.deepQueryAll(
+    'button, a[href], input[type=submit], input[type=button], [role=button], [onclick], [tabindex="0"], [class*="button" i], [class*="btn" i], [class*="cta" i], [data-testid*="apply" i]'
+  )) {
     if (actions.length >= ACTION_CAP) break;
-    if (!visible(node)) continue;
-    const text = clean(node.innerText || node.value || node.getAttribute('aria-label'));
+    if (!E.visible(node)) continue;
+    const text = E.actionText(node);
     if (!text || text.length > 80) continue;
     // Deduplicate by node identity, never by visible text. Two distinct
     // "Continue" buttons in different containers are two real targets, and
@@ -463,29 +461,27 @@ PAGE_PROBE_JS = r"""
     actions.push({
       text,
       role: node.tagName.toLowerCase() === 'a' ? 'link' : 'button',
-      enabled: !(node.disabled || node.getAttribute('aria-disabled') === 'true'),
+      enabled: E.enabled(node),
       selector,
     });
   }
 
   const messages = [];
-  const errorNodes = document.querySelectorAll(
+  for (const node of E.deepQueryAll(
     '[role="alert"], [aria-live="assertive"], [class*="error"], [class*="invalid"]'
-  );
-  for (const node of errorNodes) {
+  )) {
     if (messages.length >= MSG_CAP) break;
-    if (!visible(node)) continue;
+    if (!E.visible(node)) continue;
     const text = clean(node.innerText);
     if (text && text.length <= 200 && !messages.includes(text)) messages.push(text);
   }
 
   const dialogs = [];
-  const dialogNodes = document.querySelectorAll(
+  for (const node of E.deepQueryAll(
     '[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]'
-  );
-  for (const node of dialogNodes) {
+  )) {
     if (dialogs.length >= DIALOG_CAP) break;
-    if (!visible(node)) continue;
+    if (!E.visible(node)) continue;
     const text = clean(node.innerText).slice(0, 160);
     if (text) dialogs.push(text);
   }
@@ -499,7 +495,7 @@ PAGE_PROBE_JS = r"""
     },
   };
 }
-"""
+""")
 
 
 # --------------------------------------------------------------------------

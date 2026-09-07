@@ -1,0 +1,112 @@
+"""How many real application controls does this surface have, and of what kind?
+
+This is the single question the run loop asks before it decides whether to fill
+a form or go looking for a way into one.  Getting it wrong in the "no controls"
+direction is the expensive mistake: the engine then hunts for an Apply button
+on a page that is already the application, and presses whatever apply-shaped
+thing it finds.
+
+The census is deliberately structural.  No AI, no page text classification -
+just what is mounted, visible and semantically application-shaped, read across
+the composed tree so a web-component ATS is counted like any other.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .deep_dom import eval_deep, iter_scopes
+from .selectors import (
+    ACTION_SELECTOR,
+    CONTROL_SELECTOR,
+    MARKER_RX,
+    STRONG_MARKER_RX,
+)
+
+#: Every key a caller may read, with the value that means "found nothing".
+EMPTY_CENSUS: dict[str, Any] = {
+    "field_count": 0,
+    "password_count": 0,
+    "file_count": 0,
+    "application_markers": 0,
+    "strong_application_markers": 0,
+    "transition_actions": 0,
+    "account_gate": False,
+    "shadow_fields": 0,
+}
+
+_CENSUS_JS = (
+    r"""
+    () => {
+      const E = window.__EAA;
+      const controls = E.deepQueryAll(SELECTOR).filter(el => E.visible(el));
+      const typeOf = el => String(el.type || '').toLowerCase();
+      const strongRx = STRONG_RX;
+      const appRx = MARKER_RX;
+      let passwords = 0, files = 0, markers = 0, strong = 0, shadow = 0;
+      for (const el of controls) {
+        const type = typeOf(el);
+        if (type === 'password') passwords++;
+        if (type === 'file') files++;
+        const semantic = E.semantic(el);
+        if (appRx.test(semantic)) markers++;
+        if (strongRx.test(semantic)) strong++;
+        if (E.hostChain(el).length) shadow++;
+      }
+      const body = E.deepText(9000).toLowerCase();
+      const accountWords =
+        /\b(sign in|log in|login|create account|register account|account password|forgot password)\b/
+          .test(body);
+      const transitionRx = /^(?:next(?:\s+step)?|continue|save\s*(?:and|&)\s*(?:continue|next)|proceed|review(?:\s+application)?|submit(?:\s+(?:application|answers?|responses?))?|submit\s+(?:my|your|this)\s+application|send(?:\s+(?:my|your|this))?\s+application|finish|confirm\s+and\s+submit|complete(?:\s+(?:application|profile))?|complete\s+and\s+submit|finali[sz]e\s+application|done)$/i;
+      const transitions = E.deepQueryAll(ACTIONS)
+        .filter(el => E.visible(el) && E.enabled(el))
+        .filter(el => transitionRx.test(E.actionText(el)))
+        .length;
+      return {
+        field_count: controls.length,
+        password_count: passwords,
+        file_count: files,
+        application_markers: markers,
+        strong_application_markers: strong,
+        transition_actions: transitions,
+        account_gate: passwords > 0 && accountWords,
+        shadow_fields: shadow,
+      };
+    }
+    """
+    .replace("SELECTOR", repr(CONTROL_SELECTOR))
+    .replace("ACTIONS", repr(ACTION_SELECTOR))
+    .replace("STRONG_RX", STRONG_MARKER_RX)
+    .replace("MARKER_RX", MARKER_RX)
+)
+
+
+def _score(census: dict[str, Any]) -> int:
+    """Rank competing frames.  Whichever surface looks most like the form wins."""
+    return (
+        int(census["field_count"])
+        + int(census["application_markers"]) * 5
+        + int(census["strong_application_markers"]) * 8
+        + int(census["file_count"]) * 4
+        + int(census["password_count"]) * 2
+        + int(census["transition_actions"]) * 3
+    )
+
+
+def control_census(page: Any) -> dict[str, Any]:
+    """Census of the richest application surface among page and child frames."""
+    best = dict(EMPTY_CENSUS)
+    best_score = -1
+    for scope in iter_scopes(page):
+        value = eval_deep(scope, _CENSUS_JS)
+        if not isinstance(value, dict):
+            continue
+        candidate = {
+            key: (bool(value.get(key)) if isinstance(default, bool)
+                  else int(value.get(key) or 0))
+            for key, default in EMPTY_CENSUS.items()
+        }
+        score = _score(candidate)
+        if score > best_score:
+            best, best_score = candidate, score
+    return best

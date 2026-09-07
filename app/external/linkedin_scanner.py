@@ -13,6 +13,7 @@ from playwright.sync_api import BrowserContext, Page
 
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
+from .local_engine.location_block import LOCATION_BLOCK_STATUS
 from .models import ExternalJob
 from .shortlist_bridge import ShortlistBridge
 from .. import obs
@@ -835,6 +836,20 @@ class ExternalLinkedInScanner:
             return False
 
 
+    def _job_is_location_blocked(self, job_id: str) -> bool:
+        """Local motor bu ilanı coğrafi ret olarak mı kapattı?
+
+        Durum tek kanaldan okunur (DB), çünkü immediate handler yalnızca
+        bool döndürür ve "atlandı" ile "konum kapalı" aynı bool'dur.
+        """
+        try:
+            row = self.db.get_job(str(job_id))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_job_is_location_blocked")
+            return False
+        return bool(row) and str(row["status"] or "") == LOCATION_BLOCK_STATUS
+
+
     def _resolve_external_from_selected_detail(self, job_id: str) -> str:
         """Resolve the selected LinkedIn external Apply CTA quickly.
 
@@ -1013,13 +1028,19 @@ class ExternalLinkedInScanner:
         except Exception:
             return
 
-    def _dismiss_linkedin_job_after_verified_success(self, job_id: str) -> bool:
-        """Dismiss exactly the submitted LinkedIn card and verify the result.
+    def _dismiss_linkedin_card(self, job_id: str, *, reason: str = "verified_success") -> bool:
+        """Dismiss exactly this LinkedIn card and verify the result.
 
-        This is intentionally downstream of ``LOCAL_SUBMITTED``.  A button
+        Only two callers are legitimate, and both are settled outcomes:
+
+        ``verified_success`` - downstream of ``LOCAL_SUBMITTED``.  A button
         click, a filled form or an AI ``submitted`` hint is not sufficient:
         the external ATS success detector must already have confirmed the
-        application before this method is called.
+        application.
+
+        ``location_blocked`` - the application page itself refused the
+        applicant's location.  That does not change between scans, so leaving
+        the card in the list only buys the same dead end tomorrow.
         """
         try:
             if not self._focus_result_list():
@@ -1100,11 +1121,12 @@ class ExternalLinkedInScanner:
             return False
 
         if result.get("already"):
-            obs.event("linkedin.card_dismissed", job_id=str(job_id), result="already_hidden")
+            obs.event("linkedin.card_dismissed", job_id=str(job_id), result="already_hidden", reason=reason)
             return True
         if not result.get("clicked"):
-            obs.event("linkedin.card_dismiss_failed", level="WARNING", job_id=str(job_id), reason="dismiss_control_not_found")
-            print("LinkedIn: doğrulanmış başvuru kartı bulundu fakat güvenilir çarpı bulunamadı.")
+            obs.event("linkedin.card_dismiss_failed", level="WARNING", job_id=str(job_id),
+                      trigger=reason, reason="dismiss_control_not_found")
+            print("LinkedIn: kart bulundu fakat güvenilir çarpı bulunamadı.")
             return False
 
         # Verify the mutation instead of treating click dispatch as success.
@@ -1148,10 +1170,14 @@ class ExternalLinkedInScanner:
             except Exception:
                 verified = False
             if verified:
-                obs.event("linkedin.card_dismissed", job_id=str(job_id), result="verified")
-                print("LinkedIn: doğrulanmış başarılı ilan sonuç listesinden gizlendi.")
+                obs.event("linkedin.card_dismissed", job_id=str(job_id), result="verified", reason=reason)
+                print(
+                    "LinkedIn: ilan sonuç listesinden gizlendi "
+                    + ("(coğrafi ret)." if reason == "location_blocked" else "(başvuru doğrulandı).")
+                )
                 return True
-        obs.event("linkedin.card_dismiss_failed", level="WARNING", job_id=str(job_id), reason="post_click_not_verified")
+        obs.event("linkedin.card_dismiss_failed", level="WARNING", job_id=str(job_id),
+                  trigger=reason, reason="post_click_not_verified")
         print("LinkedIn: çarpı tıklandı fakat gizleme sonucu doğrulanamadı.")
         return False
 
@@ -1321,7 +1347,7 @@ class ExternalLinkedInScanner:
                 submitted=self._apply_local_immediately(job_id)
                 if submitted:
                     self._mark_linkedin_did_apply_yes()
-                    self._dismiss_linkedin_job_after_verified_success(job_id)
+                    self._dismiss_linkedin_card(job_id, reason="verified_success")
                 else:
                     # A hot-skip/manual failure must resume from the SAME
                     # LinkedIn results list, not leave the detail panel or a
@@ -1330,6 +1356,12 @@ class ExternalLinkedInScanner:
                     # the list the next loop iteration selects the next card.
                     self._ensure_search_page()
                     self._scan_visible_cards()
+                    if self._job_is_location_blocked(job_id):
+                        # Başvuru sayfası konumu reddetti; bu yarın da
+                        # değişmeyeceği için kart listeden düşürülür, yoksa
+                        # sonraki taramada aynı duvara tekrar çarpılır.
+                        print("[LINKEDIN] ilan bu konuma kapalı — kartın çarpısına basılıyor.")
+                        self._dismiss_linkedin_card(job_id, reason="location_blocked")
                     if self.list_scroll_top:
                         try:
                             self.page.evaluate(

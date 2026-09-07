@@ -38,6 +38,8 @@ class ExternalDatabase:
         "LOCAL_PENDING",
         "LOCAL_SUBMITTED",
         "LOCAL_SKIPPED",
+        # Coğrafi ret konum değişmeden kalkmaz; ilan bir daha kuyruğa girmez.
+        "LOCAL_LOCATION_BLOCKED",
         "MANUAL_REVIEW",
         "SKIPPED",
     }

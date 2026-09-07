@@ -31,6 +31,6 @@ def test_verified_submit_dismisses_card_from_manual_linkedin_tab():
     scanner.search_page = page
     scanner.search_template_url = ""
 
-    assert scanner._dismiss_linkedin_job_after_verified_success("4459507804")
+    assert scanner._dismiss_linkedin_card("4459507804", reason="verified_success")
     assert page.fronted
     assert page.calls == ["4459507804", "4459507804"]
