@@ -27,6 +27,7 @@ from ..probe import (
     find_application_starter as probe_application_starter,
     mixed_application_surface,
 )
+from .flow.state import observe
 from .... import obs
 
 
@@ -509,6 +510,33 @@ class GenericAdapter(ATSAdapter):
                 continue
         return total
 
+    def _wait_for_hydrated_state(self, state):
+        """Re-observe until the form hydrates, or the window closes.
+
+        A starter click that really did open the application can still be read
+        as an empty page: React paints the shell first. SmartRecruiters is the
+        slow end of that -- its OneClick form arrives seconds after the shell --
+        so it gets a longer window than a site that has already proved fast.
+
+        No fixed sleep: this returns the moment the page reads as a form.
+        """
+        deadline = time.monotonic() + (
+            6.0 if self._host_is_smartrecruiters() else 0.9
+        )
+        while time.monotonic() < deadline:
+            self.check_cancelled()
+            self.page.wait_for_timeout(90)
+            fresh = observe(
+                self,
+                step=state.step,
+                starter_clicked=state.starter_clicked,
+                form_started=state.form_started,
+                submitted_once=state.submitted_once,
+            )
+            if fresh.fields:
+                return fresh
+        return state
+
     def _wait_for_real_form_fields(
         self,
         *,
@@ -664,64 +692,29 @@ class GenericAdapter(ATSAdapter):
             # account-gate scan BEFORE touching the first field.  On healthy
             # Teamtailor/HiBob/Workday-like forms that added seconds of dead time.
             _probe_t0 = time.perf_counter()
-            fast_probe = self._fast_post_starter_probe()
-
-            # React forms can hide the starter before their fields hydrate.
-            # Give the DOM a short local window before paying for network AI.
-            if starter_preclicked and fast_probe["field_count"] == 0:
-                # SmartRecruiters often hydrates the form well after the Apply
-                # shell appears.  A raw locator probe prevents us from launching
-                # Page Supervisor while real controls are still arriving.
-                probe_deadline = time.monotonic() + (
-                    6.0 if self._host_is_smartrecruiters() else 0.9
-                )
-                while time.monotonic() < probe_deadline:
-                    self.check_cancelled()
-                    self.page.wait_for_timeout(90)
-                    fast_probe = self._fast_post_starter_probe()
-                    if fast_probe["field_count"]:
-                        break
-                    raw_count = self._raw_form_control_count()
-                    if raw_count and self._host_is_smartrecruiters():
-                        # Keep waiting for extract_fields/form semantics to catch
-                        # up, but don't pay for a network AI classification.
-                        fast_probe["field_count"] = raw_count
-                        fast_probe["application_markers"] = max(
-                            int(fast_probe.get("application_markers") or 0), 1
-                        )
-                        break
-
-            fast_field_count = int(fast_probe["field_count"])
-            strong_markers = int(fast_probe.get("strong_application_markers") or 0)
-            mixed_surface_probe = self._mixed_application_surface_present()
-            obvious_form = (
-                (not fast_probe["account_gate"] or mixed_surface_probe)
-                and fast_field_count >= 2
-                and (
-                    strong_markers >= 1
-                    or int(fast_probe.get("file_count") or 0) >= 1
-                    or (
-                        step > 1
-                        and int(fast_probe.get("application_markers") or 0) >= 2
-                    )
-                    or (
-                        # A later application step can contain only custom
-                        # questions (Micro1 is a common example), so it has no
-                        # name/e-mail/resume semantic markers. Multiple live
-                        # controls plus a real Next/Submit action is sufficient
-                        # local structural proof; do not spend a Page Supervisor
-                        # request merely to rediscover the form.
-                        step > 1
-                        and fast_field_count >= 3
-                        and int(fast_probe.get("transition_actions") or 0) >= 1
-                    )
-                )
+            state = observe(
+                self,
+                step=step,
+                starter_clicked=starter_preclicked,
+                form_started=form_started,
+                submitted_once=submitted_once,
             )
+            # React paints the application shell before its fields hydrate, so
+            # a click that DID open the form can still be observed as an empty
+            # page. Give the DOM a bounded local window before paying for a
+            # network page classification.
+            if starter_preclicked and not state.form_is_ready:
+                state = self._wait_for_hydrated_state(state)
+
+            obvious_form = state.form_is_ready
+            fast_field_count = state.fields
+            strong_markers = state.strong_markers
+            mixed_surface_probe = state.mixed_surface
+
             if starter_preclicked and not obvious_form:
                 print(
                     "[STARTER-VERIFY] click did not reveal a qualified application form; "
-                    f"fields={fast_field_count} strong_markers={strong_markers} "
-                    f"markers={fast_probe.get('application_markers', 0)}. Form engine withheld."
+                    f"{state.why}. Form engine withheld."
                 )
                 # An application-choice modal is exactly what an unqualified
                 # post-click page looks like: Workday answers "Apply" with
@@ -744,10 +737,7 @@ class GenericAdapter(ATSAdapter):
                 print(
                     f"[PERF] post-starter structural probe: "
                     f"{int((time.perf_counter()-_probe_t0)*1000)}ms "
-                    f"fields={fast_field_count} app_markers={fast_probe['application_markers']} strong_markers={strong_markers} "
-                    f"transitions={fast_probe.get('transition_actions', 0)} "
-                    f"passwords={fast_probe['password_count']} "
-                    f"account_gate={fast_probe['account_gate']} deterministic_form={obvious_form}"
+                    f"{state.why} passwords={state.passwords}"
                 )
 
             # CONFIRMATION HOT PATH:
@@ -929,11 +919,11 @@ class GenericAdapter(ATSAdapter):
             account_state = page_type in {"account_login", "google_oauth"} or next_action in {
                 "handle_account", "google_oauth", "login"
             }
-            mixed_application_surface = (
+            mixed_surface = (
                 mixed_surface_probe or self._mixed_application_surface_present()
             )
-            should_probe_account = account_state and not mixed_application_surface
-            if mixed_application_surface and account_state:
+            should_probe_account = account_state and not mixed_surface
+            if mixed_surface and account_state:
                 print("[FORM-OWNERSHIP] mixed registration/application page; form engine retained")
             # Password/retype/registration structure is stronger evidence than
             # an AI page label. A provider outage or a supervisor mistakenly
@@ -947,8 +937,8 @@ class GenericAdapter(ATSAdapter):
             # before the first field fill and look like a frozen process.
             structural_account_gate = False
             should_structural_account_probe = bool(
-                account_state or int(fast_probe.get("password_count") or 0) > 0
-            ) and not mixed_application_surface
+                account_state or state.passwords > 0
+            ) and not mixed_surface
             if should_structural_account_probe:
                 _account_probe_t0 = time.perf_counter()
                 try:
