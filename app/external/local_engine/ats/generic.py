@@ -28,7 +28,9 @@ from ..probe import (
     mixed_application_surface,
 )
 from .flow import action as flow_action
+from .flow import entry as flow_entry
 from .flow import coverage as flow_coverage
+from .flow import surface_guard as flow_surface_guard
 from .flow import transition as flow_transition
 from .flow import hard_gate as flow_hard_gate
 from .flow import fill as flow_fill
@@ -618,27 +620,7 @@ class GenericAdapter(ATSAdapter):
         )
         for step in range(1, flow.max_steps + 1):
             flow.begin_step(step)
-            self.check_cancelled()
-            self._wait_application_surface()
-            self._close_child_policy_tabs()
-            current_url = str(getattr(self.page, "url", "") or "")
-            if self._is_policy_document_url(current_url):
-                if self._recover_from_policy_navigation(flow.safe_url):
-                    continue
-                raise ManualCheckpoint(
-                    "Başvuru akışı bağımsız privacy/terms sayfasına saptı; güvenli form yüzeyi geri yüklenemedi.",
-                    code="policy_navigation_trap",
-                    recoverable=True,
-                )
-            if current_url:
-                flow.safe_url = current_url
-
-            # V81 SECURITY INTERRUPT. A post-Submit CAPTCHA often overlays the
-            # original form, so field_count can still make the page look like a
-            # healthy application. Check before *every* step, not only on
-            # actionless landing pages.
-            self.check_security(defer_if_form_unfinished=True)
-            if self._open_document_method():
+            if flow_surface_guard.execute(flow).stops_step:
                 continue
 
             # Critical-path landing fast path: if a normal Apply/Start CTA is
@@ -793,9 +775,7 @@ class GenericAdapter(ATSAdapter):
                 if precheck_ms >= 250:
                     print(f"[PERF] landing cookie/security precheck: {precheck_ms}ms")
                 flow.supervisor = self.supervisor_state()
-            page_type = str(flow.supervisor.get("page_type") or "").casefold()
-            self.stage = page_type or self.stage
-            next_action = str(flow.supervisor.get("next_action") or "").casefold()
+            self.stage = flow.page_type or self.stage
 
             # AI sometimes correctly identifies a localized CTA that is not in
             # our built-in language table (e.g. German "Anwenden").  Previously
@@ -804,8 +784,8 @@ class GenericAdapter(ATSAdapter):
             if (
                 step == 1
                 and not flow.starter_clicked
-                and page_type == "landing"
-                and next_action == "click_apply"
+                and flow.page_type == "landing"
+                and flow.next_action == "click_apply"
                 and str(flow.supervisor.get("target_text") or "").strip()
             ):
                 ai_target = self.find_supervisor_target_fast(str(flow.supervisor.get("target_text") or ""))
@@ -821,26 +801,23 @@ class GenericAdapter(ATSAdapter):
                             f"      -> AI target FAST: {ai_label or flow.supervisor.get('target_text') or 'Apply'} "
                             f"({int((time.perf_counter()-ai_t0)*1000)}ms)"
                         )
-                        fast_field_count = self._fast_visible_application_field_count()
-                        if fast_field_count >= 1:
-                            page_type = "application_form"
-                            next_action = "run_form"
+                        if self._fast_visible_application_field_count() >= 1:
+                            flow.classify_as_form("ai_target_revealed_controls")
                     except Exception as exc:
                         print(f"      ! AI target click fallback: {type(exc).__name__}: {exc}")
-            if page_type == "security_manual" or next_action == "manual_security":
+            if flow.page_type == "security_manual" or flow.next_action == "manual_security":
                 # Page text such as VERIFY is not CAPTCHA proof.  Vendors keep
                 # it mounted after a successful token, so let the deterministic
                 # widget/token checker decide. It raises for a live challenge
                 # and returns for a solved or safely deferred inline challenge.
                 self.check_security(defer_if_form_unfinished=True)
-                page_type = "application_form"
-                next_action = "run_form"
+                flow.classify_as_form("security_hint_overridden")
                 flow.supervisor["security_hint_overridden"] = True
                 print(
                     "      [SECURITY-PROOF] AI security hint rejected; "
                     "live widget/token state permits form processing"
                 )
-            if flow.submitted_once and (page_type == "submitted" or next_action == "submitted"):
+            if flow.submitted_once and (flow.page_type == "submitted" or flow.next_action == "submitted"):
                 # AI classification is a hint, never submission proof.  Require
                 # the deterministic success detector to confirm the live page.
                 evidence = self.success_evidence(submitted=flow.submitted_once)
@@ -860,12 +837,10 @@ class GenericAdapter(ATSAdapter):
                 self.before_step()
             except Exception as _obs_exc:  # noqa: BLE001 - never block a step
                 obs.swallowed(_obs_exc, "before_step")
-            supervisor_form_ready = page_type in {
-                "application_form", "multistep_form", "validation_error"
-            } or next_action in {"run_form", "fix_validation"}
+            supervisor_form_ready = flow.supervisor_says_form
             if supervisor_form_ready:
                 self.stage = "application_form"
-                print(f"      -> AI supervisor: {page_type or next_action}; form işleniyor")
+                print(f"      -> AI supervisor: {flow.page_type or flow.next_action}; form işleniyor")
 
             # Landing-page CTA must win over below-fold/pre-rendered form
             # controls.  Sites such as Teamtailor-style career pages can keep
@@ -920,7 +895,7 @@ class GenericAdapter(ATSAdapter):
             # Career landing pages often expose harmless Sign in/Create account
             # links in headers/footers; treating them as mandatory auth before the
             # real application opens caused false account_gate_unknown skips.
-            account_state = page_type in {"account_login", "google_oauth"} or next_action in {
+            account_state = flow.page_type in {"account_login", "google_oauth"} or flow.next_action in {
                 "handle_account", "google_oauth", "login"
             }
             mixed_surface = (
@@ -962,27 +937,9 @@ class GenericAdapter(ATSAdapter):
                 self.mark_progress()
                 continue
 
-            # A chat/search field does not turn an advert into an application.
-            # Navigate landing/route pages before invoking any field writer,
-            # upload probe, coverage audit or submission gate. Apply can lead
-            # through several sites, so this applies on every step, not just 1.
-            if not obvious_form and not supervisor_form_ready and not flow.form_started:
-                starter = self.find_application_starter()
-                if starter is not None and not self._starter_is_inside_active_form(starter):
-                    label = self._action_label(starter)
-                    obs.event("form.entry_transition", step=step, label=label,
-                              url=str(self.page.url))
-                    print(f"      [ENTRY] başvuru formuna geçiliyor: {label}")
-                    self.click_application_starter_fast(starter, f"{self.name} entry {step}")
+            if flow_entry.applies_gate(flow):
+                if flow_entry.require_entry(flow).stops_step:
                     continue
-                # Ne form ne de giriş aksiyonu var. Sayfa başvuranın konumunu
-                # reddediyorsa bu bir checkpoint değil, kapalı bir kapıdır:
-                # recovery de manuel yardım da aynı cümleyi bulur.
-                self.check_location_blocked(allow_dead_end=True)
-                raise ManualCheckpoint(
-                    "Başvuru formu henüz açılmadı; güvenilir giriş aksiyonu bulunamadı.",
-                    code="application_entry_not_found",
-                )
 
             # Some ATS pages render the personal-information controls only after
             # a lazy "Upload Resume" widget is activated (or after hydration a
@@ -1111,13 +1068,13 @@ class GenericAdapter(ATSAdapter):
             if transition_outcome.stops_step:
                 continue
 
-            if submit_like:
+            if flow.submit_like:
                 # Pre-step CAPTCHA checks are deliberately deferrable while the
                 # application is being filled. At the final action boundary the
                 # challenge becomes authoritative again and must be completed
                 # by the user before any Submit click is attempted.
                 self.check_security()
-            submit_before = self._snapshot() if submit_like else None
+            submit_before = self._snapshot() if flow.submit_like else None
             # WHAT THE EMPLOYER IS ABOUT TO RECEIVE.
             #
             # Everything after this click is either a new step or a sent
@@ -1126,13 +1083,13 @@ class GenericAdapter(ATSAdapter):
             # was actually on screen at the moment it left -- and reading it
             # is how three wrong answers were found that the log reported as
             # ✓ (see "The log is not the page").
-            self._capture_before_transition(label, step, final=submit_like)
+            self._capture_before_transition(flow.action_label, step, final=flow.submit_like)
             self.click_and_wait(action, f"{self.name} step {step}")
-            if submit_like:
+            if flow.submit_like:
                 flow.submitted_once = self._submission_attempted = True
-                obs.event("apply.submit_attempted", step=step, label=label)
+                obs.event("apply.submit_attempted", step=step, label=flow.action_label)
 
-            if submit_like and submit_before is not None:
+            if flow.submit_like and submit_before is not None:
                 # Submit may reveal a reCAPTCHA/hCaptcha/Turnstile/slider puzzle
                 # while leaving every original form field mounted. Stop before
                 # validation scans or another loop can click Submit again.

@@ -119,6 +119,22 @@ class ApplicationRun:
         """AI gets click authority over the final action only on a clean form."""
         return self.form_started and not self.ai_blocked
 
+    def classify_as_form(self, reason: str) -> None:
+        """Override the page classification, on evidence stronger than AI.
+
+        Two things outrank the classifier and both are deterministic: a click
+        that demonstrably revealed live controls, and the widget/token check
+        that proves a "security" label was stale copy rather than a challenge.
+
+        Written into `supervisor` rather than into a local, so every later
+        phase asks the same object and gets the same answer. When these were
+        loop locals, a phase that had been moved out of the loop could not see
+        the override at all.
+        """
+        self.supervisor["page_type"] = "application_form"
+        self.supervisor["next_action"] = "run_form"
+        self.supervisor["reclassified"] = reason
+
     def begin_step(self, step: int) -> PageState:
         """Start a step: clear what belonged to the last one, read the page."""
         self.step = step
