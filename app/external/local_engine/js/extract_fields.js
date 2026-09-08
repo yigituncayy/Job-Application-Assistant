@@ -73,16 +73,38 @@
                 const actions = [...root.querySelectorAll('button,input[type="submit"],[role="button"],a')]
                   .filter(rawVisible)
                   .map(node => clean(node.innerText || node.value || node.getAttribute('aria-label') || ''));
+                const hasUpload = Boolean(root.querySelector('input[type="file"]'));
+                const documentWords = /\b(resume|curriculum vitae|cv upload|cover letter)\b/i.test(text);
+                const applicationWords = applicationRx.test(text);
+                const submitAction = actions.some(isSubmitText);
                 let score = Math.min(36, controls.length * 2);
                 score += Math.min(30, controls.filter(node => node.required || node.getAttribute('aria-required') === 'true').length * 4);
-                if (root.querySelector('input[type="file"]')) score += 24;
-                if (/\b(resume|curriculum vitae|cv upload|cover letter)\b/i.test(text)) score += 18;
-                if (applicationRx.test(text)) score += 18;
-                if (actions.some(isSubmitText)) score += 32;
+                if (hasUpload) score += 24;
+                if (documentWords) score += 18;
+                if (applicationWords) score += 18;
+                if (submitAction) score += 32;
                 if (controls.some(node => node.matches('input[type="tel"]') || /phone|mobile|telephone/i.test([node.name,node.id,node.getAttribute('autocomplete'),node.getAttribute('aria-label')].join(' ')))) score += 8;
                 if (badRootRx.test(text)) score -= 55;
                 if (root.closest('footer,[role="contentinfo"]')) score -= 100;
-                if (root.querySelector('input[type="password"]')) score -= 55;
+                // A PASSWORD BOX INSIDE AN APPLICATION IS NOT A LOGIN FORM.
+                //
+                // The penalty was written to reject a sign-in panel. It also
+                // rejected every ATS that creates the account inline, at the
+                // bottom of the application: Supportwave's <form> carries the
+                // CV upload, 27 controls and Submit Application, and scored
+                // 111 against a bare inner .row of the same form scoring 128.
+                // The winner was a strict SUBSET of the real form, so the
+                // motivation textarea and both password boxes -- everything
+                // below the chosen div -- were never extracted, never
+                // answered, and Submit was pressed on an incomplete form.
+                //
+                // A root that carries the application's own proof owns its
+                // password box. Only a password surface with none of that
+                // proof is the login form this penalty was written for.
+                if (
+                  root.querySelector('input[type="password"]')
+                  && !(hasUpload || documentWords || applicationWords || submitAction)
+                ) score -= 55;
                 if (controls.length > 80) score -= 20;
                 return score;
               };
@@ -1529,6 +1551,20 @@
 
                 let options = [];
                 let value = '';
+                // THE OPTION THE BROWSER PICKED IS NOT AN ANSWER.
+                //
+                // A native <select> always has a selected option. When it is
+                // still the first one, nobody has chosen anything: that is the
+                // state the page loads in. Supportwave's Skills Matrix asks
+                // "years of experience" per skill through selects whose first
+                // option is "0", so four required questions read back as
+                // answered=0 before the engine had looked at them, and the
+                // applicant's real 3 years never reached the form.
+                //
+                // Reported separately from `value`, never folded into it: the
+                // write receipt compares against the live value, and blanking
+                // it here would make every accepted select look rejected.
+                let defaultSelection = false;
                 if (kind === 'select') {
                   const optionRows = [...node.options].map(option => ({
                     text: clean(option.text),
@@ -1541,6 +1577,7 @@
                     .map(option => option.text);
                   const selected = optionRows.find(option => option.selected);
                   value = selected && selected.value && !isPlaceholder(selected.text) ? selected.text : '';
+                  defaultSelection = node.selectedIndex <= 0;
                 } else if (kind === 'checkbox') {
                   const checked = node.matches('input') ? Boolean(node.checked) : node.getAttribute('aria-checked') === 'true';
                   value = checked ? 'Yes' : '';
@@ -1607,6 +1644,9 @@
                   // the browser's native date picker?", which is the one
                   // control that must be handed an ISO value.
                   input_type: clean(node.getAttribute?.('type') || ''),
+                  // A native select still sitting on its first option: the
+                  // page's own loading state, not a choice anyone made.
+                  default_selection: defaultSelection,
                   // What the control will actually take. A cover letter ships
                   // as .docx and join.com's dropzone declares accept=".pdf";
                   // without this the engine only learns that after the upload

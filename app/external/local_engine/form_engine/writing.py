@@ -101,6 +101,20 @@ class FieldWriterMixin(FormEngineConstants):
                 )
                 target = recovered
 
+        # ONE PLACE ANSWERS "WHICH COUNTRY", WHATEVER THE CONTROL IS.
+        #
+        # This routing is by control KIND, and a country question arrives as
+        # every kind there is: a native select on SuccessFactors, react-select
+        # on Greenhouse, a shadow-DOM component on SmartRecruiters, a flag
+        # button on a phone widget, a plain text box elsewhere. Each branch
+        # below had learned a different part of the answer, and the seams
+        # between them are where the failures lived -- the worst of them
+        # choosing "Asia/Pacific Other" from a list that contained Turkey.
+        # `country.py` owns the whole question; it returns False untouched for
+        # anything that is not one.
+        if self.answer_country_field(target, field, answer=answer):
+            return
+
         if field.kind in {"text", "email", "tel", "url", "password", "textarea", "number", "date"}:
             self._fill_textual(target, field, answer)
             return

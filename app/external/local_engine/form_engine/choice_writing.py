@@ -568,13 +568,15 @@ class ChoiceWriterMixin(FormEngineConstants):
         if self._commit_text_autocomplete(target, field, answer):
             return
 
-        intent = classify_intent(field.label, field.context_text, kind=field.kind, options=list(field.options or []))
-        if intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY"}:
-            if self._select_virtualized_dropdown(
-                target, answer="Other", known_options=field.options, phone_dial=False
-            ):
-                print(f"      [FORM-AGENT] country not listed -> selected Other for {field.label[:90]}")
-                return
+        # "COUNTRY NOT LISTED -> OTHER" USED TO LIVE HERE, AND IT WAS A GUESS.
+        #
+        # It fired whenever the search had failed, which is not the same thing
+        # as the country being absent: on a live SuccessFactors form the whole
+        # country list sat in a native <select>, the typing ladder found
+        # nothing because there was nothing to type into, and this chose
+        # "Asia/Pacific Other" for an applicant whose country was four rows
+        # further down the same list. `country.py` now makes that call, and
+        # only after reading the control's complete option list.
         raise RuntimeError(
             f"Dropdown eşleşmedi/seçilemedi: {answer}; "
             f"seçenekler={list(field.options or [])[:12]}"

@@ -63,6 +63,11 @@ class DetectedField:
     #: reading ``field.input_type`` for exactly that decision -- and it never
     #: existed, so every native date input was handed "01/15/2000" and refused.
     input_type: str = ""
+    #: A native ``<select>`` still on its first option -- the state the page
+    #: loads in, which is indistinguishable from "nothing chosen". Kept apart
+    #: from ``value`` so a write receipt can still be compared against the live
+    #: control; only the answered test consults it.
+    default_selection: bool = False
 
     @property
     def answered(self) -> bool:

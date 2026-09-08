@@ -278,6 +278,25 @@ class AnswerSelectionMixin(FormEngineConstants):
         if expected_answer is None and self._demographic_decline_is_only_the_default(field):
             return False
 
+        # THE OPTION THE BROWSER PICKED IS NOT AN ANSWER EITHER.
+        #
+        # A required native <select> still on its first option is a question
+        # nobody has answered; the page simply loads that way. Supportwave's
+        # Skills Matrix asks four "years of experience" questions through
+        # selects whose first option is "0", and all four read back answered
+        # before the engine had looked at them.
+        #
+        # Same guard as the decline above: once the engine has written this
+        # control on purpose -- even if the answer IS the first option -- the
+        # receipt comparison owns it and this cannot re-open it.
+        if (
+            expected_answer is None
+            and field.required
+            and field.kind == "select"
+            and field.default_selection
+        ):
+            return False
+
         # A required structural dial-code is complete when 90/+90/Türkiye is
         # selected, regardless of the widget's display formatting.
         if self._is_phone_dial_field_runtime(field):
