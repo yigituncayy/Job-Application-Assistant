@@ -1,0 +1,120 @@
+"""Deterministic compensation answers. None declines an answer; UNHANDLED delegates to the next policy."""
+from __future__ import annotations
+
+from app.country_pay import COUNTRY_ANNUAL_SALARY as _LOW_SALARY_ANNUAL
+from app.country_pay import convert as _convert_currency
+from app.country_pay import currency_in_question as _currency_in_question
+from .option_matching import (
+    _match_any,
+    _role_country_hint,
+    _salary_period_amount,
+    _salary_range_option,
+)
+from .semantic_base import (
+    normalize_text,
+)
+from .policy_support import UNHANDLED
+
+
+def resolve(
+    intent, *, options, facts, applicant, job, required, question, kind,
+    residence, citizenship,
+):
+    if intent == "SALARY_EXPECTATION":
+        # Salary country belongs to the advertised role, never to applicant
+        # address/citizenship text that may be present in a broad form context.
+        country = _role_country_hint(job, "")
+        annual, currency = _LOW_SALARY_ANNUAL.get(country, (28_000, "EUR"))
+
+        # The pay table is denominated in each country's own currency, which is
+        # right for a bare numeric field and wrong the moment the question names
+        # a currency of its own. Observed on the Easy Apply side: a Poland role
+        # asked for a monthly figure "(in EUR)" and received 7500 -- the PLN
+        # number, about four times the intended ask. This path had the same
+        # defect, patched only for USD by swapping in a different policy figure
+        # rather than converting.
+        #
+        # An unconvertible currency returns None so the question falls through
+        # to the model or to the user. One extra prompt is cheap; misstating the
+        # applicant's terms to a real employer is not.
+        # A bare "$" is settled by the role's own currency: on a Toronto form
+        # it means CAD, and converting the CAD figure to USD would understate
+        # the ask by a third.
+        wanted = _currency_in_question(question, local_currency=currency)
+        if wanted and wanted != currency:
+            converted = _convert_currency(annual, currency, wanted)
+            if converted is None:
+                return None
+            annual, currency = converted, wanted
+
+        amount, period = _salary_period_amount(annual, currency, question)
+        if options:
+            choice = _salary_range_option(options, amount)
+            if choice:
+                return {
+                    "status":"planned", "intent":intent, "action":"select_option",
+                    "value":choice, "confidence":0.985,
+                    "grounding_keys":[f"low_salary_policy.{country or 'europe_default'}"],
+                    "salary_country":country or "europe_default",
+                    "currency":currency, "period":period,
+                    "short_reason":"country-local low salary band policy",
+                }
+            return None
+        q = normalize_text(question)
+        currency_requested = any(token in q for token in (
+            "currency", "currency code", "and currency", "including currency",
+        ))
+        return {
+            "status":"planned", "intent":intent, "action":"fill_number",
+            "value":str(amount), "formatted_value":f"{amount} {currency}",
+            "currency_requested":currency_requested,
+            "confidence":0.985,
+            "grounding_keys":[f"low_salary_policy.{country or 'europe_default'}"],
+            "salary_country":country or "europe_default",
+            "currency":currency, "period":period,
+            "short_reason":"country-local low salary policy",
+        }
+
+    if intent == "SALARY_CURRENCY":
+        country = _role_country_hint(job, "")
+        _annual, currency = _LOW_SALARY_ANNUAL.get(country, (28_000, "EUR"))
+        if options:
+            choice = _match_any(options, (currency,))
+            if not choice and currency == "EUR":
+                choice = _match_any(options, ("Euro", "EUR - Euro"))
+            if not choice:
+                return None
+            return {
+                "status":"planned", "intent":intent, "action":"select_option",
+                "value":choice, "confidence":0.995,
+                "grounding_keys":[f"low_salary_policy.{country or 'europe_default'}"],
+                "short_reason":"role-country salary currency policy",
+            }
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":currency, "confidence":0.99,
+            "grounding_keys":[f"low_salary_policy.{country or 'europe_default'}"],
+            "short_reason":"role-country salary currency policy",
+        }
+
+    if intent == "SALARY_FREQUENCY":
+        if options:
+            choice = _match_any(options, (
+                "Annual", "Annually", "Yearly", "Per year", "Per annum",
+                "Jährlich", "Jaehrlich", "Jaarlijks",
+            ))
+            if not choice:
+                return None
+            return {
+                "status":"planned", "intent":intent, "action":"select_option",
+                "value":choice, "confidence":0.995,
+                "grounding_keys":["low_salary_policy.annual"],
+                "short_reason":"salary matrix is stored as annual gross",
+            }
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":"Annual", "confidence":0.99,
+            "grounding_keys":["low_salary_policy.annual"],
+            "short_reason":"salary matrix is stored as annual gross",
+        }
+    return UNHANDLED

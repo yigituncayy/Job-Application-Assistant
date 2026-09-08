@@ -1,0 +1,473 @@
+"""Commit checkbox, radio and combobox selections."""
+from __future__ import annotations
+
+from .... import obs
+from ..ai.form_agent_v2 import classify_intent
+from ..models import DetectedField
+from ..utils import find_option
+from ..utils import normalize_text
+from playwright.sync_api import Locator
+from .common import _EMPTY_SELECT_JS
+from .constants import FormEngineConstants
+
+
+class ChoiceWriterMixin(FormEngineConstants):
+    def _fill_checkbox(self, target: Locator, answer: str, field: DetectedField | None = None) -> None:
+        yes = normalize_text(answer) in {
+            "yes", "evet", "true", "1", "ja", "oui", "sim", "si", "checked"
+        }
+        try:
+            checked = target.is_checked()
+        except Exception:
+            checked = target.get_attribute("aria-checked") == "true"
+        if checked == yes:
+            return
+        try:
+            target.click(force=True)
+            return
+        except Exception as click_error:
+            # A checkbox the page never means the applicant to click.  Ashby
+            # renders "Are you willing to work from the required location?" as
+            # two aria-pressed buttons with a display:none checkbox holding the
+            # value; force=True cannot help, because an element with no box has
+            # no point to click.  The visible surrogate is the answer.
+            if field is None or not self._toggle_surrogate_checkbox(field, yes):
+                raise click_error
+
+    def _toggle_surrogate_checkbox(self, field: DetectedField, want: bool) -> bool:
+        """Drive a hidden checkbox through whatever the page shows instead.
+
+        Three surrogates, in the order a person would find them: the control's
+        own ``<label>``, a boolean button beside it (Ashby's
+        ``aria-pressed`` / ``data-option`` pair), and finally the native
+        ``checked`` setter with bubbled events, which is how a React form is
+        reached when it offers nothing clickable at all.
+        """
+        try:
+            result = self._scope.evaluate(
+                r"""
+                async ({key, want}) => {
+                  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+                  const norm = v => clean(v).toLowerCase()
+                    .normalize('NFKD').replace(/[̀-ͯ]/g, '');
+                  const YES = ['yes','evet','ja','oui','si','sim','true','on','tak','ano','da'];
+                  const NO  = ['no','hayir','nein','nee','non','nao','false','off','nie','nej'];
+                  const wantWords = want ? YES : NO;
+                  // React 18 batches: the DOM does not carry the new state in
+                  // the same tick as the click.  Checking synchronously made an
+                  // Ashby button that HAD worked look like a failure.
+                  const settle = () => new Promise(done => setTimeout(
+                    () => requestAnimationFrame(() => done()), 70
+                  ));
+                  const node = document.querySelector(
+                    `[data-eaa-field="${CSS.escape(key)}"]`
+                  );
+                  if (!node) return {ok:false, why:'no-node'};
+                  const state = () => node.matches('input')
+                    ? Boolean(node.checked)
+                    : node.getAttribute('aria-checked') === 'true';
+
+                  const clickable = el => {
+                    if (!el) return false;
+                    const r = el.getBoundingClientRect();
+                    const s = getComputedStyle(el);
+                    return r.width > 0 && r.height > 0
+                      && s.display !== 'none' && s.visibility !== 'hidden';
+                  };
+                  const tryClick = el => {
+                    if (!clickable(el)) return false;
+                    el.click();
+                    return true;
+                  };
+
+                  // 1. The control's own label.
+                  const own = (node.id
+                    ? document.querySelector(`label[for="${CSS.escape(node.id)}"]`)
+                    : null) || node.closest('label');
+                  if (tryClick(own)) {
+                    await settle();
+                    if (state() === want) return {ok:true, via:'label'};
+                  }
+
+                  // 2. A boolean button in the same wrapper.  Only an exact
+                  //    boolean word counts: a stray "Save" button beside a
+                  //    consent box must never be pressed on the applicant's
+                  //    behalf.
+                  const wrap = node.parentElement;
+                  const buttons = wrap ? [...wrap.querySelectorAll(
+                    'button,[role="button"],[role="switch"],[role="radio"],[data-option]'
+                  )] : [];
+                  const booleanWord = el => [
+                    el.getAttribute('data-option'),
+                    el.getAttribute('aria-label'),
+                    el.value,
+                    el.innerText
+                  ].map(norm).filter(Boolean);
+                  const match = buttons.find(
+                    el => booleanWord(el).some(w => wantWords.includes(w))
+                  );
+                  if (tryClick(match)) {
+                    await settle();
+                    const pressed = match.getAttribute('aria-pressed') === 'true'
+                      || match.getAttribute('aria-checked') === 'true';
+                    if (state() === want || pressed) {
+                      return {ok:true, via:'button', text:clean(match.innerText)};
+                    }
+                    // The page HAS a visible answer for this question and it
+                    // did not take.  Forcing the hidden input now would report
+                    // an answer the form never received.
+                    return {ok:false, why:'button-refused'};
+                  }
+                  if (buttons.some(el => booleanWord(el).some(
+                    w => YES.includes(w) || NO.includes(w)
+                  ))) {
+                    return {ok:false, why:'no-button-for-answer'};
+                  }
+
+                  // 3. Nothing visible to press at all.  Set the value the way
+                  //    React listens for it.
+                  if (node.matches('input')) {
+                    const setter = Object.getOwnPropertyDescriptor(
+                      HTMLInputElement.prototype, 'checked'
+                    )?.set;
+                    setter?.call(node, want);
+                    node.dispatchEvent(new Event('input', {bubbles:true}));
+                    node.dispatchEvent(new Event('change', {bubbles:true}));
+                    await settle();
+                    if (state() === want) return {ok:true, via:'setter'};
+                  }
+                  return {ok:false, why:'no-surrogate'};
+                }
+                """,
+                {"key": field.key, "want": bool(want)},
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_toggle_surrogate_checkbox")
+            return False
+        if not isinstance(result, dict) or not result.get("ok"):
+            obs.event(
+                "checkbox.surrogate_missing",
+                field=str(field.key or ""),
+                label=str(field.label or "")[:120],
+                why=str((result or {}).get("why", "")),
+                level="WARNING",
+            )
+            return False
+        via = str(result.get("via", ""))
+        print(
+            f"      [CHECKBOX-SURROGATE] {str(field.label)[:40]}: gizli kutu "
+            f"{via} ile ayarlandi -> {'Yes' if want else 'No'}"
+        )
+        obs.event(
+            "checkbox.surrogate_used",
+            field=str(field.key or ""),
+            label=str(field.label or "")[:120],
+            via=via,
+            want=bool(want),
+        )
+        return True
+
+    def _fill_radio(self, field: DetectedField, answer: str) -> None:
+        choice = find_option(answer, field.options)
+        if choice is None:
+            raise RuntimeError(
+                f"Radio eşleşmedi: {answer}; seçenekler={field.options}"
+            )
+        result = self._scope.evaluate(
+            r"""
+            ({key, wanted}) => {
+              const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+              const norm = value => clean(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+              const boolValue = value => {
+                const x = norm(value);
+                if (['yes','evet','ja','oui','si','sim','true','1','ano','tak'].includes(x)) return 'yes';
+                if (['no','hayir','nee','nein','non','nao','false','0','nie','nej'].includes(x)) return 'no';
+                return '';
+              };
+              const controls = [...document.querySelectorAll(
+                `[data-eaa-radio-group="${CSS.escape(key)}"],[data-eaa-choice-group="${CSS.escape(key)}"]`
+              )];
+              const optionText = control => {
+                if (control.id) {
+                  const label = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
+                  if (label) return clean(label.innerText);
+                }
+                return clean(control.getAttribute('aria-label') || control.closest('label')?.innerText || control.value || control.innerText);
+              };
+              const wantedNorm = norm(wanted);
+              const wantedBool = boolValue(wanted);
+              const chosen = controls.find(control => {
+                const text = optionText(control);
+                return norm(text) === wantedNorm || (wantedBool && boolValue(text) === wantedBool);
+              });
+              if (!chosen) return {ok:false, options:controls.map(optionText)};
+              const customChoice = chosen.hasAttribute('data-eaa-choice-group');
+              const clickable = (chosen.id ? document.querySelector(`label[for="${CSS.escape(chosen.id)}"]`) : null)
+                || chosen.closest('label') || chosen;
+              clickable.click();
+              if (chosen.matches('input[type="radio"]') && !chosen.checked) {
+                const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
+                setter?.call(chosen, true);
+                chosen.dispatchEvent(new Event('input', {bubbles:true}));
+                chosen.dispatchEvent(new Event('change', {bubbles:true}));
+              }
+              if (chosen.getAttribute('role') === 'radio' && chosen.getAttribute('aria-checked') !== 'true') {
+                chosen.setAttribute('aria-checked', 'true');
+                chosen.dispatchEvent(new Event('change', {bubbles:true}));
+              }
+              const semanticState = ['true','checked','selected','on','active'];
+              const state = value => semanticState.includes(norm(value));
+              const classState = [...(chosen.classList || [])].some(token =>
+                token === 'active' || /(^|[-_])(selected|checked|chosen|pressed)([-_]|$)/i.test(token)
+              );
+              const checked = chosen.matches('input')
+                ? Boolean(chosen.checked)
+                : state(chosen.getAttribute('aria-checked'))
+                  || state(chosen.getAttribute('aria-pressed'))
+                  || state(chosen.getAttribute('data-selected'))
+                  || state(chosen.getAttribute('data-checked'))
+                  || state(chosen.getAttribute('data-state'))
+                  || classState;
+              // Custom button libraries do not always expose state in the same
+              // event turn. The outer ordered verifier re-extracts live DOM;
+              // reaching this point proves the bounded, exact option was
+              // clicked and permits that verification pass to run.
+              return {ok:checked || customChoice, selected:optionText(chosen), options:controls.map(optionText)};
+            }
+            """,
+            {"key": field.key, "wanted": choice},
+        )
+        if not result.get("ok"):
+            raise RuntimeError(
+                f"Radio seçilemedi: {answer}; seçenekler={result.get('options', [])}"
+            )
+
+    def _fill_checkbox_group(self, field: DetectedField, answer: str) -> None:
+        requested = [part.strip() for part in answer.split("||") if part.strip()]
+        matched: list[str] = []
+        for part in requested:
+            choice = find_option(part, field.options)
+            if choice and choice not in matched:
+                matched.append(choice)
+        if not matched:
+            raise RuntimeError(
+                f"Checkbox grubu eşleşmedi: {answer}; seçenekler={field.options}"
+            )
+        result = self._scope.evaluate(
+            r"""
+            ({key, wanted}) => {
+              const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+              const norm = value => clean(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+              const wantedSet = new Set(wanted.map(norm));
+              const stamped = [...document.querySelectorAll(`[data-eaa-checkbox-group="${CSS.escape(key)}"]`)];
+              const optionText = control => {
+                if (control.id) {
+                  const label = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
+                  if (label) return clean(label.innerText);
+                }
+                return clean(control.getAttribute('aria-label') || control.closest('label')?.innerText || control.value || control.innerText);
+              };
+              // ONE OPTION IS ONE ANSWER, NOT ONE NODE.
+              //
+              // Jobvite draws each checkbox twice: the real <input> and an <i>
+              // that carries the tick and its own aria-checked. Both got the
+              // group stamp, so a two-option Yes/No question arrived here as
+              // four controls -- the loop below toggled the same answer twice
+              // (the <i> click flips the <input>, which the next pass then
+              // reads as already done or undoes), and the verifier counted one
+              // checked "No" as two and rejected a form that was correct.
+              // Collapse to one control per option text, preferring the real
+              // input, which is the node that actually holds the state.
+              const byOption = new Map();
+              for (const control of stamped) {
+                const optionKey = norm(optionText(control));
+                if (!byOption.has(optionKey) || control.matches('input')) {
+                  byOption.set(optionKey, control);
+                }
+              }
+              const controls = [...byOption.values()];
+              for (const control of controls) {
+                const want = wantedSet.has(norm(optionText(control)));
+                const checked = control.matches('input') ? Boolean(control.checked) : control.getAttribute('aria-checked') === 'true';
+                if (checked !== want) {
+                  const clickable = (control.id ? document.querySelector(`label[for="${CSS.escape(control.id)}"]`) : null)
+                    || control.closest('label') || control;
+                  clickable.click();
+                  const after = control.matches('input') ? Boolean(control.checked) : control.getAttribute('aria-checked') === 'true';
+                  if (after !== want && control.matches('input')) {
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
+                    setter?.call(control, want);
+                    control.dispatchEvent(new Event('input', {bubbles:true}));
+                    control.dispatchEvent(new Event('change', {bubbles:true}));
+                  }
+                }
+              }
+              const selected = controls.filter(control => control.matches('input') ? control.checked : control.getAttribute('aria-checked') === 'true').map(optionText);
+              return {ok:selected.length === wantedSet.size && selected.every(item => wantedSet.has(norm(item))), selected};
+            }
+            """,
+            {"key": field.key, "wanted": matched},
+        )
+        if not result.get("ok"):
+            raise RuntimeError(
+                f"Checkbox grubu doğrulanamadı: beklenen={matched}, seçilen={result.get('selected', [])}"
+            )
+
+    def _fill_combobox(self, target: Locator, field: DetectedField, answer: str) -> None:
+        if self._is_phone_dial_field_runtime(field):
+            self._select_virtualized_dropdown(
+                target,
+                answer="Turkey +90",
+                known_options=field.options,
+                phone_dial=True,
+            )
+            if self._any_verified_turkey_phone_country():
+                self._phone_country_ready = True
+                return
+            # Secondary structural path for widgets whose click target is a
+            # sibling/flag button rather than the extracted combobox itself.
+            self._ensure_phone_country_selector()
+            if self._any_verified_turkey_phone_country():
+                self._phone_country_ready = True
+                return
+            self._phone_country_ready = False
+            raise RuntimeError("Phone dial selector could not be verified as Türkiye +90")
+
+        if self._single_choice_field(field):
+            state = self._prepare_single_choice_control(target, answer)
+            if state == "already_exact":
+                return
+            if state == "cleared":
+                self.page.wait_for_timeout(70)
+
+        # A NATIVE <select> WITH NOTHING IN IT CANNOT BE TYPED INTO.
+        #
+        # SuccessFactors builds "Province / State" from the country, so before
+        # that resolves the element is a real <select> holding only its
+        # placeholder. The pipeline below falls through to its typeahead and
+        # editable-value strategies, and on the live form the box ended up
+        # reading "undefinedIstanbul" -- a value no option ever offered,
+        # sitting in a required field of a real employer's application.
+        #
+        # This is NOT the "a combobox reports no options until it is opened"
+        # case that `_discover_live_options` exists for: those are inputs and
+        # buttons, and a Workday prompt is answered by typing. A native select
+        # is the one control where typing can never produce a choice, so an
+        # empty one is a dependency that has not resolved yet. Say that,
+        # instead of writing something into it.
+        try:
+            empty_select = bool(target.evaluate(_EMPTY_SELECT_JS))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_dependent_select_probe")
+            empty_select = False
+        if empty_select:
+            obs.event(
+                "field.select_has_no_options", level="WARNING",
+                label=str(field.label or "")[:120], answer=str(answer)[:60],
+            )
+            raise RuntimeError(
+                f"Bu liste henüz boş, başka bir alana bağlı: {field.label}"
+            )
+
+        choice = find_option(answer, field.options) if field.options else None
+        if self._select_virtualized_dropdown(
+            target,
+            answer=choice or answer,
+            known_options=field.options,
+            phone_dial=False,
+        ):
+            return
+        # A COMBOBOX THAT IS REALLY A SEARCH BOX.
+        #
+        # SmartRecruiters renders City, Title, Company and Office location as
+        # role=combobox INPUTS that have no options at all until something is
+        # typed into them. `_select_virtualized_dropdown` therefore has nothing
+        # to open and nothing to match, and the run gave up on a REQUIRED field
+        # with "Dropdown eşleşmedi/seçilemedi: Istanbul; seçenekler=[]" -- twice
+        # on one form, and again on Greenhouse's "Location (City)".
+        #
+        # Typing is the only way to make that list exist. This is the same
+        # commit path Lever's location box needs, and it refuses by itself if
+        # the control turns out not to advertise a popup.
+        if not field.options and self._commit_text_autocomplete(target, field, answer):
+            return
+
+        intent = classify_intent(field.label, field.context_text, kind=field.kind, options=list(field.options or []))
+        if intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY"}:
+            if self._select_virtualized_dropdown(
+                target, answer="Other", known_options=field.options, phone_dial=False
+            ):
+                print(f"      [FORM-AGENT] country not listed -> selected Other for {field.label[:90]}")
+                return
+        raise RuntimeError(
+            f"Dropdown eşleşmedi/seçilemedi: {answer}; "
+            f"seçenekler={list(field.options or [])[:12]}"
+            + (
+                f" ... (+{len(field.options)-12})"
+                if len(field.options or []) > 12 else ""
+            )
+        )
+
+    def _prepare_single_choice_control(self, target: Locator, answer: str) -> str:
+        """Deduplicate tag/chip comboboxes before choosing one exact option.
+
+        Some recruitment forms implement a logically single Source/Location
+        question with a reusable multi-value component. Re-selecting appends a
+        second chip; wrapper text then made old verifiers believe every answer
+        succeeded. Remove only explicit chip delete controls inside the nearest
+        widget root. Never click arbitrary surrounding buttons.
+        """
+        try:
+            result = target.evaluate(
+                r"""
+                (node, wanted) => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  const w=norm(wanted);
+                  const text=el=>{
+                    const clone=el.cloneNode(true);
+                    clone.querySelectorAll('button,svg,[aria-label*="remove" i],[aria-label*="delete" i]').forEach(x=>x.remove());
+                    return clean(clone.innerText||clone.textContent||el.getAttribute?.('aria-label')||'');
+                  };
+                  let owner=node;
+                  let chips=[];
+                  for(let depth=0;owner&&depth<5;depth++,owner=owner.parentElement){
+                    chips=[...owner.querySelectorAll(
+                      '[class*="multi-value" i],[class*="multiValue" i],'
+                      +'[data-testid*="multi-value" i],[class*="chip" i],'
+                      +'[class*="tag" i]'
+                    )].filter(el=>el.querySelector(
+                      'button,[role="button"],[aria-label*="remove" i],[aria-label*="delete" i]'
+                    ));
+                    if(chips.length) break;
+                  }
+                  const values=chips.map(text).filter(Boolean);
+                  if(values.length===1){
+                    const v=norm(values[0]);
+                    if(v===w || (w.length>=4 && (v.includes(w)||w.includes(v)))){
+                      return {state:'already_exact',values};
+                    }
+                  }
+                  node.removeAttribute('data-eaa-selection-receipt');
+                  node.removeAttribute('data-eaa-option-click-receipt');
+                  let removed=0;
+                  for(const chip of chips){
+                    const remove=chip.querySelector(
+                      '[aria-label*="remove" i],[aria-label*="delete" i],button,[role="button"]'
+                    );
+                    if(remove){ remove.click(); removed++; }
+                  }
+                  if(removed && node.matches?.('input,textarea')){
+                    const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set;
+                    try{ setter?.call(node,''); }catch(_){ node.value=''; }
+                    node.dispatchEvent(new Event('input',{bubbles:true}));
+                    node.dispatchEvent(new Event('change',{bubbles:true}));
+                  }
+                  return {state:removed?'cleared':'empty',values,removed};
+                }
+                """,
+                str(answer),
+            ) or {}
+            return str(result.get("state") or "empty")
+        except Exception:
+            return "unknown"

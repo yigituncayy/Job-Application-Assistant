@@ -154,7 +154,7 @@ def parse_error_body(text: str, limit: int = 200) -> tuple[str, str]:
         return "", _redact(error)[:limit]
     if not isinstance(error, dict):
         return "", ""
-    code = str(error.get("code") or error.get("type") or "")[:80]
+    code = _redact(str(error.get("code") or error.get("type") or ""))[:80]
     message = _redact(str(error.get("message") or ""))[:limit]
     return code, message
 
@@ -1016,6 +1016,49 @@ class OpenAICompatibleProvider:
         if not isinstance(data, dict):
             raise ProviderInvalidResponse("response body was not an object")
 
+        # Gateways can commit HTTP 200 before their upstream model fails.
+        # Route that error through the same retry/cooldown policy as a real
+        # HTTP failure; otherwise every field pays for the same outage again.
+        #
+        # Measured against OpenRouter's free pool on 2026-09-08: HTTP 200,
+        # no ``choices``, body {"error": {"message": "Upstream error from
+        # Nvidia: Service temporarily overloaded", "code": 502}}. Read as a
+        # success that became "response contained no choices" -- which reads
+        # as a broken model rather than a busy one, so no cooldown was taken
+        # and the log line named nothing anybody could act on.
+        #
+        # Only when the response carries no usable answer: a body holding both
+        # a choice and an error field still has an answer in it, and throwing
+        # that away costs a route for a warning.
+        if data.get("error") and not data.get("choices"):
+            error = data["error"]
+            raw_code = error.get("code") if isinstance(error, dict) else None
+            try:
+                error_status = int(raw_code)
+            except (TypeError, ValueError, OverflowError):
+                error_status = 0
+            if not 400 <= error_status <= 599:
+                # Some gateways name the code instead of numbering it. A rate
+                # limit misread as a generic fault takes no cooldown, so the
+                # exhausted account is asked again on the very next field --
+                # the one cost this whole layer exists to avoid.
+                code, detail = parse_error_body(text)
+                marker = f"{code} {detail}".casefold()
+                if any(word in marker for word in (
+                    "rate limit", "rate_limit", "ratelimit", "too many requests",
+                    "quota",
+                )):
+                    error_status = 429
+            if 400 <= error_status <= 599:
+                return self._interpret(
+                    HTTPResponse(error_status, response.headers, response.body),
+                    latency_ms, attempts=attempts,
+                )
+            code, detail = parse_error_body(text)
+            raise ProviderInvalidResponse(
+                f"provider returned an error inside HTTP 200: {code} {detail}".strip()
+            )
+
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ProviderInvalidResponse("response contained no choices")
@@ -1039,15 +1082,23 @@ class OpenAICompatibleProvider:
             raise ProviderInvalidResponse("message content was not text")
 
         raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+
+        def token_count(value: Any) -> int:
+            # Optional accounting must not discard an otherwise usable answer.
+            try:
+                return max(0, int(value or 0))
+            except (TypeError, ValueError, OverflowError):
+                return 0
+
         details = raw_usage.get("prompt_tokens_details")
         cached = 0
         if isinstance(details, dict):
-            cached = int(details.get("cached_tokens") or 0)
+            cached = token_count(details.get("cached_tokens"))
         usage = ProviderUsage(
-            input_tokens=int(raw_usage.get("prompt_tokens") or 0),
-            output_tokens=int(raw_usage.get("completion_tokens") or 0),
+            input_tokens=token_count(raw_usage.get("prompt_tokens")),
+            output_tokens=token_count(raw_usage.get("completion_tokens")),
             cached_tokens=cached,
-            total_tokens=int(raw_usage.get("total_tokens") or 0),
+            total_tokens=token_count(raw_usage.get("total_tokens")),
         )
         underlying_models: list[str] = []
         breakdown = data.get("usage_breakdown")

@@ -1,0 +1,758 @@
+"""Read and verify the live identity and value of a form control."""
+from __future__ import annotations
+
+from .... import obs
+from ..models import DetectedField
+from ..utils import canonical_country_option
+from ..utils import find_option
+from ..utils import normalize_text
+from ..utils import semantically_equivalent
+from pathlib import PurePath
+import re
+from .common import _same_calendar_date
+from .constants import FormEngineConstants
+from .phone import PhoneNumberMixin
+
+
+class FieldStateMixin(FormEngineConstants):
+    @staticmethod
+    def _value_matches_expected(
+        field: DetectedField,
+        current: str,
+        expected: str,
+    ) -> bool:
+        """Compare a LIVE control value with the answer we just attempted.
+
+        This deliberately does not depend on a second full-form extraction.
+        React/Vue ATS forms can rebuild wrappers after every keystroke while the
+        actual input already contains the correct value.
+        """
+        current = str(current or "").strip()
+        expected = str(expected or "").strip()
+        if not current or not expected:
+            return False
+
+        if field.kind == "file":
+            # The DOM only ever shows the basename of an upload, so a
+            # full local path can never equal it.
+            slash = chr(92)
+            return (
+                PurePath(current.replace(slash, "/")).name.casefold()
+                == PurePath(expected.replace(slash, "/")).name.casefold()
+            )
+
+        if field.kind == "tel":
+            # Static comparison is intentionally strict. A local 537... value
+            # is only acceptable when the instance-level verifier has confirmed
+            # a sibling Türkiye/+90 selector.
+            return PhoneNumberMixin._phone_value_matches_expected(
+                current, expected, allow_local=False
+            )
+
+        if field.kind == "number":
+            try:
+                left = float(current.replace(",", "."))
+                right = float(expected.replace(",", "."))
+                return abs(left - right) < 1e-9
+            except ValueError:
+                return False
+
+        if field.kind in {"select", "combobox", "radio", "checkbox", "checkbox_group"}:
+            if semantically_equivalent(current, expected):
+                return True
+            if field.options:
+                have = find_option(current, field.options)
+                want = find_option(expected, field.options)
+                if have is not None and want is not None:
+                    return normalize_text(have) == normalize_text(want)
+            expected_country = canonical_country_option(expected)
+            if expected_country and expected_country == canonical_country_option(current):
+                return True
+            # A LOCATION CHOOSER ANSWERS IN ITS OWN CANONICAL FORM.
+            #
+            # Ashby's Location typeahead was asked for "Istanbul" and committed
+            # "Istanbul, Türkiye" -- its own spelling of the same place. The
+            # verifier called that "exact structured state did not commit",
+            # the engine cleared the field and retried, and a required control
+            # that had been answered correctly ended the application.
+            #
+            # A COMMA is the separator these widgets use for hierarchy
+            # (City, Country / City, State, Country). Nothing else is accepted
+            # here: a dash separates the clauses of a sentence-like option
+            # ("EU citizen - no need to for work permit"), and loosening that
+            # is how an application claims a status it does not hold.
+            if "," in current:
+                head = current.split(",", 1)[0].strip()
+                if head and normalize_text(head) == normalize_text(expected):
+                    return True
+            return normalize_text(current) == normalize_text(expected)
+
+        # Identity / ordinary textual controls.
+        #
+        # SİSTEM DEĞİŞİKLİĞİ: burada eskiden yalnızca katı normalize-eşitlik
+        # vardı. Workday/SuccessFactors gibi ATS'lerin custom ülke/dil
+        # seçicileri "text" olarak sınıflanabildiği için, AI'ın doğru verdiği
+        # ve tarayıcıda GÖRÜNEN "Türkiye" cevabı "Turkey" beklendiğinde
+        # reddediliyordu: aynı cevap select dalında kabul, text dalında red.
+        # Doğrulama artık kontrolün tipine göre farklı davranmıyor.
+        if field.kind in {
+            "text", "email", "url", "password", "textarea", "date"
+        }:
+            if normalize_text(current) == normalize_text(expected):
+                return True
+            # A date control writes the day back in its own format.
+            if field.kind == "date" and _same_calendar_date(current, expected):
+                return True
+            # Ülke/dil/evet-hayır eşdeğerleri her tipte geçerli olmalı.
+            if semantically_equivalent(current, expected):
+                return True
+            expected_country = canonical_country_option(expected)
+            if expected_country and expected_country == canonical_country_option(current):
+                return True
+            # Widget seçilen değeri "Türkiye (+90)" gibi süsleyebilir.
+            # DİKKAT: düz substring kabulü "Yigit" -> "Yigit Tuncay Ozdemir"
+            # eşleşmesine izin verirdi ve Ad alanına Tam Ad yazılmasını
+            # yakalayan korumayı yok ederdi. Bu yüzden yalnızca ARTAKALANDA
+            # HARF YOKSA kabul edilir: "(+90)" süstür, "Tuncay Ozdemir" değil.
+            if field.kind in {"text", "textarea"}:
+                norm_current = normalize_text(current)
+                norm_expected = normalize_text(expected)
+                if len(norm_expected) >= 4 and norm_expected in norm_current:
+                    residue = norm_current.replace(norm_expected, " ", 1)
+                    if not re.search(r"[a-z]", residue):
+                        return True
+            return False
+
+        return semantically_equivalent(current, expected) or (
+            normalize_text(current) == normalize_text(expected)
+        )
+
+    def _live_control_state(self, field: DetectedField) -> dict:
+        """Read the exact control that fill_field() just targeted.
+
+        ``data-eaa-field`` lives on the actionable DOM node. Reading that node
+        directly avoids stale label/fingerprint/container matching after React
+        rerenders. No network/model call is involved.
+        """
+        try:
+            target = self._scope.locator(
+                f'[data-eaa-field="{field.key}"]'
+            ).first
+            if not target.count():
+                return {}
+            return target.evaluate(
+                r"""
+                (node, kind) => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const tag=String(node.tagName||'').toLowerCase();
+                  const type=String(node.type||'').toLowerCase();
+                  const role=String(node.getAttribute?.('role')||'').toLowerCase();
+
+                  // A MULTISELECT KEEPS ITS ANSWER BESIDE THE INPUT.
+                  //
+                  // Workday's Country Phone Code is a bare
+                  // <input placeholder="Search"> -- not list-like by any
+                  // marker -- and its committed answer is a chip. Reading only
+                  // node.value said the control was empty, the receipt was
+                  // judged unaccepted, and the ordered pass answered it again
+                  // from its LABEL, which at that moment read "Phone Number":
+                  // the applicant's subscriber number was typed into the
+                  // country-code box on a page that was already complete.
+                  //
+                  // The walk stops before an ancestor that holds a second
+                  // control, so a neighbour's chip is never read as this
+                  // control's answer -- Phone Number sits directly below.
+                  const committedChip = el => {
+                    const CHOSEN='[data-automation-id*="selectedItem" i],'
+                      +'[class*="selectedItem" i],[class*="selected-item" i],'
+                      +'[class*="multiValue" i],[class*="selection-item" i]';
+                    let owner=el;
+                    for(let depth=0; depth<5 && owner; depth++, owner=owner.parentElement){
+                      if(depth>0){
+                        let others=0;
+                        for(const other of (owner.querySelectorAll?.('input,select,textarea')||[])){
+                          if(other!==el) others++;
+                        }
+                        if(others) break;
+                      }
+                      const chips=[];
+                      for(const chip of (owner.querySelectorAll?.(CHOSEN)||[])){
+                        const t=clean(chip.innerText||chip.textContent||'');
+                        if(t && !chips.includes(t)) chips.push(t);
+                      }
+                      if(chips.length) return chips.join('||');
+                    }
+                    return '';
+                  };
+
+                  let value='';
+                  if(type==='checkbox'){
+                    value=node.checked ? 'Yes' : '';
+                  }else if(type==='radio'){
+                    // THE WORDS ARE THE ANSWER; `value` IS TRANSPORT.
+                    //
+                    // Infoniqa's Sex radios carry
+                    // value="PMPxXPADRSEXxADRSEXIDx0000000001" and say "male"
+                    // only in their <label for>, exactly as Workday's carry
+                    // value="true"/"false". Reading `value` first meant the
+                    // engine could never confirm the option it had just
+                    // clicked, and a correctly answered required field ended
+                    // the application.
+                    const readable = el => {
+                      if (!el) return '';
+                      let named = '';
+                      if (el.id) {
+                        try {
+                          named = clean(
+                            document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.innerText
+                          );
+                        } catch (_) { named = ''; }
+                      }
+                      return clean(
+                        named
+                        || el.getAttribute?.('aria-label')
+                        || el.closest?.('label')?.innerText
+                        || ''
+                      );
+                    };
+                    let checked = null;
+                    if(node.name){
+                      const esc=CSS.escape(node.name);
+                      checked=document.querySelector(
+                        `input[type="radio"][name="${esc}"]:checked`
+                      );
+                    }else if(node.checked){
+                      checked=node;
+                    }
+                    value=clean(readable(checked) || checked?.value || '');
+                  }else if(tag==='select'){
+                    const opt=node.options?.[node.selectedIndex];
+                    value=clean(opt?.text||opt?.value||node.value||'');
+                  }else if(type==='file'){
+                    value=clean(node.files?.[0]?.name||'');
+                  }else{
+                    const listLike = role==='combobox'
+                      || node.getAttribute?.('aria-haspopup')==='listbox'
+                      || tag==='button';
+                    // V99: same opaque-value rule as selectedValueFor(). A
+                    // Workday <button value=GUID>Turkiye</button> must read as
+                    // "Turkiye", otherwise the value we just committed cannot
+                    // be verified and the field is answered repeatedly.
+                    const rawValue=clean(node.value);
+                    const opaqueValue=/^[0-9a-f]{16,}$/i.test(rawValue)
+                      || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawValue);
+                    const displayText=clean(node.innerText||node.textContent||'');
+                    const preferDisplay=(tag==='button'||opaqueValue)&&displayText;
+                    value=clean(
+                      (preferDisplay ? displayText : '')
+                      || node.value
+                      || node.getAttribute?.('aria-valuetext')
+                      || node.getAttribute?.('data-value')
+                      || (listLike ? (node.innerText||node.textContent||'') : '')
+                      || (node.isContentEditable ? node.innerText : '')
+                      || ''
+                    );
+                    if(!value) value=committedChip(node);
+                    if(listLike){
+                      // Prefer an actually-selected/active option from the
+                      // ARIA-owned listbox. This survives Workday/React rerenders
+                      // where the actionable button/input itself stores no value.
+                      const ownedIds=clean(
+                        `${node.getAttribute?.('aria-controls')||''} ${node.getAttribute?.('aria-owns')||''}`
+                      ).split(' ').filter(Boolean);
+                      let selectedText='';
+                      for(const id of ownedIds){
+                        const owned=document.getElementById(id);
+                        const selected=owned?.querySelector?.(
+                          '[aria-selected="true"],[data-selected="true"],[data-state="checked"],[data-state="selected"]'
+                        );
+                        selectedText=clean(selected?.innerText||selected?.textContent||'');
+                        if(selectedText) break;
+                      }
+                      const activeId=node.getAttribute?.('aria-activedescendant');
+                      if(!selectedText && activeId){
+                        const active=document.getElementById(activeId);
+                        selectedText=clean(active?.innerText||active?.textContent||'');
+                      }
+                      if(selectedText) value=selectedText;
+
+                      // Some frameworks render the chosen display in a sibling
+                      // value node (Workday promptInput, React single-value, ...).
+                      if(!value){
+                        const wrap=node.closest?.(
+                          '[data-automation-id],[role=group],[class*=field i],div'
+                        );
+                        const candidates=wrap?.querySelectorAll?.(
+                          '[data-automation-id*="selected" i],'
+                          +'[data-automation-id*="value" i],'
+                          +'[data-automation-id="promptInput"],'
+                          +'[data-testid*="selected" i],'
+                          +'[class*="selected-value" i],'
+                          +'[class*="single-value" i]'
+                        ) || [];
+                        for(const candidate of candidates){
+                          if(candidate.closest?.('[role="listbox"],[role="menu"]')) continue;
+                          const text=clean(candidate.value||candidate.innerText||candidate.textContent||'');
+                          if(text){ value=text; break; }
+                        }
+                      }
+                    }
+                  }
+
+                  // Exact committed-state ledger.  Wrapper innerText is never
+                  // enough: it also contains every available option and is the
+                  // source of the Sonstige/Indeed duplicate-chip false proof.
+                  const optionText=el=>{
+                    if(!el) return '';
+                    if(el.id){
+                      const lab=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                      if(lab) return clean(lab.innerText||lab.textContent||'');
+                    }
+                    // A wrapping <label> names it too, and so does
+                    // aria-labelledby. Only the label[for] lookup was tried.
+                    const own=el.closest?.('label');
+                    if(own){
+                      const wrapped=clean(own.innerText||own.textContent||'');
+                      if(wrapped) return wrapped;
+                    }
+                    const by=clean(el.getAttribute?.('aria-labelledby'));
+                    if(by){
+                      const named=by.split(/\s+/).map(id=>document.getElementById(id))
+                        .filter(Boolean).map(n=>clean(n.innerText||n.textContent||''))
+                        .filter(Boolean).join(' ');
+                      if(named) return named;
+                    }
+                    const clone=el.cloneNode?.(true);
+                    clone?.querySelectorAll?.('button,svg,[aria-label*="remove" i],[aria-label*="delete" i]').forEach(x=>x.remove());
+                    const spoken=clean(
+                      el.getAttribute?.('aria-label')
+                      || clone?.innerText || clone?.textContent || ''
+                    );
+                    if(spoken) return spoken;
+                    // AN OPAQUE VALUE IS TRANSPORT, NOT AN ANSWER.
+                    //
+                    // Infoniqa's Sex radios carry
+                    // value="PMPxXPADRSEXxADRSEXIDx0000000001" and say "male"
+                    // only in their <label for>. When that lookup misses this
+                    // handed back the machine id, so a correctly clicked radio
+                    // verified as "exact structured state did not commit" and
+                    // a finished application stopped for manual help. Saying
+                    // nothing is honest; saying the id is not.
+                    const raw=clean(el.value||'');
+                    const opaque=raw.length>=12 && !/\s/.test(raw)
+                      && /[0-9]/.test(raw) && /[A-Za-z]/.test(raw);
+                    return opaque ? '' : raw;
+                  };
+                  const selectedValues=[];
+                  const push=v=>{v=clean(v);if(v&&!selectedValues.includes(v))selectedValues.push(v);};
+                  // V106 GROUP ANCHOR.
+                  //
+                  // A radio/choice/checkbox group keys its CONTAINER with
+                  // data-eaa-field and tags each member with
+                  // data-eaa-<kind>-group = that same key. This reader looked
+                  // for the group attribute on the node it was handed - but the
+                  // node IS the container, which never carries one. groupKey
+                  // was therefore always empty, the branch never ran, and a
+                  // visibly selected answer read back as
+                  //   value= selected=[]
+                  // ...so every native radio question stopped for manual help.
+                  //
+                  // The container's own key is what the members point at, and
+                  // data-eaa-radio-group (native radios) has to be queried too:
+                  // only choice-group was, so native groups were missed twice.
+                  const groupKey=node.getAttribute?.('data-eaa-checkbox-group')
+                    ||node.getAttribute?.('data-eaa-choice-group')
+                    ||node.getAttribute?.('data-eaa-radio-group')
+                    ||node.getAttribute?.('data-eaa-field')||'';
+                  const groupMembers=key=>{
+                    const esc=CSS.escape(key);
+                    return [...document.querySelectorAll(
+                      `[data-eaa-checkbox-group="${esc}"],`
+                      +`[data-eaa-choice-group="${esc}"],`
+                      +`[data-eaa-radio-group="${esc}"]`
+                    )];
+                  };
+                  const memberOn=el=>el.matches?.('input')
+                    ? Boolean(el.checked)
+                    : el.getAttribute?.('aria-checked')==='true'
+                      ||el.getAttribute?.('aria-pressed')==='true'
+                      ||el.getAttribute?.('data-state')==='checked';
+                  if((kind==='checkbox_group'||kind==='radio') && groupKey
+                     && groupMembers(groupKey).length){
+                    groupMembers(groupKey).forEach(el=>{
+                      if(memberOn(el)) push(optionText(el));
+                    });
+                  }else if(tag==='select'){
+                    [...(node.selectedOptions||[])].forEach(opt=>push(opt.text||opt.value));
+                  }else if(type==='radio'){
+                    if(node.name){
+                      const checked=document.querySelector(`input[type="radio"][name="${CSS.escape(node.name)}"]:checked`);
+                      if(checked) push(optionText(checked));
+                    }else if(node.checked){ push(optionText(node)); }
+                  }else if(type==='checkbox'){
+                    if(node.checked) push('Yes');
+                  }else if(kind==='combobox' || role==='combobox' || node.getAttribute?.('aria-haspopup')==='listbox'){
+                    const ownedIds=clean(`${node.getAttribute?.('aria-controls')||''} ${node.getAttribute?.('aria-owns')||''}`).split(' ').filter(Boolean);
+                    const roots=ownedIds.map(id=>document.getElementById(id)).filter(Boolean);
+                    let owner=node;
+                    for(let depth=0;owner&&depth<5;depth++,owner=owner.parentElement){
+                      const explicit=owner.querySelector?.(
+                        '[class*="single-value" i],[class*="singleValue" i],'
+                        +'[data-testid*="single-value" i],[class*="multi-value" i],'
+                        +'[class*="multiValue" i],[data-testid*="multi-value" i],'
+                        +'[aria-selected="true"],[data-selected="true"],'
+                        +'[data-state="selected"],[data-state="checked"]'
+                      );
+                      if(explicit){ roots.push(owner); break; }
+                    }
+                    for(const root of roots){
+                      root.querySelectorAll?.(
+                        '[aria-selected="true"],[data-selected="true"],'
+                        +'[data-state="selected"],[data-state="checked"],'
+                        +'[class*="single-value" i],[class*="singleValue" i],'
+                        +'[data-testid*="single-value" i],[class*="multi-value" i],'
+                        +'[class*="multiValue" i],[data-testid*="multi-value" i]'
+                      ).forEach(el=>{
+                        if(el.closest?.('[role="option"]') && el.getAttribute?.('aria-selected')!=='true') return;
+                        push(optionText(el));
+                      });
+                    }
+                  }
+
+                  const explicitValue=clean(
+                    node.getAttribute?.('aria-valuetext')
+                    ||node.getAttribute?.('data-value')
+                    ||node.getAttribute?.('data-selected-value')||''
+                  );
+                  const clickReceipt=clean(
+                    node.getAttribute?.('data-eaa-selection-receipt')||''
+                  );
+                  if((kind==='combobox' || role==='combobox') && clickReceipt){
+                    const norm=v=>clean(v).normalize('NFKD')
+                      .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                    const actual=norm(value||explicitValue);
+                    const receipt=norm(clickReceipt);
+                    // The receipt is usable only while the same control still
+                    // displays the option committed by the executor. A later
+                    // user/framework change therefore invalidates it naturally.
+                    if(actual && receipt && (
+                      actual===receipt
+                      ||(receipt.length>=4 && (actual.includes(receipt)||receipt.includes(actual)))
+                    )) push(clickReceipt);
+                  }
+                  const multiple=Boolean(node.multiple)
+                    ||node.getAttribute?.('aria-multiselectable')==='true'
+                    ||selectedValues.length>1;
+                  const committed=tag==='select' || type==='radio' || type==='checkbox'
+                    ||selectedValues.length>0 || Boolean(explicitValue)
+                    ||(tag==='button' && clean(node.innerText||node.textContent||''));
+
+                  let nativeValid=true;
+                  try { nativeValid=node.checkValidity(); } catch (_) {}
+                  const ariaInvalid=node.getAttribute?.('aria-invalid')==='true';
+                  const validationMessage=clean(node.validationMessage||'');
+
+                  // WHO IS THIS, REALLY? data-eaa-field is stamped during
+                  // extraction and a framework rerender can move it: Workday
+                  // replaced the First Name input, the marker landed
+                  // elsewhere, and this probe answered with THAT control's
+                  // value -- "already written correctly" for a box the form
+                  // then rejected as empty. The caller compares this identity
+                  // against the field it thinks it is holding.
+                  const identity=clean([
+                    node.getAttribute?.('aria-label'),
+                    node.getAttribute?.('data-automation-label'),
+                    node.id ? document.querySelector(
+                      `label[for="${CSS.escape(node.id)}"]`
+                    )?.innerText : '',
+                    node.closest?.('label')?.innerText,
+                    node.getAttribute?.('placeholder'),
+                    node.getAttribute?.('name'),
+                    node.getAttribute?.('data-automation-id'),
+                    node.id,
+                  ].filter(Boolean).join(' | '));
+
+                  return {
+                    value,
+                    tag,
+                    type,
+                    role,
+                    identity,
+                    valid:Boolean(nativeValid && !ariaInvalid),
+                    // Reported apart so the caller can tell the BROWSER's
+                    // verdict from the framework's own bookkeeping.
+                    nativeValid:Boolean(nativeValid),
+                    ariaInvalid:Boolean(ariaInvalid),
+                    validationMessage,
+                    selectedValues,
+                    selectedCount:selectedValues.length,
+                    multiple,
+                    committed:Boolean(committed),
+                  };
+                }
+                """,
+                str(field.kind),
+            ) or {}
+        except Exception:
+            return {}
+
+    def _live_state_is_this_field(
+        self, field: DetectedField, state: dict
+    ) -> bool:
+        """Does the node the probe read still belong to THIS field?
+
+        ``data-eaa-field`` is stamped during extraction and a rerender can
+        move it. On a live Workday form the First Name input was replaced, the
+        marker ended up on another control, and the probe reported that
+        control's value as First Name's -- so the engine logged
+        "already written correctly", never typed anything, and Workday
+        rejected the step with Given Name and Family Name still empty.
+
+        A missing identity is not treated as a mismatch: plenty of honest
+        controls carry no label of their own. Only a POSITIVE contradiction
+        counts.
+        """
+        identity = normalize_text(str(state.get("identity") or ""))
+        if not identity:
+            return True
+        label = normalize_text(str(field.label or ""))
+        if not label or len(label) < 4:
+            return True
+        if label in identity or identity in label:
+            return True
+
+        # ONLY a positive contradiction counts, and only between two things
+        # that both name a known fact. A control identified as
+        # "candidateIsPreviousWorker | previousWorker--candidateIsPrevious" is
+        # a machine id, not a label: it shares no word with "Have you
+        # previously worked at Flex?" and yet it IS that control. Refusing it
+        # blocked the answer three times in a row and stopped the run -- worse
+        # than the false confirmation this guard exists to catch.
+        from types import SimpleNamespace
+
+        def semantic_of(text: str) -> str:
+            return self._semantic_profile_kind(
+                SimpleNamespace(
+                    label=text, context_text="", kind=str(field.kind or "text"),
+                    options=[],
+                )
+            )
+
+        own_semantic = semantic_of(str(field.label or ""))
+        live_semantic = semantic_of(str(state.get("identity") or ""))
+        if not own_semantic or not live_semantic or own_semantic == live_semantic:
+            return True
+        print(
+            f"      ! {field.label}: canlı kontrol başka bir alana ait "
+            f"({str(state.get('identity') or '')[:60]}); değer güvenilmez"
+        )
+        obs.event(
+            "field.identity_mismatch",
+            level="WARNING",
+            label=str(field.label or "")[:120],
+            identity=str(state.get("identity") or "")[:160],
+            value=str(state.get("value") or "")[:120],
+        )
+        return False
+
+    def _live_field_matches(
+        self,
+        field: DetectedField,
+        expected: str,
+    ) -> bool:
+        """Authoritative fast verification immediately after a fill operation."""
+        if field.kind == "file":
+            return self._file_evidence_present(field, expected)
+
+        def state_matches(state: dict) -> bool:
+            if not state:
+                return False
+            current = str(state.get("value") or "")
+            selected_values = [
+                str(item) for item in list(state.get("selectedValues") or [])
+                if str(item).strip()
+            ]
+            if field.kind == "checkbox":
+                wanted = normalize_text(expected) in {
+                    "yes", "evet", "true", "1", "ja", "oui", "sim", "si", "checked"
+                }
+                checked = bool(selected_values) or normalize_text(current) in {
+                    "yes", "true", "1", "checked"
+                }
+                return checked == wanted
+            if field.kind in {"radio", "select", "combobox", "checkbox_group"}:
+                if not bool(state.get("committed")):
+                    return False
+                if field.kind == "checkbox_group":
+                    wanted = [
+                        part.strip() for part in str(expected).split("||")
+                        if part.strip()
+                    ]
+                    if len(selected_values) != len(wanted):
+                        return False
+                    return all(
+                        any(
+                            self._value_matches_expected(field, got, item)
+                            for got in selected_values
+                        )
+                        for item in wanted
+                    )
+                # A single-choice control is proven only by exactly one
+                # committed value. Wrapper text/current input text is not a
+                # substitute for selection proof and duplicate chips are a
+                # hard mismatch.
+                if self._single_choice_field(field):
+                    if len(selected_values) != 1:
+                        # Several React/SME widgets expose the committed value on
+                        # the combobox/button itself but never mark a detached list
+                        # option aria-selected=true after the popup unmounts. The
+                        # state reader's ``committed`` proof plus exact semantic
+                        # value is authoritative; raw typed text alone is not.
+                        if not selected_values and current:
+                            return self._value_matches_expected(field, current, expected)
+                        return False
+                    return self._value_matches_expected(
+                        field, selected_values[0], expected
+                    )
+                evidence = selected_values or [current]
+                return any(
+                    self._value_matches_expected(field, item, expected)
+                    for item in evidence
+                )
+            if field.kind == "tel":
+                try:
+                    target = self.field_locator(field.key)
+                    allow_local = bool(
+                        target.count()
+                        and self._phone_country_verified_near_target(target)
+                    )
+                except Exception:
+                    allow_local = False
+                return self._phone_value_matches_expected(
+                    current, expected, allow_local=allow_local
+                )
+            return self._value_matches_expected(field, current, expected)
+
+        state = self._live_control_state(field)
+        # Same guard as _settle_before_retype: a value read from a control
+        # that is no longer this field proves nothing about this field.
+        if state and not self._live_state_is_this_field(field, state):
+            return False
+        if not state_matches(state):
+            return False
+
+        # Custom select/combobox widgets often keep aria-invalid=true until a
+        # blur/close event even after the correct option is visibly selected.
+        # Settle the UI once, then re-read the SAME live control before treating
+        # that transient flag as a real validation failure.
+        if not bool(state.get("valid", True)) and field.kind in {"select", "combobox"}:
+            try:
+                target = self.field_locator(field.key)
+                if target.count():
+                    try:
+                        if str(target.get_attribute("aria-expanded") or "").casefold() == "true":
+                            self.page.keyboard.press("Escape")
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_live_field_matches")
+                    try:
+                        target.press("Tab")
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_live_field_matches")
+                    self.page.wait_for_timeout(90)
+                    state2 = self._live_control_state(field)
+                    if (
+                        state_matches(state2)
+                        and bool(state2.get("valid", True))
+                    ):
+                        return True
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_live_field_matches")
+
+        # Real browser validation still wins. A correct-looking value with a
+        # field-specific native validity failure must be repaired, not accepted.
+        if not bool(state.get("valid", True)):
+            # A FRAMEWORK'S aria-invalid IS NOT THE BROWSER'S VERDICT.
+            #
+            # Greenhouse marks Email required the moment the form is touched
+            # and clears that flag only on its own next validation pass. The
+            # box then held candidate@example.com, React's own state held it
+            # too, checkValidity() was true -- and the run still declared the
+            # field unrecoverable, spent three AI rounds on it and stopped for
+            # manual intervention, twice.
+            #
+            # So: when the browser is satisfied and only the page's flag is
+            # not, settle the control once and re-read it. If the value is
+            # still what we wrote, the flag is stale. Genuine errors survive
+            # this: checkValidity() failures return False as before, and the
+            # page-level coverage gate still reads the visible error text.
+            if not bool(state.get("nativeValid", True)):
+                return False
+            try:
+                target = self.field_locator(field.key)
+                if target.count():
+                    try:
+                        target.press("Tab")
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_live_field_matches.settle")
+                    self.page.wait_for_timeout(120)
+                    state2 = self._live_control_state(field)
+                    if state_matches(state2):
+                        if bool(state2.get("valid", True)):
+                            return True
+                        obs.event(
+                            "field.stale_aria_invalid_accepted",
+                            label=str(field.label or "")[:120],
+                            kind=str(field.kind or ""),
+                        )
+                        return True
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_live_field_matches.stale_invalid")
+            return False
+        return True
+
+    def _verify_field(self, original: DetectedField) -> DetectedField | None:
+        matched: DetectedField | None = None
+        for attempt in range(2):
+            refreshed = self.extract_fields()
+            matched = self._match_field(refreshed, original)
+            if matched is None:
+                return None
+
+            # Any non-empty fresh value should be returned immediately to the
+            # caller, which verifies it against the EXPECTED answer. Waiting on
+            # ``field.answered`` here caused correct text values to be retried
+            # because some ATS wrappers expose stale/shared validity metadata.
+            if str(matched.value or "").strip():
+                return matched
+
+            if self._field_effectively_answered(matched):
+                return matched
+            if attempt == 0:
+                self.page.wait_for_timeout(90)
+        return matched
+
+    def _match_field(
+        self, fields: list[DetectedField], original: DetectedField
+    ) -> DetectedField | None:
+        exact = [field for field in fields if field.fingerprint == original.fingerprint]
+        if exact:
+            return exact[0]
+        # Rerender fallback: compare stable operation identity before falling
+        # back to label-only matching. This tolerates framework node replacement
+        # without accidentally binding a repeated Country/Name label elsewhere.
+        try:
+            original_key = self._operation_key(original)
+            op_same = [field for field in fields if self._operation_key(field) == original_key]
+            if len(op_same) == 1:
+                return op_same[0]
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_match_field")
+        same = [
+            field
+            for field in fields
+            if normalize_text(field.label) == normalize_text(original.label)
+            and field.kind == original.kind
+        ]
+        if len(same) == 1:
+            return same[0]
+        return min(same, key=lambda field: abs(field.top - original.top)) if same else None

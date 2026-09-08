@@ -1,0 +1,225 @@
+"""Deterministic location answers. None declines an answer; UNHANDLED delegates to the next policy."""
+from __future__ import annotations
+
+from .option_matching import (
+    _country_aliases,
+    _country_text_value,
+    _fact,
+    _is_job_location_preference,
+    _match_any,
+    _options_are_boolean,
+    other_option,
+)
+from .semantic_base import (
+    _contains_any,
+    _norm_kind,
+    normalize_text,
+)
+from .policy_support import UNHANDLED
+
+
+def resolve(
+    intent, *, options, facts, applicant, job, required, question, kind,
+    residence, citizenship,
+):
+    if intent == "RESIDENCE_COUNTRY_DETAIL" and residence:
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": _country_text_value(residence), "confidence": 0.995,
+            "grounding_keys": ["country_residence"],
+            "short_reason": "conditional residence-country detail",
+        }
+    if intent == "CITIZENSHIP_COUNTRY_DETAIL" and citizenship:
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": _country_text_value(citizenship), "confidence": 0.995,
+            "grounding_keys": ["country_citizenship"],
+            "short_reason": "conditional citizenship-country detail",
+        }
+
+    # V102 PREFERRED WORK LOCATION.
+    #
+    # Observed failure (pradofamily): a "Locations *" CHECKBOX GROUP with
+    # "Veurne, BE" / "Gent, BE". The model invented intent
+    # JOB_LOCATION_PREFERENCE and answered with ONE value, so the group never
+    # committed ("exact structured state did not commit: selected=[]") and the
+    # whole application stopped for manual help.
+    #
+    # Applying to more sites is strictly better than applying to fewer, so a
+    # PLURAL question takes every option. A singular question can hold only one
+    # answer: prefer an option in the applicant's own city/country, otherwise
+    # the first offered.
+    if intent == "JOB_LOCATION_PREFERENCE" or (
+        options and _is_job_location_preference(question)
+    ):
+        if not options:
+            return None
+        # Plural in the languages these forms use, not just English. A picker
+        # offering several sites is an invitation to accept several: applying
+        # to more sites is strictly better than applying to fewer.
+        plural = _contains_any(normalize_text(question), (
+            "locations", "all that apply", "select all", "which locations",
+            "ubicaciones", "localizacoes", "standorte", "sedi", "lokasyonlar",
+            "lieux", "locaties", "todas las que", "seleccione todas",
+        ))
+        # The CONTROL already answers the plural question. A checkbox group is
+        # multi-select by construction, so the wording does not have to say so:
+        # the Swedish "Platser" picker offered two Goteborg sites and only one
+        # was ticked. Applying to more sites is strictly better than fewer.
+        if _norm_kind(kind) == "checkbox_group":
+            plural = True
+        if plural and len(options) > 1:
+            return {
+                "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
+                "action": "select_option", "value": "||".join(options),
+                "confidence": 0.99, "grounding_keys": ["preferences.locations"],
+                "short_reason": "plural location question; accept every offered site",
+            }
+        city = normalize_text(str(_fact(facts, applicant, "city") or ""))
+        home = normalize_text(residence or "")
+        best = ""
+        for candidate in options:
+            normalized = normalize_text(candidate)
+            if city and city in normalized:
+                best = candidate
+                break
+            if home and home in normalized and not best:
+                best = candidate
+        choice = best or options[0]
+        return {
+            "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
+            "action": "select_option", "value": choice,
+            "confidence": 0.97, "grounding_keys": ["personal.city"],
+            "short_reason": "single-choice location; nearest to the applicant",
+        }
+
+    if intent == "SALUTATION":
+        from ..utils import canonical_salutation
+
+        wanted = str(_fact(facts, applicant, "honorific", "title", "salutation") or "").strip()
+        if not wanted:
+            return None
+        target = canonical_salutation(wanted)
+        if options:
+            for option in options:
+                if target and canonical_salutation(option) == target:
+                    return {
+                        "status": "planned", "intent": intent,
+                        "action": "select_option", "value": option,
+                        "confidence": 0.99, "grounding_keys": ["personal.honorific"],
+                        "short_reason": "documented form of address",
+                    }
+            return None
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": wanted, "confidence": 0.97,
+            "grounding_keys": ["personal.honorific"],
+            "short_reason": "documented form of address",
+        }
+
+    if intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY"}:
+        value = residence if intent == "RESIDENCE_COUNTRY" else citizenship
+        if not value:
+            return None
+        # A YES/NO CONTROL IS NOT A COUNTRY QUESTION, WHATEVER ITS LABEL SAYS.
+        #
+        # Workday's Application Questions opens with "Do you currently have the
+        # right/entitlement to work in the COUNTRY where the job is located?"
+        # -- three options, Select One / Yes / No. The word country carried the
+        # classification, the engine tried to select "Türkiye" among them, and
+        # a required question that has a one-word answer stopped the run.
+        #
+        # Same doctrine as the phone widget whose "Phone Number" offers
+        # Mobile / Telephone / VoIP: the shape rules the label out. Declining
+        # here sends the question to the classifier and the model, which is
+        # where a yes/no question belongs.
+        if options and _options_are_boolean(options):
+            return None
+        if options:
+            # A "Country" control whose options are DIAL CODES is the left half
+            # of a phone widget, not a residence question. Writing a country
+            # name there fails, and the "Other" fallback below then puts the
+            # literal word "Other" on the form. Observed on Greenhouse: the
+            # 120-option Country picker took "Türkiye", failed, and the run
+            # stopped. Answer it with the applicant's dial code instead.
+            try:
+                from ..utils import dial_code_of, looks_like_dial_option_list
+
+                if looks_like_dial_option_list(options):
+                    wanted = str(
+                        _fact(facts, applicant, "phone_country_code") or ""
+                    ).strip()
+                    digits = "".join(ch for ch in wanted if ch.isdigit())
+                    if digits:
+                        for option in options:
+                            code = str(dial_code_of(option) or "")
+                            if "".join(c for c in code if c.isdigit()) == digits:
+                                return {
+                                    "status": "planned", "intent": intent,
+                                    "action": "select_option", "value": option,
+                                    "confidence": 0.99,
+                                    "grounding_keys": ["personal.phone_country_code"],
+                                    "short_reason": (
+                                        "dial-code picker; answer with the "
+                                        "applicant's phone country code"
+                                    ),
+                                }
+                    return None
+            except Exception:  # noqa: BLE001 - fall through to country matching
+                pass
+            direct = _match_any(options, _country_aliases(value))
+            if direct:
+                return {
+                    "status": "planned", "intent": intent, "action": "select_option",
+                    "value": direct, "confidence": 0.995,
+                    "grounding_keys": ["country_residence" if intent == "RESIDENCE_COUNTRY" else "country_citizenship"],
+                    "short_reason": "profile country is a visible option",
+                }
+            fallback = other_option(options)
+            if fallback:
+                return {
+                    "status": "planned", "intent": intent, "action": "select_option",
+                    "value": fallback, "confidence": 0.995,
+                    "grounding_keys": ["country_residence" if intent == "RESIDENCE_COUNTRY" else "country_citizenship"],
+                    "expected_followup": "country_detail",
+                    "short_reason": "profile country absent; choose visible Other and fill follow-up",
+                }
+            return None
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": _country_text_value(value), "confidence": 0.96,
+            "grounding_keys": ["country_residence" if intent == "RESIDENCE_COUNTRY" else "country_citizenship"],
+            "short_reason": "profile country text",
+        }
+
+    if intent in {"LOCATION", "CURRENT_LOCATION", "PREFERRED_LOCATION"}:
+        city = str(_fact(facts, applicant, "city") or "").strip()
+        role_location = str(job.get("location") or "").strip()
+        preferred = role_location if intent == "PREFERRED_LOCATION" and role_location else city
+        value = preferred or city
+        if not value:
+            return None
+        if options:
+            candidates = [value, city, role_location]
+            if city:
+                candidates.extend((f"{city}, Turkey", f"{city}, Türkiye"))
+            direct = _match_any(options, tuple(x for x in candidates if x))
+            if direct:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": direct,
+                        "confidence": 0.97, "grounding_keys": ["city" if intent != "PREFERRED_LOCATION" else "job.location"],
+                        "short_reason": "profile/job location"}
+            return None
+        return {"status": "planned", "intent": intent, "action": "fill_text", "value": value,
+                "confidence": 0.94, "grounding_keys": ["city" if intent != "PREFERRED_LOCATION" else "job.location"],
+                "short_reason": "location autocomplete"}
+
+    if intent == "PHONE_COUNTRY_CODE":
+        code = str(_fact(facts, applicant, "phone_country_code") or "+90").strip()
+        if options:
+            match = _match_any(options, (code, "Turkey +90", "Türkiye +90", "Turkey", "Türkiye", "90"))
+            if match:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": match,
+                        "confidence": 0.995, "grounding_keys": ["phone_country_code"], "short_reason": "phone dial code"}
+        return {"status": "planned", "intent": intent, "action": "fill_text", "value": code,
+                "confidence": 0.92, "grounding_keys": ["phone_country_code"], "short_reason": "phone dial code"}
+    return UNHANDLED

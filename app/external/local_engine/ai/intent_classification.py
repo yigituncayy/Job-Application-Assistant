@@ -1,0 +1,624 @@
+"""Combine the question, control shape and section context into one intent."""
+from __future__ import annotations
+
+import re
+from .intent_history import (
+    _FORMER_EMPLOYEE_MARKERS,
+    _education_history_intent,
+    _work_history_intent,
+)
+from .intent_legal import (
+    _asks_whether_a_permit_is_needed,
+    _own_high_confidence_intent,
+)
+from .option_matching import (
+    _is_job_location_preference,
+    _looks_like_salutation_options,
+    looks_like_degree_options,
+    looks_like_salutation_options,
+)
+from .semantic_base import (
+    _contains_any,
+    _norm_kind,
+    _text,
+    normalize_text,
+)
+
+
+def classify_intent(
+    label: str,
+    context: str = "",
+    *,
+    kind: str = "",
+    options: list[str] | None = None,
+) -> str:
+    """Return a stable semantic intent for common application questions.
+
+    Ordering matters: specific legal/conditional meanings are classified before
+    generic ``country`` and ``company`` matches.
+    """
+    own = _text(label)
+    text = _text(label, context)
+
+    # Greenhouse calls the phone-prefix picker simply Country. Its own
+    # options (e.g. Turkey +90) disambiguate it without neighbouring labels.
+    if own in {"country", "country code", "phone country"} and options:
+        from ..utils import looks_like_dial_option_list
+        if looks_like_dial_option_list(options):
+            return "PHONE_COUNTRY_CODE"
+
+    # A LABEL THAT SAYS NOTHING LETS ITS ROWS SPEAK.
+    #
+    # A UKG form puts the whole disability statement in a heading and labels
+    # the control "Please choose one of the options below:". Nothing in the
+    # label or its context names the subject; the options name all of it.
+    # Deliberately limited to labels that are pure chooser furniture, so an
+    # ordinary question is never classified from its answer list.
+    label_is_chooser_furniture = own.strip(" :*.-") in {
+        "please choose one of the options below", "please choose one of the options",
+        "please choose an option", "please select an option", "please select one",
+        "please select", "select an option", "select one", "choose one",
+        "choose an option", "seciniz", "lutfen seciniz", "bir secenek seciniz",
+    }
+    if label_is_chooser_furniture and options:
+        text = _text(label, context, " ".join(str(x) for x in options))
+
+    history_intent = _work_history_intent(label, context)
+    if history_intent:
+        return history_intent
+    education_history_intent = _education_history_intent(label, context)
+    if education_history_intent:
+        return education_history_intent
+
+    # V111 A FILE INPUT IS NEVER A POLICY QUESTION.
+    #
+    # ``context`` is up to 1400 characters of the surrounding SECTION, so an
+    # upload control standing next to a work-authorization or availability
+    # question inherits that question's meaning. Measured over the 339 saved
+    # captures: 65 of the 291 context-derived intents landed on file inputs -
+    # "Cover letter" became WORK_AUTHORIZATION and VISA_SPONSORSHIP, the
+    # Finnish "Saatekirje* Vaaditaan" became START_AVAILABILITY.
+    #
+    # No file label classifies to anything on its own today (the deterministic
+    # upload path owns them), so this loses nothing and removes a whole class
+    # of mis-binding.
+    if _norm_kind(kind) == "file":
+        return "UNKNOWN"
+
+    # A collection caption is not an atomic question. Missing labels must be
+    # repaired from the control, never answered using the row's start date.
+    if own in {"work history", "work experience", "employment history", "education history"}:
+        return "UNKNOWN"
+
+    # V111 OWN LABEL BEATS CONTEXT.
+    #
+    # The V67 guard below only protects labels of 24 characters or more, which
+    # left every short field name exposed. Over the same 339 captures the
+    # context overrode a definite own-label meaning 34 times, and every one of
+    # them was wrong: "First Name"/"Last Name" became PHONE_COUNTRY_CODE or
+    # START_AVAILABILITY, "Postal Code" became a dial code, "Full Name" became
+    # SENSITIVE_MANUAL.
+    #
+    # A field that says what it is, is what it says. Context keeps its job -
+    # resolving controls that carry no meaning of their own ("USD", "Monthly",
+    # "Eligibility:") - because those still classify as UNKNOWN alone and fall
+    # through to the text-based rules below. The work/education history passes
+    # run above this point, so a "City" inside an employment block still
+    # becomes WORK_HISTORY_LOCATION.
+    if own and context:
+        own_only = classify_intent(label, "", kind=kind, options=options)
+        if own_only != "UNKNOWN":
+            return own_only
+
+    # Search inputs for a skills collection inherit the selected skill chips
+    # as context. English/German plus "Technical Proficiency" on the live
+    # Rippling/Avature widget are skills, not a language-fluency question.
+    if own in {"skills", "type to add skills", "add skills", "search skills"}:
+        return "UNKNOWN"
+
+    # V111 AN EMPLOYER RECORD DATE IS NOT THE APPLICANT'S AVAILABILITY.
+    #
+    # An Italian ATS leaked its internal import block onto the public form:
+    # source / system id / status / bin / hire date / first hired / last hired
+    # / start date / IBAN, all optional. Every one of them sat in the same
+    # section as "start date", so context handed them START_AVAILABILITY and
+    # the engine wrote today's date into all eleven - including IBAN.
+    #
+    # "Hire date" and "first/last hired" describe a hire that has not happened;
+    # an applicant never fills them. The work-history pass runs above, so a
+    # genuine employment-record date inside a work block still classifies as
+    # WORK_HISTORY_START_DATE/END_DATE.
+    if _contains_any(own, (
+        "hire date", "date of hire", "date hired", "first hired", "last hired",
+        "rehire date", "termination date", "data di assunzione",
+    )):
+        return "UNKNOWN"
+
+    # THE OPTIONS SAY WHAT THE QUESTION IS.
+    #
+    # Infoniqa labels one chooser "Title" and offers DI (FH) / Dipl.-Ing. /
+    # Eng. / Mag. (FH) / PhD -- academic titles, not Mr/Mrs -- and labels the
+    # next one "Master´s degree" while offering BA / BSc / MSc / MBA, which is
+    # a degree list and not a master's question. Neither label reaches an
+    # intent, and both stayed blank on a form the applicant can answer from
+    # their own record.
+    # Same guard as the earlier rule: an Austrian salutation list mixes
+    # Herr/Frau with Mag./Dr./DI, and the person's form of address is the
+    # question there, not their degree.
+    if looks_like_degree_options(options) and not looks_like_salutation_options(options):
+        return "ACADEMIC_DEGREE_TITLE"
+
+    # AN OPEN INVITATION IS NOT THE NEIGHBOUR'S QUESTION.
+    #
+    # Ashby's last box reads "Aditional Information / Please share anything
+    # else you want us to know" and sits directly under "When can you start a
+    # new role". At 21 characters its own label is below the long-label guard
+    # below, so context claimed it as START_AVAILABILITY and the word
+    # "Immediately" went to a real employer as the applicant's closing remark.
+    #
+    # A box that invites anything at all has no policy answer by definition,
+    # so UNKNOWN is the honest classification: the model writes something
+    # appropriate, or an optional field is skipped.
+    if _contains_any(own, (
+        "additional information", "aditional information", "anything else",
+        "additional comments", "additional details", "additional notes",
+        "other comments", "further information", "further details",
+        "is there anything", "anything you would like", "anything we should",
+        "weitere informationen", "sonstige informationen", "sonstiges",
+        "informations complementaires", "autres informations",
+        "informacion adicional", "otra informacion",
+        "altre informazioni", "ulteriori informazioni",
+        "overige informatie", "aanvullende informatie",
+        "ek bilgi", "eklemek istedik", "baska bir sey",
+    )):
+        return "ADDITIONAL_INFORMATION"
+
+    # V67 OWN-LABEL DOMINANCE.  ATS wrappers often contaminate ``context`` with
+    # neighboring questions (Teamtailor put Visa Sponsorship above First Name,
+    # causing First Name/Last Name/Email/Phone all to become ``Yes``).  Resolve
+    # any explicit current-field wording before context is allowed to contribute.
+    own_intent = _own_high_confidence_intent(label, kind, options)
+    if own_intent != "UNKNOWN":
+        return own_intent
+
+    # Long explicit labels that did not match a known policy are safer as
+    # UNKNOWN than borrowing an unrelated neighbor's intent.  Context fallback
+    # is reserved for genuinely short/generic controls such as ``Eligibility``.
+    #
+    # "Please choose one of the options below:" is 37 characters of furniture,
+    # not an explicit label: it says nothing that could be borrowed FROM, and
+    # the guard was keeping the UKG disability dropdown at UNKNOWN.
+    if len(own) >= 24 and not label_is_chooser_furniture:
+        # The guard above exists so a long label cannot borrow a neighbouring
+        # field's meaning from context. The lexicon reads the LABEL only, never
+        # context, so consulting it here breaks nothing - and without it every
+        # non-English question longer than 24 characters ("Quelles sont vos
+        # pretentions salariales ?") was unreachable.
+        try:
+            from .lexicon import lookup as _lexicon_lookup
+
+            found = _lexicon_lookup(label)
+        except Exception:  # noqa: BLE001 - classification must never raise
+            found = ""
+        return found or "UNKNOWN"
+
+    # Country follow-up fields must preserve the parent answer domain. A generic
+    # "If Other, specify your country" is usually residence, but citizenship
+    # wording is classified first so the deterministic layer never writes the
+    # residence country into a citizenship follow-up.
+    if _contains_any(text, (
+        "country of citizenship below", "specify your country of citizenship",
+        "citizenship country below", "other citizenship country",
+    )):
+        return "CITIZENSHIP_COUNTRY_DETAIL"
+    if _contains_any(text, (
+        "if you selected other", "if selected other", "if other", "specify your country",
+        "country of residence below", "please specify your country", "other country",
+    )):
+        return "RESIDENCE_COUNTRY_DETAIL"
+
+    if _asks_whether_a_permit_is_needed(text):
+        return "VISA_SPONSORSHIP"
+
+    if _contains_any(text, ("citizenship employment eligibility", "employment eligibility")):
+        return "WORK_AUTHORIZATION"
+    if _contains_any(text, (
+        "legally authorized to work", "legally authorised to work",
+        "authorized to work", "authorised to work", "eligible to work",
+        "right to work", "work permit", "work authorization", "work authorisation",
+        "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung",
+        # North American wordings. An American or Canadian form rarely says
+        # "authorized to work" -- it asks whether you are entitled to work, or
+        # whether you are a citizen or permanent resident. Both are the same
+        # question, and both are answered No from the same policy fact.
+        "legally entitled to work", "entitled to work", "entitlement to work", "legal right to work",
+        "lawfully authorized to work", "legally able to work",
+        "permanent resident", "citizen or permanent resident",
+    )) and not _contains_any(text, ("sponsor", "visa sponsorship", "sponsorship")):
+        return "WORK_AUTHORIZATION"
+
+    if _contains_any(text, (
+        "visa sponsorship", "require sponsorship", "need sponsorship", "sponsorship",
+        "work visa", "employer sponsorship", "visa support", "sponsor you",
+        # US forms name the petition instead of the word sponsorship.
+        # normalize_text strips the hyphen, so "H-1B" arrives as "h 1b".
+        "h 1b", "h1b", "employment visa status", "immigration status sponsorship",
+    )):
+        return "VISA_SPONSORSHIP"
+
+    if _contains_any(text, (
+        "retain your data", "keep your data", "future opportunities", "future roles",
+        "future vacancies", "talent pool", "candidate pool", "12 months",
+        "bewaren voor toekomstige", "toekomstige vacatures",
+    )):
+        return "FUTURE_OPPORTUNITIES_CONSENT"
+
+    if _contains_any(text, (
+        "marketing", "newsletter", "promotional", "promotions", "commercial email",
+        "offers and news", "product updates", "marketing communications",
+    )):
+        return "MARKETING_CONSENT"
+
+    if _contains_any(text, (
+        "privacy policy", "privacy notice", "data processing", "processing my personal data",
+        "candidate privacy", "application privacy", "agree to the privacy", "consent to processing",
+        "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung",
+        "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin",
+    )) and not _contains_any(text, ("marketing", "newsletter", "future opportunities", "talent pool")):
+        return "APPLICATION_PRIVACY_CONSENT"
+
+    # A CHECKBOX THAT SAYS ONLY "I AGREE" IS THE APPLICATION'S DECLARATION.
+    #
+    # Workday's last step puts the declaration -- "the information I am
+    # submitting is true and correct ... will process my personal information"
+    # -- in prose ABOVE the control, so the box itself carries nothing but
+    # "I Agree*" and classified UNKNOWN. A finished application then stopped on
+    # the one tick that sends it, with every question already answered.
+    #
+    # Narrow on purpose: a CHECKBOX whose whole label is an agreement phrase.
+    # It cannot be confused with a question, and the answer still comes from
+    # the applicant's own recorded consent, never from a model.
+    if kind == "checkbox" and normalize_text(text) in {
+        "i agree", "i accept", "i consent", "agree", "accept",
+        "ich stimme zu", "ich akzeptiere", "einverstanden",
+        "j accepte", "je suis d accord", "acepto", "accetto", "aceito",
+        "ik ga akkoord", "kabul ediyorum", "onayliyorum", "kabul",
+    }:
+        return "APPLICATION_PRIVACY_CONSENT"
+
+    # "DO YOU HAVE ANY CONCERNS WITH X?" IS A QUESTION ABOUT THE OBJECTION,
+    # NOT ABOUT X.
+    #
+    # Devis asks two of them on one page: a full-time on-site schedule in
+    # Washington DC, and a federal five-year background investigation. The
+    # words inside each one carried the classification -- WORK_MODE and
+    # PASSPORT -- and both were answered "Yes", telling the employer the
+    # applicant objects to the job's own terms. An applicant who is applying
+    # has no concerns; the truthful answer is No.
+    if _contains_any(text, (
+        "any concerns", "have concerns", "any objection", "any objections",
+        "any issues with", "any problem with", "any problems with",
+        "any hesitation", "any reservations",
+    )):
+        return "NO_CONCERNS"
+
+    # A DATE BESIDE A SIGNATURE IS TODAY.
+    #
+    # The disability self-identification form closes with "Name" and "Date".
+    # The name box was answered from the profile; the date box carried nothing
+    # but the word "Date" and inherited the section's meaning -- it reached a
+    # model, which signed the form with the applicant's date of birth: a 2000
+    # signature on a form he was filling in today.
+    if own in {
+        "date", "date signed", "today s date", "todays date", "current date",
+        "signature date", "date of signature", "tarih", "datum",
+    } and _contains_any(text, (
+        "self identification", "self-identification", "voluntary self",
+        "signature", "sign below", "by signing", "certify", "certification",
+        "electronic signature", "equal employment", "affirmative action",
+        "section 503", "name and date", "name date",
+    )):
+        return "SIGNATURE_DATE"
+
+    if _contains_any(text, (
+        "disability", "disabled", "medical condition", "health condition", "health information",
+        "criminal record", "criminal history", "conviction", "convicted",
+        "felony", "misdemeanor", "misdemeanour", "adli sicil", "saglik", "sağlık",
+        "ethnicity", "race", "religion", "sexual orientation", "veteran status",
+        "government official", "politically exposed", "referred from a government official",
+        "related to or in a relationship with anyone who works", "family member close friend",
+    )):
+        return "SENSITIVE_MANUAL"
+
+    if _contains_any(text, (
+        "gender", "sex", "race", "ethnicity", "veteran", "disability status",
+        "voluntary self identification", "self-identification", "demographic",
+        # An EEO row list never says "race"; it says "Hispanic or Latino" and
+        # offers to decline. Those words ARE the question.
+        "self identify", "hispanic or latino",
+        # "What are your pronouns?" is a voluntary self-identification with a
+        # free-text box. Left to the model it becomes an invented sentence;
+        # left to the applicant's own recorded answer it is one word.
+        "pronoun",
+    )):
+        return "VOLUNTARY_DEMOGRAPHICS"
+
+    if _contains_any(text, (
+        "vocational training in information technology", "vocational training in it",
+        "training in information technology", "it education", "education in it",
+        "information technology education", "computer science education",
+        "computer engineering education", "it qualification", "information technology qualification",
+        "degree in information technology", "degree in computer science", "degree in computer engineering",
+        "relevant it education", "technical education in it",
+    )):
+        return "IT_EDUCATION_TRAINING"
+
+    if own in {
+        "school", "school university", "university", "college",
+        "educational institution", "institution name", "school name",
+    } or _contains_any(own, ("university or school", "school or university")):
+        return "EDUCATION_SCHOOL"
+    if _contains_any(own, ("degree name", "name of degree", "degree programme", "degree program")):
+        return "EDUCATION_DEGREE_NAME"
+    if own in {
+        "degree", "degree type", "qualification", "academic degree",
+        "education degree", "level of degree",
+    } or _contains_any(own, ("degree level", "level of degree")):
+        return "HIGHEST_EDUCATION"
+    if own in {
+        "discipline", "major", "field of study", "study field",
+        "education field", "subject", "specialization", "specialisation",
+    }:
+        return "EDUCATION_DISCIPLINE"
+
+    if _contains_any(text, ("highest education obtained", "highest level of education", "highest education", "education level", "highest degree", "highest qualification", "highest completed education", "highest education completed", "completed education", "hochster abschluss", "höchster abschluss", "en yuksek egitim", "en yüksek eğitim")):
+        return "HIGHEST_EDUCATION"
+
+    language_named = re.search(
+        r"\b(english|german|deutsch|french|francais|dutch|nederlands|spanish|espanol|italian|italiano|portuguese|portugues|polish|polski|russian|ukrainian|czech|cesky|slovak|slovenian|croatian|serbian|bosnian|bulgarian|romanian|hungarian|magyar|greek|swedish|svenska|norwegian|danish|dansk|finnish|suomi|estonian|latvian|lithuanian|turkish|turkce|arabic|albanian|macedonian|maltese|irish|icelandic|catalan|basque|flemish)\b",
+        text,
+    )
+    if language_named and _contains_any(text, (
+        "fluent", "fluency", "comfortably", "comfortable speaking",
+        "do you speak", "can you speak", "communicate in",
+        "professional proficiency", "working proficiency",
+        # A CEFR question ("... proficiency at C1 level or higher?")
+        # is a language question too. Without these it fell through
+        # to the collection resolver, which answered a Yes/No control
+        # with "Professional working proficiency" - a value the
+        # widget could never commit.
+        "proficiency", "language level", "level of", "sprachniveau",
+        "niveau de langue", "nivel de idioma", "livello di",
+        "dil seviyesi", "taalniveau", "c1", "c2", "b2",
+    )):
+        return "LANGUAGE_FLUENCY"
+
+    if _contains_any(text, ("how soon can you start",)) and _contains_any(text, ("in days", "days")):
+        return "START_DELAY_DAYS"
+    if _contains_any(text, ("hours per week", "weekly hours", "hours are you available", "availability per week")):
+        return "WEEKLY_AVAILABILITY_HOURS"
+    if _contains_any(text, ("specific role and background", "role and background", "professional background", "briefly describe your background")):
+        return "ROLE_BACKGROUND_SUMMARY"
+    if "google sheets" in text and _contains_any(text, ("daily work", "specifically use", "what do you use")):
+        return "GOOGLE_SHEETS_USAGE"
+    if "google slides" in text and _contains_any(text, ("daily work", "specifically use", "what do you use")):
+        return "GOOGLE_SLIDES_USAGE"
+    if "google docs" in text and _contains_any(text, ("daily work", "specifically use", "what do you use")):
+        return "GOOGLE_DOCS_USAGE"
+
+    if _contains_any(text, (
+        "when can you start", "start date", "date available", "available date", "available to start", "availability",
+        "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin",
+    )):
+        return "START_AVAILABILITY"
+
+    if _contains_any(text, (
+        "salutation", "how should we address you", "form of address",
+        "anrede", "titre de civilite", "civilite", "tratamiento", "aanhef",
+        "hitap", "unvan",
+    )):
+        return "SALUTATION"
+    if own in {"title", "titel", "titolo", "titre"} and _looks_like_salutation_options(options):
+        return "SALUTATION"
+    if _contains_any(text, (
+        "valid passport", "passport valid", "hold a passport",
+        "have a passport", "pasaport", "reisepass", "passeport",
+        "passaporto", "pasaporte",
+    )):
+        return "PASSPORT"
+
+    if _contains_any(text, (
+        "driver license", "driver's license", "drivers license", "drivers licence", "driver licence", "driving licence", "driving license", "driving permit",
+        "fuhrerschein", "führerschein", "rijbewijs", "ehliyet",
+    )):
+        return "DRIVER_LICENSE"
+
+    if _contains_any(text, (
+        "remote work", "work remotely", "hybrid work", "on-site", "on site", "onsite",
+        "present on site", "be present on site", "work from office", "days per week in our office", "office days", "five days a week",
+    )):
+        return "WORK_MODE"
+
+    if _contains_any(text, (
+        "years of experience", "years experience", "how many years", "experience with",
+        "experience using", "relevant work experience", "relevant experience", "jahr erfahrung", "jahre erfahrung",
+        "anni totali di esperienza", "anni di esperienza",
+        "esperienza professionale totale", "esperienza lavorativa totale",
+    )) or re.search(r"\b(?:at least|minimum(?: of)?)?\s*\d+(?:[.,]\d+)?\+?\s*years?\b.*\bexperience\b", text):
+        return "EXPERIENCE_YEARS"
+
+    if own in {"language", "language name", "spoken language", "language spoken", "sprache", "taal"}:
+        return "LANGUAGE_NAME"
+
+    if _contains_any(text, (
+        "english level", "english proficiency", "german level", "german proficiency",
+        "language proficiency", "proficiency level", "language level", "language skills", "sprachkenntnisse",
+    )):
+        return "LANGUAGE_PROFICIENCY"
+
+    if _contains_any(text, (
+        "employee refer you", "employee referred you", "referred by an employee",
+        "referred you by an employee", "were you referred by", "employee referral",
+        "did an employee refer", "did a company employee refer",
+    )):
+        return "EMPLOYEE_REFERRAL"
+
+    if _contains_any(text, (
+        "how did you hear", "where did you hear", "source of application",
+        "how did you find this job", "how did you find out about this job",
+        "how did you find out about this vacancy",
+        "how did you find out about this position",
+        "how did you find out about this opportunity",
+        "how did you first find out", "where did you find this vacancy",
+        "learn about this job", "referral source", "vacancy source",
+        # The Greenhouse wording matched none of the spellings above, so the
+        # one question whose answer is always known - the applicant arrived
+        # from LinkedIn - was handed to a model instead of the policy.
+        "where did you learn of", "where did you learn about",
+        "where did you hear about", "how did you learn of",
+        "how did you learn about", "how did you come across",
+        "comment avez-vous entendu", "comment avez-vous connu",
+        "como nos conociste", "donde encontraste esta oferta",
+        "hoe heb je ons gevonden", "hoe hoorde je over",
+        "onde encontrou esta vaga", "bizi nereden duydunuz",
+        "nereden haberdar oldunuz", "ilani nereden buldunuz",
+        "skad dowiedziales sie", "jak jste se o nas dozvedeli",
+        "job source", "application source", "come hai saputo",
+        "come sei venuto a conoscenza", "fonte candidatura",
+        "wo sind sie auf unsere stelle aufmerksam geworden",
+        "wie haben sie von dieser stelle erfahren",
+        "wie sind sie auf uns aufmerksam geworden",
+        "wo haben sie diese stellenanzeige gefunden",
+    )):
+        return "REFERRAL_SOURCE"
+
+    if _contains_any(text, (
+        "area of interest", "career area", "career field", "field of interest",
+        "functional area", "job family", "business area",
+        "area it professionale", "area professionale it",
+        "settore professionale", "area professionale",
+    )):
+        return "AREA_OF_INTEREST"
+
+    if _contains_any(text, (
+        "non compete", "non-compete", "noncompete", "restrictive covenant",
+        "employment agreement with another employer",
+    )):
+        return "NON_COMPETE"
+
+    if _contains_any(text, (
+        "are you currently an employee", "currently an employee of",
+        "are you an employee of", "current employee of",
+        "are you currently a r&d employee", "are you currently a r d employee",
+    )):
+        return "CURRENT_TARGET_EMPLOYEE"
+
+    if _contains_any(text, _FORMER_EMPLOYEE_MARKERS):
+        return "FORMER_EMPLOYEE"
+
+    if _contains_any(text, (
+        "country where you currently reside", "country do you currently reside",
+        "country of residence", "residence country", "currently based in which country",
+        "current country", "woonland", "land van verblijf",
+    )):
+        return "RESIDENCE_COUNTRY"
+
+    if _contains_any(text, (
+        "country of citizenship", "citizenship country", "country citizenship",
+        "citizen of which country", "staatsburgerschaft", "staatsbürgerschaft",
+    )):
+        return "CITIZENSHIP_COUNTRY"
+
+    if _contains_any(own, ("nationality", "nationaliteit", "nationalite", "nationalität")):
+        return "NATIONALITY"
+
+    if _contains_any(text, ("phone country", "country code", "dial code", "calling code", "phone code")):
+        return "PHONE_COUNTRY_CODE"
+
+    if _contains_any(text, ("current company", "current employer", "present employer", "employer name")):
+        return "CURRENT_COMPANY"
+
+    # A German-speaking ATS renders "Kündigungsfrist" into English as
+    # "Cancelation Period", which named no intent at all: Infoniqa's box went
+    # to the cascade, came back as an optional question to skip, and stayed
+    # empty on a form where the applicant's answer -- immediately available --
+    # was already in the profile.
+    if _contains_any(text, (
+        "notice period", "notice days", "kundigungsfrist", "kündigungsfrist",
+        "cancelation period", "cancellation period", "period of notice",
+        "termination period", "preavviso", "periode de preavis",
+        "opzegtermijn", "ihbar suresi",
+    )):
+        return "NOTICE_PERIOD"
+
+    if _contains_any(text, ("how would you like to be notified", "preferred notification", "notification method", "contact preference", "preferred method of contact", "preferred contact method", "preferred method of communication")):
+        return "NOTIFICATION_METHOD"
+
+    if _contains_any(text, ("currency salary expectation", "salary expectation currency", "salary currency", "currency of salary")):
+        return "SALARY_CURRENCY"
+
+    if _contains_any(text, ("frequency salary expectation", "salary expectation frequency", "salary frequency", "pay frequency")):
+        return "SALARY_FREQUENCY"
+
+    if _contains_any(text, (
+        "salary", "compensation", "financial expectations", "expected pay",
+        "desired pay", "pay expectation", "expected annual", "expected monthly",
+        "expected hourly rate", "hourly rate", "pay rate",
+        "gehaltsvorstellung", "gehaltswunsch", "wunschgehalt",
+    )):
+        return "SALARY_EXPECTATION"
+
+    if _contains_any(text, ("relocat", "relocation", "umzug")):
+        return "WILLING_TO_RELOCATE"
+
+    if _contains_any(text, (
+        "during weekends", "work weekends", "weekend work", "on weekends",
+        "public holidays", "bank holidays", "shift work",
+        "hafta sonu", "wochenendarbeit",
+    )):
+        return "WEEKEND_WORK"
+
+    if _contains_any(text, ("willing to travel", "ready to travel", "able to travel", "open to travel",
+        "travel requirement", "business travel", "travel willingness",
+        "much are you ready to travel", "reisebereitschaft", "seyahat engeli",
+        "seyahat edebilir")):
+        return "WILLING_TO_TRAVEL"
+
+    if own in {"country", "land", "pays", "pais", "país", "ulke", "ülke"}:
+        # On an application/contact form a bare Country field is almost always
+        # the applicant's residence/contact country. Phone-dial country is
+        # classified earlier and citizenship/nationality have explicit labels.
+        return "RESIDENCE_COUNTRY"
+
+    if options and _is_job_location_preference(own):
+        return "JOB_LOCATION_PREFERENCE"
+    if _contains_any(own, ("preferred location", "preferred office", "preferred work location")):
+        return "PREFERRED_LOCATION"
+    if _contains_any(own, ("current location", "current city", "where are you based")):
+        return "CURRENT_LOCATION"
+    if own in {"location", "office location"}:
+        return "LOCATION"
+
+    # Nothing above recognised this label. Measured on a 179-question
+    # European corpus, that is where 140 of 141 misses landed: Czech,
+    # Danish, Norwegian and Finnish forms scored zero because every rule
+    # above is written in English. The lexicon is consulted last so it can
+    # only add coverage - it can never outrank a rule that already fired.
+    try:
+        from .lexicon import lookup as _lexicon_lookup
+
+        found = _lexicon_lookup(label, context)
+    except Exception:  # noqa: BLE001 - classification must never raise
+        found = ""
+    return found or "UNKNOWN"
+
+
+def dependency_hint(label: str, context: str = "") -> dict[str, str]:
+    text = _text(label, context)
+    if _contains_any(text, ("if you selected other", "if selected other", "if other")):
+        return {"condition": "OTHER_SELECTED", "effect": "FOLLOWUP_REQUIRED"}
+    if re.search(r"\bif\s+yes\b", text):
+        return {"condition": "PARENT_YES", "effect": "FOLLOWUP_REQUIRED"}
+    if re.search(r"\bif\s+no\b", text):
+        return {"condition": "PARENT_NO", "effect": "FOLLOWUP_REQUIRED"}
+    return {}

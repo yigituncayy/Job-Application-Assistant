@@ -1,0 +1,550 @@
+"""Repair failed writes and restore collateral changes to completed fields."""
+from __future__ import annotations
+
+from .... import obs
+from ..models import DetectedField
+from ..utils import normalize_text
+from playwright.sync_api import Locator
+from .common import _FieldUnrecoverable
+from .constants import FormEngineConstants
+
+
+class WriteRecoveryMixin(FormEngineConstants):
+    def _reassert_damaged_answers(self, current_key: str) -> int:
+        """Undo collateral damage a write did to an already-correct field.
+
+        The phone guard was this idea applied to one widget: choosing a country
+        rewrote the subscriber box and the number was lost. The same shape
+        happens elsewhere - a country answer leaking into "Current Location",
+        an option click resetting a neighbour - and the engine only found out
+        much later, if at all.
+
+        The rule is narrow on purpose: a field is only repaired when WE wrote
+        it, it was accepted, and its live value no longer matches what we
+        wrote. A field nobody has answered yet is never touched, and neither is
+        the field currently being worked on.
+        """
+        completed = getattr(self, "_completed_operations", None)
+        if not completed:
+            return 0
+        try:
+            fields = self.extract_fields()
+        except Exception:  # noqa: BLE001 - repair is best-effort
+            return 0
+
+        restored = 0
+        for field in fields:
+            key = self._operation_key(field)
+            if key == current_key:
+                continue
+            expected = completed.get(key)
+            if not expected:
+                continue
+            live = str(getattr(field, "value", "") or "")
+            if field.valid and not field.error and self._value_matches_expected(field, live, str(expected)):
+                continue
+
+            kind = str(field.kind or "").casefold()
+            # A file input never reports what we uploaded: the browser
+            # exposes a basename, or nothing at all. Re-uploading the CV
+            # because of that produced the observed endless
+            #   [ANSWER-GUARD] CV or resume: deger bozulmustu (...)
+            # loop. Uploads are tracked by _file_upload_receipts, which
+            # is the path that actually knows a slot is filled.
+            if kind == "file":
+                continue
+            if self._answer_guard_repairs.get(key, 0) >= 1:
+                continue
+            self._answer_guard_repairs[key] = self._answer_guard_repairs.get(key, 0) + 1
+            if kind in self._TEXT_LIKE_KINDS:
+                # A text box can be written back deterministically.
+                if self._force_text_value(field, str(expected)):
+                    restored += 1
+                    print(
+                        f"      [ANSWER-GUARD] {field.label[:46]}: değer bozulmuştu "
+                        f"({live[:24]!r}); geri yazıldı"
+                    )
+                    continue
+            # A select/radio/combobox cannot be forced safely. Drop the receipt
+            # so the ordered pass answers it again through its own widget path.
+            completed.pop(key, None)
+            self._deferred_operations.discard(key)
+            print(
+                f"      [ANSWER-GUARD] {field.label[:46]}: değer bozulmuştu "
+                f"({live[:24]!r}); yeniden cevaplanacak"
+            )
+            restored += 1
+        return restored
+
+    def _force_text_value(self, field: DetectedField, value: str) -> bool:
+        """Restore through browser input events, then check the site's state."""
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return False
+            # Clear first: fill(same_value) may emit no change when a previous
+            # DOM-only write left React's state empty.
+            target.fill("", timeout=1800)
+            target.fill(value, timeout=1800)
+            target.press("Tab", timeout=650)
+            self.page.wait_for_timeout(80)
+            return bool(target.evaluate(
+                """el => new Promise(resolve => requestAnimationFrame(() => resolve(
+                  el.getAttribute('aria-invalid') !== 'true'
+                  && (!el.validity || el.validity.valid)
+                )))"""
+            )) and str(target.input_value()) == value
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _clear_obvious_semantic_corruption(self) -> int:
+        """Remove values that can only be the result of a cross-field mapping bug."""
+        self._scope = self._select_scope()
+        try:
+            return int(self._scope.evaluate(r"""
+                () => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>1&&r.height>1&&s.display!=='none'&&s.visibility!=='hidden';};
+                  const controlCount=root=>root?.querySelectorAll
+                    ? [...root.querySelectorAll('input:not([type=hidden]),textarea,select,[role=combobox]')].filter(visible).length
+                    : 0;
+                  const geometricLabel=el=>{
+                    try{
+                      const r=el.getBoundingClientRect();
+                      const rows=[...document.querySelectorAll('label,legend,p,span,small,div')]
+                        .filter(x=>x!==el&&!x.contains(el)&&visible(x)&&!x.querySelector('input,textarea,select,button'))
+                        .map(x=>({x,t:clean(x.innerText||x.textContent||''),q:x.getBoundingClientRect()}))
+                        .filter(o=>{
+                          if(!o.t||o.t.length>140||o.t.replace(/[^A-Za-z0-9\u00c0-\u024f]/g,'').length<2)return false;
+                          const oy=Math.min(r.bottom,o.q.bottom)-Math.max(r.top,o.q.top);
+                          const cy=Math.abs((r.top+r.bottom-o.q.top-o.q.bottom)/2);
+                          const left=r.left-o.q.right;
+                          const above=r.top-o.q.bottom;
+                          const ox=Math.min(r.right,o.q.right)-Math.max(r.left,o.q.left);
+                          return ((oy>0||cy<=24)&&left>=-12&&left<=380)
+                            ||(above>=-3&&above<=110&&ox>Math.min(30,r.width*.2));
+                        })
+                        .map(o=>{
+                          const oy=Math.min(r.bottom,o.q.bottom)-Math.max(r.top,o.q.top);
+                          const cy=Math.abs((r.top+r.bottom-o.q.top-o.q.bottom)/2);
+                          const left=r.left-o.q.right;
+                          const row=(oy>0||cy<=24)&&left>=-12&&left<=380;
+                          return {...o,score:(o.x.matches('label,legend')?0:30)+(row?cy*3+Math.abs(left):500+Math.abs(r.top-o.q.bottom))};
+                        }).sort((a,b)=>a.score-b.score);
+                      return rows[0]?.t||'';
+                    }catch(_){return '';}
+                  };
+                  let changed=0;
+                  for(const el of [...document.querySelectorAll('input:not([type=file]):not([type=hidden]):not([type=password]),textarea')].filter(visible)){
+                    const value=String(el.value||'').trim();
+                    if(!value) continue;
+                    const parts=[];
+                    if(el.id){const l=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);if(l)parts.push(l.innerText||'');}
+                    parts.push(el.getAttribute('aria-label')||'',el.getAttribute('placeholder')||'',el.name||'',el.id||'');
+                    const wrap=el.closest('label,fieldset,[role=group],[class*=field i],[class*=form-group i],div');
+                    if(wrap&&controlCount(wrap)<=1){const l=wrap.querySelector('label,legend,[class*=label i]');if(l)parts.push(l.innerText||'');}
+                    const geometric=geometricLabel(el);if(geometric)parts.push(geometric);
+                    const hint=norm(parts.join(' '));
+                    const low=norm(value);
+                    let bad=false;
+                    if(/leave this field blank|do not fill this field|honeypot/.test(hint)) bad=true;
+                    else if((el.type==='email'||/\bemail\b/.test(hint)) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) bad=true;
+                    else if(/linkedin/.test(hint) && /url|profile|link|linkedin/.test(hint) && !/^https?:\/\//i.test(value)) bad=true;
+                    else if(/(^|\b)(address|street address|address line 1)(\b|$)/.test(hint) && !/email address/.test(hint) && (/dear hiring manager|sincerely|kind regards/.test(low)||value.length>260)) bad=true;
+                    else if(/cover letter|motivation letter|motivation statement|why (?:are|were) you interested|why (?:do|would) you want to join|interest in joining|why (?:are|were) you applying|why this role/.test(hint)
+                      && /^(yes|no|true|false|evet|hayir|hayır|ja|nein|oui|non|si|sim|nee|nej)$/.test(low)) bad=true;
+                    else if(/(^|\b)(first name|last name|surname|family name|full name|name)(\b|$)/.test(hint)
+                      && (value.includes('@')||/dear hiring manager|sincerely/.test(low)||value.length>130
+                        || /^(yes|no|true|false|evet|hayir|hayır|turkey|turkiye)$/.test(low))) bad=true;
+                    else if(/(^|\b)(phone|phone number|telephone|mobile|gsm)(\b|$)/.test(hint)
+                      && (/[^\d\s()+\-./]/.test(value) || (value.match(/\+/g)||[]).length>1 || String(value).replace(/\D/g,'').length>15)) bad=true;
+                    else if(/(^|\b)(address line 2|address 2|street|street address|city|state|province|postal|zip)(\b|$)/.test(hint)
+                      && !/phone|mobile|telephone/.test(hint)
+                      && /^\+?[\d\s()\-./]{9,}$/.test(value)
+                      && String(value).replace(/\D/g,'').length>=9) bad=true;
+                    if(bad){
+                      el.value='';
+                      el.dispatchEvent(new Event('input',{bubbles:true}));
+                      el.dispatchEvent(new Event('change',{bubbles:true}));
+                      changed++;
+                    }
+                  }
+                  return changed;
+                }
+            """))
+        except Exception:
+            return 0
+
+    def _settle_before_retype(
+        self, field: DetectedField, answer: str
+    ) -> tuple[bool, bool]:
+        """Yeniden yazmadan önce kontrolün mevcut durumuna karar ver.
+
+        Dönüş: (kabul_edildi, temizlendi)
+
+        İki ayrı zarar var ve ikisi de yalnızca burada önlenebilir:
+
+        1) Widget yazdığımız değeri yeniden biçimlendirdiğinde katı eşleşme
+           tutmuyor ve motor doğru cevabı yeniden yazıyor.
+        2) Çoğu ATS input'u yeniden yazmada EKLEME yapıyor; sonuç iki kez
+           yazılmış bozuk bir değer oluyor. Bu, doğrulamayı bir daha asla
+           geçemeyecek bir duruma sokuyor: kalıcı hata.
+        """
+        state = self._live_control_state(field)
+        if not state:
+            return False, False
+        if not self._live_state_is_this_field(field, state):
+            # Read the wrong control: neither accept nor clear it. The caller
+            # re-observes and tries again against a fresh extraction.
+            return False, False
+        current = str(state.get("value") or "").strip()
+        if not current:
+            return False, False
+        if self._looks_like_placeholder(current):
+            return False, False
+
+        valid = bool(state.get("valid", True))
+        message = str(state.get("validationMessage") or "").strip()
+
+        # Anlamlı biçimde doğru mu? (Türkiye/Turkey, +90 537.. / +905377..)
+        if self._value_matches_expected(field, current, answer):
+            if valid and not message:
+                print(f"      ~ {field.label}: zaten doğru yazılmış, yeniden yazılmıyor")
+                return True, False
+
+        # Telefon gibi biçimlendirilen alanlarda rakam karşılaştırması yeterli.
+        if field.kind == "tel" or "phone" in normalize_text(field.label):
+            if (
+                self._phone_digits(current)
+                and self._phone_digits(current) == self._phone_digits(answer)
+                and valid
+                and not message
+            ):
+                print(f"      ~ {field.label}: telefon zaten doğru, yeniden yazılmıyor")
+                return True, False
+
+        # Dolu ama farklı: eklemeli yazmayı önlemek için ÖNCE temizle.
+        if field.kind in {
+            "text", "email", "url", "tel", "number", "textarea", "date", "password"
+        }:
+            try:
+                self._clear_text_control(field)
+                return False, True
+            except Exception:
+                return False, False
+        return False, False
+
+    def _clear_text_control(self, field: DetectedField) -> None:
+        """Metin kontrolünü gerçekten boşalt (React state dahil)."""
+        locator = self.field_locator(field.key)
+        locator.evaluate(
+            r"""
+            el => {
+              const setter = Object.getOwnPropertyDescriptor(
+                el.tagName === 'TEXTAREA'
+                  ? window.HTMLTextAreaElement.prototype
+                  : window.HTMLInputElement.prototype,
+                'value'
+              )?.set;
+              if (setter) { setter.call(el, ''); } else { el.value = ''; }
+              el.dispatchEvent(new Event('input', {bubbles:true}));
+              el.dispatchEvent(new Event('change', {bubbles:true}));
+            }
+            """
+        )
+
+    def _fill_field_with_recovery(self, field: DetectedField, answer: str) -> None:
+        """Attempt to fill+verify a field, retrying once with a fresh DOM read
+        and a more conservative fallback strategy before giving up.
+
+        This is the single choke point implementing "field error -> retry
+        with alternative strategy -> if still impossible, mark appropriately"
+        for the whole engine.
+        """
+        last_exc: Exception | None = None
+        # combobox/select en kırılgan tipler (sanal liste, typeahead); tel ile
+        # aynı denemeyi hak ediyorlar.
+        attempt_limit = 3 if field.kind in {"tel", "combobox", "select"} else 2
+        for attempt in range(attempt_limit):
+            self._check_cancelled()
+            try:
+                target_field = field
+                if attempt > 0:
+                    # Re-read the field fresh: the DOM may have shifted, or a
+                    # dependent control may have appeared/disappeared.
+                    refreshed = self._verify_field(field)
+                    if refreshed is not None:
+                        target_field = refreshed
+                    self.scroll_to_field(target_field.key)
+                    self.page.wait_for_timeout(90)
+
+                    # V97: YENİDEN YAZMADAN ÖNCE NE OLDUĞUNA BAK.
+                    #
+                    # Gözlenen davranış: motor doğru değeri yazıyor, widget onu
+                    # yeniden biçimlendiriyor ("+905301234566" -> "+90 530 123
+                    # 8736"), katı eşleşme tutmuyor ve motor TEKRAR yazıyor.
+                    # Çoğu ATS input'u eklemeli davrandığı için sonuç bozuk
+                    # oluyor ("+90 530 123 4567+905301234566").
+                    #
+                    # Bu yüzden: kontrol zaten anlamlı biçimde doluysa kabul et;
+                    # doluysa ama farklıysa YAZMADAN ÖNCE TEMİZLE.
+                    accepted, cleared = self._settle_before_retype(
+                        target_field, str(answer)
+                    )
+                    if accepted:
+                        return
+                    if cleared:
+                        self.page.wait_for_timeout(60)
+                if target_field.kind == "file" and self._file_evidence_present(target_field, answer):
+                    return
+                self.fill_field(target_field, answer)
+                if target_field.kind == "file":
+                    # React uploaders often clear input.files immediately after
+                    # a successful upload. Wait for the persisted filename so we
+                    # do not try to upload the CV a second time.
+                    for _ in range(12):
+                        self._check_cancelled()
+                        if self._file_evidence_present(target_field, answer):
+                            return
+                        self.page.wait_for_timeout(80)
+                # Native text/date/number controls update synchronously in most
+                # ATS frameworks.  Verify quickly first; the second recovery
+                # attempt retains a longer settle window for custom widgets.
+                if attempt > 0:
+                    settle_ms = 220
+                elif target_field.kind in {"text", "email", "tel", "url", "password", "number", "date", "textarea"}:
+                    settle_ms = 70
+                elif target_field.kind == "file":
+                    settle_ms = 180
+                else:
+                    settle_ms = 120
+                self.page.wait_for_timeout(settle_ms)
+
+                # FIRST verification source: the exact live control we just
+                # changed. V46 incorrectly relied on a complete form re-extract
+                # here, so a React wrapper rerender could report the old empty
+                # value even while the browser visibly contained Yigit/email/etc.
+                if self._live_field_matches(target_field, str(answer)):
+                    return
+
+                if target_field.kind in {
+                    "select", "combobox", "radio", "checkbox",
+                    "checkbox_group", "number",
+                }:
+                    state = self._live_control_state(target_field)
+                    raise RuntimeError(
+                        "exact structured state did not commit: "
+                        f"value={str(state.get('value') or '')[:100]} "
+                        f"selected={list(state.get('selectedValues') or [])[:6]}"
+                    )
+
+                # SECOND source: semantic full-form extraction. Keep this for
+                # custom controls whose actionable node stores the display value
+                # elsewhere (complex radio/select/file widgets).
+                matched = self._verify_field(target_field)
+                if matched is not None and not self._field_effectively_answered(
+                    matched, expected_answer=str(answer)
+                ):
+                    raise RuntimeError(matched.error or "alan dolu/seçili görünmedi")
+                if matched is None:
+                    raise RuntimeError("alan doğrulama sırasında DOM'da bulunamadı")
+                return
+            except Exception as exc:  # noqa: BLE001 - deliberately broad: any
+                # field-level failure (bad selector, stale element, type
+                # mismatch, validation rejection, etc.) must be contained here
+                # rather than escaping and killing the job/run.
+                last_exc = exc
+                obs.event(
+                    "field.attempt_failed",
+                    level="WARNING",
+                    field=str(field.key or ""),
+                    kind=str(field.kind or ""),
+                    label=str(field.label or "")[:160],
+                    attempt=attempt + 1,
+                    attempt_limit=attempt_limit,
+                    answer=str(answer)[:120],
+                    error_type=type(exc).__name__,
+                    error=str(exc)[:300],
+                )
+                # A country write that FAILED can still have clobbered the
+                # subscriber number on the way: the widget rewrites it the
+                # moment its country changes, whether or not the change stuck.
+                # The success path checks this too; failure must not skip it.
+                try:
+                    self._revalidate_phone_number_after(field)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_fill_field_with_recovery")
+                stale = any(token in normalize_text(str(exc)) for token in (
+                    "dom dan kayboldu", "domda bulunamadi", "alan dogrulama sirasinda dom",
+                    "element is not attached", "stale element", "detached",
+                ))
+                if stale:
+                    self._invalidate_dom_generation(
+                        f"{field.label[:70] or field.kind} control was replaced"
+                    )
+                    if (
+                        self._is_phone_dial_field_runtime(field)
+                        and self._any_verified_turkey_phone_country()
+                    ):
+                        return
+                if target_field.kind == "file":
+                    try:
+                        if self._file_step_transition_accepted(
+                            target_field, answer
+                        ):
+                            print(
+                                f"      [STEP-RECEIPT] {field.label}: upload "
+                                "accepted; control moved to review/next step"
+                            )
+                            return
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_fill_field_with_recovery")
+                continue
+        # Every retry strategy is spent. This is the record that explains a
+        # stalled application, so it carries the full control state, not just
+        # the message.
+        obs.error(
+            "field.unrecoverable",
+            exc=last_exc,
+            field=str(field.key or ""),
+            kind=str(field.kind or ""),
+            label=str(field.label or "")[:160],
+            required=bool(field.required),
+            answer=str(answer)[:120],
+            options=[str(o) for o in (field.options or [])][:30],
+            attempts=attempt_limit,
+        )
+        raise _FieldUnrecoverable(str(last_exc)) from last_exc
+
+    def _relocate_field(self, field: DetectedField) -> DetectedField | None:
+        """Find the same question again after the framework replaced its node.
+
+        Extraction stamps ``data-eaa-field`` on the node it saw; a rerender
+        throws that node away. Matching by fingerprint, then by operation
+        identity, then by label+kind is exactly what ``_match_field`` already
+        does for the ordered cursor -- it simply was never used on this path.
+        """
+        try:
+            refreshed = self.extract_fields()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_relocate_field")
+            return None
+        match = self._match_field(refreshed, field)
+        if field.dom_id:
+            exact = [item for item in refreshed if item.dom_id == field.dom_id]
+            if len(exact) == 1:
+                match = exact[0]
+        if match is None:
+            return None
+        # The key may well be the same one: extraction re-stamps
+        # data-eaa-field on the NEW node, and that is exactly the recovery.
+        # What matters is that the marker is on the page again.
+        try:
+            if not self._scope.locator(f'[data-eaa-field="{match.key}"]').first.count():
+                return None
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_relocate_field")
+            return None
+        return match
+
+    def _mark_deliberate_blank(self, field: DetectedField) -> None:
+        """Record that leaving this optional question empty IS the answer.
+
+        Infoniqa asks for a "Master´s degree" the applicant does not hold and
+        offers an open "Additional Information" box. Two independent routes
+        agreed both should be left alone -- and the coverage gate raised them
+        anyway, because it exempted only optional FILE controls. The form was
+        complete and correct, Next was blocked five rounds running, and the
+        application ended unsent.
+
+        Kept apart from `_deferred_operations`, which also collects fields the
+        engine merely gave up on: those must still block, because nobody
+        decided anything about them.
+        """
+        op_key = self._operation_key(field)
+        self._deferred_operations.add(op_key)
+        self._resolved_blank_operations.add(op_key)
+        unresolved = getattr(self, "_unresolved_question_operations", None)
+        if isinstance(unresolved, set):
+            unresolved.discard(op_key)
+
+    def _write_target_identity_ok(self, target: Locator, field: DetectedField) -> bool:
+        """Is the node still carrying this field's stamp the SAME question?
+
+        THE STAMP CAN OUTLIVE THE QUESTION. Ashby's location picker expands
+        into City / Province-State / Country sub-inputs; when it collapsed, the
+        node stamped for "Province / State" was gone and the stamp landed on
+        the next input in the form -- the one that reads "By typing my legal
+        name below, I certify...". The engine wrote "Istanbul" into a legal
+        certification, reported it as filled, and nothing downstream disagreed:
+        verification re-read the same wrong node and found exactly what it had
+        just written.
+        `_relocate_field` already exists for the opposite case (the stamp
+        vanished). This is the same repair for the case where the stamp stayed
+        and its meaning changed.
+        Deliberately one-sided: a mismatch is only declared when BOTH the
+        recorded and the live identity are present and disagree. A control with
+        no id and no label of its own is written exactly as before.
+        """
+        if field.kind == "file":
+            # File widgets swap their input by design; the recovery path above
+            # owns that case.
+            return True
+        try:
+            live = target.evaluate(
+                r"""el=>{
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  let labelled='';
+                  if(el.id){
+                    const l=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                    if(l) labelled=clean(l.innerText);
+                  }
+                  if(!labelled && el.closest && el.closest('label'))
+                    labelled=clean(el.closest('label').innerText);
+                  return {
+                    dom_id: clean(el.id || el.getAttribute('data-automation-id')
+                      || el.getAttribute('aria-describedby') || ''),
+                    label: clean(labelled || el.getAttribute('aria-label') || ''),
+                  };
+                }"""
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_write_target_identity_ok")
+            return True
+        if not isinstance(live, dict):
+            return True
+        recorded_id = str(field.dom_id or "").strip()[:160]
+        live_id = str(live.get("dom_id") or "").strip()[:160]
+        if recorded_id and live_id:
+            # THE ID IS THE IDENTITY. A node carrying the same id IS the same
+            # control, and the label test below must not get a second opinion:
+            # `label` here is the label the ENGINE settled on, which
+            # `_repair_extracted_label` may have rewritten from a semantic hint.
+            # Jobvite's consent select is #jv-country-select under a label that
+            # reads "Location of Residence and Language:"; the repair pass named
+            # it "Country", this guard then read the DOM label back, found no
+            # overlap, and declared the engine's own control foreign. Relocation
+            # re-found the same node, the same comparison failed again, and the
+            # run stopped at "Alanin kimligi dogrulanamadi" every single time.
+            return recorded_id == live_id
+        # The label test is narrower than the id test on purpose. A question
+        # recovered from surrounding prose (a toggle whose own caption is only
+        # "Yes No") never matches its control's own label text, and declaring
+        # THAT a drift would refuse to answer a question the engine had
+        # correctly understood. So: only a short label the control could
+        # plausibly own is compared, and never against an answer caption.
+        recorded_label = normalize_text(field.label)
+        live_label = normalize_text(str(live.get("label") or ""))
+        if (
+            recorded_label
+            and live_label
+            and len(recorded_label) <= 60
+            and len(live_label) >= 4
+            and live_label not in self._ANSWER_CAPTION_WORDS
+            and recorded_label not in self._ANSWER_CAPTION_WORDS
+            and recorded_label not in live_label
+            and live_label not in recorded_label
+        ):
+            return False
+        return True

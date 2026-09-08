@@ -1,0 +1,231 @@
+"""Deterministic preferences answers. None declines an answer; UNHANDLED delegates to the next policy."""
+from __future__ import annotations
+
+import re
+from .option_matching import (
+    _fact,
+    _match_any,
+    no_option,
+    yes_option,
+)
+from .semantic_base import (
+    _contains_any,
+    _text,
+    normalize_text,
+)
+from .policy_support import UNHANDLED
+
+
+def resolve(
+    intent, *, options, facts, applicant, job, required, question, kind,
+    residence, citizenship,
+):
+    if intent == "NOTIFICATION_METHOD":
+        if options:
+            choice = _match_any(options, (
+                "Email", "E-mail", "E-mail only", "Email only",
+                "Electronic mail", "Per E-Mail",
+            ))
+            if not choice:
+                return None
+            return {
+                "status":"planned", "intent":intent, "action":"select_option",
+                "value":choice, "confidence":0.995,
+                "grounding_keys":["email"],
+                "short_reason":"profile contact method",
+            }
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":"Email", "confidence":0.99,
+            "grounding_keys":["email"],
+            "short_reason":"profile contact method",
+        }
+
+    if intent == "NOTIFICATION_LANGUAGE":
+        candidates = (
+            "English", "English (United Kingdom)", "English (United States)",
+            "English UK", "English US",
+        )
+        if options:
+            choice = _match_any(options, candidates)
+            if not choice:
+                choice = next(
+                    (str(option) for option in options if "english" in normalize_text(option)),
+                    None,
+                )
+            if not choice:
+                return None
+            return {
+                "status":"planned", "intent":intent, "action":"select_option",
+                "value":choice, "confidence":0.999,
+                "grounding_keys":["english_level"],
+                "short_reason":"documented professional English preference",
+            }
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":"English", "confidence":0.995,
+            "grounding_keys":["english_level"],
+            "short_reason":"documented professional English preference",
+        }
+
+    if intent == "CANDIDATE_VISIBILITY":
+        broad = _fact(facts, applicant, "future_opportunities_consent", "talent_pool_consent")
+        broad = True if broad is None else bool(broad)
+        if options:
+            broad_rx = re.compile(
+                r"(all relevant|group companies|worldwide|open positions|future positions)", re.I
+            )
+            narrow_rx = re.compile(
+                r"(only for (?:the|this) job|only.*job i apply|relevant job position)", re.I
+            )
+            matcher = broad_rx if broad else narrow_rx
+            choice = next(
+                (str(option) for option in options if matcher.search(str(option))),
+                None,
+            )
+            if not choice:
+                return None
+            return {
+                "status":"planned", "intent":intent, "action":"select_option",
+                "value":choice, "confidence":0.997,
+                "grounding_keys":["future_opportunities_consent"],
+                "short_reason":"candidate visibility follows future-opportunities preference",
+            }
+        return None
+
+    if intent == "PASSPORT":
+        # "Do you have a passport?" is a yes/no the profile can answer. "What
+        # is your passport number?" is a document number nobody should type on
+        # the applicant's behalf, and answering "Yes" into it would be worse
+        # than stopping - so that wording is handed back for manual entry.
+        if _contains_any(_text(question), (
+            "number", "no.", "numara", "nummer", "numero", "número",
+            "expiry", "expiration", "issued", "valid until",
+        )):
+            return None
+        value = _fact(facts, applicant, "has_valid_passport")
+        if value is None:
+            value = _fact(facts, applicant, "passport_valid_6_months")
+        if value is not None:
+            held = bool(value) if not isinstance(value, str) else normalize_text(value) in {
+                "yes", "true", "1", "evet", "var"}
+            if options:
+                choice = yes_option(options) if held else no_option(options)
+                if choice:
+                    return {"status": "planned", "intent": intent, "action": "select_option",
+                            "value": choice, "confidence": 0.98,
+                            "grounding_keys": ["has_valid_passport"],
+                            "short_reason": "passport profile fact"}
+            return {"status": "planned", "intent": intent, "action": "fill_text",
+                    "value": "Yes" if held else "No", "confidence": 0.95,
+                    "grounding_keys": ["has_valid_passport"],
+                    "short_reason": "passport profile fact"}
+
+    if intent == "DRIVER_LICENSE":
+        # "Which categories do you hold?" wants the classes, not a yes/no. Only
+        # a free-text box can take them; a yes/no select still gets yes/no.
+        classes = _fact(facts, applicant, "driving_license_classes")
+        wants_classes = _contains_any(_text(question), (
+            "categor", "class", "klasse", "kategori", "type of licence",
+            "which licence", "which license",
+        ))
+        if classes and wants_classes and not options:
+            return {"status": "planned", "intent": intent, "action": "fill_text",
+                    "value": str(classes), "confidence": 0.95,
+                    "grounding_keys": ["driving_license_classes"],
+                    "short_reason": "driver-license classes profile fact"}
+        value = _fact(facts, applicant, "driving_license")
+        if value is not None:
+            enabled = bool(value) if not isinstance(value, str) else normalize_text(value) in {"yes","true","1","evet","var"}
+            if options:
+                choice = yes_option(options) if enabled else no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                            "confidence":0.98,"grounding_keys":["driving_license"],"short_reason":"driver-license profile fact"}
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if enabled else "No",
+                    "confidence":0.95,"grounding_keys":["driving_license"],"short_reason":"driver-license profile fact"}
+
+    if intent == "WORK_MODE":
+        q = _text(question)
+        if "remote" in q:
+            value = _fact(facts, applicant, "remote_work")
+            key = "remote_work"
+        elif "hybrid" in q:
+            value = _fact(facts, applicant, "hybrid_work")
+            key = "hybrid_work"
+        else:
+            value = _fact(facts, applicant, "onsite_work")
+            key = "onsite_work"
+        if value is not None:
+            enabled = bool(value) if not isinstance(value, str) else normalize_text(value) in {"yes","true","1","evet"}
+            if options:
+                choice = yes_option(options) if enabled else no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                            "confidence":0.97,"grounding_keys":[key],"short_reason":"work-mode preference"}
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if enabled else "No",
+                    "confidence":0.94,"grounding_keys":[key],"short_reason":"work-mode preference"}
+
+    if intent == "COMMUTABLE_DISTANCE":
+        # This asks about the applicant's CURRENT commute, not willingness to
+        # relocate.  Use explicit residence city/country and the city named in
+        # the question.  Never spend an LLM call for an obvious Istanbul->Dublin
+        # style fact.
+        q = normalize_text(question)
+        residence_city = normalize_text(_fact(facts, applicant, "city", "residence_city") or "")
+        residence_country = normalize_text(_fact(facts, applicant, "country_residence") or "")
+        target_tokens = [
+            name for name in ("dublin","london","berlin","munich","munchen","hamburg","amsterdam","paris","vienna","wien","madrid","barcelona","lisbon","porto","freiburg","zagreb","stockholm")
+            if name in q
+        ]
+        target = target_tokens[0] if target_tokens else ""
+        if target and residence_city:
+            yes = target in residence_city or residence_city in target
+            if options:
+                choice = yes_option(options) if yes else no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                            "confidence":0.995,"grounding_keys":["city"],"short_reason":"current residence vs named commute city"}
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if yes else "No",
+                    "confidence":0.99,"grounding_keys":["city"],"short_reason":"current residence vs named commute city"}
+        # A COMMUTE LIST IS NOT ALWAYS A YES/NO.
+        #
+        # Devis offers three rows: within commuting distance / not within it but
+        # open to self-relocation / not within it and not open to it. The city
+        # table above is Europe-only, so Washington DC matched nothing, and a
+        # required question with a truthful row available was left to a model.
+        # The applicant lives in Istanbul and is willing to relocate.
+        if options and residence_city:
+            job_location = normalize_text(str(job.get("location") or ""))
+            elsewhere = bool(job_location) and (
+                residence_city not in job_location
+                and (not residence_country or residence_country not in job_location)
+            )
+            if elsewhere:
+                relocate = _fact(facts, applicant, "willing_to_relocate")
+                willing = bool(relocate) if relocate is not None else False
+                wanted = (
+                    ("but am open to self relocation", "but open to self relocation",
+                     "but am willing to relocate", "but willing to relocate")
+                    if willing else
+                    ("and am not open to self relocation", "not willing to relocate")
+                )
+                choice = _match_any(options, wanted)
+                if choice:
+                    return {
+                        "status": "planned", "intent": intent,
+                        "action": "select_option", "value": choice,
+                        "confidence": 0.98,
+                        "grounding_keys": ["city", "willing_to_relocate"],
+                        "short_reason": "lives elsewhere; relocation stance is recorded",
+                    }
+
+        # If the prompt only names a different country and we know the applicant
+        # lives in Türkiye, that is also deterministically not a current commute.
+        if residence_country in {"turkey","turkiye"} and any(x in q for x in ("ireland","united kingdom"," uk ","germany","netherlands","france","spain","portugal","croatia","sweden")):
+            if options:
+                choice = no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,"confidence":0.99,"grounding_keys":["country_residence"],"short_reason":"current residence country differs"}
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"No","confidence":0.99,"grounding_keys":["country_residence"],"short_reason":"current residence country differs"}
+    return UNHANDLED

@@ -31,9 +31,9 @@ $providers = @(
         Name    = "OpenRouter"
         Key     = "OPENROUTER_API_KEY"
         Model   = "OPENROUTER_MODEL"
-        Default = "minimax/minimax-m3:free"
+        Default = "nvidia/nemotron-3-super-120b-a12b:free"
         Url     = "https://openrouter.ai/keys"
-        Note    = "':free' havuzu. Bakiyesiz 50 istek/gun, 20 istek/dk."
+        Note    = "':free' havuzu. Bakiyesiz 50 istek/gun, 20 istek/dk. minimax:free 2026-09-08'de ucretsizlikten cikti."
     }
     @{
         Name    = "Alibaba (Qwen)"

@@ -103,15 +103,32 @@ class FormEngineConstants:
 
     #: Words that identify a cover-letter surface in any of the supported
     #: application languages. Shared by the field test and the rescue guard.
+    #: THE ONE LIST. There were three copies of this -- here, inside
+    #: `_is_cover_letter_field`, and in the plan firewall -- and they had
+    #: already drifted: a live Spanish form headed its box "Carta de
+    #: motivacion", only one copy knew the wording, and a SALUTATION plan wrote
+    #: "Mr" into the applicant's motivation letter.
     COVER_LETTER_MARKERS: tuple[str, ...] = (
         "cover letter", "motivation letter", "motivation statement",
         "why are you interested", "why you are interested",
         "why do you want to join", "why would you like to join",
         "interest in joining", "why are you applying", "why this role",
+        "what interests you about", "tell us why",
+        # SmartRecruiters heads the box "Message to the Hiring Team" and
+        # prompts "Let the company know about your interest working there".
+        # None of that said "cover letter", so the field went to the ordinary
+        # answer engine and an employer received one flat sentence where a
+        # letter belonged.
+        "message to the hiring team", "message to the hiring manager",
+        "note to the hiring team", "note to the hiring manager",
+        "let the company know about your interest",
         "anschreiben", "motivationsschreiben", "lettre de motivation",
         "lettera di presentazione", "carta de presentacion",
-        "motivatiebrief", "list motywacyjny", "motiveret ansogning",
-        "personligt brev", "on yazi", "niyet mektubu",
+        "carta de motivacion", "carta de apresentacao", "carta motivacional",
+        "lettera motivazionale", "motivasyon mektubu", "on yazi",
+        "niyet mektubu", "motivatiebrief", "list motywacyjny",
+        "motiveret ansogning", "personligt brev", "motivationsbrev",
+        "hakemuskirje",
     )
 
     #: A phone DEVICE-TYPE picker, which Workday labels "Phone Number" just

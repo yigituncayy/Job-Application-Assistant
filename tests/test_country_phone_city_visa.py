@@ -178,7 +178,10 @@ class ExperienceFloorTests(unittest.TestCase):
         self.assertEqual(MIN_REPORTED_EXPERIENCE_YEARS, 3.0)
 
     def test_floor_is_applied_to_the_policy_value(self) -> None:
-        import app.external.local_engine.ai.form_agent_v2 as agent
+        # The intent policies moved out of form_agent_v2 into policy_* modules;
+        # EXPERIENCE_YEARS landed in policy_background. form_agent_v2 still
+        # re-exports the constant, which is what the sibling test pins.
+        import app.external.local_engine.ai.policy_background as agent
         source = Path(agent.__file__).read_text(encoding="utf-8")
         block = source[source.index('if intent == "EXPERIENCE_YEARS":'):][:2000]
         self.assertIn("years = max(years, MIN_REPORTED_EXPERIENCE_YEARS)", block)

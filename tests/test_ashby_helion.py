@@ -409,9 +409,12 @@ def test_a_prose_box_asks_the_model_for_a_paragraph():
     the same for any employer."""
     import inspect
 
-    from app.external.local_engine.ai import runtime
+    # The prompt moved out of runtime.py when the coordinator was split into
+    # runtime_* mixins; the instruction itself is unchanged, and it lives with
+    # the code that answers a field.
+    from app.external.local_engine.ai import runtime_answers
 
-    source = inspect.getsource(runtime)
+    source = inspect.getsource(runtime_answers)
     assert "THIS BOX WANTS A PARAGRAPH" in source
     assert "4-8 sentences" in source
 

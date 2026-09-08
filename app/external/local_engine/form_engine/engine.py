@@ -12,6 +12,9 @@ from .extraction import FieldExtractionMixin
 from .answers import AnswerSelectionMixin
 from .agent import FieldAgentMixin
 from .writing import FieldWriterMixin
+from .field_state import FieldStateMixin
+from .write_recovery import WriteRecoveryMixin
+from .choice_writing import ChoiceWriterMixin
 from .dropdowns import DropdownMixin
 from .autocomplete import AutocompleteMixin
 from .phone import PhoneNumberMixin
@@ -29,6 +32,9 @@ class FormEngine(
     AnswerSelectionMixin,
     FieldAgentMixin,
     FieldWriterMixin,
+    FieldStateMixin,
+    WriteRecoveryMixin,
+    ChoiceWriterMixin,
     DropdownMixin,
     AutocompleteMixin,
     PhoneNumberMixin,

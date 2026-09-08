@@ -1,0 +1,928 @@
+"""Match offered options against applicant facts and policy scales."""
+from __future__ import annotations
+
+import re
+from typing import Any, Iterable
+from app.country_pay import COUNTRY_ALIASES as _EUROPE_COUNTRY_ALIASES
+from app.country_pay import hourly_from_annual as _hourly_from_annual
+from app.country_pay import monthly_from_annual as _monthly_from_annual
+from .semantic_base import (
+    _contains_any,
+    _text,
+    find_option,
+    normalize_text,
+)
+
+
+_NEGATION_RX = re.compile(
+    r"(^|\b)(not|no|non|never|without|none|n/?a)(\b|$)|^un[a-z]"
+)
+
+
+def _is_negative_phrase(normalized: str) -> bool:
+    """True when a normalized label denies rather than affirms."""
+    return bool(_NEGATION_RX.search(normalized))
+
+
+def _match_any(options: list[str], candidates: Iterable[str]) -> str | None:
+    """Resolve the first candidate that an option actually means.
+
+    V102 POLARITY GUARD.
+    "Not employed" used to match the option "Employed" by containment, so an
+    applicant with currently_employed=False was about to declare "Employed" on
+    a live application. When a candidate carries a negation, only options that
+    also negate may answer it. Affirmative candidates keep the old behaviour
+    exactly, so the blast radius is limited to this inversion class.
+    """
+    def compatible(candidate_norm: str, option_norm: str) -> bool:
+        if not _is_negative_phrase(candidate_norm):
+            return True
+        return _is_negative_phrase(option_norm)
+
+    for candidate in candidates:
+        candidate_norm = normalize_text(candidate)
+        allowed = [
+            opt for opt in options
+            if compatible(candidate_norm, normalize_text(opt))
+        ]
+        match = find_option(str(candidate), allowed) if allowed else None
+        if match:
+            return match
+    normalized = [(normalize_text(opt), opt) for opt in options]
+    for candidate in candidates:
+        n = normalize_text(candidate)
+        for opt_n, original in normalized:
+            if n and n == opt_n:
+                return original
+            # Never let tiny tokens such as "No" match the "No" prefix of
+            # "Not disclosed". Containment is only safe for substantive labels.
+            if len(n) >= 4 and len(opt_n) >= 4 and (n in opt_n or opt_n in n):
+                if not compatible(n, opt_n):
+                    continue
+                return original
+    return None
+
+
+_LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("native", (
+        "Native", "Native speaker", "Mother tongue", "Bilingual",
+        "Native or bilingual", "Native or bilingual proficiency", "C2",
+        "Muttersprache", "Anadil",
+    )),
+    ("professional", (
+        "Professional fluency", "Full professional proficiency",
+        "Professional working proficiency", "Fluent", "Fluent / C1",
+        "Business fluent", "Verhandlungssicher", "C1", "Professional",
+        "Advanced", "Advance",
+    )),
+    ("advanced", (
+        "Advanced", "Advance", "Upper intermediate", "B2", "Very good",
+        "Gut", "Ileri", "İleri",
+    )),
+    ("intermediate", (
+        "Intermediate", "B1", "Conversational", "Good", "Mittel", "Orta",
+    )),
+    ("basic", (
+        "Basic", "Basic Knowledge", "Basic knowledge", "Elementary",
+        "Beginner", "A1", "A2", "Grundkenntnisse", "Baslangic", "Başlangıç",
+    )),
+    ("none", ("None", "No knowledge", "Keine", "Yok")),
+)
+
+
+_LANGUAGE_LEVEL_ALIASES: dict[str, str] = {
+    "native": "native", "bilingual": "native", "mother tongue": "native",
+    "c2": "native", "anadil": "native",
+    "professional": "professional", "fluent": "professional",
+    "full professional proficiency": "professional",
+    "professional working proficiency": "professional",
+    "business fluent": "professional", "verhandlungssicher": "professional",
+    "c1": "professional",
+    "advanced": "advanced", "advance": "advanced", "b2": "advanced",
+    "upper intermediate": "advanced",
+    "intermediate": "intermediate", "b1": "intermediate",
+    "conversational": "intermediate", "orta": "intermediate",
+    "basic": "basic", "elementary": "basic", "beginner": "basic",
+    "a1": "basic", "a2": "basic", "grundkenntnisse": "basic",
+    "none": "none", "no": "none", "yok": "none",
+}
+
+
+_FLUENT_RUNGS: frozenset[str] = frozenset({"native", "professional"})
+
+
+def level_is_fluent(level: str, cefr: str) -> bool:
+    """Does the record support a claim of fluency in this language?
+
+    One reading of the rungs, shared by the policy below and by the engine's
+    language-row resolver. Workday asks it as a bare tick -- "I am fluent in
+    this language." -- with no language and no scale in the label, so without
+    this the question reached the model and came back ticked for a language
+    the record grades A1.
+    """
+    rung = (
+        _LANGUAGE_LEVEL_ALIASES.get(normalize_text(cefr))
+        or _LANGUAGE_LEVEL_ALIASES.get(normalize_text(level))
+    )
+    return rung in _FLUENT_RUNGS
+
+
+def language_level_option(
+    options: list[str], level: str, cefr: str
+) -> str | None:
+    """Place a documented language level on the scale this form offers.
+
+    Never reaches for a rung above the documented one: claiming "Native" for
+    a C1 speaker is a false statement, so an unplaceable level declines and
+    the question goes to the model or the applicant.
+    """
+    rung = (
+        _LANGUAGE_LEVEL_ALIASES.get(normalize_text(cefr))
+        or _LANGUAGE_LEVEL_ALIASES.get(normalize_text(level))
+    )
+    if not rung:
+        return None
+    order = [name for name, _ in _LANGUAGE_LEVEL_RUNGS]
+    if rung not in order:
+        return None
+    start = order.index(rung)
+    # This rung first, then downwards. Understating is honest; overstating is
+    # not, so nothing above `start` is ever considered.
+    for name, words in _LANGUAGE_LEVEL_RUNGS[start:]:
+        choice = _match_any(options, words)
+        if choice:
+            return choice
+    return None
+
+
+_NOTICE_UNIT_DAYS: dict[str, int] = {
+    "day": 1, "days": 1, "gun": 1, "gün": 1, "tag": 1, "tage": 1,
+    "week": 7, "weeks": 7, "woche": 7, "wochen": 7, "hafta": 7,
+    "month": 30, "months": 30, "monat": 30, "monate": 30, "ay": 30,
+    "year": 365, "years": 365, "jahr": 365, "yil": 365, "yıl": 365,
+}
+
+
+def _notice_option_days(option: str) -> int | None:
+    """The notice an option describes, in days, or None if it says none."""
+    probe = normalize_text(option)
+    if not probe:
+        return None
+    if any(word in probe for word in (
+        "immediate", "sofort", "asap", "as soon as possible", "hemen",
+        "at once", "right away", "per direct", "derhal",
+    )):
+        return 0
+    match = re.search(r"(\d+)\s*([a-zçğıöşü]+)", probe)
+    if not match:
+        return 0 if probe in {"0", "none", "yok"} else None
+    unit = _NOTICE_UNIT_DAYS.get(match.group(2))
+    return int(match.group(1)) * unit if unit else None
+
+
+def _shortest_notice_option(options: list[str], notice_days: int) -> str | None:
+    """The shortest option the applicant can honestly meet.
+
+    Understating a notice period promises a start date that cannot be kept,
+    so nothing below the documented notice is offered; among the rest the
+    soonest wins.
+    """
+    scored: list[tuple[int, str]] = []
+    for option in options:
+        days = _notice_option_days(option)
+        if days is None or days < notice_days:
+            continue
+        scored.append((days, option))
+    if not scored:
+        return None
+    return min(scored, key=lambda item: item[0])[1]
+
+
+def _rank_sponsorship_option(options: list[str], *, required_now: bool) -> str | None:
+    """Resolve sentence-style sponsorship choices by meaning, not prefix.
+
+    Forms frequently omit literal Yes/No and offer three legal states instead:
+    authorized permanently, permit now but sponsorship later, or sponsorship
+    required immediately.  A generic ``Yes`` matcher cannot distinguish them.
+    """
+    ranked: list[tuple[int, str]] = []
+    for option in options:
+        norm = normalize_text(option)
+        if not norm:
+            continue
+        score = 0
+        has_sponsor = "sponsor" in norm
+        immediate = any(token in norm for token in (
+            "right now", "currently", "immediately", "at present",
+            "require visa", "need visa", "require sponsorship now",
+        ))
+        future = any(token in norm for token in (
+            "in the future", "future sponsorship", "later",
+            "will require", "will need",
+        ))
+        authorized = any(token in norm for token in (
+            "citizen", "permanent permit", "permanent resident",
+            "authorized to work", "authorised to work",
+            "allows me to work", "no sponsorship", "without sponsorship",
+        ))
+        if required_now:
+            score += 10 if has_sponsor else 0
+            score += 12 if immediate else 0
+            score += 3 if any(token in norm for token in ("require", "need")) else 0
+            score -= 15 if future else 0
+            score -= 25 if authorized else 0
+        else:
+            score += 16 if authorized else 0
+            score += 5 if not has_sponsor else 0
+            score -= 18 if immediate else 0
+            score -= 12 if future else 0
+        ranked.append((score, str(option)))
+    ranked.sort(key=lambda item: (-item[0], normalize_text(item[1])))
+    if not ranked or ranked[0][0] < 8:
+        return None
+    if len(ranked) > 1 and ranked[0][0] == ranked[1][0]:
+        return None
+    return ranked[0][1]
+
+
+def _leading_boolean_option(options: list[str], *, wanted: bool) -> str | None:
+    """Match long sentence-style Yes/No options without substring guessing.
+
+    Legacy ATS radio rows often expose values such as ``No, I am not currently
+    eligible to work ...`` rather than a literal ``No`` option.  The generic
+    matcher intentionally rejects two-character containment to avoid mapping
+    ``No`` to ``Not disclosed``.  Here the first token is an explicit boolean
+    boundary, so it is safe to match while still excluding placeholders such as
+    ``No Selection``.
+    """
+    yes_tokens = {"yes", "evet", "ja", "oui", "si", "sim", "tak", "ano", "da"}
+    no_tokens = {"no", "hayir", "nein", "non", "nie", "ne", "nu", "nao", "nej", "nee", "ei", "nem"}
+    placeholder_prefixes = {
+        "no selection", "no selection made", "no option selected",
+        "not selected", "not set", "no preference",
+    }
+    expected = yes_tokens if wanted else no_tokens
+    matches: list[str] = []
+    for option in options:
+        normalized = normalize_text(option)
+        if not normalized or any(normalized.startswith(x) for x in placeholder_prefixes):
+            continue
+        first = normalized.split(" ", 1)[0]
+        if first in expected:
+            matches.append(str(option))
+    return matches[0] if len(matches) == 1 else None
+
+
+def other_option(options: list[str]) -> str | None:
+    return _match_any(options, (
+        "Other", "Other / Not listed", "Not listed", "Not in list",
+        "Andere", "Anders", "Autre", "Otro", "Altro", "Outros", "Diğer", "Diger",
+    ))
+
+
+def yes_option(options: list[str]) -> str | None:
+    direct = _match_any(options, (
+        "Yes", "Evet", "Ja", "Oui", "Si", "Sí", "Tak", "Ano", "Da",
+        "Sim", "Sì", "Oui, je confirme", "Ja, ich stimme zu",
+        # Measured gap: Hungarian, Norwegian, Finnish, Estonian, Lithuanian,
+        # Greek and Bulgarian forms had no yes/no at all here.
+        "Áno", "Igen", "Kyllä", "Kylla", "Jah", "Taip", "Jā", "Ja tack",
+        "Ναι", "Да", "Так",
+        "I agree", "Agree", "I consent", "Accept", "Allow", "Opt in",
+        "Yes, I agree", "Akkoord", "Ik ga akkoord", "Zustimmen",
+        "Souhlasím", "Súhlasím", "Zgadzam się", "Sunt de acord",
+    ))
+    return direct or _leading_boolean_option(options, wanted=True)
+
+
+def no_option(options: list[str]) -> str | None:
+    direct = _match_any(options, (
+        "No", "Hayır", "Hayir", "Nein", "Non", "Nie", "Ne", "Nu",
+        "Não", "Nao", "Nej", "Nee", "Ei", "Nem", "Nei", "Nē", "Ne",
+        "Όχι", "Οχι", "Не",
+        "I do not agree", "Do not agree", "Decline", "Do not consent",
+        "No thanks", "No, thank you", "Opt out", "Niet akkoord", "Ablehnen",
+        "Nie zgadzam się", "Nesouhlasím", "Nu sunt de acord",
+    ))
+    return direct or _leading_boolean_option(options, wanted=False)
+
+
+def neutral_demographic_option(options: list[str]) -> str | None:
+    """The explicit non-disclosure choice, in the words the ATS actually uses.
+
+    American forms carry EEO, veteran-status and Section 503 disability
+    sections on nearly every application, and their non-disclosure option is
+    almost never worded "Prefer not to say": Greenhouse writes "I don't wish
+    to answer", the federal disability form writes "I do not want to answer",
+    and Workday writes "I do not wish to self-identify". None of those matched,
+    so a REQUIRED demographic had no answer and stopped the run on a question
+    that exists precisely so it can be declined.
+    """
+    return _match_any(options, (
+        "Prefer not to say", "Prefer not to answer", "I prefer not to answer",
+        "Decline to self-identify", "Decline to answer", "Choose not to disclose",
+        "Do not wish to disclose", "Rather not say", "Not disclosed",
+        "I don't wish to answer", "I do not wish to answer",
+        "I don't want to answer", "I do not want to answer",
+        "I do not wish to self-identify", "I don't wish to self-identify",
+        "I choose not to self-identify", "Choose not to self-identify",
+        "I decline to self-identify", "Decline to state",
+        "Prefer not to disclose", "I prefer not to disclose",
+        "I don't wish to disclose", "I do not wish to disclose",
+        "Wolę nie odpowiadać", "Ich möchte keine Angabe machen",
+        "Keine Angabe", "Liever niet zeggen", "Je préfère ne pas répondre",
+    ))
+
+
+def not_applicable_option(options: list[str]) -> str | None:
+    return _match_any(options, (
+        "Not applicable", "N/A", "Doesn't apply", "Does not apply",
+        "Not relevant", "None", "No aplica", "Nicht zutreffend",
+        "Niet van toepassing", "Non applicable", "Nie dotyczy",
+    ))
+
+
+def _country_text_value(value: str) -> str:
+    """The spelling to TYPE into a free-text country box.
+
+    A text box has no option list to match against, so the only thing that
+    matters is that the reader and any ASCII-only validator accept what is
+    written. "Türkiye" is the country's own name and stays the value used for
+    matching options; "Turkey" is what an English-language form asks for, and
+    it is what goes into a plain input.
+    """
+    raw = str(value or "").strip()
+    if normalize_text(raw) in {"turkiye", "turkey", "turquia", "turkei"}:
+        return "Turkey"
+    return raw
+
+
+def _country_aliases(value: str) -> list[str]:
+    raw = str(value or "").strip()
+    norm = normalize_text(raw)
+    aliases = [raw] if raw else []
+    if norm in {"turkiye", "turkey", "turquia", "turkei"}:
+        aliases.extend(["Turkey", "Türkiye", "Turkiye", "Turquia", "Turkei"])
+    return [x for x in aliases if x]
+
+
+MIN_REPORTED_EXPERIENCE_YEARS = 3.0
+
+
+def _is_job_location_preference(question: str) -> bool:
+    """Which OFFICE/SITE the applicant wants, not where they live now.
+
+    Deliberately narrow so it can never steal a residence/current-location
+    question: "current", "reside" and "citizen" wording disqualifies it.
+    """
+    q = normalize_text(question)
+    if not q:
+        return False
+    if _contains_any(q, ("current", "currently", "reside", "residence", "citizen", "nationality")):
+        return False
+    return _contains_any(q, (
+        "locations", "preferred location", "location preference", "preferred office",
+        "which location", "which office", "work location", "job location",
+        "office location", "select your location", "desired location",
+        "tercih ettiginiz lokasyon", "calismak istediginiz lokasyon",
+        # A Spanish form headed its two-checkbox site picker "Ubicaciones" and
+        # matched none of the English wordings, so only one site was ticked.
+        "ubicacion", "ubicaciones", "localizacao", "localizacoes",
+        "standort", "standorte", "sede", "sedi", "lokasyon", "lokasyonlar",
+        "lieu de travail", "lieux", "plaats", "locatie", "locaties",
+        # A Swedish agency headed its two-site picker "Platser* Obligatoriskt".
+        # None of the wordings above matched, so the group was never planned at
+        # all and one site was left unticked. The applicant is applying across
+        # Europe: every market's word for "sites" has to be here.
+        "platser", "arbetsort", "arbetsplats", "arbeidssted", "arbejdssted",
+        "toimipaikka", "toimipisteet", "sijainti", "sijainnit",
+        "lokalizacja", "lokalizacje", "miejsce pracy", "pracoviste",
+        "pracoviska", "helyszin", "munkavegzes helye", "locatie de munca",
+        "locatii", "τοποθεσια", "τοποθεσιες", "място", "местоположение",
+    ))
+
+
+_REQUIRED_DECORATION = (
+    "required", "vaaditaan", "kraves", "obligatorio", "obbligatorio",
+    "obrigatorio", "pflichtfeld", "pflicht", "verplicht", "zorunlu",
+    "requis", "obligatoire", "wymagane", "povinne", "kotus",
+)
+
+
+def _strip_required_decoration(own: str) -> str:
+    """Drop a trailing mandatory-marker so exact label tests still match.
+
+    Measured on the stored questions: "Pais (Required)", "Telefonnummer *",
+    "Puhelin* Vaaditaan", "Locations* Required" and "Movil (Required)" all fell
+    through to UNKNOWN purely because of the suffix - the exact-match sets do
+    hold "pais", "telefon", "locations". The question is unchanged by how the
+    form shouts that it is mandatory.
+    """
+    text = str(own or "").strip()
+    changed = True
+    while changed and text:
+        changed = False
+        for word in _REQUIRED_DECORATION:
+            for suffix in (" " + word, "(" + word + ")", " (" + word + ")"):
+                if text.endswith(suffix):
+                    text = text[: -len(suffix)].strip(" *:-")
+                    changed = True
+        stripped = text.strip(" *:-")
+        if stripped != text:
+            text = stripped
+            changed = True
+    return text
+
+
+def looks_like_salutation_options(options) -> bool:
+    """True when a choice list offers forms of address rather than job titles.
+
+    "Title" is the ambiguous one: on one form it means Mr/Mrs, on the next a
+    degree (DI / Mag. / PhD), on a third the applicant's job. The options
+    settle it, and they are consulted before any wording.
+    """
+    from ..utils import canonical_salutation
+
+    values = [str(x) for x in list(options or []) if str(x).strip()]
+    if len(values) < 2:
+        return False
+    hits = sum(1 for item in values if canonical_salutation(item))
+    return hits >= max(1, min(2, len(values) - 1))
+
+
+_looks_like_salutation_options = looks_like_salutation_options
+
+
+def _job_is_turkiye(job: dict[str, Any] | None) -> bool:
+    job = dict(job or {})
+    location = _text(job.get("location"))
+    tr_markers = ("turkiye", "turkey", "istanbul", "ankara", "izmir", "bursa", "kocaeli", "gebze")
+    non_tr_markers = (
+        "germany", "deutschland", "netherlands", "nederland", "ireland", "dublin",
+        "belgium", "austria", "france", "spain", "italy", "poland", "portugal",
+        "united states", "usa", "united kingdom", "uk", "sweden", "norway",
+        "denmark", "finland", "switzerland", "czech", "croatia", "zagreb",
+    )
+    if location:
+        if _contains_any(location, tr_markers):
+            return True
+        # An explicit foreign location beats incidental mentions of Türkiye in
+        # the description/company boilerplate.
+        if _contains_any(location, non_tr_markers):
+            return False
+    if not location:
+        description = _text(str(job.get("description") or "")[:1200])
+        return _contains_any(description, tr_markers)
+    return False
+
+
+def _role_scope_covers_turkiye(job: dict[str, Any] | None, question: str = "") -> bool:
+    """True when the role is open to someone already living in Turkiye.
+
+    Sponsorship questions are legal declarations, so this stays narrow.
+
+    "EMEA" is Europe, Middle East & Africa -- Turkiye is inside it by
+    definition. A posting scoped to EMEA (or a form that literally asks
+    "Which country in EMEA are you currently located in?") is hiring people
+    where they already are, so an applicant resident in Turkiye needs no
+    sponsorship and answering "Yes" only triggers an automatic rejection.
+
+    A bare "Europe"/"EU" scope is deliberately NOT accepted here: the EU work
+    authorisation the applicant does not have is exactly what would be
+    sponsored, so that case must keep the profile's own answer.
+    """
+    if _job_is_turkiye(job):
+        return True
+    job = dict(job or {})
+    probes = [
+        _text(job.get("location")),
+        _text(question),
+        _text(str(job.get("description") or "")[:1200]),
+    ]
+    emea_markers = ("emea", "europe middle east and africa", "europe middle east africa")
+    if not any(_contains_any(probe, emea_markers) for probe in probes if probe):
+        return False
+    # An explicitly single foreign country still overrides a regional blurb.
+    location = _text(job.get("location"))
+    single_country = (
+        "germany", "deutschland", "netherlands", "nederland", "ireland", "dublin",
+        "belgium", "austria", "france", "spain", "italy", "poland", "portugal",
+        "united states", "usa", "united kingdom", "sweden", "norway",
+        "denmark", "finland", "switzerland", "czech", "croatia",
+    )
+    if location and _contains_any(location, single_country):
+        return False
+    return True
+
+
+def _fact(facts: dict[str, Any], applicant: dict[str, Any], *keys: str) -> Any:
+    personal = dict(applicant.get("personal") or {}) if isinstance(applicant, dict) else {}
+    preferences = dict(applicant.get("preferences") or {}) if isinstance(applicant, dict) else {}
+    for key in keys:
+        if key in facts and facts.get(key) not in (None, ""):
+            return facts.get(key)
+        if key in personal and personal.get(key) not in (None, ""):
+            return personal.get(key)
+        if key in preferences and preferences.get(key) not in (None, ""):
+            return preferences.get(key)
+    return None
+
+
+_SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("race", "ethnicity", "ethnic origin", "hispanic", "latino"),
+     ("race", "ethnicity")),
+    (("veteran",), ("veteran_status",)),
+    (("disability", "disabled"), ("disability_status",)),
+    (("criminal", "conviction", "convicted", "felony", "misdemeanor",
+      "misdemeanour", "adli sicil"), ("criminal_record",)),
+    (("politically exposed", "government official"),
+     ("politically_exposed", "government_official")),
+    (("related to or in a relationship with anyone who works",
+      "family member close friend", "relative who works"),
+     ("related_to_employee",)),
+    (("pronoun",), ("pronouns",)),
+    # These three come BEFORE gender on purpose: "transgender" and "gender
+    # identity" both contain the word "gender", so the gender row used to
+    # claim them and offer "Male" -- which no Yes/No transgender question can
+    # take, and the field fell through to a decline.
+    (("sexual orientation", "orientation sexuelle", "orientacion sexual",
+      "sexuelle orientierung", "seksuele gerichtheid", "cinsel yonelim"),
+     ("sexual_orientation",)),
+    (("transgender", "trans gender"), ("transgender",)),
+    (("lgbt", "lgbtq", "lgbtq+", "lgbtqia"), ("lgbtq",)),
+    (("gender identity", "identify your gender", "gender you identify"),
+     ("gender_identity", "gender")),
+    (("gender", "sex"), ("gender", "sex")),
+)
+
+
+DEMOGRAPHIC_SYNONYMS: tuple[tuple[str, ...], ...] = (
+    ("Heterosexual", "Straight", "Heterosexual/Straight", "Straight/Heterosexual",
+     "Heterosexual (straight)", "Straight (heterosexual)",
+     "Heterosexual or straight"),
+    ("Male", "Man", "M"),
+    ("Female", "Woman", "F"),
+)
+
+
+def ethnic_origin_option(stated: str, options: list[str] | None) -> str | None:
+    """A Hispanic/Latino question answered from the recorded race or ethnicity.
+
+    A live form offered exactly "Hispanic/Latino", "Not Hispanic/Latino" and
+    "I decline to say". The record says White, which is neither spelling, so
+    the match failed and the decline was taken -- for a fact the applicant had
+    written down. The EEO race list ("White (Not Hispanic or Latino)", "Asian
+    (Not Hispanic or Latino)", ...) is NOT this question: there the race name
+    picks the row, so more than two Hispanic rows means this is not an
+    ethnic-origin pair.
+    """
+    rows = [(normalize_text(option), option) for option in options or []]
+    hispanic_rows = [
+        (text, original) for text, original in rows
+        if "hispanic" in text or "latino" in text or "latina" in text
+    ]
+    if not 1 <= len(hispanic_rows) <= 2:
+        return None
+    said = normalize_text(stated)
+    if not said:
+        return None
+    claims_hispanic = (
+        ("hispanic" in said or "latino" in said or "latina" in said)
+        and "not hispanic" not in said
+        and "non hispanic" not in said
+    )
+    for text, original in hispanic_rows:
+        negated = "not " in text or text.startswith("non ")
+        if claims_hispanic != negated:
+            return original
+    return None
+
+
+def _stated_spellings(value: str) -> tuple[str, ...]:
+    """The recorded answer, plus the same sentence the other way round.
+
+    The federal disability section is one question with a dozen wordings:
+    "No, I do not have a disability and have not had one in the past" on
+    Greenhouse, "No, I don't have a disability, or a history/record of having
+    a disability" on Ashby, "No, I do not have a disability" on Workday. One
+    recorded string cannot be spelled to match all of them, and a contraction
+    is the difference that breaks the match most often.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ()
+    out = [raw]
+    swaps = (
+        ("do not", "don't"), ("does not", "doesn't"), ("did not", "didn't"),
+        ("have not", "haven't"), ("has not", "hasn't"),
+        ("is not", "isn't"), ("was not", "wasn't"), ("cannot", "can't"),
+    )
+    for long_form, short_form in swaps:
+        for src, dst in ((long_form, short_form), (short_form, long_form)):
+            for text in list(out):
+                swapped = re.sub(re.escape(src), dst, text, flags=re.I)
+                if swapped != text and swapped not in out:
+                    out.append(swapped)
+    # One fact, several house spellings. A form that lists only "Straight"
+    # cannot be answered by the word "Heterosexual" and would take the decline.
+    for group in DEMOGRAPHIC_SYNONYMS:
+        if normalize_text(raw) in {normalize_text(x) for x in group}:
+            out.extend(x for x in group if x not in out)
+            break
+    return tuple(out)
+
+
+def _explicit_sensitive_answer(
+    question: str,
+    facts: dict[str, Any],
+    applicant: dict[str, Any],
+    options: list[str] | None = None,
+) -> tuple[str, str] | None:
+    """The applicant's own recorded answer to a sensitive question, or None.
+
+    Only a non-empty STRING counts: these questions are answered in the form's
+    own vocabulary ("White", "I am not a protected veteran"), and a bare
+    True/False would have to be interpreted -- which is the guessing this rule
+    exists to prevent.
+    """
+    # THE OPTIONS SAY WHAT THE QUESTION IS. A UKG form puts the whole
+    # disability statement in a heading and labels the control "Please choose
+    # one of the options below:" -- the label carries no topic and the rows
+    # carry all of it.
+    q = normalize_text(" ".join([str(question or ""), *[str(x) for x in (options or [])]]))
+    if not q:
+        return None
+    for needles, keys in _SENSITIVE_FACT_TOPICS:
+        if not _contains_any(q, needles):
+            continue
+        raw = _fact(facts, applicant, *keys)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip(), keys[0]
+    return None
+
+
+_IMMEDIATE_WORDS = {
+    "immediately", "immediate", "now", "asap", "as soon as possible",
+    "available immediately", "immediately available", "right away", "at once",
+    "hemen", "derhal", "sofort", "ab sofort", "subito", "inmediatamente",
+    "immediatement", "direct", "per direct", "imediatamente",
+}
+
+
+_DEGREE_TOKEN_LEVELS: dict[str, int] = {
+    # Doctorate
+    "phd": 4, "dr": 4, "drh": 4, "drrernat": 4, "dring": 4, "doctorate": 4,
+    "doctoral": 4, "doktor": 4, "doktora": 4, "dphil": 4, "edd": 4, "scd": 4,
+    "habil": 4,
+    # Master and its national equivalents
+    "msc": 3, "ma": 3, "mba": 3, "mas": 3, "mag": 3, "mmag": 3, "mast": 3,
+    "master": 3, "meng": 3, "mtech": 3, "med": 3, "mphil": 3, "mres": 3,
+    "llm": 3, "dipling": 3, "di": 3, "dipl": 3, "magister": 3, "maitrise": 3,
+    "dea": 3, "dess": 3, "laurea": 3, "yukseklisans": 3, "mim": 3, "msn": 3,
+    # Bachelor and its national equivalents
+    "bsc": 2, "ba": 2, "beng": 2, "bba": 2, "btech": 2, "bed": 2, "bcom": 2,
+    "bachelor": 2, "bakkalaureus": 2, "lic": 2, "licence": 2, "licenciado": 2,
+    "licenciatura": 2, "lisans": 2, "eng": 2, "ing": 2, "llb": 2, "bs": 2,
+    "grado": 2,
+    # Below a bachelor
+    "associate": 1, "aas": 1, "hnd": 1, "foundation": 1, "onlisans": 1,
+    "fachschule": 1,
+}
+
+
+_DEGREE_LEVEL_WORDS: tuple[tuple[str, int], ...] = (
+    ("phd", 4), ("doctor", 4), ("doktor", 4),
+    ("master", 3), ("magister", 3), ("mba", 3),
+    ("bachelor", 2), ("lisans", 2), ("licence", 2),
+    ("associate", 1),
+)
+
+
+def _degree_tokens(text: str) -> list[str]:
+    """The abbreviation tokens inside one option, e.g. "BSc, MSc" -> bsc, msc."""
+    normalized = normalize_text(text).replace(".", " ")
+    return [token for token in re.split(r"[^a-z0-9]+", normalized) if token]
+
+
+def _option_degree_level(option: str) -> int | None:
+    """The highest level an option CLAIMS, or None if it names no degree.
+
+    An option is only usable when every token is a degree we recognise:
+    "GBA (TU)" means nothing to this table, and guessing at it would put an
+    unearned credential on a real application.
+    """
+    tokens = _degree_tokens(option)
+    if not tokens:
+        return None
+    levels = []
+    for token in tokens:
+        level = _DEGREE_TOKEN_LEVELS.get(token)
+        if level is None:
+            # Ignore pure qualifiers that decorate a real token: "(FH)",
+            # "(TU)", "hons". Anything else makes the option unreadable.
+            if token in {"fh", "tu", "hons", "honours", "univ", "at", "de"}:
+                continue
+            return None
+        levels.append(level)
+    return max(levels) if levels else None
+
+
+def looks_like_degree_options(options: Iterable[str]) -> bool:
+    """Is this chooser asking for an academic degree/title?"""
+    values = [str(item).strip() for item in (options or []) if str(item).strip()]
+    if len(values) < 2:
+        return False
+    named = sum(1 for value in values if _option_degree_level(value) is not None)
+    return named >= 2 and named * 5 >= len(values) * 3
+
+
+def _held_degree_level(facts: dict[str, Any], applicant: dict[str, Any]) -> int:
+    """The highest degree the applicant's own record shows. 0 when none."""
+    rows = list(facts.get("education") or applicant.get("education") or [])
+    held = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        blob = normalize_text(
+            f"{row.get('degree') or ''} {row.get('description') or ''}"
+        )
+        level = _option_degree_level(str(row.get("degree") or "")) or 0
+        for word, word_level in _DEGREE_LEVEL_WORDS:
+            if word in blob:
+                level = max(level, word_level)
+        held = max(held, level)
+    return held
+
+
+def degree_option(
+    options: Iterable[str], facts: dict[str, Any], applicant: dict[str, Any]
+) -> str:
+    """The offered option that matches the applicant's real degree.
+
+    Never above it. Claiming an MSc for a B.Sc. holder is a false credential,
+    which is the one thing this engine may not do -- so an option list with
+    nothing at or below the held level declines instead of picking the
+    smallest lie.
+    """
+    values = [str(item).strip() for item in (options or []) if str(item).strip()]
+    if not values:
+        return ""
+    held = _held_degree_level(facts, applicant)
+    if held <= 0:
+        return ""
+
+    # The applicant's own abbreviation, when the form happens to offer it.
+    own: set[str] = set()
+    for row in list(facts.get("education") or applicant.get("education") or []):
+        if isinstance(row, dict) and str(row.get("degree") or "").strip():
+            own.add("".join(_degree_tokens(str(row.get("degree")))))
+    for value in values:
+        if "".join(_degree_tokens(value)) in own:
+            return value
+
+    best, best_level = "", 0
+    for value in values:
+        level = _option_degree_level(value)
+        if level is None or level > held:
+            continue
+        if level > best_level:
+            best, best_level = value, level
+    return best
+
+
+def _availability_date(facts: dict[str, Any], applicant: dict[str, Any]) -> str:
+    """The applicant's start availability as an ISO date, or "".
+
+    A picker cannot take "Immediately"; it takes a day. That day is today plus
+    the documented notice period -- zero for someone immediately available --
+    and an explicit date already in the profile is used verbatim. Anything the
+    profile expresses some other way returns "" and falls through to the model
+    or the applicant rather than being guessed into a commitment.
+    """
+    from datetime import date, timedelta
+
+    explicit = str(_fact(facts, applicant, "start_date", "available_from") or "").strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", explicit):
+        return explicit
+
+    stated = normalize_text(_fact(facts, applicant, "start_availability", "notice_period_text") or "")
+    days = _fact(facts, applicant, "notice_period_days")
+    if stated in _IMMEDIATE_WORDS:
+        days = 0 if days in (None, "") else days
+    if days in (None, ""):
+        return ""
+    try:
+        offset = max(0, int(float(days)))
+    except (TypeError, ValueError):
+        return ""
+    return (date.today() + timedelta(days=offset)).isoformat()
+
+
+def _role_country_hint(job: dict[str, Any] | None, question: str = "") -> str:
+    """Return a conservative role-country token for policy decisions.
+
+    Explicit job.location wins.  The question is then used for multi-country
+    legal prompts.  Description is deliberately last because global-company
+    boilerplate often mentions offices unrelated to the advertised role.
+    """
+    job = dict(job or {})
+    probes = [
+        _text(job.get("location")),
+        _text(question),
+        _text(str(job.get("description") or "")[:1200]),
+    ]
+    # The shared table now carries the United States and Canada with their own
+    # city/state aliases, so this no longer keeps a private American list that
+    # named a country the salary table could not price.
+    markers = list(_EUROPE_COUNTRY_ALIASES.items())
+    def has_alias(probe: str, alias: str) -> bool:
+        token = normalize_text(alias)
+        return bool(token and re.search(rf"(?:^|\s){re.escape(token)}(?:$|\s)", probe))
+
+    for probe in probes:
+        if not probe:
+            continue
+        matches = [
+            (len(normalize_text(alias)), canonical)
+            for canonical, aliases in markers
+            for alias in aliases
+            if has_alias(probe, alias)
+        ]
+        if matches:
+            strongest = max(score for score, _ in matches)
+            hits = {canonical for score, canonical in matches if score == strongest}
+            if len(hits) == 1:
+                return next(iter(hits))
+    return ""
+
+
+def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[int, str]:
+    """Read the period out of the question and divide the annual figure by it.
+
+    The two divisions are the shared table's own, so an hourly answer here and
+    an hourly answer from the Easy Apply path cannot round differently for the
+    same country.
+    """
+    q = normalize_text(question)
+    if any(token in q for token in (
+        "hourly", "per hour", "an hour", "hour rate", "hourly rate",
+    )):
+        return _hourly_from_annual(annual, currency), "hourly"
+    if any(token in q for token in ("annual", "yearly", "per year", "per annum", "gross year", "year gross")):
+        return int(annual), "annual"
+    if any(token in q for token in ("monthly", "per month", "month gross", "month net", "a month")):
+        return _monthly_from_annual(annual, currency), "monthly"
+    return int(annual), "annual"
+
+
+def _salary_range_option(options: list[str], amount: int) -> str | None:
+    """Select the lowest sensible salary band containing/nearest the target."""
+    rows: list[tuple[int, int, str]] = []
+    for option in options:
+        tokens = re.findall(r"\d[\d\s.,]*(?:k)?", str(option), flags=re.I)
+        values: list[int] = []
+        for token in tokens:
+            raw = re.sub(r"\s+", "", token).casefold()
+            multiplier = 1000 if raw.endswith("k") else 1
+            raw = raw[:-1] if raw.endswith("k") else raw
+            if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", raw):
+                raw = raw.replace(",", "").replace(".", "")
+            else:
+                raw = raw.replace(",", ".")
+            try:
+                values.append(int(float(raw) * multiplier))
+            except ValueError:
+                continue
+        if not values:
+            continue
+        low, high = min(values), max(values)
+        rows.append((low, high, str(option)))
+    if not rows:
+        return None
+    containing = [row for row in rows if row[0] <= amount <= row[1]]
+    if containing:
+        return sorted(containing, key=lambda row: (row[0], row[1]))[0][2]
+    return min(rows, key=lambda row: (abs(row[0] - amount), row[0]))[2]
+
+
+def _options_are_boolean(options) -> bool:
+    """Does this control offer nothing but yes, no and a placeholder?"""
+    meaningful = []
+    for option in options or []:
+        text = normalize_text(str(option))
+        if not text:
+            continue
+        if text in {
+            "select one", "select", "please select", "choose one", "choose",
+            "bitte auswahlen", "seciniz", "seciniz...", "selecteer",
+            "-- select --", "select an option",
+        }:
+            continue
+        meaningful.append(text)
+    if not meaningful or len(meaningful) > 3:
+        return False
+    boolean_words = {
+        "yes", "no", "ja", "nein", "nee", "oui", "non", "si", "sim", "nao",
+        "evet", "hayir", "true", "false", "tak", "da", "ne",
+    }
+    return all(word in boolean_words for word in meaningful)

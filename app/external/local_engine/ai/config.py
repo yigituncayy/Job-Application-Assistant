@@ -364,12 +364,30 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         model_key="openrouter_free",
         env_prefix="OPENROUTER",
         base_url="https://openrouter.ai/api/v1",
-        # One key, many vendors' free pool -- including the long-context
-        # MiniMax that has no free tier of its own. A professional free-text
-        # field ships the CV and the advert together and is the one place where
-        # context length is not an idle number, so this route gets the largest
-        # completion budget.
-        model="minimax/minimax-m3:free",
+        # One key, many vendors' free pool. It held ``minimax/minimax-m3:free``
+        # until 2026-09-08, when the run of 00:04 got HTTP 404 on a Greenhouse
+        # field: "This model is unavailable for free. The paid version is
+        # available now". A free tier can be WITHDRAWN, which the 404 handling
+        # survives -- the cascade stepped to the next account -- but a route
+        # that 404s every time is a position spent on nothing.
+        #
+        # Of the 16 ``:free`` ids OpenRouter listed that day, all but two were
+        # unusable HERE: the two Gemma 4s answered 429 upstream on every
+        # attempt, Liquid and dots-3 returned an empty string, Ling rejected
+        # ``response_format`` with a 400, the Inkling pair is 403 outside an
+        # "agentic harness", and nemotron-3-ultra-550b answered correctly in
+        # 64.5 seconds against a whole-field budget of 75.
+        #
+        # This one graded 5/5 usable on ``tools/ai_health.py --sequential``
+        # (p50 9.1s, free-text 22.1s). The concurrent run grades 3-4/5 purely
+        # because the free pool allows 20 requests a minute and the harness
+        # asks five at once -- that is the harness, not the route.
+        #
+        # It is the SAME model the ``nvidia`` route runs on NVIDIA's own
+        # account, which is why the two are no longer adjacent in any cascade:
+        # a second copy of one model is a quota fallback, not a second opinion,
+        # so something else is asked in between.
+        model="nvidia/nemotron-3-super-120b-a12b:free",
         max_completion_tokens=1400,
         read_timeout=75.0,
     ),

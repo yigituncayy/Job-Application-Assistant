@@ -50,6 +50,11 @@ from .budget import (
 #: gemini_lite 5/5 @1.8s, cloudflare 5/5 @0.9s, nvidia 4/5 @3.1s, fast 4/5
 #: @0.6s (its one miss a Groq 429), gemini 0/5 and zai 0/5.
 #:
+#: ``openrouter``'s 2.3s belonged to a MiniMax that stopped being free on
+#: 2026-09-08 (HTTP 404 mid-run). Its replacement grades 5/5 as well but at
+#: p50 9.1s, free-text 22.1s -- still inside the 75s field budget, and still
+#: worth this position, but no longer the quick one it was.
+#:
 #: ``cloudflare`` sits fourth, which is higher than an 8B model's reputation
 #: would put it and exactly where its measurements do. Across two full health
 #: runs it answered 10/10 correctly at a p50 under a second, on the one account
@@ -72,9 +77,10 @@ TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_GEMINI,        # Google
     ROLE_HEAVY,         # Groq
     ROLE_CLOUDFLARE,    # Cloudflare
-    ROLE_OPENROUTER,    # OpenRouter
-    ROLE_NVIDIA,        # NVIDIA
+    ROLE_OPENROUTER,    # OpenRouter -- nemotron-3-super, free pool
     ROLE_GEMINI_LITE,   # Google
+    ROLE_NVIDIA,        # NVIDIA -- the same nemotron on its own account, kept
+                        # apart from OpenRouter's copy on purpose
     ROLE_QWEN,          # Alibaba
     ROLE_COMPOUND,      # Groq
     ROLE_LOCAL,         # local
@@ -123,9 +129,9 @@ PROFILE_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_PROFILE,       # Groq
     ROLE_GEMINI,        # Google
     ROLE_OPENROUTER,    # OpenRouter
-    ROLE_NVIDIA,        # NVIDIA
-    ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
+    ROLE_NVIDIA,        # NVIDIA -- OpenRouter's twin, moved off its shoulder
+    ROLE_GEMINI_LITE,   # Google
 )
 
 #: Roles asked with the difficult reasoning effort. Everything but the small

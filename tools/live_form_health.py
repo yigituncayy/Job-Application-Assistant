@@ -1,0 +1,116 @@
+"""Inspect or fill one already-open ATS form with the production FormEngine.
+
+Captures the real DOM and screenshots before/after. Does not navigate, create
+accounts, press Next/Submit, or drain the application queue. Run again after a
+source edit to load the new modules. This is a diagnostic, not a stubbed page.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from playwright.sync_api import sync_playwright
+from app import obs
+from app.external.database import ExternalDatabase
+from app.external.local_fallback import LocalFallbackProcessor
+from app.external.local_engine.ats.router import build_adapter
+from app.external.local_engine.models import JobContext
+from external_main import _deep_merge
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", help="Unique URL substring of the already-open tab")
+    parser.add_argument("--fill", action="store_true")
+    parser.add_argument("--title", default="")
+    parser.add_argument("--company", default="")
+    parser.add_argument("--location", default="")
+    parser.add_argument("--endpoint", default="http://127.0.0.1:9331")
+    args = parser.parse_args()
+    obs.setup("external")
+    config = _deep_merge(
+        json.loads((ROOT / "config.json").read_text(encoding="utf-8")),
+        json.loads((ROOT / "external_config.json").read_text(encoding="utf-8")),
+    )
+    folder = ROOT / "data" / "live_health" / datetime.now().strftime("%Y%m%d_%H%M%S")
+    folder.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as pw:
+        browser = pw.chromium.connect_over_cdp(args.endpoint, timeout=10000)
+        context = browser.contexts[0]
+        pages = [page for page in context.pages if args.host in page.url]
+        if len(pages) != 1:
+            raise SystemExit(f"Expected one matching tab, found {len(pages)}")
+        page = pages[0]
+        page.set_default_timeout(8000)
+        db = ExternalDatabase(ROOT / "data" / "external_apply.db")
+        processor = LocalFallbackProcessor(context, db, config, ROOT)
+        adapter = None
+
+        def capture(stage):
+            page.bring_to_front()
+            try:
+                page.screenshot(path=str(folder / f"{stage}.png"), full_page=True, timeout=5000)
+            except Exception:
+                session = context.new_cdp_session(page)
+                try:
+                    image = session.send("Page.captureScreenshot", {"captureBeyondViewport": True})
+                    (folder / f"{stage}.png").write_bytes(base64.b64decode(image["data"]))
+                finally:
+                    session.detach()
+            (folder / f"{stage}.html").write_text(page.content(), encoding="utf-8")
+            if adapter is not None:
+                fields = adapter.form.extract_fields()
+                rows = [
+                    {key: getattr(field, key, None) for key in (
+                        "key", "label", "kind", "required", "value", "options",
+                        "error", "context_text", "valid", "answered",
+                    )}
+                    for field in fields
+                ]
+                (folder / f"{stage}.json").write_text(
+                    json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8",
+                )
+                print(f"[FIELDS] {stage}: " + json.dumps(rows, ensure_ascii=False), flush=True)
+            print(f"[LIVE-CAPTURE] {folder / (stage + '.png')}", flush=True)
+
+        try:
+            capture("initial")
+            app_config, profile = processor._build_runtime()
+            job = JobContext(
+                job_id="live_health_" + args.host,
+                title=args.title or page.title(), company=args.company,
+                location=args.location, external_url=page.url,
+            )
+            adapter = build_adapter(
+                page, job, processor._get_memory_db(app_config), profile,
+                app_config, processor.debug,
+            )
+            form = adapter.form
+            form.defer_unknown_required_to_ai = bool(processor._ai.enabled)
+            if processor._ai.enabled:
+                form.ai_field_resolver = lambda field: processor._ai_resolve_field(field, job, job.job_id, page)
+                form.ai_field_action_resolver = lambda field, state: processor._ai_resolve_field_action(field, state, job, job.job_id, page)
+                form.ai_answer_meta_provider = lambda: dict(processor._ai.last_answer_meta or {})
+            capture("before")
+            if args.fill:
+                print("[FILL]", form.fill_visible_form(), flush=True)
+                capture("after")
+                print("[LIVE-REQUIRED]", form.hard_required_dom_issues(), flush=True)
+        finally:
+            try:
+                if adapter is not None and not page.is_closed():
+                    capture("final")
+            finally:
+                processor.close()
+                db.close()
+
+
+if __name__ == "__main__":
+    main()

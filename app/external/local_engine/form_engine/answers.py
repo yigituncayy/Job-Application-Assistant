@@ -511,21 +511,9 @@ class AnswerSelectionMixin(FormEngineConstants):
         if field.kind != "textarea":
             return False
         own = normalize_text(field.label)
-        markers = (
-            "cover letter", "motivation letter", "motivation statement",
-            "why are you interested", "why you are interested",
-            "why do you want to join", "why would you like to join",
-            "interest in joining", "why are you applying", "why this role",
-            "anschreiben", "motivationsschreiben", "lettre de motivation",
-            "lettera di presentazione", "carta de presentacion",
-            # A live Spanish form headed its box "Carta de motivacion" and the
-            # firewall did not know the wording, so a SALUTATION plan wrote
-            # "Mr" into the applicant's motivation letter.
-            "carta de motivacion", "carta de apresentacao", "carta motivacional",
-            "lettera motivazionale", "motivasyon mektubu", "on yazi",
-            "motivatiebrief", "list motywacyjny", "motiveret ansogning",
-            "personligt brev", "motivationsbrev", "hakemuskirje",
-        )
+        # One list, in constants.py. This method used to carry its own copy and
+        # the two had drifted apart.
+        markers = FormEngineConstants.COVER_LETTER_MARKERS
         if any(marker in own for marker in markers):
             return True
         if own not in {"application free text question", "application question", ""}:

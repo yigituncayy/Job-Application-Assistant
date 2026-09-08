@@ -35,6 +35,15 @@ class AutocompleteMixin(FormEngineConstants):
             "CITIZENSHIP_COUNTRY_DETAIL", "NATIONALITY",
             "EDUCATION_SCHOOL", "EDUCATION_DEGREE_NAME",
             "HIGHEST_EDUCATION", "EDUCATION_DISCIPLINE",
+            # A repeatable card's own boxes are searchable on the ATSs that
+            # build them from a catalogue: SmartRecruiters offers job titles,
+            # companies and office locations as suggestion lists that do not
+            # exist until something is typed.
+            "PROFILE_CITY",
+            "WORK_HISTORY_JOB_TITLE", "WORK_HISTORY_EMPLOYER",
+            "WORK_HISTORY_LOCATION",
+            "EDUCATION_HISTORY_SCHOOL", "EDUCATION_HISTORY_DEGREE",
+            "EDUCATION_HISTORY_MAJOR", "EDUCATION_HISTORY_LOCATION",
         }
         try:
             attrs = target.evaluate(self._POPUP_SIGNAL_SCRIPT) or {}

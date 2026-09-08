@@ -1,0 +1,374 @@
+"""High-confidence question classification and permit wording."""
+from __future__ import annotations
+
+import re
+from .intent_history import (
+    _FORMER_EMPLOYEE_MARKERS,
+    refers_to_prior_employment,
+)
+from .intent_profile import (
+    _own_profile_intent,
+)
+from .option_matching import (
+    _is_job_location_preference,
+    _looks_like_salutation_options,
+    _strip_required_decoration,
+    looks_like_degree_options,
+    looks_like_salutation_options,
+)
+from .semantic_base import (
+    normalize_text,
+)
+
+
+_FREE_MOVEMENT_CLAIMS: tuple[str, ...] = (
+    # Named permits the applicant does not hold. The Austrian list offered
+    # "RWR card / RWR + / EU Blue card / Student work permit / Job seeker
+    # Visa" beside the EU-citizen row: every one of them is a claim to hold a
+    # document he has never been issued.
+    "blue card", "blaue karte", "rwr", "red white red", "rot weiss rot",
+    "student work permit", "student permit", "student visa",
+    "job seeker visa", "jobseeker visa", "work permit available",
+    "permit available", "valid work permit", "hold a work permit",
+    "holds a work permit", "have a work permit", "existing work permit",
+    "residence permit available", "aufenthaltstitel vorhanden",
+    "eu citizen", "eu national", "eu eea", "eea citizen", "eea national",
+    "european citizen", "european union citizen", "swiss citizen",
+    "citizen of the eu", "citizen of an eu", "eu passport",
+    "no need for a work permit", "no need to for work permit",
+    "no work permit needed", "no work permit required",
+    "do not need a work permit", "don t need a work permit",
+    "work permit not required", "no visa required", "no visa needed",
+    "permanent resident", "settled status", "indefinite leave",
+    "citizen of this country", "national of this country",
+    "keine arbeitserlaubnis", "eu burger", "eu burgerin",
+)
+
+
+def _claims_free_movement(option: str) -> bool:
+    """True when an option asserts a right to work that does not exist here."""
+    probe = normalize_text(option)
+    if not probe:
+        return False
+    if "non eu" in probe or "non eea" in probe or "third country" in probe:
+        return False
+    return any(normalize_text(claim) in probe for claim in _FREE_MOVEMENT_CLAIMS)
+
+
+_PERMIT_NEED_VERBS: tuple[str, ...] = (
+    "require", "requires", "will you require", "do you require",
+    "need", "needs", "do you need", "will you need",
+    "benotigen", "benötigen", "brauchen", "nodig", "besoin",
+    "gerekiyor", "ihtiyac", "ihtiyaç",
+)
+
+
+_PERMIT_NOUNS: tuple[str, ...] = (
+    "work permit", "work visa", "residence permit", "visa",
+    "sponsorship", "work authorization", "work authorisation",
+    "arbeitserlaubnis", "werkvergunning", "calisma izni", "çalışma izni",
+)
+
+
+def _asks_whether_a_permit_is_needed(text: str) -> bool:
+    """True for "do you NEED a permit", false for "do you HOLD one"."""
+    probe = normalize_text(text)
+    if not probe:
+        return False
+    return (
+        any(normalize_text(verb) in probe for verb in _PERMIT_NEED_VERBS)
+        and any(normalize_text(noun) in probe for noun in _PERMIT_NOUNS)
+    )
+
+
+def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] | None = None) -> str:
+    """Return intent from the current field's own wording before nearby context.
+
+    Real ATS wrappers frequently include the previous/next question text in a
+    field's ``context_text``.  Context is useful only for genuinely ambiguous
+    controls; it must never override an explicit current-field label.
+    """
+    own = _strip_required_decoration(normalize_text(label))
+    profile = _own_profile_intent(label, kind)
+    if profile:
+        return profile
+
+    def has(*needles: str) -> bool:
+        return any(normalize_text(x) in own for x in needles)
+
+    # "DO YOU HAVE ANY CONCERNS WITH X?" ASKS ABOUT THE OBJECTION, NOT ABOUT X.
+    # The words inside the question -- an on-site schedule, a federal
+    # background investigation -- otherwise carry the classification and get
+    # answered as if the question had asked about them. Both were answered
+    # "Yes" on the Devis form: the applicant objecting to the job's own terms.
+    if has(
+        "any concerns", "have concerns", "any objection", "any objections",
+        "any issues with", "any problem with", "any problems with",
+        "any hesitation", "any reservations",
+    ):
+        return "NO_CONCERNS"
+
+    if has("country of citizenship below", "specify your country of citizenship", "citizenship country below", "other citizenship country"):
+        return "CITIZENSHIP_COUNTRY_DETAIL"
+    if has("if you selected other", "if selected other", "if other", "specify your country", "country of residence below", "please specify your country", "other country"):
+        return "RESIDENCE_COUNTRY_DETAIL"
+    if _asks_whether_a_permit_is_needed(own):
+        return "VISA_SPONSORSHIP"
+    if has("citizenship employment eligibility", "employment eligibility",
+           "citizenship work eligibility", "work eligibility status"):
+        return "WORK_AUTHORIZATION"
+    if has("legally authorized to work", "legally authorised to work", "authorized to work", "authorised to work", "eligible to work", "right to work", "work permit", "work authorization", "work authorisation", "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung", "legally entitled to work", "entitled to work", "entitlement to work", "legal right to work", "lawfully authorized to work", "legally able to work", "permanent resident", "citizen or permanent resident") and not has("sponsor", "visa sponsorship", "sponsorship"):
+        return "WORK_AUTHORIZATION"
+    if has("visa sponsorship", "require sponsorship", "need sponsorship", "sponsorship", "work visa", "employer sponsorship", "visa support", "sponsor you"):
+        return "VISA_SPONSORSHIP"
+    if has("retain your data", "keep your data", "future opportunities", "future roles", "future vacancies", "talent pool", "candidate pool", "12 months", "bewaren voor toekomstige", "toekomstige vacatures"):
+        return "FUTURE_OPPORTUNITIES_CONSENT"
+    if has(
+        "marketing", "newsletter", "promotional", "promotions",
+        "commercial email", "offers and news", "product updates",
+        "marketing communications", "nieuwsbrief", "promotionele",
+        "nieuws en updates", "summits en kennisevenementen",
+        "werbung", "werbliche informationen",
+    ):
+        return "MARKETING_CONSENT"
+    if has("privacy policy", "privacy notice", "data processing", "processing my personal data", "candidate privacy", "application privacy", "agree to the privacy", "consent to processing", "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung", "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin") and not has("marketing", "newsletter", "future opportunities", "talent pool"):
+        return "APPLICATION_PRIVACY_CONSENT"
+    if has(
+        "disability", "disabled", "medical condition", "health condition", "health information",
+        "criminal record", "criminal history", "conviction", "convicted",
+        "felony", "misdemeanor", "misdemeanour", "adli sicil", "saglik", "sağlık",
+        "ethnicity", "race", "religion", "sexual orientation", "veteran status",
+        "government official", "politically exposed", "referred from a government official",
+        "related to or in a relationship with anyone who works", "family member close friend",
+    ):
+        return "SENSITIVE_MANUAL"
+    if has("gender", "race", "ethnicity", "veteran", "disability status", "voluntary self identification", "self-identification", "demographic", "sex", "pronoun", "self identify", "hispanic or latino"):
+        return "VOLUNTARY_DEMOGRAPHICS"
+    if has(
+        "vocational training in information technology", "vocational training in it",
+        "training in information technology", "it education", "education in it",
+        "information technology education", "computer science education",
+        "computer engineering education", "it qualification", "information technology qualification",
+        "degree in information technology", "degree in computer science", "degree in computer engineering",
+        "relevant it education", "technical education in it",
+    ):
+        return "IT_EDUCATION_TRAINING"
+    # Education editors frequently use one-word labels. These are explicit
+    # profile facts and must not be sent to an LLM merely because the ATS
+    # mounted them as a custom combobox.
+    if own in {
+        "school", "school university", "university", "college",
+        "educational institution", "institution name", "school name",
+    } or has("university or school", "school or university"):
+        return "EDUCATION_SCHOOL"
+    if has("degree name", "name of degree", "degree programme", "degree program"):
+        return "EDUCATION_DEGREE_NAME"
+    if own in {
+        "degree", "degree type", "qualification", "academic degree",
+        "education degree", "level of degree",
+    } or has("degree level", "level of degree"):
+        return "HIGHEST_EDUCATION"
+    if own in {
+        "discipline", "major", "field of study", "study field",
+        "education field", "subject", "specialization", "specialisation",
+    }:
+        return "EDUCATION_DISCIPLINE"
+    if has("highest education obtained", "highest level of education", "highest education", "education level", "highest degree", "highest qualification", "highest completed education", "highest education completed", "completed education", "hochster abschluss", "höchster abschluss", "en yuksek egitim", "en yüksek eğitim"):
+        return "HIGHEST_EDUCATION"
+    language_named = re.search(
+        r"\b(english|german|deutsch|french|francais|dutch|nederlands|spanish|espanol|italian|italiano|portuguese|portugues|polish|polski|russian|ukrainian|czech|cesky|slovak|slovenian|croatian|serbian|bosnian|bulgarian|romanian|hungarian|magyar|greek|swedish|svenska|norwegian|danish|dansk|finnish|suomi|estonian|latvian|lithuanian|turkish|turkce|arabic|albanian|macedonian|maltese|irish|icelandic|catalan|basque|flemish)\b",
+        own,
+    )
+    language_ability = has(
+        "fluent", "fluency", "comfortably", "comfortable speaking",
+        "do you speak", "can you speak", "communicate in",
+        "professional proficiency", "working proficiency",
+        # A CEFR question ("... proficiency at C1 level or higher?")
+        # is a language question too. Without these it fell through
+        # to the collection resolver, which answered a Yes/No control
+        # with "Professional working proficiency" - a value the
+        # widget could never commit.
+        "proficiency", "language level", "level of", "sprachniveau",
+        "niveau de langue", "nivel de idioma", "livello di",
+        "dil seviyesi", "taalniveau", "c1", "c2", "b2",
+    )
+    if language_named and language_ability:
+        return "LANGUAGE_FLUENCY"
+    if has("how soon can you start") and has("in days", "days"):
+        return "START_DELAY_DAYS"
+    if has("hours per week", "weekly hours", "hours are you available", "availability per week"):
+        return "WEEKLY_AVAILABILITY_HOURS"
+    if has("specific role and background", "role and background", "professional background", "briefly describe your background"):
+        return "ROLE_BACKGROUND_SUMMARY"
+    if "google sheets" in own and has("daily work", "specifically use", "what do you use"):
+        return "GOOGLE_SHEETS_USAGE"
+    if "google slides" in own and has("daily work", "specifically use", "what do you use"):
+        return "GOOGLE_SLIDES_USAGE"
+    if "google docs" in own and has("daily work", "specifically use", "what do you use"):
+        return "GOOGLE_DOCS_USAGE"
+    if has("when can you start", "start date", "date available", "available date", "available to start", "availability", "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin"):
+        return "START_AVAILABILITY"
+    # A "TITLE" IS FOUR DIFFERENT QUESTIONS AND THE OPTIONS SAY WHICH.
+    #
+    # Mr/Mrs is a form of address, DI/Mag./BSc/PhD is an academic degree,
+    # "Senior Engineer" is a job, and a free-text box beside First Name is the
+    # honorific again. The SALUTATION rule below matches on wording -- "Titel",
+    # "Titolo", "Titre" -- so a German tenant offering academic titles under
+    # exactly that word would be answered "Herr", find no such option and be
+    # left empty. A recognisable degree list wins over any of those words.
+    if looks_like_degree_options(options) and not looks_like_salutation_options(options):
+        return "ACADEMIC_DEGREE_TITLE"
+
+    # V110 SALUTATION. Measured: "Title", "Salutation", "Anrede", "Titolo",
+    # "Titre", "Aanhef" and "Unvan" ALL returned UNKNOWN, so a required
+    # "Titolo*" dropdown got action=skip_optional and was left empty. The
+    # profile already carries `honorific` and utils already knows how to map
+    # Mr/Sig./Herr onto whatever the widget offers - nothing routed to it.
+    #
+    # "Title" alone is ambiguous (job title), so it only counts when the
+    # options look like forms of address.
+    if has(
+            "salutation", "how should we address you", "form of address",
+            "anrede", "titel", "titolo", "titre de civilite", "civilite",
+            "tratamiento", "aanhef", "hitap", "unvan",
+        ):
+        return "SALUTATION"
+    if own in {"title", "titel", "titolo", "titre"} and _looks_like_salutation_options(options):
+        return "SALUTATION"
+    if has("valid passport", "passport valid", "hold a passport", "have a passport", "passport number", "pasaport", "reisepass", "passeport", "passaporto", "pasaporte"):
+        return "PASSPORT"
+    if has("driver license", "driver's license", "drivers license", "drivers licence", "driver licence", "driving licence", "driving license", "driving permit", "fuhrerschein", "führerschein", "rijbewijs", "ehliyet"):
+        return "DRIVER_LICENSE"
+    if has("remote work", "work remotely", "hybrid work", "on-site", "on site", "onsite", "present on site", "be present on site", "work from office", "days per week in our office", "office days", "five days a week"):
+        return "WORK_MODE"
+    if has(
+        "years of experience", "years experience", "how many years",
+        "experience with", "experience using", "relevant work experience",
+        "relevant experience", "jahr erfahrung", "jahre erfahrung",
+        "anni totali di esperienza", "anni di esperienza",
+        "esperienza professionale totale", "esperienza lavorativa totale",
+    ) or re.search(r"\b(?:at least|minimum(?: of)?)?\s*\d+(?:[.,]\d+)?\+?\s*years?\b.*\bexperience\b", own):
+        return "EXPERIENCE_YEARS"
+    if own in {"language", "language name", "spoken language", "language spoken", "sprache", "taal"}:
+        return "LANGUAGE_NAME"
+    if has("english level", "english proficiency", "german level", "german proficiency", "language proficiency", "proficiency level", "language level", "language skills", "sprachkenntnisse"):
+        return "LANGUAGE_PROFICIENCY"
+    if has(
+        "employee refer you", "employee referred you", "referred by an employee",
+        "referred you by an employee", "were you referred by", "employee referral",
+        "did an employee refer", "did a company employee refer",
+    ):
+        return "EMPLOYEE_REFERRAL"
+    if has(
+        "how did you hear", "where did you hear", "source of application",
+        "how did you find this job", "how did you find out about this job",
+        "how did you find out about this vacancy",
+        "how did you find out about this position",
+        "how did you find out about this opportunity",
+        "how did you first find out", "where did you find this vacancy",
+        "learn about this job", "referral source", "vacancy source",
+        # The Greenhouse wording matched none of the spellings above, so the
+        # one question whose answer is always known - the applicant arrived
+        # from LinkedIn - was handed to a model instead of the policy.
+        "where did you learn of", "where did you learn about",
+        "where did you hear about", "how did you learn of",
+        "how did you learn about", "how did you come across",
+        "comment avez-vous entendu", "comment avez-vous connu",
+        "como nos conociste", "donde encontraste esta oferta",
+        "hoe heb je ons gevonden", "hoe hoorde je over",
+        "onde encontrou esta vaga", "bizi nereden duydunuz",
+        "nereden haberdar oldunuz", "ilani nereden buldunuz",
+        "skad dowiedziales sie", "jak jste se o nas dozvedeli",
+        "job source", "application source", "come hai saputo",
+        "come sei venuto a conoscenza", "fonte candidatura",
+        "wo sind sie auf unsere stelle aufmerksam geworden",
+        "wie haben sie von dieser stelle erfahren",
+        "wie sind sie auf uns aufmerksam geworden",
+        "wo haben sie diese stellenanzeige gefunden",
+    ):
+        return "REFERRAL_SOURCE"
+    if has(
+        "area of interest", "career area", "career field", "field of interest",
+        "functional area", "job family", "business area",
+        "area it professionale", "area professionale it",
+        "settore professionale", "area professionale",
+    ):
+        return "AREA_OF_INTEREST"
+    if has("non compete", "non-compete", "noncompete", "restrictive covenant", "employment agreement with another employer"):
+        return "NON_COMPETE"
+    if has(
+        "are you currently an employee", "currently an employee of",
+        "are you an employee of", "current employee of",
+        "are you currently a r&d employee", "are you currently a r d employee",
+    ):
+        return "CURRENT_TARGET_EMPLOYEE"
+    if refers_to_prior_employment(own):
+        return "FORMER_EMPLOYEE_DETAIL"
+    if has(*_FORMER_EMPLOYEE_MARKERS):
+        return "FORMER_EMPLOYEE"
+    if has("country where you currently reside", "country do you currently reside", "country of residence", "residence country", "currently based in which country", "current country", "woonland", "land van verblijf"):
+        return "RESIDENCE_COUNTRY"
+    if has("country of citizenship", "citizenship country", "country citizenship", "citizen of which country", "staatsburgerschaft", "staatsbürgerschaft"):
+        return "CITIZENSHIP_COUNTRY"
+    if own in {"nationality", "nationaliteit", "nationalite", "nationalität"}:
+        return "NATIONALITY"
+    if has("phone country", "country code", "dial code", "calling code", "phone code"):
+        return "PHONE_COUNTRY_CODE"
+    if has("commutable distance", "commuting distance", "within commute", "commute to", "able to commute", "can you commute"):
+        return "COMMUTABLE_DISTANCE"
+    if has("residential experience", "residence experience", "lived in ireland", "lived in the uk", "lived in united kingdom", "have you lived in ireland", "have you lived in the uk"):
+        return "REGIONAL_RESIDENTIAL_EXPERIENCE"
+    if has("current job title", "current title", "present job title", "present title", "current position title"):
+        return "CURRENT_JOB_TITLE"
+    if has("current company", "current employer", "present employer", "employer name"):
+        return "CURRENT_COMPANY"
+    if has("notice period", "notice days", "kundigungsfrist", "kündigungsfrist"):
+        return "NOTICE_PERIOD"
+    if has("how would you like to be notified", "preferred notification", "notification method", "contact preference", "preferred method of contact", "preferred contact method", "preferred method of communication"):
+        return "NOTIFICATION_METHOD"
+    if has("notification language", "language for notifications", "preferred communication language"):
+        return "NOTIFICATION_LANGUAGE"
+    if has(
+        "visibility as candidate", "candidate visibility",
+        "make my data accessible to all relevant", "make my data accessible to siemens",
+        "consider me for open positions", "consider me only for the job",
+    ):
+        return "CANDIDATE_VISIBILITY"
+    if has("currency salary expectation", "salary expectation currency", "salary currency", "currency of salary"):
+        return "SALARY_CURRENCY"
+    if has("frequency salary expectation", "salary expectation frequency", "salary frequency", "pay frequency"):
+        return "SALARY_FREQUENCY"
+    if has(
+        "salary", "compensation", "financial expectations", "expected pay",
+        "desired pay", "pay expectation", "expected annual", "expected monthly",
+        "expected hourly rate", "hourly rate", "pay rate",
+        "gehaltsvorstellung", "gehaltswunsch", "wunschgehalt",
+    ):
+        return "SALARY_EXPECTATION"
+    if has("relocat", "relocation", "umzug"):
+        return "WILLING_TO_RELOCATE"
+    if has("during weekends", "work weekends", "weekend work", "on weekends",
+           "public holidays", "bank holidays", "shift work", "shifts",
+           "hafta sonu", "wochenendarbeit"):
+        return "WEEKEND_WORK"
+    if has("willing to travel", "ready to travel", "able to travel", "open to travel",
+        "travel requirement", "business travel", "travel willingness",
+        "much are you ready to travel", "reisebereitschaft", "seyahat engeli",
+        "seyahat edebilir"):
+        return "WILLING_TO_TRAVEL"
+    if own in {"country", "land", "pays", "pais", "país", "ulke", "ülke"}:
+        return "RESIDENCE_COUNTRY"
+    # A site picker WITH options is a different question from "where do you
+    # live": it asks which offices the applicant accepts. classify_intent could
+    # never return JOB_LOCATION_PREFERENCE, so the planner branch that ticks
+    # every offered site was unreachable from the deterministic engine and only
+    # an LLM could trigger it.
+    if options and _is_job_location_preference(own):
+        return "JOB_LOCATION_PREFERENCE"
+    if has("preferred location", "preferred office", "preferred work location"):
+        return "PREFERRED_LOCATION"
+    if has("current location", "current city", "where are you based"):
+        return "CURRENT_LOCATION"
+    if own in {"location", "office location"}:
+        return "LOCATION"
+    return "UNKNOWN"

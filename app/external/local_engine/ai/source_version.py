@@ -22,7 +22,12 @@ def iter_external_sources(project_root: Path, roots: Iterable[str] = _DEFAULT_RO
         if target.is_file():
             candidates = [target]
         elif target.is_dir():
-            candidates = sorted(target.rglob("*.py"))
+            # DOM probes were extracted into JavaScript files. A changed probe
+            # must invalidate old learned repairs just like a Python change.
+            candidates = sorted(
+                path for path in target.rglob("*")
+                if path.is_file() and path.suffix in {".py", ".js"}
+            )
         else:
             continue
         for path in candidates:
@@ -38,7 +43,7 @@ def iter_external_sources(project_root: Path, roots: Iterable[str] = _DEFAULT_RO
 
 
 def external_code_version(project_root: Path) -> str:
-    """Return a content-only SHA256 over External Python sources.
+    """Return a content-only SHA256 over External Python and DOM scripts.
 
     Stable ordering + relative paths make copies of the same tree hash alike.
     User data, DBs, mtimes and screenshots are not inputs.

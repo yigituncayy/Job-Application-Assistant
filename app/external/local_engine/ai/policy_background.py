@@ -1,0 +1,235 @@
+"""Deterministic background answers. None declines an answer; UNHANDLED delegates to the next policy."""
+from __future__ import annotations
+
+import re
+from .option_matching import (
+    MIN_REPORTED_EXPERIENCE_YEARS,
+    _fact,
+    _match_any,
+    language_level_option,
+    level_is_fluent,
+    no_option,
+    yes_option,
+)
+from .semantic_base import (
+    normalize_text,
+)
+from .policy_support import UNHANDLED
+
+
+def resolve(
+    intent, *, options, facts, applicant, job, required, question, kind,
+    residence, citizenship,
+):
+    if intent == "ROLE_BACKGROUND_SUMMARY":
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":(
+                "IT infrastructure and support professional with hands-on experience in "
+                "Windows and Linux systems, Active Directory, Microsoft 365, networking, "
+                "virtualization, monitoring, automation, and end-user support."
+            ),
+            "confidence":0.98,
+            "grounding_keys":["work_experience", "skills_years"],
+            "short_reason":"concise summary of documented infrastructure and support experience",
+        }
+
+    workspace_answers = {
+        "GOOGLE_SHEETS_USAGE": (
+            "I use Google Sheets to track tasks, organize operational data, apply filters and basic "
+            "formulas, prepare status reports, and collaborate with teammates."
+        ),
+        "GOOGLE_SLIDES_USAGE": (
+            "I use Google Slides to prepare technical summaries, project updates, process overviews, "
+            "and clear presentations for technical and non-technical stakeholders."
+        ),
+        "GOOGLE_DOCS_USAGE": (
+            "I use Google Docs for technical documentation, procedures, incident notes, project plans, "
+            "and collaborative review."
+        ),
+    }
+    if intent in workspace_answers:
+        return {
+            "status":"planned", "intent":intent, "action":"fill_text",
+            "value":workspace_answers[intent], "confidence":0.96,
+            "grounding_keys":["work_experience", "skills_years"],
+            "short_reason":"bounded professional-use template grounded in documented work",
+        }
+
+    if intent == "IT_EDUCATION_TRAINING":
+        explicit = _fact(facts, applicant, "it_education", "it_training", "it_qualification")
+        education = list(facts.get("education") or applicant.get("education") or [])
+        if explicit is None:
+            blob = normalize_text(" ".join(
+                " ".join(str(row.get(k) or "") for k in ("degree","major","field","description","school"))
+                for row in education if isinstance(row, dict)
+            ))
+            explicit = any(token in blob for token in (
+                "computer engineering", "computer science", "information technology",
+                "informatics", "software engineering", "network engineering", "it engineering",
+            ))
+        yes = bool(explicit)
+        if options:
+            choice = yes_option(options) if yes else no_option(options)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.999,"grounding_keys":["education"],"short_reason":"documented IT/computer education"}
+            return None
+        return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if yes else "No",
+                "confidence":0.995,"grounding_keys":["education"],"short_reason":"documented IT/computer education"}
+
+    if intent == "HIGHEST_EDUCATION":
+        education = list(facts.get("education") or applicant.get("education") or [])
+        explicit = str(_fact(facts, applicant, "highest_education", "highest_degree") or "").strip()
+        blob = normalize_text(explicit + " " + " ".join(
+            " ".join(str(row.get(k) or "") for k in ("degree","major","field"))
+            for row in education if isinstance(row, dict)
+        ))
+        if any(x in blob for x in ("phd", "doctorate", "doctoral")):
+            candidates=("Doctorate","Doctoral degree","PhD")
+        elif any(x in blob for x in ("master", "msc", "m sc")):
+            candidates=("Master's degree","Masters degree","Master","MSc")
+        elif any(x in blob for x in ("bachelor", "bsc", "b sc", "computer engineering")):
+            candidates=("Bachelor's degree","Bachelors degree","Bachelor of Science","Bachelor","B.Sc.","BSc","University degree","College degree")
+        else:
+            candidates=(explicit,) if explicit else ()
+        if options and candidates:
+            choice=_match_any(options,candidates)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.995,"grounding_keys":["education"],"short_reason":"highest documented education"}
+            return None
+        if candidates:
+            return {"status":"planned","intent":intent,"action":"fill_text","value":candidates[0],
+                    "confidence":0.97,"grounding_keys":["education"],"short_reason":"highest documented education"}
+
+    if intent in {"EDUCATION_SCHOOL", "EDUCATION_DEGREE_NAME", "EDUCATION_DISCIPLINE"}:
+        education = [row for row in list(facts.get("education") or applicant.get("education") or []) if isinstance(row, dict)]
+        row = education[0] if education else {}
+        if intent == "EDUCATION_SCHOOL":
+            value = str(row.get("school") or "").strip()
+            candidates = (value,) if value else ()
+            grounding = "education.0.school"
+        elif intent == "EDUCATION_DEGREE_NAME":
+            value = str(row.get("major") or row.get("field") or row.get("degree") or "").strip()
+            candidates = tuple(x for x in (
+                value, row.get("degree"), "Computer Engineering",
+                "Computer Science", "Information Technology", "Engineering",
+            ) if x)
+            grounding = "education.0.major"
+        else:
+            value = str(row.get("major") or row.get("field") or "").strip()
+            candidates = tuple(x for x in (
+                value, "Computer Engineering", "Computer Science", "Information Technology", "Engineering"
+            ) if x)
+            grounding = "education.0.major"
+        if not value:
+            return None
+        if options:
+            choice = _match_any(options, candidates)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.995,"grounding_keys":[grounding],"short_reason":"documented education profile fact"}
+        # Searchable virtual lists often expose only their first rows. Keep the
+        # authoritative profile value so the executor can type and commit it.
+        return {"status":"planned","intent":intent,"action":"fill_text","value":value,
+                "confidence":0.99,"grounding_keys":[grounding],"short_reason":"documented education profile fact"}
+
+    if intent == "LANGUAGE_FLUENCY":
+        q=normalize_text(question)
+        lang_key=None
+        # The applicant applies across Europe, so a question can name any of
+        # these. The old eight-language list left everything else with
+        # lang_key=None, which fell through to fluent=False - a confident
+        # "No" to "Do you speak Turkish?".
+        for lang in (
+            "english", "german", "deutsch", "french", "francais", "dutch",
+            "nederlands", "spanish", "espanol", "italian", "italiano",
+            "portuguese", "portugues", "polish", "polski", "russian",
+            "ukrainian", "czech", "slovak", "slovenian", "croatian",
+            "serbian", "bulgarian", "romanian", "hungarian", "greek",
+            "swedish", "norwegian", "danish", "finnish", "estonian",
+            "latvian", "lithuanian", "turkish", "turkce", "arabic",
+            "albanian", "macedonian", "maltese", "irish", "icelandic",
+            "catalan", "flemish",
+        ):
+            if lang in q:
+                lang_key = lang
+                break
+        raw = _fact(facts, applicant, f"{lang_key}_level" if lang_key else "", f"{lang_key}_cefr" if lang_key else "") if lang_key else None
+        level=normalize_text(raw or "")
+        cefr=normalize_text(_fact(facts, applicant, f"{lang_key}_cefr") or "") if lang_key else ""
+        # One reading of the rungs for both callers; the CEFR grade wins,
+        # which is what keeps "Conversational" + A1 out of "fluent".
+        fluent = level_is_fluent(level, cefr)
+        # An undocumented language is not a documented "no". Declining
+        # sends the question to the model, which answers it from the
+        # profile; a confident negative here would tell an employer the
+        # applicant does not speak a language nobody ever asked about.
+        if not lang_key or not (level or cefr):
+            return None
+        if options:
+            # A LEVEL scale is not a yes/no question. "Level of English:" with
+            # Native / Professional fluency / Advance / Basic Knowledge has no
+            # yes-option, so this returned None, spent five providers on the
+            # field and left it empty on a live Austrian application.
+            choice = language_level_option(options, level, cefr)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.99,"grounding_keys":[f"{lang_key}_level"],
+                        "short_reason":"documented language level on a proficiency scale"}
+            choice=yes_option(options) if fluent else no_option(options)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.995,"grounding_keys":[f"{lang_key}_level"],"short_reason":"documented language level"}
+            return None
+        return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if fluent else "No",
+                "confidence":0.98,"grounding_keys":[f"{lang_key}_level"],"short_reason":"documented language level"}
+
+    if intent == "EXPERIENCE_YEARS":
+        q=normalize_text(question)
+        skills=dict(facts.get("skills_years") or applicant.get("skills_years") or {})
+        aliases={
+            "microsoft 365":"microsoft_365","office 365":"microsoft_365","active directory":"active_directory",
+            "windows server":"windows_server","linux":"linux","vmware":"vmware","proxmox":"proxmox",
+            "network":"networking","networking":"networking","firewall":"firewalls","azure":"azure",
+            "help desk":"help_desk","helpdesk":"help_desk","support":"help_desk","powershell":"powershell",
+            "python":"python","terraform":"terraform","monitoring":"monitoring","backup":"backup_recovery",
+        }
+        matched=[key for phrase,key in aliases.items() if phrase in q and key in skills]
+        if matched:
+            years=max(float(skills.get(k) or 0) for k in matched)
+            grounding=[f"skills_years.{k}" for k in matched]
+        else:
+            years=float(_fact(facts, applicant, "total_years_experience") or 0)
+            grounding=["total_years_experience"]
+        # V101 EXPERIENCE FLOOR (operator instruction).
+        #
+        # The per-skill table records only formally documented time and reads
+        # far lower than the applicant's actual working experience, which was
+        # producing "1" and "2" answers and automatic screening rejections.
+        # The applicant asked for experience questions to start from three
+        # years, so the floor is applied to the REPORTED figure and to the
+        # threshold comparison alike, keeping both consistent.
+        years = max(years, MIN_REPORTED_EXPERIENCE_YEARS)
+        m=re.search(r"(?:at least|minimum(?: of)?|minimum)?\s*(\d+(?:[.,]\d+)?)\+?\s*years?", q)
+        if m:
+            threshold=float(m.group(1).replace(",","."))
+            yes=years >= threshold
+            if options:
+                choice=yes_option(options) if yes else no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                            "confidence":0.995,"grounding_keys":grounding,"short_reason":f"documented experience {years:g}y vs required {threshold:g}y"}
+                return None
+            return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if yes else "No",
+                    "confidence":0.99,"grounding_keys":grounding,"short_reason":f"documented experience {years:g}y vs required {threshold:g}y"}
+        if any(x in q for x in (
+            "how many years", "years of experience", "years experience",
+            "anni totali di esperienza", "anni di esperienza",
+            "esperienza professionale totale", "esperienza lavorativa totale",
+        )):
+            value=str(int(years) if years.is_integer() else years)
+            return {"status":"planned","intent":intent,"action":"fill_number","value":value,
+                    "confidence":0.98,"grounding_keys":grounding,"short_reason":"documented years of experience"}
+    return UNHANDLED

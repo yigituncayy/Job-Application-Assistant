@@ -1,0 +1,229 @@
+"""Deterministic additional answers. None declines an answer; UNHANDLED delegates to the next policy."""
+from __future__ import annotations
+
+from .option_matching import (
+    _fact,
+    _match_any,
+    _shortest_notice_option,
+    no_option,
+    yes_option,
+)
+from .semantic_base import (
+    _norm_kind,
+    normalize_text,
+)
+from .policy_support import UNHANDLED
+
+
+def resolve(
+    intent, *, options, facts, applicant, job, required, question, kind,
+    residence, citizenship,
+):
+    if intent == "NOTICE_PERIOD":
+        days = _fact(facts, applicant, "notice_period_days")
+        # A TEXT box takes the words, a number box takes the number. Infoniqa's
+        # "Cancelation Period" is a free-text input, where "0" says less to a
+        # reader than the applicant's own "Immediately".
+        if not options and _norm_kind(kind) in {"text", "textarea", ""}:
+            stated = str(
+                _fact(facts, applicant, "notice_period_text", "start_availability") or ""
+            ).strip()
+            if stated:
+                return {"status":"planned","intent":intent,"action":"fill_text",
+                        "value":stated,"confidence":0.97,
+                        "grounding_keys":["start_availability","notice_period_days"],
+                        "short_reason":"notice period stated in the applicant's own words"}
+        if days in (None, ""):
+            pass
+        elif options:
+            # A CHOICE, not a number. An Austrian form offered "3 months /
+            # 2 months / 6 weeks / 4 weeks / Immediately available" and this
+            # answered "0", which no option could accept -- so the field went
+            # to the model, whose click was then lost in a rerender and the
+            # run stopped on it.
+            try:
+                notice_days = int(float(str(days).strip() or 0))
+            except (TypeError, ValueError):
+                notice_days = 0
+            choice = None
+            if notice_days <= 7:
+                choice = _match_any(options, (
+                    "Immediately available", "Immediately", "Available immediately",
+                    "As soon as possible", "ASAP", "At once", "Right away",
+                    "Sofort", "Ab sofort", "Per direct", "Immédiatement",
+                    "Inmediatamente", "Hemen", "Derhal", "0",
+                ))
+            if not choice:
+                choice = _shortest_notice_option(options, notice_days)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.985,"grounding_keys":["notice_period_days"],
+                        "short_reason":"notice-period profile fact on an option list"}
+            return None
+        else:
+            return {"status":"planned","intent":intent,"action":"fill_number","value":str(days),
+                    "confidence":0.98,"grounding_keys":["notice_period_days"],"short_reason":"notice-period profile fact"}
+
+    if intent == "LANGUAGE_PROFICIENCY":
+        q = normalize_text(question)
+        if "german" in q or "deutsch" in q:
+            raw = _fact(facts, applicant, "german_level", "german_cefr")
+            candidates = (
+                "B1", "Intermediate", "Conversational",
+                "Limited working proficiency", "Elementary proficiency",
+                "Grundkenntnisse", "Mittelstufe", "Basic",
+            )
+            key = "german_level"
+        elif "english" in q or "englisch" in q:
+            raw = _fact(facts, applicant, "english_level", "english_cefr")
+            candidates = (
+                "Professional working proficiency", "Full professional proficiency",
+                "Professional", "Advanced", "C1",
+            )
+            key = "english_level"
+        else:
+            raw = None
+            candidates = ()
+            key = ""
+        if raw not in (None, ""):
+            if options:
+                direct = _match_any(options, (str(raw), *candidates))
+                if direct:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":direct,
+                            "confidence":0.98,"grounding_keys":[key],"short_reason":"language proficiency preference"}
+                return None
+            return {"status":"planned","intent":intent,"action":"fill_text","value":str(raw),
+                    "confidence":0.94,"grounding_keys":[key],"short_reason":"language proficiency preference"}
+
+    if intent == "EMPLOYEE_REFERRAL":
+        explicit = _fact(facts, applicant, "referred_by_employee", "employee_referral")
+        referrer = str(_fact(facts, applicant, "referrer_name", "employee_referrer_name") or "").strip()
+        referred = bool(explicit) if explicit is not None else bool(referrer)
+        # A job-board/source referral is NOT an employee referral. When the
+        # profile contains no employee referrer at all, the truthful default is
+        # No rather than burning an LLM call on a simple binary fact.
+        if options:
+            choice = yes_option(options) if referred else no_option(options)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.995,"grounding_keys":["referrer_name" if referrer else "referred_by_employee"],
+                        "short_reason":"employee-referral fact"}
+            return None
+        return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if referred else "No",
+                "confidence":0.98,"grounding_keys":["referrer_name" if referrer else "referred_by_employee"],
+                "short_reason":"employee-referral fact"}
+
+    if intent == "NON_COMPETE":
+        explicit = _fact(facts, applicant, "non_compete", "subject_to_non_compete")
+        if explicit is None:
+            # A prior employer can leave a surviving non-compete even when the
+            # applicant is not currently employed, so do not infer this legal
+            # fact from employment status alone.
+            return None
+        enabled = bool(explicit) if not isinstance(explicit, str) else normalize_text(explicit) in {"yes","true","1","evet"}
+        if options:
+            choice = yes_option(options) if enabled else no_option(options)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.995,"grounding_keys":["non_compete"],"short_reason":"explicit non-compete profile fact"}
+            return None
+        return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if enabled else "No",
+                "confidence":0.98,"grounding_keys":["non_compete"],"short_reason":"explicit non-compete profile fact"}
+
+    if intent == "REFERRAL_SOURCE":
+        if options:
+            choice = _match_any(options, (
+                "LinkedIn", "Linkedin", "Job board - LinkedIn",
+                "Social media - LinkedIn", "LinkedIn Job Board",
+            ))
+            if not choice:
+                # Two-stage source controls first ask for a broad category and
+                # enable a separate detail field afterwards.
+                choice = _match_any(options, (
+                    "Job Board", "Job board / careers site", "Online Job Board",
+                    "Social Media", "Online / Social Media",
+                ))
+            if not choice:
+                return None
+        else:
+            # Custom ATS comboboxes frequently expose zero options until they
+            # are opened. The application originated on LinkedIn, so this is a
+            # deterministic search target rather than an AI question.
+            choice = "LinkedIn"
+        return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                "confidence":0.995,"grounding_keys":["source_linkedin"],"short_reason":"job originated from LinkedIn"}
+
+    if intent == "AREA_OF_INTEREST":
+        skills = dict(_fact(facts, applicant, "skills_years") or {})
+        education = list(_fact(facts, applicant, "education") or [])
+        education_text = normalize_text(" ".join(
+            str(item.get(key) or "")
+            for item in education if isinstance(item, dict)
+            for key in ("degree", "major", "field", "description")
+        ))
+        it_grounded = bool(
+            _fact(facts, applicant, "it_education", "it_qualification")
+            or skills
+            or any(token in education_text for token in (
+                "computer engineering", "computer science",
+                "information technology", "software engineering",
+            ))
+        )
+        if not it_grounded:
+            return None
+        candidates = (
+            "Information Technology", "IT", "Technology",
+            "Information Systems", "IT / Technology", "ICT",
+            "Informatica", "Information Technology e Sistemi",
+            "Tecnologia dell'informazione", "Sistemi Informativi",
+        )
+        if options:
+            choice = _match_any(options, candidates)
+            if not choice:
+                # Professional-area taxonomies rarely use the exact generic
+                # label.  Rank only clearly IT-related live options and bias
+                # toward the advertised role (e.g. Network/Infrastructure).
+                role = normalize_text(
+                    f"{job.get('title','')} {job.get('description','')}"
+                )
+                role_groups = (
+                    (("network", "networking", "rete", "reti", "noc"),
+                     ("network", "networking", "rete", "reti", "telecom", "noc")),
+                    (("system", "infrastructure", "cloud", "azure", "server"),
+                     ("system", "sistemi", "infrastructure", "infrastrutture", "cloud", "server")),
+                    (("support", "help desk", "service desk", "desktop"),
+                     ("support", "supporto", "help desk", "service desk", "desktop")),
+                    (("security", "cyber", "firewall"),
+                     ("security", "sicurezza", "cyber", "firewall")),
+                )
+                scored: list[tuple[int, str]] = []
+                for option in options:
+                    norm = normalize_text(option)
+                    score = 0
+                    if any(token in norm for token in (
+                        "information technology", "informatica", "ict",
+                        "tecnologia", "sistemi informativi", "it profession",
+                    )):
+                        score += 4
+                    for role_markers, option_markers in role_groups:
+                        if any(marker in role for marker in role_markers) and any(
+                            marker in norm for marker in option_markers
+                        ):
+                            score += 6
+                    if score:
+                        scored.append((score, str(option)))
+                scored.sort(key=lambda item: (-item[0], normalize_text(item[1])))
+                if scored and scored[0][0] >= 4 and (
+                    len(scored) == 1 or scored[0][0] > scored[1][0]
+                ):
+                    choice = scored[0][1]
+                else:
+                    return None
+        else:
+            # Opaque searchable combobox: the executor opens it and resolves
+            # this semantic target against the live popup.
+            choice = "Information Technology"
+        return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                "confidence":0.99,"grounding_keys":["it_education","skills_years","education"],
+                "short_reason":"candidate's documented IT education and experience"}
+    return UNHANDLED

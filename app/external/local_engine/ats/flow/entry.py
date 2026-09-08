@@ -204,6 +204,16 @@ def reveal_same_page_form(run: Any) -> PhaseResult:
         obs.swallowed(exc, "entry.reveal_same_page_form")
 
     adapter.mark_progress()
+    # Account, entry and hydration phases must see the page the click opened.
+    # Continuing with the landing snapshot can click Apply a second time or
+    # skip filling the newly revealed form altogether.
+    run.starter_clicked = True
+    run.supervisor = {}
+    run.reobserve()
+    if not run.state.form_is_ready:
+        from .hydration import wait_for_form_shell
+
+        wait_for_form_shell(run)
     return carry_on()
 
 

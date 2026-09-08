@@ -240,3 +240,76 @@ def test_exhausted_field_budget_never_starts_an_http_request():
     with pytest.raises(ProviderTimeout):
         _provider(transport, _Clock()).complete([], time_budget_seconds=0)
     assert transport.calls == 0
+
+
+# ---------------------------------------------------------------------------
+# The 200 that is really a 502
+# ---------------------------------------------------------------------------
+
+#: Captured verbatim from OpenRouter's free pool on 2026-09-08, reproduced
+#: twice in six calls with the production-sized payload. HTTP 200, no choices,
+#: and the real failure hidden in the body. Before this was read, the run of
+#: 00:04 logged "response contained no choices" -- a sentence that names the
+#: parser, not the outage -- and took no cooldown, so the next field asked the
+#: overloaded account again.
+UPSTREAM_502_INSIDE_200 = (
+    b'{"id":"gen-1788816135-MaSBeO9LfjhGbBRgxqhN","error":{"message":'
+    b'"Upstream error from Nvidia: Service temporarily overloaded","code":502}}'
+)
+
+
+def test_an_error_inside_a_200_is_still_an_outage():
+    transport = _Transport(200, UPSTREAM_502_INSIDE_200)
+    clock = _Clock()
+
+    with pytest.raises(ProviderUnavailable) as caught:
+        _ask(_provider(transport, clock))
+    # The reason a person can act on, not the parser's disappointment.
+    assert "502" in str(caught.value)
+    assert "overloaded" in str(caught.value).casefold()
+
+
+def test_a_200_wrapped_outage_earns_the_same_cooldown_as_a_real_503():
+    """Otherwise the next field pays the full request again."""
+    transport = _Transport(200, UPSTREAM_502_INSIDE_200)
+    clock = _Clock()
+    provider = _provider(transport, clock)
+
+    with pytest.raises(ProviderUnavailable):
+        _ask(provider)
+    assert transport.calls == 1
+
+    with pytest.raises(ProviderUnavailable):
+        _ask(_provider(transport, clock))
+    assert transport.calls == 1, "the cooldown did not cover a 200-wrapped outage"
+
+
+def test_a_named_rate_limit_inside_a_200_is_read_as_a_rate_limit():
+    """A gateway that names its code instead of numbering it.
+
+    Read as a generic fault it would take no rate-limit cooldown, and the
+    exhausted account would be asked again on the very next field.
+    """
+    body = (
+        b'{"error":{"message":"Rate limit exceeded: free-models-per-day",'
+        b'"code":"rate_limit_exceeded"}}'
+    )
+    transport = _Transport(200, body)
+    clock = _Clock()
+
+    with pytest.raises(ProviderRateLimited):
+        _ask(_provider(transport, clock))
+
+
+def test_an_answer_that_arrives_beside_a_warning_is_still_an_answer():
+    """A body carrying both a choice and an error field has an answer in it."""
+    body = (
+        b'{"error":{"message":"a provider was dropped","code":502},'
+        b'"choices":[{"index":0,"message":{"role":"assistant",'
+        b'"content":"{\\"answer\\": \\"Yes\\"}"}}]}'
+    )
+    transport = _Transport(200, body)
+    clock = _Clock()
+
+    result = _ask(_provider(transport, clock))
+    assert result.json() == {"answer": "Yes"}

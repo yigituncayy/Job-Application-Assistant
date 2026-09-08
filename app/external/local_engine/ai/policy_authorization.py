@@ -1,0 +1,182 @@
+"""Deterministic authorization answers. None declines an answer; UNHANDLED delegates to the next policy."""
+from __future__ import annotations
+
+from .... import obs
+from .intent_legal import (
+    _claims_free_movement,
+)
+from .option_matching import (
+    _fact,
+    _job_is_turkiye,
+    _match_any,
+    _rank_sponsorship_option,
+    _role_country_hint,
+    _role_scope_covers_turkiye,
+)
+from .semantic_base import (
+    _contains_any,
+    _text,
+    normalize_text,
+)
+from .policy_support import UNHANDLED
+
+
+def resolve(
+    intent, *, options, facts, applicant, job, required, question, kind,
+    residence, citizenship,
+):
+    if intent == "WORK_AUTHORIZATION":
+        turkiye_role = _job_is_turkiye(job)
+        # "ARE YOU A U.S. PERSON?" ASKS WHO THE APPLICANT IS, NOT WHERE HE MAY
+        # WORK.
+        #
+        # Export-control forms define the term with citizenship words -- US
+        # citizen, US national, lawful permanent resident, asylee -- which is
+        # why the question lands here at all. Answering it from the ROLE's
+        # location would say Yes for a Türkiye-based role, and the applicant is
+        # a citizen of Türkiye who holds no US status. The answer is his, not
+        # the job's.
+        if _contains_any(normalize_text(question), (
+            "u s person", "us person", "u s persons", "us persons",
+        )):
+            authorized = normalize_text(citizenship) in {
+                "united states", "united states of america", "usa", "us",
+            }
+        elif turkiye_role:
+            raw_local = _fact(facts, applicant, "turkiye_work_authorized", "local_work_authorized")
+            authorized = bool(raw_local) if raw_local is not None else True
+        else:
+            raw = _fact(facts, applicant, "eu_work_authorized", "work_authorized_outside_turkiye")
+            authorized = bool(raw) if raw is not None else False
+        if options:
+            if authorized:
+                choice = _match_any(options, (
+                    "Yes, I am authorized to work", "Yes, eligible to work", "I am eligible to work",
+                    "I am authorized to work", "I have the right to work", "Yes",
+                ))
+            else:
+                q = _text(question, job.get("location"))
+                remote_outside = _contains_any(q, ("remote", "outside of the us", "outside the us"))
+                choice = None
+                if remote_outside:
+                    choice = _match_any(options, (
+                        "Doesn't apply - I'm applying from outside of the US to work remotely",
+                        "Does not apply - applying remotely from outside", "Not applicable",
+                    ))
+                if not choice:
+                    # Prefer the semantically explicit negative/legal option before a
+                    # generic No. Multi-country ATS forms often encode sponsorship in
+                    # the work-authorization option itself.
+                    choice = _match_any(options, (
+                        "No, I will need sponsorship", "No, I am not currently authorized",
+                        "I am not currently eligible to work", "I will need sponsorship",
+                        "Need sponsorship", "Require sponsorship",
+                        "Requires sponsorship", "Not authorized",
+                        # A STATUS list, not a yes/no: an Austrian form offered
+                        # "EU citizen - no need to for work permit / Work permit
+                        # for Austria available / Work permit required", and the
+                        # bare "No" below fuzzy-matched the EU-citizen row. The
+                        # applicant is a Turkish citizen; the truthful row is the
+                        # one that says a permit is required.
+                        # The truthful row, in the words these forms use. An
+                        # Austrian list read "Non EU without work permit" and
+                        # nothing matched it, so the field was left empty --
+                        # better than the EU-citizen row it used to pick, but
+                        # still a required question with no answer.
+                        # JazzHR's citizenship/eligibility list has no "No":
+                        # it names statuses. The applicant is a non-citizen who
+                        # needs authorization, and saying so is the whole point
+                        # of the question.
+                        "Non-citizen seeking work authorization",
+                        "Non citizen seeking work authorization",
+                        "Non EU without work permit",
+                        "Non-EU without work permit",
+                        "Non EU citizen without work permit",
+                        "Non-EU citizen - work permit required",
+                        "Non-EU citizen", "Non EU", "Third country national",
+                        "Work permit required", "Work permit is required",
+                        "Requires work permit", "Visa required", "Needs a visa",
+                        "Arbeitserlaubnis erforderlich",
+                        "Keine Arbeitserlaubnis",
+                        "No",
+                    ))
+                if choice and _claims_free_movement(choice):
+                    # Never let a "no permit needed" row answer for an
+                    # applicant who needs one, however it was matched.
+                    obs.event(
+                        "answer.false_status_rejected",
+                        level="WARNING",
+                        intent=intent,
+                        option=str(choice)[:120],
+                    )
+                    choice = None
+            if choice:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                        "confidence": 0.99, "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
+                        "short_reason": "work authorization policy"}
+            return None
+        return {"status": "planned", "intent": intent, "action": "fill_text",
+                "value": "Yes" if authorized else "No", "confidence": 0.94,
+                "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
+                "short_reason": "work authorization policy; options not observable"}
+
+    if intent == "VISA_SPONSORSHIP":
+        if _role_scope_covers_turkiye(job, question):
+            # Resident in Turkiye and the role hires within a scope that
+            # includes Turkiye -> no permission has to be sponsored.
+            required_sponsorship = False
+        else:
+            raw_sponsorship = _fact(facts, applicant, "requires_visa_sponsorship")
+            required_sponsorship = bool(raw_sponsorship) if raw_sponsorship is not None else True
+        if options:
+            if required_sponsorship:
+                # Country-specific legal state owns the answer before generic
+                # sentence ranking. Otherwise "won't need sponsorship" can win
+                # merely because it contains the words need+sponsorship.
+                role_country = _role_country_hint(job, question)
+                candidates = []
+                if role_country == "germany":
+                    candidates.extend([
+                        "Yes, will need sponsorship in Germany",
+                        "Need sponsorship in Germany",
+                    ])
+                if role_country == "united states":
+                    candidates.extend([
+                        "Yes, will need sponsorship in the US",
+                        "Need sponsorship in the US",
+                    ])
+                country_choice = _match_any(options, candidates)
+                if country_choice:
+                    return {
+                        "status": "planned", "intent": intent,
+                        "action": "select_option", "value": country_choice,
+                        "confidence": 0.997,
+                        "grounding_keys": ["requires_visa_sponsorship"],
+                        "short_reason": "country-specific sponsorship policy",
+                    }
+            semantic_choice = _rank_sponsorship_option(
+                options, required_now=required_sponsorship
+            )
+            if semantic_choice:
+                return {
+                    "status": "planned", "intent": intent,
+                    "action": "select_option", "value": semantic_choice,
+                    "confidence": 0.997,
+                    "grounding_keys": ["requires_visa_sponsorship"],
+                    "short_reason": "visible sponsorship state matches applicant policy",
+                }
+            if required_sponsorship:
+                choice = _match_any(options, ("Yes, will need sponsorship", "I need sponsorship", "Need sponsorship", "Yes"))
+            else:
+                choice = _match_any(options, (
+                    "I am eligible to work and won't need sponsorship", "I will not need sponsorship",
+                    "No sponsorship required", "No",
+                ))
+            if choice:
+                return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                        "confidence": 0.99, "grounding_keys": ["requires_visa_sponsorship"], "short_reason": "visa sponsorship policy"}
+            return None
+        return {"status": "planned", "intent": intent, "action": "fill_text",
+                "value": "Yes" if required_sponsorship else "No", "confidence": 0.94,
+                "grounding_keys": ["requires_visa_sponsorship"], "short_reason": "visa sponsorship policy; options not observable"}
+    return UNHANDLED

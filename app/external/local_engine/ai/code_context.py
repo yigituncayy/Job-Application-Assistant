@@ -23,6 +23,7 @@ from .types import RootCause
 #: from this table is not patchable at all.
 _TARGET_MAP: dict[RootCause, tuple[str, ...]] = {
     RootCause.SELECTOR_DRIFT: (
+        "app/external/local_engine/probe/starter.py",
         "app/external/local_engine/ats/{ats}.py",
         "app/external/local_engine/dom_utils.py",
         "app/external/local_engine/ats/generic.py",
@@ -37,11 +38,17 @@ _TARGET_MAP: dict[RootCause, tuple[str, ...]] = {
     ),
     RootCause.CUSTOM_COMPONENT: (
         "app/external/local_engine/form_engine/writing.py",
+        "app/external/local_engine/form_engine/choice_writing.py",
+        "app/external/local_engine/form_engine/field_state.py",
+        "app/external/local_engine/form_engine/write_recovery.py",
         "app/external/local_engine/form_engine/extraction.py",
         "app/external/local_engine/dom_utils.py",
         "app/external/local_engine/ats/{ats}.py",
     ),
     RootCause.ATS_STAGE_UNKNOWN: (
+        "app/external/local_engine/ats/flow/sequencer.py",
+        "app/external/local_engine/ats/flow/entry.py",
+        "app/external/local_engine/ats/flow/state.py",
         "app/external/local_engine/ats/{ats}.py",
         "app/external/local_engine/ats/router.py",
         "app/external/ats_router.py",
@@ -92,17 +99,19 @@ def ats_module_path(ats: str) -> str:
 #: every mixin in the package; a suffix match would cover none of them.
 _TARGETED_TESTS: dict[str, tuple[str, ...]] = {
     "form_engine/": (
-        "tests/test_external_field_hardening_v40.py",
-        "tests/test_v42_missing_form_answers.py",
+        "tests/test_browser_scripts.py",
+        "tests/test_live_answer_regressions.py",
+        "tests/test_no_undefined_names.py",
     ),
     "answer_engine.py": (
-        "tests/test_salary_policy.py",
-        "tests/test_location_city_v37.py",
-        "tests/test_v39_resilience.py",
+        "tests/test_salary_currency.py",
+        "tests/test_country_phone_city_visa.py",
     ),
-    "dom_utils.py": ("tests/test_external_field_hardening_v40.py",),
-    "router.py": ("tests/test_external_core.py",),
-    "ats_router.py": ("tests/test_external_core.py",),
+    "dom_utils.py": ("tests/test_browser_scripts.py",),
+    "probe/": ("tests/test_shadow_dom_application_entry.py",),
+    "ats/flow/": ("tests/test_submit_actions.py", "tests/test_no_undefined_names.py"),
+    "router.py": ("tests/test_no_undefined_names.py",),
+    "ats_router.py": ("tests/test_no_undefined_names.py",),
 }
 
 MAX_SNIPPET_CHARS = 6_000
@@ -252,7 +261,10 @@ def extract_snippet(
     start = chosen[0][0]
     end = chosen[-1][1]
     body = "\n".join(lines[start - 1 : end])[:max_chars]
-    return SourceSnippet(relative, start, end, body)
+    # A truncated snippet does not contain the original function's final line.
+    # Report the lines actually sent, so a planner can locate its proposed edit.
+    visible_end = start + len(body.splitlines()) - 1
+    return SourceSnippet(relative, start, visible_end, body)
 
 
 def build_context(
