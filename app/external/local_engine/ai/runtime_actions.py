@@ -82,6 +82,16 @@ class FieldActionMixin:
             options=live_options,
         )
 
+        # The label alone, with the same options and control shape. What
+        # survives without the neighbours is what may silence a model below.
+        own_intent = classify_intent(
+            str(getattr(field, "label", "") or ""),
+            "",
+            kind=str(getattr(field, "kind", "") or ""),
+            options=live_options,
+        )
+        locked_intent = intent if intent == own_intent else "UNKNOWN"
+
         deterministic = policy_action(
             intent,
             options=live_options,
@@ -459,14 +469,23 @@ class FieldActionMixin:
                 # semantic boundary, not a suggestion.  Providers may use full
                 # form context for reasoning, but cannot relabel an explicit
                 # First Name/Email/Work Authorization field as Visa Sponsorship.
-                if intent != "UNKNOWN" and ai_intent != intent:
+                #
+                # ONLY THE CONTROL'S OWN LABEL MAY VETO A MODEL. The lock is a
+                # veto over four routes in a row, so it has to be as certain as
+                # the label itself. An intent that exists only because of
+                # NEIGHBOURING text is not: one Italian form handed every field
+                # the whole form as context, EXPERIENCE_YEARS was locked onto
+                # Genere / Codice fiscale / Numero di cellulare, and each route
+                # that read the field correctly was rejected until one echoed
+                # the locked label and wrote "2" into the tax code box.
+                if locked_intent != "UNKNOWN" and ai_intent != locked_intent:
                     self.log(
                         f"[FORM-AGENT] {role} intent drift rejected: "
-                        f"locked={intent} model={ai_intent}; escalating"
+                        f"locked={locked_intent} model={ai_intent}; escalating"
                     )
                     continue
-                if intent != "UNKNOWN":
-                    ai_intent = intent
+                if locked_intent != "UNKNOWN":
+                    ai_intent = locked_intent
 
                 # STATUS IS NOT ALWAYS THERE.  Only gpt-oss and Gemini enforce
                 # the strict schema; every other route answers in plain JSON

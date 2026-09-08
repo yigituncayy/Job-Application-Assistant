@@ -151,7 +151,7 @@
                 const proxy = choiceProxy(node);
                 return Boolean(proxy) && visible(proxy);
               };
-              const placeholderRx = /^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|no answer|no response|not answered|no selection made|nothing selected|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz)\s*[-–—_:]*\s*$/i;
+              const placeholderRx = /^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|no answer|no response|not answered|no selection made|nothing selected|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz|seleziona|scegli|seleccionar|seleccione|selecionar|selecione|selectionner|choisir|auswahlen|wahlen|selecteer|kies|wybierz|valj|velg)\s*[-–—_:]*\s*$/i;
               // Accents are not part of the meaning. A German tenant's
               // "- Bitte auswählen -" is the same empty selection as
               // "auswahlen", and testing the raw text let that placeholder
@@ -563,16 +563,63 @@
                 return usableLabelText(groupLabelFor(fallbackContainer)) || '';
               };
 
+              // CONTEXT IS THE FIELD'S OWN SURROUNDINGS, NOT THE WHOLE FORM.
+              //
+              // sectionContainer() matches [class*="card"], and InRecruiting
+              // wraps every control of the application in one
+              // div#vacancy__form.card-body: 46 controls, 28k characters. Its
+              // innerText was handed to EVERY field as "context", so
+              // classify_intent read the neighbouring "Anni totali di
+              // esperienza" and locked Genere, Codice fiscale italiano,
+              // Numero di cellulare and Cap residenza to EXPERIENCE_YEARS.
+              // The intent lock then rejected every route that read the field
+              // correctly (FILL_DEMOGRAPHIC, SKIP_OPTIONAL, FILL_TEXT), burned
+              // the whole cascade per field until one echoed the locked label,
+              // and wrote the years answer "2" into the Italian tax code.
+              //
+              // The section still names the field (its headings); the BODY
+              // text may only be the block this control actually owns.
+              const ownBlockFor = node => {
+                let block = node;
+                const mine = Math.max(1, ownedControlCount(node));
+                let parent = block.parentElement;
+                while (parent && parent !== document.body && parent !== document.documentElement) {
+                  if (ownedControlCount(parent) > mine) break;
+                  block = parent;
+                  parent = parent.parentElement;
+                }
+                return block;
+              };
+
               const contextFor = node => {
                 const section = sectionContainer(node);
                 if (!section) return '';
-                const headings = [...section.querySelectorAll('h1,h2,h3,h4,h5,h6,legend')]
-                  .filter(visible)
+                const block = ownBlockFor(node);
+                // The nearest headings ABOVE this control, not the first four
+                // in a section that spans the page: on a one-card form those
+                // were "Dati anagrafici | Esperienze professionali | Altre
+                // informazioni" for every single field.
+                const allHeadings = [...section.querySelectorAll('h1,h2,h3,h4,h5,h6,legend')]
+                  .filter(visible);
+                const above = allHeadings.filter(item => !block.contains(item)
+                  && Boolean(item.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING));
+                const headings = (above.length ? above.slice(-2) : allHeadings.slice(0, 2))
                   .map(item => clean(item.innerText))
-                  .filter(Boolean)
-                  .slice(0, 4);
-                const text = clean(section.innerText).slice(0, 1400);
-                return clean([...headings, text].join(' | '));
+                  .filter(Boolean);
+                // A question rendered as a plain paragraph before the control
+                // (Recruitee, MyCompas) is part of this field and sits outside
+                // its block. Take only text siblings that own no control.
+                const lead = [];
+                let sibling = block.previousElementSibling;
+                for (let step = 0; sibling && step < 3 && lead.length < 2; step += 1) {
+                  if (visible(sibling) && !ownedControlCount(sibling)) {
+                    const text = clean(sibling.innerText).slice(0, 180);
+                    if (text && !headings.includes(text)) lead.unshift(text);
+                  }
+                  sibling = sibling.previousElementSibling;
+                }
+                const text = clean(block.innerText).slice(0, 1400);
+                return clean([...headings, ...lead, text].join(' | '));
               };
 
               const errorFor = (node, container) => {
@@ -1328,7 +1375,32 @@
                 // needs the same surrogate before it can be dropped.
                 const styledChoice = type === 'checkbox' && choiceVisible(node);
                 if (!visible(node) && type !== 'file' && !hiddenNativeSelect && !styledChoice) continue;
-                const label = labelFor(node, container);
+                // A SURROGATE INHERITS THE NAME AND THE OBLIGATION OF THE
+                // CONTROL IT REPLACES.
+                //
+                // bootstrap-select paints a visible button[role=combobox] over
+                // a display:none <select class="selectpicker field required">,
+                // and neither the name nor the obligation is on the button:
+                // the label is an unassociated <label class="required"> in the
+                // field's own box. Read from the button alone, InRecruiting's
+                // "Regione residenza" came out as the geometric neighbour
+                // "Province / State", "Provincia residenza" came out as its own
+                // placeholder "Seleziona" -- a question no engine can answer --
+                // and all three obliged selects reported required=false, so the
+                // form was declared complete with them empty.
+                const backingNative = (node.tagName === 'INPUT'
+                  || node.tagName === 'TEXTAREA' || node.tagName === 'SELECT')
+                  ? null
+                  : [...(ownBlockFor(node)?.querySelectorAll?.('select') || [])]
+                      .filter(item => !visible(item) && item.options?.length > 1)[0] || null;
+                // fieldContainer() stops at the first `.field`, and this
+                // widget paints that class on the BUTTON itself -- so the
+                // container is the button, holding neither the label nor the
+                // native control. The field's own block holds both.
+                const labelScope = backingNative ? ownBlockFor(backingNative) : container;
+                const label = backingNative
+                  ? (labelFor(backingNative, labelScope) || labelFor(node, container))
+                  : labelFor(node, container);
                 const containerText = clean(container?.innerText);
                 const preliminaryError = errorFor(node, container);
                 const numericErrorRx = /(number|numeric|decimal|digit|greater than|more than|numero|nombre|zahl|getal|cijfer|maggiore di|superior a|meer dan|groesser als)/i;
@@ -1391,7 +1463,7 @@
                 }
 
                 const emailHintRx = /(^|\b)(e-?mail|emailadresse|e-mail-adresse|courriel|correo electronico|correo electrónico|posta elettronica|adres e-mail|e-mailadres)(\b|$)/i;
-                const telHintRx = /(^|\b)(phone|telephone|telefon|telefono|téléphone|mobile|mobil|gsm|telefono cellulare|num[eé]ro de t[eé]l[eé]phone)(\b|$)/i;
+                const telHintRx = /(^|\b)(phone|telephone|telefon|telefono|téléphone|mobile|mobil|gsm|cellulare|telefono cellulare|numero di cellulare|num[eé]ro de t[eé]l[eé]phone)(\b|$)/i;
                 const urlHintRx = /(^|\b)(url|website|web site|linkedin|portfolio|homepage|profil url|profile url)(\b|$)/i;
                 const postalHintRx = /(^|\b)(postal code|postcode|post code|zip code|zip|plz|postleitzahl|code postal|codice postale|c[oó]digo postal|codigo postal|kod pocztowy|poštovní směrovací číslo|psc|postnummer|postinumero|pasta indekss|pašto kodas|pasto kodas)(\b|$)/i;
                 const dateHintRx = /(^|\b)(date of birth|birth date|birthday|dob|geburtsdatum|fecha de nacimiento|date de naissance|data di nascita|geboortedatum|mm\s*\/\s*dd\s*\/\s*yyyy|dd\s*\/\s*mm\s*\/\s*yyyy)(\b|$)/i;
@@ -1509,14 +1581,16 @@
                   error = '';
                 }
                 if (error) valid = false;
-                const context = contextFor(container);
+                const context = contextFor(backingNative || container);
                 const rect = node.getBoundingClientRect();
                 rows.push({
                   key: keyFor(node),
                   kind,
                   label,
                   options,
-                  required: requiredFor(node, label, container, preliminaryError),
+                  required: requiredFor(node, label, container, preliminaryError)
+                    || (Boolean(backingNative)
+                        && requiredFor(backingNative, label, labelScope, preliminaryError)),
                   value,
                   valid,
                   error,

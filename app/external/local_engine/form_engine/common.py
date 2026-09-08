@@ -82,6 +82,46 @@ COVER_LETTER_INTENTS = frozenset({
 _MONTH_FIRST_COUNTRIES = frozenset({"united states", "canada"})
 
 
+#: A written date mask names its parts in the page's own language: gg-mm-aaaa
+#: (Italian), jj/mm/aaaa (French), tt.mm.jjjj (German), dd/mm/yyyy (English).
+#: Reading the mask is what tells apart the ORDER and the SEPARATOR the control
+#: will accept -- InRecruiting's birthday box says "gg-mm-aaaa", was handed
+#: 15/01/2000 by the day-first fallback, and cleared itself.
+_DATE_MASK_RX = re.compile(
+    r"(?<![a-z])([a-z]{1,4})\s*([./-])\s*([a-z]{1,4})\s*([./-])\s*([a-z]{1,4})(?![a-z])"
+)
+_MASK_DAY_TOKENS = frozenset({"d", "dd", "g", "gg", "t", "tt", "j", "jj"})
+_MASK_MONTH_TOKENS = frozenset({"m", "mm", "mmm", "mmmm"})
+_MASK_YEAR_TOKENS = frozenset({"yy", "yyy", "yyyy", "aa", "aaaa", "jjjj", "rrrr"})
+
+
+def date_mask(hint: str) -> tuple[str, str] | None:
+    """Return ``("dmy"|"mdy"|"ymd", separator)`` for a date mask in any language.
+
+    ``jj`` is the day in French and the year in German; the token that names
+    the year is decided first, so ``jj/mm/aaaa`` and ``tt.mm.jjjj`` both read
+    correctly. Returns None when the text carries no mask at all.
+    """
+    for match in _DATE_MASK_RX.finditer(str(hint or "").casefold()):
+        if match.group(2) != match.group(4):
+            continue
+        tokens = [match.group(1), match.group(3), match.group(5)]
+        roles = []
+        for token in tokens:
+            if token in _MASK_MONTH_TOKENS:
+                roles.append("m")
+            elif token in _MASK_YEAR_TOKENS:
+                roles.append("y")
+            elif token in _MASK_DAY_TOKENS:
+                roles.append("d")
+            else:
+                roles.append("")
+        order = "".join(roles)
+        if sorted(order) == ["d", "m", "y"]:
+            return order, match.group(2)
+    return None
+
+
 def _format_birth_date_for_field(value: str, field, location: str = "") -> str:
     """Format canonical YYYY-MM-DD DOB for the current control.
 
@@ -115,14 +155,11 @@ def _format_birth_date_for_field(value: str, field, location: str = "") -> str:
         str(getattr(field, name, "") or "")
         for name in ("placeholder", "label", "context_text", "format_hint")
     ).lower()
-    if "mm/dd/yyyy" in hint or "mm/dd/yy" in hint:
-        return f"{mm}/{dd}/{yyyy}"
-    if "dd.mm.yyyy" in hint or "tt.mm.jjjj" in hint:
-        return f"{dd}.{mm}.{yyyy}"
-    if "dd/mm/yyyy" in hint or "dd/mm/yy" in hint:
-        return f"{dd}/{mm}/{yyyy}"
-    if "yyyy-mm-dd" in hint or "jjjj-mm-tt" in hint:
-        return f"{yyyy}-{mm}-{dd}"
+    mask = date_mask(hint)
+    if mask:
+        order, separator = mask
+        parts = {"d": dd, "m": mm, "y": yyyy}
+        return separator.join(parts[part] for part in order)
     try:
         from app.country_pay import country_of
 

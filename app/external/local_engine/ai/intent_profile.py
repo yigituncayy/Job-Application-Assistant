@@ -28,7 +28,10 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         return ""
     if k == "email" or re.search(r"(^|\b)(e ?mail|email address|emailadresse)(\b|$)", own):
         return "PROFILE_EMAIL"
-    if k == "tel" or re.search(r"(^|\b)(phone|phone number|telephone|mobile|gsm)(\b|$)", own):
+    if k == "tel" or re.search(
+        r"(^|\b)(phone|phone number|telephone|mobile|gsm|cellulare|"
+        r"numero di cellulare|numero di telefono)(\b|$)", own,
+    ):
         return "PROFILE_PHONE"
     if "linkedin" in own and any(x in own for x in ("url", "profile", "link", "linkedin")):
         return "PROFILE_LINKEDIN_URL"
@@ -40,7 +43,13 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         return "PROFILE_LAST_NAME"
     if re.search(r"(^|\b)(full name|applicant name|candidate name)(\b|$)", own) or own in {"name", "your name"}:
         return "PROFILE_FULL_NAME"
-    if re.search(r"(^|\b)(postal code|postcode|post code|zip code|zip)(\b|$)", own):
+    # "Cap residenza" is the Italian postal code, and it is written exactly
+    # that way -- no "postal", no "zip". Without it the box went to the whole
+    # AI cascade for a fact the profile already holds.
+    if re.search(
+        r"(^|\b)(postal code|postcode|post code|zip code|zip|codice postale|"
+        r"cap(?: (?:di )?(?:residenza|domicilio))?)(\b|$)", own,
+    ):
         return "PROFILE_POSTAL_CODE"
     if re.search(r"(^|\b)(city|town)(\b|$)", own):
         return "PROFILE_CITY"

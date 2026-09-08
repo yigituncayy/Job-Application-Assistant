@@ -219,7 +219,12 @@ class FieldAgentMixin(FormEngineConstants):
         for item in [*list(field.options or []), *options]:
             raw = str(item or "").strip()
             key = normalize_text(raw)
-            if raw and key and key not in seen and not self._is_stepper_pseudo_option(raw):
+            # A WIDGET'S PLACEHOLDER ROW IS NOT AN ANSWER. InRecruiting's
+            # province list opens on "Seleziona"; offered as a candidate, it
+            # was matched, written, and confirmed -- the AI even returned it
+            # with conf=0.99 -- leaving an obliged field visibly unanswered
+            # while the log said the question was done.
+            if raw and key and key not in seen and not self._is_stepper_pseudo_option(raw)                     and not self._PLACEHOLDER_RX.match(raw):
                 seen.add(key)
                 merged.append(raw)
         if merged:

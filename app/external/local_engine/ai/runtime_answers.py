@@ -83,6 +83,16 @@ class FieldAnswerMixin:
             kind=str(getattr(field, "kind", "") or ""),
             options=options,
         )
+        # Same rule as resolve_field_action: a lock that vetoes the model has
+        # to come from the control's OWN label, never from a neighbour that
+        # happened to land in this field's context.
+        own_intent = classify_intent(
+            str(getattr(field, "label", "") or ""),
+            "",
+            kind=str(getattr(field, "kind", "") or ""),
+            options=options,
+        )
+        locked_intent = intent if intent == own_intent else "UNKNOWN"
         field_type = str(getattr(field, "kind", "") or "")[:40]
         applicant_evidence, job_evidence = field_evidence(
             intent, field_type, applicant, job
@@ -385,9 +395,9 @@ class FieldAnswerMixin:
                         or intent
                         or classify_intent(payload["question"], payload["context"], kind=payload["field_type"], options=options)
                     ).strip().upper()
-                    if intent != "UNKNOWN" and effective_intent != intent:
+                    if locked_intent != "UNKNOWN" and effective_intent != locked_intent:
                         self.log(
-                            f"[AI-FIELD] intent drift rejected: locked={intent} "
+                            f"[AI-FIELD] intent drift rejected: locked={locked_intent} "
                             f"model={effective_intent}"
                         )
                         continue

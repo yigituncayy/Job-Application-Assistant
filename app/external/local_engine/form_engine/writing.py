@@ -9,6 +9,7 @@ from ..utils import normalize_text
 from pathlib import Path
 from playwright.sync_api import Locator
 import re
+from .common import date_mask
 from .constants import FormEngineConstants
 
 
@@ -256,16 +257,38 @@ class FieldWriterMixin(FormEngineConstants):
                 placeholder=placeholder,
                 label=field.label,
             )
-        try:
-            if target.get_attribute("aria-invalid") == "true":
-                # Replaying the same DOM value is a no-op for some controlled
-                # inputs. Make the repair an actual edit before filling it.
-                target.fill("")
-            target.fill(value)
-        except Exception:
-            target.click(force=True)
-            target.press("Control+A")
-            target.type(value)
+        # A DATE PICKER DOES NOT WATCH `fill()`.
+        #
+        # fill() sets the value and fires input/change; a picker widget keeps
+        # its own parsed date and rewrites the box from it on blur. Measured on
+        # InRecruiting's bootstrap-datepicker: fill("15-01-2000") -- the exact
+        # string the widget itself produces -- left the field EMPTY after blur,
+        # in both separators, so the run reported "alan dolu/seçili görünmedi"
+        # and dropped a birthday it had. The same characters as real key events
+        # commit and survive, and the widget normalises the separator itself.
+        widget_typed = False
+        if field.kind == "date" and str(
+            getattr(field, "input_type", "") or ""
+        ).casefold() not in {"date", "month"}:
+            try:
+                target.click()
+                target.press("Control+A")
+                target.press("Delete")
+                target.type(value, delay=25)
+                widget_typed = True
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_fill_textual_date_keys")
+        if not widget_typed:
+            try:
+                if target.get_attribute("aria-invalid") == "true":
+                    # Replaying the same DOM value is a no-op for some controlled
+                    # inputs. Make the repair an actual edit before filling it.
+                    target.fill("")
+                target.fill(value)
+            except Exception:
+                target.click(force=True)
+                target.press("Control+A")
+                target.type(value)
         committed = False
         suggestion_pending = False
         if field.kind == "text":
@@ -313,6 +336,28 @@ class FieldWriterMixin(FormEngineConstants):
         label: str = "",
     ) -> str:
         value = value.strip()
+        # THE CONTROL'S OWN MASK OUTRANKS THE FALLBACK ORDER.
+        #
+        # InRecruiting's birthday box is a bootstrap-datepicker configured
+        # dd-mm-yyyy and says so in its placeholder, in Italian:
+        # "Data di nascita (gg-mm-aaaa)". Neither spelling was in the hint list
+        # here, the day-first fallback wrote 15/01/2000, and the widget held
+        # 15-01-2000 -- a different string from the one verification compares.
+        mask = date_mask(f"{placeholder} {label}")
+        if mask and input_type not in {"date", "month"}:
+            order, separator = mask
+            iso_value = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", value)
+            if iso_value:
+                year, month, day = iso_value.groups()
+                parts = {"d": f"{int(day):02d}", "m": f"{int(month):02d}", "y": year}
+                return separator.join(parts[part] for part in order)
+            # An already-formatted date arrived from the profile formatter,
+            # which read the same mask: its ORDER is right and only the
+            # separator can be wrong. Re-parsing it would guess the order
+            # again, and 01/09/2000 has no safe guess.
+            written = re.fullmatch(r"(\d{1,4})[./-](\d{1,2})[./-](\d{1,4})", value)
+            if written:
+                return separator.join(written.groups())
         months = {
             "january": "01", "february": "02", "march": "03", "april": "04",
             "may": "05", "june": "06", "july": "07", "august": "08",
