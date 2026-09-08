@@ -761,6 +761,21 @@ class AnswerSelectionMixin(FormEngineConstants):
             label,
         ):
             return ""
+        # A HOUSE NUMBER IS ITS OWN FACT.
+        #
+        # Dutch and German forms split the address: "Straat" takes the street
+        # and "Nr." takes the house number. Nothing here knew "Nr.", so a
+        # REQUIRED field ("Dit veld is verplicht") was walked past in silence
+        # on a live Trustteam application while the street beside it was
+        # answered. It is never guessed: an address the applicant does not live
+        # at is a false statement, so an empty profile leaves this to them.
+        if re.search(
+            r"(^|\b)(nr|no|nr\.|huisnummer|huisnr|house number|street number|"
+            r"hausnummer|haus nr|numero civico|numero de rue|bina no|kapi no|"
+            r"building number)(\b|$)",
+            label,
+        ):
+            return "house_number"
         # "Email address" must not be treated as street address.
         if label == "address" or re.search(
             r"(^|\b)(street address|address line 1|street and number|"
@@ -867,6 +882,11 @@ class AnswerSelectionMixin(FormEngineConstants):
             "city": city,
             "state": state,
             "street_address": street,
+            "house_number": str(
+                personal.get("house_number")
+                or personal.get("building_number")
+                or ""
+            ).strip(),
             # Return the site's own option: US lists commonly say Cell.
             "phone_type": next((str(option) for alias in (
                 "mobile", "cell", "cell phone", "cellular", "mobile phone", "mobil", "cep",
@@ -911,6 +931,10 @@ class AnswerSelectionMixin(FormEngineConstants):
             return len(value) <= 220 and not any(x in low for x in paragraph_markers) and value.count("\n") <= 1
         if semantic == "gender":
             return low in {"male", "man", "m", "erkek", "female", "woman", "f", "kadin", "kadın", "other", "non binary", "non-binary"}
+        if semantic == "house_number":
+            # A house number is short and mostly digits; a sentence in this box
+            # is a misread label, not an address.
+            return len(value) <= 12 and bool(re.search(r"\d", value))
         if semantic in {"city", "state", "postal_code", "honorific", "professional_title"}:
             return len(value) <= 100 and "\n" not in value and not any(x in low for x in paragraph_markers)
         if field.kind == "number":

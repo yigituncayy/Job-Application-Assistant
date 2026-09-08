@@ -975,7 +975,18 @@ class FileUploadMixin(FormEngineConstants):
                 r"""
                 node => {
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const words=v=>clean(String(v||'').replace(/[_\-.]+/g,' '));
                   const bits=[clean(node.getAttribute('aria-label'))];
+                  // AN INPUT'S OWN NAME IS THE NAME OF ITS SLOT.
+                  //
+                  // Trustteam's two dropzones are input#_curriculum_vitae and
+                  // input#_motivation_letter, and both are labelled "Bladeren"
+                  // (Browse) with one shared block of section text around them.
+                  // Reading only the visible label left both as "generic", so
+                  // the cover letter had no slot to go into and was never
+                  // uploaded. The id/name says exactly which document it is.
+                  bits.push(words(node.id), words(node.getAttribute('name')));
+                  bits.push(clean(node.getAttribute('title')));
                   if(node.id){
                     const l=document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
                     if(l) bits.push(clean(l.innerText||l.textContent));
@@ -986,7 +997,17 @@ class FileUploadMixin(FormEngineConstants):
                       const el=document.getElementById(id);
                       if(el) bits.push(clean(el.innerText||el.textContent));
                     });
-                  return clean(bits.filter(Boolean).join(' ')).slice(0,160);
+                  // Still nameless: the CARD it sits in, and only while that
+                  // card is small enough to be one control's own heading. The
+                  // section text around several dropzones is excluded on
+                  // purpose -- it names every document at once.
+                  if(!bits.filter(Boolean).length){
+                    for(let n=node.parentElement, d=0; n && d<4; n=n.parentElement, d++){
+                      const text=clean(n.innerText||n.textContent);
+                      if(text && text.length<=160){ bits.push(text); break; }
+                    }
+                  }
+                  return clean(bits.filter(Boolean).join(' ')).slice(0,200);
                 }
                 """
             ) or ""
@@ -1023,6 +1044,18 @@ class FileUploadMixin(FormEngineConstants):
         # document that is not the CV -- the same limit the step-title rule
         # already has, and for the same reason: an ambiguous control already
         # falls back to the CV, so nothing here can displace it.
+        if slot in ("", "generic"):
+            # THE CONTROL'S OWN NAME, BEFORE ANY SURROUNDING TEXT.
+            #
+            # Asked only when the visible label says nothing: Trustteam labels
+            # both dropzones "Bladeren" (Browse) and names them
+            # input#_curriculum_vitae and input#_motivation_letter. Without
+            # this the cover letter had no slot, no answer, and was never
+            # uploaded -- on a page whose own markup says which is which.
+            own = self._control_own_document_slot(field)
+            if own and own != "generic":
+                obs.event("file.slot_from_control", label=field.label, used=own)
+                slot = own
         if slot in ("", "generic"):
             nearby = self._document_slot_in(str(field.context_text or "")[:160])
             if nearby and nearby not in ("resume", "generic"):

@@ -149,6 +149,7 @@ class FormEngineConstants:
     _TEXT_ONLY_PROFILE_FACTS = frozenset({
         "first_name", "last_name", "full_name", "middle_name", "preferred_name",
         "email", "phone", "linkedin_url", "website", "street_address", "postal_code",
+        "house_number",
         "date_of_birth", "professional_title",
     })
 
