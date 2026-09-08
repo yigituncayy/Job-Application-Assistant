@@ -21,6 +21,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .semantic_base import _COUNTRY_INTENTS, _PROFILE_INTENTS
+
 
 def _clean(value: Any, limit: int) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
@@ -351,26 +353,55 @@ def _field_manifest(manifest: dict[str, Any], index: int) -> dict[str, Any]:
             "depends_on_index": -1, "relevant_fact_keys": []}
 
 
+#: Questions whose answer cannot be improved by the CV: contact/identity
+#: details, fixed legal or consent choosers, and the country/demographic
+#: pickers. Everything NOT listed here is treated as professional, because an
+#: unclassified question is exactly where missing evidence costs an answer.
+_NON_PROFESSIONAL_INTENTS: frozenset[str] = frozenset(
+    set(_PROFILE_INTENTS) | set(_COUNTRY_INTENTS) | {
+        "WORK_AUTHORIZATION", "VISA_SPONSORSHIP", "APPLICATION_PRIVACY_CONSENT",
+        "FUTURE_OPPORTUNITIES_CONSENT", "MARKETING_CONSENT", "CANDIDATE_VISIBILITY",
+        "VOLUNTARY_DEMOGRAPHICS", "SENSITIVE_MANUAL", "SIGNATURE_DATE",
+        "DATE_OF_BIRTH", "SALUTATION", "NOTIFICATION_METHOD", "NOTIFICATION_LANGUAGE",
+        "PASSPORT", "DRIVER_LICENSE", "NO_CONCERNS",
+    }
+)
+
+
 def _evidence_context(
     intent: str,
     kind: str,
     applicant: dict[str, Any],
     job: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Keep full professional evidence only where it can change the answer."""
-    professional = kind in {"textarea", "contenteditable"} or any(token in intent for token in (
-        "WHY_", "MOTIVATION", "BEHAVIOR", "SCENARIO", "EXPERIENCE_SUMMARY",
-        "PROJECT", "ACHIEVEMENT", "TROUBLESHOOT", "STRENGTH", "SKILL_EXAMPLE",
-        # A stance question ("okay with customer calls?") is answered far
-        # better with the history that proves it than with a bare yes, so it
-        # gets the professional evidence set even in a one-line text input.
-        "STANCE",
-    ))
+    """Send the CV unless the question provably cannot use it.
+
+    THE SHAPE OF THE BOX IS NOT THE SHAPE OF THE QUESTION.
+
+    This used to whitelist "professional" questions by keyword and control
+    kind, so "Have you worked with Intercom or similar platforms? For how
+    long?" - a one-line text input with no matching keyword - was answered
+    without the applicant's work history in front of the model. It saw a list
+    of technology names, did not find Intercom among them, and wrote "I have
+    not worked with Intercom or similar platforms" for someone with three
+    years of help desk and technical support.
+
+    That is not the model being cautious; it is the model answering a question
+    it was never given the evidence for. So the default is inverted: history
+    goes out unless the intent PROVES it is irrelevant. Contact/identity and
+    fixed legal or consent choosers are the only questions a CV cannot change,
+    and they are also the ones with an authoritative local answer already.
+    """
+    narrow = (
+        intent in _NON_PROFESSIONAL_INTENTS
+        or intent.startswith("PROFILE_")
+        or intent.startswith("PHONE_")
+    ) and kind not in {"textarea", "contenteditable"}
+    professional = not narrow
     # A contact/identity field is answered from `personal` alone. Years per
     # technology and work preferences cannot change what goes in a Phone or
     # Email box, and they are the two largest blocks in this payload, so they
-    # are dropped for those intents only. Anything unclassified keeps the full
-    # set: an UNKNOWN intent is exactly where guessing would be expensive.
+    # are dropped for those intents only.
     identity_only = intent.startswith("PROFILE_") and kind != "textarea"
     if professional:
         applicant_evidence = dict(applicant)

@@ -11,7 +11,14 @@ from typing import Any
 from .cascade import DIFFICULT_ROLES, TEXT_CASCADE_ROLES, text_cascade
 from .observer import sanitize_known_facts
 from .provider import ProviderBadRequest, ProviderError, ProviderInvalidResponse
-from .form_contract import FIELD_SYSTEM_PROMPT, compact_json, provider_identity, scalar_answer
+from .form_contract import (
+    ANSWERING_DOCTRINE,
+    FIELD_SYSTEM_PROMPT,
+    compact_json,
+    leaked_evidence_key,
+    provider_identity,
+    scalar_answer,
+)
 from .prompts import coerce_confidence
 from .types import ModelUsage
 from .form_agent_v2 import classify_intent, semantic_compatible
@@ -446,6 +453,13 @@ class FieldAnswerMixin:
                             )
                             continue
                         answer = matched
+                    leaked = leaked_evidence_key(answer)
+                    if leaked and not options:
+                        self.log(
+                            f"[AI-FIELD] {payload['question']}: answer exposes evidence key "
+                            f"{leaked!r}; escalating"
+                        )
+                        continue
                     if not semantic_compatible(effective_intent, answer, options if options else []):
                         self.log(
                             f"[SEMANTIC-GUARD] rejected AI field answer intent={effective_intent} "
@@ -831,12 +845,16 @@ class FieldAnswerMixin:
                 },
             },
         }
+        # The doctrine is shared with every other route on purpose: this path
+        # exists because a model refused, and a refusal is a posture problem,
+        # not a schema problem. Removing manual_required from the schema only
+        # forces SOME answer; the doctrine is what makes it a good one instead
+        # of an apologetic "I have not worked with that".
         system = (
             "Write the applicant's answer to ONE job-application free-text question. "
             "You MUST produce an answer; refusing is not an option and there is no "
-            "manual fallback. Ground everything in the supplied applicant profile, "
-            "work history and the job description. Never invent employers, dates, "
-            "certifications or legal status that are not in the profile. "
+            "manual fallback. "
+            + ANSWERING_DOCTRINE +
             "The job location/country is never a language instruction. Infer language only from this question and its live form context; an English question always gets an English answer, including jobs located in Türkiye. "
             "Write in the language of the question. Be concrete and specific to this "
             "role, first person, 2-5 sentences unless the question implies otherwise. "
@@ -875,6 +893,12 @@ class FieldAnswerMixin:
                 if not isinstance(data, dict) or getattr(response, "finish_reason", "") == "length":
                     continue
                 answer = scalar_answer(data.get("answer"))
+                leaked = leaked_evidence_key(answer)
+                if leaked:
+                    self.log(
+                        f"[AI-FIELD] forced free-text exposes evidence key {leaked!r} via {role}"
+                    )
+                    continue
                 if len(answer) >= 8:
                     self.log(
                         f"[AI-FIELD] FORCED free-text answer via {role}: {answer[:120]}"
