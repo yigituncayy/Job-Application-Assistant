@@ -410,6 +410,141 @@ class PhoneNumberMixin(FormEngineConstants):
         except Exception:
             return False
 
+    _DIAL_SHOWS_TURKEY = r"""
+        (el) => {
+          const NS = window.__EAA;
+          const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+          const norm = v => clean(v).normalize('NFKD')
+            .replace(/[\u0300-\u036f]/g, '').toLowerCase();
+          const good = v => {
+            const raw = clean(v), t = norm(raw);
+            return /\+?\s*90\b/.test(raw) || /(turkey|turkiye|turquia)/.test(t);
+          };
+          if (String(el.tagName || '').toLowerCase() === 'select') {
+            const option = el.options ? el.options[el.selectedIndex] : null;
+            return Boolean(option && good(option.text || option.value));
+          }
+          // A REACT-SELECT KEEPS ITS ANSWER BESIDE THE INPUT, NOT IN IT.
+          // The chosen row is rendered as a sibling node, so the control's own
+          // text is always empty. Read the small value container around it,
+          // and stop before the ancestor that also holds the Phone box.
+          // AN OPEN MENU IS NOT AN ANSWER.
+          //
+          // react-select paints its list INSIDE the same container as the
+          // chosen value, and it does not always mark the input expanded. So
+          // the container read "Turkey +90" while nothing was selected, every
+          // attempt was accepted, and the box was left empty. Read the value
+          // display with the list subtree removed, and nothing else.
+          const MENU = '[role="listbox"],[role="menu"],[class*="menu" i],'
+            + '[id*="listbox" i],[class*="option" i]';
+          const textWithoutMenu = node => {
+            let out = '';
+            for (const child of node.childNodes || []) {
+              if (child.nodeType === 3) { out += ' ' + child.nodeValue; continue; }
+              if (child.nodeType !== 1) continue;
+              if (child.matches && child.matches(MENU)) continue;
+              out += ' ' + textWithoutMenu(child);
+            }
+            return out;
+          };
+          let shown = '';
+          {
+            let node = el;
+            for (let depth = 0; node && depth < 4; depth++) {
+              const text = clean(textWithoutMenu(node));
+              if (text.length > 0 && text.length <= 60) { shown = text; break; }
+              if (text.length > 60) break;
+              const root = node.getRootNode?.();
+              node = node.parentElement || ((root && root.nodeType === 11) ? root.host : null);
+            }
+          }
+          const evidence = [
+            NS.deepTextOf(el, 120), shown, el.value,
+            el.getAttribute?.('aria-valuetext'), el.getAttribute?.('data-value'),
+            el.getAttribute?.('data-country-code'), el.getAttribute?.('data-dial-code'),
+          ].filter(Boolean).join(' ');
+          return good(evidence);
+        }
+    """
+
+    def _open_dial_and_type(self, field, terms=("+90", "Turkey", "Türkiye")) -> bool:
+        """Open the country picker and type into whatever it focuses.
+
+        WHY THE KEYBOARD AND NOT THE INPUT.
+
+        These pickers layer two controls: the one this engine extracted, and
+        the widget's OWN search box, which only exists while the list is open
+        and which is what receives focus when it opens. Filling the extracted
+        control left the list showing all 244 countries -- United States,
+        Afghanistan, Åland Islands... -- because nothing had been typed where
+        the widget was listening. Keys go to the focused element, which is
+        exactly the box a person types into.
+        """
+        try:
+            target = self.field_locator(field.key)
+            if not target.count():
+                dom_id = str(getattr(field, "dom_id", "") or "").strip()
+                if not dom_id:
+                    return False
+                target = self.page.locator(f'[id="{dom_id}"]').first
+                if not target.count():
+                    return False
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_open_dial_and_type.locate")
+            return False
+        for term in terms:
+            try:
+                target.click(timeout=4_000, force=True)
+                self.page.wait_for_timeout(350)
+                self.page.keyboard.type(term, delay=60)
+                self.page.wait_for_timeout(700)
+                options = self._wait_for_real_dropdown_options(1800)
+                if not options:
+                    continue
+                picked = self._click_visible_dropdown_choice(
+                    target, "Turkey +90",
+                    ["Turkey +90", "Türkiye +90", "Turkey", "Türkiye", term],
+                )
+                self.page.wait_for_timeout(400)
+                if picked and self._dial_control_shows_turkey(field):
+                    print(f"      ✓ Phone dial country: '{term}' yazıldı, Türkiye +90 seçildi")
+                    obs.event("phone.dial_typed", term=term)
+                    return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_open_dial_and_type")
+                continue
+        return False
+
+    def _dial_control_shows_turkey(self, field) -> bool:
+        """Does THIS picker display the applicant's own country?
+
+        The page-wide check answers "is there a control here that says +90",
+        which is the right question for a widget whose state lives in a sibling
+        and the wrong one for deciding that a particular control is already
+        answered: on a live Greenhouse form it said yes while the Country box
+        beside Phone was visibly empty, and a required field was skipped.
+        """
+        try:
+            target = self.field_locator(field.key)
+            if not target.count():
+                # A RERENDER MOVES THE MARKER, NOT THE CONTROL.
+                #
+                # data-eaa-field is stamped per extraction and react-select
+                # replaces its input on every keystroke, so the key can point
+                # at nothing a moment after the answer was committed -- and the
+                # verifier then reported an empty control and cleared a correct
+                # one. The site's own id does not move.
+                dom_id = str(getattr(field, "dom_id", "") or "").strip()
+                if not dom_id:
+                    return False
+                target = self.page.locator(f'[id="{dom_id}"]').first
+                if not target.count():
+                    return False
+            return bool(eval_deep(target, self._DIAL_SHOWS_TURKEY, default=False))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_dial_control_shows_turkey")
+            return False
+
     def _any_verified_turkey_phone_country(self) -> bool:
         """Return True only when a live phone widget visibly stores Türkiye/+90."""
         scopes = [self.page, *[

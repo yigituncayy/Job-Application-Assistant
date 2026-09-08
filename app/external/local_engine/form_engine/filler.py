@@ -352,9 +352,26 @@ class FormFillMixin(FormEngineConstants):
                 phone_dial_attempts[field.fingerprint] = phone_dial_attempts.get(field.fingerprint, 0) + 1
                 dial_choice = self._turkey_dial_option(field.options)
                 handled = False
+                # TYPE INTO IT, THE WAY A PERSON DOES.
+                #
+                # These pickers layer two controls: the one extraction found,
+                # and the widget's own search box, which exists only while the
+                # list is open and takes the focus when it opens. Every path
+                # below writes to the extracted control, so on Greenhouse the
+                # list opened showing all 244 countries and nothing was ever
+                # filtered -- the field was reported answered, the box stayed
+                # empty, and the run ended with "Telefon ülke/alan kodu
+                # seçilemedi" as the only failure on a complete application.
+                # Real keystrokes go where the focus is.
+                if not self._dial_control_shows_turkey(field):
+                    handled = self._open_dial_and_type(field)
                 try:
+                    if handled:
+                        raise StopIteration
                     if self._ensure_phone_country_selector():
                         handled = True
+                except StopIteration:
+                    pass
                 except Exception as exc:
                     print(f"      ! phone dial structural prepass skipped: {type(exc).__name__}: {exc}")
                 if not handled:

@@ -282,7 +282,19 @@ class AnswerSelectionMixin(FormEngineConstants):
         # selected, regardless of the widget's display formatting.
         if self._is_phone_dial_field_runtime(field):
             if not current:
-                return False
+                # A PICKER THAT SHOWS ITS ANSWER WITHOUT STORING ONE.
+                #
+                # Greenhouse's Country control renders a flag and "+90" and
+                # exposes no value at all, so this said "unanswered" about a
+                # control that was already right. The engine then tried to
+                # select the country it was already on, React replaced the
+                # control mid-write, and the run ended with "Alanın kimliği
+                # değişti ve yeniden bulunamadı" -- on a form where every
+                # other field had been filled correctly.
+                #
+                # What the page shows is the answer. This is the same live
+                # check the writer and the verifier already use.
+                return self._dial_control_shows_turkey(field)
             digits = self._phone_digits(current)
             if digits == "90" or any(
                 token in normalize_text(current)
@@ -293,7 +305,14 @@ class AnswerSelectionMixin(FormEngineConstants):
                 wanted_digits = self._phone_digits(expected_answer)
                 if wanted_digits and digits == wanted_digits:
                     return bool(field.valid)
-            return False
+            # A NATIVE SELECT STORES A CODE AND SHOWS A COUNTRY.
+            #
+            # Greenhouse's picker holds "TR" in .value while its chosen option
+            # reads "Turkey +90". Comparing the stored value alone rejected a
+            # selection that had just been made correctly, the field was tried
+            # twice more and the run stopped with "Telefon ülke/alan kodu
+            # seçilemedi" -- on a control already set to Türkiye.
+            return self._dial_control_shows_turkey(field)
 
         phone_hint = normalize_text(f"{field.label} {field.context_text[:300]}")
         phone_like = field.kind == "tel" or any(token in phone_hint for token in (

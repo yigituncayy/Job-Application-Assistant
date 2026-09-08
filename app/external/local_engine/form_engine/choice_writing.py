@@ -326,6 +326,14 @@ class ChoiceWriterMixin(FormEngineConstants):
                 f"Checkbox grubu doğrulanamadı: beklenen={matched}, seçilen={result.get('selected', [])}"
             )
 
+    def _close_open_menu(self) -> None:
+        """Dismiss an open option list so the control shows its own state."""
+        try:
+            self.page.keyboard.press("Escape")
+            self.page.wait_for_timeout(220)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_close_open_menu")
+
     def _fill_combobox(self, target: Locator, field: DetectedField, answer: str) -> None:
         if self._is_phone_dial_field_runtime(field):
             # ALREADY RIGHT IS ALREADY DONE.
@@ -339,21 +347,97 @@ class ChoiceWriterMixin(FormEngineConstants):
             if self._any_verified_turkey_phone_country():
                 self._phone_country_ready = True
                 return
+            # THIS CONTROL, NOT SOME CONTROL.
+            #
+            # The page-wide check answers "does anything here say +90", and on
+            # a Greenhouse form the hidden intl-tel-input country list says it
+            # for all 244 countries. Every attempt was therefore accepted while
+            # the Country box stayed empty, the outer verifier disagreed, and
+            # the run stopped on the last field of a complete application.
+            # A picker with no display of its own still falls back to the
+            # page-wide evidence.
+            def committed() -> bool:
+                return bool(self._dial_control_shows_turkey(field))
+
+            # TYPING COMES FIRST WHEN THE CONTROL IS A SEARCH BOX.
+            #
+            # Greenhouse's Country is react-select over 244 rows. Opening it
+            # and hunting the list reported success against a control that
+            # stayed empty; typing "+90" narrows it to one row and commits --
+            # verified against the live control, and it is how the applicant
+            # answers it by hand.
+            # ASK THE CONTROL, NOT ITS WRAPPER.
+            #
+            # The locator handed to this writer can be the widget's container,
+            # and a container advertises no popup: the search-box test said no
+            # and the typing path was skipped on the one control that needs it.
+            # The field's own marker resolves to the input itself.
+            # The widget's own search box, driven by real keys.
+            if self._open_dial_and_type(field):
+                self._phone_country_ready = True
+                return
+            search_target = target
+            try:
+                own = self.field_locator(field.key)
+                if own.count():
+                    search_target = own
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_fill_combobox.dial_target")
+            if self._text_autocomplete_expected(search_target, field):
+                for term in ("+90", "Turkey", "Türkiye"):
+                    if not self._commit_text_autocomplete(search_target, field, term):
+                        continue
+                    # CLOSE THE MENU BEFORE READING THE ANSWER.
+                    #
+                    # react-select paints its list inside the same container as
+                    # the chosen value. Verifying while it is still open cannot
+                    # tell the two apart, so the check said "not committed" a
+                    # moment after the row was clicked -- and the next attempt
+                    # cleared the box to start again. Live symptom: the country
+                    # appeared and was wiped, over and over.
+                    self._close_open_menu()
+                    # _commit_text_autocomplete only reports success once the
+                    # widget's own state agrees (_dropdown_choice_committed),
+                    # so this IS the verification. Asking a second question
+                    # here was worse than useless: the marker had moved with
+                    # the rerender, the answer read as missing, and the next
+                    # step cleared a control that was already correct.
+                    self._phone_country_ready = True
+                    self._record_successful_operation(field, "Turkey +90")
+                    print(f"      ✓ Phone dial country: {term} -> Türkiye +90")
+                    return
             self._select_virtualized_dropdown(
                 target,
                 answer="Turkey +90",
                 known_options=field.options,
                 phone_dial=True,
             )
-            if self._any_verified_turkey_phone_country():
+            if self._dial_control_shows_turkey(field):
                 self._phone_country_ready = True
                 return
             # Secondary structural path for widgets whose click target is a
             # sibling/flag button rather than the extracted combobox itself.
             self._ensure_phone_country_selector()
-            if self._any_verified_turkey_phone_country():
+            if committed():
                 self._phone_country_ready = True
                 return
+            # A DIAL PICKER THAT IS A SEARCH BOX.
+            #
+            # Greenhouse draws Country as react-select: an <input
+            # role="combobox"> whose value never leaves JavaScript and whose
+            # 244 rows only narrow once something is typed. Opening it and
+            # clicking through the list reported success while the control
+            # stayed visibly empty, so the run tried twice more and stopped
+            # with "Telefon ülke/alan kodu seçilemedi" on the last unanswered
+            # field of a complete application. Typing is how a person answers
+            # that control, and it is already implemented for every other
+            # search box on this engine.
+            # "+90" narrows this list to one row -- confirmed by hand on the
+            # live Greenhouse control -- so it is tried first.
+            for term in ("+90", "Turkey", "Türkiye", "Turkey +90"):
+                if self._commit_text_autocomplete(target, field, term) and committed():
+                    self._phone_country_ready = True
+                    return
             self._phone_country_ready = False
             raise RuntimeError("Phone dial selector could not be verified as Türkiye +90")
 
@@ -400,6 +484,21 @@ class ChoiceWriterMixin(FormEngineConstants):
             known_options=field.options,
             phone_dial=False,
         ):
+            # SUCCESS FROM THE LIST IS NOT SUCCESS FROM THE CONTROL.
+            #
+            # The list walker reports that it clicked the right row. On
+            # react-select that click can leave the widget on its placeholder,
+            # and the caller then believed a control it had not changed --
+            # Greenhouse's Country box was reported answered on every pass and
+            # was visibly empty every time. Confirm with the widget's own state
+            # before believing it; typing is the next thing to try if not.
+            if self._dropdown_choice_committed(target, choice or answer):
+                return
+            # Not committed: typing is worth one try before believing it.
+            # If that fails too the old verdict stands, so nothing that used
+            # to work can start failing here.
+            if self._commit_text_autocomplete(target, field, choice or answer):
+                return
             return
         # A COMBOBOX THAT IS REALLY A SEARCH BOX.
         #
@@ -413,7 +512,16 @@ class ChoiceWriterMixin(FormEngineConstants):
         # Typing is the only way to make that list exist. This is the same
         # commit path Lever's location box needs, and it refuses by itself if
         # the control turns out not to advertise a popup.
-        if not field.options and self._commit_text_autocomplete(target, field, answer):
+        # A LIST THAT WAS READ IS NOT A LIST THAT COMMITS.
+        #
+        # This was gated on the control having NO options, so a widget whose
+        # rows the engine could read but not click never got typed into.
+        # Greenhouse's Country is exactly that: 244 rows were discovered, the
+        # click path reported success, react-select kept its placeholder, and
+        # the run stopped on the last field of a complete application. Typing
+        # is what the applicant does with it -- "+90" narrows the list to one
+        # row -- and `_text_autocomplete_expected` still refuses a plain input.
+        if self._commit_text_autocomplete(target, field, answer):
             return
 
         intent = classify_intent(field.label, field.context_text, kind=field.kind, options=list(field.options or []))

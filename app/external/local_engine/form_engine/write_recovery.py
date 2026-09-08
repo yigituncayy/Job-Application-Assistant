@@ -317,7 +317,10 @@ class WriteRecoveryMixin(FormEngineConstants):
                 # every pass and finally gave up on a field that was correct
                 # before it started.
                 if self._is_phone_dial_field_runtime(target_field):
-                    if self._any_verified_turkey_phone_country():
+                    if (
+                        self._dial_control_shows_turkey(target_field)
+                        or self._any_verified_turkey_phone_country()
+                    ):
                         self._phone_country_ready = True
                         return
 

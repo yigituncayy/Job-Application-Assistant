@@ -787,6 +787,26 @@ class FileUploadMixin(FormEngineConstants):
         # overrides -- the CV is already the fallback for an ambiguous control,
         # so a CV step needs no help and must never pull another document into
         # its place.
+        # THE SECTION THE CONTROL SITS IN, WHEN IT SAYS NOTHING ITSELF.
+        #
+        # Greenhouse labels both of its dropzones "Attach" and tells them apart
+        # only by the heading above each: "Resume/CV" and "Cover Letter". With
+        # nothing on the control and both documents on the page, the slot came
+        # back generic and the cover letter was never attached at all.
+        #
+        # This reads the field's OWN bounded context, and only to choose a
+        # document that is not the CV -- the same limit the step-title rule
+        # already has, and for the same reason: an ambiguous control already
+        # falls back to the CV, so nothing here can displace it.
+        if slot in ("", "generic"):
+            nearby = self._document_slot_in(str(field.context_text or "")[:160])
+            if nearby and nearby not in ("resume", "generic"):
+                obs.event(
+                    "file.slot_from_section",
+                    label=field.label, used=nearby,
+                )
+                slot = nearby
+
         page_slot = self._page_document_slot()
         if page_slot in ("", "resume") or page_slot == slot:
             return slot
