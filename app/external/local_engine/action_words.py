@@ -82,6 +82,20 @@ SUBMIT_WORDS: tuple[str, ...] = (
     "send application", "send my application", "send", "send now", "submit now",
     "finish", "complete application", "complete and submit",
     "confirm and submit", "finalize application", "finalise application",
+    # THE SAME WORDS, ON THE OTHER KIND OF PAGE.
+    #
+    # "Submit your CV" is a landing CTA on some sites and the form's own last
+    # button on others -- CPL writes it under a completed application. It was
+    # only in APPLY_ENTRY_WORDS, so the entry probe kept offering it as a way
+    # IN ("[ENTRY] apply-shaped kontrol var ama skoru dusuk: Submit your CV
+    # (45)", five times over) while the submit matcher, which is the one that
+    # wanted it, had never heard of it.
+    #
+    # Being in both lists is not a conflict: the entry phase only runs while no
+    # form is open and the submit phase only runs once one is, so the page
+    # decides which meaning applies -- exactly as it does for "Apply".
+    "submit your cv", "submit your resume", "submit cv", "submit resume",
+    "submit my cv", "submit my resume", "submit application form",
     # German
     "absenden", "einreichen", "bewerbung absenden", "bewerbung einreichen",
     "bewerbung senden", "bewerbung abschicken", "abschicken", "fertigstellen",

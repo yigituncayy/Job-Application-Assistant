@@ -701,10 +701,21 @@ class AnswerSelectionMixin(FormEngineConstants):
         # "Date of Birth *" escalated to the model and then to a manual stop
         # -- the exact failure captured on Ultahost/Keka and interviweb.
         # It is an authoritative identity fact and belongs in this firewall.
+        # ONE WORD OR TWO IS THE SAME QUESTION.
+        #
+        # This matched "birth date" and missed "Birthdate". Swedbank writes it
+        # closed up, so the applicant's own recorded birth date was never
+        # offered: the field went to the model, which answered it correctly and
+        # was refused for drifting off a locked intent, and a run spent six
+        # providers on 15.01.2000.
         if re.search(
-            r"(^|\b)(date of birth|birth date|birthday|date of birth dd mm yyyy|dob"
-            r"|dogum tarihi|geburtsdatum|geboortedatum|data di nascita"
-            r"|date de naissance|fecha de nacimiento)(\b|$)", label
+            r"(^|\b)(date of birth|birth ?date|birthday|birth day|dob"
+            r"|date of birth dd mm yyyy"
+            r"|dogum ?tarihi|do\u011fum ?tarihi|geburtsdatum|geburtstag"
+            r"|geboortedatum|data di nascita|date de naissance"
+            r"|fecha de nacimiento|data de nascimento"
+            r"|f(?:o|\u00f6)delsedatum|f(?:o|\u00f8)dselsdato|syntym(?:a|\u00e4)aika)(\b|$)",
+            label,
         ):
             return "date_of_birth"
 

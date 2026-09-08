@@ -532,6 +532,21 @@ def classify_intent(
     if _contains_any(own, ("nationality", "nationaliteit", "nationalite", "nationalität")):
         return "NATIONALITY"
 
+    # AN IDENTITY FACT THE CLASSIFIER HAD NO NAME FOR.
+    #
+    # Every spelling of the applicant's birth date returned UNKNOWN, so the
+    # field carried whatever intent the previous one had locked. On a live
+    # Swedbank form that was VISA_SPONSORSHIP, and six routes in a row
+    # answered DATE_OF_BIRTH correctly and were each rejected as "intent
+    # drift". A fact this engine holds must have an intent of its own.
+    if _contains_any(own, (
+        "date of birth", "birth date", "birthdate", "birthday", "birth day",
+        "dogum tarihi", "doğum tarihi", "geburtsdatum", "geburtstag",
+        "geboortedatum", "data di nascita", "date de naissance",
+        "fecha de nacimiento", "data de nascimento",
+    )) or own.strip() == "dob":
+        return "DATE_OF_BIRTH"
+
     if _contains_any(text, ("phone country", "country code", "dial code", "calling code", "phone code")):
         return "PHONE_COUNTRY_CODE"
 

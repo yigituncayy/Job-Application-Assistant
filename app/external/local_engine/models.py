@@ -56,6 +56,13 @@ class DetectedField:
     #: An upload control's ``accept`` list, so the document can be chosen in a
     #: shape the site will take instead of being refused after the fact.
     accept: str = ""
+    #: The control's OWN ``type`` attribute, as opposed to ``kind``, which is
+    #: this engine's classification. Only the browser's native date picker
+    #: accepts (and requires) an ISO value; a text box that merely LOOKS like a
+    #: date must be given the format its label asks for. Code was already
+    #: reading ``field.input_type`` for exactly that decision -- and it never
+    #: existed, so every native date input was handed "01/15/2000" and refused.
+    input_type: str = ""
 
     @property
     def answered(self) -> bool:

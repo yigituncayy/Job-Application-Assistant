@@ -1527,6 +1527,12 @@
                   // lives in the id ("workExperience-51--startDate-...").
                   dom_id: clean(node.id || node.getAttribute('data-automation-id')
                     || node.getAttribute('aria-describedby') || ''),
+                  // The control's OWN type. `kind` is this engine's reading of
+                  // the control and is deliberately given to a text box whose
+                  // label writes a date format -- so it cannot answer "is this
+                  // the browser's native date picker?", which is the one
+                  // control that must be handed an ISO value.
+                  input_type: clean(node.getAttribute?.('type') || ''),
                   // What the control will actually take. A cover letter ships
                   // as .docx and join.com's dropzone declares accept=".pdf";
                   // without this the engine only learns that after the upload

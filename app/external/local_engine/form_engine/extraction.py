@@ -673,7 +673,7 @@ class FieldExtractionMixin(FormEngineConstants):
                         }
                       }catch(_){}
                       return {
-                        kind,options,value,valid,error,
+                        kind,options,value,valid,error,type,
                         required:Boolean(el.required || el.getAttribute?.('aria-required')==='true'),
                         // The author's explicit denial, read separately from
                         // `required` so the star heuristic can be vetoed by it
@@ -743,6 +743,7 @@ class FieldExtractionMixin(FormEngineConstants):
                 options=[str(item) for item in meta.get("options", []) if str(item).strip()],
                 required=required,
                 value=str(meta.get("value") or ""),
+                input_type=str(meta.get("type") or ""),
                 valid=bool(meta.get("valid", True)),
                 error=str(meta.get("error") or ("" if bool(meta.get("valid", True)) else "invalid value")),
                 context_text=hint[:1400],
@@ -906,6 +907,7 @@ class FieldExtractionMixin(FormEngineConstants):
                     frame_url=getattr(self._scope, "url", self.page.url),
                     dom_id=str(row.get("dom_id", "") or "")[:160],
                     accept=str(row.get("accept", "") or "")[:400],
+                    input_type=str(row.get("input_type", "") or "")[:40],
                 )
             )
         # Merge controls inside open Shadow DOM into the same ordered field
