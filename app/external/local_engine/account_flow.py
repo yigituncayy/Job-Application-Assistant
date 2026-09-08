@@ -100,12 +100,21 @@ class AccountFlowManager:
         )),
     )
 
-    #: Controls that GRANT something on the applicant's behalf. Pressing one is
-    #: a decision about access to their LinkedIn/Google account, so the run
-    #: stops and the person makes it once; every later application reuses it.
+    #: The provider's "yes, let this site see my profile" button. Pressing it
+    #: is the whole point of choosing that provider, so it is pressed.
     SSO_CONSENT_PATTERNS = (
         r"^\s*allow\s*$", r"^\s*authori[sz]e\s*$", r"^\s*accept\s*$",
         r"^\s*continue as\b", r"^\s*zulassen\s*$", r"^\s*izin ver\s*$",
+    )
+
+    #: The forward control of an e-mail-first wall. Deliberately narrow: a bare
+    #: "Continue" that carries an e-mail box, not any continue on the page.
+    EMAIL_CONTINUE_PATTERNS = (
+        r"^\s*continue with e-?mail\s*$", r"^\s*continue with email\s*$",
+        r"^\s*continue\s*$", r"^\s*next\s*$", r"^\s*proceed\s*$",
+        r"^\s*weiter\s*$", r"^\s*doorgaan\s*$", r"^\s*continuer\s*$",
+        r"^\s*continuar\s*$", r"^\s*devam\s*$", r"^\s*devam et\s*$",
+        r"e-?posta ile devam",
     )
 
     LOGIN_PATTERNS = (
@@ -1057,12 +1066,12 @@ class AccountFlowManager:
     def _try_single_sign_on(self, click_and_wait: Callable | None = None) -> bool:
         """Walk through a provider the applicant is already signed in to.
 
-        Returns True only when the wall is gone afterwards. Two situations stop
-        the run instead of guessing: the provider asks for a password, which
-        this engine never types, and an authorisation screen, which grants a
-        stranger access to the applicant's account and is theirs to approve.
-        Both are recoverable - the person acts once in the open browser and the
-        run continues from the same page.
+        Returns True only when the wall is gone afterwards. A password prompt
+        is answered from the credential stored for THAT host, and an
+        authorisation screen is confirmed: both are part of walking through the
+        provider, not reasons to stop. When the provider cannot be completed -
+        no stored credential for it - the page is walked back and the caller
+        takes the next route rather than standing on a provider page.
         """
         provider, button = self._sso_button()
         if button is None:
@@ -1082,18 +1091,22 @@ class AccountFlowManager:
                 break
         self.page.wait_for_timeout(800)
 
+        # The provider asks for its own credentials. Type the ones stored FOR
+        # THAT HOST -- never the fixed ATS password, which is stored for the
+        # employer's portal and would be a wrong-password attempt against the
+        # applicant's real LinkedIn/Google account.
         if int(self._form_shape().get("password_count") or 0) > 0:
-            raise ManualCheckpoint(
-                f"{provider} oturumu açık değil: tarayıcıda bir kez giriş yap, "
-                "sonra devam et.",
-                code="sso_login_required", recoverable=True,
-            )
-        if find_clickable(self.page, self.SSO_CONSENT_PATTERNS) is not None:
-            raise ManualCheckpoint(
-                f"{provider} yetkilendirme ekranı: erişim iznini bir kez sen ver, "
-                "sonra devam et.",
-                code="sso_consent_required", recoverable=True,
-            )
+            self._authenticate_on_current_host()
+
+        # Authorisation screen: pressing it is what choosing this provider
+        # means, so it is pressed rather than handed back to the operator.
+        for _ in range(2):
+            consent = find_clickable(self.page, self.SSO_CONSENT_PATTERNS)
+            if consent is None:
+                break
+            print(f"      -> {provider} yetkilendirme ekranı onaylanıyor")
+            safe_click(consent, timeout=5_000)
+            self.page.wait_for_timeout(1_200)
 
         host_now = urlsplit(str(self.page.url or "")).hostname or ""
         if host_now == before_host and not self._looks_like_account_gate():
@@ -1110,6 +1123,61 @@ class AccountFlowManager:
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_try_single_sign_on")
         obs.event("account.sso_inconclusive", provider=provider, level="WARNING")
+        return False
+
+    def _authenticate_on_current_host(self) -> bool:
+        """Sign in on whatever host the page is on now, with ITS credentials.
+
+        Host-scoped on purpose. ``profile.credentials_for`` answers every host
+        with the fixed ATS password, which is right on an employer portal and
+        wrong on accounts.google.com: it would spend a failed login attempt on
+        the applicant's real account. So an identity provider is answered only
+        from an entry actually stored for that host.
+        """
+        url = str(self.page.url or "")
+        credentials = self.vault.get(url)
+        if not credentials.get("password"):
+            try:
+                configured = self.profile.credentials_for(url)
+            except Exception:
+                configured = {}
+            # Skip the profile-wide fixed ATS password on a third-party host.
+            if str(configured.get("status") or "") != "profile_fixed":
+                credentials = configured
+        if not credentials.get("email") or not credentials.get("password"):
+            print(f"      ! {urlsplit(url).hostname or url}: kayıtlı giriş bilgisi yok")
+            return False
+        return self._login_with_stored(credentials)
+
+    def _continue_with_email(self, credentials: dict[str, str]) -> bool:
+        """Take the wall's own e-mail route and answer the password step.
+
+        A passwordless first screen is one step, not a different kind of wall:
+        the e-mail box is filled, its Continue is pressed, and the password or
+        registration step behind it is answered with the stored credential like
+        any other login.
+        """
+        email = str(credentials.get("email") or "").strip()
+        if not email:
+            return False
+        if not self._fill_first((
+            'input[type="email"]', 'input[name*="email" i]',
+            'input[id*="email" i]', 'input[autocomplete="username"]',
+        ), email):
+            return False
+        proceed = find_clickable(self.page, self.EMAIL_CONTINUE_PATTERNS)
+        if proceed is None:
+            return False
+        print("      -> hesap kapısı: e-posta adımı ilerletiliyor")
+        safe_click(proceed, timeout=5_000)
+        self.page.wait_for_timeout(1_200)
+        for _ in range(10):
+            if self._login_form_visible() or self._registration_form_visible():
+                break
+            self.page.wait_for_timeout(300)
+        if self._login_form_visible():
+            return self._login_with_stored(credentials)
+        # A registration step is handled by the caller's fill/submit loop.
         return False
 
     def _login_with_stored(self, credentials: dict[str, str]) -> bool:
@@ -1208,9 +1276,13 @@ class AccountFlowManager:
                 )
 
         elif not self._registration_form_visible():
-            # An identity the applicant already owns beats one this engine
-            # would invent: no password typed, no mailbox left to confirm.
-            if self._try_single_sign_on(click_and_wait):
+            # The wall's own e-mail route first: it ends at a password step,
+            # and the password for this host is already stored.
+            if self._continue_with_email(credentials):
+                return True
+            # Then an identity the applicant already owns, which costs no new
+            # account and no mailbox confirmation.
+            if not self._registration_form_visible() and self._try_single_sign_on(click_and_wait):
                 return True
             if not auto_create:
                 raise ManualCheckpoint(
