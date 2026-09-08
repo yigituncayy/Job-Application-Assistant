@@ -41,6 +41,10 @@ def applies(run: Any) -> bool:
         run.page_type in {"account_login", "google_oauth"}
         or run.next_action in {"handle_account", "google_oauth", "login"}
         or run.state.passwords > 0
+        # A wall without a password box is still a wall. `state.account_gate`
+        # requires the page to hold no application at all, so a careers page
+        # with a Sign in link in its header still does not reach AccountFlow.
+        or run.state.account_gate
     )
 
 
@@ -71,7 +75,7 @@ def execute(run: Any) -> PhaseResult:
     # before the first field fill and look like a frozen process.
     structural_account_gate = False
     should_structural_account_probe = bool(
-        account_state or run.state.passwords > 0
+        account_state or run.state.passwords > 0 or run.state.account_gate
     ) and not mixed_surface
     if should_structural_account_probe:
         _account_probe_t0 = time.perf_counter()

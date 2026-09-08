@@ -5,6 +5,8 @@ from typing import Callable
 
 from playwright.sync_api import Page
 
+from urllib.parse import urlsplit
+
 from .credential_vault import CredentialVault
 from .dom_utils import find_clickable, page_text, safe_click
 from .exceptions import ManualCheckpoint
@@ -72,6 +74,38 @@ class AccountFlowManager:
         r"\bzarejestruj\b", r"vytvo[rř]it\b.{0,24}\b[uú][cč]et",
         r"hesap\b.{0,24}\bolu[sş]tur", r"olu[sş]tur\b.{0,24}\bhesap",
         r"\bkay[iı]t ol\b", r"\b[uü]ye ol\b",
+    )
+
+    #: SIGNING IN AS THE APPLICANT ALREADY IS, INSTEAD OF INVENTING A PERSON.
+    #:
+    #: A wall that offers "Continue with LinkedIn" is asking for an identity
+    #: the applicant already has in this very browser - the same profile the
+    #: Easy Apply engine runs in. Taking it means no password is typed, no
+    #: account is created against a mailbox that must then confirm it, and the
+    #: employer sees the applicant's real professional identity.
+    #:
+    #: LinkedIn first for exactly that reason, then the two mail providers.
+    SSO_PROVIDERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("LinkedIn", (
+            r"(?:continue|sign ?in|sign ?up|log ?in|connect|weiter|doorgaan|devam)\b.{0,16}\blinkedin\b",
+            r"^\s*linkedin\s*$",
+        )),
+        ("Google", (
+            r"(?:continue|sign ?in|sign ?up|log ?in|connect|weiter|doorgaan|devam)\b.{0,16}\bgoogle\b",
+            r"^\s*google\s*$",
+        )),
+        ("Microsoft", (
+            r"(?:continue|sign ?in|sign ?up|log ?in|connect|weiter|doorgaan|devam)\b.{0,16}\bmicrosoft\b",
+            r"^\s*microsoft(?: sso)?\s*$",
+        )),
+    )
+
+    #: Controls that GRANT something on the applicant's behalf. Pressing one is
+    #: a decision about access to their LinkedIn/Google account, so the run
+    #: stops and the person makes it once; every later application reuses it.
+    SSO_CONSENT_PATTERNS = (
+        r"^\s*allow\s*$", r"^\s*authori[sz]e\s*$", r"^\s*accept\s*$",
+        r"^\s*continue as\b", r"^\s*zulassen\s*$", r"^\s*izin ver\s*$",
     )
 
     LOGIN_PATTERNS = (
@@ -234,7 +268,10 @@ class AccountFlowManager:
         # `_login_form_visible()` recognises it the moment a password field
         # appears, which is the honest signal.
         if guest is None and create is None:
-            return False
+            # An SSO-only wall ("Continue with Google" and nothing else) offers
+            # no create link to find, and it is still a wall.
+            if self._sso_button()[1] is None:
+                return False
         try:
             visible_inputs = self.page.locator(
                 'input:not([type="hidden"]):visible, select:visible, textarea:visible'
@@ -1009,6 +1046,72 @@ class AccountFlowManager:
             'input[name*="last" i]', 'input[id*="last" i]', 'input[autocomplete="family-name"]'
         ), str(personal.get("last_name") or ""))
 
+    def _sso_button(self):
+        """The first provider button on this wall, in preference order."""
+        for provider, patterns in self.SSO_PROVIDERS:
+            button = find_clickable(self.page, patterns)
+            if button is not None:
+                return provider, button
+        return "", None
+
+    def _try_single_sign_on(self, click_and_wait: Callable | None = None) -> bool:
+        """Walk through a provider the applicant is already signed in to.
+
+        Returns True only when the wall is gone afterwards. Two situations stop
+        the run instead of guessing: the provider asks for a password, which
+        this engine never types, and an authorisation screen, which grants a
+        stranger access to the applicant's account and is theirs to approve.
+        Both are recoverable - the person acts once in the open browser and the
+        run continues from the same page.
+        """
+        provider, button = self._sso_button()
+        if button is None:
+            return False
+
+        before = str(self.page.url or "")
+        before_host = urlsplit(before).hostname or ""
+        print(f"      -> hesap kapısı: {provider} oturumu deneniyor")
+        obs.event("account.sso_attempt", provider=provider, url=before[:200])
+        if click_and_wait is not None:
+            click_and_wait(button, f"continue with {provider}")
+        else:
+            safe_click(button, timeout=5_000)
+        for _ in range(20):
+            self.page.wait_for_timeout(400)
+            if (urlsplit(str(self.page.url or "")).hostname or "") != before_host:
+                break
+        self.page.wait_for_timeout(800)
+
+        if int(self._form_shape().get("password_count") or 0) > 0:
+            raise ManualCheckpoint(
+                f"{provider} oturumu açık değil: tarayıcıda bir kez giriş yap, "
+                "sonra devam et.",
+                code="sso_login_required", recoverable=True,
+            )
+        if find_clickable(self.page, self.SSO_CONSENT_PATTERNS) is not None:
+            raise ManualCheckpoint(
+                f"{provider} yetkilendirme ekranı: erişim iznini bir kez sen ver, "
+                "sonra devam et.",
+                code="sso_consent_required", recoverable=True,
+            )
+
+        host_now = urlsplit(str(self.page.url or "")).hostname or ""
+        if host_now == before_host and not self._looks_like_account_gate():
+            print(f"      -> {provider} oturumu ile hesap kapısı geçildi")
+            obs.event("account.sso_passed", provider=provider)
+            return True
+
+        # Neither through nor stopped: do not leave the run standing on a
+        # provider page, where the next phase would look for an application.
+        if host_now != before_host:
+            try:
+                self.page.go_back(wait_until="domcontentloaded", timeout=8_000)
+                self.page.wait_for_timeout(600)
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_try_single_sign_on")
+        obs.event("account.sso_inconclusive", provider=provider, level="WARNING")
+        return False
+
     def _login_with_stored(self, credentials: dict[str, str]) -> bool:
         if not credentials:
             return False
@@ -1105,6 +1208,10 @@ class AccountFlowManager:
                 )
 
         elif not self._registration_form_visible():
+            # An identity the applicant already owns beats one this engine
+            # would invent: no password typed, no mailbox left to confirm.
+            if self._try_single_sign_on(click_and_wait):
+                return True
             if not auto_create:
                 raise ManualCheckpoint(
                     "Bu site hesap oluşturmayı zorunlu tutuyor.",

@@ -386,6 +386,43 @@ def decoy_regexes() -> tuple[str, ...]:
     )
 
 
+#: THE SAME WORDS, ON THE ONE PAGE WHERE THEY ARE THE WAY IN.
+#:
+#: Sign in / Sign up / Continue with Google are decoys on a job advert: the
+#: application is elsewhere on that page and these lead away from it. On an
+#: authentication wall reached by pressing Apply they are the only forward
+#: control there is, and refusing them there is how a run ends with
+#: application_entry_not_found while the way in sits on screen.
+#:
+#: So the vocabulary stays one list and the CALLER supplies the page: this
+#: predicate only says "this label is account machinery", never whether
+#: pressing it is right. `ats.flow.state.is_account_wall` decides that.
+ACCOUNT_ACTION_WORDS: tuple[str, ...] = (
+    "sign in", "signin", "sign up", "signup", "log in", "login", "register",
+    "registration", "create account", "create an account", "create profile",
+    "new user", "continue with", "sign in with", "sign up with", "log in with",
+    "anmelden", "einloggen", "registrieren", "konto erstellen", "weiter mit",
+    "se connecter", "s'inscrire", "creer un compte", "créer un compte",
+    "inloggen", "registreren", "account aanmaken", "doorgaan met",
+    "accedi", "registrati", "iniciar sesion", "iniciar sesión", "registrarse",
+    "crear cuenta", "kayit ol", "kayıt ol", "uye ol", "üye ol",
+    "hesap olustur", "hesap oluştur", "giris yap", "giriş yap",
+)
+
+
+def is_account_action(label: str) -> bool:
+    """Is this control account machinery (sign in, register, SSO provider)?"""
+    probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
+    if not probe:
+        return False
+    if any(word in probe for word in ACCOUNT_ACTION_WORDS):
+        return True
+    return probe in {
+        "google", "microsoft", "microsoft sso", "linkedin", "apple",
+        "facebook", "okta", "sso", "single sign-on", "single sign on",
+    }
+
+
 def is_decoy(label: str) -> bool:
     probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
     if is_third_party_apply(probe):

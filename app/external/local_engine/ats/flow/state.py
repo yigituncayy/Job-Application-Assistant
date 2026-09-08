@@ -19,6 +19,7 @@ Nothing here clicks, waits or repairs.  Observation only.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
@@ -28,6 +29,49 @@ from ...probe import (
     mixed_application_surface,
     scan_application_starters,
 )
+
+#: An address that says the page IS the authentication step, not a page that
+#: merely links to one. Kept to path segments: a job URL with "login" inside a
+#: query string is still a job URL.
+_AUTH_URL_RX = re.compile(
+    r"/(?:auth|authentication|login|log-in|signin|sign-in|signup|sign-up|"
+    r"register|registration|account/(?:login|signin|register)|sso|oauth|"
+    r"anmelden|registrieren|connexion|inloggen)(?:[/?#]|$)",
+    re.I,
+)
+
+
+def is_account_wall(census: dict[str, Any], url: str, mixed_surface: bool) -> bool:
+    """Is this surface an account wall rather than an application?
+
+    One owner for the rule, because two callers need it from different places:
+    the flow state below, and the supervisor's target check, which must stop
+    refusing "Sign up" as a decoy on the one page where it is the way in.
+    """
+    if mixed_surface:
+        return False
+    passwords = int(census.get("password_count") or 0)
+    account_words = bool(census.get("account_words"))
+    if passwords > 0 and account_words:
+        return True
+    authentication_surface = (
+        bool(_AUTH_URL_RX.search(str(url or "")))
+        or int(census.get("sso_actions") or 0) > 0
+        or passwords > 0
+    )
+    # MEASURED ON THE LIVE WALL: an e-mail box is a STRONG application marker,
+    # because on every other page it is one. Requiring zero strong markers here
+    # made the emagine wall - 1 field, 4 provider buttons, no form - read as an
+    # application surface and the gate stayed shut.
+    #
+    # What no ATS application has is this shape: at most a couple of controls,
+    # nothing to upload, and no control that carries the form forward.
+    no_application_here = (
+        int(census.get("file_count") or 0) == 0
+        and int(census.get("field_count") or 0) <= 3
+        and int(census.get("transition_actions") or 0) == 0
+    )
+    return authentication_surface and account_words and no_application_here
 
 
 @dataclass
@@ -58,6 +102,9 @@ class PageState:
     #: A final Submit has already been attempted.
     submitted_once: bool = False
 
+    #: Provider buttons ("Continue with Google") on the current surface.
+    sso_actions: int = 0
+
     #: Set by the phase that owns the page once AI has classified it.
     supervisor: dict[str, Any] = field(default_factory=dict)
 
@@ -69,14 +116,44 @@ class PageState:
     # ------------------------------------------------------------------
 
     @property
+    def auth_url(self) -> bool:
+        """Does the address itself say this is the authentication surface?"""
+        return bool(_AUTH_URL_RX.search(str(self.url or "")))
+
+    @property
     def account_gate(self) -> bool:
-        """Password controls AND account wording, and no application beside them.
+        """An account wall, with or without a password box on it.
 
         A password box on a page that also shows resume, address or salary is a
         combined registration+application surface (SuccessFactors does this),
         and handing the whole page to AccountFlow there loses the application.
+
+        THE PASSWORD BOX WAS NEVER THE DEFINITION.
+
+        Modern portals authenticate without one on the first screen: emagine
+        answers Apply with Google / Microsoft SSO / LinkedIn buttons, an e-mail
+        field and a Sign up link. Requiring `passwords > 0` made that page "not
+        a gate", so AccountFlow was never asked, the supervisor's correct
+        answer ("Sign up") was refused as a decoy, and the run stopped with the
+        way in visible on screen.
+
+        What actually distinguishes a wall from a careers page with a Sign in
+        link in its header is the rest of the page: a wall has no application
+        on it. Both halves are required here, which is why a header link on a
+        page full of application controls still is not a gate.
         """
-        return self.passwords > 0 and self.account_words and not self.mixed_surface
+        return is_account_wall(
+            {
+                "password_count": self.passwords,
+                "account_words": self.account_words,
+                "sso_actions": self.sso_actions,
+                "strong_application_markers": self.strong_markers,
+                "file_count": self.files,
+                "field_count": self.fields,
+            },
+            self.url,
+            self.mixed_surface,
+        )
 
     @property
     def form_is_ready(self) -> bool:
@@ -107,6 +184,7 @@ class PageState:
             f"fields={self.fields} strong={self.strong_markers} "
             f"markers={self.markers} files={self.files} "
             f"transitions={self.transitions} shadow={self.shadow_fields} "
+            f"sso={self.sso_actions} "
             f"account_gate={self.account_gate} form_ready={self.form_is_ready}"
         )
 
@@ -151,7 +229,8 @@ def observe(
         passwords=int(census["password_count"]),
         transitions=int(census["transition_actions"]),
         shadow_fields=int(census["shadow_fields"]),
-        account_words=bool(census["account_gate"]),
+        account_words=bool(census["account_words"]),
+        sso_actions=int(census["sso_actions"]),
         mixed_surface=mixed_application_surface(adapter.page),
         starter_clicked=bool(starter_clicked),
         form_started=bool(form_started),

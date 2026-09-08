@@ -12,6 +12,7 @@ from ..action_words import (
     completed_state_alternation,
     decoy_alternation,
     final_alternation,
+    is_account_action,
     is_completed_state,
     is_decoy,
     is_next,
@@ -28,6 +29,7 @@ from ..probe import (
     mixed_application_surface,
 )
 from .flow import sequencer
+from .flow.state import is_account_wall
 from .flow.context import ApplicationRun
 from .flow.outcome import is_terminal
 from .... import obs
@@ -193,6 +195,21 @@ class GenericAdapter(ATSAdapter):
         self._last_starter_label = label
         return locator
 
+    def _page_is_account_wall(self) -> bool:
+        """Is the live page an authentication wall with no application on it?
+
+        The rule lives in ``flow.state`` so the phase gate and this veto
+        exception can never drift apart; only the reading is done here.
+        """
+        try:
+            return is_account_wall(
+                control_census(self.page),
+                str(getattr(self.page, "url", "") or ""),
+                mixed_application_surface(self.page),
+            )
+        except Exception:
+            return False
+
     def find_supervisor_target_fast(self, target_text: str):
         """Bind Page-Supervisor text to a safe visible action outside site chrome."""
         wanted = re.sub(r"\s+", " ", str(target_text or "")).strip()
@@ -210,9 +227,21 @@ class GenericAdapter(ATSAdapter):
         # posting, where Apply is clicked again -- a loop that ran three times
         # in ninety seconds without filling a field. A decoy target is refused
         # here rather than clicked and regretted.
-        if is_decoy(wanted):
+        # ACCOUNT WORDS ARE A DECOY EVERYWHERE EXCEPT ON THE WALL.
+        #
+        # emagine answers Apply with "Sign in to your profile" and the
+        # supervisor read it correctly: target='Sign up'. The blanket decoy
+        # veto refused it, generic recovery re-analysed the same page twice,
+        # and the run ended in application_entry_not_found with the only way
+        # forward on screen. The vocabulary was not wrong - the page was
+        # missing from the decision.
+        account_wall = is_account_action(wanted) and self._page_is_account_wall()
+        if is_decoy(wanted) and not account_wall:
             print(f"      [SUPERVISOR] hedef reddedildi (çıkmaz yol): {wanted[:60]}")
             return None
+        if account_wall:
+            print(f"      [SUPERVISOR] hesap kapısı hedefi kabul edildi: {wanted[:60]}")
+            obs.event("supervisor.account_wall_target", target=wanted[:120])
         # THE SITE'S OWN NAVIGATION IS NOT THIS APPLICATION'S BUTTON.
         #
         # On Workday the supervisor answered "Search for Jobs" -- the header
@@ -236,7 +265,7 @@ class GenericAdapter(ATSAdapter):
         try:
             meta = self.page.evaluate(
                 r"""
-                wanted => {
+                ([wanted, allowAccount]) => {
                   document.querySelectorAll('[data-eaa-supervisor-v68]')
                     .forEach(el=>el.removeAttribute('data-eaa-supervisor-v68'));
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
@@ -247,7 +276,9 @@ class GenericAdapter(ATSAdapter):
                     return r.width>32 && r.height>18 && st.display!=='none'
                       && st.visibility!=='hidden' && !el.disabled;
                   };
-                  const bad=/(privacy|terms|legal|cookie|policy|job alert|share|sign in|log in|login)/i;
+                  const bad=allowAccount
+                    ? /(privacy|terms|legal|cookie|policy|job alert|share)/i
+                    : /(privacy|terms|legal|cookie|policy|job alert|share|sign in|log in|login)/i;
                   const w=norm(wanted);
                   let best=null,bestScore=-1;
                   for(const el of [...document.querySelectorAll('button,a[href],[role="button"],input[type="submit"],input[type="button"]')].filter(visible)){
@@ -266,7 +297,7 @@ class GenericAdapter(ATSAdapter):
                   return true;
                 }
                 """,
-                wanted,
+                [wanted, account_wall],
             )
             if meta:
                 loc=self.page.locator('[data-eaa-supervisor-v68="1"]').first

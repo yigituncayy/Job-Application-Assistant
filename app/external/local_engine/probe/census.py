@@ -32,6 +32,8 @@ EMPTY_CENSUS: dict[str, Any] = {
     "strong_application_markers": 0,
     "transition_actions": 0,
     "account_gate": False,
+    "account_words": False,
+    "sso_actions": 0,
     "shadow_fields": 0,
 }
 
@@ -55,8 +57,24 @@ _CENSUS_JS = (
       }
       const body = E.deepText(9000).toLowerCase();
       const accountWords =
-        /\b(sign in|log in|login|create account|register account|account password|forgot password)\b/
+        /\b(sign in|sign up|signup|log in|login|create (?:an )?account|register account|account password|forgot password|have an account|anmelden|registrieren|konto erstellen|se connecter|inloggen|kay[iı]t ol)\b/
           .test(body);
+      // A MODERN AUTH WALL HAS NO PASSWORD BOX ON IT.
+      //
+      // portal.emagine.org answered Apply with "Sign in to your profile":
+      // Google / Microsoft SSO / LinkedIn buttons, an e-mail field and a Sign
+      // up link. Zero password controls, so every account check in the engine
+      // read the page as "not a gate", the supervisor's correct answer ("Sign
+      // up") was refused as a decoy, and the run died on
+      // application_entry_not_found with the way in on screen.
+      //
+      // The provider buttons are the signal these pages do have: an auth verb
+      // plus somebody else's name, or the provider name standing alone.
+      const ssoRx = /^(?:continue|proceed|sign ?in|sign ?up|log ?in|connect|weiter|anmelden|registrieren|doorgaan|continuar|continuer|accedi|devam)\b.{0,16}\b(?:with|mit|met|con|avec|using|via|ile)\b|^(?:google|microsoft(?: sso)?|linkedin|apple|facebook|okta|single sign[- ]?on|sso)$/i;
+      const ssoActions = E.deepQueryAll(ACTIONS)
+        .filter(el => E.visible(el))
+        .filter(el => ssoRx.test(E.actionText(el)))
+        .length;
       const transitionRx = /^(?:next(?:\s+step)?|continue|save\s*(?:and|&)\s*(?:continue|next)|proceed|review(?:\s+application)?|submit(?:\s+(?:application|answers?|responses?))?|submit\s+(?:my|your|this)\s+application|send(?:\s+(?:my|your|this))?\s+application|finish|confirm\s+and\s+submit|complete(?:\s+(?:application|profile))?|complete\s+and\s+submit|finali[sz]e\s+application|done)$/i;
       const transitions = E.deepQueryAll(ACTIONS)
         .filter(el => E.visible(el) && E.enabled(el))
@@ -70,6 +88,8 @@ _CENSUS_JS = (
         strong_application_markers: strong,
         transition_actions: transitions,
         account_gate: passwords > 0 && accountWords,
+        account_words: accountWords,
+        sso_actions: ssoActions,
         shadow_fields: shadow,
       };
     }
