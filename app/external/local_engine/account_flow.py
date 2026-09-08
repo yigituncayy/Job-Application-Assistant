@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import Callable
 
 from playwright.sync_api import Page
@@ -8,7 +9,9 @@ from playwright.sync_api import Page
 from urllib.parse import urlsplit
 
 from .credential_vault import CredentialVault
+from .email_code import fetch_verification_code
 from .dom_utils import find_clickable, page_text, safe_click
+from .probe import control_census
 from .exceptions import ManualCheckpoint
 from .utils import find_option, normalize_text
 from ... import obs
@@ -76,45 +79,18 @@ class AccountFlowManager:
         r"\bkay[iı]t ol\b", r"\b[uü]ye ol\b",
     )
 
-    #: SIGNING IN AS THE APPLICANT ALREADY IS, INSTEAD OF INVENTING A PERSON.
-    #:
-    #: A wall that offers "Continue with LinkedIn" is asking for an identity
-    #: the applicant already has in this very browser - the same profile the
-    #: Easy Apply engine runs in. Taking it means no password is typed, no
-    #: account is created against a mailbox that must then confirm it, and the
-    #: employer sees the applicant's real professional identity.
-    #:
-    #: LinkedIn first for exactly that reason, then the two mail providers.
-    SSO_PROVIDERS: tuple[tuple[str, tuple[str, ...]], ...] = (
-        ("LinkedIn", (
-            r"(?:continue|sign ?in|sign ?up|log ?in|connect|weiter|doorgaan|devam)\b.{0,16}\blinkedin\b",
-            r"^\s*linkedin\s*$",
-        )),
-        ("Google", (
-            r"(?:continue|sign ?in|sign ?up|log ?in|connect|weiter|doorgaan|devam)\b.{0,16}\bgoogle\b",
-            r"^\s*google\s*$",
-        )),
-        ("Microsoft", (
-            r"(?:continue|sign ?in|sign ?up|log ?in|connect|weiter|doorgaan|devam)\b.{0,16}\bmicrosoft\b",
-            r"^\s*microsoft(?: sso)?\s*$",
-        )),
-    )
-
-    #: The provider's "yes, let this site see my profile" button. Pressing it
-    #: is the whole point of choosing that provider, so it is pressed.
-    SSO_CONSENT_PATTERNS = (
-        r"^\s*allow\s*$", r"^\s*authori[sz]e\s*$", r"^\s*accept\s*$",
-        r"^\s*continue as\b", r"^\s*zulassen\s*$", r"^\s*izin ver\s*$",
-    )
-
-    #: The forward control of an e-mail-first wall. Deliberately narrow: a bare
-    #: "Continue" that carries an e-mail box, not any continue on the page.
+    #: The forward control of an e-mail-first wall, on the way in and on the
+    #: way to registering. Measured on the live portal: its sign-in screen says
+    #: "Continue with email" and its sign-up screen says "Sign up with email",
+    #: so both shapes belong here. Deliberately anchored - a bare "Continue"
+    #: elsewhere on the page is not this button.
     EMAIL_CONTINUE_PATTERNS = (
-        r"^\s*continue with e-?mail\s*$", r"^\s*continue with email\s*$",
+        r"^\s*(?:continue|proceed|sign ?up|sign ?in|log ?in|register)\s+with\s+e-?mail\s*$",
+        r"^\s*e-?mail\s+ile\s+(?:devam|kay[iı]t)\s*$",
         r"^\s*continue\s*$", r"^\s*next\s*$", r"^\s*proceed\s*$",
         r"^\s*weiter\s*$", r"^\s*doorgaan\s*$", r"^\s*continuer\s*$",
         r"^\s*continuar\s*$", r"^\s*devam\s*$", r"^\s*devam et\s*$",
-        r"e-?posta ile devam",
+        r"^\s*mit e-?mail (?:fortfahren|registrieren)\s*$",
     )
 
     LOGIN_PATTERNS = (
@@ -277,10 +253,7 @@ class AccountFlowManager:
         # `_login_form_visible()` recognises it the moment a password field
         # appears, which is the honest signal.
         if guest is None and create is None:
-            # An SSO-only wall ("Continue with Google" and nothing else) offers
-            # no create link to find, and it is still a wall.
-            if self._sso_button()[1] is None:
-                return False
+            return False
         try:
             visible_inputs = self.page.locator(
                 'input:not([type="hidden"]):visible, select:visible, textarea:visible'
@@ -1055,109 +1028,118 @@ class AccountFlowManager:
             'input[name*="last" i]', 'input[id*="last" i]', 'input[autocomplete="family-name"]'
         ), str(personal.get("last_name") or ""))
 
-    def _sso_button(self):
-        """The first provider button on this wall, in preference order."""
-        for provider, patterns in self.SSO_PROVIDERS:
-            button = find_clickable(self.page, patterns)
-            if button is not None:
-                return provider, button
-        return "", None
+    #: The "type the code we mailed you" step. Its inputs are usually one box
+    #: per digit with no useful name, so the shape counts as much as the words.
+    VERIFY_URL_RX = re.compile(
+        r"/(?:verification|verify|confirm|otp|code)(?:[/?#]|$)", re.I
+    )
+    VERIFY_SUBMIT_PATTERNS = (
+        r"^\s*verify\s*$", r"^\s*confirm\s*$", r"^\s*continue\s*$",
+        r"^\s*submit\s*$", r"^\s*next\s*$", r"^\s*doğrula\s*$", r"^\s*dogrula\s*$",
+        r"^\s*onayla\s*$", r"^\s*best[aä]tigen\s*$", r"^\s*bevestigen\s*$",
+    )
 
-    def _try_single_sign_on(self, click_and_wait: Callable | None = None) -> bool:
-        """Walk through a provider the applicant is already signed in to.
+    def _page_is_fillable_form(self) -> bool:
+        """The wall is behind us and what stands here is a form to fill.
 
-        Returns True only when the wall is gone afterwards. A password prompt
-        is answered from the credential stored for THAT host, and an
-        authorisation screen is confirmed: both are part of walking through the
-        provider, not reasons to stop. When the provider cannot be completed -
-        no stored credential for it - the page is walked back and the caller
-        takes the next route rather than standing on a provider page.
+        Measured on the live portal: after the mailed code, emagine shows
+        Country / First name / Last name as Angular Material controls whose
+        inputs carry no name, id or placeholder at all. No selector-based
+        registration filler can answer that page - the form engine can, because
+        it reads labels from the composed tree. So the gate's job ends here and
+        it says so, instead of reporting that registration failed.
         """
-        provider, button = self._sso_button()
-        if button is None:
+        try:
+            census = control_census(self.page)
+        except Exception:
+            return False
+        return (
+            int(census.get("field_count") or 0) >= 2
+            and int(census.get("password_count") or 0) == 0
+            and not bool(census.get("account_words"))
+        )
+
+    def _verification_inputs(self) -> list:
+        """The code boxes on this page, in order, or an empty list."""
+        try:
+            handles = self.page.query_selector_all(
+                'input[type="text"], input[type="tel"], input[type="number"], '
+                'input[inputmode="numeric"], input[name*="code" i], '
+                'input[id*="code" i], input[id*="otp" i], input[name*="otp" i], '
+                'input[autocomplete="one-time-code"]'
+            )
+        except Exception:
+            return []
+        visible = []
+        for handle in handles:
+            try:
+                if handle.is_visible() and handle.is_enabled():
+                    visible.append(handle)
+            except Exception:
+                continue
+        return visible
+
+    def _verification_step_visible(self) -> bool:
+        if not self.VERIFY_URL_RX.search(str(self.page.url or "")):
+            # A code step can also appear in place, without its own address.
+            boxes = self._verification_inputs()
+            if len(boxes) < 4:
+                return False
+            return int(self._form_shape().get("password_count") or 0) == 0
+        return bool(self._verification_inputs())
+
+    def _clear_verification_step(self, since: float) -> bool:
+        """Read the mailed code and type it. The mailbox is only ever read.
+
+        This is the last step of creating an account by e-mail, not an extra
+        feature: emagine answers "Sign up with email" with six empty boxes and
+        nothing else, so a run that cannot type a code cannot finish the
+        account it just started.
+        """
+        if not self._verification_step_visible():
+            return False
+        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        parts = [piece for piece in host.split(".") if piece not in {"www", "portal", "com", "org", "net", "io"}]
+        senders = [host, ".".join(host.split(".")[-2:])] + parts[:1]
+        code = fetch_verification_code([s for s in senders if s], since=since)
+        if not code:
             return False
 
-        before = str(self.page.url or "")
-        before_host = urlsplit(before).hostname or ""
-        print(f"      -> hesap kapısı: {provider} oturumu deneniyor")
-        obs.event("account.sso_attempt", provider=provider, url=before[:200])
-        if click_and_wait is not None:
-            click_and_wait(button, f"continue with {provider}")
-        else:
-            safe_click(button, timeout=5_000)
-        for _ in range(20):
+        boxes = self._verification_inputs()
+        if not boxes:
+            return False
+        try:
+            boxes[0].click()
+            if len(boxes) >= len(code):
+                # One box per digit: type through the keyboard so the widget's
+                # own focus-advance logic runs, exactly as a person's would.
+                self.page.keyboard.type(code, delay=60)
+            else:
+                boxes[0].fill(code)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_clear_verification_step")
+            return False
+        self.page.wait_for_timeout(900)
+
+        submit = find_clickable(self.page, self.VERIFY_SUBMIT_PATTERNS, prefer_bottom=True)
+        if submit is not None:
+            safe_click(submit, timeout=5_000)
+        for _ in range(15):
             self.page.wait_for_timeout(400)
-            if (urlsplit(str(self.page.url or "")).hostname or "") != before_host:
-                break
-        self.page.wait_for_timeout(800)
-
-        # The provider asks for its own credentials. Type the ones stored FOR
-        # THAT HOST -- never the fixed ATS password, which is stored for the
-        # employer's portal and would be a wrong-password attempt against the
-        # applicant's real LinkedIn/Google account.
-        if int(self._form_shape().get("password_count") or 0) > 0:
-            self._authenticate_on_current_host()
-
-        # Authorisation screen: pressing it is what choosing this provider
-        # means, so it is pressed rather than handed back to the operator.
-        for _ in range(2):
-            consent = find_clickable(self.page, self.SSO_CONSENT_PATTERNS)
-            if consent is None:
-                break
-            print(f"      -> {provider} yetkilendirme ekranı onaylanıyor")
-            safe_click(consent, timeout=5_000)
-            self.page.wait_for_timeout(1_200)
-
-        host_now = urlsplit(str(self.page.url or "")).hostname or ""
-        if host_now == before_host and not self._looks_like_account_gate():
-            print(f"      -> {provider} oturumu ile hesap kapısı geçildi")
-            obs.event("account.sso_passed", provider=provider)
-            return True
-
-        # Neither through nor stopped: do not leave the run standing on a
-        # provider page, where the next phase would look for an application.
-        if host_now != before_host:
-            try:
-                self.page.go_back(wait_until="domcontentloaded", timeout=8_000)
-                self.page.wait_for_timeout(600)
-            except Exception as _obs_exc:
-                obs.swallowed(_obs_exc, "_try_single_sign_on")
-        obs.event("account.sso_inconclusive", provider=provider, level="WARNING")
+            if not self._verification_step_visible():
+                print("      -> e-posta doğrulama adımı geçildi")
+                obs.event("account.email_code_accepted")
+                return True
+        print("      ! doğrulama kodu kabul edilmedi")
         return False
 
-    def _authenticate_on_current_host(self) -> bool:
-        """Sign in on whatever host the page is on now, with ITS credentials.
+    def _advance_email_step(self, email: str) -> bool:
+        """Fill the e-mail box and press the wall's own Continue, once.
 
-        Host-scoped on purpose. ``profile.credentials_for`` answers every host
-        with the fixed ATS password, which is right on an employer portal and
-        wrong on accounts.google.com: it would spend a failed login attempt on
-        the applicant's real account. So an identity provider is answered only
-        from an entry actually stored for that host.
+        Both halves of the flow need this: logging in starts here, and on a
+        portal whose sign-up is also e-mail-first, so does registering.
         """
-        url = str(self.page.url or "")
-        credentials = self.vault.get(url)
-        if not credentials.get("password"):
-            try:
-                configured = self.profile.credentials_for(url)
-            except Exception:
-                configured = {}
-            # Skip the profile-wide fixed ATS password on a third-party host.
-            if str(configured.get("status") or "") != "profile_fixed":
-                credentials = configured
-        if not credentials.get("email") or not credentials.get("password"):
-            print(f"      ! {urlsplit(url).hostname or url}: kayıtlı giriş bilgisi yok")
-            return False
-        return self._login_with_stored(credentials)
-
-    def _continue_with_email(self, credentials: dict[str, str]) -> bool:
-        """Take the wall's own e-mail route and answer the password step.
-
-        A passwordless first screen is one step, not a different kind of wall:
-        the e-mail box is filled, its Continue is pressed, and the password or
-        registration step behind it is answered with the stored credential like
-        any other login.
-        """
-        email = str(credentials.get("email") or "").strip()
+        email = str(email or "").strip()
         if not email:
             return False
         if not self._fill_first((
@@ -1169,14 +1151,61 @@ class AccountFlowManager:
         if proceed is None:
             return False
         print("      -> hesap kapısı: e-posta adımı ilerletiliyor")
+        pressed_at = time.time()
         safe_click(proceed, timeout=5_000)
         self.page.wait_for_timeout(1_200)
         for _ in range(10):
-            if self._login_form_visible() or self._registration_form_visible():
+            if (
+                self._login_form_visible()
+                or self._registration_form_visible()
+                or self._verification_step_visible()
+            ):
                 break
             self.page.wait_for_timeout(300)
+        # A mailed code is part of this step, not a different kind of gate.
+        if self._verification_step_visible():
+            self._clear_verification_step(pressed_at)
+        return True
+
+    def _open_registration_form(
+        self, credentials: dict[str, str], click_and_wait: Callable | None = None
+    ) -> bool:
+        """Press Sign up / Register and reach the form behind it.
+
+        The link is only the first half on portals whose registration is also
+        e-mail-first: the fields appear one step later, so the same e-mail walk
+        is taken once more before this reports failure.
+        """
+        create_button = find_clickable(self.page, self.CREATE_PATTERNS)
+        if create_button is None:
+            return False
+        if click_and_wait is not None:
+            click_and_wait(create_button, "create account")
+        else:
+            safe_click(create_button, timeout=5_000)
+        if self._wait_for_registration_form(5.0):
+            return True
+        if self._advance_email_step(str(credentials.get("email") or "")):
+            if self._wait_for_registration_form(5.0):
+                return True
+        return self._registration_form_visible()
+
+    def _continue_with_email(self, credentials: dict[str, str]) -> bool:
+        """STEP 1 on a passwordless wall: try to log in with the stored account.
+
+        The e-mail box is filled, Continue is pressed, and whatever comes back
+        is answered: a password step with the stored password, an "unknown
+        e-mail" answer by giving up so the caller registers instead. Returning
+        False here is not a failure - it is the wall saying the applicant has
+        no account yet, which is exactly what step 2 is for.
+        """
+        if not self._advance_email_step(str(credentials.get("email") or "")):
+            return False
         if self._login_form_visible():
             return self._login_with_stored(credentials)
+        if any(marker in self._text() for marker in self.AUTH_FAILURE_MARKERS):
+            print("      -> bu e-posta ile hesap yok; hesap oluşturmaya geçiliyor")
+            return False
         # A registration step is handled by the caller's fill/submit loop.
         return False
 
@@ -1243,65 +1272,37 @@ class AccountFlowManager:
                 recoverable=False,
             )
 
-        # Registration form is already open: never bounce back through login.
-        if not self._registration_form_visible() and self._login_form_visible():
-            # One bounded login attempt avoids duplicate accounts when the user
-            # already registered this ATS previously.
-            if self._login_with_stored(credentials):
+        # THE WHOLE GATE IS TWO STEPS.
+        #
+        # STEP 1 - LOG IN with the stored account. A visible login form is
+        # answered directly; a passwordless wall is one step longer (e-mail,
+        # Continue, then the password step behind it) and ends in the same
+        # stored credential.
+        if not self._registration_form_visible():
+            if self._login_form_visible():
+                if self._login_with_stored(credentials):
+                    return True
+            elif self._continue_with_email(credentials):
                 return True
 
+        # STEP 2 - NO ACCOUNT HERE, SO MAKE ONE.
+        if not self._registration_form_visible():
             if not auto_create:
                 raise ManualCheckpoint(
                     "Bu site hesap oluşturmayı zorunlu tutuyor.",
                     code="account_required",
                     recoverable=False,
                 )
-
-            create_button = find_clickable(self.page, self.CREATE_PATTERNS)
-            if create_button is None:
+            if not self._open_registration_form(credentials, click_and_wait):
+                if self._page_is_fillable_form():
+                    print("      -> hesap adımı bitti; sayfa form motoruna devrediliyor")
+                    obs.event("account.handed_to_form_engine", url=str(self.page.url)[:200])
+                    return True
                 raise ManualCheckpoint(
-                    "Giriş başarısız ve Create account/Register bağlantısı bulunamadı.",
+                    "Giriş yapılamadı ve kayıt formu açılamadı.",
                     code="account_create_action_not_found",
                     recoverable=True,
                 )
-            if click_and_wait is not None:
-                click_and_wait(create_button, "create account")
-            else:
-                safe_click(create_button, timeout=5_000)
-            if not self._wait_for_registration_form(5.0):
-                raise ManualCheckpoint(
-                    "Create account tıklandı ancak kayıt formu açılmadı.",
-                    code="account_gate_unknown",
-                    recoverable=True,
-                )
-
-        elif not self._registration_form_visible():
-            # The wall's own e-mail route first: it ends at a password step,
-            # and the password for this host is already stored.
-            if self._continue_with_email(credentials):
-                return True
-            # Then an identity the applicant already owns, which costs no new
-            # account and no mailbox confirmation.
-            if not self._registration_form_visible() and self._try_single_sign_on(click_and_wait):
-                return True
-            if not auto_create:
-                raise ManualCheckpoint(
-                    "Bu site hesap oluşturmayı zorunlu tutuyor.",
-                    code="account_required",
-                    recoverable=False,
-                )
-            create_button = find_clickable(self.page, self.CREATE_PATTERNS)
-            if create_button is not None:
-                if click_and_wait is not None:
-                    click_and_wait(create_button, "create account")
-                else:
-                    safe_click(create_button, timeout=5_000)
-                if not self._wait_for_registration_form(5.0):
-                    raise ManualCheckpoint(
-                        "Hesap oluşturma formu açılmadı.",
-                        code="account_gate_unknown",
-                        recoverable=True,
-                    )
 
         if not self._registration_form_visible():
             return False
