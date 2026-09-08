@@ -319,8 +319,35 @@ class DropdownMixin(FormEngineConstants):
                   // same selectors and would win as the innermost node.
                   const speaking=matched.filter(el=>NS.rowText(el, 200));
                   const pool=speaking.length ? speaking : matched;
-                  const nodes=pool.filter(
-                    el=>!pool.some(other=>other!==el && el.contains(other))
+                  // A COMPONENT ROW OWNS WHAT IS INSIDE IT.
+                  //
+                  // A design system draws one option as a component with two
+                  // speaking children -- the country and its dial code -- and
+                  // both survive the filter above, so "innermost wins" split
+                  // an 18-row list into "Guadeloupe", "+ 590", "St Helena",
+                  // "+ 290"...: names and numbers as separate options, none of
+                  // them clickable and none of them matching "Türkiye + 90".
+                  // A custom element whose tag ends in -option/-item/-row IS
+                  // one option; everything inside it is part of that option.
+                  const isRow=el=>{
+                    const tag=el.tagName.toLowerCase();
+                    return tag.includes('-') && /-(option|item|row)$/.test(tag);
+                  };
+                  const rows=pool.filter(isRow);
+                  const insideRow=el=>rows.some(row=>{
+                    if(row===el) return false;
+                    if(row.contains && row.contains(el)) return true;
+                    let node=el;
+                    for(let d=0;node && d<6;d++){
+                      if(node===row) return true;
+                      const r=node.getRootNode?.();
+                      node=node.parentElement||((r && r.nodeType===11)?r.host:null);
+                    }
+                    return false;
+                  });
+                  const owned=pool.filter(el=>!insideRow(el));
+                  const nodes=owned.filter(
+                    el=>!owned.some(other=>other!==el && el.contains(other))
                   );
                   const out=[];
                   for(const node of nodes){
@@ -412,8 +439,35 @@ class DropdownMixin(FormEngineConstants):
                   // innermost node it made every row unclickable.
                   const speaking=matched.filter(el=>NS.rowText(el, 200));
                   const pool=speaking.length ? speaking : matched;
-                  const nodes=pool.filter(
-                    el=>!pool.some(other=>other!==el && el.contains(other))
+                  // A COMPONENT ROW OWNS WHAT IS INSIDE IT.
+                  //
+                  // A design system draws one option as a component with two
+                  // speaking children -- the country and its dial code -- and
+                  // both survive the filter above, so "innermost wins" split
+                  // an 18-row list into "Guadeloupe", "+ 590", "St Helena",
+                  // "+ 290"...: names and numbers as separate options, none of
+                  // them clickable and none of them matching "Türkiye + 90".
+                  // A custom element whose tag ends in -option/-item/-row IS
+                  // one option; everything inside it is part of that option.
+                  const isRow=el=>{
+                    const tag=el.tagName.toLowerCase();
+                    return tag.includes('-') && /-(option|item|row)$/.test(tag);
+                  };
+                  const rows=pool.filter(isRow);
+                  const insideRow=el=>rows.some(row=>{
+                    if(row===el) return false;
+                    if(row.contains && row.contains(el)) return true;
+                    let node=el;
+                    for(let d=0;node && d<6;d++){
+                      if(node===row) return true;
+                      const r=node.getRootNode?.();
+                      node=node.parentElement||((r && r.nodeType===11)?r.host:null);
+                    }
+                    return false;
+                  });
+                  const owned=pool.filter(el=>!insideRow(el));
+                  const nodes=owned.filter(
+                    el=>!owned.some(other=>other!==el && el.contains(other))
                   );
                   const w=norm(wanted);
                   const scored=nodes.map(el=>{

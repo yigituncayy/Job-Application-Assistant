@@ -652,11 +652,28 @@ class CountryAnswerMixin:
 
     def country_want(self, field) -> str:
         """"" unless this field is a country question; else what it wants."""
-        return country_question(
+        want = country_question(
             str(getattr(field, "label", "") or ""),
             str(getattr(field, "context_text", "") or "")[:400],
             list(getattr(field, "options", None) or []),
         )
+        if not want:
+            return ""
+        # THE CONTROL BESIDE THE PHONE BOX IS A DIAL PICKER.
+        #
+        # Greenhouse labels it "Country" and its 244 rows are not extracted
+        # until they are opened, so the words alone read it as a plain country
+        # question -- and the answer was then checked against the country NAME
+        # while the widget was displaying "+ 90", the correct answer, and the
+        # field was reported unanswerable. The engine's own structural dial
+        # detector already knows what this control is; it outranks the label.
+        if want != WANT_DIAL:
+            try:
+                if self._is_phone_dial_field_runtime(field):
+                    return WANT_DIAL
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "country_want.dial")
+        return want
 
     def country_for_field(self, field, want: str) -> Country | None:
         """Which country this particular question is about.
@@ -1105,26 +1122,142 @@ class CountryAnswerMixin:
             obs.swallowed(_obs_exc, "_country_live_options.visible")
             return []
 
+    #: Click the row that says this, wherever in the composed tree it lives.
+    _CLICK_ROW = r"""
+        (wanted) => {
+          const NS = window.__EAA;
+          const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+          const norm = v => clean(v).normalize('NFKD')
+            .replace(/[\u0300-\u036f]/g, '').toLowerCase();
+          const seen = el => {
+            const r = el.getBoundingClientRect();
+            return r.width > 1 && r.height > 1
+              && getComputedStyle(el).visibility !== 'hidden';
+          };
+          const rows = NS.deepQueryAll('[role=option],[role=menuitem]').concat(
+            NS.deepQueryAll('*').filter(el => {
+              const tag = el.tagName.toLowerCase();
+              return tag.includes('-') && /-(option|item|row)$/.test(tag);
+            })
+          ).filter(seen);
+          const w = norm(wanted);
+          const hit = rows.find(el => norm(NS.rowText(el, 200)) === w)
+            || rows.find(el => {
+              const t = norm(NS.rowText(el, 200));
+              return t && (t.includes(w) || w.includes(t));
+            });
+          if (!hit) return '';
+          hit.scrollIntoView({ block: 'center' });
+          hit.click();
+          return clean(NS.rowText(hit, 120)) || 'clicked';
+        }
+    """
+
     def _country_click_option(self, target, choice: str) -> bool:
+        """Commit one row, by whichever route this widget answers to.
+
+        The shared clicker scopes itself to the list container it can find near
+        the control. A design system that renders its panel in its own shadow
+        root, outside anything that looks like a listbox, defeats that scoping:
+        on a live SmartRecruiters phone picker it read "Turkey + 90" correctly
+        and then could not click it. Clicking the row where it actually is
+        costs one probe and is the same gesture a person makes.
+        """
         try:
-            return bool(self._click_visible_dropdown_choice(target, choice, [choice]))
+            if self._click_visible_dropdown_choice(target, choice, [choice]):
+                return True
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_country_click_option")
-            return False
+        try:
+            from ..probe import eval_deep
+
+            clicked = str(eval_deep(self.page, self._CLICK_ROW, choice, default="") or "")
+            if clicked:
+                obs.event("country.row_clicked_deep", row=clicked[:60])
+                return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_country_click_option.deep")
+        return False
+
+    #: The widget's own search box: the input that appears with the open panel
+    #: and takes the focus. It is a different element from the control this
+    #: engine extracted, and it is the one that filters the list.
+    _PANEL_SEARCH = r"""
+        () => {
+          const NS = window.__EAA;
+          const seen = el => {
+            const r = el.getBoundingClientRect();
+            return r.width > 1 && r.height > 1
+              && getComputedStyle(el).visibility !== 'hidden';
+          };
+          for (const stale of NS.deepQueryAll('[data-eaa-country-search]')) {
+            stale.removeAttribute('data-eaa-country-search');
+          }
+          const inputs = NS.deepQueryAll('input:not([type=hidden]),textarea').filter(seen);
+          const focused = inputs.find(el => {
+            const root = el.getRootNode();
+            return document.activeElement === el || (root && root.activeElement === el);
+          });
+          const named = inputs.find(el => /search|filter|ara\b/i.test(
+            (el.getAttribute('placeholder') || '') + ' ' + (el.getAttribute('aria-label') || '')
+          ));
+          const box = named || focused;
+          if (!box) return false;
+          box.setAttribute('data-eaa-country-search', '1');
+          return true;
+        }
+    """
+
+    def _country_panel_search_box(self):
+        """The open panel's own search input, when it has one."""
+        try:
+            from ..probe import eval_deep
+
+            if not eval_deep(self.page, self._PANEL_SEARCH, default=False):
+                return None
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_country_panel_search_box")
+            return None
+        box = self.page.locator("[data-eaa-country-search]").first
+        return box if box.count() else None
 
     def _country_type_and_pick(self, target, field, country: Country, want: str) -> bool:
-        """Open the control, type where the focus lands, click the row.
+        """Open the control once, then search it the way a person would.
 
-        These widgets layer two controls: the one extraction found and the
-        widget's OWN search box, which exists only while the list is open and
-        takes the focus when it opens. Keys go to the focused element, which is
-        the box a person types into.
+        THE PANEL IS A TOGGLE. Clicking the control again to try a second
+        spelling closes it, so every attempt after the first typed into a
+        control with no list open -- which is how a picker holding
+        "Türkiye + 90" was reported to have no matching row. It is opened once;
+        after that the search box is cleared and retyped.
         """
-        for term in search_terms(country, want=want):
+        opened = False
+        search = None
+        for index, term in enumerate(search_terms(country, want=want)):
             try:
-                target.click(timeout=4_000, force=True)
-                self.page.wait_for_timeout(320)
-                self.page.keyboard.type(term, delay=55)
+                if not opened:
+                    target.click(timeout=4_000, force=True)
+                    self.page.wait_for_timeout(340)
+                    opened = True
+                    search = self._country_panel_search_box()
+                if search is not None and search.count():
+                    # Its own box: clear it, then type. Real keys, because
+                    # these widgets query on keystrokes.
+                    try:
+                        search.fill("", timeout=2_500)
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_country_type_and_pick.clear")
+                    search.click(timeout=2_500)
+                    self.page.keyboard.type(term, delay=55)
+                else:
+                    if index:
+                        # No search box of its own: the control itself holds the
+                        # query, so replace what the last attempt left in it.
+                        try:
+                            self.page.keyboard.press("Control+A")
+                            self.page.keyboard.press("Backspace")
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "_country_type_and_pick.reset")
+                    self.page.keyboard.type(term, delay=55)
                 self.page.wait_for_timeout(650)
                 options = self._wait_for_real_dropdown_options(1800)
                 if not options:
@@ -1147,10 +1280,14 @@ class CountryAnswerMixin:
                     continue
                 if not self._country_click_option(target, choice):
                     continue
-                self.page.wait_for_timeout(350)
+                self.page.wait_for_timeout(380)
                 if self._country_committed(target, country, want):
                     return self._country_accept(field, country, want, choice, f"typed:{term}")
+                # The row was clicked and the control still does not show it:
+                # the panel may have reopened. Do not keep hammering it.
+                opened = False
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_country_type_and_pick")
+                opened = False
                 continue
         return False
