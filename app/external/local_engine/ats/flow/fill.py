@@ -62,7 +62,10 @@ def execute(run: Any) -> PhaseResult:
     # Legacy ATS history editors require a local Save/Add action before
     # the page-level Next arrow becomes usable. Handle that transition
     # and rescan on the next deterministic step.
-    if adapter.form.handle_structured_history():
+    if (
+        not getattr(adapter, "history_written_by_the_site", False)
+        and adapter.form.handle_structured_history()
+    ):
         print("      -> structured work/education history advanced")
         adapter.mark_progress()
         return restart("iş/eğitim geçmişi satırı kaydedildi")

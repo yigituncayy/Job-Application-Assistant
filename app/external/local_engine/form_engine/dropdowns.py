@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from .... import obs
 from ..utils import find_option
+from ..probe import eval_deep
 from ..utils import normalize_text
 from ..utils import semantic_search_terms
 from playwright.sync_api import Locator
@@ -114,9 +115,11 @@ class DropdownMixin(FormEngineConstants):
 
     def _visible_dropdown_option_texts(self) -> list[str]:
         try:
-            values = self._scope.evaluate(
+            values = eval_deep(
+                self._scope,
                 r"""
                 () => {
+                  const NS=window.__EAA;
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const visible=el=>{
                     if(!el) return false;
@@ -124,7 +127,16 @@ class DropdownMixin(FormEngineConstants):
                     return r.width>0 && r.height>0
                       && st.display!=='none' && st.visibility!=='hidden';
                   };
-                  const matched=[...document.querySelectorAll(
+                  // AN OPEN MENU CAN BE IN A SHADOW ROOT.
+                  //
+                  // This read used document.querySelectorAll, so on a
+                  // web-component ATS every dropdown reported no options at
+                  // all: "Dropdown eşleşmedi/seçilemedi: Istanbul;
+                  // seçenekler=[]" against a list that was open on screen
+                  // with the answer visible in it. Three required screening
+                  // questions on a live SmartRecruiters form were unanswerable
+                  // for the same reason.
+                  const matched=NS.deepQueryAll(
                     '[role="option"],[role="menuitem"],[role="listbox"] li,'
                     +'[data-automation-id*="option"],[data-value],'
                     +'[class*="option" i],[class*="dropdown" i] li,'
@@ -134,8 +146,19 @@ class DropdownMixin(FormEngineConstants):
                     // so every selector above missed the entire list.
                     +'[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'
                     +'[class*="dropdown-location" i],[class*="suggestion" i] li,'
-                    +'[class*="typeahead" i] li,[class*="autocomplete" i] li'
-                  )].filter(visible).slice(0,400);
+                    +'[class*="typeahead" i] li,[class*="autocomplete" i] li,'
+                    // A design system names its own rows: <spl-dropdown-item>,
+                    // <vaadin-item>, <md-menu-item>. The class-based patterns
+                    // above never see them, because the class lives inside the
+                    // component. The custom-element naming convention does.
+                    +'[role="listbox"] > *,'
+                    +'*[class*="listbox" i] > *'
+                  ).concat(
+                    NS.deepQueryAll('*').filter(el => {
+                      const tag = el.tagName.toLowerCase();
+                      return tag.includes('-') && /-(option|item|row)$/.test(tag);
+                    })
+                  ).filter(visible).slice(0,400);
                   // Innermost matches only: a wrapper that contains another
                   // candidate is the list, and its innerText is every row
                   // glued into one unmatchable blob.
@@ -145,7 +168,7 @@ class DropdownMixin(FormEngineConstants):
                   const out=[];
                   for(const node of nodes){
                     const text=clean(
-                      (node.innerText||node.textContent||'')+' '
+                      NS.deepTextOf(node, 200)+' '
                       +(node.getAttribute('aria-label')||'')
                     );
                     if(text && !out.includes(text)) out.push(text);
@@ -153,7 +176,8 @@ class DropdownMixin(FormEngineConstants):
                   }
                   return out;
                 }
-                """
+                """,
+                default=[],
             ) or []
             return [str(x) for x in values if str(x).strip()]
         except Exception:
@@ -179,9 +203,16 @@ class DropdownMixin(FormEngineConstants):
             return False
 
         try:
-            return bool(target.evaluate(
+            return bool(eval_deep(
+                target,
                 r"""
                 (control, wanted) => {
+                  // The list, the rows and the row's own text can each be in a
+                  // different shadow root; every read below used to stop at the
+                  // first boundary. On a live SmartRecruiters screening page
+                  // the open list held exactly one row -- "LinkedIn", the
+                  // answer -- and this returned "no rows".
+                  const NS=window.__EAA;
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -192,12 +223,14 @@ class DropdownMixin(FormEngineConstants):
                       && st.display!=='none' && st.visibility!=='hidden';
                   };
                   const controlsId=control.getAttribute?.('aria-controls')||control.getAttribute?.('aria-owns')||'';
-                  const owned=controlsId ? document.getElementById(controlsId) : null;
-                  const containers=[...document.querySelectorAll(
+                  const owned=controlsId
+                    ? (NS.deepQueryAll('#'+CSS.escape(controlsId))[0]||null)
+                    : null;
+                  const containers=NS.deepQueryAll(
                     '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],'
                     +'[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
                     +'[class*="menu-list" i],[class*="autocomplete" i]'
-                  )].filter(visible);
+                  ).filter(visible);
                   const cr=control.getBoundingClientRect();
                   containers.sort((a,b)=>{
                     const ar=a.getBoundingClientRect(), br=b.getBoundingClientRect();
@@ -212,8 +245,13 @@ class DropdownMixin(FormEngineConstants):
                     +'[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'
                     +'[class*="dropdown-location" i],[class*="suggestion" i] li,'
                     +'[class*="typeahead" i] li,[class*="autocomplete" i] li';
-                  const matched=[...(roots.length ? roots : [document])]
-                    .flatMap(root=>[...root.querySelectorAll(selectors)])
+                  const isRow=el=>{
+                    const tag=el.tagName.toLowerCase();
+                    return tag.includes('-') && /-(option|item|row)$/.test(tag);
+                  };
+                  const matched=(roots.length ? roots : [document.body])
+                    .flatMap(root=>NS.deepQueryWithin(root, selectors)
+                      .concat(NS.deepQueryWithin(root, '*').filter(isRow)))
                     .filter(visible).slice(0,400);
                   const nodes=matched.filter(
                     el=>!matched.some(other=>other!==el && el.contains(other))
@@ -221,7 +259,7 @@ class DropdownMixin(FormEngineConstants):
                   const w=norm(wanted);
                   const scored=nodes.map(el=>{
                     const t=norm(
-                      (el.innerText||el.textContent||'')+' '
+                      NS.deepTextOf(el, 200)+' '
                       +(el.getAttribute('aria-label')||'')
                     );
                     let score=0;
@@ -238,7 +276,7 @@ class DropdownMixin(FormEngineConstants):
                   control.removeAttribute('data-eaa-selection-receipt');
                   control.setAttribute(
                     'data-eaa-option-click-receipt',
-                    clean(picked.innerText||picked.textContent||picked.getAttribute('aria-label')||wanted)
+                    clean(NS.deepTextOf(picked, 200)||picked.getAttribute('aria-label')||wanted)
                   );
                   try{
                     picked.click();
@@ -250,6 +288,7 @@ class DropdownMixin(FormEngineConstants):
                 }
                 """,
                 choice,
+                default=False,
             ))
         except Exception:
             return False

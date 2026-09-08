@@ -29,6 +29,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", help="Unique URL substring of the already-open tab")
     parser.add_argument("--fill", action="store_true")
+    parser.add_argument(
+        "--run", action="store_true",
+        help="Drive the real adapter flow on this tab, Next/Submit included.",
+    )
     parser.add_argument("--title", default="")
     parser.add_argument("--company", default="")
     parser.add_argument("--location", default="")
@@ -98,11 +102,24 @@ def main() -> None:
                 form.ai_field_resolver = lambda field: processor._ai_resolve_field(field, job, job.job_id, page)
                 form.ai_field_action_resolver = lambda field, state: processor._ai_resolve_field_action(field, state, job, job.job_id, page)
                 form.ai_answer_meta_provider = lambda: dict(processor._ai.last_answer_meta or {})
-            capture("before")
+            if args.fill and not args.run:
+                # The adapter's own per-step work (an ATS screen of its own,
+                # a CV parser to feed) happens before the shared field pass in
+                # a real run, so it happens before it here too.
+                adapter.before_step()
+                capture("before")
+            else:
+                capture("before")
+
             if args.fill:
                 print("[FILL]", form.fill_visible_form(), flush=True)
                 capture("after")
                 print("[LIVE-REQUIRED]", form.hard_required_dom_issues(), flush=True)
+            if args.run:
+                result = adapter.run()
+                print(f"[RESULT] {result.status}: {result.message}", flush=True)
+                print(f"[CONFIRMATION] {result.confirmation}", flush=True)
+                capture("after_run")
         finally:
             try:
                 if adapter is not None and not page.is_closed():

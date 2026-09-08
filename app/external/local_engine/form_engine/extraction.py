@@ -19,10 +19,60 @@ import re
 from .common import (
     _browser_script,
 )
-from ..probe import deep_script
+from ..probe import deep_script, eval_deep
 from .constants import FormEngineConstants
 
 from .uploads import FileUploadMixin
+
+
+#: HOW A SECTION EXPLAINS ITS ASTERISK, IN THE LOCALES THIS ENGINE MEETS.
+#:
+#: "Fields marked with * are required." is a sentence ABOUT the star. It is not
+#: a star on the field it happens to sit above, and reading it as one made
+#: every control in the section required. Two things identify the sentence and
+#: neither can appear in one control's own label: it names the marking
+#: ("marked with", "gekennzeichnet"), or it speaks of FIELDS in the plural.
+_LEGEND_MARKS = re.compile(
+    r"\b(marked|indicat\w+|denote\w*|gekennzeichnet|marqu\w+|contrassegnat\w+|"
+    r"marcad\w+|isaretli|i\u015faretli|i\u015faretlenmi\u015f|gemarkeerd|aangeduid|oznaczon\w+)\b",
+    re.I,
+)
+_LEGEND_PLURAL = re.compile(
+    r"\b(fields|felder|pflichtfelder|champs|campos|campi|velden|alanlar|pola)\b",
+    re.I,
+)
+
+
+#: What a site says when a box is EMPTY, in the locales this engine meets. It
+#: is never the question: a field labelled "This field is required." asks
+#: nothing, and a model handed that as the prompt has no way to answer it.
+_VALIDATION_TEXT = re.compile(
+    r"^[\W\d_]*(?:this\s+)?(?:field|answer|question|value)?\s*"
+    r"(?:is\s+required|required|cannot|can't|must\b|please\s+(?:provide|enter|select|choose|fill)|"
+    r"zorunlu|gerekli|l(?:ü|u)tfen|pflichtfeld|erforderlich|bitte\s|obligatoire|veuillez|"
+    r"obbligatorio|obligatorio|verplicht)",
+    re.I,
+)
+
+
+def _looks_like_validation_text(text: str) -> bool:
+    """Is this the page complaining, rather than the page asking?"""
+    return bool(_VALIDATION_TEXT.match(str(text or "").strip()))
+
+
+def _strip_required_legend(text: str) -> str:
+    """Drop the section's own explanation of the asterisk from ``text``.
+
+    Only the explanation goes. "Title *" and "Title is required." are this
+    field's own words and both survive, because a single control never
+    describes itself in the plural and never says what a mark means.
+    """
+    kept: list[str] = []
+    for part in re.split(r"([.;|])", str(text or "")):
+        if "*" in part and (_LEGEND_MARKS.search(part) or _LEGEND_PLURAL.search(part)):
+            continue
+        kept.append(part)
+    return "".join(kept)
 
 
 class FieldExtractionMixin(FormEngineConstants):
@@ -173,6 +223,7 @@ class FieldExtractionMixin(FormEngineConstants):
                   // that runs out, the shadow host. Stop at the first ancestor
                   // that says more than this one field does.
                   let section='';
+                  let sectionNode=null;
                   {
                     let node=el;
                     for(let depth=0;node && depth<14;depth++){
@@ -193,7 +244,50 @@ class FieldExtractionMixin(FormEngineConstants):
                       // error message, which is not a section and told the
                       // classifier nothing about the card it sits in.
                       if(text.length>700) break;
-                      if(text.length>=40) section=text;
+                      if(text.length>=40){ section=text; sectionNode=node; }
+                    }
+                  }
+                  // HOW MANY QUESTIONS THAT SECTION HOLDS.
+                  //
+                  // A star inside a section speaks for the section's ONE
+                  // control ("Resume *" over a single file input) and for no
+                  // one when the section is a card of six ("Title *" cannot
+                  // make Company, Office location and Description required).
+                  // This is the same scoping the light-DOM extractor applies;
+                  // it is counted here, in the pass that already walked to the
+                  // node, so it costs no extra round trip.
+                  let sectionControls=0;
+                  if(sectionNode){
+                    try{
+                      sectionControls=window.__EAA.deepQueryWithin(
+                        sectionNode,
+                        'input:not([type=hidden]):not([type=button]):not([type=submit]),'
+                        +'textarea,select,[role=combobox],[role=checkbox]'
+                      ).length;
+                    }catch(_){}
+                  }
+                  // THE QUESTION AS THE APPLICANT READS IT.
+                  //
+                  // A <label for> can hold nothing but the required marker and
+                  // the site's own error text: SmartRecruiters' Nationality box
+                  // resolved to "*" and then to "* This field is required.",
+                  // and the field reached the model as an unlabeled required
+                  // control that nothing could answer. The smallest composed
+                  // ancestor that says a whole short thing is the question.
+                  let nearText='';
+                  {
+                    let node=el;
+                    for(let depth=0;node && depth<10;depth++){
+                      const root=node.getRootNode?.();
+                      node=node.parentElement
+                        || ((root && root.nodeType===11) ? root.host : null);
+                      if(!node) break;
+                      const text=clean(window.__EAA.deepTextOf(node,260));
+                      if(text.length>=3 && text.length<=200 && /[^\W\d_]/u.test(text)){
+                        nearText=text;
+                        break;
+                      }
+                      if(text.length>200) break;
                     }
                   }
                   const ownText=clean(own.filter(Boolean).join(' '));
@@ -213,8 +307,10 @@ class FieldExtractionMixin(FormEngineConstants):
                     own:ownText.slice(0,500),
                     declared:declared.slice(0,300),
                     label:labelText.slice(0,500),
+                    nearText:nearText.slice(0,300),
                     context:context.slice(0,500),
                     section:section.slice(0,700),
+                    sectionControls,
                     hint:clean([ownText,labelText,context,section].filter(Boolean).join(' ')).slice(0,1400)
                   };
                 }
@@ -274,6 +370,123 @@ class FieldExtractionMixin(FormEngineConstants):
         if self._shadow_field_cache_hits == 1:
             print(f"      [FIELD-MAP] shadow inventory reused fields={len(refreshed)}")
         return list(refreshed)
+
+    #: A CHOICE DRAWN WITHOUT AN <input>.
+    #:
+    #: SmartRecruiters' screening page asks its Yes/No questions with
+    #: <spl-radio role="radio" value="1">. There is no input inside them, the
+    #: value is "1"/"0" while the option READS "Yes"/"No", and the question
+    #: itself is composed text on an ancestor. The shared extractor looked for
+    #: inputs and found nothing, so "Will you now or in the future require an
+    #: employment VISA?", "Are you fluent in English?" and "Are you fluent in
+    #: the local language (German)?" were not merely unanswered -- they were
+    #: never seen, and Submit was pressed against three empty required
+    #: questions.
+    _SHADOW_RADIO_GROUPS = r"""
+        () => {
+          const NS = window.__EAA;
+          const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+          const seen = visible => {
+            const r = visible.getBoundingClientRect();
+            return r.width > 1 && r.height > 1
+              && getComputedStyle(visible).visibility !== 'hidden';
+          };
+          const radios = NS.deepQueryAll('[role=radio]').filter(seen);
+          for (const stale of NS.deepQueryAll('[data-eaa-radio-group^="sr"]')) {
+            stale.removeAttribute('data-eaa-radio-group');
+          }
+          // The group is the nearest ancestor that holds more than this one
+          // option: the question and its answers, and nothing else.
+          const groups = new Map();
+          for (const el of radios) {
+            let node = el, group = null;
+            for (let depth = 0; depth < 8 && node; depth++) {
+              const root = node.getRootNode?.();
+              node = node.parentElement
+                || ((root && root.nodeType === 11) ? root.host : null);
+              if (!node) break;
+              if (NS.deepQueryWithin(node, '[role=radio]').length > 1) {
+                group = node;
+                break;
+              }
+            }
+            if (!group) continue;
+            if (!groups.has(group)) groups.set(group, []);
+            groups.get(group).push(el);
+          }
+          const out = [];
+          let index = 0;
+          for (const [group, members] of groups) {
+            const key = 'sr' + (index++);
+            const options = [];
+            let chosen = '';
+            for (const member of members) {
+              member.setAttribute('data-eaa-radio-group', key);
+              const text = clean(NS.deepTextOf(member, 80))
+                || clean(member.getAttribute('aria-label'))
+                || clean(member.value);
+              options.push(text);
+              const on = member.getAttribute('aria-checked') === 'true'
+                || member.checked === true;
+              if (on && !chosen) chosen = text;
+            }
+            group.setAttribute('data-eaa-field', key);
+            // The question is what the group says once its own answers are
+            // taken off the end of it.
+            let label = clean(NS.deepTextOf(group, 900));
+            for (const option of [...options].reverse()) {
+              if (option && label.endsWith(option)) {
+                label = label.slice(0, -option.length).trim();
+              }
+            }
+            const required = /\*\s*$/.test(label);
+            label = label.replace(/[*\s]+$/, '').trim();
+            const box = group.getBoundingClientRect();
+            out.push({
+              key, label, options, value: chosen, required,
+              top: box.top + (window.scrollY || 0),
+            });
+          }
+          return out;
+        }
+    """
+
+    def _extract_shadow_radio_groups(self) -> list[DetectedField]:
+        """One field per shadow-DOM choice question, options and all."""
+        try:
+            rows = eval_deep(self._scope, self._SHADOW_RADIO_GROUPS, default=[]) or []
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_extract_shadow_radio_groups")
+            return []
+        fields: list[DetectedField] = []
+        for row in rows:
+            label = self._clean_label(str(row.get("label") or "")[:500])
+            options = [str(item) for item in (row.get("options") or []) if str(item).strip()]
+            if not label or len(options) < 2:
+                continue
+            key = str(row.get("key") or "")
+            fields.append(DetectedField(
+                key=key,
+                fingerprint=stable_hash(
+                    str(getattr(self._scope, "url", self.page.url) or ""),
+                    normalize_text(label),
+                    "|".join(normalize_text(item) for item in options),
+                    "shadow-radio-group",
+                ),
+                kind="radio",  # type: ignore[arg-type]
+                label=label,
+                options=options,
+                required=bool(row.get("required")),
+                value=str(row.get("value") or ""),
+                valid=True,
+                error="",
+                context_text=label[:1400],
+                top=float(row.get("top") or 0.0),
+                frame_url=str(getattr(self._scope, "url", self.page.url) or ""),
+            ))
+        if fields:
+            print(f"      [SHADOW-OBSERVE] choice questions={len(fields)}")
+        return fields
 
     def _extract_shadow_fields(self) -> list[DetectedField]:
         """Expose open-ShadowRoot controls to the normal ordered field queue.
@@ -360,14 +573,30 @@ class FieldExtractionMixin(FormEngineConstants):
             # `own` is every identifying attribute joined together. It is
             # useful as a HINT and ruinous as a label, so it is the last
             # resort and the declared name comes first.
-            label = str(
-                info.get("label")
-                or info.get("declared")
-                or info.get("context")
-                or info.get("own")
-                or ""
-            ).strip()
-            label = self._clean_label(label[:500])
+            # A STAR IS NOT A QUESTION.
+            #
+            # SmartRecruiters' screening page wires each question to a <label>
+            # that contains only the required marker, so the first candidate
+            # resolved to "*" and a required Nationality box reached the model
+            # as "Unlabeled required field (text)" -- which no source of truth
+            # can answer, so a finished application stopped one click from
+            # Submit. Take the first candidate that actually says something.
+            label = ""
+            fallback = ""
+            for candidate in (
+                info.get("label"), info.get("declared"), info.get("nearText"),
+                info.get("context"), info.get("own"),
+            ):
+                cleaned = self._clean_label(str(candidate or "").strip()[:500])
+                if not cleaned or not re.search(r"[^\W_]", cleaned, re.UNICODE):
+                    continue
+                if _looks_like_validation_text(cleaned):
+                    # The site telling us the box is empty is not the question.
+                    fallback = fallback or cleaned
+                    continue
+                label = cleaned
+                break
+            label = label or fallback
             try:
                 meta = dict(loc.evaluate(
                     r"""
@@ -390,9 +619,66 @@ class FieldExtractionMixin(FormEngineConstants):
                       if(kind==='file' && el.files?.length) value=[...el.files].map(f=>f.name).join(', ');
                       let valid=true;
                       try{ valid=typeof el.checkValidity==='function' ? el.checkValidity() : el.getAttribute?.('aria-invalid')!=='true'; }catch(_){}
+                      // WHAT THE PAGE ITSELF SAYS IS WRONG WITH THIS FIELD.
+                      //
+                      // checkValidity() only knows the native constraints. A
+                      // web-component ATS validates in its own framework and
+                      // paints the box red without touching them: on
+                      // SmartRecruiters the parsed first name arrived carrying
+                      // a combining mark, the page said "This field cannot
+                      // contain following characters", and this extractor
+                      // reported valid=true / answered=true. The field was
+                      // never re-queued and the application went forward with
+                      // a name the site refuses.
+                      //
+                      // The author's own marker is the evidence: aria-invalid
+                      // on the control, or an ng-invalid/is-invalid/has-error
+                      // class on the control or one of its composed hosts. A
+                      // pristine framework control is "invalid" merely because
+                      // it is still empty, so only a control the page has
+                      // actually judged (touched/dirty) counts.
+                      let error='';
+                      try{
+                        const invalidClass=/(^|[\s_-])(ng-invalid|is-invalid|has-error)([\s_-]|$)/i;
+                        const judged=/(^|[\s_-])(ng-touched|ng-dirty|touched|dirty)([\s_-]|$)/i;
+                        // Climb only while the node is still THIS control's
+                        // own wrapper. An experience card carries ng-invalid
+                        // because one of its six inputs is empty; inheriting
+                        // that marked the card's parsed Description invalid,
+                        // and the engine then overwrote a description the CV
+                        // had supplied correctly.
+                        const ctrlSel='input:not([type=hidden]):not([type=button]):not([type=submit]),'
+                          +'textarea,select,[role=combobox],[role=checkbox]';
+                        const owns=node=>{
+                          try{
+                            return (window.__EAA?.deepQueryWithin?.(node,ctrlSel)||[]).length<=1;
+                          }catch(_){ return false; }
+                        };
+                        let node=el;
+                        for(let depth=0;node && depth<4;depth++){
+                          if(depth && !owns(node)) break;
+                          const cls=String(node.className||'');
+                          if(node.getAttribute?.('aria-invalid')==='true') valid=false;
+                          if(cls && invalidClass.test(cls) && judged.test(cls)) valid=false;
+                          const nroot=node.getRootNode?.();
+                          node=node.parentElement || ((nroot && nroot.nodeType===11) ? nroot.host : null);
+                        }
+                        if(!valid){
+                          const vroot=el.getRootNode?.();
+                          const scope=((vroot && vroot.nodeType===11 ? vroot.host : el).parentElement) || el;
+                          const said=clean(window.__EAA?.deepTextOf?.(scope,400) || scope.innerText || '');
+                          const line=said.split(/(?<=[.!?])\s+/).find(part=>
+                            /(cannot|invalid|not valid|must |please |required)/i.test(part));
+                          if(line) error=line.slice(0,180);
+                        }
+                      }catch(_){}
                       return {
-                        kind,options,value,valid,
+                        kind,options,value,valid,error,
                         required:Boolean(el.required || el.getAttribute?.('aria-required')==='true'),
+                        // The author's explicit denial, read separately from
+                        // `required` so the star heuristic can be vetoed by it
+                        // without changing what a true marker means.
+                        required_denied:el.getAttribute?.('aria-required')==='false',
                         name:clean(el.name||el.id||el.getAttribute?.('autocomplete')||''),
                       };
                     }
@@ -401,8 +687,33 @@ class FieldExtractionMixin(FormEngineConstants):
                 box = loc.bounding_box() or {}
             except Exception:
                 continue
-            required = bool(meta.get("required")) or bool(
-                re.search(r"\*|\brequired\b", f"{label} {hint}", re.I)
+            # THE SECTION LEGEND IS NOT A MARKER ON THIS FIELD.
+            #
+            # ``hint`` ends with ``section``: the whole surrounding region,
+            # up to 700 characters of it. Nearly every ATS opens a section
+            # with "Fields marked with * are required.", so the star test
+            # matched for every control inside it -- Facebook, X, Website,
+            # Company, Office location and a free-text Description all came
+            # back required on a live SmartRecruiters form. The engine then
+            # demanded an answer for each, and a form the applicant could
+            # have submitted in one pass went to the model and then to a
+            # human.
+            #
+            # A star speaks for the control it is written on: its own
+            # label, declared name and bounded wrapper -- never the section.
+            own_marker = _strip_required_legend(" ".join(
+                str(part or "") for part in (
+                    label, info.get("declared"), info.get("own"), info.get("context"),
+                )
+            ))
+            # A section that holds exactly one control IS that control's
+            # label: "Resume *" over a single file input is the only place
+            # that upload is marked required.
+            if int(info.get("sectionControls") or 0) <= 1:
+                own_marker += " " + _strip_required_legend(str(info.get("section") or ""))
+            required = bool(meta.get("required")) or (
+                not bool(meta.get("required_denied"))
+                and bool(re.search(r"\*|\brequired\b", own_marker, re.I))
             )
             kind = str(meta.get("kind") or "text")
             if not label:
@@ -433,11 +744,13 @@ class FieldExtractionMixin(FormEngineConstants):
                 required=required,
                 value=str(meta.get("value") or ""),
                 valid=bool(meta.get("valid", True)),
-                error="" if bool(meta.get("valid", True)) else "invalid value",
+                error=str(meta.get("error") or ("" if bool(meta.get("valid", True)) else "invalid value")),
                 context_text=hint[:1400],
                 top=float(box.get("y", 0.0) or 0.0),
                 frame_url=str(getattr(self._scope, "url", self.page.url) or ""),
             ))
+        result.extend(self._extract_shadow_radio_groups())
+        result.sort(key=lambda item: item.top)
         if result:
             print(f"      [SHADOW-OBSERVE] fields={len(result)}")
             self._shadow_field_cache = list(result)

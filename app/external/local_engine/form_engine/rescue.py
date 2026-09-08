@@ -1111,11 +1111,24 @@ class FieldRescueMixin(FormEngineConstants):
         application, so the pass declines rather than guesses.
         """
         self._scope = self._select_scope()
+        # WHAT THIS PASS MUST NOT OPEN.
+        #
+        # On a site that builds the work history and education from the CV, a
+        # collapsed "+ Add" under Education is not a section to reveal: it is
+        # an empty card. A live SmartRecruiters run clicked it, the blank
+        # Institution box became a required unanswered field, and an
+        # application that was complete stopped for a human.
+        never = (
+            r"(submit|apply|save|send|delete|remove|sign\s*out|log\s*out|cancel"
+            r"|withdraw|collapse|back|previous|gonder|kaydet|sil|iptal|geri)"
+        )
+        if getattr(self, "history_written_by_the_site", False):
+            never = never[:-1] + r"|\badd\b)"
         try:
             result = self._scope.evaluate(
                 r"""
-                () => {
-                  const NEVER = /(submit|apply|save|send|delete|remove|sign\s*out|log\s*out|cancel|withdraw|collapse|back|previous|gonder|kaydet|sil|iptal|geri)/i;
+                (arg) => {
+                  const NEVER = new RegExp(arg.never, 'i');
                   const EXPAND_ALL = /^\s*[+\-]?\s*(expand all( sections)?|alle (bereiche )?(ein|auf)klappen|tout d(e|é)velopper|expandir todo|espandi tutto|tumunu genislet|tümünü genişlet)\s*$/i;
                   const vis = el => {
                     if (!el) return false;
@@ -1177,7 +1190,8 @@ class FieldRescueMixin(FormEngineConstants):
                   }
                   return {clicked, strategy: 'headers', text: texts.join(' | ')};
                 }
-                """
+                """,
+                {"never": never},
             ) or {}
             result = dict(result)
             if int(result.get("clicked") or 0):

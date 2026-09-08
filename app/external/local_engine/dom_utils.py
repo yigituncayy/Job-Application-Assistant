@@ -9,6 +9,7 @@ from playwright.sync_api import Frame, Locator, Page
 
 from .utils import normalize_text
 from ... import obs
+from .probe.deep_dom import eval_deep
 from .probe.text import deep_page_text
 
 
@@ -83,12 +84,31 @@ def find_clickable(
         # The DOM read is now a single script that returns exactly the same
         # facts, and every filtering and scoring decision below is unchanged.
         try:
-            rows = scope.evaluate(
+            rows = eval_deep(
+                scope,
                 r"""
                 (args) => {
                   const [selector, limit] = args;
+                  const NS = window.__EAA;
                   const out = [];
-                  const nodes = document.querySelectorAll(selector);
+                  // THE BUTTON THAT ENDS AN APPLICATION CAN BE IN A SHADOW ROOT.
+                  //
+                  // This scan used document.querySelectorAll, which stops at
+                  // every shadow boundary. On SmartRecruiters the light tree
+                  // holds no buttons at all, so a completed application --
+                  // every field answered, the coverage gate clean -- ended with
+                  // "Güvenilir Apply/Continue/Next/Submit butonu bulunamadı"
+                  // while its Next button sat on screen.
+                  //
+                  // The match is handed back by a stamped attribute rather than
+                  // by position. Playwright's own selector engine pierces open
+                  // shadow roots, so its nth() enumerates a different set than
+                  // a light-DOM scan does, and on any web-component page the
+                  // index returned here addressed the wrong control.
+                  const nodes = NS.deepQueryAll(selector);
+                  for (const stale of NS.deepQueryAll('[data-eaa-click]')) {
+                    stale.removeAttribute('data-eaa-click');
+                  }
                   for (let i = 0; i < nodes.length && i < limit; i++) {
                     const el = nodes[i];
                     const style = getComputedStyle(el);
@@ -101,7 +121,7 @@ def find_clickable(
                     const clean = v => String(v == null ? '' : v)
                       .replace(/\s+/g, ' ').trim();
                     const variants = [];
-                    for (const v of [el.innerText, el.getAttribute('aria-label'),
+                    for (const v of [NS.actionText(el), el.getAttribute('aria-label'),
                                      el.getAttribute('title'),
                                      el.getAttribute('value'),
                                      el.getAttribute('name')]) {
@@ -114,11 +134,13 @@ def find_clickable(
                     // and "Introduce Yourself"; the engine kept pressing them
                     // as if they were this job's Apply button. A sticky apply
                     // bar lives in <header>, so only real nav landmarks count.
-                    const inNav = !!el.closest(
-                      'nav,[role="navigation"],[role="menubar"],footer,[role="contentinfo"]'
+                    const inNav = !!NS.closestDeep(
+                      el, 'nav,[role="navigation"],[role="menubar"],footer,[role="contentinfo"]'
                     );
+                    const key = 'c' + i;
+                    el.setAttribute('data-eaa-click', key);
                     out.push({
-                      index: i, x: r.x, y: r.y, variants: variants,
+                      index: i, key: key, x: r.x, y: r.y, variants: variants,
                       inNav: inNav,
                       isButton: el.tagName === 'BUTTON'
                                 || el.getAttribute('role') === 'button',
@@ -128,6 +150,7 @@ def find_clickable(
                 }
                 """,
                 [selector, 600],
+                default=[],
             )
         except Exception:
             rows = []
@@ -173,7 +196,9 @@ def find_clickable(
             if best_score >= 0:
                 matches.append(
                     ClickableMatch(
-                        locator=scope.locator(selector).nth(int(row.get("index") or 0)),
+                        locator=scope.locator(
+                            f'[data-eaa-click="{row.get("key")}"]'
+                        ).first,
                         name=best_name,
                         score=best_score,
                         frame_url=getattr(scope, "url", ""),

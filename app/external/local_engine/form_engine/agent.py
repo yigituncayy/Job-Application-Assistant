@@ -256,7 +256,7 @@ class FieldAgentMixin(FormEngineConstants):
     def _dial_option_plan(self, intent: str, options: list[str]) -> dict[str, Any] | None:
         """Answer a dial-code picker with the applicant's own calling code."""
         try:
-            from .utils import dial_code_of, looks_like_dial_option_list
+            from ..utils import dial_code_of, looks_like_dial_option_list
 
             if not looks_like_dial_option_list(options):
                 return None
@@ -718,7 +718,7 @@ class FieldAgentMixin(FormEngineConstants):
         if not live:
             return False
         try:
-            from .ai.form_agent_v2 import _options_are_boolean
+            from ..ai.form_agent_v2 import _options_are_boolean
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_plan_value_cannot_fit_the_control")
             return False

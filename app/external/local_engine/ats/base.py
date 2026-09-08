@@ -102,6 +102,10 @@ class ATSAdapter(ABC):
             self.files,
             self.name,
         )
+        # The engine has its own reasons to press "Add" -- an empty collection,
+        # a collapsed panel -- and on a site that writes the history itself
+        # every one of them opens a card nobody should be filling.
+        self.form.history_written_by_the_site = bool(self.history_written_by_the_site)
         vault_path = config.path("credential_vault")
         self.credential_vault = CredentialVault(vault_path)
         self.account_flow = AccountFlowManager(
@@ -784,6 +788,15 @@ class ATSAdapter(ABC):
             *next_regexes(),
             *submit,
         )
+
+    #: Does this site write the work history and education itself?
+    #:
+    #: Some ATSes read the CV and build those cards from it. Where that is
+    #: true the engine must not open a card editor, must not press Add, and
+    #: must not answer a field inside one: everything it could write there is
+    #: a worse copy of what the site already parsed out of the applicant's own
+    #: document. SmartRecruiters is the case this exists for.
+    history_written_by_the_site = False
 
     def before_step(self) -> None:
         """Per-step hook for an ATS with a screen of its own.

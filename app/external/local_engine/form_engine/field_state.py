@@ -443,8 +443,23 @@ class FieldStateMixin(FormEngineConstants):
                   const multiple=Boolean(node.multiple)
                     ||node.getAttribute?.('aria-multiselectable')==='true'
                     ||selectedValues.length>1;
+                  // A CLOSED TYPEAHEAD HAS COMMITTED WHAT IT SHOWS.
+                  //
+                  // SmartRecruiters' City search is an <input role="combobox">
+                  // that keeps no aria-activedescendant once its list closes,
+                  // so "committed" was false for a box visibly holding the
+                  // suggestion the run had picked -- and the coverage gate
+                  // named City unanswered on a finished form, every pass.
+                  // An OPEN list still proves nothing: the choice is not made
+                  // until the list is closed, which is exactly the state this
+                  // adds. What was committed still has to match the answer;
+                  // this only stops the check from being skipped.
+                  const closedTypeahead=(tag==='input'||tag==='textarea')
+                    && role==='combobox' && Boolean(value)
+                    && node.getAttribute?.('aria-expanded')!=='true';
                   const committed=tag==='select' || type==='radio' || type==='checkbox'
                     ||selectedValues.length>0 || Boolean(explicitValue)
+                    ||closedTypeahead
                     ||(tag==='button' && clean(node.innerText||node.textContent||''));
 
                   let nativeValid=true;

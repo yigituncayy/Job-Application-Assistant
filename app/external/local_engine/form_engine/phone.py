@@ -7,6 +7,7 @@ unchanged; only their address is new.
 from __future__ import annotations
 
 from .... import obs
+from ..probe import eval_deep
 from ..models import DetectedField
 from ..utils import normalize_text
 from playwright.sync_api import Locator
@@ -133,7 +134,7 @@ class PhoneNumberMixin(FormEngineConstants):
         # An option list made of dial codes settles it without touching the DOM.
         # A residence-country picker lists country names, never "+90" rows.
         try:
-            from .utils import looks_like_dial_option_list
+            from ..utils import looks_like_dial_option_list
 
             if looks_like_dial_option_list(list(field.options or [])):
                 return True
@@ -432,25 +433,40 @@ class PhoneNumberMixin(FormEngineConstants):
             # Oracle HCM can render the number as a plain text input. Verify the
             # visible Country-code control directly rather than requiring a TEL
             # neighbour.
+            # READ THE COMPOSED TREE, NOT THE LIGHT ONE.
+            #
+            # This probe used document.querySelectorAll and therefore answered
+            # "no phone country control on this page" for every web-component
+            # ATS. On a live SmartRecruiters form the picker already showed the
+            # applicant's own +90 -- parsed from the CV -- and the writer was
+            # told the selection could not be verified, so it re-opened and
+            # re-selected the country on every single pass and finally reported
+            # the field as unfillable. The control was correct the whole time.
             try:
-                if bool(scope.evaluate(r"""
+                if bool(eval_deep(scope, r"""
                     () => {
+                      const NS=window.__EAA;
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                       const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
                       const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>1&&r.height>1&&s.display!=='none'&&s.visibility!=='hidden';};
                       const good=v=>{const raw=clean(v),t=norm(raw);return /\+?\s*90\b/.test(raw)||/(turkey|turkiye|turquia)/.test(t);};
-                      for(const el of [...document.querySelectorAll('select,[role="combobox"],[aria-haspopup="listbox"],button,input,[data-country-code],[data-dial-code]')].filter(visible)){
+                      for(const el of NS.deepQueryAll('select,[role="combobox"],[aria-haspopup="listbox"],button,input,[data-country-code],[data-dial-code]').filter(visible)){
                         const own=norm([el.getAttribute?.('aria-label'),el.getAttribute?.('placeholder'),el.getAttribute?.('title'),el.name,el.id].filter(Boolean).join(' '));
                         let wrap=''; let cur=el;
-                        for(let d=0;cur&&d<5;d++,cur=cur.parentElement){const t=norm(cur.innerText||cur.textContent||'');if(/phone number|telephone|mobile/.test(t)){wrap=t;break;}}
+                        for(let d=0;cur&&d<5;d++){
+                          const t=norm(NS.deepTextOf(cur,300));
+                          if(/phone number|telephone|mobile/.test(t)){wrap=t;break;}
+                          const root=cur.getRootNode?.();
+                          cur=cur.parentElement||((root&&root.nodeType===11)?root.host:null);
+                        }
                         if(!(/country code|dial code|calling code|phone code/.test(own)||(/country code|dial code|calling code|phone code/.test(wrap)&&/phone number|telephone|mobile/.test(wrap)))) continue;
                         if(String(el.tagName||'').toLowerCase()==='select'){const opt=el.options?.[el.selectedIndex];if(opt&&good(opt.text))return true;continue;}
-                        const evidence=[el.innerText,el.textContent,el.value,el.getAttribute?.('aria-valuetext'),el.getAttribute?.('data-value'),el.getAttribute?.('data-country-code'),el.getAttribute?.('data-dial-code')].filter(Boolean).join(' ');
+                        const evidence=[NS.deepTextOf(el,120),el.value,el.getAttribute?.('aria-valuetext'),el.getAttribute?.('data-value'),el.getAttribute?.('data-country-code'),el.getAttribute?.('data-dial-code')].filter(Boolean).join(' ');
                         if(good(evidence)) return true;
                       }
                       return false;
                     }
-                """)):
+                """, default=False)):
                     return True
             except Exception:
                 continue

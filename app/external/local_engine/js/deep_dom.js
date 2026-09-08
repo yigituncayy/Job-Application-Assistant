@@ -71,6 +71,35 @@
     return out;
   };
 
+  /** Every shadow root at or below `node`, and `node` itself.
+   *
+   * `deepQueryAll(sel, [element])` looks only at that element's LIGHT
+   * descendants, because that is what `element.querySelectorAll` means. On a
+   * web-component ATS that answers zero for every question about a region:
+   * "how many controls does this section hold", "which controls belong to
+   * this card". Both were asked, both were answered wrongly, and both are
+   * what this exists for.
+   */
+  NS.deepRootsWithin = (node) => {
+    if (!node) return [];
+    const roots = [node];
+    if (node.shadowRoot) roots.push(node.shadowRoot);
+    let scanned = 0;
+    for (let i = 0; i < roots.length && roots.length < ROOT_CAP; i++) {
+      let all;
+      try { all = roots[i].querySelectorAll('*'); } catch (_) { continue; }
+      for (const el of all) {
+        if (++scanned > NODE_CAP) return roots;
+        if (el.shadowRoot) roots.push(el.shadowRoot);
+      }
+    }
+    return roots;
+  };
+
+  /** querySelectorAll inside one element, shadow roots included. */
+  NS.deepQueryWithin = (node, selector) =>
+    NS.deepQueryAll(selector, NS.deepRootsWithin(node));
+
   /** The host elements above el, innermost first. Empty in the light DOM. */
   NS.hostChain = (el) => {
     const chain = [];

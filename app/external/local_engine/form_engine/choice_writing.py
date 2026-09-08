@@ -9,6 +9,7 @@ from ..utils import normalize_text
 from playwright.sync_api import Locator
 from .common import _EMPTY_SELECT_JS
 from .constants import FormEngineConstants
+from ..probe import eval_deep
 
 
 class ChoiceWriterMixin(FormEngineConstants):
@@ -173,7 +174,8 @@ class ChoiceWriterMixin(FormEngineConstants):
             raise RuntimeError(
                 f"Radio eşleşmedi: {answer}; seçenekler={field.options}"
             )
-        result = self._scope.evaluate(
+        result = eval_deep(
+            self._scope,
             r"""
             ({key, wanted}) => {
               const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
@@ -184,15 +186,23 @@ class ChoiceWriterMixin(FormEngineConstants):
                 if (['no','hayir','nee','nein','non','nao','false','0','nie','nej'].includes(x)) return 'no';
                 return '';
               };
-              const controls = [...document.querySelectorAll(
+              // The options can be custom elements in a shadow root, and
+              // their visible text can be inside one too: SmartRecruiters
+              // renders <spl-radio value="1"> that READS "Yes".
+              const NS = window.__EAA;
+              const controls = NS.deepQueryAll(
                 `[data-eaa-radio-group="${CSS.escape(key)}"],[data-eaa-choice-group="${CSS.escape(key)}"]`
-              )];
+              );
               const optionText = control => {
                 if (control.id) {
-                  const label = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
+                  const root = control.getRootNode?.() || document;
+                  const label = root.querySelector?.(`label[for="${CSS.escape(control.id)}"]`);
                   if (label) return clean(label.innerText);
                 }
-                return clean(control.getAttribute('aria-label') || control.closest('label')?.innerText || control.value || control.innerText);
+                return clean(control.getAttribute('aria-label'))
+                  || clean(NS.closestDeep(control, 'label')?.innerText)
+                  || clean(NS.deepTextOf(control, 80))
+                  || clean(control.value);
               };
               const wantedNorm = norm(wanted);
               const wantedBool = boolValue(wanted);
@@ -202,8 +212,10 @@ class ChoiceWriterMixin(FormEngineConstants):
               });
               if (!chosen) return {ok:false, options:controls.map(optionText)};
               const customChoice = chosen.hasAttribute('data-eaa-choice-group');
-              const clickable = (chosen.id ? document.querySelector(`label[for="${CSS.escape(chosen.id)}"]`) : null)
-                || chosen.closest('label') || chosen;
+              const chosenRoot = chosen.getRootNode?.() || document;
+              const clickable = (chosen.id
+                ? chosenRoot.querySelector?.(`label[for="${CSS.escape(chosen.id)}"]`)
+                : null) || NS.closestDeep(chosen, 'label') || chosen;
               clickable.click();
               if (chosen.matches('input[type="radio"]') && !chosen.checked) {
                 const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
@@ -236,6 +248,7 @@ class ChoiceWriterMixin(FormEngineConstants):
             }
             """,
             {"key": field.key, "wanted": choice},
+            default={},
         )
         if not result.get("ok"):
             raise RuntimeError(
@@ -315,6 +328,17 @@ class ChoiceWriterMixin(FormEngineConstants):
 
     def _fill_combobox(self, target: Locator, field: DetectedField, answer: str) -> None:
         if self._is_phone_dial_field_runtime(field):
+            # ALREADY RIGHT IS ALREADY DONE.
+            #
+            # A CV parser can set the dial code before this engine ever reaches
+            # the control: SmartRecruiters read +90 out of the applicant's own
+            # phone number. The writer opened the picker anyway, could not
+            # commit a selection that was already committed, and reported the
+            # field as unfillable on every pass. Verify first, and write only
+            # what is not already there.
+            if self._any_verified_turkey_phone_country():
+                self._phone_country_ready = True
+                return
             self._select_virtualized_dropdown(
                 target,
                 answer="Turkey +90",

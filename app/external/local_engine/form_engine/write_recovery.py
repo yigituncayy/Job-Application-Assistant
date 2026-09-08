@@ -308,6 +308,19 @@ class WriteRecoveryMixin(FormEngineConstants):
                         if self._file_evidence_present(target_field, answer):
                             return
                         self.page.wait_for_timeout(80)
+                # A PHONE COUNTRY IS VERIFIED BY WHAT IT SHOWS.
+                #
+                # These pickers are buttons: the country lives in a flag and a
+                # dial code, never in .value or a selected option. The verifier
+                # below therefore read value='' selected=[] and raised on a
+                # control that visibly said +90 -- so the writer re-opened it
+                # every pass and finally gave up on a field that was correct
+                # before it started.
+                if self._is_phone_dial_field_runtime(target_field):
+                    if self._any_verified_turkey_phone_country():
+                        self._phone_country_ready = True
+                        return
+
                 # Native text/date/number controls update synchronously in most
                 # ATS frameworks.  Verify quickly first; the second recovery
                 # attempt retains a longer settle window for custom widgets.

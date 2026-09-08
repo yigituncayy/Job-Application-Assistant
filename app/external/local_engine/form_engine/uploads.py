@@ -7,6 +7,7 @@ unchanged; only their address is new.
 from __future__ import annotations
 
 from .... import obs
+from ..probe import eval_deep
 from ..action_words import forward_alternation
 from ..models import DetectedField
 from ..pdf_writer import pdf_rendition
@@ -891,44 +892,55 @@ class FileUploadMixin(FormEngineConstants):
         if not name:
             return False
         try:
-            return bool(
-                self._scope.evaluate(
-                    r"""
-                    ({key, filename}) => {
-                        const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
-                        const wanted=clean(filename);
-                        const node=document.querySelector(`[data-eaa-field="${CSS.escape(key)}"]`);
-                        if(node?.files?.length){
-                            return [...node.files].some(file=>clean(file.name)===wanted);
-                        }
-                        let current=node;
-                        for(let depth=0; current && depth<6; depth++, current=current.parentElement){
-                            const text=clean(current.innerText || current.textContent || '');
-                            if(text.includes(wanted)) return true;
-                        }
-                        // Global body filename evidence is only safe when the page
-                        // has a single file input. With multiple Resume/Cover/
-                        // Additional-file controls, a filename rendered for one slot
-                        // must not mark every other blank file control as answered.
-                        const fileControls=[...document.querySelectorAll('input[type="file"]')];
-                        if(fileControls.length > 1 && node) return false;
-                        const body=clean(document.body?.innerText || '');
-                        if(body.includes(wanted)) return true;
-                        const dot=wanted.lastIndexOf('.');
-                        const stem=dot>0 ? wanted.slice(0,dot) : wanted;
-                        const ext=dot>0 ? wanted.slice(dot) : '';
-                        if(stem.length>=12){
-                            const prefix=stem.slice(0,7);
-                            const suffix=stem.slice(-7);
-                            if(body.includes(prefix) && body.includes(suffix)
-                               && (!ext || body.includes(ext))) return true;
-                        }
-                        return false;
+            return bool(eval_deep(
+                self._scope,
+                r"""
+                ({key, filename}) => {
+                    // THE RECEIPT IS RENDERED IN A SHADOW ROOT.
+                    //
+                    // This read used document.querySelector, parentElement and
+                    // document.body.innerText -- none of which cross a shadow
+                    // boundary. On SmartRecruiters the CV was attached and its
+                    // name was on screen under Resume, while this answered
+                    // "no file", so the required upload counted as unanswered
+                    // and blocked Next on a finished application.
+                    const NS=window.__EAA;
+                    const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
+                    const wanted=clean(filename);
+                    const node=NS.deepQueryAll(`[data-eaa-field="${CSS.escape(key)}"]`)[0] || null;
+                    if(node?.files?.length){
+                        return [...node.files].some(file=>clean(file.name)===wanted);
                     }
-                    """,
-                    {"key": field.key, "filename": name},
-                )
-            )
+                    let current=node;
+                    for(let depth=0; current && depth<6; depth++){
+                        if(clean(NS.deepTextOf(current, 4000)).includes(wanted)) return true;
+                        const root=current.getRootNode?.();
+                        current=current.parentElement
+                            || ((root && root.nodeType===11) ? root.host : null);
+                    }
+                    // Global filename evidence is only safe when the page has a
+                    // single file input. With several Resume/Cover/Additional
+                    // controls, a filename rendered for one slot must not mark
+                    // every other blank control as answered.
+                    const fileControls=NS.deepQueryAll('input[type="file"]');
+                    if(fileControls.length > 1 && node) return false;
+                    const body=clean(NS.deepTextOf(document.body, 120000));
+                    if(body.includes(wanted)) return true;
+                    const dot=wanted.lastIndexOf('.');
+                    const stem=dot>0 ? wanted.slice(0,dot) : wanted;
+                    const ext=dot>0 ? wanted.slice(dot) : '';
+                    if(stem.length>=12){
+                        const prefix=stem.slice(0,7);
+                        const suffix=stem.slice(-7);
+                        if(body.includes(prefix) && body.includes(suffix)
+                           && (!ext || body.includes(ext))) return true;
+                    }
+                    return false;
+                }
+                """,
+                {"key": field.key, "filename": name},
+                default=False,
+            ))
         except Exception:
             return False
 

@@ -643,6 +643,34 @@ class FieldActionMixin:
                     f"{type(exc).__name__}: {exc}"
                 )
                 continue
+        # ONE ROUTE SAID SKIP AND NOTHING SAID OTHERWISE.
+        #
+        # The consensus rule exists so a single lazy model cannot walk past a
+        # question the ATS forgot to mark required. It is not a reason to stop
+        # the application: on a live SmartRecruiters screening page the only
+        # unanswered control left was the optional "self-describe" box beside a
+        # voluntary demographic question -- the page's own words are "you are
+        # not required to answer this question" -- one route voted to leave it
+        # alone, every other route was rate-limited, and a finished application
+        # was handed to a human one click from Submit.
+        #
+        # A vote with no opposing answer is still a decision, and it is the
+        # same decision a person makes about an optional free-text box.
+        if best_plan is None and optional_skip_votes:
+            self.log(
+                f"[FORM-AGENT] {optional_skip_votes} route(s) voted to skip this "
+                "optional question and no route offered an answer; accepted"
+            )
+            plan = {
+                "status": "planned", "intent": "SKIP_OPTIONAL",
+                "action": "skip_optional", "value": "", "confidence": 0.6,
+                "grounding_keys": [],
+                "short_reason": "optional question, no route offered an answer",
+                "source": "ai:optional_skip_only_vote",
+            }
+            self._form_agent_plan_cache[cache_key] = dict(plan)
+            self._form_agent_failure_cache.pop(cache_key, None)
+            return plan
         if best_plan is not None:
             # Every firewall already passed on this plan - intent lock, action
             # compatibility, exact visible option, semantic check - and the

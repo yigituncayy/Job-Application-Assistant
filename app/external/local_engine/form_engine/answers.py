@@ -205,7 +205,7 @@ class AnswerSelectionMixin(FormEngineConstants):
                 return normalize_text(current_option or current) != normalize_text(expected_option)
 
         if any(marker in label for marker in ("country", "citizenship", "nationality")):
-            from .utils import canonical_country_option
+            from ..utils import canonical_country_option
             expected_country = canonical_country_option(str(expected))
             current_country = canonical_country_option(current)
             if expected_country:
@@ -236,12 +236,12 @@ class AnswerSelectionMixin(FormEngineConstants):
         if not options:
             return False
         try:
-            from .ai.form_agent_v2 import (
+            from ..ai.form_agent_v2 import (
                 _explicit_sensitive_answer,
                 _stated_spellings,
                 ethnic_origin_option,
             )
-            from .ai.form_agent_v2 import find_option as _agent_find_option
+            from ..ai.form_agent_v2 import find_option as _agent_find_option
 
             personal = dict(self.answer_engine.profile.personal)
             stated = _explicit_sensitive_answer(
@@ -371,7 +371,29 @@ class AnswerSelectionMixin(FormEngineConstants):
         # Text controls should not pass verification merely because *something*
         # is present. This catches Full Name in First Name, stale prefilled
         # country/city, and similar semantic drift.
-        return normalize_text(current) == normalize_text(str(expected_answer))
+        current_norm = normalize_text(current)
+        expected_norm = normalize_text(str(expected_answer))
+        if current_norm == expected_norm:
+            return True
+
+        # A LOCATION SEARCH ANSWERS WITH THE PLACE IT RESOLVED TO.
+        #
+        # SmartRecruiters' City box was asked for "Istanbul" and committed
+        # "Istanbul, Türkiye" -- its own qualified name for the place that was
+        # asked for. Compared as plain text that read as drift, so a finished
+        # form was held at the coverage gate with City named as unanswered and
+        # Next was never pressed. The expansion is only accepted when the
+        # site's value BEGINS with what was asked for and then qualifies it;
+        # a different city cannot pass, because a different city does not
+        # start with this one.
+        if (
+            field.kind in {"combobox", "select", "text"}
+            and expected_norm
+            and current_norm.startswith(expected_norm)
+            and current_norm[len(expected_norm):].lstrip().startswith((",", "-", "/", "("))
+        ):
+            return True
+        return False
 
     def _needs_processing(self, field: DetectedField) -> bool:
         """Bir alanın bu turda işlenmesi gerekiyor mu?
