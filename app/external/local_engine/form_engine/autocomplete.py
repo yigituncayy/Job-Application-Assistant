@@ -49,6 +49,16 @@ class AutocompleteMixin(FormEngineConstants):
             attrs = target.evaluate(self._POPUP_SIGNAL_SCRIPT) or {}
         except Exception:
             attrs = {}
+        # A CONTROL THAT ALREADY HAS ITS LIST IS CHOSEN FROM, NOT TYPED INTO.
+        #
+        # SuccessFactors' "Country/Region of Residence" is a native <select> of
+        # 149 rows. Typing a country into one of those cannot select anything,
+        # and the spelling ladder wrote Türkiye / Turkiye / Turkei / Turquie /
+        # Turchia into a live application form, one after another. Where the
+        # options exist, a failed match is a question for the model or the
+        # applicant -- never for the keyboard.
+        if str(attrs.get("tag") or "").casefold() == "select":
+            return False
         if semantic in {"first_name", "last_name", "full_name", "email", "phone", "linkedin"} and not (
             attrs.get("auto") or attrs.get("owns")
             or attrs.get("role") == "combobox"
@@ -280,6 +290,16 @@ class AutocompleteMixin(FormEngineConstants):
         if not self._text_autocomplete_expected(target, field):
             return False
 
+        # A CONTROL THAT IS ALREADY RIGHT IS ALREADY DONE.
+        #
+        # The ladder used to run on every pass, including the pass that came
+        # after a successful selection: a committed "Istanbul, Turkey" was
+        # cleared, retyped and searched for again. Proof of commitment -- the
+        # widget's own selected row or value, not the text in the box -- ends
+        # the field here.
+        if self._dropdown_choice_committed(target, answer):
+            return True
+
         import time as _time
 
         deadline = _time.monotonic() + (self.AUTOCOMPLETE_TOTAL_BUDGET_MS / 1000.0)
@@ -296,6 +316,7 @@ class AutocompleteMixin(FormEngineConstants):
         # search already knew. When nothing on the control advertises a popup,
         # one empty search is the answer: the typed text stands.
         advertises = self._control_advertises_popup(target)
+        answered_lists = 0
         for index, term in enumerate(terms):
             self._check_cancelled()
             if index and _time.monotonic() >= deadline:
@@ -312,7 +333,7 @@ class AutocompleteMixin(FormEngineConstants):
             # Lever's box answers in a few hundred ms, so 1.2s is a full
             # chance -- and on a plain <input> it is the whole cost of asking.
             options = self._wait_for_real_dropdown_options(
-                (2400 if index == 0 else 1600) if advertises else 1200
+                (2400 if index == 0 else 1600) if advertises else 1200, target
             )
             # The box reads correctly but the widget never searched. Retype the
             # last character to fire its query once more. Worth one round on
@@ -323,13 +344,13 @@ class AutocompleteMixin(FormEngineConstants):
             if not options and index < 2:
                 if self._nudge_autocomplete(target, term):
                     options = self._wait_for_real_dropdown_options(
-                        1600 if advertises else 1200
+                        1600 if advertises else 1200, target
                     )
             # Still nothing: some prompts only query on Enter. Workday's Skills
             # box is one, and without this the engine reads the previous
             # search's rows -- or none at all -- and gives the field up.
             if not options and advertises and self._submit_search_term(target):
-                options = self._wait_for_real_dropdown_options(1800)
+                options = self._wait_for_real_dropdown_options(1800, target)
             if not options:
                 if not advertises:
                     print(
@@ -338,6 +359,7 @@ class AutocompleteMixin(FormEngineConstants):
                     )
                     return False
                 continue
+            answered_lists += 1
 
             # A LIST THAT IS OPEN IS NOT A LIST THAT HAS SEARCHED.
             #
@@ -356,11 +378,25 @@ class AutocompleteMixin(FormEngineConstants):
                 if searched or not advertises or not self._submit_search_term(target):
                     break
                 searched = True
-                options = self._wait_for_real_dropdown_options(1800)
+                options = self._wait_for_real_dropdown_options(1800, target)
                 if not options:
                     break
                 print(
                     f"      [AUTOCOMPLETE] {field.label[:60]}: arama Enter ile "
                     f"çalıştırıldı; {len(options)} satır"
                 )
+            # A LIST THAT ANSWERED IS A VERDICT, NOT A ROUND.
+            #
+            # The spelling ladder exists for a widget that returns NOTHING --
+            # a Turkish "İstanbul" where the ASCII spelling finds no row. A
+            # widget that answered and simply does not hold the answer says the
+            # same thing to every spelling: SuccessFactors' country box was
+            # asked seven rows deep for Türkiye, Turkiye, Turkei, Turquie and
+            # Turchia, each with an Enter into a live application form.
+            if answered_lists >= 2:
+                print(
+                    f"      [AUTOCOMPLETE] {field.label[:60]}: liste cevap verdi "
+                    "ama aranan satır yok; yazım denemeleri durduruldu"
+                )
+                break
         return False

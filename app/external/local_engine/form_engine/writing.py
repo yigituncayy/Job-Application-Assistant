@@ -279,13 +279,13 @@ class FieldWriterMixin(FormEngineConstants):
                     # leave an unselected city behind, so report it instead and
                     # let verification/repair handle the field.
                     # Only a control that genuinely needs a popup choice may
-                    # block the Tab. _visible_dropdown_option_texts() is
-                    # DOCUMENT-WIDE, so on option-rich pages (Siemens) it saw a
-                    # menu for plain First/Last Name fields too.
+                    # block the Tab, and only ITS OWN popup counts: the
+                    # document-wide read saw a menu for plain First/Last Name
+                    # fields too on option-rich pages (Siemens).
                     try:
                         suggestion_pending = bool(
                             self._text_autocomplete_expected(target, field)
-                            and self._visible_dropdown_option_texts()
+                            and self._visible_dropdown_option_texts(target)
                         )
                     except Exception:
                         suggestion_pending = False

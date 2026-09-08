@@ -341,7 +341,7 @@ class SuggestionWaitTests(unittest.TestCase):
 
             def _dropdown_aliases(self, value): return []
 
-            def _visible_dropdown_option_texts(self):
+            def _visible_dropdown_option_texts(self, target=None):
                 return self._script.pop(0) if self._script else []
 
         return _Stub(script)

@@ -790,6 +790,26 @@ class AnswerSelectionMixin(FormEngineConstants):
             return "preferred_name"
         return ""
 
+    def _job_in_home_country(self, personal: dict) -> bool:
+        """Is this advert in the country the applicant lives in?
+
+        An advert with no location is NOT home: the district is offered only
+        where it is read, and everywhere else the city is the safer answer.
+        """
+        try:
+            from ..profile import ProfileStore
+
+            home = ProfileStore.country_from_text(
+                str(personal.get("country_residence") or personal.get("country") or "")
+            )
+            where = ProfileStore.country_from_text(
+                str(getattr(getattr(self, "job", None), "location", "") or "")
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_job_in_home_country")
+            return False
+        return bool(home and where and home == where)
+
     def _deterministic_profile_answer(self, field: DetectedField) -> str | None:
         semantic = self._semantic_profile_kind(field)
         if not semantic:
@@ -812,6 +832,17 @@ class AnswerSelectionMixin(FormEngineConstants):
                 if item and normalize_text(item) not in {normalize_text(x) for x in parts}:
                     parts.append(item)
             street = ", ".join(parts)
+        # A DISTRICT IS ONLY READ WHERE IT MEANS SOMETHING.
+        #
+        # "Kadikoy, Istanbul, Türkiye" is a neighbourhood, and abroad it is
+        # noise: a Danish Teamtailor form runs its address box through Google
+        # Places, which answers that string with a shopping centre, a beach and
+        # a metro station -- never with what was typed. The city resolves on
+        # the first try ("Istanbul, Turkey"), and it is the granularity a
+        # foreign employer reads. In the applicant's own country the full
+        # address stands.
+        if street and city and not self._job_in_home_country(personal):
+            street = city
         phone = re.sub(r"\D+", "", str(personal.get("phone") or ""))
         birth = str(personal.get("date_of_birth") or "").strip()
         values = {

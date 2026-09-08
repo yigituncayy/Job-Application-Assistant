@@ -65,6 +65,19 @@ class FormFillMixin(FormEngineConstants):
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "fill_visible_form")
 
+        # DOCUMENTS FIRST. A form's first job is its CV and cover letter: the
+        # ATS parses the CV into the fields below, and an upload deferred to
+        # the end is the one failure that wastes a completed application.
+        try:
+            documents = int(self.documents_first_pass(initial_fields) or 0)
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "fill_visible_form.documents_first")
+            documents = 0
+        if documents:
+            filled += documents
+            # The CV may have prefilled half the page; read it again.
+            initial_fields = None
+
         # Bulk AI answers are intentionally disabled in strict sequential mode.
         # The model used opaque ids and could cross-wire a salary into a honeypot
         # or a surname into Email.  Every unresolved semantic question is now

@@ -360,6 +360,231 @@ class FileUploadMixin(FormEngineConstants):
         except Exception:
             return False
 
+    #: What a card is FOR, by the words printed on it.
+    _ATTACHMENT_SLOT_RX = {
+        "resume": r"(resume|curriculum vitae|lebenslauf|ozgecmis|ozgecmis|\bcv\b)",
+        "cover": r"(cover letter|motivation letter|anschreiben|motivationsschreiben|"
+                 r"lettre de motivation|on yaz)",
+    }
+
+    def _upload_through_attachment_card(self, slot: str, path: Path) -> bool:
+        """Open an upload card that has no file input until it is clicked.
+
+        SuccessFactors prints "Upload a Resume" on a DIV and puts the action on
+        the "+" beside it: ``<span role="button" id="..._attachIcon"
+        class="glyphicon-plus-sign addAttachments">`` -- an EMPTY span whose
+        name lives in another element via ``aria-labelledby``. Measured on the
+        live page: the label was clicked, nothing happened, and the form's only
+        two documents were never attached. Clicking the "+" opens the source
+        popup AND mounts ``input#..._file``; the file goes straight into that
+        input, no dialog involved.
+
+        The trigger is the control that OPENS the dialog, never the text that
+        describes it.
+        """
+        wanted = self._ATTACHMENT_SLOT_RX.get(slot)
+        if not wanted or not path.exists():
+            return False
+        other = self._ATTACHMENT_SLOT_RX["cover" if slot == "resume" else "resume"]
+        try:
+            triggers = self._scope.evaluate(
+                r"""
+                (cfg) => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const visible=el=>{
+                    if(!el) return false;
+                    const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                    return r.width>4 && r.height>4 && s.display!=='none'
+                      && s.visibility!=='hidden' && s.pointerEvents!=='none';
+                  };
+                  const wanted=new RegExp(cfg.wanted,'i');
+                  const other=new RegExp(cfg.other,'i');
+                  const verb=/(upload|attach|choose|browse|add file|select|drag|drop|opens a dialog)/i;
+                  // The accessible name of an icon lives somewhere else.
+                  const named=el=>{
+                    const ids=(el.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean);
+                    const parts=[el.getAttribute('aria-label'),el.getAttribute('title'),
+                                 clean(el.innerText||el.textContent)];
+                    for(const id of ids){
+                      const src=document.getElementById(id);
+                      if(src) parts.push(clean(src.innerText||src.textContent));
+                    }
+                    return clean(parts.filter(Boolean).join(' '));
+                  };
+                  document.querySelectorAll('[data-eaa-attach-trigger]')
+                    .forEach(el=>el.removeAttribute('data-eaa-attach-trigger'));
+                  const out=[]; let seq=0;
+                  for(const el of [...document.querySelectorAll(
+                      'button,[role="button"],[onclick],[tabindex]')].filter(visible)){
+                    const own=named(el);
+                    let card=own, cur=el.parentElement;
+                    for(let d=0;cur&&d<4;d++,cur=cur.parentElement){
+                      const t=clean(cur.innerText||cur.textContent);
+                      if(t && t.length<400){ card+=' '+t; if(wanted.test(t)) break; }
+                      const label=cur.getAttribute?.('aria-label');
+                      if(label) card+=' '+label;
+                    }
+                    if(!wanted.test(card) || !verb.test(card)) continue;
+                    // A card names ONE document. The "Cover Letter" card next
+                    // to the CV card is a different slot, and uploading into it
+                    // is how a CV once became somebody's cover letter.
+                    if(other.test(card) && !wanted.test(own)){
+                      const ownCard=el.closest('[class*="attach" i],[class*="upload" i],[class*="file" i]');
+                      const scoped=ownCard?clean(ownCard.innerText||ownCard.textContent):'';
+                      if(!scoped || other.test(scoped) || !wanted.test(scoped)) continue;
+                    }
+                    // The control that ACTS, not the text that describes it.
+                    const acts = el.tagName==='BUTTON'
+                      || el.getAttribute('role')==='button'
+                      || !!el.getAttribute('onclick') || !!el.onclick;
+                    const key='t'+(seq++);
+                    el.setAttribute('data-eaa-attach-trigger',key);
+                    out.push({key, acts, name:own.slice(0,80)});
+                    if(out.length>=6) break;
+                  }
+                  return out.sort((a,b)=>Number(b.acts)-Number(a.acts));
+                }
+                """,
+                {"wanted": wanted, "other": other},
+            ) or []
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_upload_through_attachment_card.scan")
+            return False
+
+        for item in triggers[:3]:
+            control = self._scope.locator(
+                '[data-eaa-attach-trigger="' + str(item.get("key")) + '"]'
+            ).first
+            try:
+                if not control.count():
+                    continue
+                control.click(timeout=2_000)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_upload_through_attachment_card.click")
+                continue
+            self.page.wait_for_timeout(500)
+            # The click mounts the real input; some cards want the "Upload from
+            # Device" item of the popup it opened before they do.
+            for attempt in range(2):
+                if self._set_files_on_mounted_input(path):
+                    for _ in range(8):
+                        self.page.wait_for_timeout(250)
+                        if self._resume_upload_persisted_anywhere(path.name):
+                            print(
+                                "      [ATTACH-CARD] " + slot + ": "
+                                + (str(item.get("name") or "+")[:40])
+                                + " -> " + path.name
+                            )
+                            obs.event("file.attachment_card_upload", slot=slot)
+                            return True
+                if attempt or not self._open_upload_menu():
+                    break
+                self.page.wait_for_timeout(400)
+        return False
+
+    def _set_files_on_mounted_input(self, path: Path) -> bool:
+        """Put ``path`` into whatever file input the page just created."""
+        try:
+            inputs = self._scope.locator('input[type="file"]')
+            count = min(inputs.count(), 12)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_set_files_on_mounted_input")
+            return False
+        for index in range(count):
+            control = inputs.nth(index)
+            try:
+                accept = str(control.get_attribute("accept") or "")
+                if accept and not self._file_allowed_by_accept(path, accept):
+                    continue
+                control.set_input_files(str(path), timeout=2_500)
+                return True
+            except Exception:
+                continue
+        return False
+
+    def documents_first_pass(
+        self, fields: list[DetectedField] | None = None
+    ) -> int:
+        """The CV and the cover letter, before any other field on this form.
+
+        THE FIRST THING A PERSON DOES with an application is attach their CV,
+        and the reason is not tidiness: SuccessFactors, SmartRecruiters and
+        Workday PARSE it and fill half the form from it, so a CV attached last
+        arrives after every question it could have answered. It also happens to
+        be the field most likely to fail -- and failing it at the end wastes a
+        completed form. Observed on a live SuccessFactors page: "Upload a
+        Resume" and "Attach a Cover Letter" sat empty at the top of the screen
+        while the engine worked its way down through the name, password and
+        address fields below them.
+
+        Runs once per form, is safe to call twice, and never raises: a slot
+        that will not take the file here is still tried by the ordered pass and
+        by the upload rescue below.
+        """
+        if getattr(self, "_documents_first_done", False):
+            return 0
+        self._documents_first_done = True
+        uploaded = 0
+        try:
+            uploaded += int(self._rescue_resume_upload_widgets() or 0)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "documents_first_pass.resume")
+        try:
+            rows = list(fields) if fields is not None else self.extract_fields()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "documents_first_pass.extract")
+            return uploaded
+        for field in rows:
+            if field.kind != "file":
+                continue
+            # Only the two documents every application asks for. A photo, a
+            # diploma or a portfolio slot keeps its place in the ordered pass,
+            # where the question that owns it is read.
+            if self._file_slot(field) not in {"resume", "cover"}:
+                continue
+            answer = self._file_answer(field)
+            if not answer:
+                continue
+            try:
+                if self._file_evidence_present(field, answer):
+                    continue
+                self.fill_field(field, str(answer))
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "documents_first_pass.fill")
+                continue
+            uploaded += 1
+            print(
+                f"      [DOCUMENTS-FIRST] {str(field.label)[:50]}: "
+                f"{Path(str(answer)).name}"
+            )
+            obs.event(
+                "file.documents_first",
+                slot=self._file_slot(field),
+                label=str(field.label or "")[:120],
+            )
+
+        # A CARD WITH NO INPUT IS STILL AN UPLOAD SLOT. SuccessFactors mounts
+        # its input only after the "+" is clicked, so neither the extractor nor
+        # the native scan can see the two documents the page is asking for --
+        # measured live: zero input[type=file] on a page whose first two
+        # controls are "Upload a Resume" and "Attach a Cover Letter".
+        for slot, document in (
+            ("resume", self.files.resume),
+            ("cover", getattr(self.files, "cover_letter_file", None)),
+        ):
+            if not document:
+                continue
+            document = Path(str(document))
+            if not document.exists():
+                continue
+            if self._resume_upload_persisted_anywhere(document.name):
+                self._file_upload_receipts[slot] = document.name
+                continue
+            if self._upload_through_attachment_card(slot, document):
+                self._file_upload_receipts[slot] = document.name
+                uploaded += 1
+        return uploaded
+
     def _rescue_resume_upload_widgets(self) -> int:
         """Upload the primary CV through native OR custom/lazy upload widgets.
 

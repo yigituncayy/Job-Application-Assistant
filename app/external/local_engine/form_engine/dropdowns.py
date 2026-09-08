@@ -42,10 +42,10 @@ class DropdownMixin(FormEngineConstants):
             or str(attrs.get("haspopup") or "").casefold() in {"listbox", "true", "menu"}
         )
 
-    def _real_dropdown_options(self) -> list[str]:
+    def _real_dropdown_options(self, target: Locator | None = None) -> list[str]:
         """Visible suggestion rows, without the widget's own status rows."""
         try:
-            rows = self._visible_dropdown_option_texts()
+            rows = self._visible_dropdown_option_texts(target)
         except Exception:
             return []
         return [
@@ -54,12 +54,21 @@ class DropdownMixin(FormEngineConstants):
             and not self._DROPDOWN_PLACEHOLDER_RX.match(normalize_text(item))
         ]
 
-    def _wait_for_real_dropdown_options(self, budget_ms: int = 2400) -> list[str]:
+    def _wait_for_real_dropdown_options(
+        self, budget_ms: int = 2400, target: Locator | None = None
+    ) -> list[str]:
         """Block until the suggestion list actually has entries, or time out.
 
         The whole point of this method: a network-backed city/location widget
         answers with a "Loading" row first. Treating that as "no options" and
         moving on is what left an uncommitted city in the box.
+
+        ``target`` restricts the read to THAT control's own popup. Without it
+        the wait ends the instant anything option-shaped is visible anywhere on
+        the page -- and Teamtailor's site navigation is option-shaped, so the
+        address box "found" ['Start', 'Job', 'Data og privatliv', 'Administrer
+        cookies'] in zero milliseconds, every spelling, while the Google Places
+        list it had just asked for was still on its way.
         """
         import time as _time
 
@@ -67,12 +76,12 @@ class DropdownMixin(FormEngineConstants):
         step = 80
         while _time.monotonic() < deadline:
             self._check_cancelled()
-            options = self._real_dropdown_options()
+            options = self._real_dropdown_options(target)
             if options:
                 return options
             self.page.wait_for_timeout(step)
             step = min(240, step + 40)
-        return self._real_dropdown_options()
+        return self._real_dropdown_options(target)
 
     def _pick_matching_option(
         self, target: Locator, answer: str, term: str, options: list[str]
@@ -85,22 +94,26 @@ class DropdownMixin(FormEngineConstants):
         """
         aliases = [answer, term, *self._dropdown_aliases(answer)]
         if self._click_visible_dropdown_choice(target, answer, aliases):
-            self.page.wait_for_timeout(110)
-            if self._dropdown_choice_committed(target, answer):
+            if self._await_dropdown_commit(target, answer):
                 return True
 
         # The list is real but no alias matched exactly. Accept a row that
-        # clearly contains the answer ("Istanbul, TUR" for "Istanbul").
+        # clearly contains what was searched for -- the answer ("Istanbul, TUR"
+        # for "Istanbul"), or the term the list was actually built from. A
+        # places API answers "Istanbul" with "Istanbul, Turkey" and never with
+        # the applicant's full street address, so requiring the answer here
+        # meant a perfectly good row was refused and the next spelling tried.
         wanted = normalize_text(answer)
+        searched = normalize_text(term) if len(str(term or "")) >= 4 else ""
         contained = [
             item for item in options
-            if wanted and wanted in normalize_text(item)
+            if (wanted and wanted in normalize_text(item))
+            or (searched and searched in normalize_text(item))
         ]
         if contained:
             choice = min(contained, key=len)
             if self._click_visible_dropdown_choice(target, choice, [choice]):
-                self.page.wait_for_timeout(110)
-                if self._dropdown_choice_committed(target, choice):
+                if self._await_dropdown_commit(target, choice):
                     print(
                         f"      [AUTOCOMPLETE] {answer[:40]} -> "
                         f"listeden seçildi: {choice[:60]}"
@@ -109,11 +122,126 @@ class DropdownMixin(FormEngineConstants):
             return False
         return None
 
+    def _await_dropdown_commit(
+        self, target: Locator, expected: str, budget_ms: int = 900
+    ) -> bool:
+        """A clicked row is not a selection until the widget has answered.
+
+        Teamtailor's address box asks a places API for the details of the row
+        that was clicked and only then writes "Istanbul, Turkey" and its
+        coordinates. Checking 110ms later read the text the engine had TYPED
+        and called that the commit -- the same text an unselected box shows.
+        """
+        import time as _time
+
+        deadline = _time.monotonic() + max(0.1, budget_ms / 1000.0)
+        while True:
+            self.page.wait_for_timeout(120)
+            if self._dropdown_choice_committed(target, expected):
+                return True
+            if _time.monotonic() >= deadline:
+                return False
+
     @staticmethod
     def _dropdown_aliases(answer: str) -> list[str]:
         return semantic_search_terms(answer)
 
-    def _visible_dropdown_option_texts(self) -> list[str]:
+    def _own_popup_option_texts(self, target: Locator) -> list[str] | None:
+        """Rows of the popup THIS control opened, or None if it owns none.
+
+        A page-wide sweep cannot tell a suggestion list from a navigation bar.
+        Teamtailor's address box owns ``#...-location-listbox`` by
+        ``aria-controls``; reading that, and only that, is the difference
+        between five Google Places rows and the site menu.
+
+        ``[]`` means "its list is closed / empty" and is an answer. ``None``
+        means the control names no list and none sits against it, which is the
+        caller's cue to fall back to the document-wide read.
+        """
+        rows = eval_deep(
+            target,
+            r"""
+            (control, cfg) => {
+              const NS=window.__EAA;
+              const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+              const visible=el=>{
+                if(!el) return false;
+                const r=el.getBoundingClientRect(), st=getComputedStyle(el);
+                return r.width>0 && r.height>0
+                  && st.display!=='none' && st.visibility!=='hidden'
+                  && el.getAttribute('aria-hidden')!=='true';
+              };
+              const controlsId=control.getAttribute?.('aria-controls')
+                ||control.getAttribute?.('aria-owns')||'';
+              const owned=controlsId
+                ? (NS.deepQueryAll('#'+CSS.escape(controlsId))[0]||null)
+                : null;
+              let root=owned;
+              if(!root){
+                // No name for its list: accept the nearest option container
+                // that TOUCHES the control. A header menu matching the same
+                // selectors is metres away and is not this control's popup.
+                const cr=control.getBoundingClientRect();
+                const near=NS.deepQueryAll(cfg.containers)
+                  .filter(visible)
+                  .filter(el=>{
+                    if(el.contains(control)) return false;
+                    const r=el.getBoundingClientRect();
+                    const gap=Math.max(cr.top-r.bottom, r.top-cr.bottom, 0);
+                    const overlap=Math.min(r.right,cr.right)-Math.max(r.left,cr.left);
+                    return gap<=cfg.gap && overlap>0;
+                  })
+                  .sort((a,b)=>{
+                    const ar=a.getBoundingClientRect(), br=b.getBoundingClientRect();
+                    return (Math.abs(ar.top-cr.bottom)+Math.abs(ar.left-cr.left))
+                      -(Math.abs(br.top-cr.bottom)+Math.abs(br.left-cr.left));
+                  });
+                root=near[0]||null;
+                if(!root) return null;
+              }
+              if(!visible(root)) return [];
+              const isRow=el=>{
+                const tag=el.tagName.toLowerCase();
+                return tag.includes('-') && /-(option|item|row)$/.test(tag);
+              };
+              const matched=NS.deepQueryWithin(root, cfg.rows)
+                .concat(NS.deepQueryWithin(root, '*').filter(isRow))
+                .filter(visible).slice(0,400);
+              // The root itself is the list when it renders bare rows.
+              const pool=matched.length ? matched
+                : Array.from(root.children||[]).filter(visible);
+              const nodes=pool.filter(
+                el=>!pool.some(other=>other!==el && el.contains(other))
+              );
+              const out=[];
+              for(const node of nodes){
+                const text=NS.rowText(node, 200);
+                if(text && !out.includes(text)) out.push(text);
+                if(out.length>=120) break;
+              }
+              return out;
+            }
+            """,
+            {
+                "rows": self._OPTION_ROW_SELECTORS,
+                "containers": self._OPTION_CONTAINER_SELECTORS,
+                "gap": self.OPTION_CONTAINER_MAX_GAP_PX,
+            },
+            default=None,
+        )
+        if rows is None:
+            return None
+        return [str(x) for x in rows if str(x).strip()]
+
+    def _visible_dropdown_option_texts(self, target: Locator | None = None) -> list[str]:
+        if target is not None:
+            try:
+                owned = self._own_popup_option_texts(target)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_own_popup_option_texts")
+                owned = None
+            if owned is not None:
+                return owned
         try:
             values = eval_deep(
                 self._scope,
@@ -167,10 +295,7 @@ class DropdownMixin(FormEngineConstants):
                   );
                   const out=[];
                   for(const node of nodes){
-                    const text=clean(
-                      NS.deepTextOf(node, 200)+' '
-                      +(node.getAttribute('aria-label')||'')
-                    );
+                    const text=NS.rowText(node, 200);
                     if(text && !out.includes(text)) out.push(text);
                     if(out.length>=120) break;
                   }
@@ -189,7 +314,7 @@ class DropdownMixin(FormEngineConstants):
         answer: str,
         aliases: list[str],
     ) -> bool:
-        visible = self._visible_dropdown_option_texts()
+        visible = self._visible_dropdown_option_texts(target)
         if not visible:
             return False
 
@@ -258,10 +383,7 @@ class DropdownMixin(FormEngineConstants):
                   );
                   const w=norm(wanted);
                   const scored=nodes.map(el=>{
-                    const t=norm(
-                      NS.deepTextOf(el, 200)+' '
-                      +(el.getAttribute('aria-label')||'')
-                    );
+                    const t=norm(NS.rowText(el, 200));
                     let score=0;
                     if(t===w) score=100;
                     else if(t.startsWith(w+' ')||t.endsWith(' '+w)) score=90;
@@ -276,7 +398,7 @@ class DropdownMixin(FormEngineConstants):
                   control.removeAttribute('data-eaa-selection-receipt');
                   control.setAttribute(
                     'data-eaa-option-click-receipt',
-                    clean(NS.deepTextOf(picked, 200)||picked.getAttribute('aria-label')||wanted)
+                    NS.rowText(picked, 200)||clean(wanted)
                   );
                   try{
                     picked.click();

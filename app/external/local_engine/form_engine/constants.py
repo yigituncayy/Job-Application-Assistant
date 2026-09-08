@@ -352,7 +352,8 @@ class FormEngineConstants:
     #: per decision; both the "should I hunt?" and the "should I stop?" checks
     #: below run off this same snapshot.
     _POPUP_SIGNAL_SCRIPT = (
-        "el=>({role:String(el.getAttribute('role')||''),"
+        "el=>({tag:String(el.tagName||''),"
+        "role:String(el.getAttribute('role')||''),"
         "auto:String(el.getAttribute('aria-autocomplete')||''),"
         "haspopup:String(el.getAttribute('aria-haspopup')||''),"
         "expanded:String(el.getAttribute('aria-expanded')||''),"
@@ -365,6 +366,31 @@ class FormEngineConstants:
         "if(n.querySelector?.('[role=\"listbox\"],[data-automation-id*=\"promptOption\" i],"
         "[data-automation-id=\"promptSearch\"]'))return '1';}return '';})())})"
     )
+
+    #: The rows of an option list, wherever the ATS puts them. One string,
+    #: because the code that READS a list and the code that CLICKS a row have
+    #: to be looking at the same thing.
+    _OPTION_ROW_SELECTORS = (
+        '[role="option"],[role="menuitem"],[role="listbox"] li,'
+        '[data-automation-id*="option"],[data-value],'
+        '[class*="option" i],[class*="dropdown" i] li,[class*="menu" i] li,'
+        '[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'
+        '[class*="dropdown-location" i],[class*="suggestion" i] li,'
+        '[class*="typeahead" i] li,[class*="autocomplete" i] li'
+    )
+
+    #: Containers an ATS opens a suggestion list in when the control names no
+    #: listbox of its own (react-select portals, Radix poppers).
+    _OPTION_CONTAINER_SELECTORS = (
+        '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],'
+        '[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
+        '[class*="menu-list" i],[class*="autocomplete" i]'
+    )
+
+    #: How far from the control an unnamed popup may sit and still be ITS
+    #: popup. A suggestion list touches the box it belongs to; a site header
+    #: that happens to match the same selectors does not.
+    OPTION_CONTAINER_MAX_GAP_PX = 320
 
     #: Rows a suggestion list shows while it has nothing to offer yet.
     _DROPDOWN_PLACEHOLDER_RX = re.compile(

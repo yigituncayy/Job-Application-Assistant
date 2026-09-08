@@ -135,6 +135,7 @@ class FormEngineCore(FormEngineConstants):
         # could disagree about the same visible control.
         self._profile_identity_rescue_attempts: dict[str, int] = {}
         self._resume_widget_rescue_attempts = 0
+        self._documents_first_done = False
         # V66: live option discovery + semantic plans are cached only for the
         # current application session.  Options are refreshed after a rerender
         # because conditional ATS controls can change their visible choices.

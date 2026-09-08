@@ -279,6 +279,24 @@
    * section context without the section's questions in it is no context. */
   NS.deepTextOf = (node, limit) => NS.deepText(limit, node);
 
+  /* WHAT ONE OPTION ROW SAYS, AS A PERSON READS IT.
+   *
+   * deepText joins nodes with newlines, so a suggestion built as
+   * <strong>Istanbul</strong>, Turkey reads "Istanbul , Turkey" -- while the
+   * widget writes "Istanbul, Turkey" into the box. Measured on Teamtailor:
+   * the row was clicked, the commit check compared the two spellings, called
+   * a real Google Places selection uncommitted, and the address was searched
+   * again from the top. Every reader of a row uses this one function. */
+  NS.rowText = (el, limit) => {
+    if (!el) return '';
+    const label = (el.getAttribute && el.getAttribute('aria-label')) || '';
+    return String(NS.deepTextOf(el, limit || 200) + ' ' + label)
+      .replace(/\s+/g, ' ')
+      .replace(/\s+([,;:.!?)\]])/g, '$1')
+      .replace(/([(\[])\s+/g, '$1')
+      .trim();
+  };
+
   NS.deepText = (limit, root) => {
     const cap = Number(limit || 120000);
     const out = [];
