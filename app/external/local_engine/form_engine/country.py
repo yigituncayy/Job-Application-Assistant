@@ -454,23 +454,74 @@ _DIAL_WORDS = re.compile(
 )
 
 
+#: A QUESTION THAT MENTIONS A COUNTRY AND IS NOT ONE.
+#:
+#: "Are you fully eligible to work in a country where the role has been
+#: advertised?" is a Yes/No about the applicant's status; the policy layer owns
+#: it and answering it with "Türkiye" is nonsense. Every one of these opens with
+#: the applicant, not with the country.
+_NOT_A_PICKER = re.compile(
+    r"\b(are|do|does|did|have|has|will|would|can|could|is|were|was)\s+you\b"
+    r"|\b(eligible|eligibility|authori[sz]ed|authori[sz]ation|permit|permission|"
+    r"visa|sponsor|sponsorship|willing|relocate|relocation|travel|commute|"
+    r"restrict|legally|right\s+to\s+work|work\s+permit)\b"
+    r"|\b(hangi|misiniz|miziniz|var\s*m[ıi]|gerekiyor\s*mu)\b",
+    re.I,
+)
+
+#: What a boolean row set looks like, in the locales this engine meets. A
+#: control offering these is answering yes or no, whatever its label mentions.
+_BOOLEAN_ROWS = frozenset({
+    "yes", "no", "true", "false", "evet", "hayir", "ja", "nein", "nee",
+    "oui", "non", "si", "sim", "nao", "tak", "nie", "y", "n", "1", "0",
+})
+
+
 def country_question(label: str, context: str = "", options: Iterable[str] = ()) -> str:
     """What this control wants, or "" when it is not a country question.
+
+    THE LABEL IS THE QUESTION. The surrounding block is not: on a live
+    SuccessFactors form one context string held every question on the page, so
+    reading it made the salary box, the notice-period box and a language
+    question all look like country pickers -- and the writer typed "Türkiye"
+    into each of them. Context is allowed to say WHICH country fact is wanted
+    once the label has established that one is; it may never establish it.
 
     The control's SHAPE is consulted before its words: a list whose rows carry
     dial codes is a phone picker even when its only label is "Country", which
     is exactly how Greenhouse labels it.
     """
-    text = f"{label or ''} {context or ''}"
+    own = str(label or "").strip()
     rows = [str(option) for option in options if str(option).strip()]
-    if rows:
+
+    folded_rows = {fold(row) for row in rows[:12]}
+    boolean_rows = bool(folded_rows) and folded_rows <= _BOOLEAN_ROWS
+
+    if rows and not boolean_rows:
         dialish = sum(1 for row in rows[:40] if re.search(r"\+\s*\d{1,4}", row))
         if dialish >= 3:
             return WANT_DIAL
-    if _DIAL_WORDS.search(text):
+    if _DIAL_WORDS.search(own):
         return WANT_DIAL
-    if not _COUNTRY_WORDS.search(text):
+    if not _COUNTRY_WORDS.search(own):
         return ""
+    # ...UNLESS IT ASKS WHICH ONE.
+    #
+    # "In which country do you currently reside?" contains "do you" and is a
+    # picker all the same. What separates the two is whether the country is the
+    # ANSWER or the subject of a yes/no.
+    asks_which = re.search(
+        r"\b(which|what)\s+(country|countries|nationality|citizenship)\b"
+        r"|\bcountry\s+of\b|\bcountry/region\b|\bhangi\s+(?:ülke|ulke)",
+        own, re.I,
+    )
+    # A question ABOUT a country is not a question FOR one.
+    if boolean_rows or (_NOT_A_PICKER.search(own) and not asks_which):
+        return ""
+    # A picker names its field; it does not deliver a paragraph.
+    if len(own) > 80:
+        return ""
+
     if rows:
         named = sum(
             1 for row in rows[:60]
@@ -485,8 +536,10 @@ def country_question(label: str, context: str = "", options: Iterable[str] = ())
         nationalities = sum(1 for row in rows[:60] if fold(row) in _BY_NATIONALITY)
         if nationalities >= 3 and nationalities > named:
             return WANT_NATIONALITY
-    if _CITIZENSHIP.search(text) or _RESIDENCE.search(text):
-        return WANT_NAME
+        # Rows that are neither countries nor codes mean this list answers
+        # something else entirely.
+        if len(rows) >= 4 and named == 0 and codes == 0 and nationalities == 0:
+            return ""
     return WANT_NAME
 
 
@@ -543,18 +596,53 @@ _CONTROL_SHAPE = r"""
         }
         return out;
       };
+      // WHERE A WIDGET KEEPS THE ROW IT COMMITTED.
+      //
+      // SAP's cascading picklist is an <input placeholder="No Selection">
+      // whose chosen row lives in title=, not in value=. Reading only value
+      // meant a control displaying "Asia/Pacific Other" looked empty, and a
+      // control displaying "Türkiye" looked unanswered.
       let shown = clean(el.value || '');
+      if (!shown) shown = clean(el.getAttribute?.('title') || '');
+      if (!shown) shown = clean(el.getAttribute?.('aria-valuetext') || '');
+      if (shown && /^(no selection|select|please select|- select -|none)$/i.test(shown)) shown = '';
       if (!shown) {
+        // ONLY A NODE WHOSE JOB IS TO SHOW THE VALUE.
+        //
+        // Walking ancestors for "some short text" read the neighbouring
+        // "Language" label off a SuccessFactors page and reported it as the
+        // country this control had committed. React-select and its imitators
+        // all name the node that holds the chosen row; that name is the
+        // evidence, and the caller re-checks the text against the country
+        // table anyway.
+        const VALUE = '[class*="single-value" i],[class*="singleValue"],'
+          + '[class*="selected-value" i],[class*="selectedValue"],'
+          + '[class*="value-label" i],[class*="valueLabel"],[data-value]';
         let node = el;
-        for (let depth = 0; node && depth < 4; depth++) {
-          const text = clean(own(node));
-          if (text && text.length <= 80) { shown = text; break; }
-          if (text.length > 80) break;
+        for (let depth = 0; node && depth < 4 && !shown; depth++) {
+          for (const holder of NS.deepQueryWithin(node, VALUE)) {
+            const text = clean(own(holder));
+            if (text && text.length <= 80) { shown = text; break; }
+          }
           const root = node.getRootNode?.();
           node = node.parentElement || ((root && root.nodeType === 11) ? root.host : null);
         }
       }
-      return {shape, options: [], value: shown, type, expanded: expanded === 'true'};
+      // A PAGINATED LIST IS NOT A LIST YOU HAVE READ.
+      //
+      // SAP loads its picklist a page at a time and filters on the server, so
+      // "the country is not in the options I can see" is never evidence that
+      // it is absent. Anything that says it paginates, or that owns a list it
+      // has not rendered, is marked so the not-listed verdict cannot fire on
+      // it without a search having been run first.
+      const cls = String(el.className || '');
+      const paginated = /paginated|virtual|infinite|lazy/i.test(cls)
+        || Boolean(NS.closestDeep(el, '[class*="paginated" i],[class*="virtual" i]'));
+      return {
+        shape, options: [], value: shown, type, paginated,
+        expanded: expanded === 'true',
+        owns: String(el.getAttribute?.('aria-owns') || el.getAttribute?.('aria-controls') || ''),
+      };
     }
 """
 
@@ -609,6 +697,110 @@ class CountryAnswerMixin:
 
     # ------------------------------------------------------------------ #
 
+    _REAL_CONTROL = r"""
+        (el) => {
+          const NS = window.__EAA;
+          const SEL = 'select,input:not([type=hidden]),textarea,'
+            + '[role=combobox],[role=listbox],[role=button],button';
+          if (el.matches && el.matches(SEL)) return true;
+          // The marker can sit on the wrapper a framework rebuilt around the
+          // control. A native <select> read as a "text" shape is how a list of
+          // 242 countries was typed into instead of selected from.
+          const inner = NS.deepQueryWithin(el, SEL)[0];
+          if (!inner) return false;
+          const key = el.getAttribute('data-eaa-field');
+          if (key) inner.setAttribute('data-eaa-field', key);
+          el.removeAttribute('data-eaa-field');
+          return false;
+        }
+    """
+
+    _FIND_BY_IDENTITY = r"""
+        (arg) => {
+          const NS = window.__EAA;
+          const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+          const seen = el => {
+            const r = el.getBoundingClientRect();
+            return r.width > 1 && r.height > 1
+              && getComputedStyle(el).visibility !== 'hidden';
+          };
+          const stamp = el => {
+            if (!el) return false;
+            el.setAttribute('data-eaa-country', 'target');
+            return true;
+          };
+          for (const stale of NS.deepQueryAll('[data-eaa-country]')) {
+            stale.removeAttribute('data-eaa-country');
+          }
+          if (arg.domId) {
+            const byId = NS.deepQueryAll('[id="' + CSS.escape(arg.domId) + '"]')
+              .filter(seen);
+            const control = byId.find(el => el.matches(arg.want)) || byId[0];
+            if (control && control.matches(arg.want)) return stamp(control);
+          }
+          // The site's own accessible name is the last stable handle: a
+          // rerender moves our marker, it does not rename the question.
+          const wanted = clean(arg.label).toLowerCase();
+          if (!wanted) return false;
+          for (const el of NS.deepQueryAll(arg.want).filter(seen)) {
+            const said = clean(
+              NS.labelText(el) || el.getAttribute('aria-label') || ''
+            ).toLowerCase();
+            if (said === wanted || said.startsWith(wanted) || wanted.startsWith(said)) {
+              return stamp(el);
+            }
+          }
+          return false;
+        }
+    """
+
+    def _country_find_control(self, field, want_selector: str):
+        """Locate this question's control by the site's own identity.
+
+        `data-eaa-field` is stamped per extraction and these forms rebuild
+        themselves between the extraction and the write: a live SuccessFactors
+        page reported `kind=select` and then handed back a wrapper, so a native
+        <select> holding 242 countries was typed into like a text box. The id
+        the site chose, and the name it calls the question, both survive that.
+        """
+        try:
+            from ..probe import eval_deep
+
+            found = bool(eval_deep(self.page, self._FIND_BY_IDENTITY, {
+                "domId": str(getattr(field, "dom_id", "") or ""),
+                "label": str(getattr(field, "label", "") or ""),
+                "want": want_selector,
+            }, default=False))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_country_find_control")
+            return None
+        if not found:
+            return None
+        located = self.page.locator("[data-eaa-country]").first
+        return located if located.count() else None
+
+    def _country_target(self, target, field):
+        """The control itself, not the box a framework wrapped around it."""
+        try:
+            from ..probe import eval_deep
+
+            if eval_deep(target, self._REAL_CONTROL, default=True):
+                return target
+            moved = self.field_locator(field.key)
+            if moved.count():
+                return moved
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_country_target")
+        dom_id = str(getattr(field, "dom_id", "") or "").strip()
+        if dom_id:
+            try:
+                by_id = self.page.locator(f'[id="{dom_id}"]').first
+                if by_id.count():
+                    return by_id
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_country_target.dom_id")
+        return target
+
     def _country_control_shape(self, target) -> dict:
         try:
             from ..probe import eval_deep
@@ -634,7 +826,10 @@ class CountryAnswerMixin:
         """Answer a country question on this control. True when committed.
 
         Returns False for anything that is not a country question, so the
-        caller can fall through to its ordinary handling untouched.
+        caller falls through to its ordinary handling untouched. It also
+        returns False rather than guessing when the country cannot be
+        committed: a wrong country is a false statement about the applicant,
+        and the unanswered field is caught by the coverage gate a moment later.
         """
         want = self.country_want(field)
         if not want:
@@ -645,50 +840,147 @@ class CountryAnswerMixin:
         if country is None:
             return False
 
+        target = self._country_target(target, field)
         shape = self._country_control_shape(target)
         kind = str(shape.get("shape") or "")
+
+        # THE EXTRACTOR SAID SELECT AND THE PAGE HANDED BACK SOMETHING ELSE.
+        #
+        # That contradiction means the marker moved, not that the control
+        # changed: go and find the real one before writing anything, because
+        # the fallback for "not a select" is to TYPE, and typing into a native
+        # country list answers nothing.
+        if str(getattr(field, "kind", "")) == "select" and kind != "select":
+            relocated = self._country_find_control(field, "select")
+            if relocated is not None:
+                target = relocated
+                shape = self._country_control_shape(target)
+                kind = str(shape.get("shape") or "")
+                print(f"      [COUNTRY] {str(field.label)[:50]}: gerçek <select> yeniden bulundu")
         if self._country_committed(target, country, want):
-            print(f"      ✓ {field.label[:60]}: zaten {country.name}")
-            self._record_successful_operation(field, wanted_value(country, want))
+            print(f"      ✓ {str(field.label)[:60]}: zaten {country.name}")
+            self._country_receipt(field, country, want)
             return True
 
-        # 1. A NATIVE SELECT CARRIES ITS WHOLE LIST. Read it; never type at it.
+        # 1. A NATIVE SELECT CARRIES ITS WHOLE LIST IN THE DOM.
+        #    Read it. Never type at it -- that is what turned a list holding
+        #    "Türkiye" into a search that found nothing.
         if kind == "select":
-            options = [str(item) for item in (shape.get("options") or []) if str(item).strip()]
+            options = [str(x) for x in (shape.get("options") or []) if str(x).strip()]
+            choice = pick_option(country, options, want=want)
+            if choice is not None and self._country_select_native(target, choice):
+                return self._country_accept(field, country, want, choice, "select")
+            if choice is None:
+                # The list is complete by construction, so absence is proven.
+                return self._country_not_listed(
+                    target, field, country, options, want, native=True
+                )
+            return False
+
+        # 2. A CHOICE GROUP. The rows are on the page; one of them is the
+        #    country. Delegate the click to the writer that already owns
+        #    radio/checkbox groups rather than inventing a second one.
+        if str(getattr(field, "kind", "")) in ("radio", "checkbox_group"):
+            options = [str(x) for x in (getattr(field, "options", None) or []) if str(x).strip()]
             choice = pick_option(country, options, want=want)
             if choice is None:
-                return self._country_not_listed(target, field, country, options, want)
-            if self._country_select_native(target, choice):
-                return self._country_accept(field, country, want, choice, "select")
-            return False
+                return False
+            try:
+                if str(field.kind) == "radio":
+                    self._fill_radio(field, choice)
+                else:
+                    self._fill_checkbox_group(field, choice)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "answer_country_field.choice_group")
+                return False
+            return self._country_accept(field, country, want, choice, str(field.kind))
 
-        # 2. A LISTBOX / TYPEAHEAD. Read what it offers, click the row, and
-        #    only type when the row is not there to be clicked.
+        # 3. A LISTBOX / TYPEAHEAD / PICKER BUTTON.
         if kind in ("listbox", "button"):
-            options = self._country_live_options(target, field)
-            choice = pick_option(country, options, want=want) if options else None
-            if choice is not None and self._country_click_option(target, choice):
-                if self._country_committed(target, country, want):
-                    return self._country_accept(field, country, want, choice, "listbox")
-            if self._country_type_and_pick(target, field, country, want):
-                return True
-            if options and pick_option(country, options, want=want) is None:
-                return self._country_not_listed(target, field, country, options, want)
-            return False
+            return self._country_answer_listbox(target, field, country, want, shape)
 
-        # 3. A PLAIN TEXT BOX. The name is the answer.
-        if kind == "text":
+        # 4. A PLAIN TEXT BOX. The name is the answer.
+        if kind == "text" and str(getattr(field, "kind", "")) != "select":
+            # A text box can still be a search box with a list behind it; if it
+            # is, the row has to be committed, not just typed.
+            if self._country_answer_listbox(target, field, country, want, shape, typing_only=True):
+                return True
             value = wanted_value(country, want)
             try:
                 target.fill(value, timeout=6_000)
-                self.page.wait_for_timeout(120)
+                self.page.wait_for_timeout(140)
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "answer_country_field.text")
                 return False
             return self._country_accept(field, country, want, value, "text")
         return False
 
-    # ------------------------------------------------------------------ #
+    def _country_answer_listbox(
+        self, target, field, country: Country, want: str, shape: dict,
+        *, typing_only: bool = False,
+    ) -> bool:
+        """Open it, look for the row, and type only when looking is not enough.
+
+        The order is deliberate. Clicking a row that is already on screen costs
+        one action and cannot mistype; typing exists for the lists that refuse
+        to show the row until they are filtered -- react-select's 244 rows, and
+        SAP's picklist, which pages its rows in from the server.
+        """
+        searched = False
+        if not typing_only:
+            options = self._country_live_options(target, field)
+            if options:
+                choice = pick_option(country, options, want=want)
+                if choice is not None and self._country_click_option(target, choice):
+                    self.page.wait_for_timeout(320)
+                    if self._country_committed(target, country, want):
+                        return self._country_accept(field, country, want, choice, "listbox")
+
+        if self._country_type_and_pick(target, field, country, want):
+            return True
+        searched = True
+
+        # A DIAL PICKER HAS ONE MORE DOOR.
+        #
+        # Phone widgets keep their search box behind a flag button and take
+        # keys only once it is open. That routine is proven on live Greenhouse
+        # and stays the last resort for this shape.
+        if want == WANT_DIAL:
+            try:
+                if self._open_dial_and_type(field):
+                    return self._country_accept(
+                        field, country, want, "+" + country.dial, "dial-widget"
+                    )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_country_answer_listbox.dial")
+
+        # NOT-LISTED IS A VERDICT, AND IT NEEDS EVIDENCE.
+        #
+        # For a control that pages its rows in, the rows on screen are never
+        # the whole list, so "I could not see it" is not "it is not there".
+        # Only a search that RAN and answered with rows -- none of which were
+        # the country -- can support it.
+        if searched and not bool(shape.get("paginated")):
+            options = self._country_live_options(target, field)
+            if options and pick_option(country, options, want=want) is None:
+                return self._country_not_listed(target, field, country, options, want)
+        print(
+            f"      ! {str(field.label)[:60]}: {country.name} bu kontrole "
+            f"yazılamadı; tahmin edilmeyecek"
+        )
+        obs.event(
+            "country.uncommitted",
+            label=str(getattr(field, "label", ""))[:80],
+            country=country.key, want=want, shape=str(shape.get("shape") or ""),
+            paginated=bool(shape.get("paginated")),
+        )
+        return False
+
+    def _country_receipt(self, field, country: Country, want: str) -> None:
+        try:
+            self._record_successful_operation(field, wanted_value(country, want))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_country_receipt")
 
     def _country_accept(self, field, country: Country, want: str, choice: str, how: str) -> bool:
         print(f"      ✓ {field.label[:60]}: {choice} [{how}]")
@@ -703,13 +995,46 @@ class CountryAnswerMixin:
             obs.swallowed(_obs_exc, "_country_accept")
         return True
 
-    def _country_not_listed(self, target, field, country, options, want) -> bool:
+    #: How much of a list has to look like countries before "your country is
+    #: not in it" is a conclusion rather than a shrug. A picker that answered
+    #: with three rows has not shown you its countries.
+    NOT_LISTED_MIN_ROWS = 20
+    NOT_LISTED_MIN_COUNTRY_RATIO = 0.5
+
+    def _country_list_is_complete(self, options: list[str], *, native: bool) -> bool:
+        """Is this list big enough and country-like enough to prove absence?"""
+        rows = [str(x) for x in options if str(x).strip()]
+        if not rows:
+            return False
+        if native:
+            # A <select> holds every row it will ever hold.
+            return True
+        if len(rows) < self.NOT_LISTED_MIN_ROWS:
+            return False
+        named = sum(1 for row in rows if find_country(row) is not None)
+        return named >= len(rows) * self.NOT_LISTED_MIN_COUNTRY_RATIO
+
+    def _country_not_listed(self, target, field, country, options, want, *, native: bool = False) -> bool:
         """Only now may a bucket be chosen -- the list has been read.
 
         The whole list was in hand and the country was not in it. That, and
         nothing weaker, is what "Other" is allowed to mean.
         """
-        fallback = not_listed_option(options)
+        rows = [str(x) for x in options if str(x).strip()]
+        if not self._country_list_is_complete(rows, native=native):
+            print(
+                f"      ! {str(field.label)[:60]}: {country.name} görünen "
+                f"{len(rows)} satırda yok ama bu liste tam değil; "
+                f"'Other' seçilmeyecek"
+            )
+            obs.event(
+                "country.list_incomplete",
+                label=str(getattr(field, "label", ""))[:80],
+                country=country.key, rows=len(rows),
+            )
+            return False
+        fallback = not_listed_option(rows)
+        options = rows
         obs.event(
             "country.not_listed",
             label=str(getattr(field, "label", ""))[:80],
@@ -802,6 +1127,19 @@ class CountryAnswerMixin:
                 self.page.keyboard.type(term, delay=55)
                 self.page.wait_for_timeout(650)
                 options = self._wait_for_real_dropdown_options(1800)
+                if not options:
+                    # SOME LISTS ONLY QUERY ON ENTER.
+                    #
+                    # Workday's prompts and SAP's paginated picklist both open
+                    # on their first page and run the typed search only when it
+                    # is submitted. Without this the engine reads the unfiltered
+                    # page, concludes the country is missing, and the row it
+                    # wanted is one keystroke away.
+                    try:
+                        self._submit_search_term(target)
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_country_type_and_pick.enter")
+                    options = self._wait_for_real_dropdown_options(2000)
                 if not options:
                     continue
                 choice = pick_option(country, options, want=want)
