@@ -56,6 +56,7 @@ class FakeWidget:
         # once more" case the nudge exists for.
         self.suppress_first_query = suppress_first_query
         self._edited = False
+        self.marked = ""          # the row the option scan tagged for clicking
 
     def assign(self, text: str) -> None:
         self.value = str(text)
@@ -134,16 +135,16 @@ class FakeLocator:
         if "HTMLTextAreaElement" in script:             # _clear_text_control
             self.widget.clear()
             return None
-        if "picked.click()" in script:                  # _click_visible_dropdown_choice
-            # The engine passes {"wanted": ..., "trusted": ...} now: Workday's
-            # listbox buttons need a real browser click and everything else
-            # keeps the synthetic one, so the mechanism travels with the call.
+        if "data-eaa-option-target" in script:           # _click_visible_dropdown_choice
+            # The scan MARKS the row and Python clicks it with a real pointer:
+            # el.click() is a method call, and widgets that listen for pointer
+            # events (Lucca's lu-select) ignore it completely.
             wanted = normalize_text(
                 str(arg.get("wanted") if isinstance(arg, dict) else arg)
             )
             for row in self.widget.open_rows:
                 if normalize_text(row) == wanted:
-                    self.widget.pick(row)
+                    self.widget.marked = row
                     return True
             return False
         if "const pending=" in script:                  # _dropdown_choice_committed
@@ -157,9 +158,38 @@ class FakePage:
         pass
 
 
+class MarkedRow:
+    """The row the scan tagged, as Playwright hands it back."""
+
+    def __init__(self, widget: FakeWidget):
+        self.widget = widget
+
+    def count(self) -> int:
+        return 1 if self.widget.marked else 0
+
+    def click(self, timeout: int | None = None) -> None:
+        if self.widget.marked:
+            self.widget.pick(self.widget.marked)
+
+    def evaluate(self, script: str, arg=None):
+        if "removeAttribute" in script:
+            self.widget.marked = ""
+            return None
+        raise AssertionError(f"unexpected row script: {script[:60]}")
+
+
+class FakeLocatorResult:
+    def __init__(self, row: MarkedRow):
+        self.first = row
+
+
 class FakeScope:
     def __init__(self, widget: FakeWidget):
         self.widget = widget
+
+    def locator(self, selector: str):
+        assert "data-eaa-option-target" in selector, selector
+        return FakeLocatorResult(MarkedRow(self.widget))
 
     def evaluate(self, script: str, arg=None):
         if "dropdown-results" in script:

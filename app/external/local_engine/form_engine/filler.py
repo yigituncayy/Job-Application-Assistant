@@ -354,8 +354,25 @@ class FormFillMixin(FormEngineConstants):
             # accepted earlier in the same application session, React DOM
             # recreation must not trigger it again.
             if self._suppress_completed_operation(field):
-                self._deferred_operations.add(self._operation_key(field))
-                continue
+                # A PREFIX THE FORM ITSELF CLEARED IS NOT A COMPLETED FIELD.
+                #
+                # A split phone control rebuilds its value when the number box
+                # beside it changes, and Lucca's clears the country prefix
+                # doing it: the dial was selected, the number was typed, the
+                # prefix went back to "Select…" -- and this guard then refused
+                # to answer it ever again, because the engine had answered it
+                # once. Only the control's own state may close this question.
+                repairable = (
+                    self._is_phone_dial_field_runtime(field)
+                    and not self._dial_control_shows_turkey(field)
+                    and phone_dial_attempts.get(field.fingerprint, 0) < 3
+                )
+                if not repairable:
+                    self._deferred_operations.add(self._operation_key(field))
+                    continue
+                self._completed_operations.discard(self._operation_key(field))
+                self._phone_country_ready = False
+                print("      [ORDERED] telefon ön eki silinmiş; yeniden seçilecek")
 
             # Composite phone widgets often expose a hidden 200-country select
             # labelled simply "Phone Number".  Resolve that structural dial

@@ -415,6 +415,10 @@ class FormEngineConstants:
         re.I,
     )
 
+    #: How many rows an ArrowDown walk may cross before giving up. A filtered
+    #: list is a handful of rows; an unfiltered country list is not walked.
+    KEYBOARD_ROW_WALK_LIMIT = 40
+
     #: Keystroke pacing for a search box: slow enough that a per-key handler
     #: and its debounce both get to run before the next key lands, cheap enough
     #: that a 13-character city costs 0.7s.

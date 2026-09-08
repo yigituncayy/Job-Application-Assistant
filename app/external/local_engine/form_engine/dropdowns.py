@@ -97,6 +97,12 @@ class DropdownMixin(FormEngineConstants):
         if self._click_visible_dropdown_choice(target, answer, aliases):
             if self._await_dropdown_commit(target, answer):
                 return True
+            # The row was found and clicked and the widget did nothing with it.
+            # Some pickers are keyboard machines: walk to the row and Enter.
+            if self._commit_option_by_keyboard(target, answer) and (
+                self._await_dropdown_commit(target, answer)
+            ):
+                return True
 
         # The list is real but no alias matched exactly. Accept a row that
         # clearly contains what was searched for -- the answer ("Istanbul, TUR"
@@ -114,7 +120,10 @@ class DropdownMixin(FormEngineConstants):
         if contained:
             choice = min(contained, key=len)
             if self._click_visible_dropdown_choice(target, choice, [choice]):
-                if self._await_dropdown_commit(target, choice):
+                if self._await_dropdown_commit(target, choice) or (
+                    self._commit_option_by_keyboard(target, choice)
+                    and self._await_dropdown_commit(target, choice)
+                ):
                     print(
                         f"      [AUTOCOMPLETE] {answer[:40]} -> "
                         f"listeden seçildi: {choice[:60]}"
@@ -348,7 +357,7 @@ class DropdownMixin(FormEngineConstants):
             return False
 
         try:
-            return bool(eval_deep(
+            marked = bool(eval_deep(
                 target,
                 r"""
                 (control, wanted) => {
@@ -434,12 +443,17 @@ class DropdownMixin(FormEngineConstants):
                     'data-eaa-option-click-receipt',
                     NS.rowText(picked, 200)||clean(wanted)
                   );
-                  try{
-                    picked.click();
-                  }catch(_){
-                    try{picked.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));}
-                    catch(__){ return false; }
-                  }
+                  // MARK THE ROW; PYTHON CLICKS IT WITH A REAL POINTER.
+                  //
+                  // el.click() is a DOM method call, not a pointer sequence.
+                  // Lucca's <lu-select-option> ignores it completely: measured
+                  // live, the right row was "clicked" and the box stayed
+                  // EMPTY, so every strategy after it typed spellings at a
+                  // list that had already been offered the answer.
+                  document.querySelectorAll('[data-eaa-option-target]')
+                    .forEach(el=>el.removeAttribute('data-eaa-option-target'));
+                  picked.setAttribute('data-eaa-option-target','1');
+                  try{ picked.scrollIntoView({block:'nearest'}); }catch(_){}
                   return true;
                 }
                 """,
@@ -448,6 +462,163 @@ class DropdownMixin(FormEngineConstants):
             ))
         except Exception:
             return False
+        if not marked:
+            return False
+        return self._click_marked_option_row()
+
+    def _visible_point_of(self, row: Locator) -> tuple[float, float] | None:
+        """Where this row can actually be clicked, inside every clipper.
+
+        A LONG ROW STICKS OUT OF ITS OWN PANEL. Lucca's dial rows are 302px
+        wide inside a 202px popup and the list scrolls: measured live, the row
+        for "Türkiye (+90)" reported y=716 while the panel ended at y=688, so
+        Playwright's click -- which does not account for ancestor clipping --
+        landed on the transparent backdrop behind it. The panel closed, nothing
+        was selected, and the engine went back to typing spellings.
+        """
+        try:
+            box = row.evaluate(
+                r"""el => {
+                  try { el.scrollIntoView({block:'nearest', inline:'nearest'}); } catch (_) {}
+                  const r = el.getBoundingClientRect();
+                  let x0=r.left, y0=r.top, x1=r.right, y1=r.bottom;
+                  for (let n=el.parentElement; n; n=n.parentElement) {
+                    const s = getComputedStyle(n);
+                    const clips = /(auto|scroll|hidden|clip)/.test(
+                      String(s.overflow)+String(s.overflowX)+String(s.overflowY)
+                    );
+                    if (!clips) continue;
+                    const p = n.getBoundingClientRect();
+                    x0=Math.max(x0,p.left); y0=Math.max(y0,p.top);
+                    x1=Math.min(x1,p.right); y1=Math.min(y1,p.bottom);
+                  }
+                  const vw=window.innerWidth, vh=window.innerHeight;
+                  x0=Math.max(x0,0); y0=Math.max(y0,0);
+                  x1=Math.min(x1,vw); y1=Math.min(y1,vh);
+                  if (x1-x0 < 3 || y1-y0 < 3) return null;
+                  return {x:(x0+x1)/2, y:(y0+y1)/2};
+                }"""
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_visible_point_of")
+            return None
+        if not isinstance(box, dict):
+            return None
+        try:
+            return float(box["x"]), float(box["y"])
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _commit_option_by_keyboard(self, target: Locator, wanted: str) -> bool:
+        """Walk the widget's own active row to ``wanted`` and press Enter.
+
+        A control with ``aria-activedescendant`` is telling us how it is
+        operated: the rows are not buttons, they are entries the input walks
+        over. Lucca's prefix picker is one -- a real mouse click on the row
+        closed the panel and selected NOTHING, three times in a row on the live
+        form, while ArrowDown to "Türkiye (+90)" plus Enter committed it.
+        """
+        try:
+            if not target.get_attribute("aria-activedescendant"):
+                return False
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_commit_option_by_keyboard.probe")
+            return False
+        wanted_norm = normalize_text(wanted)
+        if not wanted_norm:
+            return False
+
+        def active_text() -> str:
+            try:
+                return str(target.evaluate(
+                    r"""el => {
+                      const id=el.getAttribute('aria-activedescendant')||'';
+                      const node=id?document.getElementById(id):null;
+                      return node
+                        ? String(node.innerText||node.textContent||'')
+                            .replace(/\s+/g,' ').trim()
+                        : '';
+                    }"""
+                ) or "")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_commit_option_by_keyboard.active")
+                return ""
+
+        seen: set[str] = set()
+        for _ in range(self.KEYBOARD_ROW_WALK_LIMIT):
+            self._check_cancelled()
+            current = active_text()
+            normalized = normalize_text(current)
+            if normalized and (
+                normalized == wanted_norm
+                or wanted_norm in normalized
+                or normalized in wanted_norm
+            ):
+                try:
+                    target.press("Enter", timeout=1_200)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_commit_option_by_keyboard.enter")
+                    return False
+                self.page.wait_for_timeout(300)
+                print(f"      [KLAVYE] satır seçildi: {current[:40]}")
+                return True
+            if normalized in seen:
+                return False
+            if normalized:
+                seen.add(normalized)
+            try:
+                target.press("ArrowDown", timeout=1_200)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_commit_option_by_keyboard.arrow")
+                return False
+            self.page.wait_for_timeout(90)
+        return False
+
+    def _click_marked_option_row(self) -> bool:
+        """Click the row the option scan marked, with a real pointer.
+
+        Playwright's click is a genuine mouse sequence through CDP; a widget
+        that listens for pointerdown/mouseup (Angular Material, Lucca's
+        lu-select) never hears ``el.click()``. The synthetic call stays as the
+        fallback for a row the mouse cannot reach -- offscreen, covered, or
+        inside a container that scrolls under the cursor.
+        """
+        row = self._scope.locator('[data-eaa-option-target="1"]').first
+        try:
+            if not row.count():
+                return False
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_click_marked_option_row.count")
+            return False
+        clicked = False
+        point = self._visible_point_of(row)
+        if point is not None:
+            try:
+                self.page.mouse.click(point[0], point[1])
+                clicked = True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_click_marked_option_row.point")
+        if clicked:
+            self.page.wait_for_timeout(120)
+            return True
+        try:
+            row.click(timeout=2_000)
+            clicked = True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_click_marked_option_row.pointer")
+            try:
+                row.evaluate(
+                    "el => { el.click(); el.dispatchEvent("
+                    "new MouseEvent('click',{bubbles:true,cancelable:true,view:window})); }"
+                )
+                clicked = True
+            except Exception as _obs_exc2:  # noqa: BLE001
+                obs.swallowed(_obs_exc2, "_click_marked_option_row.synthetic")
+        try:
+            row.evaluate("el => el.removeAttribute('data-eaa-option-target')")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_click_marked_option_row.unmark")
+        return clicked
 
     def _dropdown_choice_committed(self, target: Locator, expected: str) -> bool:
         """Verify framework state, not merely that an option received a click."""
@@ -754,6 +925,10 @@ class DropdownMixin(FormEngineConstants):
             # the next strategy clicked the same row again, and the
             # second click TOGGLED the selection back off.
             if self._await_dropdown_commit(target, answer):
+                return True
+            if self._commit_option_by_keyboard(target, answer) and (
+                self._await_dropdown_commit(target, answer)
+            ):
                 return True
 
         # 1) If the extracted control itself is editable, TYPE/FILL FIRST. This
