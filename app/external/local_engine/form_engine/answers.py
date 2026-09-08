@@ -805,6 +805,18 @@ class AnswerSelectionMixin(FormEngineConstants):
             return "preferred_name"
         return ""
 
+    @staticmethod
+    def _context_asks_for_house_number(field: DetectedField) -> bool:
+        """Does the form around this control split the number off the street?"""
+        context = normalize_text(str(getattr(field, "context_text", "") or "")[:400])
+        # normalize_text keeps punctuation: the label reads "straat nr. dit
+        # veld is verplicht", so a plain word boundary is what matches here.
+        return bool(re.search(
+            r"(^|\s)(nr|huisnummer|huisnr|hausnummer|house number|"
+            r"street number|numero civico|bina no|kapi no)[.:,]?(\s|$)",
+            context,
+        ))
+
     def _job_in_home_country(self, personal: dict) -> bool:
         """Is this advert in the country the applicant lives in?
 
@@ -840,6 +852,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         city = str(personal.get("city") or "").strip()
         state = str(personal.get("state") or "").strip()
         district = str(personal.get("district") or personal.get("county") or "").strip()
+        street_name = str(personal.get("street_name") or "").strip()
         street = str(personal.get("street_address") or personal.get("address") or "").strip()
         if not street and (district or city or country):
             parts=[]
@@ -858,6 +871,14 @@ class AnswerSelectionMixin(FormEngineConstants):
         # address stands.
         if street and city and not self._job_in_home_country(personal):
             street = city
+        # A FORM THAT ASKS FOR THE NUMBER SEPARATELY ASKS FOR A STREET.
+        #
+        # Dutch and German forms split "Straat" + "Nr.", and the joined-address
+        # answer put the CITY in the street box, beside a City box holding the
+        # same word. Where the profile names a street, that is what a street
+        # box gets; the joined address stays for the forms that ask for one.
+        if street_name and self._context_asks_for_house_number(field):
+            street = street_name
         phone = re.sub(r"\D+", "", str(personal.get("phone") or ""))
         birth = str(personal.get("date_of_birth") or "").strip()
         values = {
@@ -932,9 +953,17 @@ class AnswerSelectionMixin(FormEngineConstants):
         if semantic == "gender":
             return low in {"male", "man", "m", "erkek", "female", "woman", "f", "kadin", "kadın", "other", "non binary", "non-binary"}
         if semantic == "house_number":
-            # A house number is short and mostly digits; a sentence in this box
-            # is a misread label, not an address.
-            return len(value) <= 12 and bool(re.search(r"\d", value))
+            # Short, one line, and not another fact that wandered in (an email,
+            # a phone number, a paragraph). What it SAYS is the applicant's
+            # business -- the profile answers this box, and it is theirs to
+            # decide how much of an address a job form gets.
+            return (
+                len(value) <= 20
+                and "@" not in value
+                and "\n" not in value
+                and len(re.sub(r"\D+", "", value)) <= 12
+                and not any(x in low for x in paragraph_markers)
+            )
         if semantic in {"city", "state", "postal_code", "honorific", "professional_title"}:
             return len(value) <= 100 and "\n" not in value and not any(x in low for x in paragraph_markers)
         if field.kind == "number":
