@@ -20,6 +20,39 @@ def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    if intent == "WORK_STANCE":
+        # THE APPLICANT ALREADY ANSWERED THIS, ONCE, IN HIS PROFILE.
+        #
+        # A stance question has no fact to look up and no reason to stop a run:
+        # ``work_stance_default_yes`` is the applicant's standing instruction -
+        # say yes to what the role needs, and say it with confidence.
+        #
+        # Only unambiguous controls are decided here. A Yes/No chooser is a
+        # zero-token yes; an either/or list is answered with the option that
+        # keeps both channels open when the site offers one. Anything with real
+        # nuance (free text, an odd option set) deliberately returns None so the
+        # model can write a specific sentence instead of a canned one.
+        stance = _fact(facts, applicant, "work_stance_default_yes")
+        if stance is not None and not bool(stance):
+            return None
+        if not options:
+            return None
+        choice = yes_option(options)
+        if not choice:
+            choice = _match_any(options, (
+                "Both", "Either", "Any", "Either is fine", "Both are fine",
+                "No preference", "Comfortable with both", "Happy with both",
+                "Open to both", "Beides", "Allebei", "Her ikisi de", "Fark etmez",
+            ))
+        if not choice:
+            return None
+        return {
+            "status":"planned", "intent":intent, "action":"select_option",
+            "value":choice, "confidence":0.93,
+            "grounding_keys":["work_stance_default_yes"],
+            "short_reason":"declared willingness stance",
+        }
+
     if intent == "NOTIFICATION_METHOD":
         if options:
             choice = _match_any(options, (

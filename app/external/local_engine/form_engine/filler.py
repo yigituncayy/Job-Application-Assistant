@@ -706,13 +706,27 @@ class FormFillMixin(FormEngineConstants):
                         continue
                     elif isinstance(plan, dict) and str(plan.get("action") or "").casefold() == "manual_required":
                         if field.required:
-                            raise ManualCheckpoint(
-                                f"Form Agent bu zorunlu alan için doğrulanabilir gerçek bulamadı: {field.label}",
-                                code="form_agent_manual_required", recoverable=True,
+                            # "NO VERIFIABLE FACT" IS NOT THE SAME AS "NO ANSWER".
+                            #
+                            # A missing licence number must stop the run. A
+                            # question about what the applicant is willing to do
+                            # must not: he answered it once, in his profile, and
+                            # the field-scoped model sees that stance together
+                            # with his whole history. Stopping there threw away
+                            # a finished form over its last question.
+                            if not self._stance_or_open_question(field):
+                                raise ManualCheckpoint(
+                                    f"Form Agent bu zorunlu alan için doğrulanabilir gerçek bulamadı: {field.label}",
+                                    code="form_agent_manual_required", recoverable=True,
+                                )
+                            print(
+                                "      [FORM-AGENT] manual_required bir duruş/açık uçlu "
+                                f"soruda: alan modeline devrediliyor: {field.label[:70]}"
                             )
-                        ignored_optional.add(field.fingerprint)
-                        self._deferred_operations.add(self._operation_key(field))
-                        continue
+                        else:
+                            ignored_optional.add(field.fingerprint)
+                            self._deferred_operations.add(self._operation_key(field))
+                            continue
                     elif isinstance(plan, dict) and str(plan.get("action") or "").casefold() == "provider_unavailable":
                         field_planner_exhausted = True
                         print(

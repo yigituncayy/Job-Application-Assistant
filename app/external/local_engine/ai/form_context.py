@@ -361,6 +361,10 @@ def _evidence_context(
     professional = kind in {"textarea", "contenteditable"} or any(token in intent for token in (
         "WHY_", "MOTIVATION", "BEHAVIOR", "SCENARIO", "EXPERIENCE_SUMMARY",
         "PROJECT", "ACHIEVEMENT", "TROUBLESHOOT", "STRENGTH", "SKILL_EXAMPLE",
+        # A stance question ("okay with customer calls?") is answered far
+        # better with the history that proves it than with a bare yes, so it
+        # gets the professional evidence set even in a one-line text input.
+        "STANCE",
     ))
     # A contact/identity field is answered from `personal` alone. Years per
     # technology and work preferences cannot change what goes in a Phone or

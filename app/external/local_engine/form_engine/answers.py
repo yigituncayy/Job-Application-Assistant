@@ -502,6 +502,33 @@ class AnswerSelectionMixin(FormEngineConstants):
             return True
         return field.kind == "textarea"
 
+    def _stance_or_open_question(self, field: DetectedField) -> bool:
+        """Can a second model turn still answer this, or is a fact missing?
+
+        The full-form planner returns ``manual_required`` for two very
+        different situations, and the engine used to stop for both. One is a
+        genuinely missing record - a licence number, an employment row - where
+        stopping is right. The other is a question nobody can look up: "would
+        you be okay jumping on a call?", "anything else we should know?". The
+        applicant answered those the day he wrote his profile, and the
+        field-scoped model reads that stance with the full CV in context, so it
+        gets its turn before the run stops on a finished form.
+        """
+        if self._semantic_profile_kind(field):
+            return False
+        if str(field.kind or "").casefold() not in {"text", "textarea", "contenteditable"}:
+            return False
+        intent = classify_intent(
+            field.label, field.context_text, kind=field.kind,
+            options=list(field.options or []),
+        )
+        if intent == "WORK_STANCE":
+            return True
+        return (
+            intent in {"UNKNOWN", "ADDITIONAL_INFORMATION"}
+            and len(str(field.label or "").strip()) >= 12
+        )
+
     @classmethod
     def _prompt_is_cover_letter(cls, text: str) -> bool:
         blob = normalize_text(text)

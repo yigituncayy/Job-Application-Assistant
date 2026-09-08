@@ -17,6 +17,7 @@ from .option_matching import (
     looks_like_degree_options,
     looks_like_salutation_options,
 )
+from .intent_stance import is_stance_question
 from .semantic_base import (
     _contains_any,
     _norm_kind,
@@ -180,6 +181,23 @@ def classify_intent(
     own_intent = _own_high_confidence_intent(label, kind, options)
     if own_intent != "UNKNOWN":
         return own_intent
+
+    # A WILLINGNESS QUESTION IS NOT AN UNKNOWN ONE.
+    #
+    # "Would you be okay with jumping on a call with a customer or do you
+    # prefer text-only chat support?" is 96 characters, so the long-label guard
+    # below returned UNKNOWN, no policy owned it, and the model - told never to
+    # invent a personal fact - stopped the run for manual input on the last
+    # required field of a finished form.
+    #
+    # Nothing about that question is a fact to be looked up: the applicant owns
+    # the answer and has already given it once, in profile.preferences. It is
+    # classified here, after own-label dominance so a real policy question can
+    # never be softened into a preference, and before the long-label guard so
+    # the very phrasings that make it long ("would you be comfortable...") can
+    # still be recognised.
+    if is_stance_question(label, context, options):
+        return "WORK_STANCE"
 
     # Long explicit labels that did not match a known policy are safer as
     # UNKNOWN than borrowing an unrelated neighbor's intent.  Context fallback
