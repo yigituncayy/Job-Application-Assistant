@@ -7,6 +7,7 @@ unchanged; only their address is new.
 from __future__ import annotations
 
 from .... import obs
+from ..utils import find_option
 from ..probe import eval_deep
 from ..models import DetectedField
 from ..utils import normalize_text
@@ -467,6 +468,53 @@ class PhoneNumberMixin(FormEngineConstants):
         }
     """
 
+    def _select_dial_row_from_list(self, target, field) -> bool:
+        """Open the picker, read its rows, click the +90 row. No typing.
+
+        A dial picker is a LIST, and its rows name the dial code they carry.
+        ``find_option`` matches those by dial code, never by fuzzy text, so a
+        list that contains "Türkiye (+90)" is answerable without a keyboard --
+        which is what a person does with it.
+        """
+        options = list(getattr(field, "options", None) or [])
+        if not options:
+            try:
+                options = list(self._discover_live_options(field) or [])
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_select_dial_row_from_list.discover")
+                options = []
+        if not options:
+            return False
+        choice = find_option("+90", options)
+        if choice is None:
+            choice = find_option("Turkey", options)
+        if choice is None:
+            return False
+        print(f"      [DIAL] listede bulundu: {str(choice)[:40]}")
+        if self._select_virtualized_dropdown(
+            target, answer=choice, known_options=options, phone_dial=True,
+        ) and self._await_dial_shows_turkey(field):
+            return True
+        return self._await_dial_shows_turkey(field, 400)
+
+    def _await_dial_shows_turkey(self, field, budget_ms: int = 1400) -> bool:
+        """Give the picker a moment to show what was just clicked.
+
+        A CLICKED ROW READ TOO EARLY IS A ROW CLICKED TWICE. Measured on
+        Lucca: the row was selected, the check ran in the same tick and said
+        no, the next strategy clicked the same row again -- and a picker that
+        toggles left the prefix EMPTY after a selection that had worked.
+        """
+        import time as _time
+
+        deadline = _time.monotonic() + max(0.2, budget_ms / 1000.0)
+        while True:
+            if self._dial_control_shows_turkey(field):
+                return True
+            if _time.monotonic() >= deadline:
+                return False
+            self.page.wait_for_timeout(150)
+
     def _open_dial_and_type(self, field, terms=("+90", "Turkey", "Türkiye")) -> bool:
         """Open the country picker and type into whatever it focuses.
 
@@ -506,7 +554,7 @@ class PhoneNumberMixin(FormEngineConstants):
                     ["Turkey +90", "Türkiye +90", "Turkey", "Türkiye", term],
                 )
                 self.page.wait_for_timeout(400)
-                if picked and self._dial_control_shows_turkey(field):
+                if picked and self._await_dial_shows_turkey(field, 900):
                     print(f"      ✓ Phone dial country: '{term}' yazıldı, Türkiye +90 seçildi")
                     obs.event("phone.dial_typed", term=term)
                     return True

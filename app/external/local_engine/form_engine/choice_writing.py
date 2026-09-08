@@ -1,6 +1,8 @@
 """Commit checkbox, radio and combobox selections."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
 from ..models import DetectedField
@@ -357,7 +359,9 @@ class ChoiceWriterMixin(FormEngineConstants):
             # A picker with no display of its own still falls back to the
             # page-wide evidence.
             def committed() -> bool:
-                return bool(self._dial_control_shows_turkey(field))
+                # A picker writes what was clicked on its own schedule; asking
+                # in the same tick is how a good selection was clicked again.
+                return bool(self._await_dial_shows_turkey(field, 600))
 
             # TYPING COMES FIRST WHEN THE CONTROL IS A SEARCH BOX.
             #
@@ -372,7 +376,18 @@ class ChoiceWriterMixin(FormEngineConstants):
             # and a container advertises no popup: the search-box test said no
             # and the typing path was skipped on the one control that needs it.
             # The field's own marker resolves to the input itself.
-            # The widget's own search box, driven by real keys.
+            # THE LIST BEFORE THE KEYBOARD.
+            #
+            # This branch used to type first. Lucca's prefix picker holds all
+            # 245 dial codes and answers "+90" with "We couldn't find any
+            # results that match your search." -- so five spellings were typed
+            # into a control whose own list had the answer visible in it, and
+            # the field was reported unanswerable. Read the rows, pick the row.
+            if self._select_dial_row_from_list(target, field):
+                self._phone_country_ready = True
+                return
+            # The widget's own search box, driven by real keys: a virtualized
+            # list may hold the row without ever rendering it.
             if self._open_dial_and_type(field):
                 self._phone_country_ready = True
                 return
@@ -438,8 +453,37 @@ class ChoiceWriterMixin(FormEngineConstants):
                 if self._commit_text_autocomplete(target, field, term) and committed():
                     self._phone_country_ready = True
                     return
+            # THE CONTROL, NOT OUR RECEIPT, IS THE ANSWER.
+            #
+            # Measured on Lucca: the row was committed by the widget itself
+            # (Enter on the highlighted row) while our own commit path had
+            # reported failure -- and the writer raised on a control that
+            # visibly read "Türkiye +90", so the whole ladder ran again on the
+            # next pass. Ask the control one last time before saying no.
+            if committed():
+                self._phone_country_ready = True
+                print("      ✓ Phone dial country: kontrolün kendisi Türkiye +90 gösteriyor")
+                return
             self._phone_country_ready = False
             raise RuntimeError("Phone dial selector could not be verified as Türkiye +90")
+
+        # EVERY OPTION FIRST, THEN THE DECISION.
+        #
+        # A combobox that reports options=[] has not said it is empty -- it has
+        # said nobody opened it. React/MUI/Angular pickers build their rows on
+        # open, and deciding before that is deciding blind: the engine typed
+        # spellings at controls whose own list held the answer. Read the rows
+        # first; answer from them if they answer the question; type only to
+        # REACH a row; and when no row answers it, the question goes to the
+        # model with the real list attached.
+        if field.kind == "combobox" and not list(field.options or []):
+            discovered = self._discover_live_options(field)
+            if discovered:
+                field = replace(field, options=list(discovered))
+                print(
+                    f"      [COMBOBOX] {str(field.label)[:50]}: "
+                    f"{len(discovered)} seçenek okundu"
+                )
 
         if self._single_choice_field(field):
             state = self._prepare_single_choice_control(target, answer)

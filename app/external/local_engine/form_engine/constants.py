@@ -392,6 +392,19 @@ class FormEngineConstants:
     #: that happens to match the same selectors does not.
     OPTION_CONTAINER_MAX_GAP_PX = 320
 
+    #: What a list says when it found nothing. Unlike the rows below this is
+    #: matched ANYWHERE in the row: widgets write it as a sentence ("We
+    #: couldn't find any results that match your search."), and counting that
+    #: sentence as an option made an empty list look like a list that had
+    #: answered -- so the engine clicked at it, and stopped searching.
+    _DROPDOWN_EMPTY_ROW_RX = re.compile(
+        r"(couldn.{0,2}t find|find any result|no results?|no matches|"
+        r"nothing found|not found|hicbir sonuc|sonuc bulunamadi|"
+        r"keine ergebnisse|nichts gefunden|aucun resultat|sin resultados|"
+        r"geen resultaten|nessun risultato)",
+        re.I,
+    )
+
     #: Rows a suggestion list shows while it has nothing to offer yet.
     _DROPDOWN_PLACEHOLDER_RX = re.compile(
         r"^(loading|searching|please wait|working|no results?|no options?|"

@@ -52,6 +52,7 @@ class DropdownMixin(FormEngineConstants):
             item for item in rows
             if str(item).strip()
             and not self._DROPDOWN_PLACEHOLDER_RX.match(normalize_text(item))
+            and not self._DROPDOWN_EMPTY_ROW_RX.search(normalize_text(item))
         ]
 
     def _wait_for_real_dropdown_options(
@@ -206,18 +207,33 @@ class DropdownMixin(FormEngineConstants):
               };
               const matched=NS.deepQueryWithin(root, cfg.rows)
                 .concat(NS.deepQueryWithin(root, '*').filter(isRow))
-                .filter(visible).slice(0,400);
+                .filter(visible).slice(0,1200);
+              // A ROW IS A NODE THAT SAYS SOMETHING.
+              //
+              // Lucca draws a flag in every dial row:
+              // <img class="phoneNumber-option-flag"> matches [class*=option],
+              // so the innermost-node rule below discarded the div that reads
+              // "Türkiye (+90)" in favour of the image inside it -- seven rows
+              // read as seven empty strings, and a list that was open with the
+              // answer visible in it reported no options at all.
+              const speaking=matched.filter(el=>NS.rowText(el, 200));
+              const spoken=speaking.length ? speaking : matched;
               // The root itself is the list when it renders bare rows.
-              const pool=matched.length ? matched
+              const pool=spoken.length ? spoken
                 : Array.from(root.children||[]).filter(visible);
               const nodes=pool.filter(
                 el=>!pool.some(other=>other!==el && el.contains(other))
               );
+              // A COUNTRY LIST IS 250 ROWS, AND EACH ROW IS THREE NODES
+              // (the option, its value div, its flag image). The old caps --
+              // 400 nodes, 120 texts -- cut the alphabet around K and S, so
+              // "Türkiye (+90)" was never in the list Python matched against
+              // and a picker with every row on screen was answered by typing.
               const out=[];
               for(const node of nodes){
                 const text=NS.rowText(node, 200);
                 if(text && !out.includes(text)) out.push(text);
-                if(out.length>=120) break;
+                if(out.length>=400) break;
               }
               return out;
             }
@@ -286,18 +302,22 @@ class DropdownMixin(FormEngineConstants):
                       const tag = el.tagName.toLowerCase();
                       return tag.includes('-') && /-(option|item|row)$/.test(tag);
                     })
-                  ).filter(visible).slice(0,400);
+                  ).filter(visible).slice(0,1200);
                   // Innermost matches only: a wrapper that contains another
                   // candidate is the list, and its innerText is every row
-                  // glued into one unmatchable blob.
-                  const nodes=matched.filter(
-                    el=>!matched.some(other=>other!==el && el.contains(other))
+                  // glued into one unmatchable blob. Only nodes that SAY
+                  // something compete: a flag image inside a row matches the
+                  // same selectors and would win as the innermost node.
+                  const speaking=matched.filter(el=>NS.rowText(el, 200));
+                  const pool=speaking.length ? speaking : matched;
+                  const nodes=pool.filter(
+                    el=>!pool.some(other=>other!==el && el.contains(other))
                   );
                   const out=[];
                   for(const node of nodes){
                     const text=NS.rowText(node, 200);
                     if(text && !out.includes(text)) out.push(text);
-                    if(out.length>=120) break;
+                    if(out.length>=400) break;
                   }
                   return out;
                 }
@@ -377,9 +397,14 @@ class DropdownMixin(FormEngineConstants):
                   const matched=(roots.length ? roots : [document.body])
                     .flatMap(root=>NS.deepQueryWithin(root, selectors)
                       .concat(NS.deepQueryWithin(root, '*').filter(isRow)))
-                    .filter(visible).slice(0,400);
-                  const nodes=matched.filter(
-                    el=>!matched.some(other=>other!==el && el.contains(other))
+                    .filter(visible).slice(0,1200);
+                  // A row is a node that says something: the flag image inside
+                  // Lucca's dial row matches [class*=option] too, and as the
+                  // innermost node it made every row unclickable.
+                  const speaking=matched.filter(el=>NS.rowText(el, 200));
+                  const pool=speaking.length ? speaking : matched;
+                  const nodes=pool.filter(
+                    el=>!pool.some(other=>other!==el && el.contains(other))
                   );
                   const w=norm(wanted);
                   const scored=nodes.map(el=>{
@@ -396,6 +421,15 @@ class DropdownMixin(FormEngineConstants):
                   // a synthetic click and then called picked.click() again,
                   // toggling some widgets twice or appending duplicate chips.
                   control.removeAttribute('data-eaa-selection-receipt');
+                  // WHAT THE BOX SAID BEFORE THE CLICK IS THE CONTROL GROUP.
+                  //
+                  // A search box shows typed text, so its value alone never
+                  // proved a selection. It proves one the moment it CHANGES to
+                  // the row that was clicked: nobody typed "Türkiye (+90)"
+                  // into it, the widget wrote it.
+                  control.setAttribute(
+                    'data-eaa-value-before-click', clean(control.value||'')
+                  );
                   control.setAttribute(
                     'data-eaa-option-click-receipt',
                     NS.rowText(picked, 200)||clean(wanted)
@@ -433,8 +467,24 @@ class DropdownMixin(FormEngineConstants):
                   const accept=value=>{
                     node.setAttribute('data-eaa-selection-receipt', clean(value||clicked||wanted));
                     node.removeAttribute('data-eaa-option-click-receipt');
+                    node.removeAttribute('data-eaa-value-before-click');
                     return true;
                   };
+                  // THE VALUE CHANGED INTO THE ROW WE CLICKED.
+                  //
+                  // Lucca's picker keeps its panel OPEN after a selection, and
+                  // the "wait for the popup to close" rule below therefore
+                  // rejected a committed row: the next strategy clicked the
+                  // same row again and toggled the prefix back to empty. A
+                  // value that differs from what stood there before the click
+                  // and equals the clicked row was written by the widget.
+                  const before=norm(node.getAttribute?.('data-eaa-value-before-click')||'');
+                  const nowValue=norm(node.value);
+                  // The box need not repeat the row word for word: Lucca's
+                  // picker writes "Türkiye" for the row "Türkiye (+90)". What
+                  // matters is that the click CHANGED it into that row.
+                  if(clicked && nowValue && nowValue!==before
+                     && matches(nowValue)) return accept(clicked);
                   const role=norm(node.getAttribute?.('role'));
                   const autocomplete=Boolean(node.getAttribute?.('aria-autocomplete'))
                     || role==='combobox' || Boolean(node.getAttribute?.('aria-haspopup'));
@@ -638,8 +688,11 @@ class DropdownMixin(FormEngineConstants):
 
             self.page.wait_for_timeout(55)
             if self._click_visible_dropdown_choice(target, answer, terms):
-                self.page.wait_for_timeout(70)
-                if self._dropdown_choice_committed(target, answer):
+                # A CLICKED ROW IS READ WHEN THE WIDGET HAS ANSWERED.
+                # 70ms was not enough on Lucca's picker: the check said no,
+                # the next strategy clicked the same row again, and the
+                # second click TOGGLED the selection back off.
+                if self._await_dropdown_commit(target, answer):
                     print(f"      ~ dropdown süpürme ile bulundu: {answer[:60]}")
                     return True
 
@@ -665,13 +718,18 @@ class DropdownMixin(FormEngineConstants):
         Yes-No/Source/Region/Phone-code all benefit from the same executor.
         """
         aliases = semantic_search_terms(answer)
-        if phone_dial:
-            # The user's observed widgets often reveal Turkey immediately when
-            # typing just 90. Do this BEFORE any scrolling.
-            aliases = ["90", "+90", "Turkey", "Türkiye", "Turkiye", *aliases]
         exact_choice = find_option(answer, list(known_options or []))
         if exact_choice:
             aliases = [exact_choice, *aliases]
+        if phone_dial:
+            # THE DIGITS ARE WHAT A DIAL FILTER MATCHES.
+            #
+            # The row's own name is what a RENDERED list matches, and it stays
+            # in the list below for the click. But Lucca's picker answers
+            # "Türkiye (+90)" with "We couldn't find any results" and answers
+            # "90" with the row itself, so the digits are typed first -- as the
+            # applicant does by hand.
+            aliases = ["90", "+90", *aliases, "Turkey", "Türkiye", "Turkiye"]
         # Stable unique order.
         terms: list[str] = []
         for item in aliases:
@@ -691,8 +749,11 @@ class DropdownMixin(FormEngineConstants):
         # 0) It may already be visible after opening; resolve semantically using
         # Python's find_option (localized bool/gender/level/country aware).
         if self._click_visible_dropdown_choice(target, answer, terms):
-            self.page.wait_for_timeout(70)
-            if self._dropdown_choice_committed(target, answer):
+            # A CLICKED ROW IS READ WHEN THE WIDGET HAS ANSWERED.
+            # 70ms was not enough on Lucca's picker: the check said no,
+            # the next strategy clicked the same row again, and the
+            # second click TOGGLED the selection back off.
+            if self._await_dropdown_commit(target, answer):
                 return True
 
         # 1) If the extracted control itself is editable, TYPE/FILL FIRST. This
@@ -736,8 +797,11 @@ class DropdownMixin(FormEngineConstants):
                         continue
 
                 if self._click_visible_dropdown_choice(target, answer, terms):
-                    self.page.wait_for_timeout(70)
-                    if self._dropdown_choice_committed(target, answer):
+                    # A CLICKED ROW IS READ WHEN THE WIDGET HAS ANSWERED.
+                    # 70ms was not enough on Lucca's picker: the check said no,
+                    # the next strategy clicked the same row again, and the
+                    # second click TOGGLED the selection back off.
+                    if self._await_dropdown_commit(target, answer):
                         return True
 
                 # Plain numeric/code input: the typed value itself can be the
@@ -760,8 +824,11 @@ class DropdownMixin(FormEngineConstants):
                 except Exception:
                     continue
                 if self._click_visible_dropdown_choice(target, answer, terms):
-                    self.page.wait_for_timeout(70)
-                    if self._dropdown_choice_committed(target, answer):
+                    # A CLICKED ROW IS READ WHEN THE WIDGET HAS ANSWERED.
+                    # 70ms was not enough on Lucca's picker: the check said no,
+                    # the next strategy clicked the same row again, and the
+                    # second click TOGGLED the selection back off.
+                    if self._await_dropdown_commit(target, answer):
                         return True
 
         # 3) Keyboard typeahead on non-editable controls. Re-open/reset between
@@ -775,8 +842,11 @@ class DropdownMixin(FormEngineConstants):
             except Exception:
                 continue
             if self._click_visible_dropdown_choice(target, answer, terms):
-                self.page.wait_for_timeout(70)
-                if self._dropdown_choice_committed(target, answer):
+                # A CLICKED ROW IS READ WHEN THE WIDGET HAS ANSWERED.
+                # 70ms was not enough on Lucca's picker: the check said no,
+                # the next strategy clicked the same row again, and the
+                # second click TOGGLED the selection back off.
+                if self._await_dropdown_commit(target, answer):
                     return True
             try:
                 self.page.keyboard.press("Escape")
@@ -859,8 +929,11 @@ class DropdownMixin(FormEngineConstants):
                 continue
             self.page.wait_for_timeout(70)
             if self._click_visible_dropdown_choice(target, answer, terms):
-                self.page.wait_for_timeout(70)
-                if self._dropdown_choice_committed(target, answer):
+                # A CLICKED ROW IS READ WHEN THE WIDGET HAS ANSWERED.
+                # 70ms was not enough on Lucca's picker: the check said no,
+                # the next strategy clicked the same row again, and the
+                # second click TOGGLED the selection back off.
+                if self._await_dropdown_commit(target, answer):
                     return True
 
         try:

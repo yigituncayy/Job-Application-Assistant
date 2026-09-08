@@ -33,6 +33,12 @@ def main() -> None:
         "--run", action="store_true",
         help="Drive the real adapter flow on this tab, Next/Submit included.",
     )
+    parser.add_argument(
+        "--shots", action="store_true",
+        help="Screenshot the page after every single field write. Slower, and "
+             "the only way to SEE what a widget did with an answer instead of "
+             "inferring it from a log line.",
+    )
     parser.add_argument("--title", default="")
     parser.add_argument("--company", default="")
     parser.add_argument("--location", default="")
@@ -110,6 +116,38 @@ def main() -> None:
                 capture("before")
             else:
                 capture("before")
+
+            if args.shots:
+                # WATCH THE PAGE, NOT THE LOG. A swallowed failure and a
+                # committed selection produce the same silence in a log; they
+                # look nothing alike on screen.
+                shots = folder / "steps"
+                shots.mkdir(exist_ok=True)
+                counter = {"n": 0}
+                original_fill_field = form.fill_field
+
+                def fill_field_with_shot(field, answer):
+                    counter["n"] += 1
+                    index = counter["n"]
+                    label = "".join(
+                        ch if ch.isalnum() else "_" for ch in str(field.label or field.key)
+                    )[:40]
+                    try:
+                        original_fill_field(field, answer)
+                    finally:
+                        try:
+                            page.screenshot(
+                                path=str(shots / f"{index:02d}_{label}.png"), timeout=4000
+                            )
+                        except Exception:
+                            pass
+                        print(
+                            f"[STEP {index:02d}] {str(field.label or field.key)[:50]} "
+                            f"<- {str(answer)[:40]}",
+                            flush=True,
+                        )
+
+                form.fill_field = fill_field_with_shot
 
             if args.fill:
                 print("[FILL]", form.fill_visible_form(), flush=True)

@@ -134,6 +134,17 @@ class AutocompleteMixin(FormEngineConstants):
                 terms.append(text)
 
         add(answer)
+        # A DIAL CODE IS DIGITS; THE PLUS IS PUNCTUATION.
+        #
+        # Lucca's phone prefix filters its 245 rows by what is typed and
+        # answers "+90" with "We couldn't find any results that match your
+        # search." Typed as "90" the same list offers Türkiye (+90) -- which is
+        # what the applicant saw on screen while the engine reported the field
+        # unanswerable. Both spellings now go into the ladder, digits second so
+        # nothing that already worked changes order.
+        bare = str(answer or "").strip()
+        if re.fullmatch(r"\+\d{1,4}", bare):
+            add(bare.lstrip("+"))
         # A Turkish widget lists "İstanbul" while the profile says "Istanbul";
         # the ASCII spelling matches no row there, so try the native one early.
         try:
@@ -191,6 +202,23 @@ class AutocompleteMixin(FormEngineConstants):
             self._clear_text_control(field)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_type_search_term.clear")
+        # A CLICK ON AN OPEN PICKER CLOSES IT.
+        #
+        # Measured on Lucca's phone prefix: the panel was open from the last
+        # attempt, this click shut it, and the "90" that followed went into a
+        # closed control -- the box read 90, no list was ever built, and every
+        # spelling after that searched nothing. Focus is enough once the panel
+        # is open; the click is only for opening it.
+        # An open panel can hold the keyboard (a focus trap), so the term is
+        # typed into a control that never sees it. Close it and open it again:
+        # that is the state a person types into, and it is the only state in
+        # which Lucca's prefix picker filtered its 245 rows at all.
+        if str(self._popup_expanded_state(target)) == "true":
+            try:
+                self.page.keyboard.press("Escape")
+                self.page.wait_for_timeout(160)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_type_search_term.collapse")
         try:
             target.click(timeout=1500)
         except Exception:
@@ -226,6 +254,31 @@ class AutocompleteMixin(FormEngineConstants):
             return True
         self._restore_search_text(target, term)
         return False
+
+    def _popup_expanded_state(self, target: Locator) -> str:
+        """``aria-expanded`` of this control, or "" when it does not say."""
+        try:
+            return str(target.get_attribute("aria-expanded") or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_popup_expanded_state")
+            return ""
+
+    def _ensure_popup_open(self, target: Locator) -> bool:
+        """Open a picker that says it is closed. A closed list has no rows.
+
+        Only a control that states ``aria-expanded="false"`` is touched: that
+        is the widget telling us its list is not on screen, and reading rows
+        from it can only produce someone else's menu.
+        """
+        if self._popup_expanded_state(target) != "false":
+            return False
+        try:
+            target.click(timeout=1200)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_ensure_popup_open")
+            return False
+        self.page.wait_for_timeout(220)
+        return self._popup_expanded_state(target) == "true"
 
     def _restore_search_text(self, target: Locator, term: str) -> None:
         try:
@@ -341,6 +394,8 @@ class AutocompleteMixin(FormEngineConstants):
             # Lever's box needs exactly this and advertises nothing, so the
             # nudge stays on both paths; it is what a plain-looking control
             # gets before we conclude it has no list to give.
+            if not options and self._ensure_popup_open(target):
+                options = self._wait_for_real_dropdown_options(1200, target)
             if not options and index < 2:
                 if self._nudge_autocomplete(target, term):
                     options = self._wait_for_real_dropdown_options(

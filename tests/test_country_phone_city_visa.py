@@ -329,6 +329,7 @@ class SuggestionWaitTests(unittest.TestCase):
 
         class _Stub:
             _DROPDOWN_PLACEHOLDER_RX = FE._DROPDOWN_PLACEHOLDER_RX
+            _DROPDOWN_EMPTY_ROW_RX = FE._DROPDOWN_EMPTY_ROW_RX
             _real_dropdown_options = FE._real_dropdown_options
             _wait_for_real_dropdown_options = FE._wait_for_real_dropdown_options
             _autocomplete_search_terms = FE._autocomplete_search_terms
