@@ -402,7 +402,12 @@ def test_two_routes_agreeing_to_skip_an_optional_question_ends_the_cascade():
 
 def test_overlapping_runs_each_get_a_working_pause_key():
     """A run at 23:16 printed "could not be registered", and every later
-    "press Ctrl+Alt+P to continue" was then untrue."""
+    "press Ctrl+Alt+P to continue" was then untrue.
+
+    RegisterHotKey is exclusive, so overlapping runs used to be pushed onto
+    different combinations and eventually onto none at all.  The low level
+    keyboard hook is not exclusive: every concurrent run now sees the SAME
+    advertised key, and the label is true for all of them."""
     from app.external.manual_pause import ManualPauseController
 
     controllers = [ManualPauseController() for _ in range(3)]
@@ -411,11 +416,32 @@ def test_overlapping_runs_each_get_a_working_pause_key():
         if not started[0][0]:
             pytest.skip("global hotkeys are unavailable in this environment")
         assert all(ok for ok, _ in started), started
-        labels = [label for _, label in started]
-        assert len(set(labels)) == len(labels), labels
+        # Whoever lost RegisterHotKey still has a global route, so it must not
+        # advertise a fallback combination it does not actually own.
+        for controller, (_, label) in zip(controllers, started):
+            if controller._hooked:
+                assert label == "Ctrl+Alt+P", label
+            assert controller.registered, controller.error
     finally:
         for controller in controllers:
             controller.stop()
+
+
+def test_one_press_is_one_pause_when_both_routes_see_it():
+    """RegisterHotKey and the low level hook both report the same keystroke.
+
+    Without the debounce that is pause-then-resume in a few milliseconds: the
+    key looks completely dead."""
+    from app.external.manual_pause import ManualPauseController
+
+    controller = ManualPauseController()
+    try:
+        controller._trigger("hotkey")
+        controller._trigger("hook")
+        assert controller.paused is True
+        assert controller.pause_count == 1
+    finally:
+        controller._paused.clear()
 
 
 def test_a_pause_with_no_hotkey_still_tells_the_truth():

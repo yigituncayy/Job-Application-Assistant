@@ -623,7 +623,13 @@ class GenericAdapter(ATSAdapter):
             submitted_once=getattr(self, "_submission_attempted", False),
             safe_url="" if self._is_policy_document_url(initial_url) else initial_url,
         )
-        for step in range(1, flow.max_steps + 1):
+        # A manual takeover extends flow.max_steps, so the bound is read every
+        # iteration.  ``range(1, flow.max_steps + 1)`` froze it at construction
+        # and the extra steps a rescue bought were silently discarded.
+        self.on_manual_resume = flow.note_manual_resume
+        step = 0
+        while step < flow.max_steps:
+            step += 1
             flow.begin_step(step)
             outcome = sequencer.run_step(flow)
             if is_terminal(outcome):

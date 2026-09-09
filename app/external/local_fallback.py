@@ -99,10 +99,24 @@ class LocalFallbackProcessor:
         if self._manual_pause.start():
             print(
                 f"[MANUAL] {self._manual_pause.HOTKEY_LABEL}: "
-                "otomasyonu durdur / devam ettir (tarayıcı odaktayken de çalışır)"
+                "otomasyonu durdur / devam ettir (tarayıcı odaktayken de "
+                f"çalışır) — yollar: {self._manual_pause.routes()}"
             )
         elif self._manual_pause.error:
             print(f"[MANUAL] global pause hotkey unavailable: {self._manual_pause.error}")
+        # The pause boundary itself talks to Playwright (screenshot, field
+        # extraction), and extract_fields() polls cancellation.  Without this
+        # flag the boundary would re-enter itself once per control.
+        self._in_pause_boundary = False
+        #: True from a manual resume until the job loop has consumed it. A
+        #: human editing the page is new evidence, so every give-up counter
+        #: that was about to abandon the job has to start over.
+        self._manual_resume_pending = False
+        self._pause_shot_dir = project_root / "data" / "manual_pause"
+        self._current_page: Any = None
+        self._current_adapter: Any = None
+        self._current_job: Any = None
+        self._current_job_id: str = ""
         # Pages opened for the CURRENT job. The watchdog closes these to break
         # a blocked Playwright call; a blocked sync call cannot be interrupted
         # by a signal, but closing its target makes it raise immediately.
@@ -216,21 +230,183 @@ class LocalFallbackProcessor:
     def _track_job_page(self, page: Any) -> None:
         if page is not None and page not in self._job_pages:
             self._job_pages.append(page)
+        if page is not None:
+            self._current_page = page
 
     def _check_hot_skip(self) -> int:
         """Poll current-job cancellation and cooperatively honor manual pause.
 
-        The returned generation is ignored by adapters but consumed by
-        FormEngine.  A generation change means the user may have edited the
-        page while paused, so cached field/option observations are stale.
+        The returned generation is consumed by FormEngine and by the adapter
+        flow.  A generation change means the user may have edited the page
+        while paused, so cached field/option observations are stale.
         """
         if self._hot_skip_event.is_set():
             raise HotSkip()
-        while self._manual_pause.paused:
-            if self._hot_skip_event.is_set():
-                raise HotSkip()
-            self._manual_pause.wait(0.08)
-        return self._manual_pause.generation
+        pause = self._manual_pause
+        # A console keystroke may PAUSE, not only resume. Cheap: one kbhit().
+        pause.poll()
+        if not pause.paused:
+            return pause.generation
+        if self._in_pause_boundary:
+            # Re-entered through a Playwright call the boundary made itself.
+            return pause.generation
+        self._in_pause_boundary = True
+        try:
+            before = self._manual_pause_enter()
+            while pause.paused:
+                if self._hot_skip_event.is_set():
+                    raise HotSkip()
+                pause.wait(0.08)
+            self._manual_pause_leave(before)
+        finally:
+            self._in_pause_boundary = False
+        return pause.generation
+
+    def _consume_manual_resume(self) -> bool:
+        """True once per manual takeover, for the caller resetting counters."""
+        if not self._manual_resume_pending:
+            return False
+        self._manual_resume_pending = False
+        return True
+
+    def _pause_page(self) -> Any:
+        """The live page to look at while paused."""
+        page = self._current_page
+        try:
+            if page is not None and not page.is_closed():
+                return page
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_pause_page")
+        for candidate in reversed(self._job_pages):
+            try:
+                if candidate is not None and not candidate.is_closed():
+                    return candidate
+            except Exception:
+                continue
+        return None
+
+    def _pause_screenshot(self, page: Any, moment: str) -> str:
+        """Photograph the page at a pause boundary.
+
+        A log line saying "paused" and a log line saying "resumed" look the
+        same whether the operator fixed the form or not.  The two images do
+        not: they are the only record of what the page actually looked like
+        when the engine stopped touching it and when it started again.
+        """
+        if page is None:
+            return ""
+        try:
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            folder = self._pause_shot_dir / f"{stamp}-{self._manual_pause.pause_count:02d}"
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / f"{moment}.png"
+            page.screenshot(path=str(target), full_page=True)
+            return str(target)
+        except Exception as _obs_exc:  # noqa: BLE001 - never block a pause
+            obs.swallowed(_obs_exc, "_pause_screenshot")
+            return ""
+
+    @staticmethod
+    def _pause_field_map(fields: list[Any]) -> dict[str, str]:
+        """label|kind -> current value, for the fields currently on screen."""
+        snapshot: dict[str, str] = {}
+        for field in fields:
+            label = str(getattr(field, "label", "") or "").strip()
+            if not label:
+                continue
+            key = f"{label}|{str(getattr(field, 'kind', '') or '')}"
+            snapshot[key] = str(getattr(field, "value", "") or "").strip()
+        return snapshot
+
+    def _manual_pause_enter(self) -> list[Any]:
+        """Stop here, say WHERE, and record the page as the engine left it."""
+        page = self._pause_page()
+        url = ""
+        try:
+            url = str(getattr(page, "url", "") or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_manual_pause_enter")
+        self._manual_pause.acknowledge(url[:120])
+        shot = self._pause_screenshot(page, "paused")
+        adapter = self._current_adapter
+        before: list[Any] = []
+        if adapter is not None:
+            try:
+                before = list(adapter.form.extract_fields())
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_manual_pause_enter.fields")
+            missing = [
+                str(getattr(f, "label", "") or "")
+                for f in before
+                if not bool(getattr(f, "answered", False))
+                or str(getattr(f, "error", "") or "").strip()
+            ]
+            if missing:
+                print(
+                    "[MANUAL-PAUSE] hâlâ eksik/hatalı: "
+                    + ", ".join(m[:48] for m in missing[:8])
+                    + (f" (+{len(missing) - 8})" if len(missing) > 8 else "")
+                )
+        if shot:
+            print(f"[MANUAL-PAUSE] ekran görüntüsü: {shot}")
+        obs.event(
+            "manual.pause",
+            level="INFO",
+            url=url[:200],
+            fields=len(before),
+            screenshot=shot or None,
+        )
+        return before
+
+    def _manual_pause_leave(self, before: list[Any]) -> None:
+        """Resume: photograph again, name what the human changed, learn it.
+
+        Everything here runs on the Playwright thread, after the pause event
+        cleared.  The generation bump alone was not enough: it dropped caches
+        but left every attempt budget, receipt and give-up ledger intact, so a
+        field the engine had already abandoned stayed abandoned no matter what
+        the operator did to it.  ``_manual_resume_pending`` is what tells the
+        job loop to start those counters over.
+        """
+        self._manual_resume_pending = True
+        page = self._pause_page()
+        shot = self._pause_screenshot(page, "resumed")
+        adapter = self._current_adapter
+        changed = 0
+        if adapter is not None and before:
+            try:
+                after = list(adapter.form.extract_fields())
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_manual_pause_leave.fields")
+                after = []
+            snapshot_before = self._pause_field_map(before)
+            for key, value in self._pause_field_map(after).items():
+                if snapshot_before.get(key, value) != value:
+                    changed += 1
+                    label = key.split("|", 1)[0]
+                    print(f"      [MANUAL-EDIT] {label[:60]} -> {value[:60] or '(boş)'}")
+            try:
+                self._record_manual_form_corrections(
+                    adapter,
+                    before,
+                    self._current_job,
+                    str(self._current_job_id),
+                    page,
+                )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_manual_pause_leave.learn")
+        if shot:
+            print(f"[MANUAL-PAUSE] devam ekran görüntüsü: {shot}")
+        print(
+            f"[MANUAL-PAUSE] devam ediliyor; kullanıcı {changed} alan değiştirdi, "
+            "sayfa yeniden taranacak."
+        )
+        obs.event(
+            "manual.resume",
+            level="INFO",
+            changed_fields=changed,
+            screenshot=shot or None,
+        )
 
     def _stop_watchdog(self) -> None:
         self._watchdog = None
@@ -862,6 +1038,12 @@ class LocalFallbackProcessor:
         except Exception as exc:  # noqa: BLE001
             print(f"[AI-AUDIT] boundary error: {type(exc).__name__}: {exc}")
             return {"ready": True, "error": str(exc)}
+        finally:
+            # A model call is the longest uninterruptible stretch in a
+            # run. Honor a pause on the way OUT of it, before its verdict
+            # is acted on -- otherwise the key looks dead for the whole
+            # request and then the engine clicks anyway.
+            self._check_hot_skip()
 
     def _ai_click_page(
         self, page: Any, adapter: Any, job: Any, job_id: str,
@@ -882,6 +1064,12 @@ class LocalFallbackProcessor:
         except Exception as exc:  # noqa: BLE001
             print(f"[AI-CLICK] boundary error: {type(exc).__name__}: {exc}")
             return {"executed": False, "reason": str(exc)}
+        finally:
+            # A model call is the longest uninterruptible stretch in a
+            # run. Honor a pause on the way OUT of it, before its verdict
+            # is acted on -- otherwise the key looks dead for the whole
+            # request and then the engine clicks anyway.
+            self._check_hot_skip()
 
     def _ai_supervise_page(self, page: Any, adapter: Any, job: Any, job_id: str) -> dict[str, Any]:
         if not getattr(self._ai, "enabled", False):
@@ -898,6 +1086,12 @@ class LocalFallbackProcessor:
         except Exception as exc:  # noqa: BLE001
             print(f"[AI-SUPERVISOR] boundary error: {type(exc).__name__}: {exc}")
             return {}
+        finally:
+            # A model call is the longest uninterruptible stretch in a
+            # run. Honor a pause on the way OUT of it, before its verdict
+            # is acted on -- otherwise the key looks dead for the whole
+            # request and then the engine clicks anyway.
+            self._check_hot_skip()
 
     def close(self) -> None:
         try:
@@ -1553,6 +1747,9 @@ class LocalFallbackProcessor:
         supplied_page = page is not None and not page.is_closed()
         page = page if supplied_page else self.context.new_page()
         self._last_capture_path = ""
+        # A takeover the previous job never had to act on must not credit this
+        # one with a rescue it did not get.
+        self._manual_resume_pending = False
         # Track the page before the first navigation so the watchdog can close
         # it: page.goto is the single longest blocking call in the whole job.
         self._track_job_page(page)
@@ -1691,6 +1888,11 @@ class LocalFallbackProcessor:
                     print(f"[PERF] adapter build: {_adapter_ms}ms")
                 try:
                     adapter.cancel_check = self._check_hot_skip
+                    # The pause boundary photographs and re-reads the live
+                    # form; it needs the adapter that owns this page.
+                    self._current_adapter = adapter
+                    self._current_job = job
+                    self._current_job_id = str(job_id)
                     # Manuel sekme modunda sayfa kullanıcı tarafından hazırlandı:
                     # form açıksa Apply araması atlanır.
                     adapter.assume_form_open = bool(supplied_page)
@@ -2031,6 +2233,22 @@ class LocalFallbackProcessor:
                 except ManualCheckpoint as exc:
                     checkpoint_code = str(getattr(exc, "code", "manual_required") or "manual_required")
 
+                    # Ctrl+Alt+P was pressed somewhere inside that adapter run
+                    # and the operator worked on the page before releasing it.
+                    # Every budget below counts "tries that changed nothing",
+                    # and a human editing the live DOM is the one thing that
+                    # definitely did change something -- so they start over.
+                    manual_rescue = self._consume_manual_resume()
+                    if manual_rescue:
+                        technical_attempt = 0
+                        manual_attempt = 0
+                        idle_manual_rounds = 0
+                        idle_manual_signature = ""
+                        print(
+                            "[MANUAL-ASSIST] duraklama sırasında elle müdahale "
+                            "edildi; deneme sayaçları sıfırlandı."
+                        )
+
                     # A CAPTCHA may mount between the adapter's last DOM read
                     # and this exception.  Promote any live challenge before
                     # action_not_found/navigation recovery can refresh, rescan
@@ -2209,6 +2427,17 @@ class LocalFallbackProcessor:
                         # 246. Security challenges are the case where a human
                         # really does clear it in the browser, and they were
                         # handled above.
+                        #
+                        # A manual takeover is the other one, and it is not a
+                        # retry: the operator stopped the run, changed the page
+                        # and handed it back. That is new evidence, and it
+                        # cannot loop on its own because it costs a keypress.
+                        if manual_rescue:
+                            print(
+                                "[MANUAL-ASSIST] engel elle giderildi; ilan "
+                                "bırakılmıyor, sayfa yeniden analiz ediliyor."
+                            )
+                            continue
                         obs.event(
                             "job.unrecoverable_checkpoint",
                             level="WARNING",

@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from typing import Any
+
 from .. import obs
 
 
 class ManualPauseController:
-    """Process-wide Windows hotkey for cooperative manual browser takeover.
+    """Process-wide manual takeover switch for the live browser.
 
     ``Ctrl+Alt+P`` is intentionally separate from the existing ``Ctrl+C``
     current-job cancellation path.  The listener never calls Playwright from
@@ -15,16 +17,30 @@ class ManualPauseController:
     Playwright thread blocks at its normal cancellation checkpoints and, after
     resume, observes the incremented generation so stale DOM caches can be
     discarded safely on that same thread.
+
+    THREE INDEPENDENT INPUT ROUTES, because a pause key that sometimes does
+    nothing is worse than no pause key at all:
+
+    1. ``RegisterHotKey`` -- cheap and precise, but EXCLUSIVE per combination
+       across the whole session.  A previous run of this bot that is still
+       alive owns it, and every later "press Ctrl+Alt+P" line is then a lie.
+       Measured: a run that printed "global pause hotkey unavailable" had a
+       dead pause key for its entire lifetime.
+    2. ``WH_KEYBOARD_LL`` -- a low level keyboard hook.  NOT exclusive: it
+       sees Ctrl+Alt+P even while another process owns the hotkey, so route 1
+       failing no longer disables the feature.  The callback does the minimum
+       legal amount of work (post one message to its own thread) because
+       Windows silently uninstalls a hook that is slow.
+    3. Any key in this console window -- the last line of defence, and unlike
+       before it can PAUSE as well as resume.
+
+    Route 1 is also retried on a timer: the process that owned the combination
+    usually exits before this run does.
     """
 
     HOTKEY_LABEL = "Ctrl+Alt+P"
 
-    #: Every combination this will try, in order. RegisterHotKey fails when
-    #: ANOTHER process already owns the combination -- including a previous run
-    #: of this bot that is still alive. That is exactly what happened: a run
-    #: started at 23:16 printed "global pause hotkey unavailable", and every
-    #: later "press Ctrl+Alt+P to continue" line was then a lie, because no key
-    #: was registered at all.
+    #: Every combination RegisterHotKey will try, in order.
     _HOTKEY_CANDIDATES: tuple[tuple[str, int, int, str], ...] = (
         ("Ctrl+Alt+P", 0x6A94, 0x0003, "P"),
         ("Ctrl+Alt+O", 0x6A95, 0x0003, "O"),
@@ -36,9 +52,22 @@ class ManualPauseController:
     _HOTKEY_ID = 0x6A94
     _WM_HOTKEY = 0x0312
     _WM_QUIT = 0x0012
+    _WM_TIMER = 0x0113
+    _WM_APP_TOGGLE = 0x8001  # WM_APP + 1, posted by the low level hook
     _MOD_ALT = 0x0001
     _MOD_CONTROL = 0x0002
     _MOD_NOREPEAT = 0x4000
+
+    _WH_KEYBOARD_LL = 13
+    _WM_KEYDOWN = 0x0100
+    _WM_SYSKEYDOWN = 0x0104
+    _VK_CONTROL = 0x11
+    _VK_MENU = 0x12
+    _VK_P = 0x50
+
+    #: One physical press can reach us twice (hotkey + hook). Anything closer
+    #: together than this is the same press, not two.
+    _DEBOUNCE_S = 0.45
 
     def __init__(self) -> None:
         self._paused = threading.Event()
@@ -49,7 +78,21 @@ class ManualPauseController:
         self._generation = 0
         self._lock = threading.Lock()
         self._registered = False
+        self._hooked = False
         self._error = ""
+        self._last_trigger = 0.0
+        self._requested_at = 0.0
+        self._acknowledged = True
+        self._warned_slow = False
+        self._hook_proc: Any = None
+        self._hook_handle: Any = None
+        self._pause_count = 0
+        #: Set on every resume, cleared by whoever acts on it. Lets the outer
+        #: job loop tell "the human just fixed something" apart from "nothing
+        #: has changed for three rounds".
+        self._resume_flag = threading.Event()
+
+    # ---- state ---------------------------------------------------------
 
     @property
     def paused(self) -> bool:
@@ -62,15 +105,38 @@ class ManualPauseController:
 
     @property
     def registered(self) -> bool:
-        return self._registered
+        """Is at least one GLOBAL route live (works while the browser has focus)?"""
+        return self._registered or self._hooked
 
     @property
     def error(self) -> str:
         return self._error
 
+    @property
+    def pause_count(self) -> int:
+        return self._pause_count
+
+    def consume_resume(self) -> bool:
+        """True once per resume, for the caller that resets its own counters."""
+        if self._resume_flag.is_set():
+            self._resume_flag.clear()
+            return True
+        return False
+
+    def routes(self) -> str:
+        parts = []
+        if self._hooked:
+            parts.append("low-level hook")
+        if self._registered:
+            parts.append("RegisterHotKey")
+        parts.append("console key")
+        return " + ".join(parts)
+
+    # ---- lifecycle -----------------------------------------------------
+
     def start(self) -> bool:
         if self._thread is not None and self._thread.is_alive():
-            return self._registered
+            return self.registered
         if os.name != "nt":
             self._error = "global hotkey is available on Windows only"
             self._ready.set()
@@ -84,68 +150,7 @@ class ManualPauseController:
         )
         self._thread.start()
         self._ready.wait(timeout=1.5)
-        return self._registered
-
-    def toggle(self) -> bool:
-        """Toggle pause state and return the new paused value.
-
-        Public for deterministic unit tests; production calls it only from the
-        registered Windows hotkey listener.
-        """
-        with self._lock:
-            if self._paused.is_set():
-                self._paused.clear()
-                self._generation += 1
-                paused = False
-            else:
-                self._paused.set()
-                paused = True
-        if paused:
-            how = self.HOTKEY_LABEL if self._registered else "bu pencerede ENTER"
-            print(
-                "\n[MANUAL-PAUSE] Otomasyon durdu. Tarayıcıda gerekli "
-                f"düzeltmeleri yap; devam etmek için {how}."
-            )
-        else:
-            print(
-                "\n[MANUAL-PAUSE] Devam ediliyor; canlı form yeniden "
-                "gözlemlenecek."
-            )
-        return paused
-
-    @staticmethod
-    def _console_key_pressed() -> bool:
-        """A keystroke in THIS console window, consumed.
-
-        The last line of defence: if every hotkey combination is owned by
-        another process, the run would otherwise pause with no way back. A
-        console key always works, and nothing else is reading the console
-        while the automation is paused.
-        """
-        if os.name != "nt":
-            return False
-        try:
-            import msvcrt
-
-            if not msvcrt.kbhit():
-                return False
-            char = msvcrt.getwch()
-            if char in (chr(0), chr(224)):  # a function/arrow key sends two
-                if msvcrt.kbhit():
-                    msvcrt.getwch()
-            return True
-        except Exception as _obs_exc:  # noqa: BLE001 - never block a resume
-            obs.swallowed(_obs_exc, "_console_key_pressed")
-            return False
-
-    def wait(self, timeout: float = 0.1) -> None:
-        """Wait briefly while paused without blocking Ctrl+C observation."""
-        if not self._paused.is_set():
-            return
-        if self._console_key_pressed():
-            self.toggle()
-            return
-        self._stop.wait(max(0.01, float(timeout)))
+        return self.registered
 
     def stop(self) -> None:
         self._stop.set()
@@ -164,6 +169,214 @@ class ManualPauseController:
             thread.join(timeout=1.0)
         self._thread = None
 
+    # ---- the switch itself ---------------------------------------------
+
+    def toggle(self, source: str = "hotkey") -> bool:
+        """Toggle pause state and return the new paused value.
+
+        Public for deterministic unit tests; production calls it from the
+        keyboard listener and from the console fallback.
+        """
+        with self._lock:
+            if self._paused.is_set():
+                self._paused.clear()
+                self._generation += 1
+                self._resume_flag.set()
+                paused = False
+            else:
+                self._paused.set()
+                self._pause_count += 1
+                self._requested_at = time.monotonic()
+                self._acknowledged = False
+                self._warned_slow = False
+                paused = True
+        if paused:
+            how = self.HOTKEY_LABEL if self.registered else "bu pencerede ENTER"
+            print(
+                f"\n[MANUAL-PAUSE] DURDURMA ISTENDI ({source}). Motor uzun bir "
+                "isin ortasindaysa ilk guvenli noktada duracak; devam etmek "
+                f"icin {how}."
+            )
+        else:
+            print(
+                "\n[MANUAL-PAUSE] DEVAM. Sayfa sifirdan yeniden okunacak; "
+                "yarim kalan denemeler ve pes edilmis alanlar sifirlandi."
+            )
+        return paused
+
+    def _trigger(self, source: str) -> None:
+        """One physical keypress, from whichever route saw it first."""
+        now = time.monotonic()
+        if now - self._last_trigger < self._DEBOUNCE_S:
+            return
+        self._last_trigger = now
+        self.toggle(source)
+
+    def acknowledge(self, where: str = "") -> bool:
+        """The automation thread has actually reached a stop point.
+
+        Returns True the first time it is called for a given pause, so the
+        caller can print the real stop location exactly once.  Without this
+        the only feedback was a line printed the instant the key was pressed,
+        which is why a run that kept typing into a field for another four
+        seconds looked like a pause that had done nothing at all.
+        """
+        with self._lock:
+            if self._acknowledged:
+                return False
+            self._acknowledged = True
+            waited = time.monotonic() - self._requested_at
+        suffix = f" - {where}" if where else ""
+        print(f"[MANUAL-PAUSE] Motor durdu ({waited:.1f}s){suffix}.")
+        return True
+
+    def warn_if_slow(self) -> None:
+        """Say so when a requested pause has not been honored yet."""
+        with self._lock:
+            if self._acknowledged or self._warned_slow or not self._requested_at:
+                return
+            if time.monotonic() - self._requested_at < 4.0:
+                return
+            self._warned_slow = True
+        print(
+            "[MANUAL-PAUSE] istek alindi ama motor hala bir ag/tarayici "
+            "cagrisinin icinde; cikar cikmaz duracak."
+        )
+
+    # ---- console fallback ----------------------------------------------
+
+    @staticmethod
+    def _console_key_pressed() -> bool:
+        """A keystroke in THIS console window, consumed.
+
+        Nothing else reads the console while an application is running, so
+        this route is always available -- including for the PAUSE direction,
+        which it previously could not do.
+        """
+        if os.name != "nt":
+            return False
+        try:
+            import msvcrt
+
+            if not msvcrt.kbhit():
+                return False
+            char = msvcrt.getwch()
+            if char in (chr(0), chr(224)):  # a function/arrow key sends two
+                if msvcrt.kbhit():
+                    msvcrt.getwch()
+            return True
+        except Exception as _obs_exc:  # noqa: BLE001 - never block a resume
+            obs.swallowed(_obs_exc, "_console_key_pressed")
+            return False
+
+    def poll(self) -> None:
+        """Cheap per-checkpoint poll: lets the console key PAUSE a live run."""
+        if self._paused.is_set():
+            return
+        if self._console_key_pressed():
+            self._trigger("console")
+
+    def wait(self, timeout: float = 0.1) -> None:
+        """Wait briefly while paused without blocking Ctrl+C observation."""
+        if not self._paused.is_set():
+            return
+        if self._console_key_pressed():
+            self._trigger("console")
+            return
+        self._stop.wait(max(0.01, float(timeout)))
+
+    # ---- windows listener ----------------------------------------------
+
+    def _register_hotkey(self, user32: Any) -> list[str]:
+        taken: list[str] = []
+        for label, hotkey_id, modifiers, key in self._HOTKEY_CANDIDATES:
+            if user32.RegisterHotKey(
+                None, hotkey_id, modifiers | self._MOD_NOREPEAT, ord(key)
+            ):
+                self._HOTKEY_ID = hotkey_id
+                if not self._hooked:
+                    self.HOTKEY_LABEL = label
+                self._registered = True
+                return taken
+            taken.append(label)
+        return taken
+
+    def _install_hook(self) -> None:
+        """WH_KEYBOARD_LL: sees the combination even when it is already owned."""
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+
+        class KBDLLHOOKSTRUCT(ctypes.Structure):
+            _fields_ = [
+                ("vkCode", wintypes.DWORD),
+                ("scanCode", wintypes.DWORD),
+                ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_void_p),
+            ]
+
+        hook_proc_type = ctypes.WINFUNCTYPE(
+            ctypes.c_long, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM
+        )
+        user32.CallNextHookEx.restype = ctypes.c_long
+        user32.CallNextHookEx.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM
+        ]
+        user32.SetWindowsHookExW.restype = ctypes.c_void_p
+        user32.SetWindowsHookExW.argtypes = [
+            ctypes.c_int, hook_proc_type, ctypes.c_void_p, wintypes.DWORD
+        ]
+        # HMODULE is a pointer. ctypes defaults a return value to c_int, which
+        # on 64-bit Windows silently truncates the handle -- SetWindowsHookExW
+        # then rejects a module that does not exist, and the whole hook route
+        # goes missing with no error anywhere.
+        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        get_async = user32.GetAsyncKeyState
+        get_async.restype = ctypes.c_short
+        thread_id = self._thread_id
+        post = user32.PostThreadMessageW
+
+        def _proc(n_code: int, w_param: int, l_param: int) -> int:
+            # Windows removes a low level hook that takes too long, so this
+            # does no printing and no locking: it posts and returns.
+            try:
+                if n_code == 0 and int(w_param) in (
+                    self._WM_KEYDOWN, self._WM_SYSKEYDOWN
+                ):
+                    data = ctypes.cast(
+                        l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)
+                    ).contents
+                    if int(data.vkCode) == self._VK_P:
+                        if (get_async(self._VK_CONTROL) & 0x8000) and (
+                            get_async(self._VK_MENU) & 0x8000
+                        ):
+                            post(thread_id, self._WM_APP_TOGGLE, 0, 0)
+            except Exception:
+                pass
+            return user32.CallNextHookEx(None, n_code, w_param, l_param)
+
+        self._hook_proc = hook_proc_type(_proc)
+        handle = user32.SetWindowsHookExW(
+            self._WH_KEYBOARD_LL,
+            self._hook_proc,
+            kernel32.GetModuleHandleW(None),
+            0,
+        )
+        if handle:
+            self._hook_handle = handle
+            self._hooked = True
+            self.HOTKEY_LABEL = "Ctrl+Alt+P"
+        else:
+            self._hook_proc = None
+            obs.swallowed(
+                OSError(ctypes.get_last_error() or 0, "SetWindowsHookExW"),
+                "_install_hook",
+            )
+
     def _listen_windows(self) -> None:
         try:
             import ctypes
@@ -172,35 +385,51 @@ class ManualPauseController:
             user32 = ctypes.windll.user32  # type: ignore[attr-defined]
             kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
             self._thread_id = int(kernel32.GetCurrentThreadId())
-            taken: list[str] = []
-            for label, hotkey_id, modifiers, key in self._HOTKEY_CANDIDATES:
-                if user32.RegisterHotKey(
-                    None, hotkey_id, modifiers | self._MOD_NOREPEAT, ord(key)
-                ):
-                    self.HOTKEY_LABEL = label
-                    self._HOTKEY_ID = hotkey_id
-                    break
-                taken.append(label)
-            else:
-                # Every combination is owned by another process. Say so once,
-                # and let the console fallback carry the feature.
+
+            try:
+                self._install_hook()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_install_hook")
+
+            taken = self._register_hotkey(user32)
+            if not self.registered:
                 self._error = (
-                    "no pause hotkey could be registered ("
+                    "no pause key could be installed ("
                     + ", ".join(taken)
-                    + " taken by another process); press ENTER in this window "
-                    "to pause/resume instead"
+                    + " owned by another process, low level hook refused); "
+                    "press any key in this window to pause/resume instead"
                 )
                 self._ready.set()
                 return
-            self._registered = True
+            if not self._registered:
+                # The hook carries the feature; say why the cheap route failed
+                # so a stale sibling process is visible rather than mysterious.
+                print(
+                    "[MANUAL] RegisterHotKey busy ("
+                    + ", ".join(taken)
+                    + "); Ctrl+Alt+P dusuk seviye klavye kancasiyla calisiyor."
+                )
             self._ready.set()
+
+            # A thread timer gives the loop a heartbeat: retry the exclusive
+            # hotkey (its owner usually exits first) and warn about a pause
+            # request the automation has not reached yet.
+            user32.SetTimer(None, 0, 1500, None)
+
             message: Any = wintypes.MSG()
             while not self._stop.is_set():
                 result = int(user32.GetMessageW(ctypes.byref(message), None, 0, 0))
                 if result <= 0:
                     break
-                if int(message.message) == self._WM_HOTKEY and int(message.wParam) == self._HOTKEY_ID:
-                    self.toggle()
+                code = int(message.message)
+                if code == self._WM_HOTKEY and int(message.wParam) == self._HOTKEY_ID:
+                    self._trigger("hotkey")
+                elif code == self._WM_APP_TOGGLE:
+                    self._trigger("hotkey")
+                elif code == self._WM_TIMER:
+                    self.warn_if_slow()
+                    if not self._registered:
+                        self._register_hotkey(user32)
         except Exception as exc:  # noqa: BLE001 - hotkey failure must not stop applications
             self._error = f"{type(exc).__name__}: {exc}"
             self._ready.set()
@@ -214,6 +443,17 @@ class ManualPauseController:
                     )
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_listen_windows")
+            if self._hook_handle:
+                try:
+                    import ctypes
+
+                    ctypes.windll.user32.UnhookWindowsHookEx(  # type: ignore[attr-defined]
+                        ctypes.c_void_p(self._hook_handle)
+                    )
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_listen_windows.unhook")
             self._registered = False
+            self._hooked = False
+            self._hook_handle = None
             self._thread_id = 0
             self._ready.set()

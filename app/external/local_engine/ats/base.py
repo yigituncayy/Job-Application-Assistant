@@ -120,6 +120,12 @@ class ATSAdapter(ABC):
         # common adapter base so every adapter can poll it safely, including
         # before a FormEngine operation begins.
         self.cancel_check = None
+        #: Highest manual-pause generation this adapter has observed, and the
+        #: one the running flow has already reacted to.
+        self._manual_pause_generation = 0
+        self._manual_resume_seen = 0
+        #: Installed by the running flow so a manual resume can reach it.
+        self.on_manual_resume = None
         # Manuel sekme modunda True: form zaten açık kabul edilir.
         self.assume_form_open = False
         # Optional AI hooks are installed by LocalFallbackProcessor after the
@@ -139,10 +145,34 @@ class ATSAdapter(ABC):
         Missing callbacks are a normal state for standalone adapter tests and
         integrations.  Exceptions from an installed callback intentionally
         propagate so HotSkip/current-job cancellation remains immediate.
+
+        The callback also returns the manual-pause generation, which this used
+        to throw away.  That is why a manual takeover repaired the form and the
+        FLOW carried on exactly as before: the form engine dropped its caches,
+        but the step loop kept its classification, its step budget and its idea
+        of what it had already tried.
         """
         callback = getattr(self, "cancel_check", None)
-        if callable(callback):
-            callback()
+        if not callable(callback):
+            return
+        generation = callback()
+        if (
+            isinstance(generation, int)
+            and generation > int(getattr(self, "_manual_pause_generation", 0))
+        ):
+            self._manual_pause_generation = generation
+            observer = getattr(self, "on_manual_resume", None)
+            if callable(observer):
+                observer()
+
+    def manual_resume_pending(self) -> bool:
+        """True once per manual resume, for whoever resets its own counters."""
+        if getattr(self, "_manual_resume_seen", 0) < int(
+            getattr(self, "_manual_pause_generation", 0)
+        ):
+            self._manual_resume_seen = int(self._manual_pause_generation)
+            return True
+        return False
 
     def supervisor_state(self) -> dict:
         """Return page-supervisor state without making AI a runtime dependency."""

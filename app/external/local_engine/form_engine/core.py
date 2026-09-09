@@ -175,7 +175,25 @@ class FormEngineCore(FormEngineConstants):
                 self._invalidate_after_manual_resume()
 
     def _invalidate_after_manual_resume(self) -> None:
-        """Drop observations that may be stale after direct browser edits."""
+        """Start over on everything this engine had given up on.
+
+        Two different kinds of state get dropped here and the distinction is
+        the whole point:
+
+        * OBSERVATIONS (caches, signatures, plans) -- stale because a human
+          just edited the live DOM under us.
+        * GIVE-UP LEDGERS (attempt counters, exhausted repairs, rescue budgets,
+          deferred/unresolved sets) -- stale because they record that the
+          engine could not do something in a page state that no longer exists.
+          Keeping them was the reason a manual fix changed nothing: the
+          operator repaired the exact field the engine had already written off,
+          and the engine never looked at it again.
+
+        What deliberately SURVIVES is the receipts of work that succeeded --
+        ``_completed_operations``, ``_file_upload_receipts``,
+        ``_documents_first_done``.  Re-running those would overwrite the
+        operator's own edits and re-upload a CV the ATS has already parsed.
+        """
         self._shadow_field_cache = []
         self._shadow_field_cache_url = ""
         self._shadow_field_cache_control_count = -1
@@ -185,13 +203,28 @@ class FormEngineCore(FormEngineConstants):
         self._deferred_operations.clear()
         self._unresolved_question_operations.clear()
         self._resolved_blank_operations.clear()
+        self._logged_suppressed_operations.clear()
         self._prefill_decisions.clear()
         self._profile_identity_rescue_attempts.clear()
         self._core_contact_rescue_attempts.clear()
         self._repeatable_expand_attempts.clear()
         self._repeatable_completed.clear()
+        self._operation_attempts.clear()
+        self._answer_guard_repairs.clear()
+        self._phone_fill_attempts.clear()
+        self._free_text_rescue_attempts.clear()
+        self._free_text_rescue_completed.clear()
+        self._resume_widget_rescue_attempts = 0
+        self._page_document_slot_cache = None
+        self._last_dom_signature = None
+        self._profile_barrier_clean_at = None
+        self._batch_answers = {}
+        self._batch_done = False
         self._phone_country_ready = False
-        print("      [MANUAL-RESUME] stale field/option caches cleared; DOM will be rescanned")
+        print(
+            "      [MANUAL-RESUME] caches, deneme sayaçları ve pes edilmiş "
+            "alanlar sıfırlandı; DOM yeniden taranacak"
+        )
 
     def _invalidate_dom_generation(self, reason: str = "rerender") -> None:
         """Forget locator-derived observations after a framework rerender.

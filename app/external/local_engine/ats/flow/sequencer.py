@@ -98,6 +98,10 @@ PHASES: tuple[Phase, ...] = (
 
 def run_step(run: Any) -> Any:
     """Work one step. Returns a SubmissionResult, or a PhaseResult to continue."""
+    # A step boundary is the one place every application passes through, so a
+    # pause pressed anywhere -- including inside a network call no phase can
+    # interrupt -- is honored here at the latest, before anything is pressed.
+    run.adapter.check_cancelled()
     guard = surface_guard.execute(run)
     if guard.stops_step:
         return guard

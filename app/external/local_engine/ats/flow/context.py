@@ -15,7 +15,7 @@ clicked.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 from .state import PageState, observe
 
@@ -26,6 +26,12 @@ class ApplicationRun:
 
     adapter: Any
     max_steps: int
+
+    #: Extra steps a manual takeover buys, and how many takeovers still buy
+    #: them.  Bounded on purpose: a rescue is worth more steps, but a page the
+    #: operator keeps re-rescuing is not an application that is going to end.
+    MANUAL_STEP_GRANT: ClassVar[int] = 12
+    MAX_MANUAL_STEP_GRANTS: ClassVar[int] = 4
 
     # ---- lifetime: the whole application ---------------------------------
     #: A qualified application form has been processed at least once. Nothing
@@ -40,6 +46,8 @@ class ApplicationRun:
     safe_url: str = ""
     #: The proactive resume-widget crawl is worth doing once per application.
     resume_probe_done: bool = False
+    #: How many times the operator took the browser over and gave it back.
+    manual_resumes: int = 0
 
     # ---- lifetime: one step ----------------------------------------------
     step: int = 0
@@ -134,6 +142,35 @@ class ApplicationRun:
         self.supervisor["page_type"] = "application_form"
         self.supervisor["next_action"] = "run_form"
         self.supervisor["reclassified"] = reason
+
+    def note_manual_resume(self) -> None:
+        """The operator edited this page by hand and handed it back.
+
+        Called from the adapter's cancellation checkpoint, so it can land in
+        the middle of a phase.  Everything it clears is something that was
+        decided about a page that no longer exists: the classification, the
+        coverage audit the submit gate was going to reuse, and the control
+        this step was about to press -- a locator taken before a human touched
+        the DOM.
+
+        The step budget is extended as well.  Being stuck is what makes a
+        person reach for the pause key, and being stuck costs steps: without
+        this, a rescued application could run out of its 30 steps a few steps
+        after the rescue and be filed as "adım sınırına ulaştı".
+        """
+        self.manual_resumes += 1
+        self.supervisor = {}
+        self.preflight = {}
+        self.final_audit = {}
+        self.action = None
+        self.action_label = ""
+        self.submit_like = False
+        if self.manual_resumes <= self.MAX_MANUAL_STEP_GRANTS:
+            self.max_steps += self.MANUAL_STEP_GRANT
+        print(
+            f"      [MANUAL-RESUME] sayfa sınıflandırması ve gönderim denetimi "
+            f"iptal edildi; adım bütçesi {self.max_steps}"
+        )
 
     def begin_step(self, step: int) -> PageState:
         """Start a step: clear what belonged to the last one, read the page."""
