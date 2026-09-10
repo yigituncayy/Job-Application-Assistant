@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import json
 import re
+import signal
 import sys
+import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -12,12 +15,15 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from playwright.sync_api import BrowserContext, Locator, Page, TimeoutError as PlaywrightTimeoutError
 
 from .answer_engine import (
+    HOT_SKIP,
     AnswerEngine,
+    HotSkip,
     JobContext,
     ManualIntervention,
     Question,
     SkipCurrentJob,
     StopAutomation,
+    check_hot_skip,
     find_option,
     normalize_text,
 )
@@ -83,6 +89,17 @@ DONE_RE = re.compile(
     r"application submitted|application sent|your application was sent|başvurunuz gönderildi|bewerbung gesendet|candidature envoyée|solicitud enviada",
     re.I,
 )
+
+
+def _request_hot_skip(_signum: int, _frame: Any) -> None:
+    """SIGINT during a job: flag it; the Playwright thread raises HotSkip."""
+    if HOT_SKIP.is_set():
+        return
+    HOT_SKIP.set()
+    try:
+        print("\n[HOT-SKIP] Ctrl+C alındı — mevcut ilan iptal ediliyor...", flush=True)
+    except RuntimeError:  # the handler interrupted another stdout write
+        pass
 
 
 class LinkedInApplyBot:
@@ -361,18 +378,19 @@ class LinkedInApplyBot:
             self.db.set_job_status(job_id, "IN_PROGRESS")
 
             try:
-                self._select_job_without_click(job_id)
-                metadata = self._read_selected_job_metadata(candidate)
-                self.db.update_job_metadata(job_id, **metadata)
-                job = JobContext(
-                    job_id=job_id,
-                    title=metadata.get("title") or title,
-                    company=metadata.get("company") or company,
-                    location=metadata.get("location") or location,
-                )
-                # CV kararı başvuru açılmadan verilmez. Akış önce Contact,
-                # sonra Resume ekranına geçer; CV yalnızca Resume adımında seçilir.
-                status = self._complete_easy_apply(job)
+                with self._hot_skip_scope():
+                    self._select_job_without_click(job_id)
+                    metadata = self._read_selected_job_metadata(candidate)
+                    self.db.update_job_metadata(job_id, **metadata)
+                    job = JobContext(
+                        job_id=job_id,
+                        title=metadata.get("title") or title,
+                        company=metadata.get("company") or company,
+                        location=metadata.get("location") or location,
+                    )
+                    # CV kararı başvuru açılmadan verilmez. Akış önce Contact,
+                    # sonra Resume ekranına geçer; CV yalnızca Resume adımında seçilir.
+                    status = self._complete_easy_apply(job)
                 self.db.set_job_status(job_id, status)
                 completed += 1
                 obs.event(
@@ -398,6 +416,18 @@ class LinkedInApplyBot:
                     completed=completed,
                 )
                 print(f"İlan atlandı: {exc}")
+                self._close_apply_surface_if_open()
+            except HotSkip:
+                self.db.set_job_status(job_id, "SKIPPED", "user hot-skip (Ctrl+C)")
+                completed += 1
+                obs.event(
+                    "job.end",
+                    outcome="SKIPPED",
+                    reason="hot_skip",
+                    duration_s=round(time.time() - job_started_at, 1),
+                    completed=completed,
+                )
+                print("[HOT-SKIP] Ctrl+C — mevcut ilan atlandı, sıradaki ilana geçiliyor.")
                 self._close_apply_surface_if_open()
             except ManualIntervention as exc:
                 self.db.set_job_status(job_id, "NEEDS_REVIEW", str(exc))
@@ -869,16 +899,44 @@ class LinkedInApplyBot:
         except Exception as _obs_exc:  # noqa: BLE001 - analysis must never block applying
             obs.swallowed(_obs_exc, "_capture_job_text")
 
+    @contextmanager
+    def _hot_skip_scope(self):
+        """Ctrl+C drops the current job instead of stopping the program.
+
+        Playwright's sync API runs on greenlets; an exception raised from a
+        signal handler can land inside its event loop. The handler only sets
+        HOT_SKIP; ``check_hot_skip()`` raises at the bot's own poll points
+        (activity marks, root waits, the answer prompt). Outside a job the
+        previous handler is back, so Ctrl+C between jobs still stops the run.
+        """
+        HOT_SKIP.clear()
+        installed = threading.current_thread() is threading.main_thread()
+        previous = signal.signal(signal.SIGINT, _request_hot_skip) if installed else None
+        try:
+            yield
+        except KeyboardInterrupt:
+            # A console prompt in raw mode reads Ctrl+C as a character.
+            raise HotSkip() from None
+        finally:
+            if installed:
+                signal.signal(
+                    signal.SIGINT,
+                    previous if previous is not None else signal.default_int_handler,
+                )
+            HOT_SKIP.clear()
+
     def _mark_activity(
         self,
         label: str,
     ) -> None:
+        check_hot_skip()
         self._last_activity_at = time.monotonic()
         self._last_activity_label = label
 
     def _check_inactivity_timeout(
         self,
     ) -> None:
+        check_hot_skip()
         elapsed = (
             time.monotonic()
             - self._last_activity_at
@@ -1749,6 +1807,7 @@ class LinkedInApplyBot:
     def _wait_for_apply_root(self, timeout: float = 12) -> Locator | None:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            check_hot_skip()
             root = self._apply_root()
             if root is not None:
                 return root

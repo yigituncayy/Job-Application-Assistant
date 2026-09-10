@@ -6,6 +6,7 @@ import math
 import re
 import struct
 import sys
+import threading
 import time
 import unicodedata
 import wave
@@ -102,6 +103,7 @@ def _timed_console_input(
             chars: list[str] = []
 
             while time.monotonic() < deadline:
+                check_hot_skip()
                 if not msvcrt.kbhit():
                     time.sleep(0.05)
                     continue
@@ -161,6 +163,24 @@ class SkipCurrentJob(RuntimeError):
 
 class StopAutomation(RuntimeError):
     """Raised when a security, restriction, or rate-limit screen requires a full stop."""
+
+
+class HotSkip(BaseException):
+    """Ctrl+C during a job: drop it and move on.
+
+    BaseException so the many ``except Exception`` guards in the fill code
+    let it through.
+    """
+
+
+#: Set by the Ctrl+C handler (linkedin._request_hot_skip); raised as HotSkip
+#: at a poll point on the Playwright thread, never from the handler itself.
+HOT_SKIP = threading.Event()
+
+
+def check_hot_skip() -> None:
+    if HOT_SKIP.is_set():
+        raise HotSkip()
 
 
 @dataclass(slots=True)
