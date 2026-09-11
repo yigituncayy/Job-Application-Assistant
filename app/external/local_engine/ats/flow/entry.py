@@ -165,7 +165,9 @@ def reveal_same_page_form(run: Any) -> PhaseResult:
     label = adapter._action_label(starter)
     print(f"      -> application starter: {label or 'Apply'}")
     before_url = str(adapter.page.url or "")
-    adapter.click_and_wait(starter, f"{adapter.name} application starter")
+    adapter.click_and_wait(
+        starter, f"{adapter.name} application starter", scroll_answers=True
+    )
 
     # Same-page ATS forms (BambooHR/Teamtailor/company-hosted) often reveal or
     # scroll the application into view without a URL change. Process what

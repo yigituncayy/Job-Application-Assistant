@@ -299,7 +299,7 @@ class ATSAdapter(ABC):
             )
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "click_application_starter_fast")
-        self.click_and_wait(locator, stage)
+        self.click_and_wait(locator, stage, scroll_answers=True)
 
     def _dialog_application_choice(self):
         """The right button inside an open "start your application" dialog.
@@ -1138,7 +1138,16 @@ class ATSAdapter(ABC):
         # ...and, finally, the form's own submit control whatever it is called.
         return self._find_form_submit_control(exclude=exclude)
 
-    def click_and_wait(self, locator, stage: str) -> None:
+    def click_and_wait(self, locator, stage: str, *, scroll_answers: bool = False) -> None:
+        """Click, then wait until the page answers: popup, new URL, new content.
+
+        ``scroll_answers`` is for entry CTAs only. Greenhouse's "Apply" is a
+        button that scrolls to the form already mounted below it -- URL, title,
+        text and fields stay identical, so this loop sat out its whole 20 s
+        for a change that never came (measured: 20644 ms before the fill).
+        Next/Submit do not opt in: a step that scrolls to the top and renders
+        the next one a moment later would be read before it exists.
+        """
         before = self._snapshot()
         before_pages = set(self.page.context.pages)
         direct_href = ""
@@ -1151,17 +1160,48 @@ class ATSAdapter(ABC):
         except Exception:
             direct_href = ""
 
+        def scroll_mark(bring_into_view: bool = False):
+            # Scroll offsets of the page and of every container above the
+            # control, as one comparable value. Scroll only: a layout shift is
+            # not an answer. The control is put on screen first, instantly, so
+            # Playwright's own pre-click scroll is not mistaken for one.
+            # None when unreadable -- unknown is not a change.
+            try:
+                if bring_into_view:
+                    locator.evaluate(
+                        "el => el.scrollIntoView({block: 'nearest', behavior: 'instant'})",
+                        timeout=1500,
+                    )
+                return locator.evaluate_all(
+                    """els => {
+                      let x = window.scrollX, y = window.scrollY;
+                      for (let n = els[0]; n; n = n.parentElement || n.getRootNode().host) {
+                        if (n === document.scrollingElement) continue;
+                        x += n.scrollLeft || 0; y += n.scrollTop || 0;
+                      }
+                      return Math.round(x) + ',' + Math.round(y);
+                    }"""
+                )
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "click_and_wait.scroll_mark")
+                return None
+
+        mark = None
         if direct_href:
             try:
                 self.page.goto(direct_href, wait_until="domcontentloaded", timeout=60_000)
             except Exception:
                 safe_click(locator)
         else:
+            if scroll_answers:
+                mark = scroll_mark(bring_into_view=True)
             safe_click(locator)
 
         deadline = time.monotonic() + min(20, int(self.config.get("runtime", "inactivity_timeout_seconds", 120)))
         while time.monotonic() < deadline:
             self.page.wait_for_timeout(250)
+            if mark is not None and scroll_mark() not in (None, mark):
+                return
             new_pages = [p for p in self.page.context.pages if p not in before_pages and not p.is_closed()]
             if new_pages and not self.page.is_closed():
                 popup = new_pages[-1]
