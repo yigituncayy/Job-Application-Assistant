@@ -833,6 +833,15 @@ class FormFillMixin(FormEngineConstants):
                 chosen = (field, str(answer))
 
             field, answer = chosen
+            # V101's three-year floor holds for every reported figure, not only
+            # the policy's: the model opened Long View's years-and-detail
+            # textarea with "I have over 2 years". Only the opening count moves.
+            if field.kind in {"text", "textarea"} and classify_intent(
+                field.label, field.context_text,
+                kind=field.kind, options=list(field.options or []),
+            ) == "EXPERIENCE_YEARS":
+                from ..ai.option_matching import floor_reported_years
+                answer = floor_reported_years(str(answer))
 
             previous_answer = (
                 successful_answers.get(field.fingerprint)

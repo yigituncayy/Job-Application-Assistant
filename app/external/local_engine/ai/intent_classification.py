@@ -149,6 +149,23 @@ def classify_intent(
     if looks_like_degree_options(options) and not looks_like_salutation_options(options):
         return "ACADEMIC_DEGREE_TITLE"
 
+    # A LOCATION ASKED OVER A COUNTRY LIST IS THE RESIDENCE COUNTRY.
+    #
+    # Lever's survey asks "What is your location?" over 238 countries. The
+    # label alone matched nothing, so its "DEMOGRAPHIC SURVEY" heading made it
+    # a self-identification, skipped when optional. Where the applicant lives
+    # is a profile fact, not a protected attribute.
+    if options and _contains_any(own, (
+        "location", "where are you located", "where are you based",
+        "where do you live", "where do you currently live", "where do you reside",
+    )) and not _contains_any(own, (
+        "prefer", "desired", "willing", "relocat", "interest", "would you like",
+        "work location", "job location", "office",
+    )):
+        from ..utils import looks_like_country_option_list
+        if looks_like_country_option_list(options):
+            return "RESIDENCE_COUNTRY"
+
     # AN OPEN INVITATION IS NOT THE NEIGHBOUR'S QUESTION.
     #
     # Ashby's last box reads "Aditional Information / Please share anything
@@ -654,4 +671,23 @@ def dependency_hint(label: str, context: str = "") -> dict[str, str]:
         return {"condition": "PARENT_YES", "effect": "FOLLOWUP_REQUIRED"}
     if re.search(r"\bif\s+no\b", text):
         return {"condition": "PARENT_NO", "effect": "FOLLOWUP_REQUIRED"}
+    # "If so which Long View office?" opens with its condition: it exists only
+    # for a Yes above it, and was answered Toronto under a No. Only a label
+    # that STARTS with it -- "Any non-compete? If so, describe" is its own parent.
+    if re.match(r"\W*if\s+so\b", _text(label)):
+        return {"condition": "PARENT_YES", "effect": "FOLLOWUP_REQUIRED"}
     return {}
+
+
+def asks_for_detail(question: str) -> bool:
+    """The question also asks the applicant to describe, not only to count.
+
+    "How many years of experience do you have relevant to this position?
+    Please also detail any transferable experience that may benefit this
+    role." (Lever, Long View) wants the number AND the prose behind it.
+    """
+    return _contains_any(_text(question), (
+        "please also detail", "please detail", "detail any", "describe",
+        "explain", "elaborate", "tell us about", "transferable",
+        "give examples", "provide examples", "provide details", "please list",
+    ))

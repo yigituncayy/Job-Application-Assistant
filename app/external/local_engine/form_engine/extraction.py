@@ -1208,8 +1208,13 @@ class FieldExtractionMixin(FormEngineConstants):
             return hinted
 
         if len(raw) > 70:
-            first = re.split(r"(?<=[?:])\s+|\s{2,}", raw, maxsplit=1)[0].strip(" :")
-            if 2 <= len(first) <= 70:
+            first, *rest = re.split(r"(?<=[?:])\s+|\s{2,}", raw, maxsplit=1)
+            first = first.strip(" :")
+            # "...this position? Please also detail any transferable experience"
+            # is one question: the second sentence changes what the answer must
+            # contain, so it is not helper text. Trimmed, the textarea got "3".
+            from ..ai.intent_classification import asks_for_detail
+            if 2 <= len(first) <= 70 and not (rest and asks_for_detail(rest[0])):
                 raw = first
 
         if normalize_text(raw) in {"name", "your name", "applicant name", "candidate name"}:

@@ -212,6 +212,7 @@ class FormEngineCore(FormEngineConstants):
         self._repeatable_completed.clear()
         self._operation_attempts.clear()
         self._answer_guard_repairs.clear()
+        self._adopt_live_receipts = True
         self._phone_fill_attempts.clear()
         self._free_text_rescue_attempts.clear()
         self._free_text_rescue_completed.clear()

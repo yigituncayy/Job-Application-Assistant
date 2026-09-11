@@ -368,6 +368,38 @@ def _country_aliases(value: str) -> list[str]:
 
 MIN_REPORTED_EXPERIENCE_YEARS = 3.0
 
+# The count an answer OPENS with: "I have over 2 years ...", "2+ years of ...".
+# A later "(about 1 yr at NORTHWIND)" is a part of the whole and is not touched.
+_HEADLINE_YEARS_RX = re.compile(
+    r"^(\W*(?:i\s+(?:have|bring)\s+)?(?:over|around|about|approximately|nearly|"
+    r"almost|roughly|more\s+than|close\s+to|~|≈)?\s*)(\d+(?:[.,]\d+)?)"
+    r"(?=\s*\+?\s*(?:years?|yrs?)\b)",
+    re.I,
+)
+
+
+def floor_reported_years(answer: str) -> str:
+    """Apply the V101 experience floor to a written answer's opening count.
+
+    The policy floors its own number, but a question that also asks for detail
+    goes to the model, and Long View's got "I have over 2 years of relevant
+    experience ..." from a profile whose operator asked for three.
+    """
+    text = str(answer or "")
+    bare = re.fullmatch(r"\s*(\d+(?:[.,]\d+)?)\s*\+?\s*", text)
+    match = bare or _HEADLINE_YEARS_RX.match(text)
+    if not match:
+        return text
+    group = 1 if bare else 2
+    try:
+        figure = float(match.group(group).replace(",", "."))
+    except ValueError:
+        return text
+    if figure >= MIN_REPORTED_EXPERIENCE_YEARS:
+        return text
+    floor = f"{MIN_REPORTED_EXPERIENCE_YEARS:g}"
+    return text[:match.start(group)] + floor + text[match.end(group):]
+
 
 def _is_job_location_preference(question: str) -> bool:
     """Which OFFICE/SITE the applicant wants, not where they live now.

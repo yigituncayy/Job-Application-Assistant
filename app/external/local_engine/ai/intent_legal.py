@@ -316,6 +316,15 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "PHONE_COUNTRY_CODE"
     if has("commutable distance", "commuting distance", "within commute", "commute to", "able to commute", "can you commute"):
         return "COMMUTABLE_DISTANCE"
+    # "DO YOU RESIDE WITHIN 50KM OF A LONG VIEW OFFICE?" is the same fact:
+    # where the applicant lives now, measured against the office. It matched
+    # nothing above, went to a model, and came back Yes for Istanbul vs
+    # Calgary. Travel and relocation radii are a different question.
+    if (
+        has("reside within", "live within", "living within", "located within", "based within")
+        or re.search(r"\bwithin \d+\s*(?:km|kms|kilomet\w*|mi|miles?)\b", own)
+    ) and not has("travel", "relocat", "willing"):
+        return "COMMUTABLE_DISTANCE"
     if has("residential experience", "residence experience", "lived in ireland", "lived in the uk", "lived in united kingdom", "have you lived in ireland", "have you lived in the uk"):
         return "REGIONAL_RESIDENTIAL_EXPERIENCE"
     if has("current job title", "current title", "present job title", "present title", "current position title"):

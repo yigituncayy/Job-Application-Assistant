@@ -253,6 +253,32 @@ def resolve(
                         "short_reason": "lives elsewhere; relocation stance is recorded",
                     }
 
+        # A PLAIN YES/NO IS ANSWERED BY THE JOB'S OWN LOCATION.
+        #
+        # Long View (Calgary) asked "Do you reside within 50km of a Long View
+        # office?" with Yes/No. The rows above are relocation phrasings, so
+        # nothing matched and a model said Yes for an applicant in Istanbul.
+        # The office in question is the one this job sits in: the applicant's
+        # own city there is Yes, anywhere else is No. A remote posting names
+        # no office, so it stays open.
+        job_location = normalize_text(str(job.get("location") or ""))
+        if residence_city and job_location and not any(
+            x in job_location for x in ("remote", "anywhere", "worldwide")
+        ):
+            same_city = residence_city in job_location
+            elsewhere = not same_city and (
+                not residence_country or residence_country not in job_location
+            )
+            if same_city or elsewhere:
+                if options:
+                    choice = yes_option(options) if same_city else no_option(options)
+                    if choice:
+                        return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                                "confidence":0.98,"grounding_keys":["city"],"short_reason":"current residence vs the job's office location"}
+                else:
+                    return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if same_city else "No",
+                            "confidence":0.97,"grounding_keys":["city"],"short_reason":"current residence vs the job's office location"}
+
         # If the prompt only names a different country and we know the applicant
         # lives in Türkiye, that is also deterministically not a current commute.
         if residence_country in {"turkey","turkiye"} and any(x in q for x in ("ireland","united kingdom"," uk ","germany","netherlands","france","spain","portugal","croatia","sweden")):

@@ -188,6 +188,13 @@ def resolve(
 
     if intent == "EXPERIENCE_YEARS":
         q=normalize_text(question)
+        # A COUNT THAT ALSO ASKS FOR THE STORY IS NOT A NUMBER BOX. Long View's
+        # textarea ("How many years ...? Please also detail any transferable
+        # experience ...") got a bare "3". The model writes it, opening with
+        # the number every year question gets.
+        from .intent_classification import asks_for_detail
+        if not options and kind != "number" and asks_for_detail(question):
+            return UNHANDLED
         skills=dict(facts.get("skills_years") or applicant.get("skills_years") or {})
         aliases={
             "microsoft 365":"microsoft_365","office 365":"microsoft_365","active directory":"active_directory",

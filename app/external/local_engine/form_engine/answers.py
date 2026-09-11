@@ -11,6 +11,7 @@ from ..ai.form_agent_v2 import classify_intent
 from ..ai.form_agent_v2 import employment_card_context, looks_like_salutation_options
 from ..ai.form_agent_v2 import plan_from_profile_object
 from ..ai.form_agent_v2 import refers_to_prior_employment
+from ..ai.intent_classification import asks_for_detail
 from ..exceptions import ManualCheckpoint
 from ..models import AnswerRequest
 from ..models import DetectedField
@@ -974,6 +975,14 @@ class AnswerSelectionMixin(FormEngineConstants):
             return False
         if self._is_explicit_blank_field(field):
             return False
+        # A bare count does not answer "...? Please also detail ...": Long
+        # View's textarea got "3" for a question that asked for the story too.
+        if (
+            field.kind == "textarea"
+            and re.fullmatch(r"\d+(?:[.,]\d+)?\+?", value)
+            and asks_for_detail(field.label)
+        ):
+            return False
         semantic = self._semantic_profile_kind(field)
         low = normalize_text(value)
         paragraph_markers = ("dear hiring manager", "sincerely", "kind regards", "to whom it may concern")
@@ -1023,6 +1032,11 @@ class AnswerSelectionMixin(FormEngineConstants):
         there is no current role, values such as NORTHWIND or an honorific accidentally
         sitting in "Current title" must not be trusted merely because the input is
         already non-empty.
+
+        The label comes from the extractor, not from a private DOM walk. The old
+        walk looked for a label inside the input's own wrapper div; Lever puts
+        "Current company" in a sibling div, so the CV parser's NORTHWIND stayed in
+        the box on a profile that says currently_employed=false.
         """
         try:
             personal = dict(getattr(self.answer_engine.profile, "personal", {}) or {})
@@ -1030,34 +1044,29 @@ class AnswerSelectionMixin(FormEngineConstants):
             personal = {}
         if personal.get("currently_employed") is not False:
             return 0
-        self._scope = self._select_scope()
-        try:
-            return int(self._scope.evaluate(
-                r"""
-                () => {
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
-                  const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-                  const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>1&&r.height>1&&s.display!=='none'&&s.visibility!=='hidden';};
-                  const rx=/(^|\b)(current company|current employer|present employer|current job title|current title|present job title|current position title)(\b|$)/i;
-                  const neutral=/^(not currently employed|not employed|unemployed|n\/?a|not applicable|none)$/i;
-                  let changed=0;
-                  for(const el of [...document.querySelectorAll('input:not([type=hidden]):not([type=file]):not([type=password]),textarea')].filter(visible)){
-                    const parts=[];
-                    if(el.id){const l=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);if(l)parts.push(l.innerText||'');}
-                    parts.push(el.getAttribute('aria-label')||'',el.getAttribute('placeholder')||'',el.name||'',el.id||'');
-                    const wrap=el.closest('label,fieldset,[role=group],[class*=field i],[class*=form-group i],div');
-                    if(wrap){const l=wrap.querySelector('label,legend,[class*=label i]');if(l)parts.push(l.innerText||'');}
-                    const own=norm(parts.join(' '));
-                    const value=clean(el.value||'');
-                    if(!rx.test(own)||!value||neutral.test(value)) continue;
-                    el.value='';
-                    el.dispatchEvent(new Event('input',{bubbles:true}));
-                    el.dispatchEvent(new Event('change',{bubbles:true}));
-                    changed++;
-                  }
-                  return changed;
-                }
-                """
-            ))
-        except Exception:
-            return 0
+        markers = (
+            "current company", "current employer", "present employer",
+            "current job title", "current title", "present job title",
+            "current position title",
+        )
+        neutral = {
+            "not currently employed", "not employed", "unemployed",
+            "n a", "na", "not applicable", "none",
+        }
+        changed = 0
+        for field in self.extract_fields():
+            if field.kind not in {"text", "textarea"}:
+                continue
+            value = normalize_text(str(field.value or ""))
+            if not value or value in neutral:
+                continue
+            if not any(marker in normalize_text(field.label) for marker in markers):
+                continue
+            try:
+                target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+                if target.count():
+                    target.fill("", timeout=1800)
+                    changed += 1
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_clear_stale_current_employment_values")
+        return changed

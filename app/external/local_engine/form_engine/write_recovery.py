@@ -24,6 +24,15 @@ class WriteRecoveryMixin(FormEngineConstants):
         wrote. A field nobody has answered yet is never touched, and neither is
         the field currently being worked on.
         """
+        # WHAT THE OPERATOR LEFT DURING A PAUSE IS THE ANSWER NOW.
+        #
+        # Receipts still hold what we wrote before the pause. Long View's
+        # "Do you reside within 50km" was corrected Yes -> No by hand, and this
+        # guard called the No damage and queued the field to be answered
+        # again; a text box would have been written straight back. The first
+        # pass after a resume adopts the live values instead of repairing them.
+        adopt_live = bool(getattr(self, "_adopt_live_receipts", False))
+        self._adopt_live_receipts = False
         completed = getattr(self, "_completed_operations", None)
         if not completed:
             return 0
@@ -42,6 +51,9 @@ class WriteRecoveryMixin(FormEngineConstants):
                 continue
             live = str(getattr(field, "value", "") or "")
             if field.valid and not field.error and self._value_matches_expected(field, live, str(expected)):
+                continue
+            if adopt_live and live.strip():
+                completed[key] = live
                 continue
 
             kind = str(field.kind or "").casefold()

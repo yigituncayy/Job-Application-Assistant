@@ -820,6 +820,27 @@ class FieldAgentMixin(FormEngineConstants):
                 )
                 return None
 
+        # A BARE COUNT IS NOT AN ANSWER TO "...? PLEASE ALSO DETAIL ...".
+        # Long View's textarea asked for years AND the transferable experience
+        # behind them, and received "3". Refused here, the field model writes
+        # the prose -- number first, as every year question requires.
+        from ..ai.intent_classification import asks_for_detail
+        if (
+            field.kind == "textarea"
+            and re.fullmatch(r"\d+(?:[.,]\d+)?\+?", value)
+            and asks_for_detail(field.label)
+        ):
+            print(
+                f"      [SHAPE-GUARD] {field.label[:44]}: açıklama isteyen soruya "
+                f"çıplak sayı yazılmayacak ({value[:20]})"
+            )
+            obs.event(
+                "field.shape_rejected", level="WARNING",
+                field=field.key, label=field.label, kind=field.kind,
+                intent=intent, value=value, reason="bare_count_into_detail_prompt",
+            )
+            return None
+
         # V111 A CALENDAR DATE ONLY GOES INTO A DATE FIELD.
         #
         # Last gate before a planned value is written. On a leaked ATS import
