@@ -21,6 +21,7 @@ import re
 from .common import (
     _browser_script,
     _birth_date_part,
+    _date_part_of_options,
 )
 from ..probe import deep_script, eval_deep
 from .constants import FormEngineConstants
@@ -1011,6 +1012,7 @@ class FieldExtractionMixin(FormEngineConstants):
         with obs.timed("dom.extract_fields.repair", warn_ms=250):
             result = self._repair_name_pair_semantics(result)
             result = self._repair_option_semantics(result)
+            result = self._repair_split_date_semantics(result)
             final = self._apply_persisted_file_evidence(result)
         if signature is not None:
             # Re-read the signature AFTER extraction: tagging nodes is itself a
@@ -1095,6 +1097,87 @@ class FieldExtractionMixin(FormEngineConstants):
                 }:
                     field.label = "Country"
                     field.fingerprint = stable_hash(field.fingerprint, "option-country")
+        return fields
+
+    @staticmethod
+    def _repair_split_date_semantics(
+        fields: list[DetectedField],
+    ) -> list[DetectedField]:
+        """Adjacent Day / Month / Year lists are the parts of ONE date question.
+
+        reteinformaticalavoro.it writes "Data di nascita *" as three native
+        selects: Giorno 01-31, Mese Gen..Dic, Anno 2025..1955. Day and month
+        were extracted with the date's label and required; the year took its
+        label from a geometric neighbour -- the uploaded CV, "Caricato
+        Candidate_CV.pdf" -- and came out optional, so nothing read it as a
+        piece of the applicant's birth date.
+
+        A label is text the page put nearby; the OPTIONS are what the control
+        is. Every part takes the label its siblings agree on, records its part
+        in ``date_part`` and is required when any part is. Parts that all name
+        themselves ("Start month" / "Start year") keep their own labels.
+        """
+        parts = [
+            _date_part_of_options(field.options)
+            if field.kind in {"select", "combobox"} and field.options else ""
+            for field in fields
+        ]
+        own_words = {
+            part: {normalize_text(word) for word in words}
+            for part, words in FormEngineConstants._DATE_SECTION_WORDS.items()
+        }
+
+        def names_itself(field: DetectedField, part: str) -> bool:
+            return bool(set(normalize_text(field.label).split()) & own_words[part])
+
+        groups_by_label: dict[str, int] = {}
+        start = 0
+        while start < len(fields):
+            if not parts[start]:
+                start += 1
+                continue
+            group = [start]
+            end = start + 1
+            # Parts of one date share a row or stack right under each other.
+            while (
+                end < len(fields)
+                and parts[end]
+                and parts[end] not in {parts[i] for i in group}
+                and abs(float(fields[end].top or 0.0) - float(fields[group[-1]].top or 0.0)) <= 120
+            ):
+                group.append(end)
+                end += 1
+            start = end
+            members = [(fields[i], parts[i]) for i in group]
+            if len(members) < 2 or "month" not in {part for _, part in members}:
+                continue
+            required = any(field.required for field, _ in members)
+            candidates = [
+                field.label for field, part in members
+                if field.label.strip() and not names_itself(field, part)
+            ]
+            label = ""
+            if candidates:
+                votes: dict[str, int] = {}
+                for text in candidates:
+                    votes[normalize_text(text)] = votes.get(normalize_text(text), 0) + 1
+                # The label most parts agree on; a tie goes to the first part,
+                # which is where a page writes its question.
+                label = max(candidates, key=lambda text: votes[normalize_text(text)])
+            occurrence = 0
+            if label:
+                occurrence = groups_by_label.get(normalize_text(label), 0)
+                groups_by_label[normalize_text(label)] = occurrence + 1
+            for field, part in members:
+                field.date_part = part
+                field.required = required
+                if label:
+                    field.label = label
+                    # The year's old label was the upload beside it and changed
+                    # with the upload; the date's own label does not.
+                    field.fingerprint = stable_hash(
+                        normalize_text(label), part, field.kind, str(occurrence), "split-date",
+                    )
         return fields
 
     @staticmethod

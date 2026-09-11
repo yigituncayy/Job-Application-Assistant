@@ -302,6 +302,37 @@ class BirthDateTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(FormEngine._semantic_profile_kind(mk(label)), "date_of_birth")
 
+    def test_split_birth_date_selects_take_the_record_in_the_sites_spelling(self):
+        # As extracted live from reteinformaticalavoro.it (#modal-apply): the
+        # year list took the uploaded CV's name from a neighbour, optional.
+        from types import SimpleNamespace
+        from app.external.local_engine.form_engine import FormEngine
+        from app.external.local_engine.models import DetectedField
+        lists = (
+            ("Data di nascita", True, [f"{day:02d}" for day in range(1, 32)]),
+            ("Data di nascita", True, ["Gen", "Feb", "Mar", "Apr", "Mag", "Giu",
+                                       "Lug", "Ago", "Set", "Ott", "Nov", "Dic"]),
+            ("Caricato Candidate_CV.pdf", False, [str(y) for y in range(2025, 1954, -1)]),
+        )
+        fields = FormEngine._repair_split_date_semantics([
+            DetectedField(key=f"e{i}", fingerprint=f"fp{i}", kind="select", label=label,
+                          options=options, required=required, top=240.0)
+            for i, (label, required, options) in enumerate(lists)
+        ])
+        self.assertEqual([f.date_part for f in fields], ["day", "month", "year"])
+        self.assertEqual({f.label for f in fields}, {"Data di nascita"})
+        self.assertTrue(all(f.required for f in fields))
+        self.assertEqual(len({f.fingerprint for f in fields}), 3)
+        engine = FormEngine.__new__(FormEngine)
+        engine.answer_engine = SimpleNamespace(profile=SimpleNamespace(
+            personal={"date_of_birth": "2000-01-15"}))
+        engine.job = SimpleNamespace(location="Milano, Italy")
+        self.assertEqual([engine._deterministic_profile_answer(f) for f in fields],
+                         ["19", "Lug", "2002"])
+        # A year the site's list does not offer is left to the applicant.
+        engine.answer_engine.profile.personal["date_of_birth"] = "1950-07-19"
+        self.assertIsNone(engine._deterministic_profile_answer(fields[2]))
+
     def test_unrelated_dates_are_not_claimed(self):
         from app.external.local_engine.form_engine import FormEngine
         from app.external.local_engine.models import DetectedField
