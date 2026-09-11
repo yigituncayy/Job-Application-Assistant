@@ -568,12 +568,29 @@ def next_regexes() -> tuple[str, ...]:
     )
 
 
+def unecho(label: str) -> str:
+    """One copy of a label that says itself twice.
+
+    Oracle Candidate Experience renders its Next button as a visible "NEXT"
+    beside a screen-reader "Next", and innerText returns both: "NEXT Next".
+    Every whole-label matcher here is anchored, so the page's Next was not a
+    Next -- and, being type=submit inside a form, it was taken for the FINAL
+    Submit: a pre-submit ceremony, a checkpoint that restarted the whole
+    application, and half a minute lost on one button.
+    """
+    probe = re.sub(r"\s+", " ", str(label or "")).strip()
+    if len(probe) > 200:
+        return probe
+    match = re.fullmatch(r"(.+?)(?: \1)+", probe, re.I)
+    return match.group(1) if match else probe
+
+
 def is_next(label: str) -> bool:
-    return bool(next_pattern().fullmatch(str(label or "").strip()))
+    return bool(next_pattern().fullmatch(unecho(label)))
 
 
 def is_submit(label: str) -> bool:
-    return bool(submit_pattern().fullmatch(str(label or "").strip()))
+    return bool(submit_pattern().fullmatch(unecho(label)))
 
 
 def apply_entry_alternation() -> str:

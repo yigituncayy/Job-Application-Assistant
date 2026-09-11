@@ -59,6 +59,20 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     # is how three wrong answers were found that the log reported as
     # ✓ (see "The log is not the page").
     adapter._capture_before_transition(run.action_label, step, final=run.submit_like)
+    # THE PAGE CAN MOVE ON WITHOUT US. A button no longer in the DOM was
+    # re-rendered or already pressed -- by the applicant, while the engine was
+    # busy -- and clicking the stale locator waited out every timeout it had.
+    # Read the page again: it may be the next step, or the confirmation.
+    try:
+        vanished = not action.count()
+    except Exception:  # noqa: BLE001 - cannot tell: press it as before
+        vanished = False
+    if vanished:
+        obs.event(
+            "action.vanished_before_click",
+            label=str(run.action_label or "")[:80], submit_like=bool(run.submit_like),
+        )
+        return restart("buton tıklanmadan kayboldu; sayfa yeniden okunacak")
     adapter.click_and_wait(action, f"{adapter.name} step {step}")
     if run.submit_like:
         run.submitted_once = adapter._submission_attempted = True

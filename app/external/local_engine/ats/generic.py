@@ -20,7 +20,9 @@ from ..action_words import (
     next_alternation,
     non_application_alternation,
     submit_alternation,
+    unecho,
 )
+from ..dom_utils import capture_png
 from ..exceptions import ManualCheckpoint
 from ..models import SubmissionResult
 from ..probe import (
@@ -360,14 +362,12 @@ class GenericAdapter(ATSAdapter):
             kind = "submit" if final else "next"
             target = re.sub(r"[^A-Za-z0-9]+", "_", str(label or ""))[:28].strip("_") or kind
             path = directory / f"{stamp}_{job_id}_before_{kind}{step}_{target}.png"
-            try:
-                page.screenshot(path=str(path), full_page=True, timeout=6_000)
-            except Exception:
-                # Workday times out on full_page -- measured at the 30s default
-                # on its My Information step, which is exactly where the
-                # evidence matters most. A viewport shot is worth far more
-                # than no shot.
-                page.screenshot(path=str(path), timeout=6_000)
+            # Not page.screenshot: it waits for web fonts first, and on
+            # Oracle that froze the engine for 12 s before a plain Next (see
+            # dom_utils.capture_png). Workday's full_page timeout -- the 30 s
+            # default on My Information -- is the same wait.
+            if not capture_png(page, str(path), full_page=True):
+                return
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_capture_before_transition")
             return
@@ -402,6 +402,9 @@ class GenericAdapter(ATSAdapter):
                           && r.width>28 && r.height>18 && !el.disabled
                           && el.getAttribute('aria-disabled')!=='true';
                       };
+                      // "NEXT Next": a caption plus its screen-reader copy
+                      // (action_words.unecho). Anchored matchers need one.
+                      const unecho=v=>{const m=v.length<=200?/^(.+?)(?:\s+\1)+$/i.exec(v):null; return m?m[1]:v;};
                       const finalRx=rx('final');
                       const nextRx=rx('next');
                       const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|\\b(?:' + words.furniture + ')\\b|\\b(?:' + words.completed + ')\\b|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
@@ -427,7 +430,7 @@ class GenericAdapter(ATSAdapter):
                       });
                       let best=null, bestScore=-1, bestText='';
                       for(const el of els){
-                        const t=clean(el.innerText||el.value||el.getAttribute('aria-label')||el.getAttribute('title'));
+                        const t=unecho(clean(el.innerText||el.value||el.getAttribute('aria-label')||el.getAttribute('title')));
                         const actionText=t.replace(/[\s>›»→]+$/g,'').replace(/^[<‹«←\s]+/g,'').trim();
                         const typedSubmit=String(el.type||'').toLowerCase()==='submit'
                           && Boolean(el.closest('form,[data-eaa-application-root="1"]'));
@@ -674,4 +677,5 @@ class GenericAdapter(ATSAdapter):
                 value = None
             if value and str(value) not in values:
                 values.append(str(value))
-        return " ".join(values)
+        # "NEXT Next" -- a caption and its screen-reader copy -- is one word.
+        return unecho(" ".join(values))

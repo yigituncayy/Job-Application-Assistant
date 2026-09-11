@@ -69,6 +69,10 @@ class ManualPauseController:
     #: together than this is the same press, not two.
     _DEBOUNCE_S = 0.45
 
+    #: How long after a hotkey press a keystroke waiting in this console is
+    #: taken to be that press's own copy rather than a second press.
+    _ECHO_WINDOW_S = 1.5
+
     def __init__(self) -> None:
         self._paused = threading.Event()
         self._stop = threading.Event()
@@ -91,6 +95,9 @@ class ManualPauseController:
         #: job loop tell "the human just fixed something" apart from "nothing
         #: has changed for three rounds".
         self._resume_flag = threading.Event()
+        #: A global-route press that may also sit in this console's buffer.
+        self._hotkey_echo = threading.Event()
+        self._last_hotkey_at = 0.0
 
     # ---- state ---------------------------------------------------------
 
@@ -207,6 +214,11 @@ class ManualPauseController:
     def _trigger(self, source: str) -> None:
         """One physical keypress, from whichever route saw it first."""
         now = time.monotonic()
+        if source == "hotkey":
+            # The same press may have landed in this console too, where it
+            # waits for the automation thread's next checkpoint.
+            self._last_hotkey_at = now
+            self._hotkey_echo.set()
         if now - self._last_trigger < self._DEBOUNCE_S:
             return
         self._last_trigger = now
@@ -246,28 +258,49 @@ class ManualPauseController:
     # ---- console fallback ----------------------------------------------
 
     @staticmethod
-    def _console_key_pressed() -> bool:
-        """A keystroke in THIS console window, consumed.
+    def _drain_console() -> int:
+        """Consume EVERY keystroke waiting in this console; return how many.
 
-        Nothing else reads the console while an application is running, so
-        this route is always available -- including for the PAUSE direction,
-        which it previously could not do.
+        The console is read only at checkpoints, and a checkpoint can be
+        seconds away while the engine sits in a browser call. Reading one key
+        per checkpoint replayed whatever had piled up as a chain of toggles:
+        a live Oracle run printed pause, resume, pause, resume, pause from
+        "console" in five seconds, and every resume threw the page
+        classification away. A burst is one intent.
         """
         if os.name != "nt":
-            return False
+            return 0
         try:
             import msvcrt
 
-            if not msvcrt.kbhit():
-                return False
-            char = msvcrt.getwch()
-            if char in (chr(0), chr(224)):  # a function/arrow key sends two
-                if msvcrt.kbhit():
-                    msvcrt.getwch()
-            return True
+            count = 0
+            while count < 512 and msvcrt.kbhit():
+                msvcrt.getwch()
+                count += 1
+            return count
         except Exception as _obs_exc:  # noqa: BLE001 - never block a resume
-            obs.swallowed(_obs_exc, "_console_key_pressed")
+            obs.swallowed(_obs_exc, "_drain_console")
+            return 0
+
+    def _console_key_pressed(self) -> bool:
+        """A deliberate keystroke in THIS console window, consumed.
+
+        Ctrl+Alt+P with this window focused reaches a global route AND the
+        console. The global route toggles at once; the console copy was read
+        at the next checkpoint, long after the 0.45 s debounce, and toggled
+        straight back -- "DURDURMA ISTENDI (hotkey)" and "DEVAM" a second
+        later, with one press. What waits in the console right after a hotkey
+        belongs to that press and is thrown away.
+        """
+        pending = self._drain_console()
+        if not pending:
+            if time.monotonic() - self._last_hotkey_at > self._ECHO_WINDOW_S:
+                self._hotkey_echo.clear()
             return False
+        if self._hotkey_echo.is_set():
+            self._hotkey_echo.clear()
+            return False
+        return True
 
     def poll(self) -> None:
         """Cheap per-checkpoint poll: lets the console key PAUSE a live run."""

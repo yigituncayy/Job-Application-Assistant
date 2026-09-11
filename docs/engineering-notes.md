@@ -1391,6 +1391,29 @@ dialog=Network Engineer form_ready=True`, no starter behind it, a click on
 dialog; no modal -> the old reading, unchanged.
 
 
+## Thirty seconds on one Next
+
+Oracle Candidate Experience, e-mail step, one "Next". Measured in a live run:
+
+- The button reads "NEXT Next": a visible caption and a screen-reader copy,
+  and `innerText` returns both. Every whole-label matcher is anchored, so it
+  was not a Next; being `type=submit` inside a form, it became the FINAL
+  Submit. The form had not been marked started (the first extraction ran
+  before Oracle hydrated the step), so the transition refused it as
+  `submit_before_application_form` and the whole application restarted.
+  `action_words.unecho` / `__EAA.unecho` collapse a label that says itself
+  twice; `_action_label` and the fast post-form scan use them.
+- The capture taken before every Next used `page.screenshot`, which waits for
+  web fonts. Oracle's icon font was still loading: 6 s, then the viewport
+  fallback, 6 s more. `dom_utils.capture_png` asks DevTools for what is
+  painted and does not wait; the pause screenshots use it too.
+- By then the applicant had pressed Next by hand. The engine's locator
+  pointed at a button that no longer existed, and `safe_click` waited 8 s,
+  checked the force target for 1.5 s and force-clicked nothing for another
+  8 s. A vanished target is now reported at once, and the submit phase
+  re-reads the page when its button is gone before the click.
+
+
 ## The pause key
 
 `RegisterHotKey` fails when another process already owns the combination --
@@ -1399,3 +1422,13 @@ including an earlier run of this bot that is still alive. One run printed
 to continue" was then untrue. `ManualPauseController` tries four combinations
 and announces the one it got; if all four are taken, a keystroke in the
 console window resumes instead, and the pause message says so.
+
+The console route is read at checkpoints, and a checkpoint can be seconds
+away while a browser call runs. Reading one key per checkpoint replayed a pile
+of keystrokes as pause, resume, pause -- four toggles in five seconds on the
+Oracle run, each resume throwing the page classification away -- and a
+Ctrl+Alt+P pressed with the console focused toggled twice: once through the
+hook, once through its copy in the console a second later, far outside the
+0.45 s debounce. The buffer is drained in one read (one burst, one intent),
+and what waits there right after a hotkey is that press's echo and is
+discarded.

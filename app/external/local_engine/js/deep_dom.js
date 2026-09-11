@@ -45,6 +45,16 @@
     .replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
   NS.clean = clean;
 
+  /* One copy of a label that says itself twice. Oracle's Next button reads
+   * "NEXT Next" -- a visible caption plus a screen-reader copy -- and every
+   * anchored matcher downstream missed it (see action_words.unecho). */
+  NS.unecho = (value) => {
+    const text = clean(value);
+    if (text.length > 200) return text;
+    const match = /^(.+?)(?:\s+\1)+$/i.exec(text);
+    return match ? match[1] : text;
+  };
+
   /** document plus every open ShadowRoot reachable from it. */
   NS.deepRoots = () => {
     const roots = [document];
@@ -238,7 +248,7 @@
       sources.push(el.getAttribute('aria-label'), el.getAttribute('title'));
     }
     for (const source of sources) {
-      const text = clean(source);
+      const text = NS.unecho(source);
       if (text) return text.slice(0, 200);
     }
     /* A web-component button is a bare <button> inside a shadow root whose

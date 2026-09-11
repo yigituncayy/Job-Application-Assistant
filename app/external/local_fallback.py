@@ -33,7 +33,7 @@ from .local_engine.utils import normalize_text, stable_hash
 from .local_engine.ai.config import load_ai_config
 from .local_engine.ai.runtime import RecoveryCoordinator, RecoveryRequest
 from .local_engine.debug_capture import DebugCapture
-from .local_engine.dom_utils import has_security_challenge
+from .local_engine.dom_utils import capture_png, has_security_challenge
 from .local_engine.exceptions import (
     ApplicationTimeout,
     HotSkip,
@@ -300,7 +300,10 @@ class LocalFallbackProcessor:
             folder = self._pause_shot_dir / f"{stamp}-{self._manual_pause.pause_count:02d}"
             folder.mkdir(parents=True, exist_ok=True)
             target = folder / f"{moment}.png"
-            page.screenshot(path=str(target), full_page=True)
+            # Without waiting for web fonts: a pause must stop NOW, and
+            # page.screenshot's default wait is 30 s (dom_utils.capture_png).
+            if not capture_png(page, str(target), full_page=True):
+                return ""
             return str(target)
         except Exception as _obs_exc:  # noqa: BLE001 - never block a pause
             obs.swallowed(_obs_exc, "_pause_screenshot")

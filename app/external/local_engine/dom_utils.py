@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import base64
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterable, Pattern, Protocol
 
 from playwright.sync_api import Frame, Locator, Page
@@ -253,17 +255,28 @@ def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
         return
     except Exception as _obs_exc:
         obs.swallowed(_obs_exc, "safe_click")
+        failure = _obs_exc
+    # THE TARGET IS GONE. A re-render or a navigation removed it -- on Oracle
+    # the applicant pressed Next by hand while the engine sat in this wait --
+    # and forcing a click on nothing cost another 1.5 s + 8 s before failing
+    # the same way. Report it now.
+    try:
+        vanished = locator.count() == 0
+    except Exception:  # noqa: BLE001 - cannot tell: keep the old path
+        vanished = False
+    if vanished:
+        raise failure
     _refuse_force_onto_a_way_out(locator)
     locator.click(timeout=timeout, force=True)
 
 
 #: The open modal's name when this control sits behind it, else "".
 _BEHIND_DIALOG_JS = r"""
-el => {
+els => {
   const E = window.__EAA;
   const S = E.surface();
-  if (!S || !E.inert(el, S)) return '';
-  return E.surfaceLabel(S) || 'dialog';
+  return els.slice(0, 1).map(el =>
+    (S && E.inert(el, S)) ? (E.surfaceLabel(S) || 'dialog') : '');
 }
 """
 
@@ -280,9 +293,11 @@ def _refuse_click_behind_dialog(locator: Locator) -> None:
     caller that survives that one survives this.
     """
     try:
-        dialog = str(
-            locator.evaluate(deep_script(_BEHIND_DIALOG_JS), timeout=800) or ""
-        )
+        # evaluate_all never waits: a target that is not in the DOM (yet, or
+        # any more) is the click's to report, and waiting here first cost
+        # 800 ms on every stale locator.
+        found = locator.evaluate_all(deep_script(_BEHIND_DIALOG_JS)) or []
+        dialog = str(found[0] or "") if found else ""
     except Exception as _obs_exc:  # noqa: BLE001 - cannot tell: click as before
         obs.swallowed(_obs_exc, "safe_click.behind_dialog")
         return
@@ -357,6 +372,44 @@ def _refuse_force_onto_a_way_out(locator: Locator) -> None:
         raise RuntimeError(
             f"Zorlanan tıklama uygulamadan çıkaracaktı: {name[:60]!r}"
         )
+
+
+def capture_png(page: Page, path: str, *, full_page: bool = True) -> bool:
+    """Photograph the page without waiting for its web fonts.
+
+    `page.screenshot` waits for `document.fonts.ready` first. Oracle's
+    candidate site was mid-navigation with its icon font still loading, and
+    the capture before Next took 6 s, failed, took the viewport fallback and
+    failed again: 12 s frozen on a Next, long enough that the applicant
+    pressed it by hand. The DevTools capture reads what is painted and
+    returns. Playwright's own capture stays as the fallback.
+    """
+    try:
+        session = page.context.new_cdp_session(page)
+        try:
+            params: dict = {"format": "png", "captureBeyondViewport": bool(full_page)}
+            if full_page:
+                size = session.send("Page.getLayoutMetrics").get("cssContentSize") or {}
+                width = float(size.get("width") or 0)
+                height = min(float(size.get("height") or 0), 16_000.0)
+                if width > 0 and height > 0:
+                    params["clip"] = {
+                        "x": 0, "y": 0, "width": width, "height": height, "scale": 1,
+                    }
+            data = session.send("Page.captureScreenshot", params).get("data") or ""
+        finally:
+            session.detach()
+        if data:
+            Path(path).write_bytes(base64.b64decode(data))
+            return True
+    except Exception as _obs_exc:  # noqa: BLE001 - fall back to Playwright
+        obs.swallowed(_obs_exc, "capture_png.cdp")
+    try:
+        page.screenshot(path=str(path), full_page=full_page, timeout=2_500)
+        return True
+    except Exception as _obs_exc:  # noqa: BLE001 - evidence, never fatal
+        obs.swallowed(_obs_exc, "capture_png")
+        return False
 
 
 def page_text(page: Page, *, limit: int = 120_000) -> str:
