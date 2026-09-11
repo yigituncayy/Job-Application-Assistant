@@ -1977,7 +1977,7 @@ class LinkedInApplyBot:
                   // JavaScript has no /x flag; keep this on one line.
                   const chrome = new RegExp(
                     'follow |volg |segui |folgen|suivre|seguir|'
-                    + 'marketing|newsletter|notification|takip et', 'i');
+                    + 'marketing|newsletter|notification|takip et|top choice', 'i');
                   // Only the control's OWN naming may decide "this is chrome".
                   // Including a broad ancestor's text made every control on a
                   // screen that merely CONTAINED "Follow ACME" look like chrome,

@@ -1016,6 +1016,9 @@ root => {
     };
     const placeholderRx = /^(select|choose|please select|selecteer|kies|selecionar|selecione|sélectionner|choisir|auswählen|bitte wählen|seleziona|scegli|seleccione|elegir|bir seçenek seç|seçiniz|select an option|selecionar opção|selecteer een optie)$/i;
     const followRx = /(follow .* to stay up to date|follow company|stay up to date with their page|takip et|suivre .* page|folgen|segui .* pagina|volgen)/i;
+    // LinkedIn Premium "Mark job as a top choice": an upsell toggle, not a
+    // screening question. Left untouched; the step is passed with Next.
+    const topChoiceRx = /top choice|top-choice/i;
     const resumeRx = /\.pdf\b/i;
     const numericRx = /(number|numeric|decimal|digit|número|numero|numérico|numerico|nombre|chiffre|zahl|getal|cijfer)/i;
 
@@ -1183,6 +1186,8 @@ root => {
         const container = containerFor(node);
         const containerText = clean(container?.innerText || '');
         if (type === 'checkbox' && followRx.test(containerText)) continue;
+        if ((type === 'checkbox' || role === 'switch' || role === 'checkbox')
+            && topChoiceRx.test(containerText)) continue;
         if (resumeRx.test(containerText) && type !== 'checkbox') continue;
 
         const error = errorFor(container);
