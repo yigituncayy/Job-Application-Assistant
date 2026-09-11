@@ -90,6 +90,31 @@ DONE_RE = re.compile(
     re.I,
 )
 
+# True when a visible radio's own card names a document ("Yigit_CV.pdf").
+# The card is the largest ancestor holding no other radio, so a Yes/No row
+# never borrows a consent link's text; a file name inside a URL is not a CV.
+_RESUME_CARD_JS = r"""
+root => {
+  const fileRx = /(^|[\s("'])[^\s\/\\()"']+\.(pdf|docx?)\b/i;
+  const radios = [...root.querySelectorAll('input[type="radio"], [role="radio"]')];
+  const shown = n => {
+    const r = n.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  for (const radio of radios) {
+    let card = radio.closest('label') || radio;
+    for (let n = card.parentElement, depth = 0; n && depth < 8; n = n.parentElement, depth++) {
+      if (n.querySelectorAll('input[type="radio"], [role="radio"]').length > 1) break;
+      card = n;
+      if (n === root) break;
+    }
+    if (!shown(card) && !shown(radio)) continue;
+    if (fileRx.test(String(card.innerText || card.textContent || ''))) return true;
+  }
+  return false;
+}
+"""
+
 
 def _request_hot_skip(_signum: int, _frame: Any) -> None:
     """SIGINT during a job: flag it; the Playwright thread raises HotSkip."""
@@ -1896,9 +1921,11 @@ class LinkedInApplyBot:
         if editable_contact and any(marker in text for marker in contact_markers):
             return "CONTACT"
 
-        if ".pdf" in text and root.locator(
-            'input[type="radio"], [role="radio"]'
-        ).count():
+        # RESUME = a radio whose OWN card names a document file. ".pdf" anywhere
+        # plus any radio was enough before, so a questions screen with a
+        # consent link (".../consent-to-data-processing-PSI.pdf") and a Yes/No
+        # question was read as the CV picker and stopped the run.
+        if ".pdf" in text and root.evaluate(_RESUME_CARD_JS):
             return "RESUME"
 
         review_markers = (
