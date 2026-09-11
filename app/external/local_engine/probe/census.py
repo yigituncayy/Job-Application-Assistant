@@ -13,8 +13,10 @@ the composed tree so a web-component ATS is counted like any other.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
+from ..action_words import application_send_alternation
 from .deep_dom import eval_deep, live_scopes
 from .selectors import (
     ACTION_SELECTOR,
@@ -83,9 +85,16 @@ _CENSUS_JS = (
         .filter(el => ssoRx.test(E.actionText(el)))
         .length;
       const transitionRx = /^(?:next(?:\s+step)?|continue|save\s*(?:and|&)\s*(?:continue|next)|proceed|review(?:\s+application)?|submit(?:\s+(?:application|answers?|responses?))?|submit\s+(?:my|your|this)\s+application|send(?:\s+(?:my|your|this))?\s+application|finish|confirm\s+and\s+submit|complete(?:\s+(?:application|profile))?|complete\s+and\s+submit|finali[sz]e\s+application|done)$/i;
+      // "Create account and send application" carries the application
+      // forward too; the anchored list above only knows bare labels.
+      const plain = v => String(v || '').normalize('NFKD').replace(/[̀-ͯ]/g, '');
+      const sendsRx = SENDS_ALT ? new RegExp('\\b(?:' + SENDS_ALT + ')\\b', 'i') : null;
       const transitions = E.deepQueryAll(ACTIONS)
         .filter(el => E.live(el, 0, 0, S) && E.enabled(el))
-        .filter(el => transitionRx.test(E.actionText(el)))
+        .filter(el => {
+          const text = E.actionText(el);
+          return transitionRx.test(text) || (Boolean(sendsRx) && sendsRx.test(plain(text)));
+        })
         .length;
       return {
         field_count: controls.length,
@@ -106,6 +115,7 @@ _CENSUS_JS = (
     .replace("ACTIONS", repr(ACTION_SELECTOR))
     .replace("STRONG_RX", STRONG_MARKER_RX)
     .replace("MARKER_RX", MARKER_RX)
+    .replace("SENDS_ALT", json.dumps(application_send_alternation()))
 )
 
 

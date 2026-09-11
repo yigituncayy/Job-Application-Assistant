@@ -7,10 +7,12 @@ cannot tell must say "no", never stop a run.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
+from ..action_words import application_send_alternation
 from .deep_dom import eval_deep, live_scopes
-from .selectors import CONTROL_SELECTOR
+from .selectors import ACTION_SELECTOR, CONTROL_SELECTOR
 
 _FORM_OPEN_JS = (
     r"""
@@ -52,19 +54,31 @@ _MIXED_SURFACE_JS = (
         && !E.closestDeep(el, 'footer,[role="contentinfo"],[class*="newsletter" i],[class*="subscribe" i]')
       );
       const app = controls.filter(el => String(el.type || '').toLowerCase() !== 'password');
-      const strong = /(resume|curriculum|\bcv\b|cover letter|address|city|country|postal|zip|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
-      const primary = /(resume|curriculum|\bcv\b|cover letter|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
+      // Accents are not meaning: "Résumé" is a resume field.
+      const plain = v => String(v || '').normalize('NFKD').replace(/[̀-ͯ]/g, '');
+      const strong = /(resume|curriculum|\bcv\b|cover.?(?:letter|note)|motivation|address|city|country|postal|zip|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
+      const primary = /(resume|curriculum|\bcv\b|cover.?(?:letter|note)|motivation|salary|compensation|source|how did you|experience|education|degree|university|school|sponsor|work authorization|work authorisation)/i;
       let markers = 0, primaries = 0, files = 0;
       for (const el of app) {
-        const semantic = E.semantic(el);
+        const semantic = plain(E.semantic(el));
         if (strong.test(semantic)) markers++;
         if (primary.test(semantic)) primaries++;
         if (String(el.type || '').toLowerCase() === 'file') files++;
       }
-      return app.length >= 4 && (files >= 1 || (primaries >= 1 && markers >= 2));
+      // A BUTTON THAT SENDS THE APPLICATION IS APPLICATION PROOF, whatever
+      // else it says. MailerMen: "Create account and send application" over
+      // a resume link and a cover note -- no file input, so this read as a
+      // registration wall and the form engine was withheld.
+      const sendsRx = SENDS_ALT ? new RegExp('\\b(?:' + SENDS_ALT + ')\\b', 'i') : null;
+      const sends = Boolean(sendsRx) && E.deepQueryAll(ACTIONS_CSS)
+        .filter(el => E.live(el, 0, 0, S))
+        .some(el => sendsRx.test(plain(E.actionText(el))));
+      return app.length >= 4 && (files >= 1 || (primaries >= 1 && markers >= 2) || sends);
     }
     """
-).replace("SELECTOR", repr(CONTROL_SELECTOR))
+).replace("SELECTOR", repr(CONTROL_SELECTOR)).replace(
+    "ACTIONS_CSS", repr(ACTION_SELECTOR)
+).replace("SENDS_ALT", json.dumps(application_send_alternation()))
 
 
 def mixed_application_surface(page: Any) -> bool:

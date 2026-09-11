@@ -1,4 +1,4 @@
-() => {
+(vocab) => {
               const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase();
               const rawVisible = node => {
@@ -80,25 +80,39 @@
                   if (node.matches?.('main,article,section')) break;
                 }
               }
+              // Accents are not meaning: MailerMen labels its field "Résumé",
+              // and every ASCII test below read it as no resume at all.
+              const plain = value => clean(value).normalize('NFKD').replace(/[̀-ͯ]/g, '');
+              const documentRx = /\b(resume|curriculum vitae|cv upload|cover letter|cover note|motivation letter)\b/i;
+              // A BUTTON THAT SENDS THE APPLICATION IS APPLICATION PROOF,
+              // whatever else it says. MailerMen's only submit is "Create
+              // account and send application"; badRootRx read "create account"
+              // in it, called the whole form a login region, and all ten fields
+              // were dropped -- the extractor returned the header search box.
+              // Vocabulary: action_words.APPLICATION_SEND_WORDS.
+              const sendsAlt = (typeof vocab === 'object' && vocab && vocab.sends) || '';
+              const sendsApplicationRx = sendsAlt ? new RegExp('\\b(?:' + sendsAlt + ')\\b', 'i') : null;
+              const sendsApplicationText = value => Boolean(sendsApplicationRx) && sendsApplicationRx.test(plain(value));
               const scoreRoot = root => {
                 const controls = [...root.querySelectorAll(controlSelector)].filter(rawVisible);
                 if (!controls.length) return -999;
-                const text = clean(root.innerText || root.textContent || '').slice(0,12000);
+                const text = plain(root.innerText || root.textContent || '').slice(0,12000);
                 const actions = [...root.querySelectorAll('button,input[type="submit"],[role="button"],a')]
                   .filter(rawVisible)
                   .map(node => clean(node.innerText || node.value || node.getAttribute('aria-label') || ''));
                 const hasUpload = Boolean(root.querySelector('input[type="file"]'));
-                const documentWords = /\b(resume|curriculum vitae|cv upload|cover letter)\b/i.test(text);
+                const documentWords = documentRx.test(text);
                 const applicationWords = applicationRx.test(text);
                 const submitAction = actions.some(isSubmitText);
+                const sendsApplication = actions.some(sendsApplicationText);
                 let score = Math.min(36, controls.length * 2);
                 score += Math.min(30, controls.filter(node => node.required || node.getAttribute('aria-required') === 'true').length * 4);
                 if (hasUpload) score += 24;
                 if (documentWords) score += 18;
                 if (applicationWords) score += 18;
-                if (submitAction) score += 32;
+                if (submitAction || sendsApplication) score += 32;
                 if (controls.some(node => node.matches('input[type="tel"]') || /phone|mobile|telephone/i.test([node.name,node.id,node.getAttribute('autocomplete'),node.getAttribute('aria-label')].join(' ')))) score += 8;
-                if (badRootRx.test(text)) score -= 55;
+                if (badRootRx.test(text) && !sendsApplication) score -= 55;
                 if (root.closest('footer,[role="contentinfo"]')) score -= 100;
                 // A PASSWORD BOX INSIDE AN APPLICATION IS NOT A LOGIN FORM.
                 //
@@ -139,9 +153,11 @@
                 if (node.closest?.('footer,[role="contentinfo"]')) return true;
                 let owner=node.closest?.('form,[role="form"],[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
                 if (!owner || owner===applicationRoot) return false;
-                const text=clean(owner.innerText||owner.textContent||'').slice(0,4000);
-                const strong=/\b(resume|curriculum vitae|cover letter|work experience|education|application questions?|candidate information)\b/i.test(text)
-                  || !!owner.querySelector('input[type="file"]');
+                const text=plain(owner.innerText||owner.textContent||'').slice(0,4000);
+                const strong=/\b(resume|curriculum vitae|cover letter|cover note|work experience|education|application questions?|candidate information)\b/i.test(text)
+                  || !!owner.querySelector('input[type="file"]')
+                  || [...owner.querySelectorAll('button,input[type="submit"],[role="button"]')]
+                    .some(action => sendsApplicationText(action.innerText || action.value || action.getAttribute('aria-label') || ''));
                 return badRootRx.test(text) && !strong;
               };
               const visible = node => rawVisible(node)

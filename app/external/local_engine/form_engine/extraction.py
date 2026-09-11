@@ -831,8 +831,12 @@ class FieldExtractionMixin(FormEngineConstants):
         with obs.timed("dom.extract_fields.browser", warn_ms=250):
             # With the deep-DOM prelude, so the script can ask which modal
             # owns the page (js/deep_dom.js, surface()).
+            # The shared button vocabulary goes in with the script, so the
+            # page scan and action_words cannot drift apart.
+            from ..action_words import application_send_alternation
             rows = self._scope.evaluate(
-                deep_script(_browser_script("extract_fields.js").strip().rstrip(";"))
+                deep_script(_browser_script("extract_fields.js").strip().rstrip(";")),
+                {"sends": application_send_alternation()},
             )
 
         result: list[DetectedField] = []
@@ -1057,12 +1061,16 @@ class FieldExtractionMixin(FormEngineConstants):
             rules = (
                 (("confirmemail", "confirm email", "repeatemail", "repeat email",
                   "retype email", "email repeated", "email confirmation"), "Email"),
+                # Full name BEFORE its halves: "fullname" contains "lname", and
+                # MailerMen's name="fullName" box came out "Last Name" -- the
+                # applicant's surname alone would have gone in. "imię i
+                # nazwisko" likewise contains "imie" and read as First Name.
+                (("fullname", "full name", "applicant name", "candidate name",
+                  "imie i nazwisko", "imię i nazwisko"), "Full Name"),
                 (("firstname", "first name", "givenname", "given name", "fname",
                   "imie", "imię", "vorname", "prenom", "prénom"), "First Name"),
                 (("lastname", "last name", "surname", "familyname", "family name",
                   "lname", "nazwisko", "nachname", "achternaam", "cognome", "apellido"), "Last Name"),
-                (("fullname", "full name", "applicant name", "candidate name",
-                  "imie i nazwisko", "imię i nazwisko"), "Full Name"),
                 (("email", "e mail", "mailaddress", "mail address", "adres e mail",
                   "adres email"), "Email"),
                 (("phone", "telephone", "mobile", "tel", "numer telefonu",

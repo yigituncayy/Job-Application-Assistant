@@ -466,6 +466,14 @@ class AccountFlowManager:
             "sifre", "şifre", "parola",
         )):
             return "confirm_password" if confirm else "password"
+        # "Full name" is one box for both halves. It matched neither below, so
+        # MailerMen's required name stayed empty and the gate asked a human.
+        if any(token in text for token in (
+            "full name", "fullname", "complete name", "nom complet",
+            "nome completo", "nombre completo", "vollstandiger name",
+            "vollständiger name", "ad soyad", "adiniz soyadiniz", "isim soyisim",
+        )):
+            return "full_name"
         if any(token in text for token in (
             "first name", "given name", "vorname", "prenom", "prénom",
             "voornaam", "nombre", "primeiro nome", "imie", "imię",
@@ -619,6 +627,12 @@ class AccountFlowManager:
             "confirm_password": password,
             "first_name": str(personal.get("first_name") or ""),
             "last_name": str(personal.get("last_name") or ""),
+            "full_name": " ".join(
+                part for part in (
+                    str(personal.get("first_name") or "").strip(),
+                    str(personal.get("last_name") or "").strip(),
+                ) if part
+            ) or str(personal.get("full_name") or ""),
             "phone": full_phone,
             "street_address": str(personal.get("street_address") or ""),
             "address_line2": str(personal.get("address_line2") or ""),
@@ -948,7 +962,7 @@ class AccountFlowManager:
                     # populated canonical identity/credential field here; the
                     # confirmation checks below and the site's own submit
                     # validation remain authoritative.
-                    if key in {"email", "confirm_email", "password", "confirm_password", "first_name", "last_name", "phone"} and value:
+                    if key in {"email", "confirm_email", "password", "confirm_password", "first_name", "last_name", "full_name", "phone"} and value:
                         continue
                     issues.append(label)
                     continue

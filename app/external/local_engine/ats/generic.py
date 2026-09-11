@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from .base import ATSAdapter
 from ..action_words import (
+    application_send_alternation,
     back_alternation,
     completed_state_alternation,
     decoy_alternation,
@@ -424,9 +425,14 @@ class GenericAdapter(ATSAdapter):
                       const root=modal||document;
                       const els=[...root.querySelectorAll('button,a[href],[role="button"],[onclick],input[type="submit"],input[type="button"]')].filter(visible);
                       const explicitFinalRx=rx('submit');
+                      // "Create account and send application" sends the
+                      // application; its account words are a side effect, not
+                      // a way out (action_words.APPLICATION_SEND_WORDS).
+                      const sendsRx=words.sends ? new RegExp('\\b(?:' + words.sends + ')\\b', 'i') : null;
+                      const sends=v=>Boolean(sendsRx) && sendsRx.test(v);
                       const hasExplicitFinal=els.some(el=>{
                         const text=clean([el.innerText,el.value,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
-                        return explicitFinalRx.test(text) && !badRx.test(text);
+                        return (explicitFinalRx.test(text) || sends(text)) && (!badRx.test(text) || sends(text));
                       });
                       let best=null, bestScore=-1, bestText='';
                       for(const el of els){
@@ -435,7 +441,7 @@ class GenericAdapter(ATSAdapter):
                         const typedSubmit=String(el.type||'').toLowerCase()==='submit'
                           && Boolean(el.closest('form,[data-eaa-application-root="1"]'));
                         const implicitSubmit=!t && typedSubmit;
-                        if((!t && !implicitSubmit) || badRx.test(actionText)) continue;
+                        if((!t && !implicitSubmit) || (badRx.test(actionText) && !sends(actionText))) continue;
                         // A form's own submit control is still the submit control
                         // when its label is in no vocabulary: Recruitee ends its
                         // application with a bare "Send" and the whole filled form
@@ -466,7 +472,7 @@ class GenericAdapter(ATSAdapter):
                         // form, that starter can never be a post-form transition.
                         if(/^apply(?: now)?$/i.test(actionText) && hasExplicitFinal) continue;
                         let score=-1;
-                        if(finalRx.test(actionText)) score=200;
+                        if(finalRx.test(actionText) || sends(actionText)) score=200;
                         else if(nextRx.test(actionText)) score=120;
                         else if(implicitSubmit) score=105;
                         else if(structuralSubmit) score=95;
@@ -488,6 +494,7 @@ class GenericAdapter(ATSAdapter):
                         # button -- see explicitFinalRx.
                         "final": final_alternation(),
                         "submit": submit_alternation(),
+                        "sends": application_send_alternation(),
                         "back": back_alternation(),
                         "decoy": decoy_alternation(),
                         "furniture": non_application_alternation(),

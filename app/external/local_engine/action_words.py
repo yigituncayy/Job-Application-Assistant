@@ -380,9 +380,16 @@ def decoy_alternation() -> str:
 
 
 def decoy_regexes() -> tuple[str, ...]:
-    """Unanchored patterns for matchers that take an exclude tuple."""
+    """Unanchored patterns for matchers that take an exclude tuple.
+
+    A label that sends the application is never excluded, account words or
+    not -- see APPLICATION_SEND_WORDS.
+    """
+    sends = _alternation(APPLICATION_SEND_WORDS)
     return tuple(
-        re.escape(word).replace(r"\ ", r"\s+") for word in sorted(set(DECOY_ACTION_WORDS))
+        rf"^(?![\s\S]*\b(?:{sends})\b)[\s\S]*?"
+        + re.escape(word).replace(r"\ ", r"\s+")
+        for word in sorted(set(DECOY_ACTION_WORDS))
     )
 
 
@@ -423,10 +430,43 @@ def is_account_action(label: str) -> bool:
     }
 
 
+#: A CLICK THAT SENDS THE APPLICATION, whatever else its label says.
+#:
+#: MailerMen's only submit reads "Create account and send application": the
+#: account is a side effect of applying. "create account" made it a decoy, so
+#: the page was read as a registration wall, the extractor dropped every field
+#: and the button itself was refused. Derived from SUBMIT_WORDS -- the phrases
+#: that name the application -- so there is still one vocabulary. "Sign in to
+#: apply" is not in it: that opens an application, it does not send one.
+_APPLICATION_NOUNS: tuple[str, ...] = (
+    "application", "candidature", "candidatura", "bewerbung", "sollicitatie",
+    "solicitud", "aplicacion", "aplicación", "aplikac", "resume", " cv",
+)
+APPLICATION_SEND_WORDS: tuple[str, ...] = tuple(
+    word for word in SUBMIT_WORDS
+    if any(noun in f" {word}" for noun in _APPLICATION_NOUNS)
+)
+_SENDS_APPLICATION_RX = re.compile(
+    rf"\b(?:{_alternation(APPLICATION_SEND_WORDS)})\b", re.I
+)
+
+
+def application_send_alternation() -> str:
+    """Substring alternation: a label containing one sends the application."""
+    return _alternation(APPLICATION_SEND_WORDS)
+
+
+def sends_application(label: str) -> bool:
+    """Does pressing this send the application, even if it also makes an account?"""
+    return bool(_SENDS_APPLICATION_RX.search(re.sub(r"\s+", " ", str(label or ""))))
+
+
 def is_decoy(label: str) -> bool:
     probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
     if is_third_party_apply(probe):
         return True
+    if sends_application(probe):
+        return False
     return any(word in probe for word in DECOY_ACTION_WORDS)
 
 
@@ -590,7 +630,7 @@ def is_next(label: str) -> bool:
 
 
 def is_submit(label: str) -> bool:
-    return bool(submit_pattern().fullmatch(unecho(label)))
+    return bool(submit_pattern().fullmatch(unecho(label))) or sends_application(label)
 
 
 def apply_entry_alternation() -> str:
