@@ -13,6 +13,7 @@ from ..database import Database
 from ..models import DetectedField
 from ..models import FileBundle
 from ..models import JobContext
+from ..probe import deep_script, live_scopes
 from ..utils import normalize_text
 from ..utils import stable_hash
 from pathlib import Path
@@ -512,16 +513,21 @@ class FormEngineCore(FormEngineConstants):
         """
         best: Scope = self.page
         best_score = -1
-        scopes = [self.page, *[frame for frame in self.page.frames if frame is not self.page.main_frame]]
+        # A frame behind an open modal cannot be the form this step fills,
+        # and neither can the controls behind it in the top document.
+        scopes = live_scopes(self.page)
         for scope in scopes:
             try:
                 score = int(
-                    scope.evaluate(
+                    scope.evaluate(deep_script(
                         """
                         () => {
+                          const E = window.__EAA;
+                          const S = E.surface();
                           const visible = el => {
                             const r=el.getBoundingClientRect(), s=getComputedStyle(el);
-                            return s.display!=='none' && s.visibility!=='hidden' && r.width>0 && r.height>0;
+                            return s.display!=='none' && s.visibility!=='hidden' && r.width>0 && r.height>0
+                              && !E.inert(el, S);
                           };
                           const controls=[...document.querySelectorAll(
                             'input:not([type=hidden]), textarea, select, [role=combobox]'
@@ -542,7 +548,7 @@ class FormEngineCore(FormEngineConstants):
                           return score;
                         }
                         """
-                    )
+                    ))
                 )
             except Exception:
                 continue

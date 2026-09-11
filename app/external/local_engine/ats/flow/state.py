@@ -93,6 +93,9 @@ class PageState:
     shadow_fields: int = 0
     account_words: bool = False
     mixed_surface: bool = False
+    #: The open modal that owns the page, by its own name; "" when none.
+    #: Every count above was taken inside it (probe/census.py).
+    dialog: str = ""
 
     # ---- facts the run loop carries across steps -------------------------
     #: An entry action was clicked for this step.
@@ -165,6 +168,20 @@ class PageState:
         """
         if self.account_gate:
             return False
+        # AN UPLOAD DIALOG IS THE APPLICATION'S FIRST STEP.
+        #
+        # reteinformaticalavoro answers "Candidati Subito" with a modal that
+        # asks for one thing, the CV, through a transparent file input laid
+        # over its "Carica il tuo Cv" button; the site parses the file and
+        # only then shows the form. One control is under the two-control
+        # floor below, which exists for landing pages -- so the classifier
+        # was asked, was shown the advert behind the modal, and answered
+        # click_apply. A dialog the entry opened that asks for a document is
+        # the form, and documents go first.
+        if self.dialog and self.files >= 1 and (
+            self.starter_clicked or self.form_started or self.step > 1
+        ):
+            return True
         if self.fields < 2:
             return False
         if self.strong_markers >= 1 or self.files >= 1:
@@ -184,7 +201,7 @@ class PageState:
             f"fields={self.fields} strong={self.strong_markers} "
             f"markers={self.markers} files={self.files} "
             f"transitions={self.transitions} shadow={self.shadow_fields} "
-            f"sso={self.sso_actions} "
+            f"sso={self.sso_actions} dialog={self.dialog[:40] or '-'} "
             f"account_gate={self.account_gate} form_ready={self.form_is_ready}"
         )
 
@@ -231,6 +248,7 @@ def observe(
         shadow_fields=int(census["shadow_fields"]),
         account_words=bool(census["account_words"]),
         sso_actions=int(census["sso_actions"]),
+        dialog=str(census.get("dialog") or ""),
         mixed_surface=mixed_application_surface(adapter.page),
         starter_clicked=bool(starter_clicked),
         form_started=bool(form_started),

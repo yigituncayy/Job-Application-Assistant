@@ -9,7 +9,9 @@ from playwright.sync_api import Page
 
 from ..probe import (
     application_form_open,
+    deep_script,
     find_application_starter as probe_application_starter,
+    live_scopes,
     starter_inside_active_form,
 )
 from ..action_words import (
@@ -27,7 +29,6 @@ from ..debug_capture import DebugCapture
 from ..dom_utils import (
     find_clickable,
     has_security_challenge,
-    iter_scopes,
     page_text,
     safe_click,
 )
@@ -311,9 +312,10 @@ class ATSAdapter(ABC):
         stale application) must never win.
         """
         try:
-            found = self.page.evaluate(
+            found = self.page.evaluate(deep_script(
                 r"""
                 () => {
+                  const E = window.__EAA;
                   const clean = v => String(v || '')
                     .replace(/\s+/g, ' ').trim().toLowerCase();
                   const visible = el => {
@@ -323,11 +325,17 @@ class ATSAdapter(ABC):
                       && s.display !== 'none' && s.visibility !== 'hidden'
                       && s.opacity !== '0';
                   };
-                  const dialogs = [...document.querySelectorAll(
-                    '[role="dialog"],[aria-modal="true"],dialog[open]'
-                  )].filter(el => {
+                  // The open modal first, whatever it is built from -- a
+                  // Bootstrap .modal carries no role at all -- and nothing
+                  // behind it: those dialogs are as dead as the page.
+                  const S = E.surface();
+                  const dialogs = [...new Set([
+                    ...(S ? [S] : []),
+                    ...document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog[open]'),
+                  ])].filter(el => {
                     const r = el.getBoundingClientRect();
-                    return visible(el) && r.width > 120 && r.height > 80;
+                    return visible(el) && r.width > 120 && r.height > 80
+                      && !E.inert(el, S);
                   });
                   if (!dialogs.length) return null;
 
@@ -366,7 +374,7 @@ class ATSAdapter(ABC):
                   return clean(best.innerText || best.textContent || '');
                 }
                 """
-            )
+            ))
         except Exception:  # noqa: BLE001
             return None
         if not found:
@@ -899,9 +907,9 @@ class ATSAdapter(ABC):
             "completed": completed_state_alternation(),
             "furniture": non_application_alternation(),
         }
-        for scope in iter_scopes(self.page):
+        for scope in live_scopes(self.page):
             try:
-                label = scope.evaluate(r"""
+                label = scope.evaluate(deep_script(r"""
                 (words) => {
                   document.querySelectorAll('[data-eaa-form-submit]')
                     .forEach(el => el.removeAttribute('data-eaa-form-submit'));
@@ -924,8 +932,13 @@ class ATSAdapter(ABC):
                   const furnitureRx = new RegExp('\\b(?:' + words.furniture + ')\\b', 'i');
                   const idRx = /submit|apply|application|bewerb|candidat|sollicit/i;
                   const badIdRx = /search|filter|newsletter|subscribe|log ?in|sign ?in|signin|register|cancel|back|draft|upload|file|remove|delete/i;
-                  const root = document.querySelector('[data-eaa-application-root="1"]');
-                  const scope = root || document;
+                  // An open modal is the only place a submit can be pressed;
+                  // a marked root behind it belongs to the page it covers.
+                  const E = typeof window !== 'undefined' ? window.__EAA : null;
+                  const S = E && E.surface ? E.surface() : null;
+                  const marked = document.querySelector('[data-eaa-application-root="1"]');
+                  const root = marked && !(S && E.inert(marked, S)) ? marked : null;
+                  const scope = root || S || document;
                   const controlSel = 'input:not([type=hidden]):not([type=submit]):not([type=button]),textarea,select,[role=combobox],[contenteditable="true"]';
                   // With no marked application root this is a bare page scan,
                   // so demand a form big enough to be an application rather
@@ -962,7 +975,7 @@ class ATSAdapter(ABC):
                   best.setAttribute('data-eaa-form-submit', '1');
                   return bestText || '(unnamed submit)';
                 }
-                """, words)
+                """), words)
             except Exception:
                 continue
             if not label:
@@ -1008,6 +1021,9 @@ class ATSAdapter(ABC):
             loc = candidates.nth(index)
             try:
                 if not loc.is_visible() or not loc.is_enabled():
+                    continue
+                # A link behind an open modal is not the way forward.
+                if loc.evaluate(deep_script("el => window.__EAA.inert(el)")):
                     continue
                 href = str(loc.get_attribute("href") or "")
                 if not href or href == current:

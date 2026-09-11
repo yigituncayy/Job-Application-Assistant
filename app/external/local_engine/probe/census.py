@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .deep_dom import eval_deep, iter_scopes
+from .deep_dom import eval_deep, live_scopes
 from .selectors import (
     ACTION_SELECTOR,
     CONTROL_SELECTOR,
@@ -35,13 +35,20 @@ EMPTY_CENSUS: dict[str, Any] = {
     "account_words": False,
     "sso_actions": 0,
     "shadow_fields": 0,
+    #: How the open modal names itself; "" when no modal owns the page.
+    "dialog": "",
 }
 
 _CENSUS_JS = (
     r"""
     () => {
       const E = window.__EAA;
-      const controls = E.deepQueryAll(SELECTOR).filter(el => E.visible(el));
+      // AN OPEN MODAL IS THE SURFACE. What is behind it cannot be answered
+      // or pressed, and counting it is how an upload dialog read as an
+      // advert with zero controls (see js/deep_dom.js, surface()).
+      const S = E.surface();
+      const controls = E.deepQueryAll(SELECTOR).filter(el =>
+        E.live(el, 0, 0, S) || (S && E.fileControl(el, S)));
       const typeOf = el => String(el.type || '').toLowerCase();
       const strongRx = STRONG_RX;
       const appRx = MARKER_RX;
@@ -55,7 +62,7 @@ _CENSUS_JS = (
         if (strongRx.test(semantic)) strong++;
         if (E.hostChain(el).length) shadow++;
       }
-      const body = E.deepText(9000).toLowerCase();
+      const body = E.deepText(9000, S || undefined).toLowerCase();
       const accountWords =
         /\b(sign in|sign up|signup|log in|login|create (?:an )?account|register account|account password|forgot password|have an account|anmelden|registrieren|konto erstellen|se connecter|inloggen|kay[iı]t ol)\b/
           .test(body);
@@ -72,12 +79,12 @@ _CENSUS_JS = (
       // plus somebody else's name, or the provider name standing alone.
       const ssoRx = /^(?:continue|proceed|sign ?in|sign ?up|log ?in|connect|weiter|anmelden|registrieren|doorgaan|continuar|continuer|accedi|devam)\b.{0,16}\b(?:with|mit|met|con|avec|using|via|ile)\b|^(?:google|microsoft(?: sso)?|linkedin|apple|facebook|okta|single sign[- ]?on|sso)$/i;
       const ssoActions = E.deepQueryAll(ACTIONS)
-        .filter(el => E.visible(el))
+        .filter(el => E.live(el, 0, 0, S))
         .filter(el => ssoRx.test(E.actionText(el)))
         .length;
       const transitionRx = /^(?:next(?:\s+step)?|continue|save\s*(?:and|&)\s*(?:continue|next)|proceed|review(?:\s+application)?|submit(?:\s+(?:application|answers?|responses?))?|submit\s+(?:my|your|this)\s+application|send(?:\s+(?:my|your|this))?\s+application|finish|confirm\s+and\s+submit|complete(?:\s+(?:application|profile))?|complete\s+and\s+submit|finali[sz]e\s+application|done)$/i;
       const transitions = E.deepQueryAll(ACTIONS)
-        .filter(el => E.visible(el) && E.enabled(el))
+        .filter(el => E.live(el, 0, 0, S) && E.enabled(el))
         .filter(el => transitionRx.test(E.actionText(el)))
         .length;
       return {
@@ -91,6 +98,7 @@ _CENSUS_JS = (
         account_words: accountWords,
         sso_actions: ssoActions,
         shadow_fields: shadow,
+        dialog: S ? E.surfaceLabel(S) : '',
       };
     }
     """
@@ -117,15 +125,19 @@ def control_census(page: Any) -> dict[str, Any]:
     """Census of the richest application surface among page and child frames."""
     best = dict(EMPTY_CENSUS)
     best_score = -1
-    for scope in iter_scopes(page):
+    for scope in live_scopes(page):
         value = eval_deep(scope, _CENSUS_JS)
         if not isinstance(value, dict):
             continue
-        candidate = {
-            key: (bool(value.get(key)) if isinstance(default, bool)
-                  else int(value.get(key) or 0))
-            for key, default in EMPTY_CENSUS.items()
-        }
+        candidate: dict[str, Any] = {}
+        for key, default in EMPTY_CENSUS.items():
+            raw = value.get(key)
+            if isinstance(default, bool):
+                candidate[key] = bool(raw)
+            elif isinstance(default, str):
+                candidate[key] = str(raw or "")[:90]
+            else:
+                candidate[key] = int(raw or 0)
         score = _score(candidate)
         if score > best_score:
             best, best_score = candidate, score

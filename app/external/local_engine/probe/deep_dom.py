@@ -82,3 +82,43 @@ def iter_scopes(page: Any) -> list[Any]:
     except Exception as exc:  # noqa: BLE001
         obs.swallowed(exc, "probe.iter_scopes")
     return scopes
+
+
+_HAS_SURFACE_JS = "() => Boolean(window.__EAA.surface())"
+_BEHIND_DIALOG_JS = "(el) => window.__EAA.inert(el)"
+
+
+def live_scopes(page: Any) -> list[Any]:
+    """:func:`iter_scopes` minus the frames an open modal has made inert.
+
+    An iframe behind a dialog is as unreachable as a button behind it, and
+    counting its controls is how a page reads as "still the advert" with the
+    application dialog in front of it. Frames inside the dialog stay, and so
+    do the frames they contain. Costs nothing extra on a page with no modal.
+    """
+    scopes = iter_scopes(page)
+    if len(scopes) < 2 or not eval_deep(page, _HAS_SURFACE_JS, default=False):
+        return scopes
+    kept = [scopes[0]]
+    dropped: set[int] = set()
+    for frame in scopes[1:]:
+        parent = getattr(frame, "parent_frame", None)
+        behind = parent is not None and id(parent) in dropped
+        if not behind:
+            handle = None
+            try:
+                handle = frame.frame_element()
+                behind = bool(handle.evaluate(deep_script(_BEHIND_DIALOG_JS)))
+            except Exception:  # noqa: BLE001 - cannot tell means keep it
+                behind = False
+            finally:
+                if handle is not None:
+                    try:
+                        handle.dispose()
+                    except Exception:  # noqa: BLE001
+                        pass
+        if behind:
+            dropped.add(id(frame))
+        else:
+            kept.append(frame)
+    return kept

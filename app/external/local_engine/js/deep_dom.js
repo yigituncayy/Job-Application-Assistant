@@ -332,4 +332,332 @@
     visit(root || document.body || document, 0);
     return out.join('\n').slice(0, cap);
   };
+
+  /* ------------------------------------------------------------------ *
+   * THE ACTIVE SURFACE: AN OPEN MODAL OWNS THE PAGE.
+   *
+   * Every probe above reads "the page" as the whole document. With a modal
+   * open that is false: everything behind it is inert, and a person sees one
+   * thing, the dialog. Measured on reteinformaticalavoro.it (a Bootstrap
+   * .modal over the advert): the census counted nothing in the dialog, the
+   * supervisor was shown the advert's actions and answered landing /
+   * click_apply, the entry scan chose "Candidati Subito" BEHIND the backdrop,
+   * Playwright waited 8 s for a click the overlay intercepted, and the forced
+   * retry landed on the backdrop -- which dismisses a Bootstrap modal. Apply
+   * re-opened it, and the loop ran until the operator stopped it. The
+   * dialog's own questions were never looked at.
+   *
+   * Modality is decided by HIT-TESTING, not by class names: sample the
+   * viewport and ask what a click at each point would reach. A dialog is
+   * modal when the page around it is covered -- by a full-viewport wrapper
+   * that holds the dialog (Bootstrap, MUI, react-modal, SweetAlert, Magnific,
+   * Fancybox) or by an empty backdrop beside it (jQuery UI, Radix, Headless
+   * UI). A fixed header, a cookie bar or a chat bubble covers a strip, not
+   * the page, and is never a surface. `dialog:modal` says it outright.
+   *
+   * Two modal layers are deliberately NOT surfaces, so the engine keeps
+   * reading them the way it always has: a consent/cookie layer (the cookie
+   * handler owns it) and a layer with nothing on it (a spinner, a
+   * click-catcher).
+   * ------------------------------------------------------------------ */
+
+  const composedParent = (node) => {
+    if (!node) return null;
+    if (node.parentElement) return node.parentElement;
+    const root = node.getRootNode ? node.getRootNode() : null;
+    return root && root.nodeType === 11 && root.host ? root.host : null;
+  };
+
+  /** root contains el, across shadow boundaries. */
+  NS.containsDeep = (root, el) => {
+    if (!root || !el) return false;
+    try { if (root === el || root.contains(el)) return true; } catch (_) { return false; }
+    for (const host of NS.hostChain(el)) {
+      try { if (root === host || root.contains(host)) return true; } catch (_) { return false; }
+    }
+    return false;
+  };
+
+  /** What a click at (x, y) would reach, through open shadow roots. */
+  NS.hitAt = (x, y) => {
+    let el = null;
+    try { el = document.elementFromPoint(x, y); } catch (_) { return null; }
+    for (let i = 0; el && el.shadowRoot && i < 24; i++) {
+      let inner = null;
+      try { inner = el.shadowRoot.elementFromPoint(x, y); } catch (_) { inner = null; }
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    return el;
+  };
+
+  const SURFACE_CONTENT = 'input:not([type="hidden"]),select,textarea,button,a[href],'
+    + '[role="button"],[role="combobox"],[role="textbox"],[contenteditable="true"],iframe';
+  const DIALOG_WORDS = /(^|[\s_:-])(modal|dialog|popup|pop-up|lightbox|drawer|offcanvas|off-canvas|flyout|fancybox|mfp|swal2?|overlay|sheet)(?=$|[\s_:-])|modal|dialog|lightbox/i;
+  const CONSENT_WORDS = /cookie|consent|onetrust|cookiebot|didomi|usercentrics|truste|quantcast|osano|iubenda|klaro|borlabs|termly|\bcmp\b|cmp[-_]|gdpr/i;
+
+  const classOf = (el) => {
+    const raw = el && el.getAttribute ? el.getAttribute('class') : '';
+    return String(raw || '');
+  };
+
+  /** Something a person could read or press. A spinner has neither. */
+  const hasContent = (el) => {
+    if (!el) return false;
+    let controls = [];
+    try { controls = NS.deepQueryWithin(el, SURFACE_CONTENT); } catch (_) { controls = []; }
+    if (controls.some((c) => {
+      let r;
+      try { r = c.getBoundingClientRect(); } catch (_) { return false; }
+      return r.width > 0 && r.height > 0;
+    })) return true;
+    const text = clean(NS.deepTextOf(el, 600)).replace(/[^\p{L}\p{N}]/gu, '');
+    return text.length >= 12;
+  };
+
+  /** Dialog semantics on the element or just inside it. */
+  const saysDialog = (el) => {
+    if (!el || !el.getAttribute) return false;
+    const role = String(el.getAttribute('role') || '').toLowerCase();
+    if (role === 'dialog' || role === 'alertdialog') return true;
+    if (el.getAttribute('aria-modal') === 'true' || el.tagName === 'DIALOG') return true;
+    return DIALOG_WORDS.test([el.id, classOf(el), el.tagName].join(' '));
+  };
+
+  /** A consent layer, by its markup or by what it opens with. */
+  const isConsentLayer = (el, cover) => {
+    const marks = [];
+    for (let n = el, d = 0; n && d < 4; d++, n = composedParent(n)) {
+      if (n === document.body || n === document.documentElement) break;
+      marks.push(n.id, classOf(n), n.tagName, n.getAttribute && n.getAttribute('aria-label'));
+    }
+    if (cover) marks.push(cover.id, classOf(cover));
+    if (CONSENT_WORDS.test(marks.filter(Boolean).join(' '))) return true;
+    let asksApplication = false;
+    try {
+      asksApplication = NS.deepQueryWithin(
+        el, 'input[type="file"],input[type="email"],input[type="tel"],textarea'
+      ).length > 0;
+    } catch (_) { asksApplication = false; }
+    const head = clean(NS.deepTextOf(el, 700)).slice(0, 700);
+    return !asksApplication && /\bcookies?\b|\bconsent\b|\bgdpr\b/i.test(head);
+  };
+
+  /* A PICKER IS NOT A DIALOG. MUI's Select opens its menu in a Popover --
+   * a modal with an invisible backdrop over the whole viewport -- and the
+   * form behind it is the very form being filled. A layer whose only content
+   * is listbox/menu rows, plus at most the box that filters them, is a
+   * dropdown in progress, and the code that opened it owns it. */
+  const PICKER_ROWS = '[role="listbox"],[role="menu"],[role="tree"],[role="grid"],'
+    + '[role="option"],[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"]';
+  const isPickerLayer = (el) => {
+    let rows = [];
+    try { rows = NS.deepQueryWithin(el, PICKER_ROWS); } catch (_) { rows = []; }
+    if (!rows.length && !(el.matches && el.matches(PICKER_ROWS))) return false;
+    let own = [];
+    try {
+      own = NS.deepQueryWithin(
+        el, 'input:not([type="hidden"]),select,textarea,[contenteditable="true"]'
+      );
+    } catch (_) { own = []; }
+    return !own.some((c) => {
+      if (NS.closestDeep(c, PICKER_ROWS)) return false;
+      const role = String(c.getAttribute('role') || '').toLowerCase();
+      if (String(c.type || '').toLowerCase() === 'search' || role === 'combobox'
+          || role === 'searchbox' || c.getAttribute('aria-autocomplete')
+          || c.getAttribute('aria-controls')) return false;
+      let r;
+      try { r = c.getBoundingClientRect(); } catch (_) { return false; }
+      return r.width > 0 && r.height > 0;
+    });
+  };
+
+  /** The open modal a person is looking at, or null for the whole page. */
+  NS.surface = () => {
+    const W = innerWidth;
+    const H = innerHeight;
+    if (!(W > 0 && H > 0) || !document.body) return null;
+
+    let native = null;
+    try {
+      native = NS.deepQueryAll('dialog[open]').filter((d) => {
+        try { return d.matches(':modal'); } catch (_) { return false; }
+      }).pop() || null;
+    } catch (_) { native = null; }
+    if (native && NS.visible(native) && hasContent(native)
+        && !isConsentLayer(native) && !isPickerLayer(native)) {
+      return native;
+    }
+
+    const styles = new Map();
+    const styleOf = (el) => {
+      if (styles.has(el)) return styles.get(el);
+      let s = null;
+      try { s = getComputedStyle(el); } catch (_) { s = null; }
+      styles.set(el, s);
+      return s;
+    };
+    const inFixedLayer = (el) => {
+      for (let n = el, d = 0; n && d < 80; d++, n = composedParent(n)) {
+        if (n === document.body || n === document.documentElement) return false;
+        const s = styleOf(n);
+        if (s && s.position === 'fixed') return true;
+      }
+      return false;
+    };
+    /* The first element up from the hit that covers the viewport, when it
+     * lives in a fixed layer. An in-flow page container is as wide as the
+     * viewport too; it simply is not floating over anything. */
+    const coverOf = (hit) => {
+      for (let n = hit, d = 0; n && d < 80; d++, n = composedParent(n)) {
+        if (n === document.body || n === document.documentElement) return null;
+        let r;
+        try { r = n.getBoundingClientRect(); } catch (_) { continue; }
+        if (r.left <= W * 0.05 && r.top <= H * 0.05
+            && r.right >= W * 0.95 && r.bottom >= H * 0.95) {
+          return inFixedLayer(n) ? n : null;
+        }
+      }
+      return null;
+    };
+
+    const COLS = 7;
+    const ROWS = 5;
+    const points = [];
+    for (let row = 0; row < ROWS; row++) {
+      for (let col = 0; col < COLS; col++) {
+        const x = (col + 0.5) * W / COLS;
+        const y = (row + 0.5) * H / ROWS;
+        const hit = NS.hitAt(x, y);
+        points.push({ hit, cover: hit ? coverOf(hit) : null,
+                      center: row === 2 && col === 3 });
+      }
+    }
+
+    const tally = new Map();
+    for (const p of points) {
+      if (p.cover) tally.set(p.cover, (tally.get(p.cover) || 0) + 1);
+    }
+    if (!tally.size) return null;
+    const content = new Map();
+    const contentOf = (el) => {
+      if (!content.has(el)) content.set(el, hasContent(el));
+      return content.get(el);
+    };
+
+    /* Wrapper case: the cover holds the dialog. It must say it is one --
+     * an app shell pinned to the viewport also covers every point. */
+    const wrappers = [...tally.entries()]
+      .filter(([el, n]) => n >= points.length * 0.3 && contentOf(el))
+      .filter(([el]) => {
+        if (saysDialog(el)) return true;
+        for (const p of points) {
+          if (p.cover !== el || !p.hit) continue;
+          for (let n = p.hit, d = 0; n && n !== el && d < 40; d++, n = composedParent(n)) {
+            if (saysDialog(n)) return true;
+          }
+        }
+        return false;
+      })
+      .sort((a, b) => b[1] - a[1]);
+    if (wrappers.length) {
+      const found = wrappers[0][0];
+      return isConsentLayer(found) || isPickerLayer(found) ? null : found;
+    }
+
+    /* Backdrop case: an empty layer over the viewport that takes the click
+     * is a backdrop by definition, and the dialog is what sits above it. */
+    const backdrop = [...tally.entries()]
+      .filter(([el, n]) => n >= 2 && !contentOf(el))
+      .sort((a, b) => b[1] - a[1])
+      .map(([el]) => el)[0];
+    if (!backdrop) return null;
+    const panels = new Map();
+    for (const p of points) {
+      if (!p.hit || p.cover === backdrop) continue;
+      let top = null;
+      for (let n = p.hit, d = 0; n && d < 80; d++, n = composedParent(n)) {
+        if (n === document.body || n === document.documentElement) break;
+        if (NS.containsDeep(n, backdrop)) break;
+        top = n;
+      }
+      if (!top) continue;
+      const row = panels.get(top) || { n: 0, center: false };
+      row.n += 1;
+      row.center = row.center || p.center;
+      panels.set(top, row);
+    }
+    const panel = [...panels.entries()]
+      .filter(([el]) => NS.visible(el) && contentOf(el))
+      .sort((a, b) => (Number(b[1].center) - Number(a[1].center))
+        || (Number(saysDialog(b[0])) - Number(saysDialog(a[0])))
+        || (b[1].n - a[1].n))
+      .map(([el]) => el)[0];
+    if (!panel || isConsentLayer(panel, backdrop) || isPickerLayer(panel)) return null;
+    return panel;
+  };
+
+  /** Would a click at the centre of el reach el (or its own content)? */
+  NS.onTop = (el) => {
+    let r;
+    try { r = el.getBoundingClientRect(); } catch (_) { return false; }
+    if (!(r.width > 0 && r.height > 0)) return false;
+    if (r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) {
+      return false;
+    }
+    const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
+    const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
+    const hit = NS.hitAt(x, y);
+    if (!hit) return false;
+    return hit === el || NS.containsDeep(el, hit) || NS.containsDeep(hit, el);
+  };
+
+  /* Behind the open modal. A popup the dialog opened -- a select2 list, a
+   * MUI menu, a date picker -- is usually portaled to <body>, outside the
+   * dialog but ON TOP of it, and stays live: that is what the hit test is
+   * for. Pass `surface` when calling in a loop; null means "no modal". */
+  NS.inert = (el, surface) => {
+    const s = surface === undefined ? NS.surface() : surface;
+    if (!s || !el) return false;
+    if (NS.containsDeep(s, el)) return false;
+    return !NS.onTop(el);
+  };
+
+  /** Rendered, big enough, and not behind an open modal. */
+  NS.live = (el, minWidth, minHeight, surface) =>
+    NS.visible(el, minWidth, minHeight) && !NS.inert(el, surface);
+
+  /* A styled upload is a transparent <input type=file> laid over the
+   * button the applicant sees ("Carica il tuo Cv"). visible() rejects it on
+   * opacity alone; it is still the control that receives the file. */
+  NS.fileControl = (el, surface) => {
+    if (!el || String(el.type || '').toLowerCase() !== 'file') return false;
+    let r;
+    let s;
+    try { r = el.getBoundingClientRect(); s = getComputedStyle(el); } catch (_) { return false; }
+    if (!(r.width > 0 && r.height > 0)) return false;
+    if (s.display === 'none' || s.visibility === 'hidden') return false;
+    return !NS.inert(el, surface);
+  };
+
+  /** How the dialog names itself, for logs and for the supervisor. */
+  NS.surfaceLabel = (el) => {
+    if (!el) return '';
+    const named = clean(el.getAttribute && (el.getAttribute('aria-label') || ''));
+    if (named) return named.slice(0, 90);
+    const ref = clean(el.getAttribute && el.getAttribute('aria-labelledby'));
+    if (ref) {
+      const node = document.getElementById(ref.split(' ')[0]);
+      const text = node ? clean(node.innerText || node.textContent) : '';
+      if (text) return text.slice(0, 90);
+    }
+    let head = null;
+    try {
+      head = NS.deepQueryWithin(el, 'h1,h2,h3,h4,[class*="title" i],legend')
+        .find((node) => NS.visible(node) && clean(node.innerText || node.textContent));
+    } catch (_) { head = null; }
+    const text = head ? clean(head.innerText || head.textContent)
+      : clean(NS.deepTextOf(el, 200));
+    return (text || el.tagName.toLowerCase()).slice(0, 90);
+  };
 })();

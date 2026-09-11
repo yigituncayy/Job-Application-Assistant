@@ -25,6 +25,7 @@ from ..exceptions import ManualCheckpoint
 from ..models import SubmissionResult
 from ..probe import (
     control_census,
+    deep_script,
     find_application_starter as probe_application_starter,
     mixed_application_surface,
 )
@@ -263,9 +264,12 @@ class GenericAdapter(ATSAdapter):
             if starter is not None:
                 return starter
         try:
-            meta = self.page.evaluate(
+            meta = self.page.evaluate(deep_script(
                 r"""
                 ([wanted, allowAccount]) => {
+                  // Only what a click can reach: the open modal, if any.
+                  const E = window.__EAA;
+                  const S = E.surface();
                   document.querySelectorAll('[data-eaa-supervisor-v68]')
                     .forEach(el=>el.removeAttribute('data-eaa-supervisor-v68'));
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
@@ -281,7 +285,7 @@ class GenericAdapter(ATSAdapter):
                     : /(privacy|terms|legal|cookie|policy|job alert|share|sign in|log in|login)/i;
                   const w=norm(wanted);
                   let best=null,bestScore=-1;
-                  for(const el of [...document.querySelectorAll('button,a[href],[role="button"],input[type="submit"],input[type="button"]')].filter(visible)){
+                  for(const el of [...document.querySelectorAll('button,a[href],[role="button"],input[type="submit"],input[type="button"]')].filter(el => visible(el) && !E.inert(el, S))){
                     const text=clean([el.innerText,el.value,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
                     if(!text || bad.test(text) || bad.test(el.getAttribute('href')||'')) continue;
                     const n=norm(text);
@@ -296,7 +300,7 @@ class GenericAdapter(ATSAdapter):
                   best.setAttribute('data-eaa-supervisor-v68','1');
                   return true;
                 }
-                """,
+                """),
                 [wanted, account_wall],
             )
             if meta:

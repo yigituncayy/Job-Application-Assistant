@@ -541,18 +541,24 @@ class FieldExtractionMixin(FormEngineConstants):
         # Visibility is deliberately the same rule Playwright applies: a
         # non-empty box that is not visibility:hidden.
         try:
-            triage = list(controls.evaluate_all(
+            triage = list(controls.evaluate_all(deep_script(
                 r"""
-                els => els.slice(0, 350).map(el => {
-                  const root = el.getRootNode?.();
-                  if (!(root && root.nodeType === 11 && root.host)) return null;
-                  const rect = el.getBoundingClientRect();
-                  if (!(rect.width > 0 && rect.height > 0)) return null;
-                  if (getComputedStyle(el).visibility === 'hidden') return null;
-                  return String(el.getAttribute('data-eaa-field') || '');
-                })
+                els => {
+                  // Behind an open modal is not part of this step.
+                  const E = window.__EAA;
+                  const S = E.surface();
+                  return els.slice(0, 350).map(el => {
+                    const root = el.getRootNode?.();
+                    if (!(root && root.nodeType === 11 && root.host)) return null;
+                    const rect = el.getBoundingClientRect();
+                    if (!(rect.width > 0 && rect.height > 0)) return null;
+                    if (getComputedStyle(el).visibility === 'hidden') return null;
+                    if (S && E.inert(el, S)) return null;
+                    return String(el.getAttribute('data-eaa-field') || '');
+                  });
+                }
                 """
-            ) or [])
+            )) or [])
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_extract_shadow_fields")
             triage = []
@@ -823,8 +829,10 @@ class FieldExtractionMixin(FormEngineConstants):
         # never measured in production; this makes them checkable with
         # `python tools/logs.py slow`.
         with obs.timed("dom.extract_fields.browser", warn_ms=250):
+            # With the deep-DOM prelude, so the script can ask which modal
+            # owns the page (js/deep_dom.js, surface()).
             rows = self._scope.evaluate(
-                _browser_script("extract_fields.js")
+                deep_script(_browser_script("extract_fields.js").strip().rstrip(";"))
             )
 
         result: list[DetectedField] = []

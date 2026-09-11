@@ -14,6 +14,17 @@
                   && rect.height > 0;
               };
 
+              // THE OPEN MODAL OWNS THE PAGE. Nothing behind it can be
+              // answered, and nothing behind it may name a field: the CV
+              // upload in reteinformaticalavoro's dialog came out labelled
+              // "Remote working: Parziale" -- a tag on the advert, beside it
+              // on screen but under the backdrop (js/deep_dom.js, surface()).
+              const EAA = window.__EAA;
+              const surface = EAA && EAA.surface ? EAA.surface() : null;
+              const inSurface = node => !surface || EAA.containsDeep(surface, node);
+              const clampToSurface = node =>
+                (surface && node && !EAA.containsDeep(surface, node)) ? surface : node;
+
               // V91 APPLICATION ROOT OWNERSHIP. Careers pages often carry a
               // second newsletter/account form in the footer. A document-wide
               // scan can fill that smaller form while the actual application
@@ -34,8 +45,9 @@
               const badRootRx = /\b(newsletter|subscribe|subscription|job alerts?|marketing|promotional|sign[ -]?in|log[ -]?in|create account|member login)\b/i;
               const rootCandidates = new Set();
               document.querySelectorAll('form,[role="form"]').forEach(root => {
-                if (rawVisible(root)) rootCandidates.add(root);
+                if (rawVisible(root) && inSurface(root)) rootCandidates.add(root);
               });
+              if (surface) rootCandidates.add(surface);
               // Framework pages frequently implement the real application as
               // a div/section while the only native <form> belongs to a footer
               // newsletter. Seed bounded ancestors around strong application
@@ -45,22 +57,24 @@
                 +'input[required],textarea[required],select[required],'
                 +'[aria-required="true"],[data-automation-id*="application" i]'
               )) {
-                if (!rawVisible(marker)) continue;
+                if (!rawVisible(marker) || !inSurface(marker)) continue;
                 let node = marker.parentElement;
                 for (let depth = 0; node && depth < 9; depth += 1, node = node.parentElement) {
+                  if (!inSurface(node)) break;
                   const count = node.querySelectorAll?.(controlSelector)?.length || 0;
                   if (count >= 3 && count <= 120) rootCandidates.add(node);
                   if (node.matches?.('main,article,[role="main"]')) break;
                 }
               }
               for (const action of document.querySelectorAll('button,input[type="submit"],[role="button"],a')) {
-                if (!rawVisible(action)) continue;
+                if (!rawVisible(action) || !inSurface(action)) continue;
                 const actionText = clean(action.innerText || action.value || action.getAttribute('aria-label') || '');
                 if (!isSubmitText(actionText)) continue;
                 const explicit = action.closest('form,[role="form"]');
-                if (explicit) rootCandidates.add(explicit);
+                if (explicit && inSurface(explicit)) rootCandidates.add(explicit);
                 let node = action.parentElement;
                 for (let depth = 0; node && depth < 8; depth += 1, node = node.parentElement) {
+                  if (!inSurface(node)) break;
                   const count = node.querySelectorAll?.(controlSelector)?.length || 0;
                   if (count >= 2 && count <= 100) rootCandidates.add(node);
                   if (node.matches?.('main,article,section')) break;
@@ -132,7 +146,8 @@
               };
               const visible = node => rawVisible(node)
                 && (!applicationRoot || applicationRoot.contains(node))
-                && !excludedRegion(node);
+                && !excludedRegion(node)
+                && inSurface(node);
 
               // V111 STYLED CHOICE CONTROLS.
               //
@@ -197,16 +212,16 @@
                 return key;
               };
 
-              const fieldContainer = node => node.closest(
+              const fieldContainer = node => clampToSurface(node.closest(
                 'fieldset, [role="radiogroup"], [role="group"], .form-group, .field, '
                 + '[data-automation-id*="formField"], [class*="form-field"], '
                 + '[class*="question"], [class*="input-container"], [class*="formElement"]'
-              ) || node.parentElement;
+              ) || node.parentElement);
 
-              const sectionContainer = node => node.closest(
+              const sectionContainer = node => clampToSurface(node.closest(
                 'section, article, fieldset, [role="group"], [class*="card"], '
                 + '[class*="section"], [data-automation-id*="section"]'
-              ) || fieldContainer(node);
+              ) || fieldContainer(node));
 
               const precedingQuestionText = (node, stopContainer) => {
                 // Several custom ATS pages (including MyCompas) render the
@@ -606,6 +621,8 @@
                 const mine = Math.max(1, ownedControlCount(node));
                 let parent = block.parentElement;
                 while (parent && parent !== document.body && parent !== document.documentElement) {
+                  // Never out of the open modal: above it is the advert.
+                  if (block === surface) break;
                   if (ownedControlCount(parent) > mine) break;
                   block = parent;
                   parent = parent.parentElement;
@@ -1293,6 +1310,7 @@
                 'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], [contenteditable="true"], [role="textbox"]'
               )) {
                 if (handledControls.has(node)) continue;
+                if (!inSurface(node)) continue;
                 // A disabled dependent control is not an unanswered question.
                 // It may become active after its parent is selected; the strict
                 // re-observation loop will then discover it in the right order.
@@ -1310,6 +1328,30 @@
                     }
                   }
                   if (hiddenPanel) continue;
+                  // AN UPLOADER'S SPENT INPUTS ARE NOT QUESTIONS.
+                  //
+                  // Uploadifive hides the original <input type=file> and lays a
+                  // fresh transparent clone over its button; every file picked
+                  // leaves the used clone behind, hidden. On
+                  // reteinformaticalavoro's CV dialog that was four upload
+                  // "fields" for one button, and a file set on a hidden one
+                  // reaches no listener, so the dialog never advances. When a
+                  // rendered clone (no name, no id) or a rendered input of the
+                  // same name sits beside a hidden one, the rendered one is the
+                  // control.
+                  if (getComputedStyle(node).display === 'none' && node.parentElement) {
+                    const live = [...node.parentElement.children].find(other =>
+                      other !== node
+                      && other.tagName === 'INPUT'
+                      && norm(other.getAttribute('type')) === 'file'
+                      && getComputedStyle(other).display !== 'none'
+                      && other.getBoundingClientRect().width > 0
+                      && ((!other.name && !other.id) || other.name === node.name));
+                    if (live) {
+                      node.setAttribute('data-eaa-aux-display', 'uploader-spent-input');
+                      continue;
+                    }
+                  }
                 }
                 const role = norm(node.getAttribute('role'));
                 const hasListbox = norm(node.getAttribute('aria-haspopup')) === 'listbox';

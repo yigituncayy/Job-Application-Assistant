@@ -1327,6 +1327,70 @@ That is the whole feature in one screen: two accounts down, three others
 carrying the form.
 
 
+## An open modal owns the page
+
+reteinformaticalavoro.it answers "Candidati Subito" with a Bootstrap `.modal`
+holding one control: a transparent `<input type=file>` laid over "Carica il tuo
+Cv". The site parses the CV, then swaps to a second modal holding the form.
+Every layer of the engine read "the page" as the whole document:
+
+- the census counted nothing in the dialog (`visible()` rejects an opacity-0
+  file input), so the step was not a form;
+- the supervisor was shown the advert's actions, with the dialog as a
+  160-character footnote, and answered landing / click_apply;
+- the entry scan chose "Candidati Subito" BEHIND the backdrop. Playwright waited
+  8 s for a click the overlay intercepted, and the forced retry clicked the
+  point -- the backdrop, which dismisses a Bootstrap modal. The next step
+  opened it again. Loop, until the operator stopped it;
+- the upload control was labelled "Remote working: Parziale", a tag on the
+  advert that sits beside the dialog on screen.
+
+**One owner.** `__EAA.surface()` (`js/deep_dom.js`) returns the open modal or
+null, by hit-testing a 7x5 grid over the viewport. A point is covered when the
+first element up from the hit that spans the viewport lives in a fixed layer.
+Two shapes are modal: a covering wrapper that holds the dialog and says it is
+one (role, aria-modal, `<dialog>`, a modal-ish class on it or on the path from
+the hit) -- Bootstrap, MUI Dialog, react-modal, SweetAlert, Magnific,
+Fancybox -- and an empty covering layer, a backdrop, with a content-bearing
+panel above it -- jQuery UI, Radix, Headless UI. `dialog:modal` is taken at its
+word. An app shell pinned to the viewport covers every point but says nothing
+dialog-like, so it is not a surface.
+
+**Not surfaces, on purpose**, each returning null, which is exactly the old
+reading: a consent layer (its markup or its opening words say
+cookie/consent/gdpr and it asks nothing an application asks; the cookie
+handler owns it), a layer with nothing on it (spinner, click-catcher), and a
+picker -- MUI's Select menu is a Popover with an invisible full-viewport
+backdrop, and the form behind it is the one being filled.
+
+**`inert(el)`** = outside the surface and not on top at its centre. A dropdown
+the dialog opened is usually portaled to `<body>`, outside the dialog but above
+it, and stays live because the hit test reaches it.
+
+**Who asks:** census and starter scan (`probe/`), `find_clickable`, the
+form-submit fallback, the supervisor's target binding, the AI observer (actions,
+and the dialog's text first under `[modal; ...]`), `extract_fields.js` (roots,
+controls, labels and context never leave the dialog), frame choice
+(`live_scopes`, `_select_scope`) and the shadow triage. `safe_click` refuses a
+control behind the dialog in one evaluate instead of waiting 8 s and forcing
+the backdrop.
+
+**An upload dialog is the first step.** `PageState.form_is_ready` accepts a
+dialog with a file control once an entry was pressed (or after step 1): one
+control is under the two-control floor meant for landing pages. The census
+counts a rendered transparent file input, inside a dialog only.
+
+**Spent uploader inputs.** Uploadifive hides the original input and lays a
+clone over its button; every pick leaves the used clone behind, hidden. A
+hidden file input with a rendered nameless clone (or a rendered input of the
+same name) beside it is not extracted: a file set on it reaches no listener.
+
+Measured on the live tab after the change: upload dialog -> `fields=1 files=1
+dialog=Network Engineer form_ready=True`, no starter behind it, a click on
+"Candidati Subito" refused; form dialog -> 15 fields, every one from the
+dialog; no modal -> the old reading, unchanged.
+
+
 ## The pause key
 
 `RegisterHotKey` fails when another process already owns the combination --

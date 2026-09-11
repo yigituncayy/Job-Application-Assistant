@@ -665,6 +665,7 @@ class FormAuditMixin:
             "You supervise a browser-based job application. Classify the CURRENT page state from the compact DOM observation. "
             "If visible application fields already exist, page_type must be application_form/multistep_form/validation_error and next_action should be run_form/fix_validation; do NOT tell the engine to search for Apply again. "
             "Use landing/click_apply only when the application form has not been revealed yet. "
+            "When dialogs starts with [modal], that open dialog IS the current page: everything behind it is inert, so classify the dialog and never target an action behind it. "
             "If Google OAuth/account chooser is visible choose google_oauth/handle_account. "
             "If a success/thank-you/submitted confirmation is visible choose submitted/submitted. "
             "If CAPTCHA, 2FA, verification or security challenge is visible choose security_manual/manual_security. "

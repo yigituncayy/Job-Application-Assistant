@@ -9,16 +9,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from .deep_dom import eval_deep, iter_scopes
+from .deep_dom import eval_deep, live_scopes
 from .selectors import CONTROL_SELECTOR
 
 _FORM_OPEN_JS = (
     r"""
     (minControls) => {
       const E = window.__EAA;
-      const controls = E.deepQueryAll(SELECTOR).filter(el => E.visible(el));
+      const S = E.surface();
+      const controls = E.deepQueryAll(SELECTOR).filter(el => E.live(el, 0, 0, S));
       if (controls.length < minControls) return false;
-      const semantic = [E.deepText(12000)]
+      const semantic = [E.deepText(12000, S || undefined)]
         .concat(controls.map(el => E.semantic(el)))
         .join(' ')
         .toLowerCase();
@@ -35,7 +36,7 @@ def application_form_open(page: Any, min_controls: int = 3) -> bool:
     Used by manual-tab mode, where the applicant has opened the form by hand
     and a fresh hunt for "Apply" would reset it or navigate away.
     """
-    for scope in iter_scopes(page):
+    for scope in live_scopes(page):
         if bool(eval_deep(scope, _FORM_OPEN_JS, int(min_controls), default=False)):
             return True
     return False
@@ -45,8 +46,9 @@ _MIXED_SURFACE_JS = (
     r"""
     () => {
       const E = window.__EAA;
+      const S = E.surface();
       const controls = E.deepQueryAll(SELECTOR).filter(el =>
-        E.visible(el)
+        E.live(el, 0, 0, S)
         && !E.closestDeep(el, 'footer,[role="contentinfo"],[class*="newsletter" i],[class*="subscribe" i]')
       );
       const app = controls.filter(el => String(el.type || '').toLowerCase() !== 'password');
@@ -72,7 +74,7 @@ def mixed_application_surface(page: Any) -> bool:
     password alone must not hand the whole page to AccountFlow when resume,
     address, salary or application questions are visible beside it.
     """
-    for scope in iter_scopes(page):
+    for scope in live_scopes(page):
         if bool(eval_deep(scope, _MIXED_SURFACE_JS, default=False)):
             return True
     return False

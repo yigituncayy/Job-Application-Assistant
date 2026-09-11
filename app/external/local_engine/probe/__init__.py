@@ -17,7 +17,7 @@ without constructing an ATS adapter.
 from __future__ import annotations
 
 from .census import EMPTY_CENSUS, control_census
-from .deep_dom import deep_script, eval_deep, iter_scopes, prelude
+from .deep_dom import deep_script, eval_deep, iter_scopes, live_scopes, prelude
 from .starter import (
     MIN_STARTER_SCORE,
     find_application_starter,

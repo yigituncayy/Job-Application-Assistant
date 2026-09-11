@@ -35,7 +35,7 @@ from ..action_words import (
     is_submit,
     is_third_party_apply,
 )
-from .deep_dom import eval_deep, iter_scopes
+from .deep_dom import eval_deep, live_scopes
 from .selectors import ACTION_SELECTOR
 
 #: How confident the score has to be before we click anything.
@@ -59,9 +59,13 @@ _SCAN_JS = (
         el.removeAttribute('data-eaa-starter');
       }
       const out = [];
+      // A CTA behind an open modal is not a way in: the click is
+      // intercepted, and forcing it lands on the backdrop, which closes the
+      // very dialog the previous click opened.
+      const S = E.surface();
       for (const el of E.deepQueryAll(ACTIONS)) {
         if (out.length >= 120) break;
-        if (!E.visible(el, 40, 18) || !E.enabled(el)) continue;
+        if (!E.live(el, 40, 18, S) || !E.enabled(el)) continue;
         const text = E.actionText(el);
         if (!text || text.length > 90) continue;
         const href = E.clean(el.getAttribute && el.getAttribute('href'));
@@ -143,7 +147,7 @@ def scan_application_starters(page: Any) -> list[dict[str, Any]]:
     page and why each candidate was refused.
     """
     found: list[dict[str, Any]] = []
-    for scope in iter_scopes(page):
+    for scope in live_scopes(page):
         rows = eval_deep(scope, _SCAN_JS, default=[]) or []
         if not isinstance(rows, list):
             continue

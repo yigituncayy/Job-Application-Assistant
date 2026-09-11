@@ -9,7 +9,7 @@ from playwright.sync_api import Frame, Locator, Page
 
 from .utils import normalize_text
 from ... import obs
-from .probe.deep_dom import eval_deep
+from .probe.deep_dom import deep_script, eval_deep, live_scopes
 from .probe.text import deep_page_text
 
 
@@ -71,7 +71,7 @@ def find_clickable(
     width = max(1, int(viewport["width"]))
 
     matches: list[ClickableMatch] = []
-    for scope in iter_scopes(page):
+    for scope in live_scopes(page):
         # ONE round trip per scope, not six per element.
         #
         # This loop used to call is_visible(), is_enabled(), bounding_box(),
@@ -106,6 +106,10 @@ def find_clickable(
                   // a light-DOM scan does, and on any web-component page the
                   // index returned here addressed the wrong control.
                   const nodes = NS.deepQueryAll(selector);
+                  // Behind an open modal nothing is clickable: the overlay
+                  // intercepts it, and a forced click lands on the backdrop
+                  // and closes the dialog (js/deep_dom.js, surface()).
+                  const S = NS.surface();
                   for (const stale of NS.deepQueryAll('[data-eaa-click]')) {
                     stale.removeAttribute('data-eaa-click');
                   }
@@ -118,6 +122,7 @@ def find_clickable(
                     if (el.getAttribute('aria-disabled') === 'true') continue;
                     const r = el.getBoundingClientRect();
                     if (!(r.width > 0 && r.height > 0)) continue;
+                    if (S && NS.inert(el, S)) continue;
                     const clean = v => String(v == null ? '' : v)
                       .replace(/\s+/g, ' ').trim();
                     const variants = [];
@@ -242,6 +247,7 @@ el => {
 def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
     # click() already scrolls when needed. A separate unbounded scroll wait
     # doubled the cost of stale/hidden targets before any click was attempted.
+    _refuse_click_behind_dialog(locator)
     try:
         locator.click(timeout=timeout)
         return
@@ -249,6 +255,42 @@ def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
         obs.swallowed(_obs_exc, "safe_click")
     _refuse_force_onto_a_way_out(locator)
     locator.click(timeout=timeout, force=True)
+
+
+#: The open modal's name when this control sits behind it, else "".
+_BEHIND_DIALOG_JS = r"""
+el => {
+  const E = window.__EAA;
+  const S = E.surface();
+  if (!S || !E.inert(el, S)) return '';
+  return E.surfaceLabel(S) || 'dialog';
+}
+"""
+
+
+def _refuse_click_behind_dialog(locator: Locator) -> None:
+    """A control behind an open modal cannot be clicked, so do not try.
+
+    Playwright waits the whole timeout for a click the overlay intercepts,
+    and the forced retry below then clicks the POINT -- the modal's backdrop,
+    and a backdrop click dismisses the dialog. Measured on
+    reteinformaticalavoro: 8 s per attempt, and every attempt closed the CV
+    upload dialog the previous Apply click had opened. Refused in one
+    evaluate, with the exception type the force veto already raises, so a
+    caller that survives that one survives this.
+    """
+    try:
+        dialog = str(
+            locator.evaluate(deep_script(_BEHIND_DIALOG_JS), timeout=800) or ""
+        )
+    except Exception as _obs_exc:  # noqa: BLE001 - cannot tell: click as before
+        obs.swallowed(_obs_exc, "safe_click.behind_dialog")
+        return
+    if dialog:
+        obs.event("click.behind_dialog", level="WARNING", dialog=dialog[:80])
+        raise RuntimeError(
+            f"Kontrol açık dialogun arkasında, tıklanmadı: {dialog[:60]!r}"
+        )
 
 
 #: WHY THERE IS NO BLANKET PRE-CLICK VETO HERE.

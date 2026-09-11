@@ -25,7 +25,7 @@ from typing import Any, Protocol, runtime_checkable
 from urllib.parse import urlsplit
 
 from ..models import DetectedField
-from ..probe import deep_script
+from ..probe import deep_script, live_scopes
 from ..utils import normalize_text, stable_hash
 from .types import (
     AnnotationTarget,
@@ -431,6 +431,11 @@ PAGE_PROBE_JS = deep_script(r"""
   const E = window.__EAA;
   const clean = E.clean;
   const ACTION_CAP = 40, MSG_CAP = 12, DIALOG_CAP = 4;
+  // AN OPEN MODAL IS THE PAGE. Its actions are the only ones a click can
+  // reach and its words are what the applicant is reading. It used to
+  // arrive as a 160-character footnote under the advert's own buttons, and
+  // the supervisor answered click_apply for the button behind it.
+  const S = E.surface();
 
   // Every scan below reads the COMPOSED tree. A page whose buttons live in
   // shadow roots used to reach the model as a page with no buttons -- and a
@@ -442,7 +447,7 @@ PAGE_PROBE_JS = deep_script(r"""
     'button, a[href], input[type=submit], input[type=button], [role=button], [onclick], [tabindex="0"], [class*="button" i], [class*="btn" i], [class*="cta" i], [data-testid*="apply" i]'
   )) {
     if (actions.length >= ACTION_CAP) break;
-    if (!E.visible(node)) continue;
+    if (!E.live(node, 0, 0, S)) continue;
     const text = E.actionText(node);
     if (!text || text.length > 80) continue;
     // Deduplicate by node identity, never by visible text. Two distinct
@@ -471,17 +476,22 @@ PAGE_PROBE_JS = deep_script(r"""
     '[role="alert"], [aria-live="assertive"], [class*="error"], [class*="invalid"]'
   )) {
     if (messages.length >= MSG_CAP) break;
-    if (!E.visible(node)) continue;
+    if (!E.live(node, 0, 0, S)) continue;
     const text = clean(node.innerText);
     if (text && text.length <= 200 && !messages.includes(text)) messages.push(text);
   }
 
   const dialogs = [];
+  if (S) {
+    dialogs.push('[modal; the page behind it is inert] '
+      + clean(E.deepText(1600, S)).slice(0, 700));
+  }
   for (const node of E.deepQueryAll(
     '[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]'
   )) {
     if (dialogs.length >= DIALOG_CAP) break;
-    if (!E.visible(node)) continue;
+    if (!E.live(node, 0, 0, S)) continue;
+    if (S && (E.containsDeep(S, node) || E.containsDeep(node, S))) continue;
     const text = clean(node.innerText).slice(0, 160);
     if (text) dialogs.push(text);
   }
@@ -539,16 +549,10 @@ class PageObserver:
         not, because an action or error can live in a different frame from the
         form itself.
         """
-        scopes: list[Any] = [self.page]
-        frames = getattr(self.page, "frames", None)
-        if not frames:
-            return scopes
-        main = getattr(self.page, "main_frame", None)
-        for frame in frames:
-            if frame is main or frame is self.page:
-                continue
-            scopes.append(frame)
-        return scopes[: self.limits.max_frames]
+        if not getattr(self.page, "frames", None):
+            return [self.page]
+        # A frame behind an open modal is as unreachable as its buttons.
+        return live_scopes(self.page)[: self.limits.max_frames]
 
     def _probe(self) -> tuple[dict[str, Any], list[str]]:
         """Probe every accessible scope and merge, tagging each hit's frame.
@@ -659,7 +663,8 @@ class PageObserver:
             for m in list(probe.get("messages") or [])[: self.limits.max_messages]
         ]
         observation.dialogs = [
-            scrub(d, limit=160)
+            # The open modal IS the page, so it keeps its words.
+            scrub(d, limit=700 if str(d).startswith("[modal") else 160)
             for d in list(probe.get("dialogs") or [])[: self.limits.max_dialogs]
         ]
         observation.recent_events = [
