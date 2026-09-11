@@ -82,6 +82,10 @@ class DetectedField:
     #: Its answer is every applicable option joined with ``||``; each one is a
     #: chip, and the field is verified chip by chip.
     multiple: bool = False
+    #: "day" / "month" / "year" when this list is one part of a date the page
+    #: splits across adjacent selects, read from its OPTIONS. The label is the
+    #: whole date's ("Data di nascita"); only this says which piece it takes.
+    date_part: str = ""
 
     @property
     def answered(self) -> bool:

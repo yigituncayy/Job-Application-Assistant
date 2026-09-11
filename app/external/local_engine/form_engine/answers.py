@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 import re
 from .common import (
+    _date_part_option,
     _format_birth_date_for_field,
 )
 from .constants import FormEngineConstants
@@ -1039,22 +1040,29 @@ class AnswerSelectionMixin(FormEngineConstants):
             street = street_name
         phone = re.sub(r"\D+", "", str(personal.get("phone") or ""))
         birth = str(personal.get("date_of_birth") or "").strip()
+        date_part = str(getattr(field, "date_part", "") or "")
+        if birth and date_part:
+            # ONE PART OF A SPLIT DATE IS ONE OF THE SITE'S OWN OPTIONS.
+            # reteinformaticalavoro's Mese list says "Lug" -- not "07", and not
+            # the 15/01/2000 a whole-date box takes. A part the record does not
+            # state, or the list does not offer, stays empty: a birth date is
+            # copied or left to the applicant, never estimated.
+            birth = _date_part_option(field.options, date_part, birth) or ""
+        elif birth:
+            # _format_birth_date_for_field() reshapes the canonical
+            # YYYY-MM-DD to whatever the control asks for (native date input,
+            # dd/mm/yyyy, mm/dd/yyyy, dd.mm.jjjj ...). It existed but was never
+            # wired to a caller before V102.
+            birth = _format_birth_date_for_field(
+                birth, field, str(getattr(self.job, "location", "") or "")
+            )
         values = {
             "first_name": first,
             "last_name": last,
             "full_name": full,
             "email": str(personal.get("email") or "").strip(),
             "phone": phone,
-            # _format_birth_date_for_field() reshapes the canonical
-            # YYYY-MM-DD to whatever the control asks for (native date input,
-            # dd/mm/yyyy, mm/dd/yyyy, dd.mm.jjjj ...). It existed but was never
-            # wired to a caller before V102.
-            "date_of_birth": (
-                _format_birth_date_for_field(
-                    birth, field, str(getattr(self.job, "location", "") or "")
-                )
-                if birth else ""
-            ),
+            "date_of_birth": birth,
             "linkedin_url": str(personal.get("linkedin_url") or "").strip(),
             "website": str(personal.get("website") or "").strip(),
             "postal_code": str(personal.get("postal_code") or "").strip(),

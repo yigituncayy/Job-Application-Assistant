@@ -239,7 +239,7 @@ _MONTH_NAMES: tuple[tuple[str, ...], ...] = (
     (),
     ("january", "jan", "januar", "ocak", "enero", "janvier", "gennaio", "januari"),
     ("february", "feb", "februar", "subat", "şubat", "febrero", "fevrier", "febbraio", "februari"),
-    ("march", "mar", "marz", "märz", "mart", "marzo", "mars"),
+    ("march", "mar", "marz", "märz", "mrz", "mart", "marzo", "mars"),
     ("april", "apr", "nisan", "abril", "avril", "aprile"),
     ("may", "mai", "mayis", "mayıs", "mayo", "maggio", "mei"),
     ("june", "jun", "juni", "haziran", "junio", "juin", "giugno"),
@@ -292,6 +292,90 @@ def _parse_history_date(value: str) -> tuple[int, int, int] | None:
         if index and any(re.search(rf"(?:^|\s){name}", lowered) for name in names):
             return year, index, 0
     return year, 0, 0
+
+
+#: _MONTH_NAMES as normalize_text() writes them, for comparing option text.
+_MONTH_KEYS: tuple[frozenset[str], ...] = tuple(
+    frozenset(normalize_text(name) for name in names) for names in _MONTH_NAMES
+)
+
+
+def _option_names_month(option: str, month: int) -> bool:
+    """Is this option's text calendar month ``month`` (1..12) and nothing else?
+
+    Sites spell a month their own way: "07", "7", "Luglio", "Lug", "Jul.",
+    "07 - Luglio". A word counts when it is at least three letters of a name
+    _MONTH_NAMES knows for that month -- "Lug" is luglio, "Ott" ottobre, "Şub"
+    şubat -- so the abbreviations need no second table. Every word must name
+    the month: "1 - Account Manager" is not January.
+    """
+    tokens = re.findall(r"[^\W_]+", normalize_text(option))
+    if not tokens:
+        return False
+    for token in tokens:
+        if token.isdigit():
+            if int(token) != month:
+                return False
+        elif len(token) < 3 or not any(
+            name.startswith(token) for name in _MONTH_KEYS[month]
+        ):
+            return False
+    return True
+
+
+def _date_part_of_options(options) -> str:
+    """"day" / "month" / "year" when a list's OPTIONS are one part of a date.
+
+    reteinformaticalavoro writes a birth date as three selects: Giorno 01-31,
+    Mese Gen..Dic, Anno 2025..1955. Their labels are unreliable -- the year
+    took the uploaded CV's name from a neighbour -- but their options are not.
+    One leading placeholder ("Giorno", "Mese", "Anno") is allowed; every other
+    option must be the part itself, in order for days and months.
+    """
+    values = [str(option or "").strip() for option in options or []]
+    values = [value for value in values if value]
+
+    def part(items: list[str]) -> str:
+        if len(items) == 12 and all(
+            _option_names_month(item, month) for month, item in enumerate(items, 1)
+        ):
+            return "month"
+        if not items or not all(re.fullmatch(r"\d{1,4}", item) for item in items):
+            return ""
+        numbers = [int(item) for item in items]
+        if 28 <= len(items) <= 31 and numbers == list(range(1, len(items) + 1)):
+            return "day"
+        if len(items) >= 5 and all(
+            len(item) == 4 and 1900 <= number <= 2100
+            for item, number in zip(items, numbers)
+        ):
+            return "year"
+        return ""
+
+    return part(values) or part(values[1:])
+
+
+def _date_part_option(options, part: str, stored: str) -> str | None:
+    """The site's own option for one part of a recorded date, or None.
+
+    A birth date is a record: it is copied, never estimated. A record that
+    does not state the part, or a list that does not offer it (a year the
+    site's range stops short of), leaves the control to the applicant.
+    """
+    parsed = _parse_history_date(stored)
+    if not parsed:
+        return None
+    wanted = dict(zip(("year", "month", "day"), parsed)).get(part) or 0
+    if not wanted:
+        return None
+    for option in options or []:
+        text = str(option or "").strip()
+        if part == "month":
+            if _option_names_month(text, wanted):
+                return text
+        elif re.fullmatch(r"\d{1,4}", text) and int(text) == wanted:
+            return text
+    return None
 
 
 def _same_calendar_date(current: str, expected: str) -> bool:

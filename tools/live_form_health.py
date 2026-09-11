@@ -93,7 +93,7 @@ def main() -> None:
                 rows = [
                     {key: getattr(field, key, None) for key in (
                         "key", "label", "kind", "required", "value", "options",
-                        "error", "context_text", "valid", "answered",
+                        "date_part", "error", "context_text", "valid", "answered",
                     )}
                     for field in fields
                 ]
