@@ -334,10 +334,13 @@ class FieldExtractionMixin(FormEngineConstants):
         refreshed: list[DetectedField] = []
         for field in cached:
             try:
-                loc = self._scope.locator(
-                    f'[data-eaa-field="{field.key}"]'
-                ).first
-                if not loc.count() or not loc.is_visible(timeout=80):
+                matches = self._scope.locator(f'[data-eaa-field="{field.key}"]')
+                # A key the page now carries twice names no single control
+                # (see _extract_shadow_fields); re-extract instead of reusing.
+                if matches.count() != 1:
+                    return None
+                loc = matches.first
+                if not loc.is_visible(timeout=80):
                     return None
                 state = dict(loc.evaluate(
                     r"""
@@ -563,6 +566,8 @@ class FieldExtractionMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_extract_shadow_fields")
             triage = []
 
+        # Keys seen or handed out in THIS pass; see "one key, one control".
+        claimed_keys: set[str] = set()
         for index, existing in enumerate(triage[:count]):
             # null means "not a visible open-shadow control"; "" means it is
             # one and carries no key yet.
@@ -573,6 +578,17 @@ class FieldExtractionMixin(FormEngineConstants):
             # our previous render's shadow tags and must be returned again.
             if existing and not existing.startswith("s"):
                 continue
+            # ONE KEY, ONE CONTROL. A tag the page carries twice is not an
+            # identity. Measured live on SmartRecruiters after a rerender:
+            # #first-name-input and #last-name-input both held "s2", so the
+            # Last name write went through `[data-eaa-field="s2"]`.first into
+            # First name, and ANSWER-GUARD then "repaired" the two boxes into
+            # each other on every pass. The first control in page order keeps
+            # the key; a later one is treated as untagged and gets its own.
+            if existing and existing in claimed_keys:
+                existing = ""
+            if existing:
+                claimed_keys.add(existing)
             loc = controls.nth(index)
             info = self._shadow_control_info(loc)
             hint = str(info.get("hint") or "").strip()
@@ -727,9 +743,12 @@ class FieldExtractionMixin(FormEngineConstants):
                     continue
                 label = f"Unlabeled required field ({kind})"
             key = existing or f"s{index}"
-            if not existing and key in used_shadow_keys:
-                key = f"s-new-{index}-{len(result)}"
+            bump = 0
+            while not existing and key in used_shadow_keys:
+                bump += 1
+                key = f"s-new-{index}-{bump}"
             used_shadow_keys.add(key)
+            claimed_keys.add(key)
             try:
                 loc.evaluate("(el,key)=>el.setAttribute('data-eaa-field',key)", key)
             except Exception:

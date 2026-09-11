@@ -32,8 +32,42 @@ def applies(run: Any) -> bool:
     return True
 
 
+def _owner_changed(adapter: Any) -> SubmissionResult | None:
+    """The starter carried a generic run onto an ATS that has its own adapter.
+
+    The adapter is chosen from the URL the job STARTS on. Ryanair's posting
+    lives on careers.ryanair.com, so the run was built generic; "Apply now"
+    then opened jobs.smartrecruiters.com/oneclick-ui and the generic pass
+    filled it: no CV on the parser first, the profile photo before the CV,
+    and a footer link clicked as the upload button. REDIRECTED hands the same
+    tab back to the outer loop, which rebuilds the owning adapter and carries
+    the receipts over; nothing is navigated.
+    """
+    from ..router import GenericAdapter, LinkedInHandoffAdapter, adapter_type_for
+
+    if type(adapter) is not GenericAdapter:
+        return None
+    url = str(getattr(adapter.page, "url", "") or "")
+    try:
+        owner = adapter_type_for(url)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "supervisor._owner_changed")
+        return None
+    # LinkedIn inside a generic run is an SSO step, never a new posting.
+    if owner in (GenericAdapter, LinkedInHandoffAdapter):
+        return None
+    print(f"      [ATS-HANDOFF] sayfa {owner.name} oldu; adaptör yeniden kuruluyor")
+    obs.event("ats.rerouted", to=owner.name, url=url[:200])
+    return SubmissionResult(
+        "REDIRECTED", f"Starter opened {owner.name}.", metadata={"url": url},
+    )
+
+
 def execute(run: Any) -> PhaseResult | SubmissionResult:
     adapter = run.adapter
+    handoff = _owner_changed(adapter)
+    if handoff is not None:
+        return handoff
     obvious_form = run.state.form_is_ready
     step = run.step
     if obvious_form:

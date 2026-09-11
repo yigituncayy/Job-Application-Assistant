@@ -739,6 +739,23 @@ class AnswerSelectionMixin(FormEngineConstants):
             return "linkedin_url"
         if re.search(r"\b(website|portfolio|homepage)\b", label) and field.kind in {"text", "url"}:
             return "website"
+        # ANOTHER NETWORK'S PROFILE IS NOT A FREE-TEXT QUESTION.
+        #
+        # SmartRecruiters asks for LinkedIn, Facebook, X (fka Twitter) and a
+        # website side by side. Only LinkedIn and Website were known here, so
+        # the other two reached the model -- which answered X with the
+        # applicant's LinkedIn URL, and the page refused it: "Please enter a
+        # valid X (fka Twitter) identifier". A handle is a record: the profile
+        # has it, or the field is left alone.
+        if field.kind in {"text", "url"} and (
+            re.search(
+                r"\b(twitter|facebook|instagram|github|gitlab|xing|stack ?overflow"
+                r"|behance|dribbble|tiktok|youtube)\b",
+                label,
+            )
+            or label in {"x", "x url", "x profile", "x handle"}
+        ):
+            return "social_profile"
         # V99 TURKISH IDENTITY LABELS.
         #
         # Turkish boards (peoplise/Aygaz, KoçSistem, Turknet, kariyer.net)
@@ -965,6 +982,14 @@ class AnswerSelectionMixin(FormEngineConstants):
             "middle_name": str(personal.get("middle_name") or "").strip(),
             "preferred_name": str(personal.get("preferred_name") or first or "").strip(),
         }
+        if semantic == "social_profile":
+            squeezed = normalize_text(field.label).replace(" ", "")
+            network = next((name for name in (
+                "twitter", "facebook", "instagram", "github", "gitlab", "xing",
+                "stackoverflow", "behance", "dribbble", "tiktok", "youtube",
+            ) if name in squeezed), "twitter")
+            value = str(personal.get(f"{network}_url") or personal.get(network) or "").strip()
+            return value or None
         value = str(values.get(semantic) or "").strip()
         return value or None
 
@@ -1001,6 +1026,9 @@ class AnswerSelectionMixin(FormEngineConstants):
             return len(re.sub(r"\D+", "", value)) >= 9
         if semantic in {"first_name", "last_name", "full_name", "middle_name", "preferred_name"}:
             return len(value) <= 110 and "@" not in value and "\n" not in value and not any(x in low for x in paragraph_markers)
+        if semantic == "social_profile":
+            # A handle or its URL -- never another network's profile.
+            return " " not in value and len(value) <= 200 and "linkedin.com" not in low
         if semantic in {"linkedin_url", "website"} or field.kind == "url":
             return bool(re.match(r"^https?://", value, re.I)) and " " not in value
         if semantic == "street_address":

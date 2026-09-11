@@ -67,8 +67,20 @@ class PhoneNumberMixin(FormEngineConstants):
         # "Phone Number" while the visible placeholder says "Country code".
         # Context evidence is sufficient here because the control is already a
         # select/combobox.
+        # THE SECTION'S PHONE IS NOT THIS CONTROL'S. SmartRecruiters' City box
+        # sits one row above the phone widget and its context reads
+        # "... City * Phone number * + 90 Country code", so this test made City
+        # the dial picker: the dial answer went to City, and City's receipt
+        # (phone:dial_country) shadowed the real picker's. Context may confirm
+        # a label that could be the dial half, never overrule one that names
+        # something else.
+        foreign_label = bool(label) and not any(token in label for token in (
+            "phone", "telephone", "mobile", "code", "dial", "prefix", "country",
+            "unlabeled", "telefon", "vorwahl",
+        ))
         if (
-            any(token in hint for token in ("country code", "dial code", "calling code", "phone code"))
+            not foreign_label
+            and any(token in hint for token in ("country code", "dial code", "calling code", "phone code"))
             and any(token in hint for token in ("phone", "telephone", "mobile"))
         ):
             return True

@@ -416,6 +416,10 @@ class FileUploadMixin(FormEngineConstants):
                   const out=[]; let seq=0;
                   for(const el of [...document.querySelectorAll(
                       'button,[role="button"],[onclick],[tabindex]')].filter(visible)){
+                    // A link that navigates away opens a document, not an
+                    // upload dialog (SmartRecruiters' footer "Privacy Notice").
+                    const href=clean(el.closest('a[href]')?.getAttribute('href'));
+                    if(href && !/^(#|javascript:)/i.test(href)) continue;
                     const own=named(el);
                     let card=own, cur=el.parentElement;
                     for(let d=0;cur&&d<4;d++,cur=cur.parentElement){
@@ -1403,6 +1407,17 @@ class FileUploadMixin(FormEngineConstants):
                       const actionRx=/\b(upload|choose|attach|add|browse|select|drop|drag)\b/i;
                       const fileRx=/\.(pdf|docx?|rtf)\b/i;
                       const foreignSlotRx=/\b(photo|foto|profile picture|profile photo|headshot|portrait|passport photo|cover letter|motivation letter|additional files?|supporting documents?|certificate|diploma|transcript)\b/i;
+                      // AN UPLOAD CONTROL NEVER LEAVES THE PAGE. SmartRecruiters'
+                      // only light-DOM link is the footer "Privacy Notice"
+                      // (target=_blank); six ancestors up is the whole form,
+                      // which says "Resume" and "Choose", so it scored as the CV
+                      // button and was force-clicked -- a privacy tab opened
+                      // instead of an upload, twice per attempt.
+                      const legalRx=/(privacy|datenschutz|terms|cookie|policy|legal|imprint|impressum|disclaimer)/i;
+                      const leavesPage=el=>{
+                        const href=clean(el.closest('a[href]')?.getAttribute('href'));
+                        return !!href && !/^(#|javascript:)/i.test(href);
+                      };
                       document.querySelectorAll(`[${marker}]`).forEach(el=>el.removeAttribute(marker));
                       document.querySelectorAll(`[${rootMarker}]`).forEach(el=>el.removeAttribute(rootMarker));
                       const nodes=[...document.querySelectorAll(
@@ -1411,6 +1426,7 @@ class FileUploadMixin(FormEngineConstants):
                       const scored=[];
                       for(const el of nodes){
                         const own=ownText(el);
+                        if(leavesPage(el) || legalRx.test(own)) continue;
                         let semanticRoot=null;
                         let semanticText='';
                         let cur=el;

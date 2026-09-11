@@ -30,8 +30,16 @@ def build_adapter(
     config: AppConfig,
     debug: DebugCapture,
 ) -> ATSAdapter:
-    host = urlsplit(page.url).netloc.casefold()
-    path = urlsplit(page.url).path.casefold()
+    adapter_type = adapter_type_for(page.url)
+    job.ats_name = adapter_type.name
+    db.upsert_job(job)
+    return adapter_type(page, job, db, profile, config, debug)
+
+
+def adapter_type_for(url: str) -> type[ATSAdapter]:
+    """The adapter that owns a page at ``url``, decided by its host."""
+    host = urlsplit(url).netloc.casefold()
+    path = urlsplit(url).path.casefold()
 
     adapter_type: type[ATSAdapter]
     if host.endswith("linkedin.com") or host.endswith("lnkd.in"):
@@ -64,7 +72,4 @@ def build_adapter(
         adapter_type = SuccessFactorsAdapter
     else:
         adapter_type = GenericAdapter
-
-    job.ats_name = adapter_type.name
-    db.upsert_job(job)
-    return adapter_type(page, job, db, profile, config, debug)
+    return adapter_type

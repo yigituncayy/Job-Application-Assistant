@@ -470,6 +470,14 @@ class FormEngineCore(FormEngineConstants):
                 self._file_evidence_present(field, expected_answer)
                 or self._file_receipt_accepted(field, expected_answer)
             )
+        # A DIAL PICKER SHOWS ITS ANSWER; IT DOES NOT HOLD IT. SmartRecruiters'
+        # country code is a <button role=combobox> whose value is always ''
+        # while the "+90" it displays is slotted beside it. The exact-value
+        # test below never matched, so a correct selection was made again on
+        # every pass -- 50+ times in one live run. The writer verifies with
+        # _dial_control_shows_turkey; acceptance asks the same question.
+        if key == "phone:dial_country" and self._dial_control_shows_turkey(field):
+            return True
         # Freshly tagged live DOM is the strongest source after rerender. This
         # prevents an already-selected Workday/React combobox from re-entering
         # the operation loop merely because the extractor wrapper is stale.

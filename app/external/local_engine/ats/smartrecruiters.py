@@ -93,6 +93,7 @@ class SmartRecruitersAdapter(GenericAdapter):
         super().before_step()
         if not self._oneclick_form_open():
             return
+        self._mute_policy_link()
         self._prefill_from_resume()
         self._settle_history_drafts()
         self._drop_duplicate_education()
@@ -110,6 +111,33 @@ class SmartRecruitersAdapter(GenericAdapter):
         except Exception as _obs_exc:  # noqa: BLE001 - a probe never ends a run
             obs.swallowed(_obs_exc, "_oneclick_form_open")
             return False
+
+    #: The footer's "Privacy Notice" (``oc-company-policy``) is the only link
+    #: on the page and opens the employer's policy in a new tab. Nothing in
+    #: the application needs it, and it was clicked as the CV button.
+    _MUTE_POLICY_LINK = r"""
+        () => {
+          let muted = 0;
+          for (const a of window.__EAA.deepQueryAll('oc-company-policy a,a.policy-link')) {
+            if (a.hasAttribute('data-eaa-muted')) continue;
+            a.setAttribute('data-eaa-muted', '1');
+            a.removeAttribute('href');
+            a.removeAttribute('target');
+            a.style.display = 'none';
+            muted += 1;
+          }
+          return muted;
+        }
+    """
+
+    def _mute_policy_link(self) -> None:
+        try:
+            muted = int(eval_deep(self.page, self._MUTE_POLICY_LINK, default=0) or 0)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_mute_policy_link")
+            return
+        if muted:
+            print("      [SMARTRECRUITERS] alt bilgideki Privacy Notice bağlantısı kaldırıldı")
 
     # ------------------------------------------------------------------ #
     # the upload that fills the form

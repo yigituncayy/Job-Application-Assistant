@@ -52,6 +52,10 @@ class WriteRecoveryMixin(FormEngineConstants):
             live = str(getattr(field, "value", "") or "")
             if field.valid and not field.error and self._value_matches_expected(field, live, str(expected)):
                 continue
+            # A dial picker's value is not where its answer lives; see
+            # _operation_already_accepted. Showing +90 is not damage.
+            if key == "phone:dial_country" and self._dial_control_shows_turkey(field):
+                continue
             if adopt_live and live.strip():
                 completed[key] = live
                 continue
@@ -91,9 +95,12 @@ class WriteRecoveryMixin(FormEngineConstants):
     def _force_text_value(self, field: DetectedField, value: str) -> bool:
         """Restore through browser input events, then check the site's state."""
         try:
-            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
-            if not target.count():
+            matches = self._scope.locator(f'[data-eaa-field="{field.key}"]')
+            # Two controls under one key: writing .first is how Last name's
+            # value went into First name. Not provably this field's box.
+            if matches.count() != 1:
                 return False
+            target = matches.first
             # Clear first: fill(same_value) may emit no change when a previous
             # DOM-only write left React's state empty.
             target.fill("", timeout=1800)
