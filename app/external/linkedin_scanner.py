@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import re
+import signal
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -13,6 +15,7 @@ from playwright.sync_api import BrowserContext, Page
 
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
+from .local_engine.exceptions import HotSkip
 from .local_engine.location_block import LOCATION_BLOCK_STATUS
 from .models import ExternalJob
 from .shortlist_bridge import ShortlistBridge
@@ -98,6 +101,8 @@ class ExternalLinkedInScanner:
         self.debug_dir.mkdir(parents=True, exist_ok=True)
         self.processed_ids: set[str] = set()
         self.local_handler = local_handler
+        self._hot_skip_event = threading.Event()
+        self._hot_skip_previous: Any = None
 
     def _install_rate_limit_guard(self) -> None:
         """No-op.
@@ -815,6 +820,55 @@ class ExternalLinkedInScanner:
                 return True
         return False
 
+    def _install_hot_skip_handler(self) -> None:
+        """Ctrl+C while a card is being resolved skips that card.
+
+        The Local ATS engine installs its own handler once the job reaches it
+        (local_fallback._run_one). This covers the gap before that: card
+        select, detail read, Apply click and the wait for the external URL,
+        where Ctrl+C used to stop the whole run. As there, the handler only
+        sets an Event (raising from it lands inside Playwright's event loop);
+        HotSkip is raised at the scanner's own poll points.
+        """
+        self._hot_skip_event.clear()
+        if threading.current_thread() is not threading.main_thread():
+            return
+        previous = signal.signal(signal.SIGINT, self._on_hot_skip_signal)
+        self._hot_skip_previous = signal.default_int_handler if previous is None else previous
+
+    def _on_hot_skip_signal(self, _signum: int, _frame: Any) -> None:
+        if self._hot_skip_event.is_set():
+            return
+        self._hot_skip_event.set()
+        try:
+            print("\n[HOT-SKIP] Ctrl+C alındı — mevcut ilan iptal ediliyor...", flush=True)
+        except RuntimeError:  # the handler interrupted another stdout write
+            pass
+
+    def _restore_hot_skip_handler(self) -> bool:
+        """Give Ctrl+C back; True if it was pressed while this card had it."""
+        previous, self._hot_skip_previous = self._hot_skip_previous, None
+        if previous is not None:
+            signal.signal(signal.SIGINT, previous)
+        pressed = self._hot_skip_event.is_set()
+        self._hot_skip_event.clear()
+        return pressed
+
+    def _check_hot_skip(self) -> None:
+        if self._hot_skip_event.is_set():
+            raise HotSkip()
+
+    def _close_external_pages(self) -> None:
+        """Close what the Apply click opened. LinkedIn tabs stay, as in
+        local_fallback._abort_external_page."""
+        for candidate in list(self.context.pages):
+            try:
+                if candidate.is_closed() or "linkedin.com/" in str(candidate.url or "").casefold():
+                    continue
+                candidate.close()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_close_external_pages")
+
     def _apply_local_immediately(self, job_id: str) -> bool:
         if not bool(self.external_cfg.get("local_apply_immediately", True)):
             print("Local fallback LOCAL_PENDING olarak bırakıldı.")
@@ -889,6 +943,7 @@ class ExternalLinkedInScanner:
         except Exception:
             return ""
 
+        self._check_hot_skip()
         before_pages = set(self.context.pages)
         before_url = str(self.page.url or "")
         click_started = time.monotonic()
@@ -913,6 +968,7 @@ class ExternalLinkedInScanner:
 
         deadline = time.monotonic() + 4.0
         while time.monotonic() < deadline:
+            self._check_hot_skip()
             try:
                 self.page.wait_for_timeout(90)
             except Exception as _obs_exc:
@@ -1255,8 +1311,10 @@ class ExternalLinkedInScanner:
             print("\n"+"#"*72)
             print(f"{job.title}"+(f" — {job.company}" if job.company else ""))
 
+            self._install_hot_skip_handler()
             try:
                 self._select_job(job_id)
+                self._check_hot_skip()
                 title,company,location=self._read_metadata(candidate)
                 job.title=title or job.title;job.company=company or job.company;job.location=location or job.location
                 self.db.upsert_job(job)
@@ -1342,6 +1400,10 @@ class ExternalLinkedInScanner:
                     self.db.set_status(job_id,"LOCAL_PENDING","scanner Apply resolve failed -> local handoff")
                     print("LOCAL ATS -> LinkedIn handoff (scanner Apply resolve fallback)")
 
+                # From here Ctrl+C belongs to the Local ATS engine, which takes
+                # the job with its own handler (local_fallback._run_one).
+                if self._restore_hot_skip_handler():
+                    raise HotSkip()
                 stats.local_pending += 1
                 stats.processed += 1
                 submitted=self._apply_local_immediately(job_id)
@@ -1377,12 +1439,20 @@ class ExternalLinkedInScanner:
                     print("[LINKEDIN] mevcut ilan tamamlanmadı/atlandı — sıradaki karta geçiliyor.")
                 continue
 
+            except HotSkip:
+                self._restore_hot_skip_handler()
+                self.db.set_status(job_id,"LOCAL_SKIPPED","user hot-skip (Ctrl+C)")
+                stats.processed+=1
+                self._close_external_pages()
+                print("[HOT-SKIP] Ctrl+C — mevcut ilan atlandı, sıradaki karta geçiliyor.")
             except Exception as exc:
                 debug=self._save_debug(job_id,"unhandled")
                 self.db.set_status(job_id,"FAILED",f"{type(exc).__name__}: {exc}; debug={debug}")
                 self.db.log_event("EXTERNAL_JOB_FAILED",str(exc),linkedin_job_id=job_id,level="ERROR")
                 stats.failed+=1;stats.processed+=1
                 print(f"Hata: {type(exc).__name__}: {exc}")
+            finally:
+                self._restore_hot_skip_handler()
 
             self._ensure_search_page()
             self.page.wait_for_timeout(250)
