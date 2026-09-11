@@ -1186,6 +1186,12 @@ class FieldRescueMixin(FormEngineConstants):
                     const role = (el.getAttribute('role') || '').toLowerCase();
                     if (role === 'combobox' || role === 'listbox' || role === 'option') continue;
                     if (el.closest('[role="combobox"],[role="listbox"]')) continue;
+                    // A popup trigger opens a floating picker, not a panel:
+                    // PeopleForce's "+90" dial button (aria-haspopup="dialog")
+                    // was clicked here and left its country list open over
+                    // the form.
+                    const popup = (el.getAttribute('aria-haspopup') || '').toLowerCase();
+                    if (popup && popup !== 'false') continue;
                     el.click(); clicked++; texts.push(t.slice(0, 40));
                   }
                   return {clicked, strategy: 'headers', text: texts.join(' | ')};

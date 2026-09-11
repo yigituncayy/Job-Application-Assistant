@@ -16,7 +16,7 @@ from ..sqlite_recovery import (
 )
 from ... import obs
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 TERMINAL_JOB_STATUSES = {
     "SUBMITTED",
     "ALREADY_APPLIED",
@@ -219,6 +219,7 @@ class Database:
             "evidence_level": "TEXT NOT NULL DEFAULT 'LEGACY'",
             "widget_signature": "TEXT NOT NULL DEFAULT ''",
             "last_verified_at": "TEXT NOT NULL DEFAULT ''",
+            "provenance_json": "TEXT NOT NULL DEFAULT '{}'",
         }
         for name, ddl in additions.items():
             if name not in columns:
@@ -399,6 +400,7 @@ class Database:
         confidence: float = 0.0,
         evidence_level: str = "UNVERIFIED",
         widget_signature: str = "",
+        provenance: dict[str, Any] | None = None,
     ) -> None:
         now = utc_now()
         status_value = str(status or "PENDING").upper()
@@ -463,8 +465,8 @@ class Database:
                 status, source, canonical_intent, reusable, confidence,
                 success_count, failure_count, last_error, evidence_level,
                 widget_signature, last_verified_at,
-                created_at, updated_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?, ?)
+                created_at, updated_at, provenance_json
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?, ?, ?)
             ON CONFLICT(semantic_key, field_family, scope_type, scope_value)
             DO UPDATE SET
                 canonical_answer=excluded.canonical_answer,
@@ -481,6 +483,7 @@ class Database:
                 evidence_level=excluded.evidence_level,
                 widget_signature=excluded.widget_signature,
                 last_verified_at=excluded.last_verified_at,
+                provenance_json=excluded.provenance_json,
                 success_count=CASE
                     WHEN excluded.status='VERIFIED' THEN answer_memory.success_count+1
                     ELSE answer_memory.success_count
@@ -510,6 +513,7 @@ class Database:
                 now if proven else "",
                 now,
                 now,
+                json.dumps(provenance or {}, ensure_ascii=False, sort_keys=True),
             ),
         )
         self.conn.commit()

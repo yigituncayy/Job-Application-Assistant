@@ -1105,7 +1105,15 @@ class FieldExtractionMixin(FormEngineConstants):
                 (("website", "portfolio", "homepage"), "Website / Portfolio"),
             )
             for markers, value in rules:
-                if any(normalize_text(marker) in padded for marker in markers):
+                # Coveto's name="bw_titel" (Titel / academic title) contains
+                # "tel". Short abbreviations must be whole tokens, otherwise
+                # a non-phone field receives the applicant's phone number.
+                if any(
+                    (f" {normalize_text(marker)} " in padded)
+                    if len(normalize_text(marker)) <= 3
+                    else (normalize_text(marker) in padded)
+                    for marker in markers
+                ):
                     if value == "Country" and any(x in hint_n for x in ("phone", "dial", "calling", "prefix")):
                         continue
                     return value

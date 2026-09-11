@@ -379,6 +379,12 @@ class FormEngineCore(FormEngineConstants):
         """Stage one exact field answer until final submission proof exists."""
         if field.kind in {"password", "file"} or not str(answer or "").strip():
             return
+        # A collection row answers from the profile record and borrows its
+        # label from the nearest text -- PeopleForce's level column read
+        # "Allowed formats: .doc, .docx". Learned, that text would be taught
+        # an answer; the record is already the source.
+        if str((meta or {}).get("source") or "") == "COLLECTION_POLICY":
+            return
         self._learning_candidates[self._operation_key(field)] = {
             "field": field,
             "answer": str(answer),
@@ -401,6 +407,7 @@ class FormEngineCore(FormEngineConstants):
                 confidence=float((meta or {}).get("confidence") or 0.0),
                 evidence_level="DOM_VERIFIED",
                 widget_signature="",
+                grounding_keys=list((meta or {}).get("grounding_keys") or []),
             )
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_queue_learning_candidate")
@@ -436,6 +443,7 @@ class FormEngineCore(FormEngineConstants):
                     confidence=float(meta.get("confidence") or 1.0),
                     evidence_level="SUBMISSION",
                     widget_signature=signature,
+                    grounding_keys=list(meta.get("grounding_keys") or []),
                 )
                 if remembered:
                     promoted += 1

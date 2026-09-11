@@ -66,8 +66,50 @@ _PERMIT_NEED_VERBS: tuple[str, ...] = (
 _PERMIT_NOUNS: tuple[str, ...] = (
     "work permit", "work visa", "residence permit", "visa",
     "sponsorship", "work authorization", "work authorisation",
+    "authorization to work", "authorisation to work", "permission to work",
     "arbeitserlaubnis", "werkvergunning", "calisma izni", "çalışma izni",
 )
+
+
+#: "Do you HOLD the right to work here" -- one list for the own-label pass and
+#: the context pass. Each carried its own copy and neither had "authorization
+#: to work", so NAGA's "Do you have current authorization to work in the
+#: location where this role is based?" reached the model, which said Yes.
+_WORK_AUTH_PHRASES: tuple[str, ...] = (
+    "legally authorized to work", "legally authorised to work",
+    "authorized to work", "authorised to work", "eligible to work",
+    "authorization to work", "authorisation to work", "eligibility to work",
+    "permission to work", "permitted to work", "legally allowed to work",
+    "allowed to work in", "legally work", "work legally",
+    "authorized for employment", "authorised for employment", "employment authorization",
+    "right to work", "work permit", "work authorization", "work authorisation",
+    "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung",
+    # North American wordings. An American or Canadian form rarely says
+    # "authorized to work" -- it asks whether you are entitled to work, or
+    # whether you are a citizen or permanent resident. Both are the same
+    # question, and both are answered No from the same policy fact.
+    "legally entitled to work", "entitled to work", "entitlement to work", "legal right to work",
+    "lawfully authorized to work", "legally able to work",
+    "permanent resident", "citizen or permanent resident",
+)
+
+#: The same claim with an adverb between noun and verb: "authorized currently
+#: to work", "eligible without restriction to work".
+_WORK_AUTH_RX = re.compile(
+    r"\b(?:authori[sz]ed|authori[sz]ation|eligible|eligibility|entitled|permitted)"
+    r"(?:\s+(?:currently|presently|now|already|legally|lawfully|fully|still"
+    r"|without restriction|unrestricted))+\s+(?:to work|to be employed|for employment)\b"
+)
+
+
+def _asks_work_authorization(text: str) -> bool:
+    probe = normalize_text(text)
+    if not probe:
+        return False
+    return (
+        any(normalize_text(phrase) in probe for phrase in _WORK_AUTH_PHRASES)
+        or bool(_WORK_AUTH_RX.search(probe))
+    )
 
 
 def _asks_whether_a_permit_is_needed(text: str) -> bool:
@@ -117,7 +159,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     if has("citizenship employment eligibility", "employment eligibility",
            "citizenship work eligibility", "work eligibility status"):
         return "WORK_AUTHORIZATION"
-    if has("legally authorized to work", "legally authorised to work", "authorized to work", "authorised to work", "eligible to work", "right to work", "work permit", "work authorization", "work authorisation", "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung", "legally entitled to work", "entitled to work", "entitlement to work", "legal right to work", "lawfully authorized to work", "legally able to work", "permanent resident", "citizen or permanent resident") and not has("sponsor", "visa sponsorship", "sponsorship"):
+    if _asks_work_authorization(own) and not has("sponsor", "visa sponsorship", "sponsorship"):
         return "WORK_AUTHORIZATION"
     if has("visa sponsorship", "require sponsorship", "need sponsorship", "sponsorship", "work visa", "employer sponsorship", "visa support", "sponsor you"):
         return "VISA_SPONSORSHIP"

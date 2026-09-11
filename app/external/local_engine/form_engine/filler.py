@@ -23,6 +23,7 @@ from .common import (
     _FieldUnrecoverable,
 )
 from .constants import FormEngineConstants
+from .fill_lifecycle import CompletionState, prepare_fill_pass, reveal_or_rescue
 
 
 class FormFillMixin(FormEngineConstants):
@@ -39,63 +40,15 @@ class FormFillMixin(FormEngineConstants):
         One unknown item near the top of a form should not prevent all known
         profile-backed fields below it from being populated.
         """
-        filled = 0
         ignored_optional: set[str] = set()
 
-        # V63 STRICT SEQUENTIAL MODE.  Do not bulk-fill contacts/profile/free-text
-        # before the ordered cursor starts: those prepasses were the reason a
-        # lower field could visibly change while a question above it was still
-        # unresolved.  Only clear impossible cross-field corruption up front.
-        try:
-            cleared = self._clear_obvious_semantic_corruption()
-            if cleared:
-                print(f"      [SEMANTIC-GUARD] cleared={cleared} cross-wired value(s)")
-                initial_fields = None
-        except Exception as _obs_exc:
-            obs.swallowed(_obs_exc, "fill_visible_form")
-        try:
-            employment_cleared = self._clear_stale_current_employment_values()
-            if employment_cleared:
-                print(f"      [EMPLOYMENT-GUARD] cleared stale current-employment value(s)={employment_cleared}")
-                # Existing operation receipts came from the stale values we just
-                # invalidated. Recompute ordered operations from the live DOM.
-                self._completed_operations.clear()
-                self._deferred_operations.clear()
-                initial_fields = None
-        except Exception as _obs_exc:
-            obs.swallowed(_obs_exc, "fill_visible_form")
-
-        # DOCUMENTS FIRST. A form's first job is its CV and cover letter: the
-        # ATS parses the CV into the fields below, and an upload deferred to
-        # the end is the one failure that wastes a completed application.
-        try:
-            documents = int(self.documents_first_pass(initial_fields) or 0)
-        except Exception as _obs_exc:
-            obs.swallowed(_obs_exc, "fill_visible_form.documents_first")
-            documents = 0
-        if documents:
-            filled += documents
-            # The CV may have prefilled half the page; read it again.
-            initial_fields = None
-
-        # Bulk AI answers are intentionally disabled in strict sequential mode.
-        # The model used opaque ids and could cross-wire a salary into a honeypot
-        # or a surname into Email.  Every unresolved semantic question is now
-        # resolved field-by-field at the cursor position and verified before the
-        # engine moves lower.
-        if not self._batch_done:
-            self._batch_done = True
-            self._batch_answers = {}
-            print("      [ORDERED] strict field-by-field mode; AI batch disabled")
-            print("      [FORM-AGENT] global observation + sequential execution; batch answers disabled")
+        filled, initial_fields = prepare_fill_pass(self, initial_fields)
 
         phone_prepass_done: set[str] = set()
         phone_dial_attempts: dict[str, int] = {}
         successful_answers: dict[str, str] = {}
         repeat_counts: dict[str, int] = {}
-        fallback_rescue_passes = 0
-        progressive_scroll_passes = 0
-        section_expand_passes = 0
+        completion = CompletionState()
         first_snapshot = list(initial_fields) if initial_fields is not None else None
         for iteration in range(max_fields):
             self._check_cancelled()
@@ -217,78 +170,8 @@ class FormFillMixin(FormEngineConstants):
             # layouts can reorder them visually.  Stable DOM order gives the
             # Easy-Apply-like top-to-bottom contract across rescans.
             if not pending:
-                # Repeatable profile collections are part of the same form, not
-                # a page transition.  Mount the next configured language row
-                # only after every currently visible row is valid, then rescan
-                # from DOM order 0.  This covers RecruitCRM-style "+" editors
-                # without a site-specific adapter or an AI call.
-                try:
-                    if self._expand_repeatable_language_row(fields):
-                        continue
-                except Exception as _obs_exc:
-                    obs.swallowed(_obs_exc, "fill_visible_form")
-
-                # Some ATSs only mount lower application questions after the
-                # user scrolls the same page (lazy/virtualized forms). Preserve
-                # strict order: reveal at most one lower viewport, rescan, and
-                # only then run fallback rescues/return.
-                # Scrolling reveals nothing when the remaining fields sit inside
-                # a collapsed accordion, so open those first. Bounded by its own
-                # pass counter: each expansion mounts new controls, and the loop
-                # must go back through the ordered cursor rather than expanding
-                # everything up front.
-                if section_expand_passes < 4:
-                    expanded = self._expand_collapsed_sections()
-                    if int(expanded.get("clicked") or 0):
-                        section_expand_passes += 1
-                        self.page.wait_for_timeout(320)
-                        self._invalidate_dom_generation("collapsed section expanded")
-                        continue
-
-                # A route chooser/job description with no controls is not a
-                # lazy form. Let the adapter find Apply/Continue first.
-                if fields and progressive_scroll_passes < 8:
-                    try:
-                        reveal = self._progressive_reveal_more_fields()
-                    except Exception:
-                        reveal = {"moved": False}
-                    if bool(reveal.get("moved")):
-                        progressive_scroll_passes += 1
-                        print(
-                            f"      [ORDERED-SCROLL] reveal pass={progressive_scroll_passes} "
-                            f"container={reveal.get('container','page')} "
-                            f"pos={reveal.get('position','')}"
-                        )
-                        self.page.wait_for_timeout(120)
-                        continue
-
-                # Only after the strict ordered queue is exhausted may the old
-                # DOM rescue bridges look for controls the extractor genuinely
-                # could not represent.  This preserves V59/V61 compatibility
-                # without letting bulk prepasses jump over visible questions.
-                if fallback_rescue_passes < 2:
-                    fallback_rescue_passes += 1
-                    rescued = 0
-                    try:
-                        rescued += int(self._rescue_core_contact_fields() or 0)
-                    except Exception as _obs_exc:
-                        obs.swallowed(_obs_exc, "fill_visible_form")
-                    try:
-                        rescued += int(self._rescue_profile_identity_fields() or 0)
-                    except Exception as _obs_exc:
-                        obs.swallowed(_obs_exc, "fill_visible_form")
-                    try:
-                        rescued += int(self._rescue_resume_upload_widgets() or 0)
-                    except Exception as _obs_exc:
-                        obs.swallowed(_obs_exc, "fill_visible_form")
-                    try:
-                        rescued += int(self._rescue_application_free_text_fields() or 0)
-                    except Exception as _obs_exc:
-                        obs.swallowed(_obs_exc, "fill_visible_form")
-                    if rescued:
-                        print(f"      [ORDERED-FALLBACK] rescued={rescued}; DOM yeniden taranıyor")
-                        self.page.wait_for_timeout(80)
-                        continue
+                if reveal_or_rescue(self, fields, completion):
+                    continue
                 return filled
 
             field = pending[0]

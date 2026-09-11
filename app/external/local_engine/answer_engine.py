@@ -573,15 +573,15 @@ class AnswerEngine:
         confidence: float = 1.0,
         evidence_level: str = "DOM",
         widget_signature: str = "",
+        grounding_keys: list[str] | None = None,
     ) -> bool:
-        """Persist only an answer backed by authoritative acceptance proof.
+        """Persist an eligible mapping with delivery evidence and origin.
 
-        A value appearing in the DOM is useful for same-session idempotency but
-        is not durable learning evidence: custom controls can display typed text
-        without committing an option, and validation may arrive only after
-        Next/Submit.  The caller queues DOM-verified candidates in memory and
-        calls this method with ``SUBMISSION`` only after the ATS success screen
-        is independently confirmed.
+        Committed choices may use DOM_VERIFIED evidence. Free text still waits
+        for SUBMISSION or MANUAL_CONFIRMED: a widget may display text without
+        accepting it. Submission records server acceptance, not factual truth;
+        provenance records the answer's origin separately. Legacy rows retain
+        unknown provenance rather than gaining an invented profile authority.
 
         This deliberately refuses identity/profile values, credentials,
         employment-current facts, salary, and long-form application prose.
@@ -642,6 +642,13 @@ class AnswerEngine:
             scope_type, scope_value = self._default_scope(semantic, job)
         else:
             scope_type, scope_value = "JOB", job.job_id
+        from .learning_evidence import answer_provenance
+
+        provenance = answer_provenance(
+            source=source, grounding_keys=list(grounding_keys or []),
+            profile=self.profile.data, job_id=job.job_id,
+            company=job.company, country=self.profile.country_from_text(job.location),
+        )
         self.db.save_answer(
             semantic_key=semantic,
             normalized_question=q,
@@ -658,6 +665,7 @@ class AnswerEngine:
             confidence=confidence,
             evidence_level=proof,
             widget_signature=widget_signature,
+            provenance=provenance,
         )
         return True
 

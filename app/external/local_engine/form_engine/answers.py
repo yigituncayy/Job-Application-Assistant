@@ -145,6 +145,15 @@ class AnswerSelectionMixin(FormEngineConstants):
     def _should_correct_prefilled_uncached(self, field: DetectedField) -> bool:
         if not field.answered or field.kind in {"file", "password", "checkbox_group"}:
             return False
+        # A LEVEL THE WIDGET MOUNTED WITH IS NOT A LEVEL ANYONE CHOSE.
+        # PeopleForce's language row arrives on its first rung, "Beginner
+        # (A1)"; read as answered, a C1 English went in as A1.
+        if (
+            field.options
+            and self._is_language_proficiency_field(field)
+            and normalize_text(str(field.value or "")) == normalize_text(field.options[0])
+        ):
+            return True
         # Counters and salary inputs often ship with arbitrary UI defaults
         # (Micro1 showed 3 start-days, 1 hour/week and USD 1/hour). A non-empty
         # default is not applicant evidence. Correct only stable profile/policy

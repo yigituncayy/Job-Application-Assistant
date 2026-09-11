@@ -350,6 +350,37 @@
                 }
               };
 
+              // A LIST WITHOUT ARIA IS STILL A LIST.
+              //
+              // PeopleForce (Alpine selectComponentController) renders every
+              // dropdown as a readonly <input> -- pointer-events:none, inside a
+              // clickable wrapper -- with its rows as hidden .item[data-value]
+              // nodes in the same widget: no <select>, no role, no
+              // aria-haspopup. Read as text, the work-authorization box got a
+              // typed "Yes" and the Languages row had no options to pick from.
+              // A readonly box cannot take a typed answer, so a row list in its
+              // own widget is the only way in: it is a select.
+              const rowText = row => clean(
+                row.getAttribute('data-text') || row.getAttribute('title') || row.textContent
+              );
+              const listRowsFor = node => {
+                if (node?.tagName !== 'INPUT' || !node.readOnly) return [];
+                let root = node.parentElement;
+                for (let depth = 0; root && depth < 5; depth += 1, root = root.parentElement) {
+                  // The widget's own filter box is part of the list, not a
+                  // second control.
+                  const others = [...root.querySelectorAll(
+                    'input:not([type="hidden"]):not([type="search"]), textarea, select, '
+                    + '[role="combobox"], [role="radio"], [role="checkbox"]'
+                  )].filter(el => el !== node && visible(el));
+                  if (others.length) return [];
+                  const rows = [...root.querySelectorAll('[data-value]')].filter(row =>
+                    !row.contains(node) && !row.matches('input,select,textarea') && rowText(row));
+                  if (rows.length >= 2) return rows;
+                }
+                return [];
+              };
+
               const geometricLabelFor = node => {
                 try {
                   const nr = node.getBoundingClientRect();
@@ -1005,6 +1036,13 @@
                     ) || [])];
                     if (groupMember || siblings.length <= 1) return true;
                   }
+                  // PeopleForce puts <label class="required"> in the
+                  // question's own block, with the control three wrappers down
+                  // inside a widget -- out of reach of `container`. The block
+                  // owns this control alone, so its label speaks for it.
+                  const block = ownBlockFor(node);
+                  if (block && block !== container
+                      && classMarked(block.querySelector?.('label,legend'))) return true;
                 } catch (_) { /* className may be an SVGAnimatedString */ }
                 // Only inherit a container-level aria-required marker when this
                 // container belongs to a single control. A large ATS row may
@@ -1567,12 +1605,13 @@
                   return datePickerRx.test(classes);
                 })();
 
+                const listRows = looksLikeDateWidget ? [] : listRowsFor(node);
                 let kind = 'text';
                 if (type === 'password') kind = 'password';
                 else if (type === 'file') kind = 'file';
                 else if (node.tagName === 'TEXTAREA' || norm(node.getAttribute('contenteditable')) === 'true' || role === 'textbox') kind = 'textarea';
                 else if (node.tagName === 'SELECT') kind = 'select';
-                else if (role === 'combobox' || hasListbox) kind = 'combobox';
+                else if (role === 'combobox' || hasListbox || listRows.length) kind = 'combobox';
                 else if (type === 'checkbox' || role === 'checkbox') kind = 'checkbox';
 
                 // Strong DOM/semantic types MUST win before every numeric
@@ -1653,6 +1692,11 @@
                   }
                 } else if (kind === 'combobox') {
                   value = selectedValueFor(node, container) || committedChipsFor(node);
+                  if (listRows.length) {
+                    options = [...new Set(
+                      listRows.map(rowText).filter(text => text && !isPlaceholder(text))
+                    )];
+                  }
                 } else {
                   value = clean(node.value || node.innerText);
                   if (!value) value = committedChipsFor(node);

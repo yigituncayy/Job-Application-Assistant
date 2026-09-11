@@ -9,6 +9,7 @@ from .intent_history import (
 )
 from .intent_legal import (
     _asks_whether_a_permit_is_needed,
+    _asks_work_authorization,
     _own_high_confidence_intent,
 )
 from .option_matching import (
@@ -257,19 +258,9 @@ def classify_intent(
 
     if _contains_any(text, ("citizenship employment eligibility", "employment eligibility")):
         return "WORK_AUTHORIZATION"
-    if _contains_any(text, (
-        "legally authorized to work", "legally authorised to work",
-        "authorized to work", "authorised to work", "eligible to work",
-        "right to work", "work permit", "work authorization", "work authorisation",
-        "wettelijk bevoegd", "arbeitserlaubnis", "arbeitsberechtigung",
-        # North American wordings. An American or Canadian form rarely says
-        # "authorized to work" -- it asks whether you are entitled to work, or
-        # whether you are a citizen or permanent resident. Both are the same
-        # question, and both are answered No from the same policy fact.
-        "legally entitled to work", "entitled to work", "entitlement to work", "legal right to work",
-        "lawfully authorized to work", "legally able to work",
-        "permanent resident", "citizen or permanent resident",
-    )) and not _contains_any(text, ("sponsor", "visa sponsorship", "sponsorship")):
+    if _asks_work_authorization(text) and not _contains_any(
+        text, ("sponsor", "visa sponsorship", "sponsorship"),
+    ):
         return "WORK_AUTHORIZATION"
 
     if _contains_any(text, (

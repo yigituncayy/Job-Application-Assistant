@@ -178,19 +178,31 @@ class ExperienceFloorTests(unittest.TestCase):
         self.assertEqual(MIN_REPORTED_EXPERIENCE_YEARS, 3.0)
 
     def test_floor_is_applied_to_the_policy_value(self) -> None:
-        # The intent policies moved out of form_agent_v2 into policy_* modules;
-        # EXPERIENCE_YEARS landed in policy_background. form_agent_v2 still
-        # re-exports the constant, which is what the sibling test pins.
-        import app.external.local_engine.ai.policy_background as agent
-        source = Path(agent.__file__).read_text(encoding="utf-8")
-        block = source[source.index('if intent == "EXPERIENCE_YEARS":'):][:2000]
-        self.assertIn("years = max(years, MIN_REPORTED_EXPERIENCE_YEARS)", block)
-        # The floor must be applied BEFORE the threshold comparison, otherwise
-        # "do you have at least 3 years?" and "how many years?" disagree.
-        self.assertLess(
-            block.index("years = max(years, MIN_REPORTED_EXPERIENCE_YEARS)"),
-            block.index("yes=years >= threshold"),
-        )
+        from app.external.local_engine.ai.form_agent_v2 import policy_action
+
+        # Exercise the policy, including both sources of experience. The
+        # reported number and the screening threshold must agree.
+        for facts in (
+            {"skills_years": {"linux": 1}},
+            {"total_years_experience": 2},
+        ):
+            with self.subTest(facts=facts):
+                number = policy_action(
+                    "EXPERIENCE_YEARS", facts=facts, kind="number",
+                    options=[], applicant={}, job={},
+                    question="How many years of Linux experience do you have?",
+                )
+                self.assertIsNotNone(number)
+                self.assertEqual(number["action"], "fill_number")
+                self.assertEqual(float(number["value"]), 3.0)
+                for threshold, expected in ((3, "Yes"), (4, "No")):
+                    answer = policy_action(
+                        "EXPERIENCE_YEARS", facts=facts, kind="radio",
+                        options=["Yes", "No"], applicant={}, job={},
+                        question=f"Do you have at least {threshold} years of Linux experience?",
+                    )
+                    self.assertIsNotNone(answer)
+                    self.assertEqual(answer["value"], expected)
 
 class DialControlKindTests(unittest.TestCase):
     """The dial half of a phone widget is not always a <select>."""
@@ -204,6 +216,17 @@ class DialControlKindTests(unittest.TestCase):
             key="k", fingerprint="fp", kind=kind, label=lab, context_text=ctx))
 
     PHONE_CTX = "Phone number Code Phone number"
+
+    def test_coveto_academic_title_is_not_a_phone_abbreviation(self):
+        from app.external.local_engine.form_engine import FormEngine
+
+        self.assertEqual(FormEngine._repair_extracted_label(
+            "Titel", kind="text", semantic_hint="bw_titel bw_titel honorific-prefix Titel",
+            context="Titel",
+        ), "Titel")
+        self.assertEqual(FormEngine._repair_extracted_label(
+            "", kind="text", semantic_hint="contact_tel", context="",
+        ), "Phone Number")
 
     def test_numeric_code_box_is_recognised(self):
         # skeeled renders Code* as a spinner input; the old select-only gate
@@ -404,7 +427,8 @@ class FrameworkWrapperTests(unittest.TestCase):
         import threading
         js = (ROOT / "app" / "external" / "local_engine" / "js"
               / "extract_fields.js").read_text(encoding="utf-8")
-        self.assertTrue(js.strip().startswith("() =>"))
+        from app.external.local_engine.action_words import application_send_alternation
+        from app.external.local_engine.probe import deep_script
 
         box = {}
 
@@ -418,7 +442,11 @@ class FrameworkWrapperTests(unittest.TestCase):
                     return
                 page = browser.new_page()
                 page.set_content(self.HTML, wait_until="domcontentloaded")
-                box["rows"] = page.evaluate(js)
+                # Same prelude and vocabulary as shipped extraction.
+                box["rows"] = page.evaluate(
+                    deep_script(js.strip().rstrip(";")),
+                    {"sends": application_send_alternation()},
+                )
                 box["map"] = page.evaluate(
                     """() => { const o={}; document.querySelectorAll('[data-eaa-field]')
                        .forEach(e=>{o[e.getAttribute('data-eaa-field')]=e.tagName.toLowerCase();});

@@ -86,16 +86,21 @@ class RepeatableSectionMixin(FormEngineConstants):
         rows.sort(key=strength)
         return rows
 
-    @staticmethod
-    def _is_language_name_field(field: DetectedField) -> bool:
+    @classmethod
+    def _is_language_name_field(cls, field: DetectedField) -> bool:
+        if field.kind not in STRUCTURED_KINDS:
+            return False
         label = normalize_text(field.label)
-        return (
-            field.kind in STRUCTURED_KINDS
-            and label in {
-                "language", "language name", "spoken language", "language spoken",
-                "sprache", "taal",
-            }
-        )
+        if label in {
+            "language", "languages", "language name", "spoken language",
+            "language spoken", "sprache", "taal",
+        }:
+            return True
+        # THE LIST SAYS WHAT THE CONTROL IS. PeopleForce's row select has no
+        # label of its own -- only "-- Select --" -- and borrows whatever text
+        # sits nearest; a list of 185 language names cannot be anything else.
+        options = {normalize_text(option) for option in field.options or []}
+        return "english" in options and bool(options & cls._LANGUAGE_ONLY_NAMES)
 
     @classmethod
     def _is_language_proficiency_field(cls, field: DetectedField) -> bool:
@@ -110,7 +115,17 @@ class RepeatableSectionMixin(FormEngineConstants):
         # A bare skill name is only a language column INSIDE a language row.
         # "Overall" and "Reading" are ordinary words; the caller checks that a
         # Language control precedes this one before trusting the match.
-        return label in cls._LANGUAGE_SKILL_LABELS
+        if label in cls._LANGUAGE_SKILL_LABELS:
+            return True
+        # A CEFR scale is a level column whatever it is labelled -- PeopleForce's
+        # borrowed the Resume hint "Allowed formats: .doc, .docx". The caller
+        # still demands a Language control before it.
+        options = [normalize_text(option) for option in field.options or []]
+        rungs = sum(
+            1 for option in options
+            if re.search(r"\b[abc][12]\b|beginner|elementary|intermediate|advanced|fluent|native|proficient", option)
+        )
+        return len(options) >= 3 and rungs * 2 >= len(options) and rungs >= 3
 
     @staticmethod
     def _is_language_fluent_flag_field(field: DetectedField) -> bool:
@@ -614,11 +629,18 @@ class RepeatableSectionMixin(FormEngineConstants):
             ))
         except Exception:
             marked = False
+        selector = '[data-eaa-repeat-add="language"]'
+        # A row built from a readonly Alpine select (PeopleForce) has no
+        # select/combobox node for the anchor pass to stand on; the section's
+        # own heading still owns its Add.
+        if not marked and self._mark_section_add_button("languages"):
+            marked = True
+            selector = '[data-eaa-repeat-add="languages"]'
         if not marked:
             return False
         self._repeatable_expand_attempts["languages"] = self._repeatable_expand_attempts.get("languages", 0) + 1
         try:
-            button = self._scope.locator('[data-eaa-repeat-add="language"]').first
+            button = self._scope.locator(selector).first
             if not button.count() or not button.is_visible() or not button.is_enabled():
                 return False
             button.click(force=True, timeout=1200)

@@ -158,6 +158,24 @@ def test_a_prefilled_legal_answer_that_contradicts_policy_is_corrected():
     )
 
 
+@pytest.mark.parametrize(
+    "label, intent",
+    [
+        # NAGA (PeopleForce, Bucharest) asked it this way. Neither phrase list
+        # had "authorization to work", the model got it and said Yes.
+        ("Do you have current authorization to work in the location where "
+         "this role is based?", "WORK_AUTHORIZATION"),
+        ("Do you have permission to work in the UK?", "WORK_AUTHORIZATION"),
+        # Needing it is the other question, and is answered Yes.
+        ("Will you need authorization to work in Germany?", "VISA_SPONSORSHIP"),
+    ],
+)
+def test_holding_versus_needing_work_authorization(label, intent):
+    from app.external.local_engine.ai.intent_classification import classify_intent
+
+    assert classify_intent(label, "", kind="combobox", options=["Yes", "No"]) == intent
+
+
 # ---------------------------------------------------------------------------
 # A value read from a control that is no longer this field
 # ---------------------------------------------------------------------------

@@ -165,6 +165,13 @@ class FormEngineConstants:
         "okuma", "yazma", "konusma", "anlama",
     })
 
+    #: Names only a LANGUAGE list carries. A nationality list shares
+    #: "German" and "French" with it but says "Arab", "Indian", "Kenyan".
+    _LANGUAGE_ONLY_NAMES: frozenset[str] = frozenset({
+        "arabic", "hindi", "swahili", "urdu", "bengali", "tagalog",
+        "esperanto", "latin", "mandarin", "afrikaans",
+    })
+
     #: Which half of a split date a control is, from its own label.
     _DATE_SECTION_WORDS: dict[str, tuple[str, ...]] = {
         "month": ("month", "mm", "monat", "mois", "mese", "mes", "maand", "ay"),
