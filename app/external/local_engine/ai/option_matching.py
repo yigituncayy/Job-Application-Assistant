@@ -7,6 +7,7 @@ from app.country_pay import COUNTRY_ALIASES as _EUROPE_COUNTRY_ALIASES
 from app.country_pay import hourly_from_annual as _hourly_from_annual
 from app.country_pay import monthly_from_annual as _monthly_from_annual
 from .semantic_base import (
+    _NO_WORDS,
     _contains_any,
     _text,
     find_option,
@@ -21,6 +22,11 @@ _NEGATION_RX = re.compile(
 
 def _is_negative_phrase(normalized: str) -> bool:
     """True when a normalized label denies rather than affirms."""
+    # A bare "Nee" / "Nein" / "Hayir" is the negative row of a yes/no list.
+    # Without this the polarity guard below refused every non-English No, and
+    # the work-authorisation question on a Dutch form reached a model instead.
+    if normalized in _NO_WORDS:
+        return True
     return bool(_NEGATION_RX.search(normalized))
 
 

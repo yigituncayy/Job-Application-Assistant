@@ -4,7 +4,12 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any, TYPE_CHECKING
 from .... import obs
-from ..ai.form_agent_v2 import STRUCTURED_KINDS, classify_intent, semantic_compatible, not_applicable_option
+from ..ai.form_agent_v2 import (
+    STRUCTURED_KINDS, classify_intent, semantic_compatible, not_applicable_option,
+    _asks_whether_a_permit_is_needed, answer_claims_unheld_citizenship,
+    is_affirmative_answer,
+)
+from ..ai.semantic_guard import plan_from_profile_object
 from ..exceptions import ManualCheckpoint
 from ..models import DetectedField
 from ..utils import find_option, normalize_text, stable_hash
@@ -19,6 +24,80 @@ class AnswerDecision:
     answer: str
     metadata: dict[str, Any]
     from_ai: bool
+
+
+def _applicant_citizenship(engine: FormEngine) -> str:
+    personal = dict((engine.profile_data or {}).get("personal") or {})
+    personal.update(dict(getattr(engine.answer_engine.profile, "personal", {}) or {}))
+    return str(personal.get("country_citizenship") or personal.get("citizenship") or "").strip()
+
+
+def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) -> str:
+    """Name the untrue statement this answer would make, or "".
+
+    THE LAST GATE, AND DELIBERATELY THE DUMBEST ONE. It knows nothing about
+    which layer produced the answer: policy, local memory, a model or a
+    learned row all arrive here, and a legal claim is read from the sentence
+    it would be attached to. The live failure it exists for:
+
+        "This role requires EU/German citizenship (EU/German passport
+         required - a work or residence permit does not qualify). Do you meet
+         this requirement?"   -> Yes
+
+    A permit noun plus a requirement verb made it the sponsorship question,
+    whose honest answer IS Yes -- and the Yes landed on a citizenship claim.
+    A classifier fix alone would leave the next wording of it unguarded.
+    """
+    label = str(field.label or "")
+    context = str(field.context_text or "")
+    if answer_claims_unheld_citizenship(
+        label, context, answer, citizenship=_applicant_citizenship(engine),
+    ):
+        return "citizenship/passport the applicant does not hold"
+    # The mirror image: denying a permit he does need. "Do you require
+    # sponsorship?" -> No is the same lie told backwards.
+    if _asks_whether_a_permit_is_needed(label) and not is_affirmative_answer(answer):
+        intent = classify_intent(
+            label, context, kind=field.kind, options=list(field.options or []),
+        )
+        if intent == "VISA_SPONSORSHIP":
+            plan = plan_from_profile_object(
+                intent, options=list(field.options or []),
+                profile=engine.answer_engine.profile, job=engine.job,
+                required=field.required, question=label,
+                profile_data=dict(engine.profile_data or {}), kind=field.kind,
+            )
+            expected = str((plan or {}).get("value") or "").strip()
+            if expected and is_affirmative_answer(expected) and normalize_text(expected) != normalize_text(answer):
+                return "no permit needed, when sponsorship is required"
+    return ""
+
+
+def _truthful_replacement(engine: FormEngine, field: DetectedField) -> str:
+    """The policy's own answer for this question, when it has one."""
+    question = str(field.label or "")
+    intent = classify_intent(
+        field.label, field.context_text, kind=field.kind,
+        options=list(field.options or []),
+    )
+    if intent in {"UNKNOWN", ""}:
+        return ""
+    try:
+        plan = plan_from_profile_object(
+            intent, options=list(field.options or []),
+            profile=engine.answer_engine.profile, job=engine.job,
+            required=field.required, question=question,
+            profile_data=dict(engine.profile_data or {}), kind=field.kind,
+        )
+        answer = engine._agent_plan_answer(plan, field) if plan else None
+    except Exception as exc:  # noqa: BLE001 - the veto must not raise
+        obs.swallowed(exc, "truthful_replacement")
+        return ""
+    if not answer:
+        return ""
+    if _false_legal_claim(engine, field, str(answer)):
+        return ""
+    return str(answer)
 
 
 def choose_answer(engine: FormEngine, field: DetectedField,
@@ -385,4 +464,31 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         chosen = (field, str(answer))
 
     selected_field, answer = chosen
+    untrue = _false_legal_claim(engine, selected_field, str(answer))
+    if untrue:
+        obs.event(
+            "answer.false_legal_claim_blocked",
+            level="WARNING",
+            label=str(selected_field.label or "")[:160],
+            value=str(answer)[:80],
+            source=str(chosen_meta.get("source") or ""),
+            intent=str(chosen_meta.get("intent") or ""),
+            reason=untrue,
+        )
+        print(
+            f"      [TRUTH-GUARD] refused {str(answer)[:40]!r} on "
+            f"{str(selected_field.label or '')[:80]}: {untrue}"
+        )
+        answer = _truthful_replacement(engine, selected_field)
+        if not answer:
+            raise ManualCheckpoint(
+                "Hukuki soruya dogru cevap secilemedi, yanlis beyan engellendi: "
+                f"{selected_field.label}",
+                code="false_legal_claim",
+                recoverable=True,
+            )
+        chosen_meta = dict(chosen_meta)
+        chosen_meta["source"] = "TRUTH_GUARD"
+        chosen_from_ai = False
+        print(f"      [TRUTH-GUARD] corrected to {answer[:60]}")
     return AnswerDecision(selected_field, answer, chosen_meta, chosen_from_ai)

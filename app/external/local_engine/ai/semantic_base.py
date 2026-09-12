@@ -20,6 +20,23 @@ def normalize_text(value: Any) -> str:
     return re.sub(r"\s+", " ", raw).strip()
 
 
+#: A BARE YES/NO ANSWERS A BARE YES/NO, IN ANY LANGUAGE.
+#:
+#: The policy layer speaks English, so on a French Workday page its "No" met
+#: ["Oui", "Non"] and matched nothing: the work-authorisation question fell
+#: through to a model, which answered Oui. These sets are consulted only when
+#: the OPTION is itself a bare boolean word, so the rule that "No" may not
+#: match "...no need to for work permit" is untouched.
+_YES_WORDS: frozenset[str] = frozenset({
+    "yes", "y", "true", "1", "evet", "ja", "jah", "oui", "si", "sim", "ano",
+    "tak", "da", "igen", "kylla", "ναι", "да",
+})
+_NO_WORDS: frozenset[str] = frozenset({
+    "no", "n", "false", "0", "hayir", "nee", "nein", "non", "nao", "nie",
+    "ne", "ei", "nej", "nei", "nem", "nu", "οχι", "не",
+})
+
+
 def find_option(value: str, options: Iterable[str]) -> str | None:
     """Conservative option matcher: exact normalized match before containment."""
     wanted = normalize_text(value)
@@ -29,6 +46,14 @@ def find_option(value: str, options: Iterable[str]) -> str | None:
     for norm, original in pairs:
         if norm == wanted:
             return original
+    if wanted in _YES_WORDS or wanted in _NO_WORDS:
+        target = _YES_WORDS if wanted in _YES_WORDS else _NO_WORDS
+        bare = [original for norm, original in pairs if norm in target]
+        # One unambiguous bare row only. Two would be the list disagreeing
+        # with itself, and declining sends the question on.
+        if len(bare) == 1:
+            return bare[0]
+
     # Containment is useful for forms such as "Turkey (+90)" but avoid tiny
     # aliases (e.g. No/Ne) accidentally matching unrelated long labels.
     if len(wanted) >= 4:
@@ -47,6 +72,7 @@ STRUCTURED_KINDS = {"select", "combobox", "radio", "checkbox", "checkbox_group"}
 _BOOL_INTENTS = {
     "WORK_AUTHORIZATION",
     "VISA_SPONSORSHIP",
+    "CITIZENSHIP_REQUIREMENT",
     "FUTURE_OPPORTUNITIES_CONSENT",
     "MARKETING_CONSENT",
     "FORMER_EMPLOYEE",
@@ -134,3 +160,21 @@ def _contains_any(text: str, needles: Iterable[str]) -> bool:
 def _norm_kind(kind: Any) -> str:
     """Kind strings arrive as 'file', 'File', 'input/file' depending on caller."""
     return str(kind or "").strip().casefold()
+
+
+#: A yes/no token in the languages these forms speak. Several modules kept
+#: their own copy; a bare boolean is a shape question, not a vocabulary one.
+BOOLEAN_ATOMS = frozenset({
+    "yes", "no", "true", "false", "evet", "hayir", "ja", "nein", "nee", "nej",
+    "oui", "non", "si", "sim", "nao", "tak", "da", "ne", "kylla", "ei",
+})
+
+
+def is_bare_boolean(value: Any) -> bool:
+    """The answer says only yes or no - nothing an explanation box can use.
+
+    "Yes, I am authorized" is not bare: it is a sentence. "Yes." and "No" are,
+    and so are their localized spellings.
+    """
+    norm = normalize_text(value)
+    return bool(norm) and norm in BOOLEAN_ATOMS

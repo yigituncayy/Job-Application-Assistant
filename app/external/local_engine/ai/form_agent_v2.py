@@ -38,6 +38,11 @@ from .intent_legal import (
     _asks_whether_a_permit_is_needed,
     _claims_free_movement,
     _own_high_confidence_intent,
+    answer_claims_unheld_citizenship,
+    asks_citizenship_requirement,
+    citizenship_meets_requirement,
+    is_affirmative_answer,
+    required_citizenship_tokens,
 )
 from .intent_profile import (
     _own_profile_intent,

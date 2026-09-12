@@ -359,7 +359,8 @@ def _field_manifest(manifest: dict[str, Any], index: int) -> dict[str, Any]:
 #: unclassified question is exactly where missing evidence costs an answer.
 _NON_PROFESSIONAL_INTENTS: frozenset[str] = frozenset(
     set(_PROFILE_INTENTS) | set(_COUNTRY_INTENTS) | {
-        "WORK_AUTHORIZATION", "VISA_SPONSORSHIP", "APPLICATION_PRIVACY_CONSENT",
+        "WORK_AUTHORIZATION", "VISA_SPONSORSHIP", "CITIZENSHIP_REQUIREMENT",
+        "APPLICATION_PRIVACY_CONSENT",
         "FUTURE_OPPORTUNITIES_CONSENT", "MARKETING_CONSENT", "CANDIDATE_VISIBILITY",
         "VOLUNTARY_DEMOGRAPHICS", "SENSITIVE_MANUAL", "SIGNATURE_DATE",
         "DATE_OF_BIRTH", "SALUTATION", "NOTIFICATION_METHOD", "NOTIFICATION_LANGUAGE",

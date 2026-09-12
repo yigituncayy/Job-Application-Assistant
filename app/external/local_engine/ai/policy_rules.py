@@ -5,7 +5,10 @@ from typing import Any
 from .option_matching import (
     _fact,
 )
+from .... import obs
+from .intent_classification import asks_for_detail
 from .policy_support import UNHANDLED
+from .semantic_base import _norm_kind, is_bare_boolean
 from .policy_identity import resolve as policy_identity
 from .policy_demographics import resolve as policy_demographics
 from .policy_availability import resolve as policy_availability
@@ -60,5 +63,42 @@ def policy_action(
             residence=residence, citizenship=citizenship,
         )
         if result is not UNHANDLED:
-            return result
+            return None if _bare_boolean_into_explanation(result, options, question, kind) else result
     return None
+
+
+def _bare_boolean_into_explanation(
+    plan: Any, options: list[str], question: str, kind: str,
+) -> bool:
+    """A free-text box that asked for an explanation cannot take "Yes".
+
+    Every policy here answers the legal/record half of a question and writes
+    it as a single token, which is exactly right for a radio pair. A text box
+    that says "please provide a brief explanation" gets the same token and the
+    applicant appears to have answered nothing - or, when the question is
+    compound ("are you based in the Netherlands and authorized to work there?
+    (If you require visa sponsorship ...)"), the opposite of the truth.
+    Declining here is what the years policy already does for the same reason:
+    the field model writes the position AND the explanation behind it.
+
+    Only a bare yes/no is refused. A policy answer that is already a sentence,
+    a date, a number or a chosen option is untouched.
+    """
+    if not isinstance(plan, dict) or options:
+        return False
+    if str(plan.get("action") or "").strip().casefold() != "fill_text":
+        return False
+    if _norm_kind(kind) not in {"", "text", "textarea"}:
+        return False
+    if not is_bare_boolean(plan.get("value")):
+        return False
+    if not asks_for_detail(question):
+        return False
+    obs.event(
+        "answer.policy_declined_for_prose",
+        intent=str(plan.get("intent") or ""),
+        value=str(plan.get("value") or "")[:40],
+        question=str(question or "")[:160],
+        reason="explanation_box_needs_prose",
+    )
+    return True

@@ -690,6 +690,7 @@ class AnswerEngine:
     )
 
     LEGAL_STATUS_MARKERS = (
+        "citizenship", "citizen", "nationality", "passport",
         "authorized to work", "authorised to work", "authorization to work",
         "entitled to work", "right to work", "legally able to work",
         "work permit", "work authorization", "work authorisation",
@@ -808,6 +809,23 @@ class AnswerEngine:
                 str(preset),
                 question,
             )
+            # A PRESET ANSWERS THE QUESTION, NOT THE BOX. The legal presets
+            # produce one word because that is what a yes/no control takes;
+            # typed into "... authorized to work there? (If you require
+            # sponsorship, please provide a brief explanation.)" the same word
+            # answers nothing and, on a compound question, says the opposite
+            # of what the applicant means. The prose routes write it properly.
+            if compatible is not None and self._bare_boolean_in_prose_box(
+                compatible, question, label
+            ):
+                obs.event(
+                    "answer.rejected_preset",
+                    level="WARNING",
+                    label=label,
+                    rejected=compatible,
+                    reason="explanation box needs prose, not a yes/no token",
+                )
+                compatible = None
             if compatible is not None:
                 obs.event(
                     "answer.resolved", source="preset", label=label, answer=compatible
@@ -1387,6 +1405,12 @@ class AnswerEngine:
         if self._contains_any(q, ("driving licence", "driving license", "driver s license", "driver license", "führerschein")):
             return "Yes" if self.profile["driving_license"] else "No"
 
+        # Asked BEFORE both of them: a named citizenship is answered from the
+        # passport he has, never from the permit he needs.
+        citizenship_answer = self._claimed_citizenship_answer(label)
+        if citizenship_answer:
+            return citizenship_answer
+
         # Asked BEFORE work authorization: "do you require a work permit" and
         # "are you authorized to work" share their vocabulary and have
         # opposite answers.
@@ -1854,6 +1878,11 @@ class AnswerEngine:
             ),
         )
 
+        # Its own bucket: a stored sponsorship Yes must never be replayed onto
+        # a citizenship question.
+        if self._claimed_citizenship_answer(label):
+            return "citizenship_requirement"
+
         if self._asks_whether_a_permit_is_needed(label):
             return "visa_sponsorship"
 
@@ -1900,6 +1929,23 @@ class AnswerEngine:
         if cls._YEAR_THRESHOLD_RX.search(q):
             return False
         return bool(cls._YEAR_COUNT_RX.search(q))
+
+    #: Yes/no in the languages LinkedIn shows this applicant.
+    _BOOLEAN_ATOMS = frozenset({
+        "yes", "no", "true", "false", "evet", "hayir", "ja", "nein", "nee",
+        "oui", "non", "si", "sim", "nao", "tak", "da", "ne",
+    })
+
+    def _bare_boolean_in_prose_box(
+        self, answer: str, question: Question, label: str,
+    ) -> bool:
+        """The box asked for an explanation and the answer is a single token."""
+        if question.options:
+            return False
+        return (
+            normalize_text(answer) in self._BOOLEAN_ATOMS
+            and self._wants_prose(question, label)
+        )
 
     @staticmethod
     def _wants_prose(question: Question, label: str) -> bool:
@@ -2542,6 +2588,94 @@ class AnswerEngine:
         "sponsorship", "work authorization", "work authorisation",
         "arbeitserlaubnis", "werkvergunning", "çalışma izni", "calisma izni",
     )
+
+    #: A CITIZENSHIP IS NOT A PERMIT.
+    #:
+    #: "This role requires EU/German citizenship (EU/German passport required
+    #: -- a work or residence permit does not qualify). Do you meet this
+    #: requirement?" carries a permit noun and a requirement verb, so the
+    #: reader below claimed it and answered its Yes -- and a Yes there says
+    #: the applicant holds an EU passport. The external engine keeps its own
+    #: copy of this rule; neither engine reads the other's.
+    CITIZENSHIP_NOUNS = (
+        "citizen", "citizens", "citizenship", "national", "nationals",
+        "nationality", "passport", "passports", "bürger", "burger",
+        "staatsbürgerschaft", "staatsburgerschaft", "staatsangehörigkeit",
+        "staatsangehorigkeit", "nationaliteit", "nationalité", "nationalite",
+        "ciudadanía", "ciudadania", "cittadinanza", "vatandaş", "vatandas",
+        "vatandaşlık", "vatandaslik", "vatandaşı", "vatandasi", "pasaport",
+    )
+
+    #: The citizenship he holds. Anything else named beside one of the nouns
+    #: above is a citizenship he does not hold.
+    OWN_CITIZENSHIP_WORDS = (
+        "turkish", "türk", "turk", "türkiye", "turkiye", "turkey", "türkische",
+    )
+
+    FOREIGN_CITIZENSHIP_WORDS = (
+        "eu", "e u", "european", "eea", "efta", "schengen", "ab", "avrupa",
+        "german", "germany", "deutsche", "deutscher", "deutschland",
+        "austrian", "austria", "belgian", "belgium", "bulgarian", "croatian",
+        "cypriot", "czech", "danish", "dutch", "netherlands", "nederlandse",
+        "estonian", "finnish", "french", "france", "greek", "hungarian",
+        "irish", "ireland", "italian", "italy", "latvian", "lithuanian",
+        "luxembourgish", "maltese", "polish", "poland", "portuguese",
+        "romanian", "slovak", "slovenian", "spanish", "spain", "swedish",
+        "norwegian", "icelandic", "swiss", "switzerland", "british",
+        "american", "us", "u s", "usa", "united", "canadian", "australian",
+    )
+
+    #: Words that may stand between the nationality and its noun without
+    #: changing the claim ("citizen or permanent resident of the United
+    #: States"). Counting them would push the country out of the window.
+    CITIZENSHIP_FILLERS = (
+        "a", "an", "the", "of", "or", "and", "from", "in", "is", "are", "be",
+        "valid", "current", "your", "my", "this", "that", "with", "hold",
+        "holds", "have", "has", "permanent", "resident", "residency",
+        "die", "der", "das", "eine", "einen", "de", "het", "een",
+    )
+
+    #: A negated citizenship is not a claim: "if you are NOT an EU citizen"
+    #: and "non-EU citizens" both ask the opposite question.
+    CITIZENSHIP_NEGATORS = (
+        "not", "non", "no", "never", "without", "nicht", "kein", "keine",
+        "ohne", "geen", "niet", "değil", "degil", "dışında", "disinda",
+    )
+
+    @classmethod
+    def _claimed_citizenship_answer(cls, label: str) -> str:
+        """"Yes"/"No" for "do you hold <named> citizenship", else "".
+
+        Read before the permit question below, because the two share their
+        vocabulary and have opposite answers.
+        """
+        probe = normalize_text(label).replace("/", " ").replace("-", " ")
+        tokens = probe.split()
+        if not tokens:
+            return ""
+        own_found = False
+        for index, token in enumerate(tokens):
+            if token not in cls.CITIZENSHIP_NOUNS:
+                continue
+            carriers = [
+                i for i, word in enumerate(tokens)
+                if word not in cls.CITIZENSHIP_FILLERS
+            ]
+            window = [i for i in carriers if i < index][-4:] + [
+                i for i in carriers if i > index
+            ][:5]
+            for position in window:
+                word = tokens[position]
+                if word not in cls.OWN_CITIZENSHIP_WORDS and word not in cls.FOREIGN_CITIZENSHIP_WORDS:
+                    continue
+                start = max(0, min(position, index) - 3)
+                if any(t in cls.CITIZENSHIP_NEGATORS for t in tokens[start:min(position, index)]):
+                    continue
+                if word in cls.OWN_CITIZENSHIP_WORDS:
+                    own_found = True
+                else:
+                    return "No"
+        return "Yes" if own_found else ""
 
     @classmethod
     def _asks_whether_a_permit_is_needed(cls, label: str) -> bool:

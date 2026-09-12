@@ -553,3 +553,267 @@ def test_a_placeholder_row_is_not_an_operator_answer():
         label="Have you worked with us before?", kind="combobox", value="--",
     )
     assert FormEngineCore._manual_lock_active(stub, field) is False
+
+
+# ---------------------------------------------------------------------------
+# "This role requires EU/German citizenship ... Do you meet this requirement?"
+# ---------------------------------------------------------------------------
+#
+# Live run, 2026-09-12, a German ATS. The log line was
+#
+#   [FORM-AGENT] policy intent=VISA_SPONSORSHIP action=select_option value=Yes
+#
+# and the Yes went to an employer as a claim to an EU passport. The sentence
+# names a residence permit, so the "do you need a permit" rule classified it,
+# and needing a permit IS answered Yes.
+
+
+GERMAN_CITIZENSHIP_WALL = (
+    "This role requires EU/German citizenship (EU/German passport required "
+    "\u2014 a work or residence permit does not qualify). "
+    "Do you meet this requirement?"
+)
+
+
+def test_a_citizenship_requirement_is_not_the_sponsorship_question():
+    intent, plan = _plan(GERMAN_CITIZENSHIP_WALL, ["Yes", "No"], location="Berlin, Germany")
+    assert intent == "CITIZENSHIP_REQUIREMENT"
+    assert plan is not None
+    assert plan["value"] == "No"
+
+
+@pytest.mark.parametrize(
+    "question, expected",
+    [
+        # Every one of these is answered from the applicant's own passport.
+        ("Are you an EU citizen?", "No"),
+        ("Do you hold an EU/EEA passport?", "No"),
+        ("Do you have German citizenship?", "No"),
+        ("Besitzen Sie die deutsche Staatsb\u00fcrgerschaft?", "No"),
+        ("Are you a citizen of the United States?", "No"),
+        # ...including when it is true. The guard is a fact check, not a
+        # reflex that says No to anything with the word citizenship in it.
+        ("Are you a Turkish citizen?", "Yes"),
+        ("T\u00fcrkiye Cumhuriyeti vatanda\u015f\u0131 m\u0131s\u0131n\u0131z?", "Yes"),
+    ],
+)
+def test_a_named_citizenship_is_checked_against_the_one_he_has(question, expected):
+    _intent, plan = _plan(question, ["Yes", "No"])
+    assert plan is not None
+    assert plan["value"] == expected
+
+
+def test_the_sponsorship_question_still_answers_yes():
+    """The fix must not invert the question it was confused with."""
+    _intent, plan = _plan(
+        "Will you now or in the future require visa sponsorship?", ["Yes", "No"],
+    )
+    assert plan is not None
+    assert plan["value"] == "Yes"
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        # Neither of these asserts a nationality, so neither is this question.
+        "Do you have a valid passport?",
+        "What is your country of citizenship?",
+    ],
+)
+def test_a_passport_question_that_claims_nothing_is_left_alone(question):
+    from app.external.local_engine.ai.intent_legal import asks_citizenship_requirement
+
+    assert asks_citizenship_requirement(question) is False
+
+
+def _guard_engine():
+    from app.external.local_engine.form_engine import FormEngine
+
+    engine = FormEngine.__new__(FormEngine)
+    engine.profile_data = _profile()
+    engine.job = SimpleNamespace(
+        title="IT Support Specialist", company="Springtime",
+        location="Berlin, Germany", description="",
+    )
+    engine.answer_engine = SimpleNamespace(
+        profile=SimpleNamespace(
+            personal=_profile()["personal"],
+            preferences=_profile().get("preferences", {}),
+        )
+    )
+    return engine
+
+
+def _guard_field(label, options=("Yes", "No"), context=""):
+    return SimpleNamespace(
+        label=label, context_text=context, kind="radio", options=list(options),
+        value="", answered=False, valid=True, error="", required=True,
+        fingerprint=label,
+    )
+
+
+@pytest.mark.parametrize(
+    "label, context, answer, blocked",
+    [
+        (GERMAN_CITIZENSHIP_WALL, "", "Yes", True),
+        (GERMAN_CITIZENSHIP_WALL, "", "No", False),
+        # The requirement is often a paragraph above a bare control.
+        ("Do you meet this requirement?",
+         "This position requires German citizenship.", "Yes", True),
+        # A neighbouring citizenship sentence may not veto an unrelated Yes.
+        ("Are you willing to relocate?",
+         "We also hire EU citizens for our Berlin office.", "Yes", False),
+        # An option that states the claim itself, however it was matched.
+        ("Work permit status", "", "EU citizen - no need to for work permit", True),
+        # The same lie told backwards.
+        ("Do you require visa sponsorship in Germany?", "", "No", True),
+        ("Do you require visa sponsorship in Germany?", "", "Yes", False),
+        # True statements are untouched.
+        ("Are you a Turkish citizen?", "", "Yes", False),
+        ("Do you have a valid passport?", "", "Yes", False),
+    ],
+)
+def test_the_truth_guard_reads_the_sentence_the_answer_lands_on(label, context, answer, blocked):
+    """The last gate before a control, blind to which layer produced the answer."""
+    from app.external.local_engine.form_engine.answer_selection import _false_legal_claim
+
+    engine = _guard_engine()
+    field = _guard_field(label, context=context)
+    assert bool(_false_legal_claim(engine, field, answer)) is blocked
+
+
+def test_a_blocked_yes_is_replaced_by_the_truthful_row():
+    from app.external.local_engine.form_engine.answer_selection import _truthful_replacement
+
+    engine = _guard_engine()
+    assert _truthful_replacement(engine, _guard_field(GERMAN_CITIZENSHIP_WALL)) == "No"
+
+
+def test_a_list_with_no_truthful_citizenship_row_is_not_answered():
+    """Declining raises the manual checkpoint; picking the row would lie."""
+    from app.external.local_engine.form_engine.answer_selection import _truthful_replacement
+
+    engine = _guard_engine()
+    field = _guard_field(GERMAN_CITIZENSHIP_WALL, options=["Yes, I am an EU citizen"])
+    assert _truthful_replacement(engine, field) == ""
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        # A NEGATED CITIZENSHIP IS THE OPPOSITE QUESTION, and its honest
+        # answer is Yes. Reading these as claims would refuse the only
+        # truthful answer on the page.
+        "If you are not an EU citizen, will you require sponsorship?",
+        "As a non-EU citizen, do you need a work permit?",
+    ],
+)
+def test_a_negated_citizenship_is_not_a_claim(question):
+    from app.external.local_engine.ai.intent_legal import (
+        answer_claims_unheld_citizenship,
+    )
+
+    assert answer_claims_unheld_citizenship(
+        question, "", "Yes", citizenship="T\u00fcrkiye",
+    ) is False
+
+
+def test_the_truthful_row_is_not_vetoed_as_a_claim():
+    """"I am not an EU citizen" states the fact; only the claim is refused."""
+    from app.external.local_engine.ai.intent_legal import _claims_free_movement
+
+    assert _claims_free_movement("I am not an EU citizen") is False
+    assert _claims_free_movement("I am an EU citizen") is True
+
+
+@pytest.mark.parametrize(
+    "question, expected",
+    [
+        # These forms are not written in English.
+        ("Sind Sie EU-B\u00fcrger?", "No"),
+        ("Besitzen Sie die deutsche Staatsangeh\u00f6rigkeit?", "No"),
+        ("Heeft u de Nederlandse nationaliteit?", "No"),
+        ("AB vatanda\u015f\u0131 m\u0131s\u0131n\u0131z?", "No"),
+        ("T\u00fcrkiye Cumhuriyeti vatanda\u015f\u0131 m\u0131s\u0131n\u0131z?", "Yes"),
+    ],
+)
+def test_a_citizenship_question_is_read_in_its_own_language(question, expected):
+    _intent, plan = _plan(question, ["Yes", "No"])
+    assert plan is not None
+    assert plan["value"] == expected
+
+
+# ---------------------------------------------------------------------------
+# The Easy Apply engine carries its own copy of the same rule
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "question, expected",
+    [
+        (GERMAN_CITIZENSHIP_WALL, "No"),
+        ("Are you an EU citizen?", "No"),
+        ("Are you a citizen or permanent resident of the United States?", "No"),
+        ("Are you a Turkish citizen?", "Yes"),
+        # Not this question: no nationality is named, or it is negated.
+        ("Do you have a valid passport?", ""),
+        ("What is your country of citizenship?", ""),
+        ("Do you require visa sponsorship?", ""),
+        ("If you are not an EU citizen, do you require sponsorship?", ""),
+    ],
+)
+def test_easy_apply_reads_a_citizenship_before_a_permit(question, expected):
+    from app.answer_engine import AnswerEngine
+
+    assert AnswerEngine._claimed_citizenship_answer(question) == expected
+
+
+def test_easy_apply_files_a_citizenship_under_its_own_memory_key():
+    """A stored sponsorship Yes must never be replayed onto this question."""
+    from app.answer_engine import AnswerEngine
+
+    engine = AnswerEngine.__new__(AnswerEngine)
+    assert engine._semantic_key(GERMAN_CITIZENSHIP_WALL) == "citizenship_requirement"
+    assert engine._semantic_key("Do you require visa sponsorship?") == "visa_sponsorship"
+
+
+# ---------------------------------------------------------------------------
+# The same questions, in the language the form is written in
+# ---------------------------------------------------------------------------
+#
+# Live French Workday page (Concentrix, Boulogne-Billancourt), read through
+# CDP while it stood already filled: "Etes-vous legalement autorise a
+# travailler dans ce pays ?" answered **Oui**. No legal phrase list had the
+# French wording, so the lexicon classified it from the word "pays" and it
+# became a country question that a model then answered.
+
+
+@pytest.mark.parametrize(
+    "question, intent, answer",
+    [
+        ("Êtes-vous légalement autorisé à travailler dans ce pays ?",
+         "WORK_AUTHORIZATION", "Non"),
+        ("Avez-vous besoin aujourd'hui ou à l'avenir d'un parrainage pour "
+         "continuer à travailler dans ce pays ?", "VISA_SPONSORSHIP", "Oui"),
+        ("Bent u wettelijk bevoegd om in dit land te werken?",
+         "WORK_AUTHORIZATION", "Nee"),
+        ("¿Está legalmente autorizado a trabajar en este país?",
+         "WORK_AUTHORIZATION", "No"),
+    ],
+)
+def test_a_legal_question_is_not_a_country_question(question, intent, answer):
+    options = {"Non": ["Oui", "Non"], "Oui": ["Oui", "Non"],
+               "Nee": ["Ja", "Nee"], "No": ["Sí", "No"]}[answer]
+    got_intent, plan = _plan(question, options, location="Boulogne-Billancourt, France")
+    assert got_intent == intent
+    assert plan is not None
+    assert plan["value"] == answer
+
+
+def test_a_bare_yes_no_still_refuses_a_sentence_that_contains_the_word():
+    """The multilingual rung matches bare rows only."""
+    from app.external.local_engine.ai.semantic_base import find_option
+
+    assert find_option("No", ["Oui", "Non"]) == "Non"
+    assert find_option("Yes", ["Ja", "Nein"]) == "Ja"
+    assert find_option("No", AUSTRIAN_PERMIT_OPTIONS) is None

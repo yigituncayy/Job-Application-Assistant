@@ -145,6 +145,11 @@ _OPEN_ENDED_MARKERS = (
     "please provide details", "provide details", "please detail",
     "in what capacity", "what was your role", "briefly describe",
     "let us know", "share your", "your thoughts", "comments",
+    # "Please provide a brief explanation" does not contain "explain" -
+    # explanation is spelled with an n - so a one-line box asking for the
+    # reason was answered with a bare token.
+    "explanation", "please clarify", "please justify", "if applicable, please",
+    "please share", "more detail", "further detail",
 )
 
 

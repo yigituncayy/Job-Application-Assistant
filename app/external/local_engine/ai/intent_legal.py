@@ -17,6 +17,7 @@ from .option_matching import (
     looks_like_salutation_options,
 )
 from .semantic_base import (
+    _contains_any,
     normalize_text,
 )
 
@@ -45,6 +46,26 @@ _FREE_MOVEMENT_CLAIMS: tuple[str, ...] = (
 )
 
 
+#: A NEGATED CLAIM IS NOT A CLAIM.
+#:
+#: "If you are NOT an EU citizen, do you require sponsorship?" is answered Yes,
+#: and the row "I am not an EU citizen" is the truthful one. Reading either as
+#: a claim to EU citizenship would refuse the only honest answer on the page --
+#: the mirror image of the failure this whole section exists for.
+_NEGATORS: frozenset[str] = frozenset({
+    "not", "non", "no", "never", "without", "neither", "nor", "lack", "lacks",
+    "don", "dont", "doesn", "didn", "isn", "aren", "haven", "hasn", "cannot",
+    "cant", "nicht", "kein", "keine", "keinen", "ohne", "geen", "niet", "zonder",
+    "sin", "senza", "bez", "degil", "degilim", "yok", "disinda", "haric",
+})
+
+
+def _negated_before(tokens: list[str], position: int, reach: int = 3) -> bool:
+    """True when a negation stands close enough in front to cancel the claim."""
+    start = max(0, position - reach)
+    return any(token in _NEGATORS for token in tokens[start:position])
+
+
 def _claims_free_movement(option: str) -> bool:
     """True when an option asserts a right to work that does not exist here."""
     probe = normalize_text(option)
@@ -52,7 +73,290 @@ def _claims_free_movement(option: str) -> bool:
         return False
     if "non eu" in probe or "non eea" in probe or "third country" in probe:
         return False
-    return any(normalize_text(claim) in probe for claim in _FREE_MOVEMENT_CLAIMS)
+    tokens = probe.split()
+    for claim in _FREE_MOVEMENT_CLAIMS:
+        needle = normalize_text(claim)
+        if not needle or needle not in probe:
+            continue
+        head = needle.split()[0]
+        positions = [i for i, token in enumerate(tokens) if token == head]
+        # A claim the sentence denies ("I am not an EU citizen") says the
+        # opposite of the row this veto exists to reject.
+        if positions and all(_negated_before(tokens, index) for index in positions):
+            continue
+        return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# "This role requires EU/German citizenship. Do you meet this requirement?"
+# ---------------------------------------------------------------------------
+#
+# Answered **Yes** on a live German form. The sentence names a residence
+# permit, so `_asks_whether_a_permit_is_needed` read it as the sponsorship
+# question -- and sponsorship IS truthfully answered Yes -- so the bot claimed
+# an EU passport it does not hold. One wording, two opposite questions:
+#
+#     "Do you NEED a permit / sponsorship?"   -> Yes  (VISA_SPONSORSHIP)
+#     "Do you HOLD EU/German citizenship?"    -> No   (CITIZENSHIP_REQUIREMENT)
+#
+# What a Yes would ASSERT is the only thing that separates them, so the
+# sentence is read for the status it claims and that claim is checked against
+# the applicant's own citizenship. This is not keyword polarity: the same
+# table answers Yes to "Are you a Turkish citizen?".
+
+#: Nationality word -> country key. Both directions of one fact: the sentence
+#: says "German citizenship", the profile says "Turkiye".
+_NATIONALITY_WORDS: dict[str, str] = {
+    "turkish": "turkiye", "turk": "turkiye", "turkiye": "turkiye", "turkey": "turkiye",
+    "turkische": "turkiye", "turkischer": "turkiye",
+    "german": "germany", "germany": "germany", "deutsche": "germany",
+    "deutscher": "germany", "deutsches": "germany", "deutschland": "germany",
+    "austrian": "austria", "austria": "austria", "osterreich": "austria",
+    "osterreichische": "austria",
+    "belgian": "belgium", "belgium": "belgium", "belgische": "belgium",
+    "bulgarian": "bulgaria", "bulgaria": "bulgaria",
+    "croatian": "croatia", "croatia": "croatia",
+    "cypriot": "cyprus", "cyprus": "cyprus",
+    "czech": "czechia", "czechia": "czechia",
+    "danish": "denmark", "denmark": "denmark",
+    "dutch": "netherlands", "netherlands": "netherlands", "nederlandse": "netherlands",
+    "holland": "netherlands",
+    "estonian": "estonia", "estonia": "estonia",
+    "finnish": "finland", "finland": "finland",
+    "french": "france", "france": "france", "francaise": "france",
+    "greek": "greece", "greece": "greece",
+    "hungarian": "hungary", "hungary": "hungary",
+    "irish": "ireland", "ireland": "ireland",
+    "italian": "italy", "italy": "italy", "italiana": "italy",
+    "latvian": "latvia", "latvia": "latvia",
+    "lithuanian": "lithuania", "lithuania": "lithuania",
+    "luxembourgish": "luxembourg", "luxembourg": "luxembourg",
+    "maltese": "malta", "malta": "malta",
+    "polish": "poland", "poland": "poland",
+    "portuguese": "portugal", "portugal": "portugal",
+    "romanian": "romania", "romania": "romania",
+    "slovak": "slovakia", "slovakia": "slovakia",
+    "slovenian": "slovenia", "slovenia": "slovenia",
+    "spanish": "spain", "spain": "spain", "espanola": "spain",
+    "swedish": "sweden", "sweden": "sweden",
+    "norwegian": "norway", "norway": "norway",
+    "icelandic": "iceland", "iceland": "iceland",
+    "liechtenstein": "liechtenstein",
+    "swiss": "switzerland", "switzerland": "switzerland", "schweizer": "switzerland",
+    "british": "united kingdom", "britain": "united kingdom",
+    "great britain": "united kingdom", "united kingdom": "united kingdom",
+    "uk": "united kingdom",
+    "american": "united states", "united states": "united states",
+    "united states of america": "united states", "usa": "united states",
+    "u s": "united states", "us": "united states",
+    "canadian": "canada", "canada": "canada",
+    "australian": "australia", "australia": "australia",
+    "new zealand": "new zealand",
+    "indian": "india", "india": "india",
+    "ukrainian": "ukraine", "ukraine": "ukraine",
+    "serbian": "serbia", "serbia": "serbia",
+    "albanian": "albania", "albania": "albania",
+}
+
+_EU_MEMBERS: frozenset[str] = frozenset({
+    "austria", "belgium", "bulgaria", "croatia", "cyprus", "czechia", "denmark",
+    "estonia", "finland", "france", "germany", "greece", "hungary", "ireland",
+    "italy", "latvia", "lithuania", "luxembourg", "malta", "netherlands",
+    "poland", "portugal", "romania", "slovakia", "slovenia", "spain", "sweden",
+})
+
+_EEA_MEMBERS: frozenset[str] = _EU_MEMBERS | {"norway", "iceland", "liechtenstein"}
+
+#: Supranational requirements are met by membership, not by spelling: "EU
+#: citizenship" is satisfied by an Irish passport and never by a Turkish one.
+_CITIZENSHIP_GROUPS: dict[str, frozenset[str]] = {
+    "eu": _EU_MEMBERS,
+    "e u": _EU_MEMBERS,
+    "european union": _EU_MEMBERS,
+    "european": _EU_MEMBERS,
+    "eea": _EEA_MEMBERS,
+    "eu eea": _EEA_MEMBERS,
+    # Turkish forms write the union as AB ("Avrupa Birliği").
+    "ab": _EU_MEMBERS,
+    "avrupa birligi": _EU_MEMBERS,
+    "efta": frozenset({"norway", "iceland", "liechtenstein", "switzerland"}),
+    "schengen": _EEA_MEMBERS | {"switzerland"},
+}
+
+#: The nouns that turn a country word into a claim about the person. A country
+#: standing alone ("Where do you live?") is not one.
+_STATUS_NOUNS: frozenset[str] = frozenset({
+    "citizen", "citizens", "citizenship", "citizenships",
+    "national", "nationals", "nationality", "nationalities",
+    "passport", "passports",
+    # The same nouns in the languages these forms are written in.
+    "staatsburgerschaft", "staatsangehorigkeit", "staatsburger", "staatsangehoriger",
+    "reisepass", "nationalite", "ressortissant", "ressortissante", "passeport",
+    "nationaliteit", "staatsburgerschap", "paspoort", "ciudadania", "ciudadano",
+    "nacionalidad", "pasaporte", "cittadinanza", "cittadino", "nazionalita",
+    "passaporto", "vatandas", "vatandasi", "vatandaslik", "vatandasligi",
+    "pasaport", "obywatelstwo", "medborgarskap", "statsborgerskap",
+    # "EU-Bürger" / "Unionsbürgerin" / "EU-burger" is the word these forms
+    # actually use, and it is a status noun exactly like "citizen".
+    "burger", "burgerin", "burgern", "unionsburger", "unionsburgerin",
+    "staatsburgerin", "eu burger",
+})
+
+#: Words that may stand between the nationality and its noun without changing
+#: the claim ("citizen of the EU", "a valid German passport").
+_CLAIM_FILLERS: frozenset[str] = frozenset({
+    "a", "an", "the", "of", "or", "and", "from", "in", "is", "are", "be", "been",
+    "valid", "current", "your", "my", "their", "his", "her", "its", "this",
+    "that", "with", "hold", "holds", "holding", "have", "has", "having",
+    "either", "both", "full", "eine", "einen", "der", "die", "das", "ein",
+    "gultige", "gultigen", "een", "geldig", "geldige", "un", "une", "le", "la",
+})
+
+
+def _country_key(value: str) -> str:
+    """Normalize a country/nationality word to the key both tables use."""
+    probe = normalize_text(value)
+    if not probe:
+        return ""
+    return _NATIONALITY_WORDS.get(probe, probe)
+
+
+def _claim_key(phrase: str) -> str:
+    """The country or group this word names, or "" when it names neither."""
+    if phrase in _CITIZENSHIP_GROUPS:
+        return phrase
+    return _NATIONALITY_WORDS.get(phrase, "")
+
+
+def required_citizenship_tokens(text: str) -> set[str]:
+    """Citizenships the sentence requires, as country or group keys.
+
+    Empty when the sentence names no status ("Do you have a valid passport?"
+    asserts no nationality) or names one without a nationality ("What is your
+    country of citizenship?" asks for a country, it does not claim one).
+    """
+    probe = normalize_text(text)
+    if not probe:
+        return set()
+    tokens = probe.split()
+    found: set[str] = set()
+    for index, token in enumerate(tokens):
+        if token not in _STATUS_NOUNS:
+            continue
+        # Four meaningful words either side. Counting raw positions instead
+        # let "a", "or" and "of" eat the window: "citizen or permanent
+        # resident of the United States" lost its own country.
+        carriers = [i for i, word in enumerate(tokens) if word not in _CLAIM_FILLERS]
+        window = [i for i in carriers if i < index][-4:] + [i for i in carriers if i > index][:5]
+        for position in window:
+            word = tokens[position]
+            key = _claim_key(word)
+            if not key and position + 1 < len(tokens):
+                key = _claim_key(f"{word} {tokens[position + 1]}")
+            if not key:
+                continue
+            if _negated_before(tokens, min(position, index)):
+                continue
+            found.add(key)
+    return found
+
+
+def citizenship_meets_requirement(required: set[str], citizenship: str) -> bool:
+    """True only when the applicant's own citizenship satisfies the sentence."""
+    own = _country_key(citizenship)
+    if not own or not required:
+        return False
+    for token in required:
+        members = _CITIZENSHIP_GROUPS.get(token)
+        if members is not None:
+            if own in members:
+                return True
+        elif token == own:
+            return True
+    return False
+
+
+#: "Do you meet it / hold it / are you one" -- the shapes that ask the
+#: applicant to affirm a status rather than to name a country.
+_CITIZENSHIP_CONFIRM_SHAPES: tuple[str, ...] = (
+    "do you meet", "meet this requirement", "meet the requirement",
+    "meet these requirements", "meet the above", "do you fulfil", "do you fulfill",
+    "fulfil this requirement", "fulfill this requirement", "do you qualify",
+    "does this apply", "applies to you", "can you confirm", "please confirm",
+    "i confirm", "confirm that", "do you have", "do you hold", "do you possess",
+    "do you own", "are you a", "are you an", "are you currently", "i am a",
+    "i am an", "i have", "i hold", "are you legally", "is required",
+    "required for this", "this role requires", "the role requires",
+    "this position requires", "must be a", "must be an", "must hold",
+    "erfullen sie", "erfullst du", "besitzen sie", "haben sie", "sind sie",
+    "verfugen sie", "vorausgesetzt", "erforderlich",
+    "beschikt u", "heeft u", "bent u", "avez vous", "etes vous",
+    "sahip misiniz", "vatandasi misiniz", "misiniz", "musunuz",
+)
+
+#: The opposite question: a chooser that wants the name of a country.
+_CITIZENSHIP_NAMING_SHAPES: tuple[str, ...] = (
+    "what is your", "which country", "select your", "please select your",
+    "country of citizenship", "country of residence", "specify your",
+    "list your", "enter your", "state your", "choose your",
+)
+
+
+def asks_citizenship_requirement(text: str) -> bool:
+    """True for a yes/no question whose Yes asserts a named citizenship."""
+    probe = normalize_text(text)
+    if not required_citizenship_tokens(probe):
+        return False
+    if _contains_any(probe, _CITIZENSHIP_NAMING_SHAPES):
+        return False
+    return _contains_any(probe, _CITIZENSHIP_CONFIRM_SHAPES)
+
+
+_AFFIRMATIVE_OPENERS: frozenset[str] = frozenset({
+    "yes", "yeah", "yep", "true", "confirmed", "confirm", "agree", "agreed",
+    "ja", "jawohl", "evet", "oui", "si", "sim", "da", "tak", "ano", "kylla",
+    "jah", "igen",
+})
+
+
+def is_affirmative_answer(value: str) -> bool:
+    """True when this answer says Yes to whatever the question asserted."""
+    probe = normalize_text(value)
+    if not probe:
+        return False
+    if probe in {"checked", "check", "1", "on"}:
+        return True
+    return probe.split()[0] in _AFFIRMATIVE_OPENERS
+
+
+def answer_claims_unheld_citizenship(
+    label: str, context: str, value: str, *, citizenship: str,
+) -> bool:
+    """Would writing this answer here claim a citizenship he does not hold?
+
+    The last gate before a browser control, so it is deliberately blind to
+    intent, provider and confidence: the Yes is read against the sentence it
+    would be attached to, whoever produced it.
+    """
+    if not str(value or "").strip():
+        return False
+    if _claims_free_movement(value):
+        return True
+    if not is_affirmative_answer(value):
+        return False
+    own_required = required_citizenship_tokens(label)
+    if own_required and not citizenship_meets_requirement(own_required, citizenship):
+        return True
+    # The requirement is regularly a paragraph above the control, leaving the
+    # control itself labelled "Do you meet this requirement?". Context may
+    # answer for it only when the question has that shape -- otherwise a
+    # neighbouring citizenship question would veto an unrelated Yes.
+    both = f"{label} {str(context or '')[:600]}"
+    context_required = required_citizenship_tokens(both)
+    if not context_required or citizenship_meets_requirement(context_required, citizenship):
+        return False
+    return asks_citizenship_requirement(both)
 
 
 _PERMIT_NEED_VERBS: tuple[str, ...] = (
@@ -68,6 +372,12 @@ _PERMIT_NOUNS: tuple[str, ...] = (
     "sponsorship", "work authorization", "work authorisation",
     "authorization to work", "authorisation to work", "permission to work",
     "arbeitserlaubnis", "werkvergunning", "calisma izni", "çalışma izni",
+    # The sponsored thing, named in the form's own language. The French
+    # "parrainage" question above was read as a country question.
+    "parrainage", "patrocinio", "sponsorizzazione", "sponsoring",
+    "visto", "visum", "viisumi", "wizy", "vize", "sponsorluk", "sponsorlugu",
+    "permis de travail", "permiso de trabajo", "permesso di lavoro",
+    "aufenthaltstitel", "verblijfsvergunning",
 )
 
 
@@ -91,6 +401,23 @@ _WORK_AUTH_PHRASES: tuple[str, ...] = (
     "legally entitled to work", "entitled to work", "entitlement to work", "legal right to work",
     "lawfully authorized to work", "legally able to work",
     "permanent resident", "citizen or permanent resident",
+    # THE SAME QUESTION IN THE LANGUAGE THE FORM IS WRITTEN IN.
+    #
+    # A live French Workday page asked "Etes-vous legalement autorise a
+    # travailler dans ce pays ?" and none of the phrases above matched, so the
+    # lexicon answered it from the word "pays" and it became a country
+    # question. The applicant declared himself authorised to work in France.
+    "autorise a travailler", "autorisee a travailler", "legalement autorise",
+    "droit de travailler", "permis de travail", "habilite a travailler",
+    "autorizado a trabajar", "autorizada a trabajar", "autorizacion para trabajar",
+    "permiso de trabajo", "legalmente autorizado",
+    "autorizzato a lavorare", "autorizzata a lavorare", "permesso di lavoro",
+    "legalmente autorizzato",
+    "autorizado a trabalhar", "autorizacao de trabalho",
+    "bevoegd om te werken", "gerechtigd om te werken", "mag u werken",
+    "arbeidsvergunning", "werkvergunning",
+    "berechtigt zu arbeiten", "arbeitsberechtigt", "arbeitsgenehmigung",
+    "calisma iznine sahip", "calisma izniniz var",
 )
 
 #: The same claim with an adverb between noun and verb: "authorized currently
@@ -154,6 +481,14 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "CITIZENSHIP_COUNTRY_DETAIL"
     if has("if you selected other", "if selected other", "if other", "specify your country", "country of residence below", "please specify your country", "other country"):
         return "RESIDENCE_COUNTRY_DETAIL"
+    # A NAMED CITIZENSHIP IS NOT THE SPONSORSHIP QUESTION.
+    #
+    # "This role requires EU/German citizenship (a work or residence permit
+    # does not qualify). Do you meet this requirement?" carries a permit noun
+    # and a requirement verb, so the sponsorship rule below claimed it and
+    # answered its Yes. Yes there means an EU passport. Read first.
+    if asks_citizenship_requirement(own):
+        return "CITIZENSHIP_REQUIREMENT"
     if _asks_whether_a_permit_is_needed(own):
         return "VISA_SPONSORSHIP"
     if has("citizenship employment eligibility", "employment eligibility",

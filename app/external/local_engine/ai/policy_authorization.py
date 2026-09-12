@@ -4,6 +4,8 @@ from __future__ import annotations
 from .... import obs
 from .intent_legal import (
     _claims_free_movement,
+    citizenship_meets_requirement,
+    required_citizenship_tokens,
 )
 from .option_matching import (
     _fact,
@@ -25,6 +27,50 @@ def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    if intent == "CITIZENSHIP_REQUIREMENT":
+        # THE QUESTION NAMES THE PASSPORT IT WANTS; THE PROFILE NAMES THE ONE
+        # HE HAS. Nothing else decides this -- not the job country, not the
+        # sponsorship fact, not how the sentence phrases the requirement.
+        wanted = required_citizenship_tokens(question)
+        meets = citizenship_meets_requirement(wanted, citizenship)
+        if not wanted:
+            return None
+        if options:
+            if meets:
+                choice = _match_any(options, (
+                    "Yes, I am", "Yes, I do", "Yes, I have", "Yes", "Ja", "Evet",
+                ))
+            else:
+                choice = _match_any(options, (
+                    "No, I am not", "No, I do not", "No, I don't", "No",
+                    "Nein", "Hayir",
+                    # A status list instead of a yes/no: the truthful row says
+                    # the applicant is outside the requirement.
+                    "Non-EU citizen", "Non EU citizen", "Third country national",
+                    "Work permit required", "I require a work permit",
+                    "I will need sponsorship", "Need sponsorship",
+                ))
+                if choice and _claims_free_movement(choice):
+                    obs.event(
+                        "answer.false_status_rejected",
+                        level="WARNING",
+                        intent=intent,
+                        option=str(choice)[:120],
+                    )
+                    choice = None
+            if not choice:
+                # No row states the truth. Declining sends the question on;
+                # picking the only remaining row would claim a passport.
+                return None
+            return {"status": "planned", "intent": intent, "action": "select_option",
+                    "value": choice, "confidence": 0.99,
+                    "grounding_keys": ["country_citizenship"],
+                    "short_reason": "citizenship requirement checked against own citizenship"}
+        return {"status": "planned", "intent": intent, "action": "fill_text",
+                "value": "Yes" if meets else "No", "confidence": 0.97,
+                "grounding_keys": ["country_citizenship"],
+                "short_reason": "citizenship requirement; options not observable"}
+
     if intent == "WORK_AUTHORIZATION":
         turkiye_role = _job_is_turkiye(job)
         # "ARE YOU A U.S. PERSON?" ASKS WHO THE APPLICANT IS, NOT WHERE HE MAY

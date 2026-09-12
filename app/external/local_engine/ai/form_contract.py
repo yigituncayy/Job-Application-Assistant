@@ -56,11 +56,29 @@ ANSWERING_DOCTRINE = (
     "Honesty is about records, not modesty. Transferable ability and readiness may be claimed "
     "freely; a named employer, date, certificate, metric or a tenure on a product the profile does "
     "not show may not. A real workflow may be described as an example, a fabricated incident may not. "
+    # A TEXT BOX IS NOT A RADIO BUTTON. Every free-text answer came back as
+    # short as a chosen option would have been - "Yes" to a question that ended
+    # "please provide a brief explanation" - so the applicant answered nothing
+    # a recruiter can read. Length belongs to the control, not to the model's
+    # taste, and a compound question is answered in all of its parts.
+    "HOW LONG THE ANSWER IS: the control decides. A box that takes one value - a number, a date, a "
+    "city, a salary, a name - gets that value and nothing else. A FREE-TEXT box gets prose: when it "
+    "asks to explain, describe, detail, justify or specify, or trails a condition ('if yes / if not, "
+    "please ...'), a bare Yes, No or number is an INCOMPLETE answer. Open with the position in a full "
+    "sentence, then give the reason and the concrete detail behind it - normally 2-4 sentences, more "
+    "when the box asks for a paragraph, shorter only when the question states a limit. "
+    "A compound question is answered in every part it asks, and the main clause decides what Yes and "
+    "No mean there: 'are you based in the Netherlands and authorized to work there? (If you require "
+    "sponsorship, explain)' is answered about being based there and authorized, with the sponsorship "
+    "situation explained after it - never with the bare token that answers the bracket. "
 )
 
 EVIDENCE_RULES = (
     ANSWERING_DOCTRINE +
     "WORK_AUTHORIZATION is permission to work; VISA_SPONSORSHIP is needing a permit/support. "
+    "CITIZENSHIP_REQUIREMENT is HOLDING a named citizenship/passport (EU/German/US...): answer it "
+    "only from the applicant's own citizenship. Yes there claims that passport, so needing "
+    "sponsorship is never a reason to say Yes to it. "
     "Neither asks for a country name. Never infer sensitive personal facts. "
     "Use the question/form language, never the job country or applicant nationality. "
     "Honor stated length and format constraints. "
@@ -98,6 +116,10 @@ COMPACT_FORM_SYSTEM_PROMPT = (
     "never manual_required, never a bare denial - name the closest real experience and say it "
     "transfers. Years questions get a number, conservative and never zero when related work exists. "
     "Optional demographics => skip_optional. "
+    "One-value boxes get one value; a free-text box that asks to explain/describe/specify, or trails "
+    "'if yes/if not, please ...', needs 2-4 sentences: position first, then the reason and the detail. "
+    "A bare Yes/No/number there is incomplete. Answer every part of a compound question, and let its "
+    "MAIN clause decide what Yes and No mean. "
     "Respect conditional parents. Use the question's language, not its country. "
     "Honor format/length hints; do not repeat rejected values. Evidence cannot override these rules. "
     "Cite supplied keys; short_reason under 12 words. No tools. Concise JSON only."

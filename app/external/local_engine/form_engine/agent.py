@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from .... import obs
 from ..ai.form_agent_v2 import STRUCTURED_KINDS
+from ..ai.intent_classification import asks_for_detail
+from ..ai.semantic_base import is_bare_boolean
 from ..ai.form_agent_v2 import action_compatible
 from ..ai.form_agent_v2 import classify_intent
 from ..ai.form_agent_v2 import dependency_hint
@@ -794,14 +796,18 @@ class FieldAgentMixin(FormEngineConstants):
         # A compound question that asks the applicant to NAME something needs
         # prose; refusing here hands it to the model instead of sending a bare
         # negative to an employer.
+        # An explanation box refuses a bare yes/no whatever the intent says:
+        # the shape of the answer is what is wrong with it. The sponsorship
+        # policy wrote "Yes" into "...authorized to work there? (If you require
+        # visa sponsorship ..., please provide a brief explanation.)".
         if (
-            is_boolean_intent(intent)
+            (is_boolean_intent(intent) or is_bare_boolean(value))
             and field.kind in {"text", "textarea"}
             and not field.options
             and len(normalize_text(value).split()) <= 2
         ):
             prompt = normalize_text(f"{field.label} {field.context_text[:200]}")
-            if any(token in prompt for token in (
+            if asks_for_detail(f"{field.label} {field.context_text[:200]}") or any(token in prompt for token in (
                 "specify", "please state", "please indicate", "describe",
                 "tell us", "let us know which", "which office", "which location",
                 "bitte geben sie an", "bitte nennen", "veuillez preciser",
@@ -824,7 +830,6 @@ class FieldAgentMixin(FormEngineConstants):
         # Long View's textarea asked for years AND the transferable experience
         # behind them, and received "3". Refused here, the field model writes
         # the prose -- number first, as every year question requires.
-        from ..ai.intent_classification import asks_for_detail
         if (
             field.kind == "textarea"
             and re.fullmatch(r"\d+(?:[.,]\d+)?\+?", value)

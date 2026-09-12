@@ -242,6 +242,16 @@ def _compiled() -> tuple[tuple[str, re.Pattern[str]], ...]:
     return _COMPILED
 
 
+#: A legal-status sentence names a country ("in this country", "dans ce
+#: pays") almost by definition, and the country entries above are reached
+#: first. Reading one as a country question is how "Etes-vous legalement
+#: autorise a travailler dans ce pays ?" became RESIDENCE_COUNTRY on a live
+#: French form and was answered Oui.
+_LEGAL_INTENTS: frozenset[str] = frozenset({
+    "VISA_SPONSORSHIP", "WORK_AUTHORIZATION",
+})
+
+
 def lookup(label: str, context: str = "") -> str:
     """Intent for a non-English label, or "" when nothing matches.
 
@@ -252,7 +262,12 @@ def lookup(label: str, context: str = "") -> str:
     own = normalize_text(label)
     if not own:
         return ""
+    matched = ""
     for intent, pattern in _compiled():
-        if pattern.search(own):
+        if not pattern.search(own):
+            continue
+        if intent in _LEGAL_INTENTS:
             return intent
-    return ""
+        if not matched:
+            matched = intent
+    return matched

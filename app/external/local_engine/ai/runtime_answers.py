@@ -22,6 +22,7 @@ from .form_contract import (
 from .prompts import coerce_confidence
 from .types import ModelUsage
 from .form_agent_v2 import classify_intent, semantic_compatible
+from .intent_classification import asks_for_detail
 from .form_context import compact_applicant_context, compact_job_context, field_evidence
 from .... import obs
 from .runtime_payload import (
@@ -205,7 +206,19 @@ class FieldAnswerMixin:
                 "motivation", "interested in", "proud of", "experience",
             ))
         )
-        role_order = text_cascade(professional_free_text)
+        # A ONE-LINE BOX CAN STILL ASK WHY.
+        #
+        # "... authorized to work there? (If you require visa sponsorship now
+        # or in the future, please provide a brief explanation.)" is a single
+        # text input, so it missed the paragraph rule below and got a token.
+        # It does not want 4-8 sentences; it wants the answer and the reason.
+        explanation_box = (
+            not options
+            and not professional_free_text
+            and str(payload["field_type"]) in {"text", "textarea", ""}
+            and asks_for_detail(str(payload["question"] or ""))
+        )
+        role_order = text_cascade(professional_free_text or explanation_box)
 
         # A PROSE BOX WANTS PROSE.
         #
@@ -228,6 +241,16 @@ class FieldAnswerMixin:
                 "the rest on the detail. Respect any word limit the question "
                 "states. Never answer such a box with manual_required: the "
                 "supplied profile always contains enough to write from."
+            )
+        elif explanation_box:
+            system = system + (
+                " THIS BOX ASKED FOR AN EXPLANATION: a bare Yes, No or number "
+                "is an incomplete answer here. Write 2-4 first-person "
+                "sentences - the position in a full sentence first, then the "
+                "reason and the concrete detail behind it, from the supplied "
+                "profile. Answer every part of a compound question, and let "
+                "its MAIN clause decide what Yes and No mean. Never "
+                "manual_required."
             )
 
         def _field_messages(model_id: str) -> list[dict[str, str]]:
@@ -806,7 +829,8 @@ class FieldAnswerMixin:
             str(getattr(field, "context_text", "") or ""), kind=kind, options=options,
         )
         if intent.startswith("PROFILE_") or intent in {
-            "WORK_AUTHORIZATION", "VISA_SPONSORSHIP", "SENSITIVE_MANUAL",
+            "WORK_AUTHORIZATION", "VISA_SPONSORSHIP", "CITIZENSHIP_REQUIREMENT",
+            "SENSITIVE_MANUAL",
             "VOLUNTARY_DEMOGRAPHICS", "SALARY_EXPECTATION", "FORMER_EMPLOYEE",
             "FORMER_EMPLOYEE_DETAIL", "CURRENT_TARGET_EMPLOYEE",
         }:

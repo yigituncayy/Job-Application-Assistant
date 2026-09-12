@@ -12,6 +12,7 @@ from ..ai.form_agent_v2 import employment_card_context, looks_like_salutation_op
 from ..ai.form_agent_v2 import plan_from_profile_object
 from ..ai.form_agent_v2 import refers_to_prior_employment
 from ..ai.intent_classification import asks_for_detail
+from ..ai.semantic_base import is_bare_boolean
 from ..exceptions import ManualCheckpoint
 from ..models import AnswerRequest
 from ..models import DetectedField
@@ -173,7 +174,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             # the next, where `answered=true` meant nothing re-examined it.
             # These four say something about the applicant to an employer, so
             # a value that contradicts the policy is corrected, not inherited.
-            "WORK_AUTHORIZATION", "VISA_SPONSORSHIP",
+            "WORK_AUTHORIZATION", "VISA_SPONSORSHIP", "CITIZENSHIP_REQUIREMENT",
             "FORMER_EMPLOYEE", "FORMER_EMPLOYEE_DETAIL",
             "CURRENT_TARGET_EMPLOYEE",
         }:
@@ -563,6 +564,17 @@ class AnswerSelectionMixin(FormEngineConstants):
             options=list(field.options or []),
         )
         if intent == "WORK_STANCE":
+            return True
+        # A BOX THAT ASKS FOR AN EXPLANATION IS NOT A MISSING RECORD.
+        #
+        # "... authorized to work there? (If you require visa sponsorship now
+        # or in the future, please provide a brief explanation.)" classifies
+        # as a legal question, and the legal facts behind it are in the
+        # profile - what the planner cannot do is write the paragraph. The
+        # field model reads the same evidence with the whole CV and writes it;
+        # stopping the run here would be a manual checkpoint for a question
+        # the applicant has already answered.
+        if asks_for_detail(f"{field.label} {field.context_text[:200]}"):
             return True
         return (
             intent in {"UNKNOWN", "ADDITIONAL_INFORMATION"}
@@ -1026,6 +1038,16 @@ class AnswerSelectionMixin(FormEngineConstants):
             field.kind == "textarea"
             and re.fullmatch(r"\d+(?:[.,]\d+)?\+?", value)
             and asks_for_detail(field.label)
+        ):
+            return False
+        # Nor does a remembered "Yes": the same question asked as a radio
+        # elsewhere stores a token, and reused here it answers a box that
+        # asked WHY.
+        if (
+            field.kind in {"text", "textarea"}
+            and not field.options
+            and is_bare_boolean(value)
+            and asks_for_detail(f"{field.label} {field.context_text[:200]}")
         ):
             return False
         semantic = self._semantic_profile_kind(field)

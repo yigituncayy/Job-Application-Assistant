@@ -9,6 +9,7 @@ from .intent_history import (
 )
 from .intent_legal import (
     _asks_whether_a_permit_is_needed,
+    asks_citizenship_requirement,
     _asks_work_authorization,
     _own_high_confidence_intent,
 )
@@ -111,6 +112,24 @@ def classify_intent(
         own_only = classify_intent(label, "", kind=kind, options=options)
         if own_only != "UNKNOWN":
             return own_only
+
+    # A TRAILING INSTRUCTION IS NOT THE QUESTION.
+    #
+    # "Are you currently based in the Netherlands and authorized to work
+    # there? (If you require visa sponsorship now or in the future, please
+    # provide a brief explanation.)" is a WORK_AUTHORIZATION question. Read
+    # whole, its bracket won and it classified as VISA_SPONSORSHIP, whose
+    # truthful answer is Yes - so the box said Yes to being based in the
+    # Netherlands and authorized there. The bracket never asks anything: it
+    # says what to write when the answer is no.
+    #
+    # The head decides only when it decides something; an UNKNOWN head falls
+    # through to the full text exactly as before.
+    head = _question_head(label)
+    if head and head != str(label or "").strip():
+        head_intent = classify_intent(head, "", kind=kind, options=options)
+        if head_intent != "UNKNOWN":
+            return head_intent
 
     # Search inputs for a skills collection inherit the selected skill chips
     # as context. English/German plus "Technical Proficiency" on the live
@@ -253,6 +272,11 @@ def classify_intent(
     )):
         return "RESIDENCE_COUNTRY_DETAIL"
 
+    # Same order as the own-label pass: a sentence that names a citizenship
+    # requirement is answered from the applicant's passport, never from the
+    # sponsorship fact whose Yes would claim that passport.
+    if asks_citizenship_requirement(text):
+        return "CITIZENSHIP_REQUIREMENT"
     if _asks_whether_a_permit_is_needed(text):
         return "VISA_SPONSORSHIP"
 
@@ -670,6 +694,26 @@ def dependency_hint(label: str, context: str = "") -> dict[str, str]:
     return {}
 
 
+#: Everything from a trailing bracket, or from the conditional/imperative that
+#: tells the applicant what to write, to the end of the label. Anchored at a
+#: word boundary so "Please explain ..." as the WHOLE label leaves no head and
+#: is classified as it always was.
+_TRAILING_INSTRUCTION_RX = re.compile(
+    r"\s*[\(\[\{].*$"
+    r"|\s*\bif\s+(?:yes|so|no|not|any|applicable|selected|checked|you|your|this|that|the\s+answer)\b.*$"
+    r"|\s*\b(?:please|kindly)\s+(?:briefly\s+)?(?:explain|describe|detail|elaborate|provide|specify|share|clarify|list|state|tell)\b.*$",
+    re.I | re.S,
+)
+
+
+def _question_head(label: str) -> str:
+    """The question itself, without the instruction that trails it."""
+    raw = str(label or "").strip()
+    head = _TRAILING_INSTRUCTION_RX.sub("", raw).strip(" \t\r\n-–—:;,.*")
+    # Too little left to be a question of its own ("Visa (see below)").
+    return head if len(head) >= 12 else ""
+
+
 def asks_for_detail(question: str) -> bool:
     """The question also asks the applicant to describe, not only to count.
 
@@ -681,4 +725,15 @@ def asks_for_detail(question: str) -> bool:
         "please also detail", "please detail", "detail any", "describe",
         "explain", "elaborate", "tell us about", "transferable",
         "give examples", "provide examples", "provide details", "please list",
+        # "Please provide a brief explanation" does not contain "explain":
+        # explanation is spelled with an n. The box that asked for it received
+        # a bare "Yes" from the sponsorship policy, and the applicant read as
+        # authorized in a country he has never lived in.
+        "explanation", "clarify", "clarification", "in your own words",
+        "share more", "provide context", "more detail", "further detail",
+        "if yes please", "if so please", "if applicable please",
+        "aciklama", "aciklayin", "kisaca acikla", "belirterek acikla",
+        "erlautern", "erklaren", "erklarung", "begrunden", "begrundung",
+        "toelichting", "uitleg", "expliquez", "explication", "explique",
+        "explicacion", "spiegare", "spiegazione",
     ))
