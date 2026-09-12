@@ -105,6 +105,10 @@ class ProviderTimeout(ProviderError):
     hard = False
 
 
+class ProviderCancelled(ProviderError):
+    category = "cancelled"
+
+
 class ProviderBadRequest(ProviderError):
     category = "bad_request"
     hard = True
@@ -357,43 +361,64 @@ class UrllibTransport:
         headers: dict[str, str],
         body: bytes,
         timeout: float,
+        cancel_event: threading.Event | None = None,
     ) -> HTTPResponse:
-        request = urllib.request.Request(url, data=body, method="POST")
-        for name, value in headers.items():
-            request.add_header(name, value)
-        if not any(name.lower() == "user-agent" for name in headers):
-            request.add_header("User-Agent", self.user_agent)
-        opener = (
-            urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            if self.disable_system_proxy
-            else urllib.request.build_opener()
-        )
-        try:
-            with opener.open(request, timeout=timeout) as response:
-                return HTTPResponse(
-                    status=int(response.status),
-                    headers={k.lower(): v for k, v in response.headers.items()},
-                    body=response.read(),
-                )
-        except urllib.error.HTTPError as exc:
-            return HTTPResponse(
-                status=int(exc.code),
-                headers={k.lower(): v for k, v in (exc.headers or {}).items()},
-                body=exc.read() if hasattr(exc, "read") else b"",
+        import base64
+        import multiprocessing
+        import tempfile
+        from pathlib import Path
+        from .http_worker import post_worker
+
+        deadline = time.monotonic() + max(0.0, timeout)
+        def check() -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise ProviderCancelled("HTTP request cancelled")
+            if time.monotonic() >= deadline:
+                raise ProviderTimeout("HTTP total time budget exhausted")
+
+        check()
+        request_headers = dict(headers)
+        if not any(k.lower() == "user-agent" for k in request_headers):
+            request_headers["User-Agent"] = self.user_agent
+        # Spawn serializes arguments through an OS pipe, not command-line text.
+        # A timed-out process is terminated and joined; no late request survives
+        # to consume a worker slot, populate a cache or write an answer.
+        with tempfile.TemporaryDirectory(prefix="eaa-http-") as folder:
+            output = str(Path(folder) / "response.json")
+            process = multiprocessing.get_context("spawn").Process(
+                target=post_worker,
+                args=(output, url, request_headers, body, timeout, self.disable_system_proxy),
+                daemon=True,
             )
-        except TimeoutError as exc:
-            raise ProviderTimeout(f"request timed out after {timeout}s") from exc
-        except urllib.error.URLError as exc:
-            reason = getattr(exc, "reason", exc)
-            if isinstance(reason, TimeoutError):
-                raise ProviderTimeout(f"request timed out after {timeout}s") from exc
-            raise ProviderUnavailable(
-                f"endpoint unreachable: {_redact(str(reason))}"
-            ) from exc
-        except OSError as exc:
-            raise ProviderUnavailable(
-                f"transport error: {_redact(str(exc))}"
-            ) from exc
+            try:
+                process.start()
+                while process.is_alive():
+                    check()
+                    process.join(min(0.02, max(0.0, deadline - time.monotonic())))
+                check()
+                if process.exitcode != 0 or not Path(output).is_file():
+                    raise ProviderUnavailable("HTTP worker failed")
+                result = json.loads(Path(output).read_text(encoding="utf-8"))
+                check()
+                if result.get("error") == "timeout":
+                    raise ProviderTimeout("HTTP socket timed out")
+                if result.get("error"):
+                    raise ProviderUnavailable("HTTP transport failed")
+                response = HTTPResponse(status=int(result["status"]), headers=result["headers"],
+                                        body=base64.b64decode(result["body"]))
+                check()
+                return response
+            finally:
+                if process.pid is not None:
+                    if process.is_alive():
+                        process.terminate()
+                    process.join(timeout=0.5)
+                    if process.is_alive():
+                        process.kill()
+                        process.join(timeout=0.5)
+                    if not process.is_alive():
+                        process.close()
+
 
 
 # --------------------------------------------------------------------------
@@ -743,8 +768,15 @@ class OpenAICompatibleProvider:
         max_tokens: int | None = None,
         has_image: bool = False,
         time_budget_seconds: float | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> ProviderResult:
         """One completion, with bounded retry. Raises only ProviderError."""
+        if cancel_event is None:
+            cancel_event = getattr(self, "cancel_event", None)
+        def check_cancelled() -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise ProviderCancelled("completion cancelled")
+        check_cancelled()
         remaining, cooldown_kind = self._cooldown_state()
         if remaining > 0:
             if cooldown_kind == "outage":
@@ -811,6 +843,7 @@ class OpenAICompatibleProvider:
             return (self._monotonic() - call_started) < self.retry_time_budget_seconds
 
         while True:
+            check_cancelled()
             remaining = remaining_time()
             if remaining <= 0:
                 # Spending the caller's budget is not a provider outage.
@@ -823,6 +856,7 @@ class OpenAICompatibleProvider:
                 response = self.transport.post(
                     self.endpoint, headers=headers, body=body,
                     timeout=min(timeout, remaining),
+                    **({"cancel_event": cancel_event} if isinstance(self.transport, UrllibTransport) else {}),
                 )
                 attempts += 1
             except ProviderTimeout as exc:
@@ -841,6 +875,9 @@ class OpenAICompatibleProvider:
                 exc.retries = attempts - 1
                 raise
 
+            check_cancelled()
+            if remaining_time() <= 0:
+                raise ProviderTimeout("completion deadline exceeded", attempts=attempts)
             latency_ms = int((time.monotonic() - started) * 1000)
             try:
                 return self._interpret(response, latency_ms, attempts=attempts)
@@ -854,7 +891,11 @@ class OpenAICompatibleProvider:
                     and 0 < wait <= self.max_short_retry_after_seconds
                     and wait < remaining_time()
                 ):
-                    self._sleep(wait)
+                    if cancel_event is not None:
+                        if cancel_event.wait(wait):
+                            raise ProviderCancelled("completion cancelled during retry")
+                    else:
+                        self._sleep(wait)
                     continue
                 exc.retry_after_seconds = self._start_rate_limit_cooldown(wait)
                 raise

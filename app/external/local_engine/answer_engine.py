@@ -343,6 +343,10 @@ class AnswerEngine:
             if self.db.get_skill(key) is None:
                 self.db.set_skill(key, key.replace("_", " ").title(), years)
 
+    def _reuse_context(self, job: JobContext) -> dict[str, Any]:
+        return {"profile": self.profile.data,
+                "country": self.profile.country_from_text(job.location)}
+
     def _verified_override(
         self, semantic: str, request: AnswerRequest, job: JobContext
     ) -> str | None:
@@ -352,6 +356,7 @@ class AnswerEngine:
         try:
             row = self.ai_memory.find_verified_override(
                 canonical_question_key=semantic,
+                reuse_context=self._reuse_context(job),
                 host=getattr(job, "host", "") or "",
                 ats=getattr(job, "ats_name", "") or "",
             )
@@ -422,7 +427,8 @@ class AnswerEngine:
             "NOTICE_PERIOD": getattr(profile, "notice_period_text", None),
         }
         if intent == "YEARS_EXPERIENCE_SKILL" and match.entity:
-            years = self._skill_years(match.entity)
+            key = str(match.entity).strip().casefold().replace(" ", "_")
+            years = self.profile.seed_skills().get(key)
             return None if years is None else str(years)
         value = mapping.get(intent)
         if value is None:
@@ -479,6 +485,7 @@ class AnswerEngine:
             field_type=request.field_type,
             options=request.options,
             scopes=self._scopes(job, semantic),
+            reuse_context=self._reuse_context(job),
         )
         if saved is not None:
             return saved
@@ -648,6 +655,7 @@ class AnswerEngine:
             source=source, grounding_keys=list(grounding_keys or []),
             profile=self.profile.data, job_id=job.job_id,
             company=job.company, country=self.profile.country_from_text(job.location),
+            intent=intent,
         )
         self.db.save_answer(
             semantic_key=semantic,
@@ -666,6 +674,7 @@ class AnswerEngine:
             evidence_level=proof,
             widget_signature=widget_signature,
             provenance=provenance,
+            reuse_context=self._reuse_context(job),
         )
         return True
 
@@ -1031,6 +1040,7 @@ class AnswerEngine:
                     continue
 
             scope_type, scope_value = self._default_scope(semantic, job)
+            from .learning_evidence import answer_provenance
             self.db.save_answer(
                 semantic_key=semantic,
                 normalized_question=normalize_text(request.label),
@@ -1040,6 +1050,13 @@ class AnswerEngine:
                 answer=answer,
                 scope_type=scope_type,
                 scope_value=scope_value,
+                source="USER_STATEMENT",
+                provenance=answer_provenance(
+                    source="USER_STATEMENT", grounding_keys=[], profile=self.profile.data,
+                    job_id=job.job_id, company=job.company,
+                    country=self.profile.country_from_text(job.location), intent=semantic,
+                ),
+                reuse_context=self._reuse_context(job),
             )
             return answer
 

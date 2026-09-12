@@ -18,8 +18,10 @@ from ..action_words import (
     is_decoy,
     is_next,
     is_non_application,
+    is_session_exit,
     next_alternation,
     non_application_alternation,
+    session_exit_alternation,
     submit_alternation,
     unecho,
 )
@@ -239,6 +241,19 @@ class GenericAdapter(ATSAdapter):
         # and the run ended in application_entry_not_found with the only way
         # forward on screen. The vocabulary was not wrong - the page was
         # missing from the decision.
+        # ...EXCEPT THE ONE ACCOUNT WORD THAT IS NEVER RIGHT.
+        #
+        # The wall exemption below is for sign IN. Sign OUT has no page on
+        # which it moves an application forward: on Supermicro's SuccessFactors
+        # profile it dropped the run onto `showLogOutMsg=true`, the gate signed
+        # back in and the same step started over.
+        if is_session_exit(wanted):
+            print(f"      [SUPERVISOR] hedef reddedildi (oturumu kapatır): {wanted[:60]}")
+            obs.event(
+                "supervisor.target_refused",
+                reason="session_exit", target=wanted[:120], level="WARNING",
+            )
+            return None
         account_wall = is_account_action(wanted) and self._page_is_account_wall()
         if is_decoy(wanted) and not account_wall:
             print(f"      [SUPERVISOR] hedef reddedildi (çıkmaz yol): {wanted[:60]}")
@@ -425,6 +440,10 @@ class GenericAdapter(ATSAdapter):
                       const root=modal||document;
                       const els=[...root.querySelectorAll('button,a[href],[role="button"],[onclick],input[type="submit"],input[type="button"]')].filter(visible);
                       const explicitFinalRx=rx('submit');
+                      // A WAY OUT OF THE SESSION, WITH NO SEND EXEMPTION.
+                      // "Sign Out" was in no vocabulary, so this scan offered
+                      // the SuccessFactors header link as the way forward.
+                      const exitRx=new RegExp('\\b(?:' + words.exit + ')\\b', 'i');
                       // "Create account and send application" sends the
                       // application; its account words are a side effect, not
                       // a way out (action_words.APPLICATION_SEND_WORDS).
@@ -442,6 +461,7 @@ class GenericAdapter(ATSAdapter):
                           && Boolean(el.closest('form,[data-eaa-application-root="1"]'));
                         const implicitSubmit=!t && typedSubmit;
                         if((!t && !implicitSubmit) || (badRx.test(actionText) && !sends(actionText))) continue;
+                        if(exitRx.test(actionText)) continue;
                         // A form's own submit control is still the submit control
                         // when its label is in no vocabulary: Recruitee ends its
                         // application with a bare "Send" and the whole filled form
@@ -497,6 +517,8 @@ class GenericAdapter(ATSAdapter):
                         "sends": application_send_alternation(),
                         "back": back_alternation(),
                         "decoy": decoy_alternation(),
+                        # Never a way forward, on any page, wall included.
+                        "exit": session_exit_alternation(),
                         "furniture": non_application_alternation(),
                         # A relabelled "Submitted" is still type=submit inside
                         # the form it just sent; structuralSubmit would score it.

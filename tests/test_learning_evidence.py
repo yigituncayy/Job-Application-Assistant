@@ -13,10 +13,85 @@ from types import SimpleNamespace
 from app.external.local_engine.answer_engine import AnswerEngine
 from app.external.local_engine.database import Database
 from app.external.local_engine.learning_evidence import answer_provenance
+from app.external.local_engine.learning_evidence import evaluate_reuse, POLICY_VERSIONS
 from app.external.local_engine.models import JobContext
 from app.external.local_engine.profile import ProfileStore
 
 QUESTION = "Are you willing to work from the required location?"
+
+
+def provenance(profile, keys=None, source="POLICY", intent="RELOCATION"):
+    return answer_provenance(source=source, grounding_keys=keys or [], profile=profile,
+                             job_id="air-apps", company="Air Apps", country="portugal", intent=intent)
+
+
+def test_only_relevant_profile_and_policy_changes_invalidate():
+    original = {"preferences": {"relocate": False}, "personal": {"name": "A"}}
+    record = provenance(original, ["preferences.relocate"])
+    changed = {"preferences": {"relocate": False}, "personal": {"name": "B"}}
+    assert evaluate_reuse(record, profile=changed, country="portugal").reusable
+    changed["preferences"]["relocate"] = True
+    assert evaluate_reuse(record, profile=changed, country="portugal").reason == "profile_dependency_changed"
+    versions = {**POLICY_VERSIONS, "compensation": 2}
+    assert evaluate_reuse(record, profile=original, country="portugal", versions=versions).reusable
+    versions["preferences"] = 2
+    assert evaluate_reuse(record, profile=original, country="portugal", versions=versions).reason == "policy_version_changed"
+
+
+def test_missing_false_zero_and_unresolved_grounding_are_distinct():
+    record = provenance({"facts": {"count": False}}, ["facts.count"])
+    for current in ({"facts": {}}, {"facts": {"count": 0}}, {"facts": {"count": ""}}):
+        assert not evaluate_reuse(record, profile=current).reusable
+    profile = {"facts": {"count": 0}, "preferences": {"relocate": True}}
+    record = provenance(profile, ["facts.count", "missing.path"])
+    assert not record["dependency_digests"]  # partial evidence uses full revision
+    assert not evaluate_reuse(record, profile={**profile, "new": True}).reusable
+
+
+def test_legal_scope_and_legacy_records_do_not_gain_authority():
+    record = provenance({}, intent="WORK_AUTHORIZATION")
+    for country in ("", "unknown", "germany"):
+        assert not evaluate_reuse(record, profile={}, country=country).reusable
+    assert not evaluate_reuse({}, profile={}).reusable
+
+
+def test_no_secret_value_affects_provenance_digest():
+    a = provenance({"facts": {"n": 1}, "secrets": {"password": "a"}})
+    b = provenance({"facts": {"n": 1}, "secrets": {"password": "b"}})
+    assert a["profile_revision"] == b["profile_revision"]
+
+
+def test_lookup_skips_stale_higher_rank_and_updates_no_stale_usage(tmp_path):
+    db = Database(tmp_path / "answers.db")
+    try:
+        for scope, answer, profile in (("JOB", "No", {"relocate": False}), ("GLOBAL", "Yes", {"relocate": True})):
+            db.save_answer(semantic_key="relocation", normalized_question=QUESTION,
+                           raw_question=QUESTION, field_type="radio", options=["Yes", "No"],
+                           answer=answer, scope_type=scope, scope_value="air-apps" if scope == "JOB" else "*",
+                           status="VERIFIED", evidence_level="SUBMISSION", provenance=provenance(profile))
+        assert db.find_answer(semantic_key="relocation", field_type="radio", options=["Yes", "No"],
+                              scopes=[("JOB", "air-apps"), ("GLOBAL", "*")],
+                              reuse_context={"profile": {"relocate": True}, "country": "portugal"}) == "Yes"
+        assert db.conn.execute("SELECT times_used FROM answer_memory WHERE scope_type='JOB'").fetchone()[0] == 0
+    finally:
+        db.close()
+
+
+def test_overrides_use_the_same_validity_gate(tmp_path):
+    from app.external.local_engine.ai.memory import AIRepairMemory
+    from app.external.local_engine.ai.types import RuleStatus
+    db = AIRepairMemory(tmp_path / "ai.db")
+    try:
+        for answer, profile, score in (("No", {"relocate": False}, 1), ("Yes", {"relocate": True}, 0.8)):
+            key = db.propose_override(canonical_question_key="relocation", proposed_answer=answer,
+                                      confidence=score, provenance=provenance(profile, source="USER_STATEMENT"))
+            db.set_override_status(key, RuleStatus.VERIFIED)
+        row = db.find_verified_override(canonical_question_key="relocation",
+                                       reuse_context={"profile": {"relocate": True}, "country": "portugal"})
+        assert row["proposed_answer"] == "Yes"
+        assert db.find_verified_override(canonical_question_key="relocation") is None
+    finally:
+        db.close()
 
 
 def test_submission_preserves_ai_origin_and_grounding(tmp_path):

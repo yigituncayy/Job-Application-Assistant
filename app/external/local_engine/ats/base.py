@@ -21,6 +21,7 @@ from ..action_words import (
     next_regexes,
     non_application_alternation,
     non_application_regexes,
+    session_exit_alternation,
 )
 from ..answer_engine import AnswerEngine
 from ..config import AppConfig
@@ -666,6 +667,18 @@ class ATSAdapter(ABC):
                 # Probe failure does not weaken security; fall through to the
                 # normal sticky manual checkpoint.
                 obs.swallowed(_obs_exc, "check_security")
+        if challenge == "email_verification":
+            # NOT a human-only challenge. The portal mailed a link to the
+            # applicant's own inbox, which this engine can read: Workday's
+            # activation mail even carries ?redirect=<the application that was
+            # open>. Stopping here abandons an account that was just created,
+            # one click short of the form.
+            try:
+                if self.account_flow.resolve_email_verification():
+                    print("      -> e-posta doğrulaması linkle tamamlandı")
+                    return
+            except Exception as _obs_exc:  # noqa: BLE001 - mailbox is best effort
+                obs.swallowed(_obs_exc, "check_security.email_verification")
         if challenge:
             raise ManualCheckpoint(
                 "CAPTCHA / e-posta doğrulaması / 2FA manuel tamamlanmalı.",
@@ -906,6 +919,10 @@ class ATSAdapter(ABC):
         words = {
             "completed": completed_state_alternation(),
             "furniture": non_application_alternation(),
+            # A structural submit with an unknown label is accepted here --
+            # that is how Recruitee's bare "Send" was found. "Sign Out" is an
+            # unknown label too, and clicking it ends the session.
+            "exit": session_exit_alternation(),
         }
         for scope in live_scopes(self.page):
             try:
@@ -932,6 +949,7 @@ class ATSAdapter(ABC):
                   const furnitureRx = new RegExp('\\b(?:' + words.furniture + ')\\b', 'i');
                   const idRx = /submit|apply|application|bewerb|candidat|sollicit/i;
                   const badIdRx = /search|filter|newsletter|subscribe|log ?in|sign ?in|signin|register|cancel|back|draft|upload|file|remove|delete/i;
+                  const exitRx = new RegExp('\\b(?:' + words.exit + ')\\b', 'i');
                   // An open modal is the only place a submit can be pressed;
                   // a marked root behind it belongs to the page it covers.
                   const E = typeof window !== 'undefined' ? window.__EAA : null;
@@ -951,6 +969,7 @@ class ATSAdapter(ABC):
                       el.getAttribute('aria-label'), el.getAttribute('title')]
                       .filter(Boolean).join(' '));
                     if (text.length > 48 || badTextRx.test(text)) continue;
+                    if (exitRx.test(text) || exitRx.test(el.getAttribute('href') || '')) continue;
                     if (completedRx.test(text) || furnitureRx.test(text)) continue;
                     const ids = clean([el.getAttribute('data-testid'),
                       el.getAttribute('data-cy'), el.getAttribute('data-qa'),

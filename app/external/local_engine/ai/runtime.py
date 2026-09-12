@@ -79,6 +79,7 @@ class RecoveryCoordinator(FormAuditMixin, FieldActionMixin, FieldAnswerMixin, An
         memory: AIRepairMemory | None = None,
         transport: Any = None,
         logger: Callable[[str], None] = print,
+        cancel_event: Any = None,
     ) -> None:
         self.config = config
         self.log = logger
@@ -90,6 +91,7 @@ class RecoveryCoordinator(FormAuditMixin, FieldActionMixin, FieldAnswerMixin, An
             stall_seconds=config.trigger.stall_seconds,
         )
         self._transport = transport
+        self._cancel_event = cancel_event
         # Semantic field answering has its own budget. Page-recovery calls are
         # structural/technical and must never starve a multi-question form.
         self._field_calls_by_job: dict[str, int] = {}
@@ -174,7 +176,16 @@ class RecoveryCoordinator(FormAuditMixin, FieldActionMixin, FieldAnswerMixin, An
         ``provider_unavailable`` with no failure that pointed at the cause.
         Splitting a class across files must not multiply its seams.
         """
-        return build_provider_factory(self.config, self._transport)
+        factory = build_provider_factory(self.config, self._transport)
+        if self._cancel_event is None:
+            return factory
+
+        def cancellable_factory(*args, **kwargs):
+            provider = factory(*args, **kwargs)
+            provider.cancel_event = self._cancel_event
+            return provider
+
+        return cancellable_factory
 
     def _cascade_budget_seconds(self) -> float:
         """The field's wall clock, read through the composed class.

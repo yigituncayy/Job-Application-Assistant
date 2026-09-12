@@ -24,6 +24,7 @@ from dataclasses import dataclass, field as dataclass_field
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import urlsplit
 
+from ..action_words import is_session_exit
 from ..models import DetectedField
 from ..probe import deep_script, live_scopes
 from ..utils import normalize_text, stable_hash
@@ -240,10 +241,16 @@ _ACCOUNT_RX = re.compile(
 def classify_control(text: str) -> tuple[bool, bool, bool]:
     """Return (final_submit, security_sensitive, account_sensitive)."""
     raw = str(text or "")
+    # SIGN OUT IS ACCOUNT MACHINERY TOO, AND THE EXECUTOR MUST REFUSE IT.
+    #
+    # _ACCOUNT_RX knew "sign in" and not "sign out", so Supermicro's
+    # SuccessFactors header link reached the model as an ordinary action; the
+    # click ended the session and the run restarted the form from step 1.
+    # One vocabulary owns this: action_words.SESSION_EXIT_WORDS.
     return (
         bool(_FINAL_SUBMIT_RX.search(raw)),
         bool(_SECURITY_RX.search(raw)),
-        bool(_ACCOUNT_RX.search(raw)),
+        bool(_ACCOUNT_RX.search(raw)) or is_session_exit(raw),
     )
 
 

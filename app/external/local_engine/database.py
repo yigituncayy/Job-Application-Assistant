@@ -401,6 +401,7 @@ class Database:
         evidence_level: str = "UNVERIFIED",
         widget_signature: str = "",
         provenance: dict[str, Any] | None = None,
+        reuse_context: dict[str, Any] | None = None,
     ) -> None:
         now = utc_now()
         status_value = str(status or "PENDING").upper()
@@ -433,7 +434,7 @@ class Database:
             reusable = False
         existing = self.conn.execute(
             """
-            SELECT status, evidence_level FROM answer_memory
+            SELECT status, evidence_level, provenance_json, raw_answer FROM answer_memory
             WHERE semantic_key=? AND field_family=?
               AND scope_type=? AND scope_value=?
             """,
@@ -450,10 +451,17 @@ class Database:
             and str(existing["evidence_level"] or "").upper()
                 in {"SUBMISSION", "MANUAL_CONFIRMED"}
             and not proven
+            and (reuse_context is None or self._current_answer(existing, reuse_context))
         ):
             # A later local DOM attempt must never overwrite a previously
             # submission-proven answer at the same semantic scope.
             return
+        # Delivery promotion of the same answer must not erase a known
+        # origin when the caller only knows LOCAL_MEMORY_OR_PROFILE.
+        if existing is not None and existing["raw_answer"] == answer:
+            previous = json.loads(existing["provenance_json"] or "{}")
+            if (provenance or {}).get("basis", "UNKNOWN") == "UNKNOWN" and previous.get("basis") not in {None, "UNKNOWN"}:
+                provenance = previous
         canonical = canonicalize_answer(answer, options)
         field_family = self._field_family(field_type)
         self.conn.execute(
@@ -518,6 +526,20 @@ class Database:
         )
         self.conn.commit()
 
+    @staticmethod
+    def _current_answer(row: Any, context: dict[str, Any] | None) -> bool:
+        from .learning_evidence import evaluate_reuse
+        if context is None:
+            return False
+        try:
+            provenance = json.loads(row["provenance_json"] or "{}")
+            decision = evaluate_reuse(provenance, **context)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return False
+        if not decision.reusable:
+            obs.event("answer.reuse_declined", reason=decision.reason)
+        return decision.reusable
+
     def find_answer(
         self,
         *,
@@ -525,6 +547,7 @@ class Database:
         field_type: str,
         options: list[str],
         scopes: list[tuple[str, str]],
+        reuse_context: dict[str, Any] | None = None,
     ) -> str | None:
         family = self._field_family(field_type)
         rows = self.conn.execute(
@@ -561,16 +584,19 @@ class Database:
             ),
             reverse=True,
         )
-        row = candidates[0]
-        answer = materialize_canonical_answer(str(row["canonical_answer"]), options)
-        if answer is None:
-            return None
-        self.conn.execute(
-            "UPDATE answer_memory SET times_used=times_used+1 WHERE id=?",
-            (int(row["id"]),),
-        )
-        self.conn.commit()
-        return answer
+        for row in candidates:
+            if not self._current_answer(row, reuse_context):
+                continue
+            answer = materialize_canonical_answer(str(row["canonical_answer"]), options)
+            if answer is None:
+                continue
+            self.conn.execute(
+                "UPDATE answer_memory SET times_used=times_used+1 WHERE id=?",
+                (int(row["id"]),),
+            )
+            self.conn.commit()
+            return answer
+        return None
 
     def reject_answer(
         self,

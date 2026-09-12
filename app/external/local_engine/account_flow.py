@@ -9,7 +9,7 @@ from playwright.sync_api import Page
 from urllib.parse import urlsplit
 
 from .credential_vault import CredentialVault
-from .email_code import fetch_verification_code
+from .email_code import fetch_verification_code, fetch_verification_link
 from .dom_utils import find_clickable, page_text, safe_click
 from .probe import control_census
 from .exceptions import ManualCheckpoint
@@ -146,6 +146,12 @@ class AccountFlowManager:
         self.profile = profile
         self.config = config
         self.vault = vault
+        #: When this run pressed Create Account, so the activation mail is only
+        #: ever read from after that moment.
+        self._account_created_at = 0.0
+        #: Pages already answered with a mailed link: a wall that stays up is
+        #: not polled for three minutes again on every security check.
+        self._verification_attempts: set[str] = set()
 
     def _text(self) -> str:
         return normalize_text(page_text(self.page, limit=30_000))
@@ -1147,6 +1153,95 @@ class AccountFlowManager:
         print("      ! doğrulama kodu kabul edilmedi")
         return False
 
+    #: Second-level suffixes: without these "bbc.co.uk" would reduce to
+    #: "co.uk" and any .co.uk link in the inbox would count as this portal's.
+    _PUBLIC_SECOND_LEVEL = {"co", "com", "org", "net", "ac", "gov", "edu", "gouv"}
+
+    def _portal_hosts(self) -> list[str]:
+        """This page's own host plus the domain that owns it."""
+        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        labels = [piece for piece in host.split(".") if piece]
+        if len(labels) < 2:
+            return [host] if host else []
+        take = 3 if len(labels) >= 3 and labels[-2] in self._PUBLIC_SECOND_LEVEL else 2
+        registrable = ".".join(labels[-take:])
+        return [host] if registrable == host else [host, registrable]
+
+    #: How far back the activation mail may be when the page is FOUND on a
+    #: verification wall (a restart, a resumed pause) rather than put there by
+    #: this run's own Create Account click.
+    VERIFICATION_LOOKBACK = 1_800.0
+
+    def resolve_email_verification(self, *, timeout_seconds: float = 90.0) -> bool:
+        """Answer a "check your e-mail" page from the applicant's own mailbox.
+
+        The security check calls this before it stops the run for a human: an
+        e-mail verification is not a CAPTCHA, the link is readable, and every
+        page this engine reaches on this portal is behind it.
+        """
+        url = str(self.page.url or "")
+        if url in self._verification_attempts:
+            return False
+        self._verification_attempts.add(url)
+        since = self._account_created_at or (time.time() - self.VERIFICATION_LOOKBACK)
+        return self._open_mailed_verification_link(since, timeout_seconds=timeout_seconds)
+
+    def _open_mailed_verification_link(
+        self, since: float, *, timeout_seconds: float = 180.0
+    ) -> bool:
+        """Open the activation link the portal mailed, in THIS tab.
+
+        Workday answers Create Account with a page that says only "check your
+        e-mail", and mails an /activate/<token> link whose ?redirect= is the
+        application that was already open. Opening that link both activates the
+        account and lands back on the form, so it is navigated here rather than
+        handed to a human -- stopping at this page throws away a completed
+        registration one click short of the application.
+
+        Only a link pointing back at this very portal is followed
+        (`fetch_verification_link`), so no other mail in the inbox can steer
+        the browser somewhere else.
+        """
+        hosts = self._portal_hosts()
+        if not hosts:
+            return False
+        link = fetch_verification_link(hosts, since=since, timeout_seconds=timeout_seconds)
+        if not link:
+            return False
+
+        print("      -> hesap doğrulama linki aynı sekmede açılıyor")
+        obs.event("account.verification_link_opening", host=hosts[0])
+        try:
+            self.page.goto(link, wait_until="domcontentloaded", timeout=45_000)
+            self.page.wait_for_timeout(1_500)
+        except Exception as exc:  # noqa: BLE001 - a slow redirect is not a failure
+            obs.swallowed(exc, "_open_mailed_verification_link")
+
+        # The link lands where the portal's own ?redirect= says: back on the
+        # application, or on its sign-in page with the account now active.
+        # Both are progress; a page still asking for the mail is not.
+        tried_login = False
+        for _ in range(12):
+            if self._verification_step_visible():
+                self._clear_verification_step(since)
+            elif self._login_form_visible() and not tried_login:
+                # Once only: a second wrong password writes a failed attempt
+                # against a real account.
+                tried_login = True
+                self._login_with_stored(self._credentials())
+            elif not any(marker in self._text() for marker in self.EMAIL_VERIFY_MARKERS):
+                break
+            self.page.wait_for_timeout(500)
+
+        if any(marker in self._text() for marker in self.EMAIL_VERIFY_MARKERS):
+            print("      ! doğrulama linki açıldı ama sayfa hâlâ e-posta bekliyor")
+            obs.event("account.verification_link_unresolved", level="WARNING")
+            return False
+        self.vault.mark_status(self.page.url, "created")
+        print("      -> hesap doğrulandı; başvuruya link üzerinden devam ediliyor")
+        obs.event("account.verified_by_link", url=str(self.page.url)[:200])
+        return True
+
     def _advance_email_step(self, email: str) -> bool:
         """Fill the e-mail box and press the wall's own Continue, once.
 
@@ -1372,6 +1467,9 @@ class AccountFlowManager:
                     recoverable=True,
                 )
 
+            # The mail that finishes this account is sent by THIS click, so the
+            # mailbox is only ever read for something newer than it.
+            created_at = self._account_created_at = time.time()
             safe_click(submit, timeout=6_000)
             self.page.wait_for_timeout(900)
             post = self._text()
@@ -1389,6 +1487,10 @@ class AccountFlowManager:
                         return True
 
             if any(marker in post for marker in self.EMAIL_VERIFY_MARKERS):
+                # The account exists; the only thing missing is the click on
+                # the link it just mailed. Fetch it and open it here.
+                if self._open_mailed_verification_link(created_at):
+                    return True
                 self.vault.mark_status(self.page.url, "verification_required")
                 manual_continue = str(
                     self.config.get("runtime", "account_verification_mode", "manual_continue")

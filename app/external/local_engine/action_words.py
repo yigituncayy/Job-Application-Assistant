@@ -390,7 +390,9 @@ def decoy_regexes() -> tuple[str, ...]:
         rf"^(?![\s\S]*\b(?:{sends})\b)[\s\S]*?"
         + re.escape(word).replace(r"\ ", r"\s+")
         for word in sorted(set(DECOY_ACTION_WORDS))
-    )
+    # A sign-out carries no send exemption: no label that ends the session
+    # also sends the application. See SESSION_EXIT_WORDS.
+    ) + session_exit_regexes()
 
 
 #: THE SAME WORDS, ON THE ONE PAGE WHERE THEY ARE THE WAY IN.
@@ -463,6 +465,10 @@ def sends_application(label: str) -> bool:
 
 def is_decoy(label: str) -> bool:
     probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
+    # Asked before the send exemption: nothing that signs the applicant out is
+    # worth clicking, whatever else its label claims.
+    if is_session_exit(probe):
+        return True
     if is_third_party_apply(probe):
         return True
     if sends_application(probe):
@@ -652,3 +658,86 @@ def is_apply_entry(label: str) -> bool:
     if is_third_party_apply(probe):
         return False
     return probe in {word.casefold() for word in APPLY_ENTRY_WORDS}
+
+
+#: A WAY OUT OF THE SESSION IS NEVER A WAY THROUGH THE APPLICATION.
+#:
+#: Supermicro's SuccessFactors profile page carries "Sign Out" in its header
+#: and almost nothing else the action vocabulary recognises. The label was in
+#: no list at all -- not a decoy, not furniture, not account machinery -- so
+#: every matcher treated it as an ordinary clickable: the post-form action
+#: scan offered it and the AI observer handed it to the model as a plain
+#: action. Measured on a live run: the URL after that click was
+#: ``career?...loginFlowRequired=true&showLogOutMsg=true``, the account gate
+#: signed back in, the form restarted from step 1 and the loop ran again.
+#:
+#: This is stronger than a decoy. A decoy is refused everywhere EXCEPT on an
+#: account wall, where sign-in words are the only way forward. Signing OUT is
+#: wrong on every page there is, wall included -- it destroys the session the
+#: application lives in. So it is its own vocabulary and its own predicate,
+#: and no phase may opt out of it.
+#:
+#: Word-bounded at every consumer: "sair" sits inside nothing useful, but
+#: "esci" sits inside "crescita" and a veto that fires on a fragment would
+#: refuse real buttons.
+SESSION_EXIT_WORDS: tuple[str, ...] = (
+    # English
+    "sign out", "signout", "sign-out", "log out", "logout", "log-out",
+    "log off", "logoff", "end session", "close session",
+    # German
+    "abmelden", "abmeldung", "ausloggen",
+    # French
+    "déconnexion", "deconnexion", "se déconnecter", "se deconnecter",
+    "fermer la session",
+    # Dutch
+    "uitloggen", "afmelden", "log uit",
+    # Italian
+    "esci", "disconnetti", "disconnettersi",
+    # Spanish
+    "cerrar sesión", "cerrar sesion", "salir", "desconectar",
+    # Portuguese
+    "sair", "terminar sessão", "terminar sessao", "encerrar sessão",
+    "encerrar sessao",
+    # Polish / Czech / Slovak
+    "wyloguj", "wyloguj się", "wyloguj sie", "wylogowanie",
+    "odhlásit", "odhlasit", "odhlásit se", "odhlasit se", "odhlásiť",
+    "odhlasit sa",
+    # Hungarian / Romanian
+    "kijelentkezés", "kijelentkezes", "kijelentkezik",
+    "deconectare", "deconectează-te", "deconecteaza-te",
+    # Nordics / Baltics / Finnish
+    "logga ut", "logg ut", "logg av", "log ud", "kirjaudu ulos",
+    "uloskirjautuminen", "logi välja", "logi valja", "atsijungti",
+    # Greek / Bulgarian / Russian / Ukrainian
+    "αποσύνδεση", "изход", "излез", "выйти", "выход", "вийти",
+    # Croatian / Serbian / Slovenian
+    "odjava", "odjavi se", "odjavite se",
+    # Turkish
+    "çıkış", "cikis", "çıkış yap", "cikis yap", "oturumu kapat",
+    "oturumu sonlandır", "oturumu sonlandir", "hesaptan çık", "hesaptan cik",
+)
+
+
+def session_exit_alternation() -> str:
+    """Alternation for injected scans. Consumers wrap it in ``\\b(?:...)\\b``."""
+    return _alternation(SESSION_EXIT_WORDS)
+
+
+def session_exit_regexes() -> tuple[str, ...]:
+    """WHOLE-WORD patterns for matchers that take an exclude tuple."""
+    return tuple(
+        r"\b" + re.escape(word).replace(r"\ ", r"\s+") + r"\b"
+        for word in sorted(set(SESSION_EXIT_WORDS))
+    )
+
+
+def is_session_exit(label: str) -> bool:
+    """Does pressing this end the session the application lives in?
+
+    True for "Sign Out", "Abmelden", "Çıkış Yap", "Cerrar sesión". False for
+    "Sign in", which is account machinery and, on a wall, the only way in.
+    """
+    probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
+    if not probe:
+        return False
+    return bool(re.search(r"\b(?:" + session_exit_alternation() + r")\b", probe, re.I))

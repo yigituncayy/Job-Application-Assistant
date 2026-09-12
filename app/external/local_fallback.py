@@ -128,6 +128,7 @@ class LocalFallbackProcessor:
         self._ai = RecoveryCoordinator(
             load_ai_config(config.get("ai")),
             project_root=project_root,
+            cancel_event=self._hot_skip_event,
         )
         print(
             f"[AI] runtime {'ENABLED' if self._ai.enabled else 'DISABLED'} "

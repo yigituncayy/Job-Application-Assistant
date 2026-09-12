@@ -276,6 +276,7 @@ class AIRepairMemory:
         """Idempotent additive migrations for older ai_repair.db files."""
         migrations = {
             "incidents": {"code_version": "TEXT NOT NULL DEFAULT ''"},
+            "answer_overrides": {"provenance_json": "TEXT NOT NULL DEFAULT '{}'"},
             "patch_candidates": {
                 "host_scope": "TEXT NOT NULL DEFAULT ''",
                 "ats_scope": "TEXT NOT NULL DEFAULT ''",
@@ -638,6 +639,7 @@ class AIRepairMemory:
         options_signature: str = "",
         confidence: float = 0.0,
         source_incident_id: str = "",
+        provenance: dict[str, Any] | None = None,
     ) -> str:
         override_id = _new_id("ovr")
         now = _now()
@@ -647,8 +649,8 @@ class AIRepairMemory:
                 override_id, created_at, updated_at, canonical_question_key,
                 host_scope, ats_scope, field_kind, options_signature,
                 previous_answer, proposed_answer, status, confidence,
-                source_incident_id
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                source_incident_id, provenance_json
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 override_id,
@@ -664,6 +666,7 @@ class AIRepairMemory:
                 RuleStatus.PENDING.value,
                 float(confidence),
                 source_incident_id,
+                json.dumps(provenance or {}, ensure_ascii=False),
             ),
         )
         self.conn.commit()
@@ -683,8 +686,9 @@ class AIRepairMemory:
         host: str = "",
         ats: str = "",
         options_signature: str = "",
+        reuse_context: dict[str, Any] | None = None,
     ) -> sqlite3.Row | None:
-        return self.conn.execute(
+        rows = self.conn.execute(
             """
             SELECT * FROM answer_overrides
             WHERE canonical_question_key=? AND status=?
@@ -692,7 +696,6 @@ class AIRepairMemory:
               AND (ats_scope='' OR ats_scope=?)
               AND (options_signature='' OR options_signature=?)
             ORDER BY confidence DESC, updated_at DESC
-            LIMIT 1
             """,
             (
                 canonical_question_key,
@@ -701,7 +704,9 @@ class AIRepairMemory:
                 ats,
                 options_signature,
             ),
-        ).fetchone()
+        ).fetchall()
+        from ..database import Database
+        return next((row for row in rows if Database._current_answer(row, reuse_context)), None)
 
     # -- field feedback --------------------------------------------------
 
