@@ -61,6 +61,8 @@ class ManualPauseController:
     _WH_KEYBOARD_LL = 13
     _WM_KEYDOWN = 0x0100
     _WM_SYSKEYDOWN = 0x0104
+    _WM_KEYUP = 0x0101
+    _WM_SYSKEYUP = 0x0105
     _VK_CONTROL = 0x11
     _VK_MENU = 0x12
     _VK_P = 0x50
@@ -71,7 +73,20 @@ class ManualPauseController:
 
     #: How long after a hotkey press a keystroke waiting in this console is
     #: taken to be that press's own copy rather than a second press.
-    _ECHO_WINDOW_S = 1.5
+    _ECHO_WINDOW_S = 3.0
+
+    #: A pause is never undone this soon after it started.  The console is
+    #: only read at checkpoints, so a key that arrived during the pause
+    #: request can surface seconds later; and a held Ctrl+Alt+P repeats.  Both
+    #: produced the same symptom: the engine announced DEVAM by itself while
+    #: the operator was still reaching for the mouse.
+    _MIN_PAUSE_S = 2.5
+
+    #: The ONLY console keys that mean pause/resume.  Every other key -- ENTER
+    #: above all, which the operator presses constantly while working in this
+    #: window -- is consumed and ignored.  "Any key toggles" turned an idle
+    #: ENTER into a pause and, a checkpoint later, into a resume.
+    _CONSOLE_KEYS = ("p", chr(0x10))
 
     def __init__(self) -> None:
         self._paused = threading.Event()
@@ -98,6 +113,13 @@ class ManualPauseController:
         #: A global-route press that may also sit in this console's buffer.
         self._hotkey_echo = threading.Event()
         self._last_hotkey_at = 0.0
+        #: Is P physically held down?  Windows repeats a held key ~30x/s and
+        #: the low level hook sees every repeat; MOD_NOREPEAT only protects
+        #: RegisterHotKey.  Without this, holding the combination for a second
+        #: paused and resumed over and over.
+        self._p_down = False
+        #: Printed once per pause when an echo/repeat is refused.
+        self._ignored_logged = False
 
     # ---- state ---------------------------------------------------------
 
@@ -189,6 +211,7 @@ class ManualPauseController:
                 self._paused.clear()
                 self._generation += 1
                 self._resume_flag.set()
+                self._ignored_logged = False
                 paused = False
             else:
                 self._paused.set()
@@ -196,9 +219,10 @@ class ManualPauseController:
                 self._requested_at = time.monotonic()
                 self._acknowledged = False
                 self._warned_slow = False
+                self._ignored_logged = False
                 paused = True
         if paused:
-            how = self.HOTKEY_LABEL if self.registered else "bu pencerede ENTER"
+            how = self.HOTKEY_LABEL if self.registered else "bu pencerede P"
             print(
                 f"\n[MANUAL-PAUSE] DURDURMA ISTENDI ({source}). Motor uzun bir "
                 "isin ortasindaysa ilk guvenli noktada duracak; devam etmek "
@@ -220,6 +244,17 @@ class ManualPauseController:
             self._last_hotkey_at = now
             self._hotkey_echo.set()
         if now - self._last_trigger < self._DEBOUNCE_S:
+            return
+        if self._paused.is_set() and now - self._requested_at < self._MIN_PAUSE_S:
+            # A resume this fast is not a decision. It is the same press
+            # arriving by a second route, a key repeat, or a keystroke that
+            # had been sitting in the console since before the pause.
+            if not self._ignored_logged:
+                self._ignored_logged = True
+                print(
+                    f"[MANUAL-PAUSE] {source}: duraklatmadan hemen sonra gelen "
+                    "tus yok sayildi (yanki/tekrar); devam icin tekrar bas."
+                )
             return
         self._last_trigger = now
         self.toggle(source)
@@ -258,7 +293,7 @@ class ManualPauseController:
     # ---- console fallback ----------------------------------------------
 
     @staticmethod
-    def _drain_console() -> int:
+    def _drain_console() -> str:
         """Consume EVERY keystroke waiting in this console; return how many.
 
         The console is read only at checkpoints, and a checkpoint can be
@@ -269,18 +304,17 @@ class ManualPauseController:
         classification away. A burst is one intent.
         """
         if os.name != "nt":
-            return 0
+            return ""
         try:
             import msvcrt
 
-            count = 0
-            while count < 512 and msvcrt.kbhit():
-                msvcrt.getwch()
-                count += 1
-            return count
+            keys: list[str] = []
+            while len(keys) < 512 and msvcrt.kbhit():
+                keys.append(msvcrt.getwch())
+            return "".join(keys)
         except Exception as _obs_exc:  # noqa: BLE001 - never block a resume
             obs.swallowed(_obs_exc, "_drain_console")
-            return 0
+            return ""
 
     def _console_key_pressed(self) -> bool:
         """A deliberate keystroke in THIS console window, consumed.
@@ -293,9 +327,16 @@ class ManualPauseController:
         belongs to that press and is thrown away.
         """
         pending = self._drain_console()
+        # Expiry is decided by the clock alone. Tying it to an empty buffer
+        # meant one unrelated keystroke arriving late kept the echo flag set
+        # for good, and the next real P in this window was thrown away as an
+        # echo of a hotkey pressed minutes earlier.
+        if time.monotonic() - self._last_hotkey_at > self._ECHO_WINDOW_S:
+            self._hotkey_echo.clear()
         if not pending:
-            if time.monotonic() - self._last_hotkey_at > self._ECHO_WINDOW_S:
-                self._hotkey_echo.clear()
+            return False
+        if not any(key.casefold() in self._CONSOLE_KEYS for key in pending):
+            # Typed while waiting, not a command. Swallowed, never a toggle.
             return False
         if self._hotkey_echo.is_set():
             self._hotkey_echo.clear()
@@ -377,17 +418,25 @@ class ManualPauseController:
             # Windows removes a low level hook that takes too long, so this
             # does no printing and no locking: it posts and returns.
             try:
-                if n_code == 0 and int(w_param) in (
-                    self._WM_KEYDOWN, self._WM_SYSKEYDOWN
-                ):
+                if n_code == 0:
+                    message = int(w_param)
                     data = ctypes.cast(
                         l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)
                     ).contents
                     if int(data.vkCode) == self._VK_P:
-                        if (get_async(self._VK_CONTROL) & 0x8000) and (
-                            get_async(self._VK_MENU) & 0x8000
-                        ):
-                            post(thread_id, self._WM_APP_TOGGLE, 0, 0)
+                        if message in (self._WM_KEYUP, self._WM_SYSKEYUP):
+                            self._p_down = False
+                        elif message in (self._WM_KEYDOWN, self._WM_SYSKEYDOWN):
+                            # Auto-repeat of a held key is not a second press.
+                            if self._p_down:
+                                return user32.CallNextHookEx(
+                                    None, n_code, w_param, l_param
+                                )
+                            self._p_down = True
+                            if (get_async(self._VK_CONTROL) & 0x8000) and (
+                                get_async(self._VK_MENU) & 0x8000
+                            ):
+                                post(thread_id, self._WM_APP_TOGGLE, 0, 0)
             except Exception:
                 pass
             return user32.CallNextHookEx(None, n_code, w_param, l_param)
@@ -430,7 +479,7 @@ class ManualPauseController:
                     "no pause key could be installed ("
                     + ", ".join(taken)
                     + " owned by another process, low level hook refused); "
-                    "press any key in this window to pause/resume instead"
+                    "press P in this window to pause/resume instead"
                 )
                 self._ready.set()
                 return

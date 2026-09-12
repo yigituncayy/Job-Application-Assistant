@@ -75,6 +75,12 @@ class FormEngineCore(FormEngineConstants):
         self._batch_done = False
         self.cancel_check: Callable[[], int | None] | None = None
         self._manual_pause_generation = 0
+        #: operation key -> the value the OPERATOR left in that control during
+        #: a manual pause.  These fields are finished: the engine neither
+        #: re-answers nor re-verifies them, it continues from the empty ones.
+        self._manual_locked_operations: dict[str, str] = {}
+        self._manual_lock_logged: set[str] = set()
+        self._in_manual_resume = False
 
         # Application-session idempotency ledger.  Unlike the old local
         # successful_answers dict, this survives every fill_visible_form() call
@@ -227,6 +233,94 @@ class FormEngineCore(FormEngineConstants):
             "      [MANUAL-RESUME] caches, deneme sayaçları ve pes edilmiş "
             "alanlar sıfırlandı; DOM yeniden taranacak"
         )
+        self._lock_operator_answers()
+
+    def _lock_operator_answers(self) -> None:
+        """Whatever is FILLED when the operator resumes is finished work.
+
+        The reset above reopens every give-up ledger, which is right for the
+        fields nobody has answered and exactly wrong for the ones the human
+        just fixed by hand: the engine walked back over them, re-verified
+        them, disagreed with the operator's own value and rewrote it.  From
+        the operator's chair the form never moved.
+
+        So the first thing after a resume is a census of the live page: every
+        control that holds a value becomes an operator receipt, and the
+        ordered pass starts at the first EMPTY control instead of at the top.
+        A locked field is released only if its value disappears later -- a
+        rerender or a failed step that genuinely emptied it.
+        """
+        if self._in_manual_resume:
+            return
+        self._in_manual_resume = True
+        try:
+            fields = self.extract_fields()
+        except Exception as _obs_exc:  # noqa: BLE001 - never block a resume
+            obs.swallowed(_obs_exc, "_lock_operator_answers")
+            fields = []
+        finally:
+            self._in_manual_resume = False
+        locked = 0
+        blanks: list[str] = []
+        for field in fields:
+            value = str(getattr(field, "value", "") or "").strip()
+            key = self._operation_key(field)
+            # "--" IS NOT AN ANSWER. A select sitting on its placeholder row
+            # reads back non-empty; locking it would have retired a required
+            # question nobody had answered ("Have you worked with us before?"
+            # on a live Paylocity form) and left it that way until submit.
+            if value and self._looks_like_placeholder(value):
+                value = ""
+            if not value:
+                self._manual_locked_operations.pop(key, None)
+                self._manual_lock_logged.discard(key)
+                if getattr(field, "required", False):
+                    blanks.append(str(field.label or field.kind or "")[:40])
+                continue
+            self._manual_locked_operations[key] = value
+            self._completed_operations[key] = value
+            locked += 1
+        if locked or blanks:
+            print(
+                f"      [MANUAL-LOCK] dolu {locked} alan kullanıcıya ait "
+                f"sayıldı, dokunulmayacak; boş zorunlu: "
+                + (", ".join(blanks[:6]) if blanks else "yok")
+                + (f" (+{len(blanks) - 6})" if len(blanks) > 6 else "")
+            )
+        obs.event(
+            "manual.lock",
+            level="INFO",
+            locked=locked,
+            blank_required=len(blanks),
+        )
+
+    def _manual_lock_active(self, field: DetectedField) -> bool:
+        """Is this control one the operator finished during a pause?
+
+        Reformatting is not emptying: an ATS that rewrites 01/01/2020 as
+        "1 Jan 2020" still holds the operator's answer, so any non-empty value
+        keeps the lock (and refreshes it).  Only a control that has gone blank
+        goes back to the engine.
+        """
+        locked = getattr(self, "_manual_locked_operations", None)
+        if not locked:
+            return False
+        key = self._operation_key(field)
+        if key not in locked:
+            return False
+        value = str(getattr(field, "value", "") or "").strip()
+        if not value or self._looks_like_placeholder(value):
+            locked.pop(key, None)
+            self._manual_lock_logged.discard(key)
+            return False
+        locked[key] = value
+        if key not in self._manual_lock_logged:
+            self._manual_lock_logged.add(key)
+            print(
+                f"      ✓ {str(field.label or field.kind)[:46]}: elle "
+                "dolduruldu; motor bu alana dokunmayacak"
+            )
+        return True
 
     def _invalidate_dom_generation(self, reason: str = "rerender") -> None:
         """Forget locator-derived observations after a framework rerender.

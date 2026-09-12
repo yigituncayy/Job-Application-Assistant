@@ -727,6 +727,12 @@ class PhoneNumberMixin(FormEngineConstants):
         expected = getattr(self, "_completed_operations", {}).get("phone:number")
         if not expected:
             return
+        # A NUMBER THE OPERATOR LEFT DURING A PAUSE IS NOT A WIPED NUMBER.
+        # This guard restores the value from the receipt, which still holds
+        # what the ENGINE wrote; running it after a manual takeover would undo
+        # the correction the human had just typed in.
+        if "phone:number" in getattr(self, "_manual_locked_operations", {}):
+            return
         # THE NUMBER'S OWN FIELD IS NOT A COUNTRY FIELD. This guard exists to
         # notice a subscriber number the widget wiped when its COUNTRY changed,
         # and it reads the surrounding text to recognise one. On Workday the

@@ -457,6 +457,17 @@ class AnswerSelectionMixin(FormEngineConstants):
         tarafından zaten "cevaplanmamış" sayıldığı için, deneme sınırı bu
         koşuldan ÖNCE uygulanmazsa düzeltilemeyen bir alan sonsuz döner.
         """
+        # THE OPERATOR'S OWN FILL IS NOT A CANDIDATE FOR PROCESSING.
+        # A field the human completed during a manual pause is finished work;
+        # re-verifying it is how a takeover turned into a fight over the same
+        # control and the form stopped moving forward. Released only when the
+        # control goes blank again (_manual_lock_active).
+        try:
+            if self._manual_lock_active(field):
+                return False
+        except Exception:  # noqa: BLE001 - a lock must never block the pass
+            pass
+
         # A same-session receipt is only an expected value, never acceptance
         # proof. Re-check every completed operation against the exact live
         # control. This also prevents a stale extractor snapshot from refilling

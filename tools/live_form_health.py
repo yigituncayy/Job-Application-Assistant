@@ -103,6 +103,17 @@ def main() -> None:
                 app_config, processor.debug,
             )
             form = adapter.form
+            # Ctrl+Alt+P HAS TO WORK HERE TOO. Without the processor's
+            # cancellation hook the live diagnostic was the one place the
+            # pause could not be tested: the key toggled a flag nothing read,
+            # so a manual takeover on a real form could only be tried by
+            # running the whole queue.
+            processor._track_job_page(page)
+            processor._current_adapter = adapter
+            processor._current_job = job
+            processor._current_job_id = job.job_id
+            adapter.cancel_check = processor._check_hot_skip
+            form.cancel_check = processor._check_hot_skip
             form.defer_unknown_required_to_ai = bool(processor._ai.enabled)
             if processor._ai.enabled:
                 form.ai_field_resolver = lambda field: processor._ai_resolve_field(field, job, job.job_id, page)

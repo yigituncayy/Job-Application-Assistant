@@ -471,3 +471,85 @@ def test_a_pause_with_no_hotkey_still_tells_the_truth():
         assert controller.toggle() is True
     finally:
         controller.toggle()
+
+
+def test_enter_in_the_console_is_not_a_pause_key():
+    """"Any key pauses" made ENTER a pause key.
+
+    The operator types in this window constantly - a stray ENTER paused the
+    run, and the next console read a checkpoint later resumed it. Only P is a
+    command now; everything else is swallowed."""
+    from app.external.manual_pause import ManualPauseController
+
+    controller = ManualPauseController()
+    controller._drain_console = staticmethod(lambda: "\r\n")  # type: ignore[method-assign]
+    assert controller._console_key_pressed() is False
+    controller._drain_console = staticmethod(lambda: "P")  # type: ignore[method-assign]
+    assert controller._console_key_pressed() is True
+
+
+def test_a_pause_is_not_undone_by_the_echo_of_its_own_press():
+    """A held Ctrl+Alt+P repeats, and the console copy of the press arrives at
+    the next checkpoint. Both used to resume the run by themselves, seconds
+    after it had paused, and the operator's half-finished edit was overwritten."""
+    from app.external.manual_pause import ManualPauseController
+
+    controller = ManualPauseController()
+    try:
+        controller._trigger("hotkey")
+        assert controller.paused is True
+        controller._last_trigger = 0.0  # past the debounce, still inside the dwell
+        controller._trigger("console")
+        assert controller.paused is True, "an echo resumed the run"
+    finally:
+        controller._paused.clear()
+
+
+def test_what_the_operator_filled_during_a_pause_is_left_alone():
+    """The reset after a resume reopens every give-up ledger. Without this lock
+    it reopened the fields the human had just fixed too: the engine walked back
+    over them, disagreed with the operator's value and rewrote it.
+
+    Measured on a live Paylocity form: 18 filled controls locked, and the
+    ordered pass started at Country - the only empty required field."""
+    from types import SimpleNamespace
+
+    from app.external.local_engine.form_engine.core import FormEngineCore
+    from app.external.local_engine.form_engine.extraction import FieldExtractionMixin
+
+    def field(value):
+        return SimpleNamespace(label="LinkedIn URL", kind="url", value=value)
+
+    stub = SimpleNamespace(
+        _manual_locked_operations={"k": "https://www.linkedin.com/in/candidate-handle"},
+        _manual_lock_logged=set(),
+        _operation_key=lambda _field: "k",
+        _looks_like_placeholder=FieldExtractionMixin._looks_like_placeholder,
+    )
+    active = FormEngineCore._manual_lock_active
+    assert active(stub, field("https://www.linkedin.com/in/candidate-handle")) is True
+    # An ATS that reformats the value still holds the operator's answer.
+    assert active(stub, field("linkedin.com/in/candidate-handle")) is True
+    # A control that went blank again belongs to the engine once more.
+    assert active(stub, field("")) is False
+    assert "k" not in stub._manual_locked_operations
+
+
+def test_a_placeholder_row_is_not_an_operator_answer():
+    """A select sitting on "--" reads back non-empty. Locking it would retire a
+    required question nobody had answered."""
+    from types import SimpleNamespace
+
+    from app.external.local_engine.form_engine.core import FormEngineCore
+    from app.external.local_engine.form_engine.extraction import FieldExtractionMixin
+
+    stub = SimpleNamespace(
+        _manual_locked_operations={"k": "--"},
+        _manual_lock_logged=set(),
+        _operation_key=lambda _field: "k",
+        _looks_like_placeholder=FieldExtractionMixin._looks_like_placeholder,
+    )
+    field = SimpleNamespace(
+        label="Have you worked with us before?", kind="combobox", value="--",
+    )
+    assert FormEngineCore._manual_lock_active(stub, field) is False

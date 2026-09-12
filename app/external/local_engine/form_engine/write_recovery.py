@@ -46,6 +46,11 @@ class WriteRecoveryMixin(FormEngineConstants):
             key = self._operation_key(field)
             if key == current_key:
                 continue
+            # A control the operator filled during a pause is never "damaged".
+            if key in getattr(self, "_manual_locked_operations", {}):
+                if str(getattr(field, "value", "") or "").strip():
+                    continue
+                self._manual_locked_operations.pop(key, None)
             expected = completed.get(key)
             if not expected:
                 continue

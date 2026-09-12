@@ -336,6 +336,13 @@ class LocalFallbackProcessor:
         before: list[Any] = []
         if adapter is not None:
             try:
+                # The baseline must be the live page, for the same reason the
+                # resume side re-reads it: a cached snapshot would report a
+                # field as still missing after the engine had just filled it.
+                adapter.form._invalidate_dom_generation("manual pause")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_manual_pause_enter.invalidate")
+            try:
                 before = list(adapter.form.extract_fields())
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_manual_pause_enter.fields")
@@ -378,6 +385,16 @@ class LocalFallbackProcessor:
         adapter = self._current_adapter
         changed = 0
         if adapter is not None and before:
+            # READ THE PAGE, NOT THE CACHE. extract_fields() answers from a
+            # snapshot keyed by a DOM signature that does not include control
+            # VALUES -- exactly what a human changes while paused. Measured on
+            # a live Paylocity form: the operator typed a LinkedIn URL and
+            # picked a radio option, and the resume line still said "kullanıcı
+            # 0 alan değiştirdi", so nothing was learned from the takeover.
+            try:
+                adapter.form._invalidate_dom_generation("manual resume")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_manual_pause_leave.invalidate")
             try:
                 after = list(adapter.form.extract_fields())
             except Exception as _obs_exc:  # noqa: BLE001
