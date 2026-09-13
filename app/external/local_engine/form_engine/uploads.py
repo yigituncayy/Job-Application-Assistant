@@ -38,7 +38,10 @@ class FileUploadMixin(FormEngineConstants):
                   const r=el.getBoundingClientRect(),s=getComputedStyle(el);
                   const text=String(el.innerText||el.value||'').trim();
                   return r.width>0&&r.height>0&&s.visibility!=='hidden'&&!el.disabled
-                    && /^(?:save|salva|speichern|enregistrer|guardar|kaydet|crop|apply)$/i.test(text);
+                    // Workable's "Crop your photo" confirms with "Upload"; left
+                    // open, the photo was never attached while its input
+                    // already held the file.
+                    && /^(?:save|salva|speichern|enregistrer|guardar|kaydet|crop|apply|upload|done|ok|confirm|use photo|hochladen|übernehmen|fertig|zuschneiden|valider|terminer|recadrer|confirmar|recortar|subir|conferma|carica|ritaglia|yükle|tamam|kırp|opslaan|uploaden)$/i.test(text);
                 });
               if(candidates.length!==1) return false;
               candidates[0].setAttribute('data-eaa-crop-confirm','1');
@@ -596,10 +599,11 @@ class FileUploadMixin(FormEngineConstants):
         for field in rows:
             if field.kind != "file":
                 continue
-            # Only the two documents every application asks for. A photo, a
-            # diploma or a portfolio slot keeps its place in the ordered pass,
-            # where the question that owns it is read.
-            if self._file_slot(field) not in {"resume", "cover"}:
+            # The documents every application asks for, and the photo: the
+            # applicant wants it on every form that has a slot for one,
+            # optional or not. A diploma or portfolio slot keeps its place in
+            # the ordered pass, where the question that owns it is read.
+            if self._file_slot(field) not in {"resume", "cover", "photo"}:
                 continue
             answer = self._file_answer(field)
             if not answer:
