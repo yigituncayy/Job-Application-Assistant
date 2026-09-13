@@ -361,8 +361,16 @@ class LocalFallbackProcessor:
                 adapter.form._invalidate_dom_generation("manual pause")
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_manual_pause_enter.invalidate")
+            adapter.form._manual_pause_snapshot = None
             try:
                 before = list(adapter.form.extract_fields())
+                # What the page held when the engine stopped: on resume, a
+                # value that differs from this is the operator's (core.py
+                # _lock_operator_answers).
+                adapter.form._manual_pause_snapshot = {
+                    adapter.form._operation_key(f): str(getattr(f, "value", "") or "").strip()
+                    for f in before
+                }
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_manual_pause_enter.fields")
             missing = [

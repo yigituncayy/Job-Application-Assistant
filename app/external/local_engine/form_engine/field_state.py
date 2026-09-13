@@ -11,6 +11,14 @@ from ..utils import semantically_equivalent
 from pathlib import PurePath
 import re
 from .common import _same_amount, _same_calendar_date
+
+#: A box that holds the applicant's name, by its own label.
+_NAME_LABEL_RX = re.compile(
+    r"\b(?:first|last|given|family|full|middle|preferred)\s*name\b|\bsurname\b|\bvorname\b"
+    r"|\bnachname\b|\bprenom\b|\bpr[ée]nom\b|\bnombre\b|\bapellidos?\b|\bnome\b|\bcognome\b"
+    r"|\bvoornaam\b|\bachternaam\b|\bimi[eę]\b|\bnazwisko\b|^\s*\*?\s*(?:ad[ıi]?|soyad[ıi]?|name)\s*\*?:?\s*$",
+    re.I,
+)
 from .constants import FormEngineConstants
 from .phone import PhoneNumberMixin
 
@@ -104,6 +112,15 @@ class FieldStateMixin(FormEngineConstants):
         if field.kind in {
             "text", "email", "url", "password", "textarea", "date"
         }:
+            # A NAME KEEPS ITS LETTERS. normalize_text folds "Yiğit" into
+            # "yigit", so a CV parser's spelling passed for the profile's
+            # "Yigit" and was never rewritten; some portals reject the ğ.
+            # Case may differ (a widget that upper-cases), letters may not.
+            if field.kind == "text" and _NAME_LABEL_RX.search(str(field.label or "")):
+                return (
+                    re.sub(r"\s+", " ", current).casefold()
+                    == re.sub(r"\s+", " ", expected).casefold()
+                )
             if normalize_text(current) == normalize_text(expected):
                 return True
             # A date control writes the day back in its own format.

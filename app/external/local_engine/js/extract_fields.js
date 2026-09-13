@@ -1,6 +1,28 @@
 (vocab) => {
               const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase();
+              // A TYPING BOX NOBODY CAN SEE IS NOT A QUESTION. Workable puts
+              // <input name="city" aria-hidden="true" tabindex="-1"> and
+              // name="country" inside a 1x1 overflow:hidden box under Address,
+              // for the browser's autofill. Its own rect is 42x42, so it read
+              // as visible: city, state and postal code were written into it
+              // three times each, and Workable appended every one of them to
+              // the Address ("Balıkesir, Türkiye, Istanbul, Istanbul, ...,
+              // 34000, 34000"). Only text-like boxes: a native select or radio
+              // hidden behind its styled twin is still read through the twin.
+              const hiddenTypingBox = node => {
+                const tag = String(node.tagName || '').toLowerCase();
+                const type = String(node.type || '').toLowerCase();
+                if (!(tag === 'textarea' || (tag === 'input'
+                  && ['', 'text', 'email', 'tel', 'number', 'url', 'search'].includes(type)))) return false;
+                if (node.getAttribute('aria-hidden') === 'true' && node.getAttribute('tabindex') === '-1') return true;
+                for (let cur = node.parentElement, depth = 0; cur && depth < 6; cur = cur.parentElement, depth++) {
+                  const box = cur.getBoundingClientRect();
+                  if ((box.width <= 2 || box.height <= 2)
+                      && /(hidden|clip)/.test(getComputedStyle(cur).overflow)) return true;
+                }
+                return false;
+              };
               const rawVisible = node => {
                 if (!node) return false;
                 const style = getComputedStyle(node);
@@ -11,7 +33,8 @@
                   && style.clip !== 'rect(0px, 0px, 0px, 0px)'
                   && style.clipPath !== 'inset(50%)'
                   && rect.width > 0
-                  && rect.height > 0;
+                  && rect.height > 0
+                  && !hiddenTypingBox(node);
               };
 
               // THE OPEN MODAL OWNS THE PAGE. Nothing behind it can be

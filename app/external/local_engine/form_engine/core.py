@@ -81,6 +81,9 @@ class FormEngineCore(FormEngineConstants):
         self._manual_locked_operations: dict[str, str] = {}
         self._manual_lock_logged: set[str] = set()
         self._in_manual_resume = False
+        #: operation key -> value as the engine saw the page when it paused;
+        #: None when it paused somewhere else (a new tab, about:blank).
+        self._manual_pause_snapshot: dict[str, str] | None = None
 
         # Application-session idempotency ledger.  Unlike the old local
         # successful_answers dict, this survives every fill_visible_form() call
@@ -277,6 +280,18 @@ class FormEngineCore(FormEngineConstants):
                 if getattr(field, "required", False):
                     blanks.append(str(field.label or field.kind or "")[:40])
                 continue
+            # A RECORD THE SITE FILLED IS NOT THE OPERATOR'S ANSWER.
+            # Workable prefills Address from the visitor's location
+            # ("Balıkesir, Türkiye") and parsers write "Yiğit" from the CV.
+            # Locked as operator work on resume, the wrong address stayed and
+            # the name was never written from the profile. A profile field is
+            # locked only if the engine wrote it or the operator changed it
+            # on the page the engine paused on.
+            if self._semantic_profile_kind(field) and key not in self._completed_operations:
+                snapshot = self._manual_pause_snapshot
+                if snapshot is None or snapshot.get(key, "") == value:
+                    self._manual_locked_operations.pop(key, None)
+                    continue
             self._manual_locked_operations[key] = value
             self._completed_operations[key] = value
             locked += 1

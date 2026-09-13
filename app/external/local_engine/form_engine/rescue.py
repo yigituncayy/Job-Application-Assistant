@@ -129,10 +129,22 @@ class FieldRescueMixin(FormEngineConstants):
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  // Same rule as extract_fields.js hiddenTypingBox: Workable's
+                  // aria-hidden autofill boxes (name=city/country) sit in a
+                  // 1x1 clipped wrapper; writing them appended to Address.
+                  const hiddenTypingBox=el=>{
+                    if(el.getAttribute?.('aria-hidden')==='true' && el.getAttribute?.('tabindex')==='-1') return true;
+                    for(let cur=el.parentElement,d=0;cur&&d<6;cur=cur.parentElement,d++){
+                      const b=cur.getBoundingClientRect();
+                      if((b.width<=2||b.height<=2) && /(hidden|clip)/.test(getComputedStyle(cur).overflow)) return true;
+                    }
+                    return false;
+                  };
                   const visible=el=>{
                     if(!el) return false;
                     const r=el.getBoundingClientRect(), s=getComputedStyle(el);
-                    return r.width>2 && r.height>2 && s.display!=='none' && s.visibility!=='hidden';
+                    return r.width>2 && r.height>2 && s.display!=='none' && s.visibility!=='hidden'
+                      && !hiddenTypingBox(el);
                   };
                   document.querySelectorAll('[data-eaa-core-contact]').forEach(
                     el=>el.removeAttribute('data-eaa-core-contact')
@@ -320,9 +332,14 @@ class FieldRescueMixin(FormEngineConstants):
                     // record: a prefill that does not contain the profile's
                     // own value is replaced.
                     const own=norm(profile[semantic]||'');
+                    // A name keeps its letters: norm() folds "Yiğit" into the
+                    // profile's "Yigit", and a parser's ğ (or "Yigit Tuncay"
+                    // in First name) passed as correct. Case may differ.
+                    const exactName=v=>clean(v).toLowerCase()===clean(profile[semantic]||'').toLowerCase();
                     const wrongPrefill = Boolean(value) && Boolean(own)
-                      && ['first_name','last_name','email'].includes(semantic)
-                      && !norm(value).includes(own);
+                      && (['first_name','last_name'].includes(semantic)
+                        ? !exactName(value)
+                        : semantic==='email' && !norm(value).includes(own));
                     if(value && !dialOnly && !wrongPrefill) continue;
                     raw.push({el,semantic,hint,value,dialOnly});
                   }
@@ -438,11 +455,23 @@ class FieldRescueMixin(FormEngineConstants):
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
+                  // Same rule as extract_fields.js hiddenTypingBox: Workable's
+                  // aria-hidden autofill boxes (name=city/country) sit in a
+                  // 1x1 clipped wrapper; writing them appended to Address.
+                  const hiddenTypingBox=el=>{
+                    if(el.getAttribute?.('aria-hidden')==='true' && el.getAttribute?.('tabindex')==='-1') return true;
+                    for(let cur=el.parentElement,d=0;cur&&d<6;cur=cur.parentElement,d++){
+                      const b=cur.getBoundingClientRect();
+                      if((b.width<=2||b.height<=2) && /(hidden|clip)/.test(getComputedStyle(cur).overflow)) return true;
+                    }
+                    return false;
+                  };
                   const visible=el=>{
                     if(!el) return false;
                     const r=el.getBoundingClientRect(), s=getComputedStyle(el);
                     return r.width>2 && r.height>2 && s.display!=='none'
-                      && s.visibility!=='hidden' && !el.disabled && !el.readOnly;
+                      && s.visibility!=='hidden' && !el.disabled && !el.readOnly
+                      && !hiddenTypingBox(el);
                   };
                   const placeholderLike=(value,placeholder)=>{
                     const v=norm(value), p=norm(placeholder);

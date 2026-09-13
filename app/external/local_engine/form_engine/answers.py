@@ -138,7 +138,9 @@ class AnswerSelectionMixin(FormEngineConstants):
         30 alanlı bir formda ~600 gereksiz sorgu.  Karar aynı değer için
         değişmediğinden önbellek güvenli.
         """
-        cache_key = f"{field.fingerprint}|{normalize_text(str(field.value or ''))}"
+        # The raw value: "Yiğit" and "Yigit" normalise to one key, and they
+        # are different answers for a name (see the uncached check).
+        cache_key = f"{field.fingerprint}|{str(field.value or '').strip()}"
         cached = self._prefill_decisions.get(cache_key)
         if cached is not None:
             return cached
@@ -149,6 +151,17 @@ class AnswerSelectionMixin(FormEngineConstants):
     def _should_correct_prefilled_uncached(self, field: DetectedField) -> bool:
         if not field.answered or field.kind in {"file", "password", "checkbox_group"}:
             return False
+        # THE NAME IS WRITTEN AS THE PROFILE SPELLS IT. A CV parser fills
+        # "Yiğit" (or "YIGIT", or "Yigit Tuncay" in First name); normalised it
+        # equals "Yigit", so the box counted as answered and was never
+        # written -- and some portals reject the ğ. The applicant's rule:
+        # the program always types the name itself.
+        if field.kind in {"text", ""} and self._semantic_profile_kind(field) in {
+            "first_name", "last_name", "full_name",
+        }:
+            wanted = str(self._deterministic_profile_answer(field) or "")
+            shown = re.sub(r"\s+", " ", str(field.value or "")).strip()
+            return bool(wanted) and shown != re.sub(r"\s+", " ", wanted).strip()
         # A LEVEL THE WIDGET MOUNTED WITH IS NOT A LEVEL ANYONE CHOSE.
         # PeopleForce's language row arrives on its first rung, "Beginner
         # (A1)"; read as answered, a C1 English went in as A1.
@@ -1003,6 +1016,15 @@ class AnswerSelectionMixin(FormEngineConstants):
         # address stands.
         if street and city and not self._job_in_home_country(personal):
             street = city
+            # ONE BOX THAT ASKS FOR THE COUNTRY GETS THE COUNTRY. Workable's
+            # single Address box says "Include your city, region, and
+            # country"; "Istanbul" alone reads as a town somewhere.
+            own_words = normalize_text(f"{field.label} {str(field.context_text or '')[:300]}")
+            if country and re.search(r"\b(country|land|pays|pais|paese|ulke|kraj)\b", own_words):
+                shown_country = (
+                    "Turkey" if normalize_text(country) in {"turkiye", "turkey", "türkiye"} else country
+                )
+                street = f"{city}, {shown_country}"
         # A FORM THAT ASKS FOR THE NUMBER SEPARATELY ASKS FOR A STREET.
         #
         # Dutch and German forms split "Straat" + "Nr.", and the joined-address
