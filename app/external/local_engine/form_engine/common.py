@@ -122,6 +122,13 @@ def date_mask(hint: str) -> tuple[str, str] | None:
     return None
 
 
+def _birth_date_part(dom_id: str) -> str:
+    """A split control explicitly owned by DOB, never a generic Month/Year."""
+    compact = re.sub(r"[^a-z]", "", str(dom_id or "").lower())
+    match = re.search(r"(?:birthdate|dateofbirth|dob)(day|month|year)$", compact)
+    return match.group(1) if match else ""
+
+
 def _format_birth_date_for_field(value: str, field, location: str = "") -> str:
     """Format canonical YYYY-MM-DD DOB for the current control.
 
@@ -139,6 +146,19 @@ def _format_birth_date_for_field(value: str, field, location: str = "") -> str:
     if not m:
         return value
     yyyy, mm, dd = m.groups()
+    part = _birth_date_part(getattr(field, "dom_id", ""))
+    if part:
+        number = {"day": int(dd), "month": int(mm), "year": int(yyyy)}[part]
+        options = list(getattr(field, "options", []) or [])
+        if options:
+            for option in options:
+                clean = str(option).strip().lower()
+                if (clean.isdigit() and int(clean) == number) or (
+                    part == "month" and clean in _MONTH_NAMES[number]
+                ):
+                    return str(option)
+            return ""
+        return str(number)
     input_type = str(getattr(field, "input_type", "") or "").lower()
     # ONLY A NATIVE DATE INPUT IS OWED ISO.
     #

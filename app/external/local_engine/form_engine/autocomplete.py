@@ -379,6 +379,14 @@ class AutocompleteMixin(FormEngineConstants):
         # search already knew. When nothing on the control advertises a popup,
         # one empty search is the answer: the typed text stands.
         advertises = self._control_advertises_popup(target)
+        # Workday prompts search on Enter. Waiting for an empty list first
+        # costs several seconds and can select rows from the previous query.
+        try:
+            enter_search = bool(target.evaluate(
+                "el => !!el.closest('[data-automation-id=\"multiselectInputContainer\"]')"
+            ))
+        except Exception:
+            enter_search = False
         answered_lists = 0
         for index, term in enumerate(terms):
             self._check_cancelled()
@@ -390,6 +398,9 @@ class AutocompleteMixin(FormEngineConstants):
             if index:
                 print(f"      [AUTOCOMPLETE] {field.label[:60]}: '{term}' ile yeniden aranıyor")
             if not self._type_search_term(target, field, term):
+                return False
+            submitted = enter_search and self._submit_search_term(target)
+            if enter_search and not submitted:
                 return False
 
             # A widget that advertises a popup is worth waiting on; one that
@@ -405,9 +416,9 @@ class AutocompleteMixin(FormEngineConstants):
             # Lever's box needs exactly this and advertises nothing, so the
             # nudge stays on both paths; it is what a plain-looking control
             # gets before we conclude it has no list to give.
-            if not options and self._ensure_popup_open(target):
+            if not options and not submitted and self._ensure_popup_open(target):
                 options = self._wait_for_real_dropdown_options(1200, target)
-            if not options and index < 2:
+            if not options and not submitted and index < 2:
                 if self._nudge_autocomplete(target, term):
                     options = self._wait_for_real_dropdown_options(
                         1600 if advertises else 1200, target
@@ -415,7 +426,8 @@ class AutocompleteMixin(FormEngineConstants):
             # Still nothing: some prompts only query on Enter. Workday's Skills
             # box is one, and without this the engine reads the previous
             # search's rows -- or none at all -- and gives the field up.
-            if not options and advertises and self._submit_search_term(target):
+            if not options and not submitted and advertises and self._submit_search_term(target):
+                submitted = True
                 options = self._wait_for_real_dropdown_options(1800, target)
             if not options:
                 if not advertises:
@@ -436,7 +448,7 @@ class AutocompleteMixin(FormEngineConstants):
             # answered with three categories looked like a real list missing
             # the answer: the engine tried every spelling of LinkedIn against
             # three category names and left the field unanswered.
-            searched = False
+            searched = bool(submitted)
             for _ in range(2):
                 picked = self._pick_matching_option(target, answer, term, options)
                 if picked is not None:

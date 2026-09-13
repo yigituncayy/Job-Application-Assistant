@@ -20,6 +20,7 @@ import copy
 import re
 from .common import (
     _browser_script,
+    _birth_date_part,
 )
 from ..probe import deep_script, eval_deep
 from .constants import FormEngineConstants
@@ -917,6 +918,15 @@ class FieldExtractionMixin(FormEngineConstants):
                 error=str(row.get("error", "")),
                 page_slot=page_slot,
             )
+            birth_part = _birth_date_part(str(row.get("dom_id", "")))
+            if birth_part:
+                # Allibo's day inherited the neighbouring phone label; its
+                # year inherited the month menu. The owning ID is explicit.
+                label = f"Date of Birth ({birth_part})"
+                kind = "select" if row.get("kind") == "select" else (
+                    "number" if row.get("input_type") == "number" else "text"
+                )
+                row = {**row, "kind": kind}
             if not label:
                 # V60: free-text application questions must survive even when an
                 # ATS does not wire the visible prompt to the textarea via

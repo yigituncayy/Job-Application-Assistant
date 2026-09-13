@@ -21,9 +21,10 @@ is filled and look like a frozen process.
 from __future__ import annotations
 
 import time
+import re
 from typing import Any
 
-from ...probe import mixed_application_surface
+from ...probe import mixed_application_surface, eval_deep
 from .outcome import PhaseResult, carry_on, restart
 
 NAME = "account_gate"
@@ -50,6 +51,39 @@ def applies(run: Any) -> bool:
 
 def execute(run: Any) -> PhaseResult:
     adapter = run.adapter
+    # A CV registration method beside an existing-account login is a way in,
+    # not an auth wall. Observed on Jakala: upload -> Continue -> Sign Up.
+    attempts = getattr(adapter, "_resume_registration_attempts", set())
+    route_url = str(adapter.page.url)
+    if route_url not in attempts:
+        offered = eval_deep(adapter.page, r"""() => {
+          const ns=window.__EAA, root=ns.surface()||document.body;
+          const methods=ns.deepQueryWithin(root,'[data-registermethod="file"]')
+            .filter(el=>{
+              const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+              return r.width>0&&r.height>0&&s.visibility!=='hidden';
+            });
+          if(methods.length!==1) return false;
+          const forms=ns.deepQueryWithin(root,'form')
+            .filter(f=>f.querySelector('input[type="file"]'));
+          const form=methods[0].closest('form') || (forms.length===1?forms[0]:null);
+          if(!form || !form.querySelector('input[type="file"]')) return false;
+          form.setAttribute('data-eaa-resume-register-form','1');
+          return true;
+        }""", default=False)
+        if offered:
+            attempts.add(route_url)
+            adapter._resume_registration_attempts = attempts
+            if adapter.form.try_resume_upload_via_button():
+                form = adapter.page.locator('[data-eaa-resume-register-form="1"]')
+                ready = form.locator('input[type="file"]').evaluate_all(
+                    "els=>els.some(e=>e.files&&e.files.length>0)"
+                )
+                advance = form.get_by_role('button', name=re.compile(r'^continue$', re.I))
+                if ready and advance.count() == 1:
+                    adapter.click_and_wait(advance, "CV registration route")
+                    adapter.mark_progress()
+                    return restart('CV ile kayıt formu açıldı')
     # Account/login handling belongs after the landing Apply/Start action.
     # Career landing pages often expose harmless Sign in/Create account
     # links in headers/footers; treating them as mandatory auth before the

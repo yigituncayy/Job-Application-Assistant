@@ -114,6 +114,8 @@ class FieldWriterMixin(FormEngineConstants):
                     f"Dosya türü bu upload alanı tarafından kabul edilmiyor: {path.name}; accept={accept}"
                 )
             target.set_input_files(str(path))
+            if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
+                self._finish_image_crop()
             return
         if field.kind in {"select", "combobox"} and self._is_calendar_part(list(field.options or [])):
             if self._answer_calendar_part(target, field, answer):
