@@ -258,15 +258,20 @@ class DropdownMixin(FormEngineConstants):
                 .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean);
               if (!ids.length) return 'unnamed';
               const root=el.getRootNode();
+              let named=false;
               for (const id of ids) {
                 const list=(root.getElementById ? root.getElementById(id) : null)
                   || document.getElementById(id);
-                if (!list) continue;
+                if (!list) { named=true; continue; }
+                const rows=list.querySelectorAll('[role="option"],[role="menuitem"],[role="treeitem"],li');
+                // Select2 names its rendered VALUE (<span id="...-container">)
+                // in aria-controls: not a list, never going to fill.
+                if (!rows.length && !list.matches('[role="listbox"],[role="menu"],[role="tree"],[role="grid"],ul,ol')) continue;
+                named=true;
                 const r=list.getBoundingClientRect();
-                const rows=list.querySelectorAll('[role="option"],[role="menuitem"],li');
                 if (r.width>0 && r.height>0 && rows.length) return 'ready';
               }
-              return 'loading';
+              return named ? 'loading' : 'unnamed';
             }
         """
         deadline = _time.monotonic() + max(0.1, budget_ms / 1000.0)
@@ -311,11 +316,17 @@ class DropdownMixin(FormEngineConstants):
                   && st.display!=='none' && st.visibility!=='hidden'
                   && el.getAttribute('aria-hidden')!=='true';
               };
-              const controlsId=control.getAttribute?.('aria-controls')
-                ||control.getAttribute?.('aria-owns')||'';
-              const owned=controlsId
-                ? (NS.deepQueryAll('#'+CSS.escape(controlsId))[0]||null)
-                : null;
+              // THE ELEMENT A CONTROL NAMES MUST BE A LIST. Select2 puts the
+              // id of its rendered value ("...-container", a <span> reading
+              // "Please select") in aria-controls; read as the popup it held
+              // no rows, the open results list beside it was never looked
+              // at, and the typing ladder wrote "Sí", "Oui" into its search.
+              const isList=el=>!!el && (el.matches('[role="listbox"],[role="menu"],[role="tree"],[role="grid"],ul,ol')
+                || !!el.querySelector('[role="option"],[role="menuitem"],[role="treeitem"],li'));
+              const owned=[control.getAttribute?.('aria-controls'), control.getAttribute?.('aria-owns')]
+                .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean)
+                .map(id=>NS.deepQueryAll('#'+CSS.escape(id))[0]||null)
+                .find(isList)||null;
               let root=owned;
               if(!root){
                 // No name for its list: accept the nearest option container
@@ -506,10 +517,14 @@ class DropdownMixin(FormEngineConstants):
                     return r.width>0 && r.height>0
                       && st.display!=='none' && st.visibility!=='hidden';
                   };
-                  const controlsId=control.getAttribute?.('aria-controls')||control.getAttribute?.('aria-owns')||'';
-                  const owned=controlsId
-                    ? (NS.deepQueryAll('#'+CSS.escape(controlsId))[0]||null)
-                    : null;
+                  // The named element counts only if it is a list (Select2
+                  // names its rendered value span; see _own_popup_option_texts).
+                  const isList=el=>!!el && (el.matches('[role="listbox"],[role="menu"],[role="tree"],[role="grid"],ul,ol')
+                    || !!el.querySelector('[role="option"],[role="menuitem"],[role="treeitem"],li'));
+                  const owned=[control.getAttribute?.('aria-controls'), control.getAttribute?.('aria-owns')]
+                    .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean)
+                    .map(id=>NS.deepQueryAll('#'+CSS.escape(id))[0]||null)
+                    .find(isList)||null;
                   const containers=NS.deepQueryAll(
                     '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],'
                     +'[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
@@ -1048,7 +1063,12 @@ class DropdownMixin(FormEngineConstants):
         aliases = semantic_search_terms(answer)
         exact_choice = find_option(answer, list(known_options or []))
         if exact_choice:
-            aliases = [exact_choice, *aliases]
+            # THE LIST ALREADY SAID HOW IT SPELLS THE ANSWER. Its rows were
+            # read ("Yes", "No"), so "Ja", "Oui", "Sí", "Si" can only filter it
+            # to "No results found" -- typed one after another into a Select2
+            # search box on a form that offered "Yes". Only the row's own text
+            # is typed; aliases stay for a list nobody could read.
+            aliases = [exact_choice]
         if phone_dial:
             # THE DIGITS ARE WHAT A DIAL FILTER MATCHES.
             #
