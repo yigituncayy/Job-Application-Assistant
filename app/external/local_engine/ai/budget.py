@@ -37,12 +37,24 @@ ROLE_LOCAL = "local_backup"
 ROLE_NVIDIA = "nvidia"
 ROLE_OPENROUTER = "openrouter"
 ROLE_QWEN = "qwen"
+# Two more Groq models on their OWN daily token buckets (measured 0.17 s and
+# 0.20 s on 2026-09-13; neither was routed), and the free independent accounts
+# that bind only when the operator installs their key.
+ROLE_GROQ_ALT = "groq_alt"
+ROLE_GROQ_SMALL = "groq_small"
+ROLE_MISTRAL = "mistral"
+ROLE_SAMBANOVA = "sambanova"
+ROLE_ZAI = "zai"
+ROLE_SILICONFLOW = "siliconflow"
+ROLE_GITHUB = "github_models"
 
 ALL_ROLES = (
     ROLE_FAST, ROLE_VISION, ROLE_PROFILE, ROLE_HEAVY, ROLE_GEMINI,
     ROLE_GEMINI_LITE,
     ROLE_COMPOUND, ROLE_CLOUDFLARE, ROLE_LOCAL,
     ROLE_NVIDIA, ROLE_OPENROUTER, ROLE_QWEN,
+    ROLE_GROQ_ALT, ROLE_GROQ_SMALL, ROLE_MISTRAL, ROLE_SAMBANOVA,
+    ROLE_ZAI, ROLE_SILICONFLOW, ROLE_GITHUB,
 )
 
 
@@ -149,7 +161,7 @@ class BudgetManager:
             ROLE_NVIDIA: self.config.max_nvidia_calls_per_incident,
             ROLE_OPENROUTER: self.config.max_openrouter_calls_per_incident,
             ROLE_QWEN: self.config.max_qwen_calls_per_incident,
-        }.get(role, 0)
+        }.get(role, int(getattr(self.config, f"max_{role}_calls_per_incident", 1)))
 
     def can_call(self, role: str, incident_id: str = "") -> BudgetDenial | None:
         """None means permitted. A BudgetDenial explains the refusal."""

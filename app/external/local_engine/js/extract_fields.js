@@ -1555,6 +1555,17 @@
                 const role = norm(node.getAttribute('role'));
                 const hasListbox = norm(node.getAttribute('aria-haspopup')) === 'listbox';
                 if (['hidden','submit','button','radio','image','reset'].includes(type) && role !== 'combobox' && !hasListbox) continue;
+                // THE SITE'S JOB SEARCH IS NOT A QUESTION.
+                // SuccessFactors career sites keep "Search by Keyword" /
+                // "Search by Location" (type=search, name=q) above the posting;
+                // the model was asked what to type into them and wrote a job
+                // title and "Istanbul, Türkiye" into the employer's search bar.
+                if (type === 'search' && role !== 'combobox' && !hasListbox
+                    && !node.getAttribute('aria-autocomplete')
+                    && (node.closest('[role="search"]')
+                      || /^(q|query|keywords?|locationsearch|location|search|s)$/i.test(node.name || '')
+                      || /^\s*search\b|\bsearch by\b|^\s*suche\b|^\s*rechercher\b|^\s*buscar\b/i.test(
+                        `${node.getAttribute('aria-label') || ''} ${node.placeholder || ''}`.trim()))) continue;
 
                 // V98 ARIA-READONLY PRESENTATION SURROGATE.
                 //
