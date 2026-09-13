@@ -445,6 +445,44 @@ def test_overlapping_runs_each_get_a_working_pause_key():
             controller.stop()
 
 
+def test_ctrl_c_during_a_log_write_does_not_freeze_the_run(tmp_path):
+    """Ctrl+C "closed" a live run: no HOT-SKIP line, no process.end, nothing.
+
+    Python runs the SIGINT handler on the main thread between two bytecodes -
+    here, inside the log sink's write. The handler prints, the print is
+    logged, the sink lock was a plain Lock: the run froze for good. Measured
+    6 hangs out of 6 with Ctrl+C sent during logging."""
+    import threading
+
+    from app.obs.sink import JsonlSink
+
+    sink = JsonlSink(tmp_path / "run.jsonl")
+    real = sink._handle
+
+    class HandlerFiresMidWrite:
+        fired = False
+
+        def write(self, text):
+            if not HandlerFiresMidWrite.fired:
+                HandlerFiresMidWrite.fired = True
+                sink.write({"event": "console", "msg": "[HOT-SKIP] Ctrl+C"})
+            return real.write(text)
+
+        def flush(self):
+            real.flush()
+
+        def close(self):
+            real.close()
+
+    sink._handle = HandlerFiresMidWrite()
+    worker = threading.Thread(target=sink.write, args=({"event": "dom"},), daemon=True)
+    worker.start()
+    worker.join(5)
+    assert not worker.is_alive(), "a printing signal handler deadlocked the log sink"
+    sink.close()
+    assert (tmp_path / "run.jsonl").read_text(encoding="utf-8").count("\n") == 2
+
+
 def test_p_typed_inside_a_word_is_not_the_pause_key():
     """P is a plain letter. The operator fixes fields during a pause; "Python"
     typed there must not resume the run under their hands, and a P in a word

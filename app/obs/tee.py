@@ -43,7 +43,9 @@ class TeeStream:
         self._emit = emit
         self._stream_name = stream_name
         self._buffer: list[str] = []
-        self._lock = threading.Lock()
+        #: RLock: a signal handler that prints re-enters on the same thread
+        #: (see sink.JsonlSink).
+        self._lock = threading.RLock()
 
     # -- file protocol -----------------------------------------------------
     def write(self, text: Any) -> int:
@@ -74,9 +76,11 @@ class TeeStream:
                 if sum(len(part) for part in self._buffer) < MAX_LINE * 4:
                     return
                 self._buffer.append("\n")
-            joined = "".join(self._buffer)
-            lines = joined.split("\n")
-            self._buffer = [lines.pop()]
+            # Take the buffer in one store: a re-entrant write landing after
+            # this point starts a fresh buffer instead of re-emitting ours.
+            pending, self._buffer = self._buffer, []
+            lines = "".join(pending).split("\n")
+            self._buffer.insert(0, lines.pop())
         for line in lines:
             self._emit_line(line)
 

@@ -44,7 +44,12 @@ class JsonlSink:
     ) -> None:
         self.path = path
         self.max_run_bytes = max_run_bytes
-        self._lock = threading.Lock()
+        # RLock: Python runs a signal handler on the main thread between two
+        # bytecodes, possibly while that thread is inside write() below. The
+        # HOT-SKIP handler prints, the print is logged, and with a plain Lock
+        # the process froze for good on Ctrl+C -- no HOT-SKIP line, no more
+        # output, the operator closed the window. Measured: 6 of 6 hangs.
+        self._lock = threading.RLock()
         self._handle = None
         self._written = 0
         self._budget_notice_sent = False
