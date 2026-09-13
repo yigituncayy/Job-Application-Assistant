@@ -348,7 +348,8 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
     ("EDUCATION_SCHOOL", r"\b(?:fach)?hochschule\b|\buniversitat\b|\bbildungseinrichtung\b"),
     ("EXPERIENCE_YEARS",
      r"\bberufserfahrung\b.{0,20}\bjahre|\bjahre\w* (?:\w+ ){0,2}(?:berufs|arbeits)?erfahrung"
-     r"|\bwie viele jahre|\bwie lange (?:\w+ ){0,4}erfahrung|\berfahrung in jahren"),
+     r"|\bwie viele jahre|\bwie lange (?:\w+ ){0,4}erfahrung|\berfahrung in jahren"
+     r"|\bwie viel\w* (?:\w+ ){0,3}erfahrung"),
     ("CURRENT_COMPANY",
      r"\b(?:aktuelle|derzeitige|jetzige|letzte)[rsn]? (?:arbeitgeber\w*|firma|unternehmen)\b"),
     ("CURRENT_JOB_TITLE",

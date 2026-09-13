@@ -471,6 +471,15 @@ class FieldAgentMixin(FormEngineConstants):
         dependencies executable state, not just extra text for the model.
         """
         own = str(current.label or "").strip()
+        # A control with its own Yes/No rows asks the question; it is not the
+        # "if yes, explain" box under one. "If you are a former MAGNA employee,
+        # please select Yes and enter..." opens with a condition and is still
+        # the parent.
+        if current.kind in {"radio", "select", "combobox"} and current.options:
+            from ..utils import bool_value
+
+            if sum(1 for option in current.options if bool_value(str(option)) is not None) >= 2:
+                return "active", None
         dep = dependency_hint(own, own if own else str(current.context_text or "")[:500])
         if not dep:
             return "active", None

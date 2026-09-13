@@ -231,7 +231,7 @@ def resolve(
             "anni totali di esperienza", "anni di esperienza",
             "esperienza professionale totale", "esperienza lavorativa totale",
             "wie viele jahre", "jahre berufserfahrung", "jahre erfahrung",
-            "berufserfahrung in jahren", "erfahrung in jahren",
+            "berufserfahrung in jahren", "erfahrung in jahren", "wie viel erfahrung",
         )):
             value=str(int(years) if years.is_integer() else years)
             return {"status":"planned","intent":intent,"action":"fill_number","value":value,

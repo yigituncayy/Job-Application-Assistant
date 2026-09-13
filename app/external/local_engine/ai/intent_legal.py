@@ -585,7 +585,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "GOOGLE_SLIDES_USAGE"
     if "google docs" in own and has("daily work", "specifically use", "what do you use"):
         return "GOOGLE_DOCS_USAGE"
-    if has("when can you start", "start date", "date available", "available date", "available to start", "availability", "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin"):
+    if has("when can you start", "start date", "date available", "available date", "available to start", "available from", "availability", "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin"):
         return "START_AVAILABILITY"
     # A "TITLE" IS FOUR DIFFERENT QUESTIONS AND THE OPTIONS SAY WHICH.
     #
@@ -655,6 +655,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "where did you learn of", "where did you learn about",
         "where did you hear about", "how did you learn of",
         "how did you learn about", "how did you come across",
+        "how did you find us", "how did you find out about", "where did you find",
         "comment avez-vous entendu", "comment avez-vous connu",
         "como nos conociste", "donde encontraste esta oferta",
         "hoe heb je ons gevonden", "hoe hoorde je over",

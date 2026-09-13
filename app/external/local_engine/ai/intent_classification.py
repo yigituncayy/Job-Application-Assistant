@@ -568,6 +568,7 @@ def _classify_intent(
         "where did you learn of", "where did you learn about",
         "where did you hear about", "how did you learn of",
         "how did you learn about", "how did you come across",
+        "how did you find us", "how did you find out about", "where did you find",
         "comment avez-vous entendu", "comment avez-vous connu",
         "como nos conociste", "donde encontraste esta oferta",
         "hoe heb je ons gevonden", "hoe hoorde je over",
