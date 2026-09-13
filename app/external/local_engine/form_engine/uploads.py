@@ -1167,17 +1167,18 @@ class FileUploadMixin(FormEngineConstants):
                 return next(iter(hits))
         return "generic"
 
-    def _file_evidence_present(self, field: DetectedField, answer: str | Path) -> bool:
-        """Detect a persisted upload even when the native file input is cleared."""
-        path = Path(str(answer))
-        name = path.name.strip()
-        if not name:
-            return False
-        try:
-            return bool(eval_deep(
-                self._scope,
-                r"""
-                ({key, filename}) => {
+    #: One browser trip for every upload slot on the page. Asked one slot at
+    #: a time, persisted-file evidence cost a round trip per file input on
+    #: EVERY extraction -- eight inputs on an Umantis form, re-read after each
+    #: of its 22 answers -- and read the whole page text again for each.
+    _FILE_EVIDENCE_JS = r"""
+                (items) => {
+                    const NS=window.__EAA;
+                    const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
+                    let cachedBody=null;
+                    const bodyText=()=> cachedBody===null
+                        ? (cachedBody=clean(NS.deepTextOf(document.body, 120000))) : cachedBody;
+                    const one=({key, filename}) => {
                     // THE RECEIPT IS RENDERED IN A SHADOW ROOT.
                     //
                     // This read used document.querySelector, parentElement and
@@ -1206,7 +1207,7 @@ class FileUploadMixin(FormEngineConstants):
                     // every other blank control as answered.
                     const fileControls=NS.deepQueryAll('input[type="file"]');
                     if(fileControls.length > 1 && node) return false;
-                    const body=clean(NS.deepTextOf(document.body, 120000));
+                    const body=bodyText();
                     if(body.includes(wanted)) return true;
                     const dot=wanted.lastIndexOf('.');
                     const stem=dot>0 ? wanted.slice(0,dot) : wanted;
@@ -1218,19 +1219,41 @@ class FileUploadMixin(FormEngineConstants):
                            && (!ext || body.includes(ext))) return true;
                     }
                     return false;
+                };
+                    return items.map(item => { try { return one(item); } catch (e) { return false; } });
                 }
-                """,
-                {"key": field.key, "filename": name},
-                default=False,
-            ))
+                """
+
+    def _file_evidence_present_many(
+        self, pairs: list[tuple[DetectedField, str | Path]],
+    ) -> list[bool]:
+        """Persisted-upload evidence for several slots in one evaluation."""
+        items = [
+            {"key": str(field.key or ""), "filename": Path(str(answer)).name.strip()}
+            for field, answer in pairs
+        ]
+        if not items:
+            return []
+        try:
+            found = eval_deep(self._scope, self._FILE_EVIDENCE_JS, items, default=None)
         except Exception:
+            found = None
+        if not isinstance(found, list) or len(found) != len(items):
+            return [False] * len(items)
+        return [bool(value) and bool(item["filename"]) for value, item in zip(found, items)]
+
+    def _file_evidence_present(self, field: DetectedField, answer: str | Path) -> bool:
+        """Detect a persisted upload even when the native file input is cleared."""
+        if not Path(str(answer)).name.strip():
             return False
+        return self._file_evidence_present_many([(field, answer)])[0]
 
     def _apply_persisted_file_evidence(
         self,
         fields: list[DetectedField],
     ) -> list[DetectedField]:
         """Treat an upload slot as answered when its intended filename is visible."""
+        pairs: list[tuple[DetectedField, str]] = []
         for field in fields:
             if field.kind != "file" or field.answered:
                 continue
@@ -1238,12 +1261,10 @@ class FileUploadMixin(FormEngineConstants):
                 answer = self._file_answer(field)
             except Exception:
                 answer = None
-            if not answer:
-                continue
-            if (
-                self._file_evidence_present(field, answer)
-                or self._file_receipt_accepted(field, answer)
-            ):
+            if answer:
+                pairs.append((field, str(answer)))
+        for (field, answer), present in zip(pairs, self._file_evidence_present_many(pairs)):
+            if present or self._file_receipt_accepted(field, answer):
                 field.value = Path(str(answer)).name
                 field.valid = True
                 field.error = ""
