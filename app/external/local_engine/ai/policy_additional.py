@@ -1,12 +1,15 @@
 """Deterministic additional answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+import re
+
 from .option_matching import (
     _fact,
     _match_any,
     _shortest_notice_option,
     language_key,
     language_level_option,
+    level_is_fluent,
     no_option,
     yes_option,
 )
@@ -80,6 +83,20 @@ def resolve(
                 if direct:
                     return {"status":"planned","intent":intent,"action":"select_option","value":direct,
                             "confidence":0.98,"grounding_keys":[key],"short_reason":"documented language level on the form's scale"}
+                # "Ich bestätige, dass ich mindestens Deutschkenntnisse auf
+                # Level B2 beherrsche." with Ja/Nein: the record's grade
+                # against the one the sentence names, never a guess.
+                ranks = {"a1": 1, "a2": 2, "b1": 3, "b2": 4, "c1": 5, "c2": 6}
+                wanted = re.search(r"\b([abc][12])\b", normalize_text(question))
+                held = ranks.get(normalize_text(cefr))
+                if wanted and held:
+                    meets = held >= ranks[wanted.group(1)]
+                else:
+                    meets = level_is_fluent(level, cefr)
+                choice = yes_option(options) if meets else no_option(options)
+                if choice:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                            "confidence":0.98,"grounding_keys":[key],"short_reason":"documented language grade against the stated minimum"}
                 return None
             return {"status":"planned","intent":intent,"action":"fill_text","value":(cefr.upper() or level),
                     "confidence":0.94,"grounding_keys":[key],"short_reason":"documented language level"}

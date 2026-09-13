@@ -1341,11 +1341,30 @@
                 }
                 return null;
               };
+              // A mirror only counts when the boxes ARE its options: most of
+              // the select's rows must exist as boxes. One consent box whose
+              // text happens to equal a row of some hidden select is not one.
+              const mirrorOf = new Map();
+              const mirrorHits = new Map();
+              for (const checkbox of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) {
+                if (mirrorsNativeControl(checkbox) || !choiceVisible(checkbox)) continue;
+                if (checkbox.closest('fieldset, [role="group"]')) continue;
+                const select = mirroredSelectFor(checkbox);
+                if (!select) continue;
+                mirrorOf.set(checkbox, select);
+                mirrorHits.set(select, (mirrorHits.get(select) || 0) + 1);
+              }
+              const trueMirror = select => {
+                const rows = [...select.options].filter(o => clean(o.text)).length;
+                const hits = mirrorHits.get(select) || 0;
+                return hits >= 2 && hits >= Math.ceil(rows * 0.6);
+              };
               for (const checkbox of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) {
                 if (mirrorsNativeControl(checkbox)) continue;
                 if (!choiceVisible(checkbox)) continue;
                 const explicitGroup = checkbox.closest('fieldset, [role="group"]');
-                const mirror = explicitGroup ? null : mirroredSelectFor(checkbox);
+                const candidate = explicitGroup ? null : mirrorOf.get(checkbox);
+                const mirror = candidate && trueMirror(candidate) ? candidate : null;
                 const name = checkbox.getAttribute('name') || '';
                 const identity = explicitGroup || mirror || (name ? `name:${name}` : null);
                 if (!identity) continue;

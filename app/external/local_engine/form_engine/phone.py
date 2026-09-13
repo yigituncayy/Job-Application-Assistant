@@ -398,7 +398,11 @@ class PhoneNumberMixin(FormEngineConstants):
                   // another typed-in control belongs to more than this number.
                   const foreignEntry=el=>[...(el.querySelectorAll?.(
                     'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=search]):not([type=button]):not([type=submit]),textarea'
-                  )||[])].some(other=>other!==node && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]'));
+                  )||[])].some(other=>other!==node
+                    && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]')
+                    // A part of the same number (area code, extension) is not foreign.
+                    && !/phone|tel|mobil|handy|extension|\bext\b|vorwahl|durchwahl|area|prefix|dial|country|nummer|number/i.test(
+                      [other.name,other.id,other.getAttribute('autocomplete'),other.getAttribute('aria-label'),other.getAttribute('placeholder')].filter(Boolean).join(' ')));
                   let current=node.parentElement;
                   for(let depth=0; current && depth<6; depth++,current=current.parentElement){
                     if(foreignEntry(current)) break;
@@ -1390,7 +1394,11 @@ class PhoneNumberMixin(FormEngineConstants):
                   // another typed-in control belongs to more than this number.
                   const foreignEntry=el=>[...(el.querySelectorAll?.(
                     'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=search]):not([type=button]):not([type=submit]),textarea'
-                  )||[])].some(other=>other!==node && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]'));
+                  )||[])].some(other=>other!==node
+                    && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]')
+                    // A part of the same number (area code, extension) is not foreign.
+                    && !/phone|tel|mobil|handy|extension|\bext\b|vorwahl|durchwahl|area|prefix|dial|country|nummer|number/i.test(
+                      [other.name,other.id,other.getAttribute('autocomplete'),other.getAttribute('aria-label'),other.getAttribute('placeholder')].filter(Boolean).join(' ')));
                   let current=node.parentElement;
                   for(let depth=0;current&&depth<7;depth++,current=current.parentElement){
                     if(foreignEntry(current)) break;

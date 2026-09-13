@@ -292,7 +292,7 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
      r"|\bempfehlungsgeber\w*|\bempfohlen von\b\W*$"),
     ("EMPLOYEE_REFERRAL",
      r"\b(?:durch|von|uber) (?:einen|einem|einer|eine|unsere\w*) (?:\w+ ){0,2}"
-     r"(?:mitarbeiter\w*|beschaftigt\w*|kolleg\w*)\b.{0,50}\b(?:geworben|empfohlen|vermittelt)"
+     r"(?:mitarbeite\w*|beschaftigt\w*|kolleg\w*)\b.{0,50}\b(?:geworben|empfohlen|vermittelt)"
      r"|mitarbeiterempfehlung|\bmitarbeiter werben|empfehlungsprogramm"),
     ("CURRENT_TARGET_EMPLOYEE",
      r"\b(?:ich bin|sind sie) (?:bereits|derzeit|aktuell|zurzeit|momentan) (?:bei|fur|in)\b"
@@ -304,7 +304,7 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
      r"|\b(?:ehemalige|fruhere)[rn]? (?:mitarbeiter\w*|beschaftigt\w*)"),
     ("NON_COMPETE", r"wettbewerbsverbot|konkurrenzklausel|konkurrenzverbot"),
     ("FUTURE_OPPORTUNITIES_CONSENT",
-     r"bewerberpool|talentpool|\btalent pool|kandidatenpool|bewerberdatenbank"
+     r"bewerberpool|talentpool|kandidatenpool|bewerberdatenbank"
      r"|\bzukunftige\w* (?:stellen\w*|vakanzen|positionen|jobangebote|ausschreibungen|jobs)"
      r"|\b(?:weitere|andere) (?:passende )?(?:stellen\w*|positionen|vakanzen)\b.{0,60}"
      r"\b(?:speicher\w*|berucksichtig\w*|kontaktier\w*)"),
@@ -312,7 +312,7 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
      r"datenfreigabe|datenweitergabe|\bweitergabe (?:meiner|ihrer|der) (?:\w+ )?daten"
      r"|konzerngesellschaft|konzernunternehmen"),
     ("MARKETING_CONSENT",
-     r"newsletter|\bjob ?alerts?\b|\bjob ?abo\w*|\bstellen ?alerts?\b|jobletter|\bmarketing\w*"
+     r"\bjob ?abo\w*|\bstellen ?alerts?\b|jobletter|\bwerbe ?mails?\b"
      r"|\b(?:uber|zu) (?:neue|passende|weitere)n? (?:stellen|jobs|stellenangebote)\w*.{0,25}"
      r"(?:informiert|benachrichtigt)|\bbenachrichtigung\w* uber (?:neue|passende)"),
     ("APPLICATION_PRIVACY_CONSENT",
@@ -337,7 +337,9 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
      r"|\bwie gut (?:sind|ist|sprechen) (?:ihre?|sie|dein) ?(?:\w*kenntnis\w*|deutsch|englisch)"
      r"|\b(?:kenntnisse|niveau) (?:in|der) (?:deutsch|englisch|\w+ sprache)"),
     ("PASSPORT", r"reisepass"),
-    ("ACADEMIC_DEGREE_TITLE", r"^(?:akademischer )?(?:titel|grad)$|\bakademische[rn]? (?:titel|grad)"),
+    ("ACADEMIC_DEGREE_TITLE",
+     r"^(?:akademischer )?(?:titel|grad)(?: (?:z b|dr|prof|med|ing|dipl|mag))*$"
+     r"|\bakademische[rn]? (?:titel|grad)"),
     ("HIGHEST_EDUCATION",
      r"\bhochste[rsn]? (?:\w*abschluss|\w*ausbildung|\w*qualifikation|bildung)"
      r"|bildungsabschluss|schulabschluss|bildungsgrad|bildungsniveau|ausbildungsgrad"),
@@ -369,7 +371,7 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
     ("WILLING_TO_RELOCATE", r"\bumzug|umzuziehen|\bumziehen|umsiedl|wohnortwechsel"),
     ("WILLING_TO_TRAVEL", r"\breise|dienstreise|geschaftsreise"),
     ("WORK_MODE",
-     r"\bhome ?office|\bmobile\w* arbeit|\bremote\b|\bhybrid|arbeitsmodell|\bpr[a]senz"),
+     r"\bhome ?office|\bmobile\w* arbeit|arbeitsmodell|\bprasenz"),
     ("PREFERRED_LOCATION",
      r"\b(?:bevorzugte|gewunschte)[rn]? (?:standort|arbeitsort|einsatzort|region)"
      r"|wunscharbeitsort|wunschstandort|standortwunsch|standortprafer"),
@@ -377,9 +379,11 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
     ("NATIONALITY",
      r"^(?:ihre )?(?:staatsangehorigkeit|staatsburgerschaft|nationalitat)(?:en)?$"),
     ("DATE_OF_BIRTH", r"geburtsdatum|geburtstag"),
+    # "Nachricht an uns" / "Anschreiben" is where the cover letter goes: the
+    # model writes that one, never the fixed closing statement.
     ("ADDITIONAL_INFORMATION",
-     r"\b(?:erganzende|weitere|sonstige)[n]? (?:informationen|angaben|anmerkungen|hinweise)"
-     r"|\banmerkung|\bbemerkung|\bnachricht\b|\bkommentar|\bmitteilung"),
+     r"^(?!.*(?:anschreiben|motivation|nachricht|mitteilung))(?:.*\b(?:erganzende|weitere|sonstige)n?"
+     r" (?:informationen|angaben|anmerkungen|hinweise)|.*\banmerkung|.*\bbemerkung|.*\bkommentar)"),
 )
 
 _GERMAN_COMPILED = tuple((intent, re.compile(pattern)) for intent, pattern in GERMAN_RULES)

@@ -729,6 +729,13 @@ def dependency_hint(label: str, context: str = "") -> dict[str, str]:
         _text(head),
     ):
         return {}
+    # A German question that asks its own yes/no before "Wenn ja, ..." is the
+    # parent, however its verb is conjugated ("Wurdest du ... geworben?").
+    if separator:
+        from .lexicon import looks_german
+
+        if looks_german(head) and not re.match(r"\W*(?:falls|wenn|sofern|bei)\b", _text(head)):
+            return {}
     text = _text(label, context)
     # German asks the same conditions: "Falls ja, nennen Sie ...", "Wenn nein,
     # ...", "Bei Sonstiges bitte angeben". Read in English only, Diehl's

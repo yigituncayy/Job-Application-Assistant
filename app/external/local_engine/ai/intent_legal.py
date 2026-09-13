@@ -506,7 +506,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "marketing communications", "nieuwsbrief", "promotionele",
         "nieuws en updates", "summits en kennisevenementen",
         "werbliche informationen",
-    ) or re.search(r"(?<![a-z])werb(?:ung|e)", own):
+    ) or re.search(r"(?<![a-z])werb(?:ung|e)\b", own):
         # "werbung" is a WORD here: as a substring it lives inside every
         # "Bewerbung", and "Bewerbungsquelle" became a marketing opt-out.
         return "MARKETING_CONSENT"

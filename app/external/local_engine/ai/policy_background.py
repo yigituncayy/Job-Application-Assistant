@@ -205,7 +205,16 @@ def resolve(
         # years, so the floor is applied to the REPORTED figure and to the
         # threshold comparison alike, keeping both consistent.
         years = max(years, MIN_REPORTED_EXPERIENCE_YEARS)
-        m=re.search(r"(?:at least|minimum(?: of)?|minimum)?\s*(\d+(?:[.,]\d+)?)\+?\s*years?", q)
+        # A RANGE LIST ("Weniger als 1 Jahr / 1-2 Jahre / 2-5 Jahre", "1-3
+        # years / 3-5 years") is answered with the band holding the figure.
+        # A number typed at a select never lands; both languages went to the
+        # model for it.
+        if options and sum(1 for o in options if re.search(r"\d", str(o))) >= 2:
+            band = _years_band_option(options, years)
+            if band:
+                return {"status":"planned","intent":intent,"action":"select_option","value":band,
+                        "confidence":0.97,"grounding_keys":grounding,"short_reason":f"documented experience {years:g}y in the offered band"}
+        m=re.search(r"(?:at least|minimum(?: of)?|minimum|mindestens)?\s*(\d+(?:[.,]\d+)?)\+?\s*(?:years?|jahren?)\b", q)
         if m:
             threshold=float(m.group(1).replace(",","."))
             yes=years >= threshold
@@ -221,8 +230,40 @@ def resolve(
             "how many years", "years of experience", "years experience",
             "anni totali di esperienza", "anni di esperienza",
             "esperienza professionale totale", "esperienza lavorativa totale",
+            "wie viele jahre", "jahre berufserfahrung", "jahre erfahrung",
+            "berufserfahrung in jahren", "erfahrung in jahren",
         )):
             value=str(int(years) if years.is_integer() else years)
             return {"status":"planned","intent":intent,"action":"fill_number","value":value,
                     "confidence":0.98,"grounding_keys":grounding,"short_reason":"documented years of experience"}
     return UNHANDLED
+
+def _years_band_option(options: list[str], years: float) -> str | None:
+    """The most specific offered experience band that holds ``years``.
+
+    "1+ year" and "3+ years" both hold three years; the tighter one is the
+    applicant's answer, so the band with the highest floor wins.
+    """
+    best, best_floor = None, -1.0
+    for option in options:
+        text = normalize_text(str(option).replace("&lt;", "<").replace("&gt;", ">"))
+        raw = str(option)
+        nums = [float(x.replace(",", ".")) for x in re.findall(r"\d+(?:[.,]\d+)?", text)]
+        if not nums:
+            continue
+        if re.search(r"\b(?:less than|under|below|fewer than|weniger als|unter)\b", text) or "<" in raw or "&lt;" in raw:
+            holds = years < nums[0]
+        elif re.search(r"\b(?:up to|bis zu|bis)\b", text) and len(nums) == 1:
+            holds = years <= nums[0]
+        elif re.search(r"\b(?:more than|over|mehr als|uber)\b", text) or ">" in raw or "&gt;" in raw:
+            holds = years > nums[0]
+        elif "+" in raw or re.search(r"\b(?:at least|mindestens|ab)\b", text):
+            holds = years >= nums[0]
+        elif len(nums) >= 2:
+            holds = nums[0] <= years <= nums[1]
+        else:
+            holds = years == nums[0]
+        floor = 0.0 if ("<" in raw or re.search(r"(?:less than|under|below|fewer than|weniger als|unter|up to|bis zu|bis)", text)) else nums[0]
+        if holds and floor > best_floor:
+            best, best_floor = str(option), floor
+    return best
