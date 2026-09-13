@@ -922,7 +922,12 @@ class AnswerSelectionMixin(FormEngineConstants):
             label,
         ) or re.search(r"(^|\b)title\s+of\s+(?:your\s+)?(?:job|position|role)(\b|$)", label):
             return ""
-        if label in {"gender", "sex"} or re.search(r"(^|\b)(gender|sex)(\b|$)", label):
+        # Personio (Recipharm) asks "Geschlecht*": English-only words sent a
+        # required question the profile answers to the sensitive-fact policy,
+        # which stopped the run before E-Mail was written.
+        if label in {"gender", "sex"} or re.search(
+            r"(^|\b)(gender|sex|geschlecht|sexe|sesso|genero|geslacht|plec|cinsiyet)(\b|$)", label
+        ):
             return "gender"
         if re.search(r"(^|\b)(title|honorific|salutation)(\b|$)", label):
             return "honorific"

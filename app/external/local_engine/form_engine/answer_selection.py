@@ -478,6 +478,23 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             ignored_optional.add(field.fingerprint)
             engine._deferred_operations.add(engine._operation_key(field))
             return None
+        if field.kind == "file":
+            # A REQUIRED DOCUMENT THE APPLICANT DOES NOT HAVE STOPS ONE FIELD,
+            # NOT THE FORM.
+            #
+            # Personio (Recipharm) lists "Arbeitszeugnis*" among the uploads,
+            # and documents go first -- so this raise came before Name, E-Mail
+            # or Telefon were touched and the run ended on an empty form. No
+            # model can produce a work reference either. Leave it open for the
+            # coverage gate, which names it once everything else is answered.
+            key = engine._operation_key(field)
+            unresolved = getattr(engine, "_unresolved_question_operations", None)
+            if isinstance(unresolved, set):
+                unresolved.add(key)
+            ignored_optional.add(field.fingerprint)
+            print(f"      [UPLOAD] zorunlu belge profilde yok, sona bırakıldı: {field.label[:80]}")
+            obs.event("file.required_document_missing", label=str(field.label or "")[:120])
+            return None
         if engine.defer_unknown_required_to_ai:
             raise ManualCheckpoint(
                 f"AI analizi gereken zorunlu alan: {field.label}",
