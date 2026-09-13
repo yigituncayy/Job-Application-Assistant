@@ -46,7 +46,9 @@ LOG_ROOT = Path(__file__).resolve().parents[2] / "data" / "logs"
 #: so a swallow inside a hot loop cannot flood the file.
 SWALLOW_SAMPLE_LIMIT = 20
 
-_LOCK = threading.Lock()
+#: Re-entrant, like the sink and tee locks: a Ctrl+C handler that prints runs
+#: on the main thread in the middle of whatever log write it interrupted.
+_LOCK = threading.RLock()
 _SINK: JsonlSink | None = None
 _ACTIVE = False
 _STARTED_AT = 0.0
