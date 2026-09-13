@@ -285,8 +285,11 @@ def fill_my_information(page: Page, personal: dict) -> tuple[dict[str, str], lis
             ok = widgets.select_listbox_button(page, f"#{dom_id}", value)
         elif how == "prompt":
             if spec == "source":
-                value = SOURCE_PATH[-1]
-                ok = widgets.select_prompt_with_chip(
+                # Search first -- "LinkedIn" + Enter is the path every tenant
+                # takes; the category walk stays as the fallback.
+                chip = widgets.search_prompt_for(page, f"#{dom_id}", SOURCE_PATH[-1])
+                value = chip or SOURCE_PATH[-1]
+                ok = bool(chip) or widgets.select_prompt_with_chip(
                     page, f"#{dom_id}", list(SOURCE_PATH)
                 )
             else:

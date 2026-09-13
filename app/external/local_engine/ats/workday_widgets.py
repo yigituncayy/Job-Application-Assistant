@@ -184,6 +184,55 @@ def select_listbox_button(page: Page, selector: str, wanted: str) -> bool:
     return ok
 
 
+def search_prompt_for(page: Page, selector: str, term: str) -> str:
+    """Type ``term``, press Enter, and return the chip Workday commits, or "".
+
+    THE ONE PATH EVERY TENANT TAKES. The source prompt's tree differs per
+    company -- "Job Board > LinkedIn", "Social Media > LinkedIn", a flat
+    "LinkedIn Job Posting" -- so a walked path fits some tenants and misses
+    the rest. Searching the word and pressing Enter works on all of them
+    (the operator's own finding): one match commits on Enter, several leave
+    rows, and the row that says the word is clicked. Only the chip counts.
+    """
+    wanted = _norm(term)
+    if not wanted or not _await_control(page, selector, what="prompt"):
+        return ""
+
+    def chip() -> str:
+        try:
+            return str(page.evaluate(_CHIP_JS, selector) or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
+    if wanted in _norm(chip()):
+        return chip()
+    try:
+        box = page.locator(selector).first
+        box.click(timeout=3_000)
+        page.wait_for_timeout(250)
+        box.fill("", timeout=1_000)
+        box.press_sequentially(term, delay=35, timeout=4_000)
+        box.press("Enter", timeout=1_000)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_widgets.search_prompt")
+        return ""
+    deadline = _POPUP_TIMEOUT_MS
+    while deadline > 0:
+        if wanted in _norm(chip()):
+            return chip()
+        rows = [_norm(row).split(":")[-1].strip() for row in _rows(page)]
+        exact = [row for row in rows if row == wanted]
+        containing = [row for row in rows if wanted in row]
+        pick = exact[0] if exact else (containing[0] if len(set(containing)) == 1 else "")
+        if pick and _click_row(page, pick):
+            page.wait_for_timeout(250)
+            if wanted in _norm(chip()):
+                return chip()
+        page.wait_for_timeout(200)
+        deadline -= 200
+    return ""
+
+
 def select_prompt_with_chip(
     page: Page, selector: str, path: list[str], *, search: str = ""
 ) -> bool:
