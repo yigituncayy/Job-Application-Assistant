@@ -504,21 +504,38 @@ class OpenAICompatibleProvider:
         ).strip().casefold()
         return f"{origin}|{group}" if origin else group
 
+    #: Outages in a row per API origin; each one doubles the next cooldown.
+    _outage_strikes: dict[str, int] = {}
+    MAX_OUTAGE_COOLDOWN_SECONDS = 900.0
+
+    @property
+    def _outage_key(self) -> str:
+        # AN OUTAGE BELONGS TO THE SERVER, A 429 TO THE MODEL'S BUCKET.
+        #
+        # Measured 2026-09-13 on Google's endpoint: gemini-3.7-flash answered
+        # 429 after 22 s, gemini-3.1-flash-lite 163 s, gemma-4-31b 503 after
+        # 185 s. Keyed per model, each of them was waited out separately, field
+        # after field, at cascade position two. A slow or failing origin is
+        # skipped as a whole; quota stays per model.
+        origin = str(self.config.base_url or "").strip().rstrip("/").casefold()
+        return f"{origin}|#outage" if origin else self._cooldown_key
+
     def _cooldown_state(self) -> tuple[float, str]:
         """Seconds left on this provider's cooldown, and why it was started."""
         if not self.shared_rate_limit_cooldown:
             return 0.0, ""
-        key = self._cooldown_key
-        if not key:
-            return 0.0, ""
         now = self._monotonic()
+        best = (0.0, "")
         with self._cooldown_lock:
-            until = float(self._cooldowns.get(key, 0.0) or 0.0)
-            if until <= now:
-                self._cooldowns.pop(key, None)
-                self._cooldown_kinds.pop(key, None)
-                return 0.0, ""
-            return until - now, str(self._cooldown_kinds.get(key) or "rate_limit")
+            for key in dict.fromkeys(k for k in (self._cooldown_key, self._outage_key) if k):
+                until = float(self._cooldowns.get(key, 0.0) or 0.0)
+                if until <= now:
+                    self._cooldowns.pop(key, None)
+                    self._cooldown_kinds.pop(key, None)
+                    continue
+                if until - now > best[0]:
+                    best = (until - now, str(self._cooldown_kinds.get(key) or "rate_limit"))
+        return best
 
     def _note_outage(self, exc: ProviderError) -> None:
         """Start the outage cooldown and say so, once, where it can be read."""
@@ -542,17 +559,28 @@ class OpenAICompatibleProvider:
         wait = self.outage_cooldown_seconds
         if not self.shared_rate_limit_cooldown or wait <= 0:
             return 0.0
-        key = self._cooldown_key
+        key = self._outage_key
         if not key:
             return 0.0
-        until = self._monotonic() + wait
         with self._cooldown_lock:
+            # A provider that fails again right after its cooldown is not
+            # "usually transient": 60 s, 120 s, 240 s ... up to 15 min.
+            strikes = int(self._outage_strikes.get(key, 0))
+            self._outage_strikes[key] = strikes + 1
+            wait = min(self.MAX_OUTAGE_COOLDOWN_SECONDS, wait * (2 ** strikes))
+            until = self._monotonic() + wait
             current = float(self._cooldowns.get(key, 0.0) or 0.0)
             if current >= until:
                 return current - self._monotonic()
             self._cooldowns[key] = until
             self._cooldown_kinds[key] = "outage"
         return wait
+
+    def _clear_outage_strikes(self) -> None:
+        key = self._outage_key
+        if key and key in self._outage_strikes:
+            with self._cooldown_lock:
+                self._outage_strikes.pop(key, None)
 
     def _start_rate_limit_cooldown(self, retry_after: float) -> float:
         wait = float(retry_after or 0.0)
@@ -581,6 +609,7 @@ class OpenAICompatibleProvider:
         with cls._cooldown_lock:
             cls._cooldowns.clear()
             cls._cooldown_kinds.clear()
+            cls._outage_strikes.clear()
 
     # -- request building -------------------------------------------------
 
@@ -651,7 +680,8 @@ class OpenAICompatibleProvider:
 
         model_id = str(self.config.model or "").casefold()
         is_gpt_oss = model_id.startswith("openai/gpt-oss-")
-        is_qwen36 = model_id == "qwen/qwen3.6-27b"
+        # qwen3.8-27b (groq_alt) takes the same none/default switch.
+        is_qwen36 = model_id.startswith("qwen/qwen3.")
         is_gemini = (
             model_id.startswith("gemini-")
             or "generativelanguage.googleapis.com" in
@@ -887,11 +917,17 @@ class OpenAICompatibleProvider:
                 raise ProviderTimeout("completion deadline exceeded", attempts=attempts)
             latency_ms = int((time.monotonic() - started) * 1000)
             try:
-                return self._interpret(response, latency_ms, attempts=attempts)
+                result = self._interpret(response, latency_ms, attempts=attempts)
+                self._clear_outage_strikes()
+                return result
             except ProviderRateLimited as exc:
                 exc.attempts = attempts
                 exc.retries = attempts - 1
                 last_error = exc
+                if latency_ms > 10_000:
+                    # A 429 that took 22 s to arrive (Google, measured) costs
+                    # what an outage costs; skip the origin like one.
+                    self._note_outage(exc)
                 wait = exc.retry_after_seconds
                 if (
                     retry_affordable()

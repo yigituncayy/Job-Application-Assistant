@@ -404,7 +404,104 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         model="qwen3.6-coder",
         max_completion_tokens=1000,
     ),
+    # ---- Free accounts that bind the moment their key is installed. ----
+    # Not yet measured here (no key on this machine when they were added):
+    # run ``python tools/ai_health.py`` after installing one, and move it up
+    # in cascade.py only on measured speed. Ids are overridable with
+    # <PREFIX>_MODEL; a renamed id answers 404 and the cascade steps on.
+    IndependentRoute(
+        role="mistral",
+        model_key="mistral_free",
+        env_prefix="MISTRAL",
+        # La Plateforme "Experiment" plan: free, no card, ~1 req/s.
+        base_url="https://api.mistral.ai/v1",
+        model="mistral-small-latest",
+        max_completion_tokens=900,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+    ),
+    IndependentRoute(
+        role="sambanova",
+        model_key="sambanova_free",
+        env_prefix="SAMBANOVA",
+        # SambaNova Cloud free tier: ~200K tokens/day per model.
+        base_url="https://api.sambanova.ai/v1",
+        model="Meta-Llama-3.3-70B-Instruct",
+        max_completion_tokens=900,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+    ),
+    IndependentRoute(
+        role="zai",
+        model_key="zai_glm_flash",
+        env_prefix="ZAI",
+        # Z.ai GLM Flash: free, one concurrent request. Removed once for a
+        # 26.9 s p50; kept late and bounded so it can never stall a field.
+        base_url="https://api.z.ai/api/paas/v4",
+        model="glm-4.7-flash",
+        max_completion_tokens=900,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+        # provider.py renders this as thinking=disabled for GLM; without
+        # supports_reasoning nothing is sent and GLM spends the budget thinking.
+        supports_reasoning=True,
+        reasoning_effort="none",
+    ),
+    IndependentRoute(
+        role="siliconflow",
+        model_key="siliconflow_free",
+        env_prefix="SILICONFLOW",
+        # SiliconFlow: the small Qwen models are billed at zero.
+        base_url="https://api.siliconflow.com/v1",
+        model="Qwen/Qwen3-8B",
+        max_completion_tokens=900,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+    ),
+    IndependentRoute(
+        role="github_models",
+        model_key="github_models_free",
+        env_prefix="GITHUB_MODELS",
+        # GitHub Models: free with a personal access token (models:read).
+        base_url="https://models.github.ai/inference",
+        model="openai/gpt-4.1-mini",
+        max_completion_tokens=900,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+    ),
 )
+
+
+#: More Groq models on the key already installed. Groq meters tokens-per-day
+#: PER MODEL: qwen3.6-27b ran out at 198,720/200,000 in a live run while
+#: qwen3.8-27b (0.17 s) and gpt-oss-20b (0.20 s) sat unused beside it.
+GROQ_EXTRA_ROUTES: tuple[tuple[str, str, str, str, str], ...] = (
+    # role, model key, model id, route whose settings it copies, response mode
+    ("groq_alt", "groq_qwen38", "qwen/qwen3.8-27b", "fast", ""),
+    # gpt-oss-20b under a strict schema answered the free-text probe with HTTP
+    # 400 json_validate_failed (tools/ai_health.py, 2026-09-13); plain JSON mode.
+    ("groq_small", "groq_gpt_oss_20b", "openai/gpt-oss-20b", "heavy", "json_object"),
+)
+
+
+def _inject_groq_extra_routes(config: "AIConfig") -> None:
+    from dataclasses import replace
+
+    if not os.environ.get("GROQ_API_KEY", "").strip():
+        return
+    for role, key, model_id, template_role, response_mode in GROQ_EXTRA_ROUTES:
+        if role in config.routing:
+            continue
+        template = config.model_for(template_role)
+        if template is None or "api.groq.com" not in str(template.base_url or "").casefold():
+            continue
+        model_id = str(os.environ.get(f"{role.upper()}_MODEL") or model_id).strip()
+        if key not in config.models:
+            config.models[key] = replace(
+                template, name=key, model=model_id, rate_limit_group=model_id,
+                response_mode=response_mode or template.response_mode,
+            )
+        config.routing[role] = key
 
 
 def _inject_independent_routes(config: "AIConfig") -> None:
@@ -762,6 +859,7 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
     # Groq/Gemini/DeepSeek/Cloudflare routes above so an explicit route in the
     # user's JSON, and every earlier opt-out, still decides.
     _inject_independent_routes(config)
+    _inject_groq_extra_routes(config)
 
     # V88: the local model is a deliberate opt-in, never an automatic last
     # resort.  Small CPU/GPU Ollama models can hold the ordered form loop for

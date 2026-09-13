@@ -29,13 +29,20 @@ from .budget import (
     ROLE_FAST,
     ROLE_GEMINI,
     ROLE_GEMINI_LITE,
+    ROLE_GITHUB,
+    ROLE_GROQ_ALT,
+    ROLE_GROQ_SMALL,
     ROLE_HEAVY,
+    ROLE_MISTRAL,
     ROLE_NVIDIA,
     ROLE_LOCAL,
     ROLE_OPENROUTER,
     ROLE_PROFILE,
     ROLE_QWEN,
+    ROLE_SAMBANOVA,
+    ROLE_SILICONFLOW,
     ROLE_VISION,
+    ROLE_ZAI,
 )
 
 
@@ -72,15 +79,33 @@ from .budget import (
 #: A route that slow is not a fallback, it is a stall with a correct answer at
 #: the end of it. Being free earns a place in this list; being reachable IN
 #: TIME is the rest of the price.
+#: 2026-09-13 REORDER, measured on the live keys with one real form question:
+#: Groq qwen3.6-27b 0.25 s, qwen3.8-27b 0.17 s, gpt-oss-20b 0.20 s,
+#: gpt-oss-120b 0.44 s -- and Google gemini-3.7-flash a 429 after 22 s,
+#: gemini-3.1-flash-lite 163 s, gemma-4-31b a 503 after 185 s. Gemini sat at
+#: position two, so every field whose fast route was out of tokens waited it
+#: out, and the incident allows only three real calls. Google moves behind
+#: every route that answers in about a second.
+#:
+#: Consecutive Groq entries are safe now: a 429 cools down only that model's
+#: bucket (provider._cooldown_key), and a timeout or 5xx cools down the whole
+#: origin at once (provider._outage_key), so a dead Groq is skipped in one step,
+#: not three. Keyless roles cost nothing; they are skipped by the router.
 TEXT_CASCADE_ROLES: tuple[str, ...] = (
-    ROLE_FAST,          # Groq
+    ROLE_FAST,          # Groq qwen3.6-27b
+    ROLE_GROQ_ALT,      # Groq qwen3.8-27b -- its own token bucket
+    ROLE_HEAVY,         # Groq gpt-oss-120b
+    ROLE_CLOUDFLARE,    # Cloudflare -- 0.9 s, strict gate (WEAK_ROLES)
+    ROLE_GROQ_SMALL,    # Groq gpt-oss-20b
+    ROLE_MISTRAL,       # Mistral (key-gated)
+    ROLE_SAMBANOVA,     # SambaNova (key-gated)
+    ROLE_NVIDIA,        # NVIDIA -- nemotron, ~3 s
+    ROLE_OPENROUTER,    # OpenRouter -- the same nemotron, ~9 s
+    ROLE_GITHUB,        # GitHub Models (key-gated)
+    ROLE_ZAI,           # Z.ai GLM Flash (key-gated)
+    ROLE_SILICONFLOW,   # SiliconFlow (key-gated)
     ROLE_GEMINI,        # Google
-    ROLE_HEAVY,         # Groq
-    ROLE_CLOUDFLARE,    # Cloudflare
-    ROLE_OPENROUTER,    # OpenRouter -- nemotron-3-super, free pool
     ROLE_GEMINI_LITE,   # Google
-    ROLE_NVIDIA,        # NVIDIA -- the same nemotron on its own account, kept
-                        # apart from OpenRouter's copy on purpose
     ROLE_QWEN,          # Alibaba
     ROLE_COMPOUND,      # Groq
     ROLE_LOCAL,         # local
@@ -91,13 +116,19 @@ TEXT_CASCADE_ROLES: tuple[str, ...] = (
 #: as evidence and wants room for a paragraph. The strong routes lead, and
 #: ``fast`` sinks to where it belongs.
 PROFESSIONAL_TEXT_CASCADE_ROLES: tuple[str, ...] = (
-    ROLE_HEAVY,         # Groq
-    ROLE_OPENROUTER,    # OpenRouter -- the long-context free pool
-    ROLE_GEMINI,        # Google
+    ROLE_HEAVY,         # Groq gpt-oss-120b
+    ROLE_GROQ_ALT,      # Groq qwen3.8-27b
+    ROLE_MISTRAL,       # Mistral (key-gated)
+    ROLE_SAMBANOVA,     # SambaNova (key-gated)
     ROLE_NVIDIA,        # NVIDIA
+    ROLE_OPENROUTER,    # OpenRouter -- the long-context free pool
+    ROLE_GITHUB,        # GitHub Models (key-gated)
+    ROLE_FAST,          # Groq
+    ROLE_GROQ_SMALL,    # Groq gpt-oss-20b
+    ROLE_GEMINI,        # Google
+    ROLE_ZAI,           # Z.ai (key-gated)
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba
-    ROLE_FAST,          # Groq
     ROLE_CLOUDFLARE,    # Cloudflare -- late here on purpose: a paragraph is
                         # where an 8B is most outclassed
     ROLE_COMPOUND,      # Groq
@@ -126,11 +157,14 @@ VISION_CASCADE_ROLES: tuple[str, ...] = (
 #: Roles sharing PROFILE's own Groq key are omitted: they would be skipped by
 #: the same cooldown that just refused it.
 PROFILE_CASCADE_ROLES: tuple[str, ...] = (
-    ROLE_PROFILE,       # Groq
-    ROLE_GEMINI,        # Google
+    ROLE_PROFILE,       # Groq gpt-oss-120b
+    ROLE_GROQ_ALT,      # Groq qwen3.8-27b -- a separate bucket, not the same cooldown
+    ROLE_MISTRAL,       # Mistral (key-gated)
+    ROLE_NVIDIA,        # NVIDIA
     ROLE_OPENROUTER,    # OpenRouter
+    ROLE_SAMBANOVA,     # SambaNova (key-gated)
+    ROLE_GEMINI,        # Google
     ROLE_QWEN,          # Alibaba
-    ROLE_NVIDIA,        # NVIDIA -- OpenRouter's twin, moved off its shoulder
     ROLE_GEMINI_LITE,   # Google
 )
 
@@ -145,7 +179,7 @@ DIFFICULT_ROLES: frozenset[str] = frozenset(
 #: whatever Ollama the operator has. They are worth asking as a last resort and
 #: are NOT worth trusting on a lower bar, so the relaxed confidence gate that
 #: the strong routes earn deliberately stops before them.
-WEAK_ROLES: frozenset[str] = frozenset({ROLE_CLOUDFLARE, ROLE_LOCAL})
+WEAK_ROLES: frozenset[str] = frozenset({ROLE_CLOUDFLARE, ROLE_LOCAL, ROLE_SILICONFLOW})
 
 #: A later route has already watched a cheaper one fail on this field, so its
 #: answer is accepted a little below FAST's bar -- but only if it is a strong

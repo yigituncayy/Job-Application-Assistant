@@ -200,7 +200,7 @@ _NAMED_MINIMUM: tuple[tuple[str, int], ...] = (
     (r"muttersprach|native|mother tongue|bilingual", 6),
     (r"verhandlungssicher|flie(?:ss|ß)end|fluent|business|professional|proficient"
      r"|sehr gute?[rn]? |excellent|courant|fluido|fluente|vloeiend", 5),
-    (r"gute?[rn]? (?:\w+ )?(?:deutsch|englisch|\w*kenntnis)|good|fortgeschritten|advanced"
+    (r"\bgute?[rn]? (?:\w+ )?(?:deutsch|englisch|\w*kenntnis)|\bgood\b|fortgeschritten|advanced"
      r"|upper intermediate", 4),
     (r"intermediate|mittelstufe|conversational", 3),
     (r"grundkenntnis|basic|elementary|beginner", 2),
@@ -210,7 +210,7 @@ _NAMED_MINIMUM: tuple[tuple[str, int], ...] = (
 def required_language_rank(question: str) -> int | None:
     """The minimum a language question asks for, on the CEFR scale (1-6)."""
     q = normalize_text(question)
-    grade = re.search(r"([abc][12])", q)
+    grade = re.search(r"\b([abc][12])\b", q)
     if grade:
         return _CEFR_RANK[grade.group(1)]
     for pattern, rank in _NAMED_MINIMUM:
