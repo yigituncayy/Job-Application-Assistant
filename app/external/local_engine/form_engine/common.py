@@ -290,6 +290,32 @@ def _same_calendar_date(current: str, expected: str) -> bool:
     return False
 
 
+def _same_amount(current: str, expected: str) -> bool:
+    """Is ``current`` the plain number ``expected``, written in a locale format?
+
+    SuccessFactors' "Gehaltsvorstellung" took 44000 and showed "44.000,00".
+    Compared as text that is a different value: the field was written twice
+    more, reported "alan dolu/seçili görünmedi" and marked unrecoverable while
+    the page showed exactly the salary it was given.
+    """
+    if not re.fullmatch(r"\s*\d+(?:[.,]\d+)?\s*", str(expected or "")):
+        return False
+    shown = re.sub(r"[\s  '€$£₺]|eur|usd|try|chf", "", str(current or ""), flags=re.I)
+    if not re.fullmatch(r"\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?", shown):
+        return False
+    last = max(shown.rfind("."), shown.rfind(","))
+    if last >= 0 and len(shown) - last - 1 in (1, 2):
+        whole, fraction = shown[:last], shown[last + 1:]
+    else:
+        whole, fraction = shown, ""
+    try:
+        value = float(re.sub(r"[.,]", "", whole) + ("." + fraction if fraction else ""))
+        wanted = float(str(expected).strip().replace(",", "."))
+    except ValueError:
+        return False
+    return abs(value - wanted) < 1e-6
+
+
 def _format_history_date_for_field(value: str, field) -> str:
     """Reshape a CV date to the shape THIS control asks for.
 

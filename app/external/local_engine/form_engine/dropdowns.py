@@ -218,6 +218,26 @@ class DropdownMixin(FormEngineConstants):
             if _time.monotonic() >= deadline:
                 return False
 
+    def _other_row_committed(
+        self, target: Locator, answer: str, known_options: list[str] | None
+    ) -> str:
+        """The listed row the control now shows, when it is not ``answer``."""
+        options = [str(x) for x in list(known_options or []) if str(x).strip()]
+        if len(options) < 2:
+            return ""
+        try:
+            shown = str(target.evaluate("el => String(el.value || '')") or "").strip()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_other_row_committed")
+            return ""
+        if not shown:
+            return ""
+        exact = [option for option in options if normalize_text(option) == normalize_text(shown)]
+        wanted = find_option(answer, options)
+        if not exact or not wanted or normalize_text(exact[0]) == normalize_text(wanted):
+            return ""
+        return exact[0]
+
     def _await_owned_popup_rows(self, target: Locator, budget_ms: int = 1500) -> bool:
         """An expanded control whose own list is not drawn yet is still loading.
 
@@ -742,8 +762,18 @@ class DropdownMixin(FormEngineConstants):
                   const w=norm(wanted);
                   const clicked=clean(node.getAttribute?.('data-eaa-option-click-receipt')||'');
                   const wantedValues=[w,norm(clicked)].filter(Boolean);
+                  // A part matches only as whole words. "linkedinlinkedin" --
+                  // the answer typed twice into SuccessFactors' picklist, which
+                  // then said "Keine Ergebnisse" -- contains "linkedin" and was
+                  // accepted as the selection; so would a typed "link".
+                  const within=(whole,part)=>{
+                    const at=whole.indexOf(part);
+                    if(at<0) return false;
+                    const before=whole.charAt(at-1), after=whole.charAt(at+part.length);
+                    return !/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after);
+                  };
                   const matches=v=>wantedValues.some(candidate=>
-                    v===candidate || (candidate.length>=4 && (v.includes(candidate)||candidate.includes(v)))
+                    v===candidate || (candidate.length>=4 && (within(v,candidate)||within(candidate,v)))
                   );
                   const accept=value=>{
                     node.setAttribute('data-eaa-selection-receipt', clean(value||clicked||wanted));
@@ -1058,6 +1088,35 @@ class DropdownMixin(FormEngineConstants):
                 self._await_dropdown_commit(target, answer)
             ):
                 return True
+            # THE WIDGET WROTE A DIFFERENT ROW THAN THE ONE CLICKED.
+            #
+            # SuccessFactors' paginated picklist, opened a second time (the
+            # option scan opens it first), maps a click on row k to row k-1:
+            # measured live, the pointer on "LinkedIn" committed "Instagram",
+            # every time, whether the scan had closed it with Escape, Tab, a
+            # click outside or a second click. Once any row is committed the
+            # list is aligned again, and the same click lands. The typing path
+            # that used to follow wrote "LinkedInLinkedIn" over it.
+            wrong = self._other_row_committed(target, answer, known_options)
+            if wrong:
+                print(
+                    f"      [DROPDOWN] {answer[:40]}: widget '{wrong[:40]}' satırını "
+                    "yazdı; liste yeniden açılıp aynı satır bir kez daha tıklanıyor"
+                )
+                obs.event(
+                    "dropdown.other_row_committed", level="WARNING",
+                    answer=str(answer)[:80], committed=wrong[:80],
+                )
+                try:
+                    target.click(force=True, timeout=1200)
+                    self.page.wait_for_timeout(55)
+                    self._await_owned_popup_rows(target)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_select_virtualized_dropdown.reopen")
+                if self._click_visible_dropdown_choice(target, answer, terms) and (
+                    self._await_dropdown_commit(target, answer)
+                ):
+                    return True
 
         # 1) If the extracted control itself is editable, TYPE/FILL FIRST. This
         # fixes numeric Code comboboxes and autocomplete fields without scrolling.

@@ -10,7 +10,7 @@ from ..utils import normalize_text
 from ..utils import semantically_equivalent
 from pathlib import PurePath
 import re
-from .common import _same_calendar_date
+from .common import _same_amount, _same_calendar_date
 from .constants import FormEngineConstants
 from .phone import PhoneNumberMixin
 
@@ -108,6 +108,9 @@ class FieldStateMixin(FormEngineConstants):
                 return True
             # A date control writes the day back in its own format.
             if field.kind == "date" and _same_calendar_date(current, expected):
+                return True
+            # ...and an amount box writes the number back in its own locale.
+            if field.kind == "text" and _same_amount(current, expected):
                 return True
             # Ülke/dil/evet-hayır eşdeğerleri her tipte geçerli olmalı.
             if semantically_equivalent(current, expected):

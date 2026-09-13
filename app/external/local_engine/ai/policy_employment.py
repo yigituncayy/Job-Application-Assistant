@@ -164,19 +164,8 @@ def resolve(
                     "short_reason":"no academic title (Dr./Prof.) in the record"}
         return None
 
-    if intent == "ADDITIONAL_INFORMATION":
-        return {
-            "status":"planned", "intent":intent, "action":"fill_text",
-            "value":(
-                "I am an IT infrastructure and support professional with hands-on "
-                "experience in Windows and Linux server administration, Active "
-                "Directory, Microsoft 365 and Azure, virtualization, networking, "
-                "backup and recovery, and end-user support. I am available to start "
-                "immediately and open to relocating within Europe. Thank you for "
-                "considering my application."
-            ),
-            "confidence":0.9,
-            "grounding_keys":["work_experience", "start_availability"],
-            "short_reason":"bounded closing statement grounded in the documented record",
-        }
+    # ADDITIONAL_INFORMATION has no fixed text any more. The canned closer was
+    # three sentences for every employer, said "open to relocating within
+    # Europe" instead of naming the city, and never mentioned the visa; the
+    # model writes that box with prose_box_brief (form_contract).
     return UNHANDLED

@@ -141,6 +141,93 @@ FIELD_SYSTEM_PROMPT = (
 )
 
 
+def prose_box_brief(
+    facts: dict[str, Any] | None,
+    applicant: dict[str, Any] | None,
+    job: dict[str, Any] | None,
+    *,
+    paragraph: bool = True,
+) -> str:
+    """What a free-text box must say, sized for the box and grounded in the move.
+
+    A SuccessFactors "Genauere Informationen" textarea came back as two generic
+    sentences, and nothing a recruiter in Buchloe read said that the applicant
+    lives in Istanbul, wants to move there and needs a visa. That is the first
+    thing such a recruiter decides on, so an applicant who hides it looks
+    either careless or unaware; one who says it with a plan looks committed.
+    """
+    from .option_matching import _fact, _role_scope_covers_turkiye
+
+    facts = dict(facts or {})
+    applicant = dict(applicant or {})
+    job = dict(job or {})
+    recorded = dict(applicant.get("facts") or {})
+
+    def fact(key: str) -> Any:
+        value = _fact(facts, applicant, key)
+        return recorded.get(key) if value is None else value
+
+    # An oversized payload is compacted and the job evidence is the first
+    # thing dropped: the paragraph then said "this position at your company".
+    title = str(job.get("title") or "").strip()
+    company = str(job.get("company") or "").strip()
+    role = " at ".join(part for part in (title, company) if part)
+    if paragraph:
+        brief = (
+            " THIS BOX WANTS A REAL PARAGRAPH: 6-9 sentences (about 120-200 words) in the "
+            "applicant's own voice - first person, warm, eager and concrete. "
+            + (f"The job is {role}; name it. " if role else "Name the role and the company. ")
+            + "Say why this job is the one he wants, name the systems and tools the supplied "
+            "profile actually lists and what he will take on with them from the first day. Two or "
+            "three generic sentences, or a text that would read the same for any other employer, "
+            "is a WRONG answer. A word or character limit stated by the question still wins. "
+            "Never answer such a box with manual_required or skip_optional."
+        )
+    else:
+        brief = (
+            " THIS BOX ASKED FOR AN EXPLANATION: a bare Yes, No or number is an incomplete "
+            "answer. Write 3-5 first-person sentences - the position in a full sentence first, "
+            "then the reason and the concrete detail behind it, from the supplied profile. Answer "
+            "every part of a compound question, and let its MAIN clause decide what Yes and No "
+            "mean. Never manual_required."
+        )
+
+    location = str(job.get("location") or "").strip()
+    remote_only = bool(re.search(r"\bremote\b", location, re.I)) and not re.search(
+        r"hybrid|on.?site|office|vor ort", location, re.I
+    )
+    city = str(fact("city") or "").strip()
+    country = str(fact("country_residence") or "").strip()
+    if remote_only or not (city or country) or _role_scope_covers_turkiye(job):
+        return brief
+    relocate = fact("willing_to_relocate")
+    sponsorship = fact("requires_visa_sponsorship")
+    home = ", ".join(part for part in (city, country) if part)
+    where = location or "the job's location"
+    plan = [f"he currently lives in {home}"]
+    if relocate is not False:
+        plan.append(
+            f"he is genuinely excited to relocate to {where} and will organise the move "
+            "himself as soon as the offer allows"
+        )
+    if sponsorship is not False:
+        plan.append(
+            "he will need visa sponsorship (a work visa and residence permit) and will "
+            "prepare every document for it quickly"
+        )
+    scope = (
+        "Say it in its own sentences, plainly and with enthusiasm: "
+        if paragraph
+        else "When the question touches location, start date, availability, work authorization, "
+             "relocation or motivation, also say plainly: "
+    )
+    return brief + (
+        " THE MOVE IS PART OF THE ANSWER. " + scope + "; ".join(plan) + ". Present relocation "
+        "and the visa as commitment to this role, never as a problem, a condition or an apology, "
+        "and never claim a permit he does not hold."
+    )
+
+
 #: An evidence key that reached the applicant's answer. Prompts already forbid
 #: it, but a model that has just been handed a JSON payload writes "three years
 #: of help desk (help_desk:3)" often enough that a recruiter would see it. The
