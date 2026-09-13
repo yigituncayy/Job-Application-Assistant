@@ -665,6 +665,12 @@ class ValidationMixin(FormEngineConstants):
                           const text=clean(opt?.text||'');
                           const value=clean(el.value||'');
                           missing=!value || placeholder.test(text) || placeholder.test(value);
+                        }else if(role==='combobox' && (el=>{const host=el?.closest?.('.select2-container,.chosen-container');if(!host)return null;const r=host.querySelector?.('[id^="select2-"][id$="-container"]');const byId=r?document.getElementById(r.id.replace(/^select2-/,'').replace(/-container$/,'')):null;if(byId?.tagName==='SELECT')return byId;if(/_chosen$/.test(host.id||'')){const c=document.getElementById(host.id.replace(/_chosen$/,''));if(c?.tagName==='SELECT')return c;}let p=host.previousElementSibling;for(let i=0;p&&i<3;i++,p=p.previousElementSibling){if(p.tagName==='SELECT')return p;}return null;})(el)){
+                          // Select2/Chosen: the hidden native <select> holds the
+                          // answer; the painted span only shows it (Michael Page).
+                          const mirror=(el=>{const host=el?.closest?.('.select2-container,.chosen-container');if(!host)return null;const r=host.querySelector?.('[id^="select2-"][id$="-container"]');const byId=r?document.getElementById(r.id.replace(/^select2-/,'').replace(/-container$/,'')):null;if(byId?.tagName==='SELECT')return byId;if(/_chosen$/.test(host.id||'')){const c=document.getElementById(host.id.replace(/_chosen$/,''));if(c?.tagName==='SELECT')return c;}let p=host.previousElementSibling;for(let i=0;p&&i<3;i++,p=p.previousElementSibling){if(p.tagName==='SELECT')return p;}return null;})(el);
+                          const opt=mirror.options?.[mirror.selectedIndex];
+                          missing=!clean(mirror.value) || placeholder.test(clean(opt?.text||''));
                         }else if(role==='combobox'){
                           let value=clean(
                             el.value

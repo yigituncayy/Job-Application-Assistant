@@ -250,10 +250,20 @@ def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
     # click() already scrolls when needed. A separate unbounded scroll wait
     # doubled the cost of stale/hidden targets before any click was attempted.
     _refuse_click_behind_dialog(locator)
+    # A CLICK THAT LANDED IS DONE. Playwright's click() waits for the
+    # navigation it starts. Michael Page's "Jetzt bewerben" POSTs for longer than
+    # 8 s: the log read "click action done / waiting for scheduled navigations
+    # to finish", then TimeoutError -- and this fallback took that for a missed
+    # click, so it either forced a SECOND press of a submit or raised out of a
+    # run whose application had gone through ("Bewerbung erfolgreich"). The
+    # engine froze on screen right after "[SS] Submit öncesi ekran". Callers
+    # (click_and_wait) own the wait for what the click caused.
     try:
-        locator.click(timeout=timeout)
+        locator.click(timeout=timeout, no_wait_after=True)
         return
     except Exception as _obs_exc:
+        if "click action done" in str(_obs_exc):
+            return
         obs.swallowed(_obs_exc, "safe_click")
         failure = _obs_exc
     # THE TARGET IS GONE. A re-render or a navigation removed it -- on Oracle

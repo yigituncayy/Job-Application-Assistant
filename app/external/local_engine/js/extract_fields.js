@@ -1815,8 +1815,23 @@
                     if (fileMatch) value = fileMatch[0];
                   }
                 } else if (kind === 'combobox') {
-                  value = selectedValueFor(node, container) || committedChipsFor(node);
-                  if (listRows.length) {
+                  // SELECT2/CHOSEN PAINT OVER A HIDDEN NATIVE <select>, WHICH IS
+                  // THE ANSWER AND THE OPTION LIST. Michael Page's "In welchem
+                  // Fachbereich arbeiten Sie aktuell?*" displayed its
+                  // placeholder "Berufsfeld auswählen"; read as a value, the
+                  // fill skipped it, coverage passed, and only the DOM hard
+                  // gate stopped the finished form. Its options were [] too.
+                  const mirrored = (el=>{const host=el?.closest?.('.select2-container,.chosen-container');if(!host)return null;const r=host.querySelector?.('[id^="select2-"][id$="-container"]');const byId=r?document.getElementById(r.id.replace(/^select2-/,'').replace(/-container$/,'')):null;if(byId?.tagName==='SELECT')return byId;if(/_chosen$/.test(host.id||'')){const c=document.getElementById(host.id.replace(/_chosen$/,''));if(c?.tagName==='SELECT')return c;}let p=host.previousElementSibling;for(let i=0;p&&i<3;i++,p=p.previousElementSibling){if(p.tagName==='SELECT')return p;}return null;})(node);
+                  if (mirrored) {
+                    const picked = mirrored.options[mirrored.selectedIndex];
+                    value = picked && clean(picked.value) && !isPlaceholder(picked.text) ? clean(picked.text) : '';
+                    options = [...mirrored.options]
+                      .filter(option => clean(option.value) && !option.disabled && !isPlaceholder(option.text))
+                      .map(option => clean(option.text));
+                  } else {
+                    value = selectedValueFor(node, container) || committedChipsFor(node);
+                  }
+                  if (!mirrored && listRows.length) {
                     options = [...new Set(
                       listRows.map(rowText).filter(text => text && !isPlaceholder(text))
                     )];

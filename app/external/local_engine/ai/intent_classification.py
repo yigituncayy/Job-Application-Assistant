@@ -57,6 +57,22 @@ def _classify_intent_cached(key: tuple) -> str:
     )
 
 
+def _shape_allows(intent: str, kind: str) -> str:
+    """A tick box is never an identity input, whichever table named it.
+
+    `_own_profile_intent` already refuses PROFILE_* for choice controls; the
+    lexicon did not. Michael Page's "Ich habe keine deutsche Postleitzahl."
+    checkbox came back PROFILE_POSTAL_CODE, the planner typed 34000 into it,
+    and the semantic guard then rejected two correct "true" answers as not
+    looking like a postal code -- 40 s of provider calls for one tick.
+    """
+    if str(intent or "").startswith("PROFILE_") and _norm_kind(kind) in {
+        "checkbox", "radio", "checkbox_group",
+    }:
+        return ""
+    return intent or ""
+
+
 def _classify_intent(
     label: str,
     context: str = "",
@@ -293,7 +309,7 @@ def _classify_intent(
         try:
             from .lexicon import lookup as _lexicon_lookup
 
-            found = _lexicon_lookup(label)
+            found = _shape_allows(_lexicon_lookup(label), kind)
         except Exception:  # noqa: BLE001 - classification must never raise
             found = ""
         return found or "UNKNOWN"
@@ -714,7 +730,7 @@ def _classify_intent(
     try:
         from .lexicon import lookup as _lexicon_lookup
 
-        found = _lexicon_lookup(label, context)
+        found = _shape_allows(_lexicon_lookup(label, context), kind)
     except Exception:  # noqa: BLE001 - classification must never raise
         found = ""
     return found or "UNKNOWN"

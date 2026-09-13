@@ -218,6 +218,50 @@ class DropdownMixin(FormEngineConstants):
             if _time.monotonic() >= deadline:
                 return False
 
+    def _await_owned_popup_rows(self, target: Locator, budget_ms: int = 1500) -> bool:
+        """An expanded control whose own list is not drawn yet is still loading.
+
+        SuccessFactors' picklist says aria-expanded="true" on the click and
+        fetches its rows from the server: measured live, the list named by
+        aria-owns appeared 200-300ms later. Every strategy looked after 55ms,
+        saw no rows, and moved on to typing -- which closes that list -- so
+        seven readable rows were answered with "liste cevap verdi ama aranan
+        satır yok". Wait only while the control itself says it is open and
+        its named list has no rows yet.
+        """
+        import time as _time
+
+        probe = r"""
+            el => {
+              if (el.getAttribute('aria-expanded') !== 'true') return 'closed';
+              const ids=[el.getAttribute('aria-owns'), el.getAttribute('aria-controls')]
+                .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean);
+              if (!ids.length) return 'unnamed';
+              const root=el.getRootNode();
+              for (const id of ids) {
+                const list=(root.getElementById ? root.getElementById(id) : null)
+                  || document.getElementById(id);
+                if (!list) continue;
+                const r=list.getBoundingClientRect();
+                const rows=list.querySelectorAll('[role="option"],[role="menuitem"],li');
+                if (r.width>0 && r.height>0 && rows.length) return 'ready';
+              }
+              return 'loading';
+            }
+        """
+        deadline = _time.monotonic() + max(0.1, budget_ms / 1000.0)
+        while True:
+            try:
+                state = str(target.evaluate(probe) or "")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_await_owned_popup_rows")
+                return False
+            if state != "loading":
+                return state == "ready"
+            if _time.monotonic() >= deadline:
+                return False
+            self.page.wait_for_timeout(90)
+
     @staticmethod
     def _dropdown_aliases(answer: str) -> list[str]:
         return semantic_search_terms(answer)
@@ -722,6 +766,16 @@ class DropdownMixin(FormEngineConstants):
                   // matters is that the click CHANGED it into that row.
                   if(clicked && nowValue && nowValue!==before
                      && matches(nowValue)) return accept(clicked);
+                  // A RECEIPT IS NOT CONSUMED BY READING IT.
+                  //
+                  // `accept` trades the click receipt for a selection receipt.
+                  // SuccessFactors' picklist keeps its list open and names no
+                  // aria-selected row, so the second check of the same commit
+                  // found nothing left to prove it, said "not committed", and
+                  // the typing path wrote "Social" over "Social Media".
+                  const receipt=norm(node.getAttribute?.('data-eaa-selection-receipt')||'');
+                  if(!clicked && receipt && nowValue && matches(nowValue)
+                     && (nowValue===receipt || receipt.includes(nowValue) || nowValue.includes(receipt))) return true;
                   const role=norm(node.getAttribute?.('role'));
                   const autocomplete=Boolean(node.getAttribute?.('aria-autocomplete'))
                     || role==='combobox' || Boolean(node.getAttribute?.('aria-haspopup'));
@@ -752,6 +806,13 @@ class DropdownMixin(FormEngineConstants):
                     return false;
                   })();
                   if(pending) return false;
+                  // Select2/Chosen commit into the hidden native <select> they
+                  // mirror; the visible box is a rendering of it.
+                  const mirror=(el=>{const host=el?.closest?.('.select2-container,.chosen-container');if(!host)return null;const r=host.querySelector?.('[id^="select2-"][id$="-container"]');const byId=r?document.getElementById(r.id.replace(/^select2-/,'').replace(/-container$/,'')):null;if(byId?.tagName==='SELECT')return byId;if(/_chosen$/.test(host.id||'')){const c=document.getElementById(host.id.replace(/_chosen$/,''));if(c?.tagName==='SELECT')return c;}let p=host.previousElementSibling;for(let i=0;p&&i<3;i++,p=p.previousElementSibling){if(p.tagName==='SELECT')return p;}return null;})(node);
+                  if(mirror && clean(mirror.value)){
+                    const raw=clean(mirror.selectedOptions?.[0]?.text||'');
+                    if(raw && matches(norm(raw))) return accept(raw);
+                  }
                   const values=[
                     autocomplete ? '' : node.value,node.getAttribute?.('aria-valuetext'),
                     node.getAttribute?.('data-value'),node.getAttribute?.('data-selected-value')
@@ -982,6 +1043,7 @@ class DropdownMixin(FormEngineConstants):
             except Exception:
                 return False
         self.page.wait_for_timeout(55)
+        self._await_owned_popup_rows(target)
 
         # 0) It may already be visible after opening; resolve semantically using
         # Python's find_option (localized bool/gender/level/country aware).

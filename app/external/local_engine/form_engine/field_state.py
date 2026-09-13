@@ -411,6 +411,16 @@ class FieldStateMixin(FormEngineConstants):
                       );
                       if(explicit){ roots.push(owner); break; }
                     }
+                    // SELECT2/CHOSEN MIRROR A HIDDEN NATIVE <select>, AND THAT
+                    // SELECT IS THE ANSWER. Michael Page's Anrede showed "Herr"
+                    // in .select2-selection__rendered with no aria-selected
+                    // anywhere, so every coverage pass called it unanswered.
+                    const mirror=(el=>{const host=el?.closest?.('.select2-container,.chosen-container');if(!host)return null;const r=host.querySelector?.('[id^="select2-"][id$="-container"]');const byId=r?document.getElementById(r.id.replace(/^select2-/,'').replace(/-container$/,'')):null;if(byId?.tagName==='SELECT')return byId;if(/_chosen$/.test(host.id||'')){const c=document.getElementById(host.id.replace(/_chosen$/,''));if(c?.tagName==='SELECT')return c;}let p=host.previousElementSibling;for(let i=0;p&&i<3;i++,p=p.previousElementSibling){if(p.tagName==='SELECT')return p;}return null;})(node);
+                    if(mirror){
+                      [...(mirror.selectedOptions||[])].forEach(opt=>{
+                        if(clean(opt.value)) push(opt.text||opt.value);
+                      });
+                    }
                     for(const root of roots){
                       root.querySelectorAll?.(
                         '[aria-selected="true"],[data-selected="true"],'

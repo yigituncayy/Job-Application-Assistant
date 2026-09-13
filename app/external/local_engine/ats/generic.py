@@ -694,17 +694,23 @@ class GenericAdapter(ATSAdapter):
 
     @staticmethod
     def _action_label(locator) -> str:
-        values: list[str] = []
-        for getter in (
-            lambda: locator.inner_text(timeout=1_000),
-            lambda: locator.get_attribute("aria-label"),
-            lambda: locator.get_attribute("value"),
-        ):
+        def read(getter) -> str:
             try:
-                value = getter()
+                return str(getter() or "").strip()
             except Exception:
-                value = None
-            if value and str(value) not in values:
-                values.append(str(value))
+                return ""
+
+        # THE CAPTION IS THE BUTTON; aria-label DESCRIBES IT.
+        #
+        # Michael Page renders <input type=submit value="Weiter"
+        # aria-label="Navigate to employment information">. Joined, the label
+        # "Navigate to employment information Weiter" matched no anchored Next
+        # word, and a type=submit inside a form with no Next word is read as
+        # the FINAL submit: every intermediate "Weiter" ran the post-submit
+        # validation loop and the 24 s confirmation wait. aria-label speaks
+        # only for a control that has no caption (icon buttons).
+        caption = read(lambda: locator.inner_text(timeout=1_000)) or read(
+            lambda: locator.get_attribute("value")
+        )
         # "NEXT Next" -- a caption and its screen-reader copy -- is one word.
-        return unecho(" ".join(values))
+        return unecho(caption or read(lambda: locator.get_attribute("aria-label")))

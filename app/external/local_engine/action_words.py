@@ -550,6 +550,14 @@ _THIRD_PARTY_APPLY_RE = re.compile(
 )
 
 
+_OWN_CHANNEL_TAIL_RE = re.compile(
+    r"\s+(?:with|using|via|mit|avec|con|com|met|med|ile)\s+"
+    r"(?:(?:your|my|the|a|an|ihr(?:em|er|e)?|mein(?:em|er|e)?|votre|mon|ma|su|seu|sua|uw|jouw|kendi)\s+)?"
+    r"(?:" + _OWN_CHANNEL_WORDS + r")\b.*$",
+    re.I,
+)
+
+
 def is_third_party_apply(label: str) -> bool:
     """Does this control hand the applicant to somebody else's login?
 
@@ -677,7 +685,13 @@ def is_apply_entry(label: str) -> bool:
         return False
     if is_third_party_apply(probe):
         return False
-    return probe in {word.casefold() for word in APPLY_ENTRY_WORDS}
+    words = {word.casefold() for word in APPLY_ENTRY_WORDS}
+    if probe in words:
+        return True
+    # "Bewerben mit CV" (Michael Page) is "Bewerben" through the applicant's
+    # own channel. Vendors were refused above, so the tail can only be CV,
+    # e-mail, manual or guest -- and the entry word before it still decides.
+    return _OWN_CHANNEL_TAIL_RE.sub("", probe) in words
 
 
 #: A WAY OUT OF THE SESSION IS NEVER A WAY THROUGH THE APPLICATION.

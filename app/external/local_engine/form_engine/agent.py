@@ -144,6 +144,8 @@ class FieldAgentMixin(FormEngineConstants):
                     keep_open = bool(popup_meta.get("fixed"))
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_discover_live_options")
+                # A list fetched on open (SuccessFactors) is drawn after 80ms.
+                self._await_owned_popup_rows(target)
                 try:
                     rows = self._scope.evaluate(
                         r"""

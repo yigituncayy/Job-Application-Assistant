@@ -116,7 +116,8 @@ class FieldRescueMixin(FormEngineConstants):
         try:
             found = self._scope.evaluate(
                 r"""
-                ({beforeTop, beforeKey}) => {
+                ({beforeTop, beforeKey, profile}) => {
+                  profile = profile || {};
                   const cursorNode = beforeKey
                     ? document.querySelector(`[data-eaa-field="${CSS.escape(beforeKey)}"]`)
                     : null;
@@ -312,7 +313,17 @@ class FieldRescueMixin(FormEngineConstants):
                     // applicant phone number and must be repaired rather than
                     // treated as a completed field.
                     const dialOnly = semantic==='phone' && /^\+\s*\d{1,4}$/.test(value);
-                    if(value && !dialOnly) continue;
+                    // A NAME THE SITE PARSED IS NOT THE APPLICANT'S NAME.
+                    // Michael Page read the uploaded CV and wrote "ännlich"
+                    // into Nachname; a non-empty box was skipped here and the
+                    // application went on under that surname. Identity is a
+                    // record: a prefill that does not contain the profile's
+                    // own value is replaced.
+                    const own=norm(profile[semantic]||'');
+                    const wrongPrefill = Boolean(value) && Boolean(own)
+                      && ['first_name','last_name','email'].includes(semantic)
+                      && !norm(value).includes(own);
+                    if(value && !dialOnly && !wrongPrefill) continue;
                     raw.push({el,semantic,hint,value,dialOnly});
                   }
                   const hasLast=raw.some(x=>x.semantic==='last_name');
@@ -329,7 +340,10 @@ class FieldRescueMixin(FormEngineConstants):
                   return out;
                 }
                 """,
-                {"beforeTop": before_top, "beforeKey": before_key or ""},
+                {
+                    "beforeTop": before_top, "beforeKey": before_key or "",
+                    "profile": {"first_name": first, "last_name": last, "email": email},
+                },
             ) or []
         except Exception:
             return 0
