@@ -100,6 +100,31 @@ class WriteRecoveryMixin(FormEngineConstants):
             restored += 1
         return restored
 
+    def _question_moved_on(self, field: DetectedField) -> bool:
+        """A conversational form answers a choice by showing the next question.
+
+        HeyJobs asks one Ja/Nein question at a time and replaces it the moment
+        a row is clicked. The verifier then read the NEXT question's untouched
+        control, called the answer uncommitted, retried the same click on a
+        question nobody had asked yet and sent the model after "a corrected
+        answer" -- five times for one question. The clicked question being
+        gone, with another one standing in its place, is the commit.
+        """
+        label = normalize_text(str(field.label or ""))
+        if len(label) < 8:
+            return False
+        try:
+            live = self.extract_fields()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_question_moved_on")
+            return False
+        if not live or any(normalize_text(str(item.label or "")) == label for item in live):
+            return False
+        print(f"      [STEP-RECEIPT] {str(field.label)[:70]}: cevap alındı, form sonraki soruya geçti")
+        obs.event("field.committed_by_advance", label=str(field.label or "")[:120], kind=str(field.kind or ""))
+        self._invalidate_dom_generation("question replaced by the next one after its answer")
+        return True
+
     def _force_text_value(self, field: DetectedField, value: str) -> bool:
         """Restore through browser input events, then check the site's state."""
         try:
@@ -398,6 +423,10 @@ class WriteRecoveryMixin(FormEngineConstants):
                     "select", "combobox", "radio", "checkbox",
                     "checkbox_group", "number",
                 }:
+                    if target_field.kind in {"radio", "checkbox", "checkbox_group"} and (
+                        self._question_moved_on(target_field)
+                    ):
+                        return
                     state = self._live_control_state(target_field)
                     raise RuntimeError(
                         "exact structured state did not commit: "
