@@ -174,7 +174,11 @@ class AccountFlowManager:
                   };
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
                   const controls=[...document.querySelectorAll('input,select,textarea')].filter(visible);
-                  const passwords=controls.filter(el=>String(el.type||'').toLowerCase()==='password');
+                  // A mailed one-time code typed into a password box is not a login.
+                  const passwords=controls.filter(el=>String(el.type||'').toLowerCase()==='password'
+                    && el.getAttribute('autocomplete')!=='one-time-code'
+                    && !/passcode|otp|one.?time|verification/i.test([el.name,el.id,el.getAttribute('aria-label'),
+                      ...[...(el.labels||[])].map(x=>x.innerText)].join(' ')));
                   const emails=controls.filter(el=>{
                     const t=String(el.type||'').toLowerCase();
                     const hint=clean([
@@ -296,6 +300,18 @@ class AccountFlowManager:
             email,
             require_default_password=require_fixed,
         )
+
+    #: A password box that is NOT the account password. SuccessFactors asks for
+    #: the mailed one-time code in <input type="password" name="passcode">, and
+    #: the stored password went into it ("Sansisalvo", cut at maxlength=10):
+    #: the code was never read and the run stopped for a human.
+    ACCOUNT_PASSWORD_INPUT = (
+        'input[type="password"]:not([autocomplete="one-time-code"])'
+        ':not([name*="passcode" i]):not([id*="passcode" i])'
+        ':not([name*="otp" i]):not([id*="otp" i])'
+        ':not([name*="one-time" i]):not([id*="one-time" i])'
+        ':not([name*="verification" i]):not([id*="verification" i])'
+    )
 
     def _fill_first(self, selectors: tuple[str, ...], value: str) -> bool:
         if not value:
@@ -467,6 +483,10 @@ class AccountFlowManager:
         ))
         if any(token in text for token in ("email", "e mail", "e-mail", "mail address", "courriel", "e posta", "correo")):
             return "confirm_email" if confirm else "email"
+        # A mailed one-time code is not the account password, whatever the box's
+        # type says (SuccessFactors: type=password name=passcode).
+        if re.search(r"passcode|\botp\b|one.?time.?(?:password|code|passcode)|verification.?code|einmal(?:passwort|kennwort|code)", text):
+            return ""
         # German SAP tenants say KENNWORT, not Passwort. That one missing word
         # left both password boxes of a live registration form unclassified,
         # and the account was never created.
@@ -1044,7 +1064,7 @@ class AccountFlowManager:
             'input[autocomplete="username"]',
             email, max_items=6,
         )
-        self._fill_all('input[type="password"]', password, max_items=4)
+        self._fill_all(self.ACCOUNT_PASSWORD_INPUT, password, max_items=4)
         self._fill_first((
             'input[name*="first" i]', 'input[id*="first" i]', 'input[autocomplete="given-name"]'
         ), str(personal.get("first_name") or ""))
@@ -1096,11 +1116,14 @@ class AccountFlowManager:
               return nodes.flatMap((el,i)=>{
                 const r=el.getBoundingClientRect(), s=getComputedStyle(el);
                 if(el.disabled||el.readOnly||r.width<2||r.height<2||s.visibility==='hidden'||s.display==='none') return [];
-                if(!['text','tel','number',''].includes(el.type)) return [];
+                if(!['text','tel','number','','password'].includes(el.type)) return [];
                 const label=[el.name,el.id,el.getAttribute('aria-label'),el.placeholder,
                   ...[...(el.labels||[])].map(x=>x.innerText)].join(' ');
                 if(/postal|postcode|zip|country|phone number/i.test(label)) return [];
-                const explicit=el.autocomplete==='one-time-code'||/otp|verification.?code|security.?code|passcode/i.test(label);
+                const explicit=el.autocomplete==='one-time-code'||/otp|verification.?code|security.?code|passcode|one.?time.?(?:password|code)/i.test(label);
+                // SuccessFactors masks its mailed passcode: type=password counts
+                // only when the box names itself a code.
+                if(el.type==='password' && !explicit) return [];
                 return explicit || (pageCode && (/\bcode\b/i.test(label)||el.maxLength===1)) ? [i] : [];
               });
             }""")
@@ -1367,7 +1390,7 @@ class AccountFlowManager:
             ),
             email,
         )
-        self._fill_first(('input[type="password"]',), password)
+        self._fill_first((self.ACCOUNT_PASSWORD_INPUT,), password)
         login = find_clickable(self.page, self.LOGIN_PATTERNS)
         if login is None:
             return False
