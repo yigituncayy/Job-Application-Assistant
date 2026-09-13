@@ -347,6 +347,26 @@ BACK_WORDS: tuple[str, ...] = (
 )
 
 
+#: A button that CREATES an entry: a new work-history / education / language
+#: card. It never reveals a collapsed section, and clicking it looking for
+#: fields opens an empty record the engine then has to fill. SmartRecruiters
+#: in Portuguese: "Adicionar | Adicionar" opened a blank experience AND a blank
+#: education card, and a rate-limited model wrote the employer in as the school.
+ADD_ENTRY_WORDS: tuple[str, ...] = (
+    "add", "add another", "add more", "add new",
+    "hinzufügen", "hinzufugen", "weitere hinzufügen", "neu anlegen",
+    "adicionar", "añadir", "anadir", "agregar", "ajouter", "aggiungi",
+    "toevoegen", "dodaj", "přidat", "pridat", "pridať", "hozzáadás",
+    "hozzaadas", "adaugă", "adauga", "lägg till", "lagg till", "tilføj",
+    "tilfoj", "legg til", "lisää", "lisaa", "προσθήκη", "добавить",
+    "ekle", "yeni ekle",
+)
+
+
+def add_entry_alternation() -> str:
+    return _alternation(ADD_ENTRY_WORDS)
+
+
 def _alternation(words: tuple[str, ...]) -> str:
     """Regex alternation, longest first so "next step" beats "next"."""
     ordered = sorted(set(words), key=lambda word: (-len(word), word))

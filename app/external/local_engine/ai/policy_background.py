@@ -263,7 +263,7 @@ def _years_band_option(options: list[str], years: float) -> str | None:
             holds = nums[0] <= years <= nums[1]
         else:
             holds = years == nums[0]
-        floor = 0.0 if ("<" in raw or re.search(r"(?:less than|under|below|fewer than|weniger als|unter|up to|bis zu|bis)", text)) else nums[0]
+        floor = 0.0 if ("<" in raw or re.search(r"\b(?:less than|under|below|fewer than|weniger als|unter|up to|bis zu|bis)\b", text)) else nums[0]
         if holds and floor > best_floor:
             best, best_floor = str(option), floor
     return best

@@ -1118,12 +1118,16 @@ class FieldRescueMixin(FormEngineConstants):
         # an empty card. A live SmartRecruiters run clicked it, the blank
         # Institution box became a required unanswered field, and an
         # application that was complete stopped for a human.
+        # An add button creates a card in every language, whoever wrote the
+        # history: the old English-only, site-history-only guard let the
+        # Portuguese "Adicionar" through (action_words.ADD_ENTRY_WORDS).
+        from ..action_words import add_entry_alternation
+
         never = (
             r"(submit|apply|save|send|delete|remove|sign\s*out|log\s*out|cancel"
-            r"|withdraw|collapse|back|previous|gonder|kaydet|sil|iptal|geri)"
+            r"|withdraw|collapse|back|previous|gonder|kaydet|sil|iptal|geri"
+            r"|(?<![\w])(?:" + add_entry_alternation() + r")(?![\w]))"
         )
-        if getattr(self, "history_written_by_the_site", False):
-            never = never[:-1] + r"|\badd\b)"
         try:
             result = self._scope.evaluate(
                 r"""

@@ -333,40 +333,51 @@ class FieldExtractionMixin(FormEngineConstants):
             or control_count != int(getattr(self, "_shadow_field_cache_control_count", -1))
         ):
             return None
+        # ONE TRIP FOR THE WHOLE INVENTORY. This used to ask, per cached
+        # field, count + is_visible + evaluate + bounding_box: four round
+        # trips each, on every extraction. A SmartRecruiters form with ~30
+        # shadow controls spent 2,216 trips and 35 s here in one fill -- the
+        # "cache" cost more than reading the page. Same checks, one script.
+        keys = [str(field.key or "") for field in cached]
+        try:
+            states = eval_deep(
+                self._scope,
+                r"""
+                (keys) => {
+                  const NS=window.__EAA;
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  return keys.map(key => {
+                    const nodes=NS.deepQueryAll(`[data-eaa-field="${CSS.escape(key)}"]`);
+                    // A key the page now carries twice names no single control.
+                    if(nodes.length!==1) return null;
+                    const el=nodes[0];
+                    const r=el.getBoundingClientRect();
+                    if(!(r.width>0 && r.height>0) || getComputedStyle(el).visibility==='hidden') return null;
+                    const type=String(el.getAttribute?.('type')||'').toLowerCase();
+                    const role=String(el.getAttribute?.('role')||'').toLowerCase();
+                    let value=clean(el.value||el.getAttribute?.('aria-valuetext')||el.getAttribute?.('data-value')||'');
+                    if(type==='checkbox'||role==='checkbox') value=(el.checked||el.getAttribute?.('aria-checked')==='true')?'Yes':'No';
+                    if(type==='file' && el.files?.length) value=[...el.files].map(f=>f.name).join(', ');
+                    let valid=true; try{valid=typeof el.checkValidity==='function'?el.checkValidity():el.getAttribute?.('aria-invalid')!=='true';}catch(_){}
+                    return {value,valid,error:valid?'':clean(el.validationMessage||''),top:r.top};
+                  });
+                }
+                """,
+                keys,
+                default=None,
+            )
+        except Exception:  # noqa: BLE001
+            states = None
+        if not isinstance(states, list) or len(states) != len(cached) or any(s is None for s in states):
+            return None
         refreshed: list[DetectedField] = []
-        for field in cached:
-            try:
-                matches = self._scope.locator(f'[data-eaa-field="{field.key}"]')
-                # A key the page now carries twice names no single control
-                # (see _extract_shadow_fields); re-extract instead of reusing.
-                if matches.count() != 1:
-                    return None
-                loc = matches.first
-                if not loc.is_visible(timeout=80):
-                    return None
-                state = dict(loc.evaluate(
-                    r"""
-                    el => {
-                      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
-                      const type=String(el.getAttribute?.('type')||'').toLowerCase();
-                      const role=String(el.getAttribute?.('role')||'').toLowerCase();
-                      let value=clean(el.value||el.getAttribute?.('aria-valuetext')||el.getAttribute?.('data-value')||'');
-                      if(type==='checkbox'||role==='checkbox') value=(el.checked||el.getAttribute?.('aria-checked')==='true')?'Yes':'No';
-                      if(type==='file' && el.files?.length) value=[...el.files].map(f=>f.name).join(', ');
-                      let valid=true; try{valid=typeof el.checkValidity==='function'?el.checkValidity():el.getAttribute?.('aria-invalid')!=='true';}catch(_){}
-                      return {value,valid,error:valid?'':clean(el.validationMessage||'')};
-                    }
-                    """
-                ) or {})
-                box = loc.bounding_box() or {}
-            except Exception:
-                return None
+        for field, state in zip(cached, states):
             refreshed.append(replace(
                 field,
                 value=str(state.get("value") or ""),
                 valid=bool(state.get("valid", True)),
                 error=str(state.get("error") or ""),
-                top=float(box.get("y", field.top) or field.top or 0.0),
+                top=float(state.get("top", field.top) or field.top or 0.0),
             ))
         self._shadow_field_cache = refreshed
         self._shadow_field_cache_hits = int(
