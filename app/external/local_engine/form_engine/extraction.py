@@ -396,10 +396,18 @@ class FieldExtractionMixin(FormEngineConstants):
             return r.width > 1 && r.height > 1
               && getComputedStyle(visible).visibility !== 'hidden';
           };
-          const radios = NS.deepQueryAll('[role=radio]').filter(seen);
           for (const stale of NS.deepQueryAll('[data-eaa-radio-group^="sr"]')) {
             stale.removeAttribute('data-eaa-radio-group');
           }
+          // THE LIGHT-DOM EXTRACTOR OWNS WHAT IT ALREADY TAGGED. Umantis puts
+          // role="radio" on native inputs; this pass re-grouped them and
+          // wrote sr0..sr4 over the e1..e5 container keys, so Bewerberpool
+          // "vanished from the DOM" mid-write and every extraction missed the
+          // shadow cache (extract_fields.js wipes light-DOM tags). Measured
+          // live on Diehl.
+          const radios = NS.deepQueryAll('[role=radio]').filter(
+            el => seen(el) && !el.hasAttribute('data-eaa-radio-group')
+          );
           // The group is the nearest ancestor that holds more than this one
           // option: the question and its answers, and nothing else.
           const groups = new Map();
@@ -416,6 +424,8 @@ class FieldExtractionMixin(FormEngineConstants):
               }
             }
             if (!group) continue;
+            const owner = group.getAttribute('data-eaa-field') || '';
+            if (owner && !owner.startsWith('s')) continue;
             if (!groups.has(group)) groups.set(group, []);
             groups.get(group).push(el);
           }
@@ -1131,6 +1141,14 @@ class FieldExtractionMixin(FormEngineConstants):
             return ""
 
         hinted = from_hint()
+        # A TICK BOX IS NOT A PROFILE INPUT. Umantis' "Wie sind Sie auf uns
+        # aufmerksam geworden?" lists sources as checkboxes; their semantic
+        # hint said "linkedin"/"website", so the LinkedIn box was renamed "LinkedIn URL",
+        # got the profile URL typed at it, and ANSWER-GUARD rewrote the real
+        # URL box three times chasing the box's empty value. The shape of the
+        # control beats the words in its attributes.
+        if kind in {"checkbox", "radio", "checkbox_group"} and raw:
+            hinted = ""
 
         # The visible location label owns the field. In the live Avature form,
         # Country/Region was included in semantic_hint and the earlier "region"

@@ -270,8 +270,12 @@ MARKETING_MARKERS = (
     "talentpool",
     "job benachrichtigungen",
     "stellenbenachrichtigungen",
-    "werbung",
 )
+
+#: Advertising, as a WORD. "werbung" as a substring sits inside every
+#: "Bewerbung" (application): "Einwilligung zur Speicherung meiner Bewerbung"
+#: was a marketing question and got "No".
+_ADVERTISING_RX = re.compile(r"(?<![a-z])werb(?:ung|e|liche)")
 
 LANGUAGE_NAMES: dict[str, tuple[str, ...]] = {
     "english": ("english", "engels", "englisch", "anglais", "ingles", "inglese"),
@@ -739,19 +743,20 @@ class AnswerEngine:
                     return str(value)
                 return None
 
-        if q in {"title", "academic title", "form of address"}:
+        # "Academic title" is Dr./Prof., never the form of address.
+        if q in {"title", "form of address"}:
             return str(personal.get("title", "Mr."))
 
         if "phone country" in q or "country code" in q or "prefix" in q or "landervorwahl" in q or "ländervorwahl" in q:
             return str(personal.get("phone_country_code", "+90"))
 
         if self._contains(q, CONSENT_MARKERS):
-            if self._contains(q, MARKETING_MARKERS):
+            if self._is_marketing(q):
                 return "No"
             if request.required and self.auto_accept_required_consents:
                 return "Yes"
 
-        if self._contains(q, MARKETING_MARKERS):
+        if self._is_marketing(q):
             return "No"
 
         language = self._language_from_question(q)
@@ -1221,7 +1226,7 @@ class AnswerEngine:
             return "work_authorization"
         if self._contains(q, CONSENT_MARKERS):
             return "required_privacy_consent"
-        if self._contains(q, MARKETING_MARKERS):
+        if self._is_marketing(q):
             return "marketing_opt_in"
         if self._contains(q, ("salary", "compensation expectation", "expected pay")):
             return "salary_monthly"
@@ -1302,3 +1307,7 @@ class AnswerEngine:
     @staticmethod
     def _contains(value: str, markers: Iterable[str]) -> bool:
         return any(normalize_text(marker) in value for marker in markers)
+
+    @classmethod
+    def _is_marketing(cls, value: str) -> bool:
+        return cls._contains(value, MARKETING_MARKERS) or bool(_ADVERTISING_RX.search(value))

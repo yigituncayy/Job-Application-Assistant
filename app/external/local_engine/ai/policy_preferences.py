@@ -105,17 +105,27 @@ def resolve(
         broad = _fact(facts, applicant, "future_opportunities_consent", "talent_pool_consent")
         broad = True if broad is None else bool(broad)
         if options:
+            # German group-sharing consent (Umantis "Datenfreigabe"): the broad
+            # row names the Konzerngesellschaften, the narrow one keeps the data
+            # "ausschließlich für das aktuelle Bewerbungsverfahren".
             broad_rx = re.compile(
-                r"(all relevant|group companies|worldwide|open positions|future positions)", re.I
+                r"(all relevant|group companies|worldwide|open positions|future positions"
+                r"|konzerngesellschaft|konzernunternehmen|unternehmensgruppe"
+                r"|ich bin damit einverstanden)", re.I
             )
             narrow_rx = re.compile(
-                r"(only for (?:the|this) job|only.*job i apply|relevant job position)", re.I
+                r"(only for (?:the|this) job|only.*job i apply|relevant job position"
+                r"|ausschlie(?:ß|ss)lich f(?:ü|ue|u)r|nur f(?:ü|ue|u)r (?:das|die|diese))", re.I
             )
             matcher = broad_rx if broad else narrow_rx
             choice = next(
                 (str(option) for option in options if matcher.search(str(option))),
                 None,
             )
+            if not choice:
+                # A plain Ja/Nein share-my-data question ("Datenfreigabe
+                # Drittstaaten") follows the same standing preference.
+                choice = yes_option(options) if broad else no_option(options)
             if not choice:
                 return None
             return {

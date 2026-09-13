@@ -237,7 +237,9 @@ def _classify_intent(
         "altre informazioni", "ulteriori informazioni",
         "overige informatie", "aanvullende informatie",
         "ek bilgi", "eklemek istedik", "baska bir sey",
-    )):
+    )) and _norm_kind(kind) not in {"checkbox", "radio", "checkbox_group"}:
+        # A tick box labelled "Sonstiges" is the OTHER option of a list, not
+        # an invitation to write: Diehl's source list got a profile paragraph.
         return "ADDITIONAL_INFORMATION"
 
     # V67 OWN-LABEL DOMINANCE.  ATS wrappers often contaminate ``context`` with
@@ -247,6 +249,16 @@ def _classify_intent(
     own_intent = _own_high_confidence_intent(label, kind, options)
     if own_intent != "UNKNOWN":
         return own_intent
+
+    # German is read as a language, not left to the last-resort word table:
+    # its compounds hide the head noun, and a willingness sentence
+    # ("Sind Sie bereit umzuziehen?") must reach its own intent before the
+    # generic stance rule below takes it (see lexicon.GERMAN_RULES).
+    from .lexicon import german_lookup as _german_lookup
+
+    german_intent = _german_lookup(label, kind)
+    if german_intent:
+        return german_intent
 
     # A WILLINGNESS QUESTION IS NOT AN UNKNOWN ONE.
     #
@@ -711,19 +723,28 @@ def dependency_hint(label: str, context: str = "") -> dict[str, str]:
     # Workday SMS consent asks its own Yes/No question, then explains "If
     # Yes ...". That explanation does not depend on the preceding language.
     head, separator, _ = str(label or "").partition("?")
-    if separator and re.match(r"\s*(?:would|do|does|are|is|have|has|can|will)\b", head, re.I):
+    if separator and re.match(
+        r"\s*(?:would|do|does|are|is|have|has|can|will"
+        r"|haben|hast|sind|bist|ist|konnen|konnten|wurden|waren|besitzen|verfugen|mochten|durfen)\b",
+        _text(head),
+    ):
         return {}
     text = _text(label, context)
-    if _contains_any(text, ("if you selected other", "if selected other", "if other")):
+    # German asks the same conditions: "Falls ja, nennen Sie ...", "Wenn nein,
+    # ...", "Bei Sonstiges bitte angeben". Read in English only, Diehl's
+    # referral-name box was answered under a No.
+    if _contains_any(text, ("if you selected other", "if selected other", "if other")) or re.search(
+        r"\b(?:falls|wenn|bei|sofern) (?:sonstiges|sonstige|andere|anderes)\b", text,
+    ):
         return {"condition": "OTHER_SELECTED", "effect": "FOLLOWUP_REQUIRED"}
-    if re.search(r"\bif\s+yes\b", text):
+    if re.search(r"\bif\s+yes\b|\b(?:falls|wenn|sofern|bei) ja\b|\bzo ja\b|\bsi oui\b", text):
         return {"condition": "PARENT_YES", "effect": "FOLLOWUP_REQUIRED"}
-    if re.search(r"\bif\s+no\b", text):
+    if re.search(r"\bif\s+no\b|\b(?:falls|wenn|sofern|bei) nein\b|\bzo nee\b|\bsi non\b", text):
         return {"condition": "PARENT_NO", "effect": "FOLLOWUP_REQUIRED"}
     # "If so which Long View office?" opens with its condition: it exists only
     # for a Yes above it, and was answered Toronto under a No. Only a label
     # that STARTS with it -- "Any non-compete? If so, describe" is its own parent.
-    if re.match(r"\W*if\s+so\b", _text(label)):
+    if re.match(r"\W*(?:if\s+so|falls\s+zutreffend|wenn\s+zutreffend)\b", _text(label)):
         return {"condition": "PARENT_YES", "effect": "FOLLOWUP_REQUIRED"}
     return {}
 

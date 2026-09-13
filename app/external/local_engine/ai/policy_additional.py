@@ -5,6 +5,8 @@ from .option_matching import (
     _fact,
     _match_any,
     _shortest_notice_option,
+    language_key,
+    language_level_option,
     no_option,
     yes_option,
 )
@@ -65,35 +67,22 @@ def resolve(
                     "confidence":0.98,"grounding_keys":["notice_period_days"],"short_reason":"notice-period profile fact"}
 
     if intent == "LANGUAGE_PROFICIENCY":
-        q = normalize_text(question)
-        if "german" in q or "deutsch" in q:
-            raw = _fact(facts, applicant, "german_level", "german_cefr")
-            candidates = (
-                "B1", "Intermediate", "Conversational",
-                "Limited working proficiency", "Elementary proficiency",
-                "Grundkenntnisse", "Mittelstufe", "Basic",
-            )
-            key = "german_level"
-        elif "english" in q or "englisch" in q:
-            raw = _fact(facts, applicant, "english_level", "english_cefr")
-            candidates = (
-                "Professional working proficiency", "Full professional proficiency",
-                "Professional", "Advanced", "C1",
-            )
-            key = "english_level"
-        else:
-            raw = None
-            candidates = ()
-            key = ""
-        if raw not in (None, ""):
+        # PLACED ON THE SCALE, NEVER ROUNDED UP. The old candidate list put
+        # "B1" first for German, so an A1 record answered B1 on every CEFR
+        # dropdown (measured with the live profile: Deutschkenntnisse -> B1).
+        lang_key = language_key(question)
+        key = f"{lang_key}_level" if lang_key else ""
+        level = str(_fact(facts, applicant, key) or "") if lang_key else ""
+        cefr = str(_fact(facts, applicant, f"{lang_key}_cefr") or "") if lang_key else ""
+        if level or cefr:
             if options:
-                direct = _match_any(options, (str(raw), *candidates))
+                direct = language_level_option(options, level, cefr)
                 if direct:
                     return {"status":"planned","intent":intent,"action":"select_option","value":direct,
-                            "confidence":0.98,"grounding_keys":[key],"short_reason":"language proficiency preference"}
+                            "confidence":0.98,"grounding_keys":[key],"short_reason":"documented language level on the form's scale"}
                 return None
-            return {"status":"planned","intent":intent,"action":"fill_text","value":str(raw),
-                    "confidence":0.94,"grounding_keys":[key],"short_reason":"language proficiency preference"}
+            return {"status":"planned","intent":intent,"action":"fill_text","value":(cefr.upper() or level),
+                    "confidence":0.94,"grounding_keys":[key],"short_reason":"documented language level"}
 
     if intent == "EMPLOYEE_REFERRAL":
         explicit = _fact(facts, applicant, "referred_by_employee", "employee_referral")
@@ -112,6 +101,21 @@ def resolve(
         return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if referred else "No",
                 "confidence":0.98,"grounding_keys":["referrer_name" if referrer else "referred_by_employee"],
                 "short_reason":"employee-referral fact"}
+
+    if intent == "EMPLOYEE_REFERRAL_DETAIL":
+        # WHO referred the applicant. Diehl's "Falls ja, nennen Sie bitte Namen
+        # und Unternehmen des Mitarbeiters" got the applicant's own name and
+        # employer: a referral that never happened, signed with their own name.
+        referrer = str(_fact(facts, applicant, "referrer_name", "employee_referrer_name") or "").strip()
+        if referrer and not options:
+            return {"status":"planned","intent":intent,"action":"fill_text","value":referrer,
+                    "confidence":0.98,"grounding_keys":["referrer_name"],
+                    "short_reason":"named employee referrer"}
+        if not referrer and not required:
+            return {"status":"planned","intent":intent,"action":"skip_optional","value":"",
+                    "confidence":0.99,"grounding_keys":["referred_by_employee"],
+                    "short_reason":"no employee referral in the record"}
+        return None
 
     if intent == "NON_COMPETE":
         explicit = _fact(facts, applicant, "non_compete", "subject_to_non_compete")

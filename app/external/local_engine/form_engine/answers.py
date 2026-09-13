@@ -169,6 +169,10 @@ class AnswerSelectionMixin(FormEngineConstants):
             "START_DELAY_DAYS", "WEEKLY_AVAILABILITY_HOURS", "SALARY_EXPECTATION",
             "APPLICATION_PRIVACY_CONSENT", "FUTURE_OPPORTUNITIES_CONSENT",
             "MARKETING_CONSENT",
+            # A German portal mounts "Kommunikationssprache" on Deutsch. That
+            # default says the applicant corresponds in German; the record
+            # says A2.
+            "NOTIFICATION_LANGUAGE",
             # LEGAL STATEMENTS ARE NEVER INHERITED. Workday keeps a draft
             # server-side, so a wrong answer from an earlier session comes back
             # already selected: "Have you previously worked at Flex?" was

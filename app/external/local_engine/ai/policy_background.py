@@ -6,6 +6,7 @@ from .option_matching import (
     MIN_REPORTED_EXPERIENCE_YEARS,
     _fact,
     _match_any,
+    language_key,
     language_level_option,
     level_is_fluent,
     no_option,
@@ -86,11 +87,13 @@ def resolve(
             for row in education if isinstance(row, dict)
         ))
         if any(x in blob for x in ("phd", "doctorate", "doctoral")):
-            candidates=("Doctorate","Doctoral degree","PhD")
+            candidates=("Doctorate","Doctoral degree","PhD","Promotion","Doktor")
         elif any(x in blob for x in ("master", "msc", "m sc")):
-            candidates=("Master's degree","Masters degree","Master","MSc")
+            candidates=("Master's degree","Masters degree","Master","MSc","Diplom (Universität)")
         elif any(x in blob for x in ("bachelor", "bsc", "b sc", "computer engineering")):
-            candidates=("Bachelor's degree","Bachelors degree","Bachelor of Science","Bachelor","B.Sc.","BSc","University degree","College degree")
+            candidates=("Bachelor's degree","Bachelors degree","Bachelor of Science","Bachelor","B.Sc.","BSc","University degree","College degree",
+                        # German scales name the level, not the degree.
+                        "Hochschulabschluss","Universitätsabschluss")
         else:
             candidates=(explicit,) if explicit else ()
         if options and candidates:
@@ -136,26 +139,9 @@ def resolve(
                 "confidence":0.99,"grounding_keys":[grounding],"short_reason":"documented education profile fact"}
 
     if intent == "LANGUAGE_FLUENCY":
-        q=normalize_text(question)
-        lang_key=None
-        # The applicant applies across Europe, so a question can name any of
-        # these. The old eight-language list left everything else with
-        # lang_key=None, which fell through to fluent=False - a confident
-        # "No" to "Do you speak Turkish?".
-        for lang in (
-            "english", "german", "deutsch", "french", "francais", "dutch",
-            "nederlands", "spanish", "espanol", "italian", "italiano",
-            "portuguese", "portugues", "polish", "polski", "russian",
-            "ukrainian", "czech", "slovak", "slovenian", "croatian",
-            "serbian", "bulgarian", "romanian", "hungarian", "greek",
-            "swedish", "norwegian", "danish", "finnish", "estonian",
-            "latvian", "lithuanian", "turkish", "turkce", "arabic",
-            "albanian", "macedonian", "maltese", "irish", "icelandic",
-            "catalan", "flemish",
-        ):
-            if lang in q:
-                lang_key = lang
-                break
+        # The applicant applies across Europe, so a question can name any
+        # language, in the form's own language ("Sprechen Sie Englisch?").
+        lang_key = language_key(question)
         raw = _fact(facts, applicant, f"{lang_key}_level" if lang_key else "", f"{lang_key}_cefr" if lang_key else "") if lang_key else None
         level=normalize_text(raw or "")
         cefr=normalize_text(_fact(facts, applicant, f"{lang_key}_cefr") or "") if lang_key else ""

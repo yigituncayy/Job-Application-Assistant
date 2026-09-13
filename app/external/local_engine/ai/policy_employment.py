@@ -155,6 +155,13 @@ def resolve(
                     "value":choice,"confidence":0.95,
                     "grounding_keys":["education.0.degree"],
                     "short_reason":"the degree the applicant's own record shows"}
+        # A free-text "Titel" is Dr./Prof. A bachelor's degree is not a title
+        # anyone writes there, and nothing in the record is one.
+        if not options and not required:
+            return {"status":"planned","intent":intent,"action":"skip_optional",
+                    "value":"","confidence":0.97,
+                    "grounding_keys":["education"],
+                    "short_reason":"no academic title (Dr./Prof.) in the record"}
         return None
 
     if intent == "ADDITIONAL_INFORMATION":

@@ -139,6 +139,10 @@ class AccountFlowManager:
         "email address already in use", "email is already in use",
         "email address is already registered", "user already exists",
         "konto existiert bereits", "bereits registriert",
+        # Umantis (Diehl) on the e-mail box: "Der eingegebene Wert ist bereits
+        # im System vorhanden."
+        "bereits im system vorhanden", "existiert bereits", "bereits vergeben",
+        "wird bereits verwendet", "e mail adresse ist bereits",
     )
 
     def __init__(self, page: Page, profile, config, vault: CredentialVault) -> None:

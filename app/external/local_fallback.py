@@ -2860,8 +2860,8 @@ class LocalFallbackProcessor:
             "preferences": {
                 "english_level": "Professional",
                 "english_cefr": "C1",
-                "german_level": "Conversational",
-                "german_cefr": "B1",
+                "german_level": "Basic",
+                "german_cefr": "A2",
                 "dutch_level": "None",
                 "french_level": "None",
                 "italian_level": "None",

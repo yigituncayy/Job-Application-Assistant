@@ -22,11 +22,16 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     boundary that prevents a nearby question such as ``Visa Sponsorship`` from
     turning First Name / Email / Phone into a legal yes/no field.
     """
+    k = str(kind or "").casefold()
+    # A TICK BOX IS NEVER AN IDENTITY INPUT. "Job-Alerts per E-Mail erhalten"
+    # and a source list's "LinkedIn" box were read as PROFILE_EMAIL /
+    # PROFILE_LINKEDIN_URL and handed an address to type.
+    if k in {"checkbox", "radio", "checkbox_group"}:
+        return ""
     german_name = german_profile_name_kind(label)
     if german_name:
         return "PROFILE_" + german_name.upper()
     own = _strip_required_decoration(normalize_text(label))
-    k = str(kind or "").casefold()
     # An identity field the applicant can answer, or a detail only a returning
     # employee has? The second is not a profile fact at all.
     if refers_to_prior_employment(own):
@@ -35,7 +40,8 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         return "PROFILE_EMAIL"
     if k == "tel" or re.search(
         r"(^|\b)(phone|phone number|telephone|mobile|gsm|cellulare|"
-        r"numero di cellulare|numero di telefono)(\b|$)", own,
+        r"numero di cellulare|numero di telefono|telefon|telefonnummer|handy|handynummer|mobil|"
+        r"mobilnummer|mobiltelefon|mobilfunknummer|rufnummer)(\b|$)", own,
     ):
         return "PROFILE_PHONE"
     if "linkedin" in own and any(x in own for x in ("url", "profile", "link", "linkedin")):
@@ -53,12 +59,12 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     # AI cascade for a fact the profile already holds.
     if re.search(
         r"(^|\b)(postal code|postcode|post code|zip code|zip|codice postale|"
-        r"cap(?: (?:di )?(?:residenza|domicilio))?)(\b|$)", own,
+        r"cap(?: (?:di )?(?:residenza|domicilio))?|plz|postleitzahl)(\b|$)", own,
     ):
         return "PROFILE_POSTAL_CODE"
-    if re.search(r"(^|\b)(city|town)(\b|$)", own):
+    if re.search(r"(^|\b)(city|town)(\b|$)", own) or own in {"ort", "wohnort", "stadt", "ortschaft"}:
         return "PROFILE_CITY"
-    if re.search(r"(^|\b)(state|province|region)(\b|$)", own):
+    if re.search(r"(^|\b)(state|province|region)(\b|$)", own) or own in {"bundesland", "kanton"}:
         return "PROFILE_STATE"
     if own == "address" or re.search(
         r"(^|\b)(street address|address line 1|street and number|"

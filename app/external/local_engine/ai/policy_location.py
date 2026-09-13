@@ -167,7 +167,7 @@ def resolve(
                     return None
             except Exception:  # noqa: BLE001 - fall through to country matching
                 pass
-            direct = _match_any(options, _country_aliases(value))
+            direct = _match_any(options, _country_aliases(value, demonyms=intent != "RESIDENCE_COUNTRY"))
             if direct:
                 return {
                     "status": "planned", "intent": intent, "action": "select_option",

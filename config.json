@@ -25,7 +25,7 @@
   },
   "profile": {
     "english_level": "Professional",
-    "german_level": "Conversational",
+    "german_level": "Basic",
     "remote_work": true,
     "hybrid_work": true,
     "onsite_work": true,
@@ -38,7 +38,7 @@
     "eu_work_authorization": false,
     "eu_sponsorship_required": true,
     "english_cefr_level": "C1",
-    "german_cefr_level": "A1"
+    "german_cefr_level": "A2"
   },
   "answer_rules": {
     "salary_monthly_eur": 2900,

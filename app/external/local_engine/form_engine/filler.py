@@ -201,6 +201,17 @@ class FormFillMixin(FormEngineConstants):
                     f"value={str(getattr(dep_parent, 'value', '') or '')[:60]})"
                 )
                 continue
+            if dep_state == "unknown" and dep_parent is not None and not field.required:
+                # "Falls ja, ..." under a parent left blank: its condition was
+                # never met. The parent precedes it in the ordered queue, so a
+                # blank parent here was skipped, not pending.
+                ignored_optional.add(field.fingerprint)
+                self._deferred_operations.add(self._operation_key(field))
+                print(
+                    f"      [FORM-AGENT] conditional field without a parent answer -> skipped: "
+                    f"{field.label[:100]}"
+                )
+                continue
             if dep_state == "unknown" and dep_parent is not None and field.required:
                 # A required conditional child without a resolved parent is not
                 # safe to guess. Normally the parent appears earlier and will be

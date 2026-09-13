@@ -1321,20 +1321,45 @@
               // Checkbox groups: only group checkboxes that share a real fieldset/group
               // or a common non-empty name. This avoids combining unrelated consent boxes.
               const checkboxGroups = new Map();
+              // A TICK LIST THAT MIRRORS A HIDDEN SELECT IS THAT SELECT'S
+              // QUESTION. Umantis draws "Wie sind Sie auf uns aufmerksam
+              // geworden?" as a hidden <select> plus one checkbox per option,
+              // each with its own id and no shared name. Taken one by one, 13
+              // optional boxes each went to the model ("Kununu" got a
+              // motivation paragraph, "Sonstiges" a profile summary). The
+              // select owns the question; its options name the boxes.
+              const mirroredSelectFor = checkbox => {
+                const text = clean(optionText(checkbox));
+                if (!text) return null;
+                let node = checkbox.parentElement;
+                for (let depth = 0; node && depth < 8; depth++, node = node.parentElement) {
+                  if (node.matches('form,body,main')) break;
+                  const select = [...node.querySelectorAll('select')].find(
+                    s => !visible(s) && [...s.options].some(o => clean(o.text) === text)
+                  );
+                  if (select) return select;
+                }
+                return null;
+              };
               for (const checkbox of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) {
                 if (mirrorsNativeControl(checkbox)) continue;
                 if (!choiceVisible(checkbox)) continue;
                 const explicitGroup = checkbox.closest('fieldset, [role="group"]');
+                const mirror = explicitGroup ? null : mirroredSelectFor(checkbox);
                 const name = checkbox.getAttribute('name') || '';
-                const identity = explicitGroup || (name ? `name:${name}` : null);
+                const identity = explicitGroup || mirror || (name ? `name:${name}` : null);
                 if (!identity) continue;
                 if (!checkboxGroups.has(identity)) {
-                  checkboxGroups.set(identity, {container: explicitGroup || fieldContainer(checkbox), controls: []});
+                  checkboxGroups.set(identity, {
+                    container: explicitGroup || (mirror && fieldContainer(mirror)) || fieldContainer(checkbox),
+                    controls: [],
+                    question: mirror ? usableLabelText(clean(mirror.labels?.[0]?.innerText || '')) : '',
+                  });
                 }
                 checkboxGroups.get(identity).controls.push(checkbox);
               }
 
-              for (const {container, controls} of checkboxGroups.values()) {
+              for (const {container, controls, question} of checkboxGroups.values()) {
                 if (controls.length < 2) continue;
                 const options = controls.map(optionText).filter(Boolean);
                 const groupRequired = controls.some(control => requiredFor(control, optionText(control), container));
@@ -1343,7 +1368,7 @@
                 const checked = controls.filter(control => control.matches('input')
                   ? Boolean(control.checked)
                   : control.getAttribute('aria-checked') === 'true');
-                const label = groupLabelFor(container)
+                const label = question || groupLabelFor(container)
                   // usableLabelText, not the raw container text. clean()
                   // collapses every whitespace run into a single space, so
                   // the .split() that followed never split anything and this

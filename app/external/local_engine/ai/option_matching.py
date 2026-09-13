@@ -73,26 +73,32 @@ _LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("native", (
         "Native", "Native speaker", "Mother tongue", "Bilingual",
         "Native or bilingual", "Native or bilingual proficiency", "C2",
-        "Muttersprache", "Anadil",
+        "Muttersprache", "Muttersprachler", "Muttersprachlich", "Anadil",
     )),
+    # German CV scale, placed conservatively: "Sehr gute Kenntnisse" only
+    # from C1, "Gute Kenntnisse" from B2 -- a B1 speaker is written down as
+    # Grundkenntnisse rather than up as "gut".
     ("professional", (
         "Professional fluency", "Full professional proficiency",
         "Professional working proficiency", "Fluent", "Fluent / C1",
-        "Business fluent", "Verhandlungssicher", "C1", "Professional",
+        "Business fluent", "Verhandlungssicher", "Fließend",
+        "Sehr gute Kenntnisse", "C1", "Professional",
         "Advanced", "Advance",
     )),
     ("advanced", (
         "Advanced", "Advance", "Upper intermediate", "B2", "Very good",
-        "Gut", "Ileri", "İleri",
+        "Gute Kenntnisse", "Fortgeschritten", "Gut", "Ileri", "İleri",
     )),
     ("intermediate", (
-        "Intermediate", "B1", "Conversational", "Good", "Mittel", "Orta",
+        "Intermediate", "B1", "Conversational", "Good", "Mittelstufe",
+        "Mittlere Kenntnisse", "Erweiterte Grundkenntnisse", "Mittel", "Orta",
     )),
     ("basic", (
         "Basic", "Basic Knowledge", "Basic knowledge", "Elementary",
-        "Beginner", "A1", "A2", "Grundkenntnisse", "Baslangic", "Başlangıç",
+        "Beginner", "A1", "A2", "Grundkenntnisse", "Basiskenntnisse",
+        "Anfänger", "Erste Kenntnisse", "Baslangic", "Başlangıç",
     )),
-    ("none", ("None", "No knowledge", "Keine", "Yok")),
+    ("none", ("None", "No knowledge", "Keine Kenntnisse", "Keine", "Yok")),
 )
 
 
@@ -133,6 +139,42 @@ def level_is_fluent(level: str, cefr: str) -> bool:
     return rung in _FLUENT_RUNGS
 
 
+#: Language names as a question writes them -> the profile's key prefix.
+#: German names its languages differently ("Englischkenntnisse" does not
+#: contain "english"), so "deutsch" used to look up a `deutsch_level` fact
+#: that no profile has, and an English question in German found nothing.
+_LANGUAGE_KEY_ALIASES: tuple[tuple[str, str], ...] = (
+    ("english", "english"), ("englisch", "english"), ("anglais", "english"),
+    ("ingles", "english"), ("inglese", "english"), ("engels", "english"),
+    ("german", "german"), ("deutsch", "german"), ("allemand", "german"),
+    ("aleman", "german"), ("tedesco", "german"), ("duits", "german"),
+    ("french", "french"), ("franzosisch", "french"), ("francais", "french"),
+    ("dutch", "dutch"), ("niederlandisch", "dutch"), ("nederlands", "dutch"),
+    ("spanish", "spanish"), ("spanisch", "spanish"), ("espanol", "spanish"),
+    ("italian", "italian"), ("italienisch", "italian"), ("italiano", "italian"),
+    ("portuguese", "portuguese"), ("portugiesisch", "portuguese"), ("portugues", "portuguese"),
+    ("polish", "polish"), ("polnisch", "polish"), ("polski", "polish"),
+    ("turkish", "turkish"), ("turkisch", "turkish"), ("turkce", "turkish"),
+    ("russian", "russian"), ("russisch", "russian"),
+)
+_LANGUAGE_KEY_NAMES: tuple[str, ...] = (
+    "ukrainian", "czech", "slovak", "slovenian", "croatian", "serbian",
+    "bulgarian", "romanian", "hungarian", "greek", "swedish", "norwegian",
+    "danish", "finnish", "estonian", "latvian", "lithuanian", "arabic",
+    "albanian", "macedonian", "maltese", "irish", "icelandic", "catalan",
+    "flemish",
+)
+
+
+def language_key(question: str) -> str | None:
+    """The profile key of the language a question names, or None."""
+    q = normalize_text(question)
+    for name, key in _LANGUAGE_KEY_ALIASES:
+        if name in q:
+            return key
+    return next((name for name in _LANGUAGE_KEY_NAMES if name in q), None)
+
+
 def language_level_option(
     options: list[str], level: str, cefr: str
 ) -> str | None:
@@ -152,6 +194,13 @@ def language_level_option(
     if rung not in order:
         return None
     start = order.index(rung)
+    # The documented grade itself, when the form offers it: an A2 record
+    # answered "A1" because the basic rung lists A1 before A2.
+    grade = normalize_text(cefr)
+    if re.fullmatch(r"[abc][12]", grade):
+        for option in options:
+            if re.match(rf"{grade}\b", normalize_text(option)):
+                return option
     # This rung first, then downwards. Understating is honest; overstating is
     # not, so nothing above `start` is ever considered.
     for name, words in _LANGUAGE_LEVEL_RUNGS[start:]:
@@ -363,12 +412,19 @@ def _country_text_value(value: str) -> str:
     return raw
 
 
-def _country_aliases(value: str) -> list[str]:
+def _country_aliases(value: str, *, demonyms: bool = False) -> list[str]:
     raw = str(value or "").strip()
     norm = normalize_text(raw)
     aliases = [raw] if raw else []
     if norm in {"turkiye", "turkey", "turquia", "turkei"}:
-        aliases.extend(["Turkey", "Türkiye", "Turkiye", "Turquia", "Turkei"])
+        aliases.extend(["Turkey", "Türkiye", "Turkiye", "Turquia", "Türkei", "Turkei"])
+        if demonyms:
+            # A nationality list is written as adjectives: German "Türkisch",
+            # "türkische Staatsangehörigkeit", English "Turkish".
+            aliases.extend([
+                "Turkish", "Türkisch", "Türkische", "Turc", "Turque", "Turco",
+                "Turca", "Turkse", "Turecka", "Turkisk",
+            ])
     return [x for x in aliases if x]
 
 

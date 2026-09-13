@@ -391,8 +391,17 @@ class PhoneNumberMixin(FormEngineConstants):
                     return turkey(attrs) || dial90(attrs);
                   };
 
+                  // THE PHONE'S OWN ROW, NOT ITS SECTION. Climbing six parents
+                  // reached Diehl's address block, read its residence "Land"
+                  // (Türkei) as a +90 prefix, and wrote 5301234566 without a
+                  // country code to a German employer. A wrapper that holds
+                  // another typed-in control belongs to more than this number.
+                  const foreignEntry=el=>[...(el.querySelectorAll?.(
+                    'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=search]):not([type=button]):not([type=submit]),textarea'
+                  )||[])].some(other=>other!==node && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]'));
                   let current=node.parentElement;
                   for(let depth=0; current && depth<6; depth++,current=current.parentElement){
+                    if(foreignEntry(current)) break;
                     for(const sel of current.querySelectorAll?.('select')||[]){
                       const opt=sel.options?.[sel.selectedIndex];
                       if(opt && selectedEvidence(opt)) return true;
@@ -1374,8 +1383,17 @@ class PhoneNumberMixin(FormEngineConstants):
                     '[class*="country-selector" i]','[class*="dial-code" i]',
                     '[data-country-code]','[data-dial-code]'
                   ].join(',');
+                  // THE PHONE'S OWN ROW, NOT ITS SECTION. Climbing six parents
+                  // reached Diehl's address block, read its residence "Land"
+                  // (Türkei) as a +90 prefix, and wrote 5301234566 without a
+                  // country code to a German employer. A wrapper that holds
+                  // another typed-in control belongs to more than this number.
+                  const foreignEntry=el=>[...(el.querySelectorAll?.(
+                    'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=search]):not([type=button]):not([type=submit]),textarea'
+                  )||[])].some(other=>other!==node && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]'));
                   let current=node.parentElement;
                   for(let depth=0;current&&depth<7;depth++,current=current.parentElement){
+                    if(foreignEntry(current)) break;
                     const peers=[...current.querySelectorAll?.(selectors)||[]]
                       .filter(el=>el!==node && (visible(el)||el.tagName==='SELECT'));
                     for(const el of peers){

@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 
 from ..utils import normalize_text
+from .semantic_base import normalize_text as _semantic_normalize
 
 #: (intent, terms). First match wins, so more specific intents come first.
 INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -271,3 +272,190 @@ def lookup(label: str, context: str = "") -> str:
         if not matched:
             matched = intent
     return matched
+
+
+#: GERMAN READS LIKE A NATIVE LANGUAGE, NOT A WORD LIST.
+#:
+#: Measured against the English phrasing of the same 85 questions (Personio,
+#: softgarden, d.vinci, Umantis, SuccessFactors DE labels): 38 German labels
+#: did not reach the intent their English twin reaches -- "PLZ", "Ort",
+#: "Bundesland", "Staatsangehörigkeit", "Deutschkenntnisse", "Bewerberpool",
+#: "Wurden Sie durch einen Mitarbeiter ... geworben?". German glues its nouns
+#: ("Jahresbruttogehalt", "Deutschkenntnisse"), so the word-start rule of the
+#: table above cannot see the head of the compound. These rules are regexes
+#: over the normalised LABEL (umlauts folded, ß -> ss), ordered specific ->
+#: generic: a sentence is read by what it asks ("umzuziehen") before any
+#: profile noun inside it ("Land").
+GERMAN_RULES: tuple[tuple[str, str], ...] = (
+    ("EMPLOYEE_REFERRAL_DETAIL",
+     r"\bnamen?\b.{0,60}\b(?:mitarbeiter\w*|empfehlungsgeber\w*|empfehlenden|werber\w*)"
+     r"|\bempfehlungsgeber\w*|\bempfohlen von\b\W*$"),
+    ("EMPLOYEE_REFERRAL",
+     r"\b(?:durch|von|uber) (?:einen|einem|einer|eine|unsere\w*) (?:\w+ ){0,2}"
+     r"(?:mitarbeiter\w*|beschaftigt\w*|kolleg\w*)\b.{0,50}\b(?:geworben|empfohlen|vermittelt)"
+     r"|mitarbeiterempfehlung|\bmitarbeiter werben|empfehlungsprogramm"),
+    ("CURRENT_TARGET_EMPLOYEE",
+     r"\b(?:ich bin|sind sie) (?:bereits|derzeit|aktuell|zurzeit|momentan) (?:bei|fur|in)\b"
+     r".{0,60}\b(?:tatig|beschaftigt|angestellt)\b"
+     r"|\binterne[rn]? (?:bewerber\w*|kandidat\w*)"),
+    ("FORMER_EMPLOYEE",
+     r"\b(?:waren|haben|sind) sie (?:\w+ ){0,3}(?:schon einmal|schon mal|bereits|fruher|zuvor|jemals)"
+     r" (?:\w+ ){0,5}(?:tatig|beschaftigt|gearbeitet|angestellt)\b"
+     r"|\b(?:ehemalige|fruhere)[rn]? (?:mitarbeiter\w*|beschaftigt\w*)"),
+    ("NON_COMPETE", r"wettbewerbsverbot|konkurrenzklausel|konkurrenzverbot"),
+    ("FUTURE_OPPORTUNITIES_CONSENT",
+     r"bewerberpool|talentpool|\btalent pool|kandidatenpool|bewerberdatenbank"
+     r"|\bzukunftige\w* (?:stellen\w*|vakanzen|positionen|jobangebote|ausschreibungen|jobs)"
+     r"|\b(?:weitere|andere) (?:passende )?(?:stellen\w*|positionen|vakanzen)\b.{0,60}"
+     r"\b(?:speicher\w*|berucksichtig\w*|kontaktier\w*)"),
+    ("CANDIDATE_VISIBILITY",
+     r"datenfreigabe|datenweitergabe|\bweitergabe (?:meiner|ihrer|der) (?:\w+ )?daten"
+     r"|konzerngesellschaft|konzernunternehmen"),
+    ("MARKETING_CONSENT",
+     r"newsletter|\bjob ?alerts?\b|\bjob ?abo\w*|\bstellen ?alerts?\b|jobletter|\bmarketing\w*"
+     r"|\b(?:uber|zu) (?:neue|passende|weitere)n? (?:stellen|jobs|stellenangebote)\w*.{0,25}"
+     r"(?:informiert|benachrichtigt)|\bbenachrichtigung\w* uber (?:neue|passende)"),
+    ("APPLICATION_PRIVACY_CONSENT",
+     r"datenschutz|\bdsgvo\b|datenverarbeitung|\beinwilligung\w*\b.{0,40}\bdaten\b"
+     r"|\bspeicherung (?:meiner|ihrer|der) (?:\w+ )?(?:bewerbung\w*|daten)"),
+    ("PHONE_COUNTRY_CODE", r"^(?:telefon)?(?:lander)?vorwahl$|landervorwahl"),
+    ("REFERRAL_SOURCE",
+     r"\bwie (?:sind|haben|wurden) sie (?:\w+ ){0,5}(?:aufmerksam|erfahren|gefunden|gestossen)"
+     r"|\bwo (?:sind|haben) sie (?:\w+ ){0,5}(?:aufmerksam|erfahren|gefunden|gesehen|entdeckt)"
+     r"|bewerbungsquelle|\bquelle (?:der|ihrer) bewerbung|stellenquelle|aufmerksam geworden"
+     r"|\bauf welche\w* (?:\w+ ){0,3}(?:aufmerksam|gestossen)"),
+    ("SENSITIVE_MANUAL",
+     r"schwerbehinder|\bbehinderung|\bgleichgestellt|\bgrad der behinderung|\bgdb\b"),
+    ("VOLUNTARY_DEMOGRAPHICS", r"^(?:ihr )?geschlecht$"),
+    ("NOTIFICATION_LANGUAGE",
+     r"(?:kommunikations|korrespondenz|kontakt)sprache|\bbevorzugte sprache"
+     r"|\bsprache (?:fur|der) (?:die )?(?:kommunikation|korrespondenz)"
+     r"|\bin welcher sprache\b"),
+    ("LANGUAGE_PROFICIENCY",
+     r"(?:deutsch|englisch|franzosisch|spanisch|italienisch|turkisch|polnisch|niederlandisch"
+     r"|fremdsprachen|sprach)kenntnis|(?:deutsch|englisch|sprach)niveau"
+     r"|\bwie gut (?:sind|ist|sprechen) (?:ihre?|sie|dein) ?(?:\w*kenntnis\w*|deutsch|englisch)"
+     r"|\b(?:kenntnisse|niveau) (?:in|der) (?:deutsch|englisch|\w+ sprache)"),
+    ("PASSPORT", r"reisepass"),
+    ("ACADEMIC_DEGREE_TITLE", r"^(?:akademischer )?(?:titel|grad)$|\bakademische[rn]? (?:titel|grad)"),
+    ("HIGHEST_EDUCATION",
+     r"\bhochste[rsn]? (?:\w*abschluss|\w*ausbildung|\w*qualifikation|bildung)"
+     r"|bildungsabschluss|schulabschluss|bildungsgrad|bildungsniveau|ausbildungsgrad"),
+    ("EDUCATION_DISCIPLINE",
+     r"studienrichtung|studiengang|studienfach|fachrichtung|studienschwerpunkt|\bhauptfach"),
+    ("EDUCATION_SCHOOL", r"\b(?:fach)?hochschule\b|\buniversitat\b|\bbildungseinrichtung\b"),
+    ("EXPERIENCE_YEARS",
+     r"\bberufserfahrung\b.{0,20}\bjahre|\bjahre\w* (?:\w+ ){0,2}(?:berufs|arbeits)?erfahrung"
+     r"|\bwie viele jahre|\bwie lange (?:\w+ ){0,4}erfahrung|\berfahrung in jahren"),
+    ("CURRENT_COMPANY",
+     r"\b(?:aktuelle|derzeitige|jetzige|letzte)[rsn]? (?:arbeitgeber\w*|firma|unternehmen)\b"),
+    ("CURRENT_JOB_TITLE",
+     r"\b(?:aktuelle|derzeitige|jetzige|letzte)[rsn]? (?:position|stelle|tatigkeit|funktion|jobtitel)\b"
+     r"|berufsbezeichnung"),
+    ("SALARY_CURRENCY", r"^wahrung$|\bwahrung (?:des|der|ihres|ihrer) (?:\w+ )?gehalt"),
+    ("SALARY_EXPECTATION",
+     r"gehalt|vergutung|jahresbrutto|bruttojahres|lohnvorstellung|einkommensvorstellung"),
+    ("NOTICE_PERIOD", r"kundigung|\bwechselfrist"),
+    ("WEEKLY_AVAILABILITY_HOURS",
+     r"\bstunden\w* (?:pro|je|in der|die) woche|wochenstunden|wochenarbeitszeit"
+     r"|\bwochentliche\w* (?:arbeits)?(?:zeit|stunden)"),
+    ("START_AVAILABILITY",
+     r"eintrittstermin|eintrittsdatum|arbeitsbeginn|starttermin|\bab wann\b|\bverfugbar ab"
+     r"|fruhestmoglich|^verfugbarkeit$|\bwann (?:konnen|konnten|wurden) sie (?:\w+ ){0,4}"
+     r"(?:beginnen|anfangen|starten|eintreten)"),
+    ("WEEKEND_WORK",
+     r"wochenend|\bsamstag|\bsonntag|schichtdienst|schichtarbeit|schichtbereit|nachtschicht"
+     r"|wechselschicht|rufbereitschaft"),
+    ("WILLING_TO_RELOCATE", r"\bumzug|umzuziehen|\bumziehen|umsiedl|wohnortwechsel"),
+    ("WILLING_TO_TRAVEL", r"\breise|dienstreise|geschaftsreise"),
+    ("WORK_MODE",
+     r"\bhome ?office|\bmobile\w* arbeit|\bremote\b|\bhybrid|arbeitsmodell|\bpr[a]senz"),
+    ("PREFERRED_LOCATION",
+     r"\b(?:bevorzugte|gewunschte)[rn]? (?:standort|arbeitsort|einsatzort|region)"
+     r"|wunscharbeitsort|wunschstandort|standortwunsch|standortprafer"),
+    ("RESIDENCE_COUNTRY", r"wohnsitzland|\bland des wohnsitzes|\bwohnland|aufenthaltsland"),
+    ("NATIONALITY",
+     r"^(?:ihre )?(?:staatsangehorigkeit|staatsburgerschaft|nationalitat)(?:en)?$"),
+    ("DATE_OF_BIRTH", r"geburtsdatum|geburtstag"),
+    ("ADDITIONAL_INFORMATION",
+     r"\b(?:erganzende|weitere|sonstige)[n]? (?:informationen|angaben|anmerkungen|hinweise)"
+     r"|\banmerkung|\bbemerkung|\bnachricht\b|\bkommentar|\bmitteilung"),
+)
+
+_GERMAN_COMPILED = tuple((intent, re.compile(pattern)) for intent, pattern in GERMAN_RULES)
+
+#: Intents that answer a typed-in fact or sentence: never a tick box.
+_TEXT_ONLY_INTENTS = frozenset({
+    "ADDITIONAL_INFORMATION", "EMPLOYEE_REFERRAL_DETAIL", "DATE_OF_BIRTH",
+    "SALARY_EXPECTATION", "WEEKLY_AVAILABILITY_HOURS", "EXPERIENCE_YEARS",
+    "CURRENT_COMPANY", "CURRENT_JOB_TITLE",
+})
+
+
+def german_lookup(label: str, kind: str = "") -> str:
+    """Intent for a German label, or "" when no German rule reads it."""
+    own = _semantic_normalize(label)
+    if not own:
+        return ""
+    tick = str(kind or "").casefold() in {"checkbox", "radio", "checkbox_group"}
+    for intent, pattern in _GERMAN_COMPILED:
+        if not pattern.search(own):
+            continue
+        if tick and intent in _TEXT_ONLY_INTENTS:
+            continue
+        return intent
+    return ""
+
+
+_GERMAN_FUNCTION_WORDS = frozenset({
+    "sie", "ihre", "ihr", "ihren", "ihrem", "ihrer", "und", "der", "die", "das",
+    "bitte", "falls", "sind", "haben", "wie", "welche", "welcher", "nicht",
+    "mit", "fur", "uber", "bei", "zu", "ein", "eine", "einen", "ich", "wir",
+    "uns", "oder", "wann", "wurden", "konnen", "mochten", "angeben",
+})
+
+
+def looks_german(text: str) -> bool:
+    """Is this question written in German? Words decide, not the job's country."""
+    raw = str(text or "")
+    own = _semantic_normalize(raw)
+    if not own:
+        return False
+    if german_lookup(raw):
+        return True
+    hits = sum(1 for word in own.split() if word in _GERMAN_FUNCTION_WORDS)
+    return hits >= 2 or (hits >= 1 and any(ch in raw for ch in "äöüÄÖÜß"))
+
+
+#: The engine's own fixed phrases, as a German form expects to read them.
+#: Only canned policy text: a model answer is already written in the
+#: question's language (form_contract), and a record value (a name, a school)
+#: is never translated.
+_GERMAN_CANNED: dict[str, str] = {
+    "yes": "Ja",
+    "no": "Nein",
+    "immediately": "Ab sofort",
+    "immediately available": "Ab sofort verfügbar",
+    "n a": "Entfällt",
+    "english": "Englisch",
+    "german": "Deutsch",
+    (
+        "i am an it infrastructure and support professional with hands on experience "
+        "in windows and linux server administration active directory microsoft 365 "
+        "and azure virtualization networking backup and recovery and end user support "
+        "i am available to start immediately and open to relocating within europe "
+        "thank you for considering my application"
+    ): (
+        "Ich bin IT-Infrastruktur- und Support-Spezialist mit praktischer Erfahrung "
+        "in der Administration von Windows- und Linux-Servern, Active Directory, "
+        "Microsoft 365 und Azure, Virtualisierung, Netzwerken, Backup und Recovery "
+        "sowie im Endanwender-Support. Ich bin ab sofort verfügbar und offen für "
+        "einen Umzug innerhalb Europas. Vielen Dank für die Berücksichtigung "
+        "meiner Bewerbung."
+    ),
+}
+
+
+def germanize_canned(value: str) -> str:
+    """The German wording of one of the engine's fixed phrases, else the value."""
+    return _GERMAN_CANNED.get(_semantic_normalize(value), value)

@@ -29,6 +29,17 @@ class FieldStateMixin(FormEngineConstants):
         """
         current = str(current or "").strip()
         expected = str(expected or "").strip()
+        # AN EMPTY TICK BOX IS A "NO". An unchecked checkbox reads '', so the
+        # answer guard called Diehl's "Ich bin bereits bei der Diehl-Gruppe
+        # tätig." damaged after every write and answered it again.
+        if (
+            field.kind == "checkbox" and not current
+            and normalize_text(expected) in {
+                "no", "nein", "false", "0", "off", "unchecked", "uncheck",
+                "hayir", "non", "nee", "nej",
+            }
+        ):
+            return True
         if not current or not expected:
             return False
 

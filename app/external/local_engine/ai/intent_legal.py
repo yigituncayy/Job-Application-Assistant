@@ -505,8 +505,10 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "commercial email", "offers and news", "product updates",
         "marketing communications", "nieuwsbrief", "promotionele",
         "nieuws en updates", "summits en kennisevenementen",
-        "werbung", "werbliche informationen",
-    ):
+        "werbliche informationen",
+    ) or re.search(r"(?<![a-z])werb(?:ung|e)", own):
+        # "werbung" is a WORD here: as a substring it lives inside every
+        # "Bewerbung", and "Bewerbungsquelle" became a marketing opt-out.
         return "MARKETING_CONSENT"
     if has("privacy policy", "privacy notice", "data processing", "processing my personal data", "candidate privacy", "application privacy", "agree to the privacy", "consent to processing", "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung", "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin") and not has("marketing", "newsletter", "future opportunities", "talent pool"):
         return "APPLICATION_PRIVACY_CONSENT"
@@ -603,10 +605,13 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     # Mr/Sig./Herr onto whatever the widget offers - nothing routed to it.
     #
     # "Title" alone is ambiguous (job title), so it only counts when the
-    # options look like forms of address.
+    # options look like forms of address. German "Titel" beside "Anrede" is
+    # the ACADEMIC title (Dr., Prof.): as a bare substring here it typed "Mr"
+    # into Diehl's free-text Titel box. It is salutation only with forms of
+    # address for options (the rule just below).
     if has(
             "salutation", "how should we address you", "form of address",
-            "anrede", "titel", "titolo", "titre de civilite", "civilite",
+            "anrede", "titolo", "titre de civilite", "civilite",
             "tratamiento", "aanhef", "hitap", "unvan",
         ):
         return "SALUTATION"

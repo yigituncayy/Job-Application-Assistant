@@ -63,8 +63,30 @@ def policy_action(
             residence=residence, citizenship=citizenship,
         )
         if result is not UNHANDLED:
-            return None if _bare_boolean_into_explanation(result, options, question, kind) else result
+            if _bare_boolean_into_explanation(result, options, question, kind):
+                return None
+            return _in_form_language(result, options, question, kind)
     return None
+
+
+def _in_form_language(plan: Any, options: list[str], question: str, kind: str) -> Any:
+    """A German text box reads the engine's fixed phrases in German.
+
+    "Frühestmöglicher Eintrittstermin" was answered "Immediately" and a
+    German "Sonstige Informationen" box got an English paragraph. Only typed
+    text is touched: an option list is matched in its own words already.
+    """
+    if not isinstance(plan, dict) or options or plan.get("action") != "fill_text":
+        return plan
+    if _norm_kind(kind) not in {"text", "textarea", ""}:
+        return plan
+    from .lexicon import germanize_canned, looks_german
+
+    if not looks_german(question):
+        return plan
+    value = str(plan.get("value") or "")
+    german = germanize_canned(value)
+    return plan if german == value else {**plan, "value": german}
 
 
 def _bare_boolean_into_explanation(
