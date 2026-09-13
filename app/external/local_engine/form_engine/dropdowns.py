@@ -7,6 +7,7 @@ unchanged; only their address is new.
 from __future__ import annotations
 
 from .... import obs
+from ..utils import canonical_city_option
 from ..utils import find_option
 from ..probe import eval_deep
 from ..utils import normalize_text
@@ -172,10 +173,14 @@ class DropdownMixin(FormEngineConstants):
         # meant a perfectly good row was refused and the next spelling tried.
         wanted = normalize_text(answer)
         searched = normalize_text(term) if len(str(term or "")) >= 4 else ""
+        # The same city in the list's own language: "Istambul, Turquia" is
+        # the answer to "Istanbul" on a Portuguese form.
+        city = canonical_city_option(answer)
         contained = [
             item for item in options
             if (wanted and wanted in normalize_text(item))
             or (searched and searched in normalize_text(item))
+            or (city and canonical_city_option(item) == city)
         ]
         if contained:
             choice = min(contained, key=len)

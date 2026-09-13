@@ -110,6 +110,31 @@ COUNTRY_OPTION_CANONICAL: dict[str, set[str]] = {
     },
 }
 
+#: A PLACES LIST SPEAKS THE FORM'S LANGUAGE. SmartRecruiters in Portuguese
+#: answered "Istanbu" with exactly one row, "Istambul, Turquia"; no alias
+#: named it, so the required city stayed empty. Exonyms of the applicant's
+#: own cities, in the languages these forms are written in.
+CITY_OPTION_CANONICAL: dict[str, set[str]] = {
+    "istanbul": {
+        "istanbul", "istambul", "estambul", "stambul", "stambuł", "istanboel",
+        "isztambul", "istanbulas", "stambula", "istambula", "konstantinopel",
+        "κωνσταντινουπολη", "стамбул", "истанбул",
+    },
+    "izmir": {"izmir", "esmirna", "smirne", "smyrna", "smyrne"},
+    "ankara": {"ankara", "ancara"},
+}
+
+
+def canonical_city_option(value: str) -> str | None:
+    """The city a place row starts with: "Istambul, Turquia" -> istanbul."""
+    head = normalize_text(str(value or "").split(",")[0])
+    if not head:
+        return None
+    for canonical, names in CITY_OPTION_CANONICAL.items():
+        if head == canonical or head in {normalize_text(name) for name in names}:
+            return canonical
+    return None
+
 
 def canonical_salutation(value: str) -> str | None:
     normalized = normalize_text(value)
@@ -334,6 +359,7 @@ def semantically_equivalent(left: str, right: str) -> bool:
         canonical_salutation,
         canonical_gender,
         canonical_country_option,
+        canonical_city_option,
     ):
         ca, cb = canonicalizer(a), canonicalizer(b)
         if ca is not None and cb is not None:
