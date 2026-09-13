@@ -248,6 +248,16 @@ def _load_providers() -> list[tuple[str, Any]]:
                 continue
 
         _PROVIDER = built or False
+        if built and bool(section.get("startup_health_check", True)):
+            # Same run-level route check as the external engine: a route out
+            # of its daily tokens is skipped by every call from here on.
+            from app.external.local_engine.ai.session_health import (
+                startup_health_check_in_background,
+            )
+
+            startup_health_check_in_background(
+                config, dict.fromkeys((*_VALUE_ROLES, *_PROSE_ROLES)),
+            )
         return list(built)
     except Exception:  # noqa: BLE001 - AI is strictly optional
         _PROVIDER = False
@@ -256,9 +266,16 @@ def _load_providers() -> list[tuple[str, Any]]:
 
 def _ordered_providers(open_ended: bool) -> list[tuple[str, Any]]:
     """The cascade for this field type."""
+    from app.external.local_engine.ai.session_health import rate_limited_for_run
+
     providers = {role: provider for role, provider in _load_providers()}
     order = _PROSE_ROLES if open_ended else _VALUE_ROLES
-    return [(role, providers[role]) for role in order if role in providers]
+    # A route switched off for this run (startup check or a 429 seen earlier)
+    # leaves the order, so the next healthy one is asked first.
+    return [
+        (role, providers[role]) for role in order
+        if role in providers and not rate_limited_for_run(getattr(providers[role], "config", None))
+    ]
 
 
 _APPLICANT_PROFILE = _PROJECT_ROOT / "app" / "external" / "profile.json"

@@ -134,6 +134,24 @@ class LocalFallbackProcessor:
             f"[AI] runtime {'ENABLED' if self._ai.enabled else 'DISABLED'} "
             f"(config: {project_root / 'external_config.json'})"
         )
+        # TEST THE ROUTES BEFORE THE FIRST FORM. A route already out of its
+        # organisation's daily tokens is switched off for this run and the
+        # cascades move the next healthy route up (session_health).
+        if self._ai.enabled and bool(dict(config.get("ai") or {}).get("startup_health_check", True)):
+            try:
+                from .local_engine.ai.cascade import (
+                    PROFESSIONAL_TEXT_CASCADE_ROLES, PROFILE_CASCADE_ROLES, TEXT_CASCADE_ROLES,
+                    VISION_CASCADE_ROLES,
+                )
+                from .local_engine.ai.session_health import startup_health_check_in_background
+
+                startup_health_check_in_background(
+                    self._ai.config,
+                    dict.fromkeys((*TEXT_CASCADE_ROLES, *PROFESSIONAL_TEXT_CASCADE_ROLES,
+                                   *PROFILE_CASCADE_ROLES, *VISION_CASCADE_ROLES)),
+                )
+            except Exception as _obs_exc:  # noqa: BLE001 - a probe never blocks the run
+                obs.swallowed(_obs_exc, "startup_health_check")
 
     def _return_to_linkedin_search(self) -> None:
         """Bring the locked LinkedIn jobs search tab back to the foreground.

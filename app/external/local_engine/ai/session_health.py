@@ -1,15 +1,38 @@
-"""Known 429s: disable a model for this process, persist only its reset time."""
+"""Known 429s: disable a model for this process, persist only its reset time.
+
+Two ways a route leaves the run:
+
+* ``remember_rate_limit`` -- a real 429 (or an exhausted quota) seen while
+  working. The reset time is persisted so the next process starts without it
+  until the provider's own clock says otherwise.
+* ``startup_health_check`` -- one tiny question to every configured route when
+  the program starts. A route that is already out of its organisation's daily
+  tokens, has a dead key, or names a retired model is taken out BEFORE the
+  first form, instead of costing a round of 429s on the first fields of the
+  run while the cascade discovers it one refusal at a time.
+
+Every cascade (external form agent, field answers, audits, Easy Apply) asks
+``rate_limited_for_run`` before calling a route and ``Provider.complete``
+refuses one too, so a route switched off here is skipped everywhere and the
+next healthy route in the same order answers instead.
+"""
 from __future__ import annotations
 import json
 import time
 import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
+from typing import Any, Callable, Iterable
 
 _STATE_FILE = Path(__file__).resolve().parents[4] / "data" / "provider_rate_limits.json"
 _lock = threading.RLock()
 _disabled: set[str] = set()
 _resets: dict[str, float] = {}
+#: Routes switched off for this process only (dead key, retired model): the
+#: reason is not a clock, so nothing is persisted for them.
+_dead: dict[str, str] = {}
 _loaded = False
+_startup_checked = False
 
 
 def _key(model) -> str:
@@ -38,7 +61,8 @@ def rate_limited_for_run(model) -> bool:
         return False
     with _lock:
         _load()
-        return _key(model) in _disabled
+        key = _key(model)
+        return key in _disabled or key in _dead
 
 
 def remember_rate_limit(model, seconds: float) -> None:
@@ -54,3 +78,153 @@ def remember_rate_limit(model, seconds: float) -> None:
             temp.replace(_STATE_FILE)
         except OSError:
             pass  # In-memory suppression still works when persistence fails.
+
+
+def disable_for_run(model, reason: str) -> None:
+    """Take a route out of this process without persisting anything."""
+    with _lock:
+        _dead[_key(model)] = str(reason or "unusable")[:160]
+
+
+#: A rate limit with no usable Retry-After is still a rate limit: keep the
+#: route out long enough that the rest of a normal run does not re-ask it.
+_DEFAULT_STARTUP_LIMIT_SECONDS = 900.0
+
+
+def _probe_outcome(model, time_budget: float) -> tuple[str, str, float]:
+    """(state, detail, seconds) for one tiny completion against ``model``."""
+    from .provider import (
+        OpenAICompatibleProvider,
+        ProviderAuthError,
+        ProviderError,
+        ProviderQuotaUnavailable,
+        ProviderRateLimited,
+        ProviderUnavailable,
+        UrllibTransport,
+    )
+
+    # The same transport shape the real routes use (proxy bypass included),
+    # so a probe cannot fail where a form call would succeed.
+    provider = OpenAICompatibleProvider(
+        model,
+        UrllibTransport(disable_system_proxy=bool(getattr(model, "disable_system_proxy", False))),
+        max_retries=0, shared_rate_limit_cooldown=False,
+    )
+    try:
+        provider.complete(
+            [
+                {"role": "system", "content": 'Reply with JSON only: {"ok": true}'},
+                {"role": "user", "content": "ping"},
+            ],
+            max_tokens=8,
+            time_budget_seconds=time_budget,
+        )
+        return "ok", "", 0.0
+    except ProviderQuotaUnavailable as exc:
+        return "limited", str(exc)[:160], max(3600.0, float(exc.retry_after_seconds or 0))
+    except ProviderRateLimited as exc:
+        return "limited", str(exc)[:160], float(exc.retry_after_seconds or 0)
+    except ProviderAuthError as exc:
+        return "dead", str(exc)[:160], 0.0
+    except ProviderUnavailable as exc:
+        # A retired or renamed model is dead for the run; a 5xx outage is the
+        # weather the cascade already routes around and stays enabled.
+        text = str(exc)
+        if "HTTP 404" in text or "is unavailable" in text:
+            return "dead", text[:160], 0.0
+        return "transient", text[:160], 0.0
+    except ProviderError as exc:
+        return "transient", f"{type(exc).__name__}: {str(exc)[:140]}", 0.0
+    except Exception as exc:  # noqa: BLE001 - a probe must never stop the program
+        return "transient", f"{type(exc).__name__}: {str(exc)[:140]}", 0.0
+
+
+def startup_health_check(
+    config,
+    roles: Iterable[str],
+    *,
+    log: Callable[[str], None] = print,
+    time_budget: float = 12.0,
+    force: bool = False,
+) -> dict[str, str]:
+    """Ask every configured cloud route one tiny question; switch off the unusable.
+
+    Returns ``{role: state}``. Runs once per process unless ``force``. Routes
+    that share one upstream model (the same key) are asked once. The local
+    model is never probed: it has no rate limit and loading it is slow.
+    """
+    global _startup_checked
+    with _lock:
+        if _startup_checked and not force:
+            return {}
+        _startup_checked = True
+        _load()
+
+    role_list = [str(role) for role in roles if str(role or "").strip()]
+    by_key: dict[str, Any] = {}
+    roles_for_key: dict[str, list[str]] = {}
+    states: dict[str, str] = {}
+    for role in role_list:
+        try:
+            model = config.model_for(role)
+        except Exception:  # noqa: BLE001 - an unconfigured role is normal
+            model = None
+        if model is None or not str(getattr(model, "model", "") or "").strip():
+            continue
+        if "replace_me" in f"{model.model} {model.base_url}".casefold():
+            continue
+        if str(getattr(model, "provider", "") or "").casefold() == "ollama":
+            states[role] = "local"
+            continue
+        if getattr(model, "api_key_env", "") and not getattr(model, "api_key", ""):
+            states[role] = "no_key"
+            continue
+        key = _key(model)
+        if rate_limited_for_run(model):
+            states[role] = "limited"
+            continue
+        by_key.setdefault(key, model)
+        roles_for_key.setdefault(key, []).append(role)
+
+    outcomes: dict[str, tuple[str, str, float]] = {}
+    if by_key:
+        pool = ThreadPoolExecutor(max_workers=min(8, len(by_key)), thread_name_prefix="ai-health")
+        futures = {pool.submit(_probe_outcome, model, time_budget): key for key, model in by_key.items()}
+        done, pending = wait(futures, timeout=time_budget + 3.0)
+        for future in done:
+            try:
+                outcomes[futures[future]] = future.result()
+            except Exception as exc:  # noqa: BLE001
+                outcomes[futures[future]] = ("transient", str(exc)[:160], 0.0)
+        for future in pending:
+            outcomes[futures[future]] = ("transient", "probe timed out", 0.0)
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    for key, (state, detail, seconds) in outcomes.items():
+        model = by_key[key]
+        if state == "limited":
+            remember_rate_limit(model, seconds if seconds > 0 else _DEFAULT_STARTUP_LIMIT_SECONDS)
+        elif state == "dead":
+            disable_for_run(model, detail)
+        for role in roles_for_key.get(key, []):
+            states[role] = state
+        if state != "ok":
+            log(f"[AI-HEALTH] {'/'.join(roles_for_key.get(key, []))} ({model.model}): {state} {detail}".rstrip())
+
+    active = [role for role in role_list if states.get(role) in {"ok", "transient", "local"}]
+    off = [f"{role}={states[role]}" for role in role_list if states.get(role) in {"limited", "dead", "no_key"}]
+    log(
+        "[AI-HEALTH] bu çalışmada etkin rota: "
+        + (" -> ".join(dict.fromkeys(active)) or "YOK")
+        + (f" | kapalı: {', '.join(off)}" if off else "")
+    )
+    return states
+
+
+def startup_health_check_in_background(config, roles: Iterable[str], *, log: Callable[[str], None] = print) -> None:
+    """Probe without holding up the program; cascades read the result live."""
+    role_list = list(roles)
+    threading.Thread(
+        target=lambda: startup_health_check(config, role_list, log=log),
+        name="ai-startup-health", daemon=True,
+    ).start()

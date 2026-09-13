@@ -1182,16 +1182,75 @@
                 radioGroups.get(identity).controls.push(radio);
               }
 
-              for (const entry of radioGroups.values()) {
+              // NAMELESS OPTIONS ARE STILL ONE QUESTION.
+              //
+              // talentstorm (Angular) writes Ja/Nein as two radios with no
+              // name, each in its own div.custom-radio. The fallback container
+              // is that per-option div, so the question came out as TWO
+              // fields: "Ja" (checked) and "Nein" (never checked). The Nein
+              // half stayed unanswered forever and the coverage gate blocked
+              // "Naechster Schritt" on a finished form.
+              //
+              // The page may be flat -- label, Ja and Nein are sibling
+              // div.row's of one tab pane that holds every other field -- so
+              // no ancestor encloses just this question. Each option's ROW is
+              // the widest wrapper holding no other control; an option joins
+              // the previous group when its row follows that group's last row
+              // with only empty siblings between (Angular leaves empty rows).
+              // Text in between is the next question's label. Option texts
+              // must stay distinct: "Ja, Nein, Ja, Nein" is two questions.
+              const radioEntries = [...radioGroups.entries()].map(([identity, entry]) => ({
+                ...entry,
+                nameless: identity === entry.container,
+              }));
+              const anyControlSelector =
+                'input:not([type="hidden"]),select,textarea,[role="combobox"],[role="checkbox"],[role="radio"]';
+              const optionRowFor = controls => {
+                let row = controls[0];
+                while (row.parentElement && [...row.parentElement.querySelectorAll(anyControlSelector)]
+                  .every(control => controls.includes(control))) {
+                  row = row.parentElement;
+                }
+                return row;
+              };
+              let previousNameless = null;
+              for (const entry of radioEntries) {
+                if (!entry.nameless) continue;
+                const row = optionRowFor(entry.controls);
+                let sibling = row.previousElementSibling;
+                while (sibling && !clean(sibling.innerText || '') && !sibling.querySelector(anyControlSelector)) {
+                  sibling = sibling.previousElementSibling;
+                }
+                const target = previousNameless;
+                const texts = target
+                  ? [...target.controls, ...entry.controls].map(c => norm(optionText(c)))
+                  : [];
+                if (target && sibling && sibling === target.lastRow && new Set(texts).size === texts.length) {
+                  target.controls.push(...entry.controls);
+                  target.lastRow = row;
+                  // The options' common ancestor may be the whole form; the
+                  // first option keeps speaking for label, key and context.
+                  const common = commonAncestorFor(target.controls);
+                  target.ownCommon = Boolean(common) && [...common.querySelectorAll(anyControlSelector)]
+                    .every(control => target.controls.includes(control));
+                  entry.merged = true;
+                  continue;
+                }
+                entry.lastRow = row;
+                previousNameless = entry;
+              }
+
+              for (const entry of radioEntries.filter(e => !e.merged)) {
                 const controls = entry.controls;
-                const container = commonAncestorFor(controls) || entry.container;
+                const spread = entry.ownCommon === false;
+                const container = spread ? entry.container : (commonAncestorFor(controls) || entry.container);
                 const options = controls.map(optionText).filter(Boolean);
                 if (!options.length || options.some(option => resumeRx.test(option))) continue;
                 controls.forEach(control => handledControls.add(control));
                 const selected = controls.find(control => control.matches('input')
                   ? Boolean(control.checked)
                   : control.getAttribute('aria-checked') === 'true');
-                const label = groupQuestionLabelFor(controls, entry.container)
+                const label = groupQuestionLabelFor(spread ? controls.slice(0, 1) : controls, entry.container)
                   // usableLabelText, not the raw container text. clean()
                   // collapses every whitespace run into a single space, so
                   // the .split() that followed never split anything and this

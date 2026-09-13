@@ -149,6 +149,20 @@ class ValidationMixin(FormEngineConstants):
                 unresolved_ops.discard(op_key)
                 continue
             has_error = bool(str(field.error or "").strip()) or not field.valid
+            # A DECISION TO LEAVE IT EMPTY IS AN ANSWER.
+            #
+            # `_mark_deliberate_blank` has recorded these since Infoniqa, but
+            # nothing here read the set: an optional radio two routes agreed to
+            # skip still met `_optional_field_worth_ai` below and blocked Next
+            # until the run gave up. `valid` is False for every empty choice
+            # group, so only a rendered error message overrules the decision.
+            if (
+                not field.required
+                and not str(field.error or "").strip()
+                and op_key in getattr(self, "_resolved_blank_operations", set())
+            ):
+                unresolved_ops.discard(op_key)
+                continue
             unresolved_question = (
                 op_key in unresolved_ops
                 or (
