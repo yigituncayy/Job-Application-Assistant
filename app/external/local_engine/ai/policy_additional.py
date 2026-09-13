@@ -153,10 +153,26 @@ def resolve(
 
     if intent == "REFERRAL_SOURCE":
         if options:
-            choice = _match_any(options, (
-                "LinkedIn", "Linkedin", "Job board - LinkedIn",
-                "Social media - LinkedIn", "LinkedIn Job Board",
-            ))
+            # THE JOB WAS FOUND AS A POSTING. Greenhouse offered "LinkedIn - I
+            # was messaged by a Valtech recruiter" before "LinkedIn - Job
+            # posting"; the first LinkedIn row won and the application claimed
+            # a recruiter contact that never happened. A LinkedIn row that
+            # describes a different event is not this answer.
+            linkedin = [o for o in options if "linkedin" in normalize_text(o)]
+            other_event = re.compile(
+                r"messag|recruiter|connection|content|scroll|referr|contact|invit|network|colleague|employee",
+            )
+            posting = re.compile(r"job|post|listing|advert|anzeige|stelle|vacat|offre|annonc|oferta|board|portal")
+            choice = next((o for o in linkedin if normalize_text(o) == "linkedin"), None)
+            if not choice:
+                choice = next((o for o in linkedin if posting.search(normalize_text(o))
+                               and not other_event.search(normalize_text(o))), None)
+            if not choice:
+                choice = next((o for o in linkedin if not other_event.search(normalize_text(o))), None)
+            if not choice:
+                choice = _match_any(options, (
+                    "Job board - LinkedIn", "Social media - LinkedIn", "LinkedIn Job Board",
+                ))
             if not choice:
                 # Two-stage source controls first ask for a broad category and
                 # enable a separate detail field afterwards.

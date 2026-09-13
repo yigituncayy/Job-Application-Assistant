@@ -1,6 +1,7 @@
 """Choose one ordered answer; never write a control or advance the cursor."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from typing import Any, TYPE_CHECKING
 from .... import obs
@@ -131,6 +132,26 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "fill_visible_form")
         profile_answer = engine._deterministic_profile_answer(field)
+        # A VOLUNTARY SURVEY IS NOT VOLUNTEERED INTO. Greenhouse's optional
+        # "What is your gender identity?" sits under "Demographic Survey";
+        # answering it from the profile turned the site's "I consent to ...
+        # processing my responses to the demographic data surveys" box
+        # required, which the engine may not tick for the applicant -- a
+        # finished application stopped there. A required gender/Anrede
+        # question is unaffected.
+        if (
+            profile_answer
+            and not field.required
+            and protected_semantic in {"gender", "sex"}
+            and re.search(
+                r"demographic|voluntary|self[\s-]*identif|survey|diversity|equal\s+opportunit|\beeo",
+                normalize_text(f"{field.label} {field.context_text[:1200]}"),
+            )
+        ):
+            ignored_optional.add(field.fingerprint)
+            engine._mark_deliberate_blank(field)
+            print(f"      [PROFILE-FIRST] optional demographic survey left blank: {field.label[:100]}")
+            return None
         if (
             profile_answer
             and field.kind in STRUCTURED_KINDS

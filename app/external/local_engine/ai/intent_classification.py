@@ -751,6 +751,14 @@ def dependency_hint(label: str, context: str = "") -> dict[str, str]:
     # "If so which Long View office?" opens with its condition: it exists only
     # for a Yes above it, and was answered Toronto under a No. Only a label
     # that STARTS with it -- "Any non-compete? If so, describe" is its own parent.
+    # "If you are requesting an accommodation, please provide additional
+    # information" follows "Are you requesting an accommodation?" and exists
+    # only for its Yes. Greenhouse's box got the closing paragraph under a No.
+    if re.match(
+        r"\W*if\s+you\s+(?:are|were|have|had|do|did|require|need|answered\s+yes|selected\s+yes|chose\s+yes)\b",
+        _text(label),
+    ):
+        return {"condition": "PARENT_YES", "effect": "FOLLOWUP_REQUIRED"}
     if re.match(r"\W*(?:if\s+so|falls\s+zutreffend|wenn\s+zutreffend)\b", _text(label)):
         return {"condition": "PARENT_YES", "effect": "FOLLOWUP_REQUIRED"}
     return {}
