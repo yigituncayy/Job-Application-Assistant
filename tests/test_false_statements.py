@@ -438,11 +438,46 @@ def test_overlapping_runs_each_get_a_working_pause_key():
         # advertise a fallback combination it does not actually own.
         for controller, (_, label) in zip(controllers, started):
             if controller._hooked:
-                assert label == "Ctrl+Alt+P", label
+                assert label == "P", label
             assert controller.registered, controller.error
     finally:
         for controller in controllers:
             controller.stop()
+
+
+def test_p_typed_inside_a_word_is_not_the_pause_key():
+    """P is a plain letter. The operator fixes fields during a pause; "Python"
+    typed there must not resume the run under their hands, and a P in a word
+    must not pause it. Only a lone tap - quiet before and after - toggles."""
+    from app.external.manual_pause import ManualPauseController as C
+
+    c = C()
+
+    def key(vk, t, ctrl=False, alt=False, other=False):
+        posted = c._key_event(vk, True, ctrl, alt, other, t)
+        c._key_event(vk, False, False, False, False, t + 0.01)
+        return posted
+
+    H, P = 0x48, C._VK_P
+
+    # "help": the P follows L within typing rhythm -> echo only.
+    assert key(H, 10.0) == 0
+    assert key(P, 10.2) == C._WM_APP_P_ECHO
+    # "up" then space right after: the tap is posted, but the next key
+    # bumps the sequence, so the confirmation never toggles.
+    assert key(P, 20.0) == C._WM_APP_P_TAP
+    seq = c._key_seq
+    key(0x20, 20.1)
+    c._confirm_tap(seq)
+    assert c.paused is False
+    # A lone tap toggles; Shift+P (capital letter) and Ctrl+P do not.
+    assert key(P, 30.0) == C._WM_APP_P_TAP
+    c._confirm_tap(c._key_seq)
+    assert c.paused is True
+    c._paused.clear()
+    assert key(P, 40.0, other=True) == C._WM_APP_P_ECHO
+    assert key(P, 50.0, ctrl=True) == C._WM_APP_P_ECHO
+    assert key(P, 60.0, ctrl=True, alt=True) == C._WM_APP_TOGGLE
 
 
 def test_one_press_is_one_pause_when_both_routes_see_it():

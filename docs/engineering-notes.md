@@ -1432,3 +1432,12 @@ hook, once through its copy in the console a second later, far outside the
 0.45 s debounce. The buffer is drained in one read (one burst, one intent),
 and what waits there right after a hotkey is that press's echo and is
 discarded.
+
+The key is now plain P (the hook), with Ctrl+Alt+P kept as the
+RegisterHotKey backup. RegisterHotKey must never own plain P: it is exclusive
+and would swallow the letter in every window. A plain letter is also typed:
+during a pause the operator writes into fields, and "Python" would resume the
+run under their hands. So P toggles only as a lone tap -- no other key in the
+0.6 s before, none in the 0.45 s after (a sequence number, confirmed on a
+timer), no Ctrl/Alt/Shift/Win. Every P, tap or not, marks the console echo.
+Playwright types over CDP, which never reaches the OS hook.

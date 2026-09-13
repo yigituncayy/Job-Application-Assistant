@@ -100,7 +100,8 @@ class LocalFallbackProcessor:
             print(
                 f"[MANUAL] {self._manual_pause.HOTKEY_LABEL}: "
                 "otomasyonu durdur / devam ettir (tarayıcı odaktayken de "
-                f"çalışır) — yollar: {self._manual_pause.routes()}"
+                "çalışır; yazı yazarken basılan P sayılmaz, tek başına bas) "
+                f"— yollar: {self._manual_pause.routes()}"
             )
         elif self._manual_pause.error:
             print(f"[MANUAL] global pause hotkey unavailable: {self._manual_pause.error}")
@@ -2334,7 +2335,7 @@ class LocalFallbackProcessor:
                 except ManualCheckpoint as exc:
                     checkpoint_code = str(getattr(exc, "code", "manual_required") or "manual_required")
 
-                    # Ctrl+Alt+P was pressed somewhere inside that adapter run
+                    # The pause key was pressed somewhere inside that adapter run
                     # and the operator worked on the page before releasing it.
                     # Every budget below counts "tries that changed nothing",
                     # and a human editing the live DOM is the one thing that

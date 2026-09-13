@@ -137,7 +137,7 @@ def main() -> None:
                             print(f"[PHASE END] {name}: {time.perf_counter()-start:.3f}s", flush=True)
                     return execute
                 sequencer.PHASES = tuple(replace(phase, execute=trace_phase(phase.execute, phase.name)) for phase in sequencer.PHASES)
-            # Ctrl+Alt+P HAS TO WORK HERE TOO. Without the processor's
+            # THE PAUSE KEY (P) HAS TO WORK HERE TOO. Without the processor's
             # cancellation hook the live diagnostic was the one place the
             # pause could not be tested: the key toggled a flag nothing read,
             # so a manual takeover on a real form could only be tried by

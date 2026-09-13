@@ -11,7 +11,7 @@ from .. import obs
 class ManualPauseController:
     """Process-wide manual takeover switch for the live browser.
 
-    ``Ctrl+Alt+P`` is intentionally separate from the existing ``Ctrl+C``
+    ``P`` (a lone tap, see ``_key_event``) is intentionally separate from the existing ``Ctrl+C``
     current-job cancellation path.  The listener never calls Playwright from
     its background thread; it only toggles a threading.Event.  The owning
     Playwright thread blocks at its normal cancellation checkpoints and, after
@@ -21,16 +21,17 @@ class ManualPauseController:
     THREE INDEPENDENT INPUT ROUTES, because a pause key that sometimes does
     nothing is worse than no pause key at all:
 
-    1. ``RegisterHotKey`` -- cheap and precise, but EXCLUSIVE per combination
-       across the whole session.  A previous run of this bot that is still
-       alive owns it, and every later "press Ctrl+Alt+P" line is then a lie.
-       Measured: a run that printed "global pause hotkey unavailable" had a
-       dead pause key for its entire lifetime.
-    2. ``WH_KEYBOARD_LL`` -- a low level keyboard hook.  NOT exclusive: it
-       sees Ctrl+Alt+P even while another process owns the hotkey, so route 1
-       failing no longer disables the feature.  The callback does the minimum
-       legal amount of work (post one message to its own thread) because
-       Windows silently uninstalls a hook that is slow.
+    1. ``RegisterHotKey`` -- backup only, for Ctrl+Alt+P.  EXCLUSIVE per
+       combination, so it can never own plain P (that would eat the letter in
+       every window) and a sibling run may already own the combination.
+    2. ``WH_KEYBOARD_LL`` -- a low level keyboard hook, the real route.  NOT
+       exclusive, and it passes every key on untouched.  A P counts only as a
+       LONE tap: no other key in the ``_TAP_QUIET_BEFORE_S`` before it or the
+       ``_TAP_QUIET_AFTER_S`` after it, no Ctrl/Alt/Shift/Win.  Otherwise the
+       operator typing "Python" into a field during a pause resumed the run
+       under their hands.  Ctrl+Alt+P still toggles at once.  The callback does
+       the minimum legal amount of work (post one message to its own thread)
+       because Windows silently uninstalls a hook that is slow.
     3. Any key in this console window -- the last line of defence, and unlike
        before it can PAUSE as well as resume.
 
@@ -40,7 +41,7 @@ class ManualPauseController:
 
     HOTKEY_LABEL = "Ctrl+Alt+P"
 
-    #: Every combination RegisterHotKey will try, in order.
+    #: Every combination RegisterHotKey will try, in order. Never plain P.
     _HOTKEY_CANDIDATES: tuple[tuple[str, int, int, str], ...] = (
         ("Ctrl+Alt+P", 0x6A94, 0x0003, "P"),
         ("Ctrl+Alt+O", 0x6A95, 0x0003, "O"),
@@ -54,6 +55,8 @@ class ManualPauseController:
     _WM_QUIT = 0x0012
     _WM_TIMER = 0x0113
     _WM_APP_TOGGLE = 0x8001  # WM_APP + 1, posted by the low level hook
+    _WM_APP_P_TAP = 0x8002  # a lone P; confirmed if no key follows it
+    _WM_APP_P_ECHO = 0x8003  # a P inside typing; only marks the console echo
     _MOD_ALT = 0x0001
     _MOD_CONTROL = 0x0002
     _MOD_NOREPEAT = 0x4000
@@ -66,6 +69,18 @@ class ManualPauseController:
     _VK_CONTROL = 0x11
     _VK_MENU = 0x12
     _VK_P = 0x50
+    _VK_SHIFT = 0x10
+    _VK_LWIN = 0x5B
+    _VK_RWIN = 0x5C
+    #: Shift/Ctrl/Alt (both sides), Win, CapsLock: holding them is not typing.
+    _MODIFIER_VKS = frozenset(
+        (0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5)
+    )
+
+    #: A P is a command only when the keyboard was quiet this long before it
+    #: and stays quiet this long after it. Typing rhythm is ~100-300 ms.
+    _TAP_QUIET_BEFORE_S = 0.6
+    _TAP_QUIET_AFTER_S = 0.45
 
     #: One physical press can reach us twice (hotkey + hook). Anything closer
     #: together than this is the same press, not two.
@@ -118,6 +133,10 @@ class ManualPauseController:
         #: RegisterHotKey.  Without this, holding the combination for a second
         #: paused and resumed over and over.
         self._p_down = False
+        #: Bumped on every non-modifier keydown; a pending tap is confirmed
+        #: only if it is still the last key.
+        self._key_seq = 0
+        self._last_key_at = 0.0
         #: Printed once per pause when an echo/repeat is refused.
         self._ignored_logged = False
 
@@ -222,7 +241,10 @@ class ManualPauseController:
                 self._ignored_logged = False
                 paused = True
         if paused:
-            how = self.HOTKEY_LABEL if self.registered else "bu pencerede P"
+            if self._hooked:
+                how = "tek basina P (yazi arasindaki P sayilmaz)"
+            else:
+                how = self.HOTKEY_LABEL if self.registered else "bu pencerede P"
             print(
                 f"\n[MANUAL-PAUSE] DURDURMA ISTENDI ({source}). Motor uzun bir "
                 "isin ortasindaysa ilk guvenli noktada duracak; devam etmek "
@@ -238,11 +260,8 @@ class ManualPauseController:
     def _trigger(self, source: str) -> None:
         """One physical keypress, from whichever route saw it first."""
         now = time.monotonic()
-        if source == "hotkey":
-            # The same press may have landed in this console too, where it
-            # waits for the automation thread's next checkpoint.
-            self._last_hotkey_at = now
-            self._hotkey_echo.set()
+        if source != "console":
+            self._mark_global_press(now)
         if now - self._last_trigger < self._DEBOUNCE_S:
             return
         if self._paused.is_set() and now - self._requested_at < self._MIN_PAUSE_S:
@@ -258,6 +277,48 @@ class ManualPauseController:
             return
         self._last_trigger = now
         self.toggle(source)
+
+    def _mark_global_press(self, now: float | None = None) -> None:
+        """A global route saw P; its copy may also wait in this console."""
+        self._last_hotkey_at = time.monotonic() if now is None else now
+        self._hotkey_echo.set()
+
+    def _key_event(
+        self, vk: int, down: bool, ctrl: bool, alt: bool, other_mod: bool, now: float
+    ) -> int:
+        """Classify one keystroke seen by the hook: the message to post, or 0.
+
+        Runs inside the low level hook, so it only compares numbers.
+        """
+        if vk in self._MODIFIER_VKS:
+            return 0
+        if not down:
+            if vk == self._VK_P:
+                self._p_down = False
+            return 0
+        if vk == self._VK_P and self._p_down:
+            return 0  # auto-repeat of a held P is not a second press
+        previous = self._last_key_at
+        self._last_key_at = now
+        self._key_seq += 1
+        if vk != self._VK_P:
+            return 0
+        self._p_down = True
+        if ctrl and alt:
+            return self._WM_APP_TOGGLE
+        if ctrl or alt or other_mod or now - previous < self._TAP_QUIET_BEFORE_S:
+            return self._WM_APP_P_ECHO
+        return self._WM_APP_P_TAP
+
+    def _confirm_tap(self, seq: int) -> None:
+        """A lone P becomes a toggle only if nothing was typed after it."""
+        if self._key_seq == seq and not self._stop.is_set():
+            self._trigger("P")
+
+    def _schedule_tap(self, seq: int) -> None:
+        timer = threading.Timer(self._TAP_QUIET_AFTER_S, self._confirm_tap, args=(seq,))
+        timer.daemon = True
+        timer.start()
 
     def acknowledge(self, where: str = "") -> bool:
         """The automation thread has actually reached a stop point.
@@ -413,6 +474,12 @@ class ManualPauseController:
         get_async.restype = ctypes.c_short
         thread_id = self._thread_id
         post = user32.PostThreadMessageW
+        monotonic = time.monotonic
+        down_messages = (self._WM_KEYDOWN, self._WM_SYSKEYDOWN)
+        up_messages = (self._WM_KEYUP, self._WM_SYSKEYUP)
+
+        def held(vk: int) -> bool:
+            return bool(get_async(vk) & 0x8000)
 
         def _proc(n_code: int, w_param: int, l_param: int) -> int:
             # Windows removes a low level hook that takes too long, so this
@@ -420,23 +487,27 @@ class ManualPauseController:
             try:
                 if n_code == 0:
                     message = int(w_param)
-                    data = ctypes.cast(
-                        l_param, ctypes.POINTER(KBDLLHOOKSTRUCT)
-                    ).contents
-                    if int(data.vkCode) == self._VK_P:
-                        if message in (self._WM_KEYUP, self._WM_SYSKEYUP):
-                            self._p_down = False
-                        elif message in (self._WM_KEYDOWN, self._WM_SYSKEYDOWN):
-                            # Auto-repeat of a held key is not a second press.
-                            if self._p_down:
-                                return user32.CallNextHookEx(
-                                    None, n_code, w_param, l_param
-                                )
-                            self._p_down = True
-                            if (get_async(self._VK_CONTROL) & 0x8000) and (
-                                get_async(self._VK_MENU) & 0x8000
-                            ):
-                                post(thread_id, self._WM_APP_TOGGLE, 0, 0)
+                    if message in down_messages or message in up_messages:
+                        vk = int(
+                            ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT))
+                            .contents.vkCode
+                        )
+                        is_p_down = vk == self._VK_P and message in down_messages
+                        post_code = self._key_event(
+                            vk,
+                            message in down_messages,
+                            is_p_down and held(self._VK_CONTROL),
+                            is_p_down and held(self._VK_MENU),
+                            is_p_down
+                            and (
+                                held(self._VK_SHIFT)
+                                or held(self._VK_LWIN)
+                                or held(self._VK_RWIN)
+                            ),
+                            monotonic(),
+                        )
+                        if post_code:
+                            post(thread_id, post_code, self._key_seq, 0)
             except Exception:
                 pass
             return user32.CallNextHookEx(None, n_code, w_param, l_param)
@@ -451,7 +522,7 @@ class ManualPauseController:
         if handle:
             self._hook_handle = handle
             self._hooked = True
-            self.HOTKEY_LABEL = "Ctrl+Alt+P"
+            self.HOTKEY_LABEL = "P"
         else:
             self._hook_proc = None
             obs.swallowed(
@@ -489,7 +560,7 @@ class ManualPauseController:
                 print(
                     "[MANUAL] RegisterHotKey busy ("
                     + ", ".join(taken)
-                    + "); Ctrl+Alt+P dusuk seviye klavye kancasiyla calisiyor."
+                    + "); P tusu dusuk seviye klavye kancasiyla calisiyor."
                 )
             self._ready.set()
 
@@ -508,6 +579,11 @@ class ManualPauseController:
                     self._trigger("hotkey")
                 elif code == self._WM_APP_TOGGLE:
                     self._trigger("hotkey")
+                elif code == self._WM_APP_P_TAP:
+                    self._mark_global_press()
+                    self._schedule_tap(int(message.wParam))
+                elif code == self._WM_APP_P_ECHO:
+                    self._mark_global_press()
                 elif code == self._WM_TIMER:
                     self.warn_if_slow()
                     if not self._registered:

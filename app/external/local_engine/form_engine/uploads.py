@@ -25,6 +25,34 @@ from .constants import FormEngineConstants
 class FileUploadMixin(FormEngineConstants):
     """Document slots, accepted formats and upload receipts."""
 
+    def _finish_image_crop(self) -> None:
+        """Accept an upload's default crop, only inside its active crop modal."""
+        for _ in range(4):
+            self._check_cancelled()
+            self.page.wait_for_timeout(150)
+            marked = eval_deep(self._scope, r"""() => {
+              const ns=window.__EAA, root=ns.surface();
+              if(!root || !ns.deepQueryWithin(root,'.jcrop-holder,.cropper-container').length) return false;
+              const candidates=ns.deepQueryWithin(root,'button,a,[role="button"],input[type="button"]')
+                .filter(el=>{
+                  const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                  const text=String(el.innerText||el.value||'').trim();
+                  return r.width>0&&r.height>0&&s.visibility!=='hidden'&&!el.disabled
+                    && /^(?:save|salva|speichern|enregistrer|guardar|kaydet|crop|apply)$/i.test(text);
+                });
+              if(candidates.length!==1) return false;
+              candidates[0].setAttribute('data-eaa-crop-confirm','1');
+              return true;
+            }""", default=False)
+            if not marked:
+                continue
+            confirm = self._scope.locator('[data-eaa-crop-confirm="1"]')
+            confirm.click(timeout=2000, no_wait_after=True)
+            self.page.wait_for_timeout(120)
+            self._scope.evaluate("()=>new Promise(r=>{requestAnimationFrame(r);setTimeout(r,100)})")
+            confirm.wait_for(state="hidden", timeout=2000)
+            return
+
     @staticmethod
     def _file_error_is_blocking(field: DetectedField) -> bool:
         error = normalize_text(str(field.error or ""))
