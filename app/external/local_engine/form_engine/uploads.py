@@ -393,7 +393,25 @@ class FileUploadMixin(FormEngineConstants):
         "resume": r"(resume|curriculum vitae|lebenslauf|ozgecmis|ozgecmis|\bcv\b)",
         "cover": r"(cover letter|motivation letter|anschreiben|motivationsschreiben|"
                  r"lettre de motivation|on yaz)",
+        # The cover letter's home on a form that has no slot named for it:
+        # Karwendel's SuccessFactors page offers "Lebenslauf hochladen" and
+        # "Zusätzliche Dokumente anhängen", nothing else.
+        "attachment": r"((additional|supporting|other|further|weitere|zus(ä|a)tzliche|sonstige|autres|"
+                      r"otros|altri|overige|aanvullende) (documents?|files?|attachments?|dokumente|"
+                      r"unterlagen|anh(ä|a)nge|dateien|pi(è|e)ces|documentos|documenti|documenten))",
     }
+
+    #: A card is an upload control when it says so, in the page's language.
+    #: The German SuccessFactors card reads "Lebenslauf hochladen · Öffnet ein
+    #: Dialogfeld" and matched none of the English verbs, so neither document
+    #: was attached and the form was filled with an empty CV slot at the top.
+    _ATTACH_VERB_RX = (
+        r"(upload|attach|choose|browse|add file|select|drag|drop|opens a dialog"
+        r"|hochladen|anh(ä|a)ngen|hinzuf(ü|u)gen|ausw(ä|a)hlen|durchsuchen|dialogfeld"
+        r"|t(é|e)l(é|e)(charger|verser)|joindre|ajouter|parcourir|importer"
+        r"|subir|adjuntar|cargar|caricare|allegare|sfoglia|uploaden|toevoegen|bijvoegen"
+        r"|y(ü|u)kle|dosya se(ç|c))"
+    )
 
     def _upload_through_attachment_card(self, slot: str, path: Path) -> bool:
         """Open an upload card that has no file input until it is clicked.
@@ -413,7 +431,12 @@ class FileUploadMixin(FormEngineConstants):
         wanted = self._ATTACHMENT_SLOT_RX.get(slot)
         if not wanted or not path.exists():
             return False
-        other = self._ATTACHMENT_SLOT_RX["cover" if slot == "resume" else "resume"]
+        other = {
+            "resume": self._ATTACHMENT_SLOT_RX["cover"],
+            "cover": self._ATTACHMENT_SLOT_RX["resume"],
+        }.get(slot) or (
+            self._ATTACHMENT_SLOT_RX["resume"] + "|" + self._ATTACHMENT_SLOT_RX["cover"]
+        )
         try:
             triggers = self._scope.evaluate(
                 r"""
@@ -427,7 +450,7 @@ class FileUploadMixin(FormEngineConstants):
                   };
                   const wanted=new RegExp(cfg.wanted,'i');
                   const other=new RegExp(cfg.other,'i');
-                  const verb=/(upload|attach|choose|browse|add file|select|drag|drop|opens a dialog)/i;
+                  const verb=new RegExp(cfg.verb,'i');
                   // The accessible name of an icon lives somewhere else.
                   const named=el=>{
                     const ids=(el.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean);
@@ -477,7 +500,7 @@ class FileUploadMixin(FormEngineConstants):
                   return out.sort((a,b)=>Number(b.acts)-Number(a.acts));
                 }
                 """,
-                {"wanted": wanted, "other": other},
+                {"wanted": wanted, "other": other, "verb": self._ATTACH_VERB_RX},
             ) or []
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_upload_through_attachment_card.scan")
@@ -616,7 +639,10 @@ class FileUploadMixin(FormEngineConstants):
             if self._resume_upload_persisted_anywhere(document.name):
                 self._file_upload_receipts[slot] = document.name
                 continue
-            if self._upload_through_attachment_card(slot, document):
+            if self._upload_through_attachment_card(slot, document) or (
+                slot == "cover"
+                and self._upload_through_attachment_card("attachment", document)
+            ):
                 self._file_upload_receipts[slot] = document.name
                 uploaded += 1
         return uploaded

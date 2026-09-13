@@ -17,6 +17,7 @@ from .form_contract import (
     FIELD_SYSTEM_PROMPT,
     compact_json,
     leaked_evidence_key,
+    prose_box_brief,
     provider_identity,
     scalar_answer,
 )
@@ -229,29 +230,15 @@ class FieldAnswerMixin:
         # employer. The Easy Apply engine already tells its model that such a
         # box wants 4-8 sentences; the external engine never did, and its
         # prompt is separate on purpose.
-        if professional_free_text:
-            system = system + (
-                " THIS BOX WANTS A PARAGRAPH: write 4-8 sentences in the "
-                "applicant's own voice, first person, concrete and specific. "
-                "Say what the applicant wants from THIS role and this company "
-                "by name, name the systems and tools the supplied profile "
-                "actually lists, and ground every claim in that profile. A "
-                "single generic sentence, or one that would read the same for "
-                "any other employer, is a WRONG answer here. If the question "
-                "also asks a yes/no, open with it in a full sentence and spend "
-                "the rest on the detail. Respect any word limit the question "
-                "states. Never answer such a box with manual_required: the "
-                "supplied profile always contains enough to write from."
-            )
-        elif explanation_box:
-            system = system + (
-                " THIS BOX ASKED FOR AN EXPLANATION: a bare Yes, No or number "
-                "is an incomplete answer here. Write 2-4 first-person "
-                "sentences - the position in a full sentence first, then the "
-                "reason and the concrete detail behind it, from the supplied "
-                "profile. Answer every part of a compound question, and let "
-                "its MAIN clause decide what Yes and No mean. Never "
-                "manual_required."
+        # The move (Istanbul -> the job's city, visa) is said in the same
+        # breath: see prose_box_brief.
+        if professional_free_text or explanation_box:
+            system = system + prose_box_brief(
+                known_facts, applicant_context, job_context,
+                paragraph=professional_free_text,
+            ) + (
+                " If the question also asks a yes/no, open with it in a full "
+                "sentence and spend the rest on the detail."
             )
 
         def _field_messages(model_id: str) -> list[dict[str, str]]:
@@ -291,8 +278,12 @@ class FieldAnswerMixin:
                     if (not relaxed and effective.response_mode == "strict_json_schema")
                     else None
                 ),
+                # A 6-9 sentence paragraph plus a reasoning route's thinking
+                # does not fit in 700; Groq refuses more than ~1000 outright.
                 max_tokens=completion_budget(
-                    effective, 1000 if role in {"gemini", "gemini_lite"} else 700
+                    effective,
+                    1000 if professional_free_text
+                    else 1000 if role in {"gemini", "gemini_lite"} else 700,
                 ),
                 has_image=False,
                 time_budget_seconds=remaining,
@@ -568,6 +559,10 @@ class FieldAnswerMixin:
             forced = self._force_free_text_answer(
                 payload, job_key, cache_signature, host=host, ats=ats,
                 roles=manual_roles[:1], deadline=cascade_deadline,
+                brief=prose_box_brief(
+                    known_facts, applicant_context, job_context,
+                    paragraph=str(getattr(field, "kind", "") or "").casefold() == "textarea",
+                ),
             )
             if forced:
                 return forced
@@ -862,6 +857,7 @@ class FieldAnswerMixin:
         deadline: float,
         host: str = "",
         ats: str = "",
+        brief: str = "",
     ) -> str | None:
         """Modelden zorunlu bir serbest metin cevabı al.
 
@@ -896,9 +892,10 @@ class FieldAnswerMixin:
             + ANSWERING_DOCTRINE +
             "The job location/country is never a language instruction. Infer language only from this question and its live form context; an English question always gets an English answer, including jobs located in Türkiye. "
             "Write in the language of the question. Be concrete and specific to this "
-            "role, first person, 2-5 sentences unless the question implies otherwise. "
+            "role, first person. "
             "No greeting, no signature, no placeholders like [Name]. "
             "Return only the JSON object."
+            + brief
         )
         factory = self._provider_factory()
         # A changed prompt may repair an over-cautious manual decision. It
@@ -923,7 +920,7 @@ class FieldAnswerMixin:
                     ],
                     difficult=(role in DIFFICULT_ROLES),
                     json_schema=schema if model.response_mode == "strict_json_schema" else None,
-                    max_tokens=700,
+                    max_tokens=completion_budget(model, 1000 if "PARAGRAPH" in brief else 700),
                     has_image=False,
                     time_budget_seconds=remaining,
                 )

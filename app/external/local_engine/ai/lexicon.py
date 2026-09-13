@@ -451,20 +451,6 @@ _GERMAN_CANNED: dict[str, str] = {
     "n a": "Entfällt",
     "english": "Englisch",
     "german": "Deutsch",
-    (
-        "i am an it infrastructure and support professional with hands on experience "
-        "in windows and linux server administration active directory microsoft 365 "
-        "and azure virtualization networking backup and recovery and end user support "
-        "i am available to start immediately and open to relocating within europe "
-        "thank you for considering my application"
-    ): (
-        "Ich bin IT-Infrastruktur- und Support-Spezialist mit praktischer Erfahrung "
-        "in der Administration von Windows- und Linux-Servern, Active Directory, "
-        "Microsoft 365 und Azure, Virtualisierung, Netzwerken, Backup und Recovery "
-        "sowie im Endanwender-Support. Ich bin ab sofort verfügbar und offen für "
-        "einen Umzug innerhalb Europas. Vielen Dank für die Berücksichtigung "
-        "meiner Bewerbung."
-    ),
 }
 
 

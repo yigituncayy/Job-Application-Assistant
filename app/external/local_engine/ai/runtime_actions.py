@@ -10,7 +10,8 @@ from typing import Any
 from .cascade import RELAXED_GATE_ROLES, TEXT_CASCADE_ROLES
 from .observer import sanitize_known_facts
 from .provider import ProviderBadRequest, ProviderError, ProviderInvalidResponse
-from .form_contract import FORM_SYSTEM_PROMPT, compact_json, grounding_references, leaked_evidence_key, provider_identity, scalar_answer
+from .form_contract import FORM_SYSTEM_PROMPT, compact_json, grounding_references, leaked_evidence_key, prose_box_brief, provider_identity, scalar_answer
+from .intent_classification import asks_for_detail
 from .prompts import coerce_confidence
 from .types import ModelUsage
 from .form_agent_v2 import action_compatible, classify_intent, policy_action, semantic_compatible
@@ -235,6 +236,24 @@ class FieldActionMixin:
             },
         }
         system = FORM_SYSTEM_PROMPT
+        # A prose box on the form agent got no length rule at all: "Genauere
+        # Informationen" came back as two generic sentences with no word about
+        # Istanbul, the move or the visa. The brief goes last, after the
+        # stable prefix, and into the compact prompt too.
+        field_kind = str(getattr(field, "kind", "") or "").casefold()
+        prose_brief = ""
+        if not live_options and (
+            field_kind in {"textarea", "contenteditable"}
+            or (
+                field_kind in {"text", ""}
+                and asks_for_detail(str(getattr(field, "label", "") or ""))
+            )
+        ):
+            prose_brief = prose_box_brief(
+                facts, applicant, job,
+                paragraph=field_kind in {"textarea", "contenteditable"},
+            )
+            system = system + prose_brief
 
         factory = self._provider_factory()
         saved_chars = max(0, prepared.full_payload_chars - prepared.payload_chars)
@@ -266,7 +285,7 @@ class FieldActionMixin:
                 payload, role, force=oversized
             )
             provider_system = (
-                compact_form_system_prompt() if use_compact else system
+                compact_form_system_prompt() + prose_brief if use_compact else system
             )
             user_payload = compact_json(provider_payload)
             # Logged for every attempt, compacted or not: this is the last
@@ -312,7 +331,11 @@ class FieldActionMixin:
                     # matches the schema) and a JSON-mode route returns a
                     # truncated object. Both were observed on one German
                     # "tell us about yourself" textarea.
-                    1100 if str(getattr(field, "kind", "") or "").casefold()
+                    # Not higher: Groq's qwen answers anything above 1000 with 429
+                    # "Request too large ... output tokens per minute: Limit
+                    # 1000" and the route is benched for 60s. A 200-word
+                    # paragraph is ~300 tokens.
+                    1000 if str(getattr(field, "kind", "") or "").casefold()
                     in {"textarea", "contenteditable"}
                     else 800 if role in {"gemini", "gemini_lite"}
                     # This was 400, on the belief that Groq charges the

@@ -1280,27 +1280,11 @@ class PhoneNumberMixin(FormEngineConstants):
             except Exception:
                 continue
 
-            # Prefer the widget's search box. Between-style forms expose exactly
-            # this ("Search by country..."), which turns a 200-option crawl into
-            # two tiny DOM operations.
-            try:
-                search = scope.locator(
-                    'input[placeholder*="country" i], '
-                    'input[aria-label*="country" i], '
-                    'input[placeholder*="search" i][role!="combobox"]'
-                )
-                for i in range(min(search.count(), 8)):
-                    box = search.nth(i)
-                    try:
-                        if not box.is_visible():
-                            continue
-                        box.fill("Turkey")
-                        self.page.wait_for_timeout(70)
-                        break
-                    except Exception:
-                        continue
-            except Exception as _obs_exc:
-                obs.swallowed(_obs_exc, "_ensure_phone_country_selector")
+            # There was a "type Turkey into the widget's search box" step here.
+            # Its selector ('[role!="combobox"]') is not CSS, so it raised on
+            # every page and never typed anything; as written it would also
+            # have typed into any page-wide "Search..." or Country box. Removed
+            # rather than revived.
 
             # One-pass option click, with a tiny virtual-list fallback.
             for _ in range(4):
