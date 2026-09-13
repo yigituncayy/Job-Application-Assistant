@@ -233,12 +233,22 @@ class AutocompleteMixin(FormEngineConstants):
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_type_search_term.select_all")
 
+        # Never append a new country spelling to an uncleared previous query.
+        # A replaced/readonly control must fail this attempt, not keep typing.
+        try:
+            target.fill("", timeout=900)
+            if target.input_value(timeout=900):
+                return False
+        except Exception:
+            return False
+
         head, tail = self._split_search_term(term)
         if head:
             try:
                 target.fill(head, timeout=900)
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_type_search_term.head")
+                return False
         if not self._type_keystrokes(target, tail):
             self._restore_search_text(target, term)
             return False
@@ -379,7 +389,8 @@ class AutocompleteMixin(FormEngineConstants):
                 break
             if index:
                 print(f"      [AUTOCOMPLETE] {field.label[:60]}: '{term}' ile yeniden aranıyor")
-            self._type_search_term(target, field, term)
+            if not self._type_search_term(target, field, term):
+                return False
 
             # A widget that advertises a popup is worth waiting on; one that
             # advertises nothing is only here because its LABEL says "city".

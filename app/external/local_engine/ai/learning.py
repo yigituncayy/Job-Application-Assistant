@@ -246,6 +246,7 @@ class LearningEngine:
         intent_candidate: dict[str, Any] | None = None,
         option_candidate: dict[str, Any] | None = None,
         override_candidate: dict[str, Any] | None = None,
+        override_reuse_context: dict[str, Any] | None = None,
         had_validation_error: bool = False,
     ) -> LearningOutcome:
         outcome = LearningOutcome(incident_id=record.incident_id)
@@ -283,7 +284,7 @@ class LearningEngine:
             elif prevention is PreventionKind.ATS_RULE:
                 self._learn_repair(outcome, record, repair_plan, ats_scoped=True)
             elif prevention is PreventionKind.ANSWER_OVERRIDE:
-                self._learn_override(outcome, record, override_candidate)
+                self._learn_override(outcome, record, override_candidate, override_reuse_context)
             elif prevention is PreventionKind.CODE_PATCH_CANDIDATE:
                 # Stage 5 territory: RECORD only. No planner, no diff, no edit.
                 self._record_patch_candidate(outcome, record, root_cause)
@@ -393,15 +394,13 @@ class LearningEngine:
         outcome: LearningOutcome,
         record: IncidentRecord,
         candidate: dict[str, Any] | None,
+        reuse_context: dict[str, Any] | None = None,
     ) -> None:
         if not self.answer_overrides or not candidate:
             outcome.notes.append("no override candidate")
             return
         override_id = str(candidate.get("override_id") or "")
-        if override_id:
-            # Created pending earlier in the flow; runtime evidence promotes it.
-            self.memory.set_override_status(override_id, RuleStatus.VERIFIED)
-        else:
+        if not override_id:
             override_id = self.memory.propose_override(
                 canonical_question_key=str(
                     candidate.get("canonical_question_key") or ""
@@ -415,8 +414,14 @@ class LearningEngine:
                 confidence=float(candidate.get("confidence") or 0.0),
                 source_incident_id=record.incident_id,
             )
-            self.memory.set_override_status(override_id, RuleStatus.VERIFIED)
         outcome.override_id = override_id
+        if not self.memory.verify_override(
+            override_id, source_incident_id=record.incident_id,
+            host=record.host, ats=record.ats, reuse_context=reuse_context,
+        ):
+            outcome.notes.append("override not promoted: current provenance and incident scope required")
+            self.log("[LEARN] answer override not promoted: provenance/scope check failed")
+            return
         self.log(f"[LEARN] answer override verified for {record.host}")
 
     def _record_patch_candidate(

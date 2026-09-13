@@ -28,6 +28,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Protocol, runtime_checkable
 
 from .config import ModelConfig
+from .session_health import rate_limited_for_run, remember_rate_limit
 from .... import obs
 
 
@@ -560,6 +561,7 @@ class OpenAICompatibleProvider:
         if wait <= 0:
             wait = self.default_rate_limit_cooldown_seconds
         wait = min(wait, self.max_rate_limit_cooldown_seconds)
+        remember_rate_limit(self.config, wait)
         key = self._cooldown_key
         if key:
             until = self._monotonic() + wait
@@ -777,6 +779,11 @@ class OpenAICompatibleProvider:
             if cancel_event is not None and cancel_event.is_set():
                 raise ProviderCancelled("completion cancelled")
         check_cancelled()
+        if self.shared_rate_limit_cooldown and rate_limited_for_run(self.config):
+            raise ProviderRateLimited(
+                f"provider disabled for this run after rate limit: {self.config.name}",
+                retry_after_seconds=0, attempts=0, retries=0, from_cooldown=True,
+            )
         remaining, cooldown_kind = self._cooldown_state()
         if remaining > 0:
             if cooldown_kind == "outage":

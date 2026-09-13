@@ -6,6 +6,8 @@ unchanged; only their address is new.
 
 from __future__ import annotations
 
+from ..utils import german_profile_name_kind
+
 from .... import obs
 from ..models import DetectedField
 from ..utils import looks_like_country_option_list
@@ -1057,6 +1059,9 @@ class FieldExtractionMixin(FormEngineConstants):
         hint = re.sub(r"([a-z])([A-Z])", r"\1 \2", hint)
         hint_n = normalize_text(hint)
         raw_n = normalize_text(raw)
+        german_name = german_profile_name_kind(raw)
+        if german_name:
+            return {"full_name": "Full Name", "first_name": "First Name", "last_name": "Last Name"}[german_name]
         error_text = re.sub(r"\s+", " ", error or "").strip()
 
         # Browser/server validation can name the exact field even when the
@@ -1154,6 +1159,10 @@ class FieldExtractionMixin(FormEngineConstants):
                 raw,
             )
         )
+        if explicit_question and kind in {"select", "combobox", "radio", "checkbox_group"}:
+            # Choice questions about Email/Phone are not identity inputs.
+            # The visible question must also survive long consent boilerplate.
+            return raw
         weak_location_markers = {
             "Province / State": ("province", "state", "region"),
             "City": ("city", "town"),

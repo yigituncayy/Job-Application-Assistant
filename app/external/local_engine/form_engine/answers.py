@@ -6,6 +6,8 @@ unchanged; only their address is new.
 
 from __future__ import annotations
 
+from ..utils import german_profile_name_kind
+
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
 from ..ai.form_agent_v2 import employment_card_context, looks_like_salutation_options
@@ -659,7 +661,10 @@ class AnswerSelectionMixin(FormEngineConstants):
             return ""
         kind = str(getattr(field, "kind", "") or "").casefold()
         if (
-            kind in {"checkbox", "checkbox_group", "radio"}
+            (kind in {"checkbox", "checkbox_group", "radio"}
+             or (kind in {"select", "combobox"} and re.match(
+                 r"\s*(?:would|do|does|are|is|have|has|can|will)\b", str(field.label or ""), re.I
+             )))
             and semantic in FormEngineConstants._TEXT_ONLY_PROFILE_FACTS
         ):
             return ""
@@ -695,6 +700,9 @@ class AnswerSelectionMixin(FormEngineConstants):
         learned answer.  The classifier deliberately prefers input type and the
         field's own label over broad surrounding section text.
         """
+        german_name = german_profile_name_kind(field.label)
+        if german_name:
+            return german_name
         label = normalize_text(field.label)
         context = normalize_text(field.context_text[:260])
         hint = f"{label} {context}".strip()

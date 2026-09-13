@@ -1,5 +1,6 @@
 """FieldAction responsibilities of RecoveryCoordinator."""
 from __future__ import annotations
+from .session_health import rate_limited_for_run
 
 import json
 import hashlib
@@ -350,6 +351,8 @@ class FieldActionMixin:
             if not route:
                 continue
             model = self.config.model_for(role)
+            if self._transport is None and rate_limited_for_run(model):
+                continue
             if model is None:
                 continue
             if "replace_me" in str(getattr(model, "model", "") or "").casefold():

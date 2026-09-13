@@ -325,7 +325,9 @@ class FieldWriterMixin(FormEngineConstants):
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_fill_textual")
         self.page.wait_for_timeout(80)
-        target.evaluate("el => new Promise(resolve => requestAnimationFrame(() => resolve(true)))")
+        # Blur may replace the input. Waiting on its old locator turns an
+        # accepted write into a detached-node failure and triggers another write.
+        self._scope.evaluate("() => new Promise(resolve => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(true), 100); })")
 
     @staticmethod
     def _normalize_date(

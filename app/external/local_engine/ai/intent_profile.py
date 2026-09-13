@@ -1,6 +1,8 @@
 """Recognize authoritative identity and contact fields."""
 from __future__ import annotations
 
+from ..utils import german_profile_name_kind
+
 import re
 from .intent_history import (
     refers_to_prior_employment,
@@ -20,6 +22,9 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     boundary that prevents a nearby question such as ``Visa Sponsorship`` from
     turning First Name / Email / Phone into a legal yes/no field.
     """
+    german_name = german_profile_name_kind(label)
+    if german_name:
+        return "PROFILE_" + german_name.upper()
     own = _strip_required_decoration(normalize_text(label))
     k = str(kind or "").casefold()
     # An identity field the applicant can answer, or a detail only a returning

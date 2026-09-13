@@ -10,7 +10,7 @@ from .constants import FormEngineConstants
 
 
 class WriteRecoveryMixin(FormEngineConstants):
-    def _reassert_damaged_answers(self, current_key: str) -> int:
+    def _reassert_damaged_answers(self, current_key: str, *, fields: list[DetectedField] | None = None) -> int:
         """Undo collateral damage a write did to an already-correct field.
 
         The phone guard was this idea applied to one widget: choosing a country
@@ -36,10 +36,11 @@ class WriteRecoveryMixin(FormEngineConstants):
         completed = getattr(self, "_completed_operations", None)
         if not completed:
             return 0
-        try:
-            fields = self.extract_fields()
-        except Exception:  # noqa: BLE001 - repair is best-effort
-            return 0
+        if fields is None:
+            try:
+                fields = self.extract_fields()
+            except Exception:  # noqa: BLE001 - repair is best-effort
+                return 0
 
         restored = 0
         for field in fields:
@@ -278,6 +279,25 @@ class WriteRecoveryMixin(FormEngineConstants):
             """
         )
 
+    def _wait_for_field_commit(self, field: DetectedField, answer: str) -> bool:
+        """Observe delayed validation before spending another write attempt.
+
+        Fast controls return on the first read. Slow controlled inputs receive
+        up to 650ms additional settling; no full-form extraction or fill here.
+        """
+        for delay in (0, 100, 200, 350):
+            self._check_cancelled()
+            if delay:
+                self.page.wait_for_timeout(delay)
+                self._scope.evaluate(
+                    "() => new Promise(resolve => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(true), 100); })"
+                )
+            if self._live_field_matches(field, answer):
+                if delay:
+                    obs.event("field.delayed_commit", kind=field.kind, field=field.key)
+                return True
+        return False
+
     def _fill_field_with_recovery(self, field: DetectedField, answer: str) -> None:
         """Attempt to fill+verify a field, retrying once with a fresh DOM read
         and a more conservative fallback strategy before giving up.
@@ -295,6 +315,10 @@ class WriteRecoveryMixin(FormEngineConstants):
             try:
                 target_field = field
                 if attempt > 0:
+                    # A failed blur or stale locator can follow a successful
+                    # write. Observe it before refreshing/clearing the control.
+                    if self._wait_for_field_commit(field, str(answer)):
+                        return
                     # Re-read the field fresh: the DOM may have shifted, or a
                     # dependent control may have appeared/disappeared.
                     refreshed = self._verify_field(field)
@@ -365,7 +389,7 @@ class WriteRecoveryMixin(FormEngineConstants):
                 # changed. V46 incorrectly relied on a complete form re-extract
                 # here, so a React wrapper rerender could report the old empty
                 # value even while the browser visibly contained Yigit/email/etc.
-                if self._live_field_matches(target_field, str(answer)):
+                if self._wait_for_field_commit(target_field, str(answer)):
                     return
 
                 if target_field.kind in {
@@ -395,6 +419,11 @@ class WriteRecoveryMixin(FormEngineConstants):
                 # mismatch, validation rejection, etc.) must be contained here
                 # rather than escaping and killing the job/run.
                 last_exc = exc
+                if "kimligi degisti" in normalize_text(str(exc)):
+                    # HeyJobs advances on a radio click. Replaying the old
+                    # question cannot repair a control that now belongs to the
+                    # next step; let the caller re-observe before asking AI.
+                    raise _FieldUnrecoverable(str(exc)) from exc
                 obs.event(
                     "field.attempt_failed",
                     level="WARNING",

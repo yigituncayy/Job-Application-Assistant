@@ -194,6 +194,8 @@ class FakeScope:
     def evaluate(self, script: str, arg=None):
         if "dropdown-results" in script:
             return list(self.widget.open_rows)
+        if "requestAnimationFrame" in script:
+            return None  # Scheduling barrier; real-page commit is checked live.
         raise AssertionError(f"unexpected scope script: {script[:80]}")
 
 

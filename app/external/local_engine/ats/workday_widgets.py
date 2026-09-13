@@ -87,7 +87,7 @@ def _wait_for_rows(page: Page, wanted: str) -> bool:
     target = _norm(wanted)
     while deadline > 0:
         rows = _rows(page)
-        if any(_norm(row) == target for row in rows):
+        if any(_norm(row).split(":")[-1].strip() == target for row in rows):
             return True
         page.wait_for_timeout(step)
         deadline -= step
@@ -101,29 +101,22 @@ def _norm(value: str) -> str:
 def _click_row(page: Page, wanted: str) -> bool:
     """A REAL click. Workday ignores the synthetic one on these widgets."""
     target = _norm(wanted)
-    for selector in (
-        '[role="option"]',
-        '[data-automation-id*="promptOption" i]',
-        '[data-automation-id*="menuItem" i]',
-    ):
+    for selector in ('[role="option"]', '[data-automation-id*="promptOption" i]', '[data-automation-id*="menuItem" i]'):
         try:
-            # NO CAP THAT A REAL LIST CAN EXCEED. Workday's Language prompt
-            # offers 86 rows and "Turkish" sits past the fortieth: the row was
-            # found by the waiter, never reached by this loop, and the language
-            # stayed "Select One" on a submitted application.
             rows = page.locator(selector)
-            for index in range(min(rows.count(), 300)):
-                row = rows.nth(index)
-                try:
-                    if _norm(row.inner_text(timeout=600)) != target:
-                        continue
-                except Exception:
-                    continue
-                row.click(timeout=2_500)
-                page.wait_for_timeout(500)
-                return True
-        except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "workday_widgets.click_row")
+            matches = rows.evaluate_all(r"""(nodes,wanted)=>nodes.flatMap((el,i)=>{
+              const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+              const text=(el.innerText||'').replace(/\s+/g,' ').trim().toLowerCase().split(':').pop().trim();
+              return r.width>2&&r.height>2&&s.visibility!=='hidden'&&text===wanted ? [i] : [];
+            })""", target)
+            if len(matches) != 1:
+                continue
+            rows.nth(matches[0]).click(timeout=2500)
+            page.wait_for_timeout(120)
+            page.evaluate("()=>new Promise(r=>{requestAnimationFrame(r);setTimeout(r,100)})")
+            return True
+        except Exception as exc:
+            obs.swallowed(exc, "workday_widgets.click_row")
     return False
 
 
@@ -228,7 +221,9 @@ def select_prompt_with_chip(
             # typing there matches nothing -- its leaves live under a
             # category and the box is not a filter.
             page.wait_for_timeout(400)
-            box.type(str(search), delay=35, timeout=4_000)
+            box.fill("", timeout=1000)
+            box.press_sequentially(str(search), delay=35, timeout=4_000)
+            box.press("Enter", timeout=1000)
             page.wait_for_timeout(600)
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "workday_widgets.open_prompt")
@@ -236,6 +231,17 @@ def select_prompt_with_chip(
 
     for step, label in enumerate(labels):
         if not _wait_for_rows(page, label):
+            # Some tenants search on Enter even while the previous category's
+            # rows remain visible. Query the missing leaf once, then re-read.
+            if step == len(labels) - 1:
+                try:
+                    box.fill("", timeout=1000)
+                    box.press_sequentially(label, delay=35, timeout=4000)
+                    box.press("Enter", timeout=1000)
+                    if _wait_for_rows(page, label) and _click_row(page, label):
+                        continue
+                except Exception as exc:
+                    obs.swallowed(exc, "workday_widgets.search_leaf")
             obs.event(
                 "workday.prompt_rows_missing",
                 level="WARNING", selector=selector, wanted=label[:40], step=step,

@@ -431,7 +431,7 @@ class FormEngineCore(FormEngineConstants):
         except Exception as _obs_exc:  # noqa: BLE001 - never break the fill loop
             obs.swallowed(_obs_exc, "_log_form_snapshot")
 
-    def _record_successful_operation(self, field: DetectedField, answer: str) -> None:
+    def _record_successful_operation(self, field: DetectedField, answer: str, *, defer_guard: bool = False) -> None:
         obs.event(
             "field.filled",
             field=str(field.key or ""),
@@ -458,7 +458,10 @@ class FormEngineCore(FormEngineConstants):
             # Same idea, every field: a write must not leave another answer
             # that was already accepted in a worse state than it found it.
             try:
-                self._reassert_damaged_answers(key)
+                if defer_guard:
+                    self._pending_answer_guard_key = key
+                else:
+                    self._reassert_damaged_answers(key)
             except Exception as _obs_exc:  # noqa: BLE001 - never break a fill
                 obs.swallowed(_obs_exc, "reassert_damaged_answers")
         if field.kind == "file":

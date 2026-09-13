@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .utils import german_profile_name_kind
+
 import io
 import json
 import math
@@ -705,6 +707,10 @@ class AnswerEngine:
         context = normalize_text(request.context_text)
         personal = self.profile.personal
         prefs = self.profile.preferences
+
+        german_name = german_profile_name_kind(label)
+        if german_name:
+            return str(personal.get(german_name) or (" ".join(str(personal.get(k) or "") for k in ("first_name", "last_name")).strip() if german_name == "full_name" else "")) or None
 
         profile_aliases: tuple[tuple[tuple[str, ...], str], ...] = (
             (("first name", "given name", "voornaam", "vorname", "prenom", "nome"), "first_name"),

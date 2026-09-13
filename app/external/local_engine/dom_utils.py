@@ -430,6 +430,8 @@ def page_text(page: Page, *, limit: int = 120_000) -> str:
 
 
 EMAIL_MARKERS = (
+    "code sent to your email", "code to your email", "emailed you a code",
+    "enter the code we sent", "enter the code sent", "email with a code",
     "verification code", "check your email", "email verification",
     "verify your email", "dogrulama kodu", "bestatigungscode",
     "bestatigen sie ihre e mail", "e mail bestatigen",

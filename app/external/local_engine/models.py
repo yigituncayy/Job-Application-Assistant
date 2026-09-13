@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 FieldKind = Literal[
     "text",
@@ -33,6 +34,14 @@ class JobContext:
     linkedin_url: str = ""
     external_url: str = ""
     ats_name: str = "generic"
+
+    @property
+    def host(self) -> str:
+        """External ATS scope; never fall back to the LinkedIn advert's host."""
+        try:
+            return urlsplit(self.external_url).hostname or ""
+        except ValueError:
+            return ""
 
 
 @dataclass(slots=True)

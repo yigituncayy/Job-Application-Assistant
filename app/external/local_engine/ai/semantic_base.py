@@ -3,12 +3,21 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 from typing import Any, Iterable
 
 
 def normalize_text(value: Any) -> str:
     """Small dependency-free normalizer used by the semantic layer."""
-    raw = unicodedata.normalize("NFKD", str(value or ""))
+    return _normalize(str(value or ""))
+
+
+# MEMOIZED: the intent vocabulary re-normalizes the same fixed needles on
+# every check. Measured live (Diehl): 9.3M calls for one 20-field form, the
+# ~2.8 s pause between answers.
+@lru_cache(maxsize=32768)
+def _normalize(value: str) -> str:
+    raw = unicodedata.normalize("NFKD", value)
     raw = "".join(ch for ch in raw if not unicodedata.combining(ch))
     raw = raw.casefold().replace("ı", "i")
     # This module keeps its own normalizer, so the Greek/Cyrillic fix in

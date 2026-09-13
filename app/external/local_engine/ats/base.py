@@ -675,7 +675,7 @@ class ATSAdapter(ABC):
             # one click short of the form.
             try:
                 if self.account_flow.resolve_email_verification():
-                    print("      -> e-posta doğrulaması linkle tamamlandı")
+                    print("      -> e-posta doğrulaması tamamlandı (kod/link)")
                     return
             except Exception as _obs_exc:  # noqa: BLE001 - mailbox is best effort
                 obs.swallowed(_obs_exc, "check_security.email_verification")

@@ -337,6 +337,11 @@ class ChoiceWriterMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_close_open_menu")
 
     def _fill_combobox(self, target: Locator, field: DetectedField, answer: str) -> None:
+        owned_result = self._select_owned_button_listbox(target, answer)
+        if owned_result is not None:
+            if owned_result:
+                return
+            raise RuntimeError(f"Owned listbox did not accept the requested option: {field.label}")
         if self._is_phone_dial_field_runtime(field):
             # ALREADY RIGHT IS ALREADY DONE.
             #

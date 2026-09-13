@@ -1,8 +1,9 @@
 """Inspect or fill one already-open ATS form with the production FormEngine.
 
-Captures the real DOM and screenshots before/after. Does not navigate, create
-accounts, press Next/Submit, or drain the application queue. Run again after a
-source edit to load the new modules. This is a diagnostic, not a stubbed page.
+Captures the real DOM and screenshots before/after. Inspect is read-only;
+--fill writes the current form; --watch runs the generic flow through Next but
+stops at its final Submit phase; --run includes Submit. Never drains the queue.
+Run again after a source edit to load the new modules.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import argparse
 import base64
 import json
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -29,6 +31,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", help="Unique URL substring of the already-open tab")
     parser.add_argument("--fill", action="store_true")
+    parser.add_argument("--watch", action="store_true", help="Trace the full generic flow, stopping before final Submit.")
     parser.add_argument(
         "--run", action="store_true",
         help="Drive the real adapter flow on this tab, Next/Submit included.",
@@ -62,6 +65,7 @@ def main() -> None:
         db = ExternalDatabase(ROOT / "data" / "external_apply.db")
         processor = LocalFallbackProcessor(context, db, config, ROOT)
         adapter = None
+        metrics = {}
 
         def capture(stage):
             page.bring_to_front()
@@ -103,6 +107,36 @@ def main() -> None:
                 app_config, processor.debug,
             )
             form = adapter.form
+            for method_name in ("extract_fields", "_live_control_state", "_verify_field",
+                                "fill_field", "_reassert_damaged_answers", "_wait_for_field_commit",
+                                "_agent_prepare_field", "_rescue_core_contact_fields",
+                                "_rescue_profile_identity_fields", "_select_scope"):
+                original = getattr(form, method_name)
+                def measured(*args, _fn=original, _name=method_name, **kwargs):
+                    start = time.perf_counter()
+                    try:
+                        return _fn(*args, **kwargs)
+                    finally:
+                        stat = metrics.setdefault(_name, {"calls": 0, "seconds": 0.0})
+                        stat["calls"] += 1
+                        stat["seconds"] += time.perf_counter() - start
+                setattr(form, method_name, measured)
+            if args.watch:
+                from app.external.local_engine.ats.flow import sequencer
+                from app.external.local_engine.exceptions import ManualCheckpoint
+                from dataclasses import replace
+                def trace_phase(fn, name):
+                    def execute(run):
+                        print(f"[PHASE START] {name}", flush=True)
+                        if name == "submit" and run.submit_like:
+                            raise ManualCheckpoint("Live watch stopped before final Submit", code="watch_before_submit")
+                        start = time.perf_counter()
+                        try:
+                            return fn(run)
+                        finally:
+                            print(f"[PHASE END] {name}: {time.perf_counter()-start:.3f}s", flush=True)
+                    return execute
+                sequencer.PHASES = tuple(replace(phase, execute=trace_phase(phase.execute, phase.name)) for phase in sequencer.PHASES)
             # Ctrl+Alt+P HAS TO WORK HERE TOO. Without the processor's
             # cancellation hook the live diagnostic was the one place the
             # pause could not be tested: the key toggled a flag nothing read,
@@ -164,12 +198,14 @@ def main() -> None:
                 print("[FILL]", form.fill_visible_form(), flush=True)
                 capture("after")
                 print("[LIVE-REQUIRED]", form.hard_required_dom_issues(), flush=True)
-            if args.run:
+            if args.run or args.watch:
                 result = adapter.run()
                 print(f"[RESULT] {result.status}: {result.message}", flush=True)
                 print(f"[CONFIRMATION] {result.confirmation}", flush=True)
                 capture("after_run")
         finally:
+            print("[METRICS inclusive; nested times overlap] " + json.dumps(metrics), flush=True)
+            (folder / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
             try:
                 if adapter is not None and not page.is_closed():
                     capture("final")

@@ -773,3 +773,12 @@ def turkish_spelling_variants(text: str) -> list[str]:
         add(re.sub(r"\bI(?=[a-zçğıöşü])", "İ", source))
 
     return out
+
+
+def german_profile_name_kind(label: str) -> str:
+    """Whole identity labels; combined names must win before either half."""
+    own = re.sub(r"\s+", " ", re.sub(r"[-/]+", " ", normalize_text(label))).strip()
+    own = re.sub(r"^(?:ihr|ihre|dein|deine)\s+", "", own)
+    if re.fullmatch(r"(?:vor(?:name)? (?:und )?(?:nachname|familienname)|nachname und vorname|vollstandiger name)", own):
+        return "full_name"
+    return {"vorname": "first_name", "nachname": "last_name", "familienname": "last_name"}.get(own, "")

@@ -94,6 +94,42 @@ def test_overrides_use_the_same_validity_gate(tmp_path):
         db.close()
 
 
+def test_override_promotion_requires_current_provenance_and_same_incident(tmp_path):
+    from app.external.local_engine.ai.memory import AIRepairMemory
+    db = AIRepairMemory(tmp_path / "ai.db")
+    context = {"profile": {"relocate": True}, "country": "portugal"}
+    scope = dict(source_incident_id="incident-1", host="careers.example.com", ats="generic")
+    try:
+        key = db.propose_override(
+            canonical_question_key="relocation", proposed_answer="Yes",
+            source_incident_id=scope["source_incident_id"], host_scope=scope["host"],
+            ats_scope=scope["ats"], provenance=provenance(context["profile"], source="USER_STATEMENT"),
+        )
+        assert not db.verify_override(key, **scope)
+        assert not db.verify_override(key, **(scope | {"source_incident_id": "another"}), reuse_context=context)
+        assert not db.verify_override(key, **(scope | {"host": "another.example.com"}), reuse_context=context)
+        assert not db.verify_override(key, **scope, reuse_context=context | {"profile": {"relocate": False}})
+        assert db.verify_override(key, **scope, reuse_context=context)
+        assert db.find_verified_override(canonical_question_key="relocation", host=scope["host"],
+                                        ats=scope["ats"], reuse_context=context) is not None
+        unknown = db.propose_override(canonical_question_key="relocation", proposed_answer="Yes",
+                                     source_incident_id="incident-1", host_scope=scope["host"], ats_scope=scope["ats"])
+        assert not db.verify_override(unknown, **scope, reuse_context=context)
+        assert db.conn.execute("SELECT status FROM answer_overrides WHERE override_id=?", (unknown,)).fetchone()[0] == "PENDING"
+    finally:
+        db.close()
+
+
+def test_external_job_host_is_derived_from_ats_url():
+    job = JobContext("job", external_url="https://CAREERS.example.com:443/apply?id=1",
+                     linkedin_url="https://www.linkedin.com/jobs/view/1")
+    assert job.host == "careers.example.com"
+    job.external_url = ""
+    assert job.host == ""
+    job.external_url = "https://[invalid"
+    assert job.host == ""
+
+
 def test_submission_preserves_ai_origin_and_grounding(tmp_path):
     db = Database(tmp_path / "memory.db")
     try:

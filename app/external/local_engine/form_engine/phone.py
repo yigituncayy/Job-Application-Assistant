@@ -742,11 +742,9 @@ class PhoneNumberMixin(FormEngineConstants):
         # retries later a correctly filled required field ended the run.
         if self._operation_key(field) == "phone:number":
             return
-        hint = normalize_text(f"{field.label} {field.context_text[:200]}")
-        if not any(token in hint for token in (
-            "country", "dial", "calling code", "phone code", "prefix",
-            "ulke", "pays", "land", "paese", "pais",
-        )):
+        # A previous step's phone receipt is not evidence that this question
+        # is a phone widget. Context can contain entire neighbouring questions.
+        if not self._is_phone_dial_field_runtime(field):
             return
         digits = re.sub(r"[^0-9]", "", str(expected))[-7:]
         if not digits:

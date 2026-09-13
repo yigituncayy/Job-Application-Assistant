@@ -13,11 +13,51 @@ from ..utils import normalize_text
 from ..utils import semantic_search_terms
 from playwright.sync_api import Locator
 import re
+import json
 from .constants import FormEngineConstants
 
 
 class DropdownMixin(FormEngineConstants):
     """Option lists: native selects, listboxes and virtualized menus."""
+
+    def _select_owned_button_listbox(self, target: Locator, answer: str) -> bool | None:
+        """Finite button menus: one open, one exact row click, then verify.
+
+        None delegates unsupported widgets. A recognized menu never falls into
+        the typeahead spelling ladder; it has no editable query to type into.
+        """
+        meta = target.evaluate("e=>({tag:e.tagName,popup:e.getAttribute('aria-haspopup'),expanded:e.getAttribute('aria-expanded')})")
+        if meta.get("tag") != "BUTTON" or meta.get("popup") != "listbox":
+            return None
+        if self._dropdown_choice_committed(target, answer):
+            if meta.get("expanded") == "true":
+                target.press("Escape", timeout=700)
+            return True
+        if meta.get("expanded") != "true":
+            target.click(timeout=1500)
+        self.page.wait_for_timeout(100)
+        self._scope.evaluate("() => new Promise(r=>{requestAnimationFrame(r);setTimeout(r,100)})")
+        ids = (target.get_attribute("aria-controls") or target.get_attribute("aria-owns") or "").split()
+        if len(ids) != 1:
+            return None
+        popup = self._scope.locator('[id=' + json.dumps(ids[0]) + ']')
+        if popup.count() != 1 or not popup.is_visible():
+            return None
+        # Some buttons open a searchable prompt. They still need the normal
+        # query/virtualization path, including Workday's hierarchical prompts.
+        if popup.locator('input:not([type="hidden"]):not([readonly]),[contenteditable="true"]').count():
+            return None
+        options = popup.locator('[role="option"]:not([aria-disabled="true"])')
+        rows = options.all_text_contents()
+        choice = find_option(answer, rows)
+        if choice is None:
+            self.page.keyboard.press("Escape")
+            return False
+        matching = options.filter(has_text=re.compile(r'^\s*' + re.escape(choice) + r'\s*$'))
+        if matching.count() != 1:
+            return False
+        matching.click(timeout=1500)
+        return self._await_dropdown_commit(target, choice)
 
     def _control_advertises_popup(self, target: Locator) -> bool:
         """Does this control itself say it opens a suggestion list?
@@ -93,6 +133,21 @@ class DropdownMixin(FormEngineConstants):
         caller's cue that the list may not have searched yet. False means a row
         matched but the widget refused to commit it.
         """
+        # Lever's real place rows include both a district and the city itself:
+        # İstanbul, Fatih, İstanbul, TUR / İstanbul, TUR. Generic substring
+        # similarity ties them and can click Fatih before the city fallback.
+        place_rows = target.evaluate("e=>[...(e.parentElement?.querySelectorAll('.dropdown-location')||[])].filter(x=>x.getBoundingClientRect().height>0).map(x=>x.innerText.trim())") if "," not in answer else []
+        if place_rows and "," not in answer:
+            candidates = [row for row in place_rows
+                          if normalize_text(row.split(',')[0]) == normalize_text(answer)]
+            if candidates:
+                parts = min(len(row.split(',')) for row in candidates)
+                cities = [row for row in candidates if len(row.split(',')) == parts]
+                if len(cities) != 1:
+                    return False  # Two countries/cities remain ambiguous.
+                choice = cities[0]
+                return bool(self._click_visible_dropdown_choice(target, choice, [choice])
+                            and self._await_dropdown_commit(target, choice))
         aliases = [answer, term, *self._dropdown_aliases(answer)]
         if self._click_visible_dropdown_choice(target, answer, aliases):
             if self._await_dropdown_commit(target, answer):
@@ -147,6 +202,7 @@ class DropdownMixin(FormEngineConstants):
         deadline = _time.monotonic() + max(0.1, budget_ms / 1000.0)
         while True:
             self.page.wait_for_timeout(120)
+            self._scope.evaluate("() => new Promise(r=>{requestAnimationFrame(r);setTimeout(r,100)})")
             if self._dropdown_choice_committed(target, expected):
                 return True
             if _time.monotonic() >= deadline:

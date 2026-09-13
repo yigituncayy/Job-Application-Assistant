@@ -1081,34 +1081,33 @@ class AccountFlowManager:
 
     def _verification_inputs(self) -> list:
         """The code boxes on this page, in order, or an empty list."""
+        # A late Workday challenge keeps the application URL and can have a
+        # single input. Never infer OTP from four ordinary profile inputs.
         try:
-            handles = self.page.query_selector_all(
-                'input[type="text"], input[type="tel"], input[type="number"], '
-                'input[inputmode="numeric"], input[name*="code" i], '
-                'input[id*="code" i], input[id*="otp" i], input[name*="otp" i], '
-                'input[autocomplete="one-time-code"]'
-            )
+            inputs = self.page.locator('input')
+            indices = inputs.evaluate_all(r"""nodes => {
+              const words=/verification code|security code|one.time code|enter.{0,30}code|code.{0,60}(?:sent|email)|doğrulama kodu|dogrulama kodu|bestätigungscode/i;
+              const pageCode=words.test(document.body?.innerText||'')
+                || /\/(?:verification|verify|confirm|otp|code)(?:[/?#]|$)/i.test(location.href);
+              return nodes.flatMap((el,i)=>{
+                const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                if(el.disabled||el.readOnly||r.width<2||r.height<2||s.visibility==='hidden'||s.display==='none') return [];
+                if(!['text','tel','number',''].includes(el.type)) return [];
+                const label=[el.name,el.id,el.getAttribute('aria-label'),el.placeholder,
+                  ...[...(el.labels||[])].map(x=>x.innerText)].join(' ');
+                if(/postal|postcode|zip|country|phone number/i.test(label)) return [];
+                const explicit=el.autocomplete==='one-time-code'||/otp|verification.?code|security.?code|passcode/i.test(label);
+                return explicit || (pageCode && (/\bcode\b/i.test(label)||el.maxLength===1)) ? [i] : [];
+              });
+            }""")
+            return [inputs.nth(i) for i in indices]
         except Exception:
             return []
-        visible = []
-        for handle in handles:
-            try:
-                if handle.is_visible() and handle.is_enabled():
-                    visible.append(handle)
-            except Exception:
-                continue
-        return visible
 
     def _verification_step_visible(self) -> bool:
-        if not self.VERIFY_URL_RX.search(str(self.page.url or "")):
-            # A code step can also appear in place, without its own address.
-            boxes = self._verification_inputs()
-            if len(boxes) < 4:
-                return False
-            return int(self._form_shape().get("password_count") or 0) == 0
         return bool(self._verification_inputs())
 
-    def _clear_verification_step(self, since: float) -> bool:
+    def _clear_verification_step(self, since: float, *, timeout_seconds: float = 90.0) -> bool:
         """Read the mailed code and type it. The mailbox is only ever read.
 
         This is the last step of creating an account by e-mail, not an extra
@@ -1121,7 +1120,7 @@ class AccountFlowManager:
         host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
         parts = [piece for piece in host.split(".") if piece not in {"www", "portal", "com", "org", "net", "io"}]
         senders = [host, ".".join(host.split(".")[-2:])] + parts[:1]
-        code = fetch_verification_code([s for s in senders if s], since=since)
+        code = fetch_verification_code([s for s in senders if s], since=since, timeout_seconds=timeout_seconds)
         if not code:
             return False
 
@@ -1141,7 +1140,27 @@ class AccountFlowManager:
             return False
         self.page.wait_for_timeout(900)
 
-        submit = find_clickable(self.page, self.VERIFY_SUBMIT_PATTERNS, prefer_bottom=True)
+        if not self._verification_step_visible():
+            return True  # Auto-accepted: do not click the next application's Submit.
+
+        # A late OTP dialog can sit above the final application Submit. Prefer
+        # explicit verification actions; generic actions belong only to a
+        # dedicated code container, never to the entire application page.
+        submit = find_clickable(self.page, (
+            r"^\s*(?:verify|confirm|validate)(?:\s+(?:email|code|e-mail))?\s*$",
+            r"^\s*(?:doğrula|dogrula|onayla|best[aä]tigen|bevestigen)\s*$",
+        ))
+        if submit is None:
+            try:
+                owner = boxes[0].locator('xpath=ancestor::*[self::form or @role="dialog"][1]')
+                if owner.count() and owner.locator('input:visible:not([type="hidden"]):not([type="submit"]):not([type="button"])').count() == len(boxes):
+                    candidate = owner.get_by_role('button', name=re.compile(
+                        r"^\s*(?:continue|submit|next)\s*$", re.I,
+                    ))
+                    if candidate.count() == 1:
+                        submit = candidate
+            except Exception as exc:
+                obs.swallowed(exc, "verification.submit_scope")
         if submit is not None:
             safe_click(submit, timeout=5_000)
         for _ in range(15):
@@ -1180,10 +1199,21 @@ class AccountFlowManager:
         page this engine reaches on this portal is behind it.
         """
         url = str(self.page.url or "")
-        if url in self._verification_attempts:
+        is_code = self._verification_step_visible()
+        attempt_key = ("code:" if is_code else "link:") + url
+        if attempt_key in self._verification_attempts:
             return False
-        self._verification_attempts.add(url)
+        self._verification_attempts.add(attempt_key)
         since = self._account_created_at or (time.time() - self.VERIFICATION_LOOKBACK)
+        if is_code:
+            resolved = self._clear_verification_step(
+                max(since, time.time() - 600, getattr(self, "_last_code_accepted_at", 0)),
+                timeout_seconds=timeout_seconds,
+            )
+            if resolved:
+                self._last_code_accepted_at = time.time()
+                self._verification_attempts.discard(attempt_key)
+            return resolved
         return self._open_mailed_verification_link(since, timeout_seconds=timeout_seconds)
 
     def _open_mailed_verification_link(

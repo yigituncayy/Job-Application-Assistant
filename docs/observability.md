@@ -23,6 +23,10 @@ Every string field passes through `app/obs/redact.py` before being written — t
 
 ## Reading the data
 
+`field.delayed_commit` means an exact-control recheck accepted a delayed
+widget update without another write. It records only the field key and kind.
+Use it alongside `field.attempt_failed` when investigating repeated typing.
+
 ```
 python tools/logs.py runs          # son calismalar
 python tools/logs.py swallows      # yutulan istisnalar, adede gore siralanmis

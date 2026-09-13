@@ -1,5 +1,6 @@
 """FieldAnswer responsibilities of RecoveryCoordinator."""
 from __future__ import annotations
+from .session_health import rate_limited_for_run
 
 import json
 import hashlib
@@ -315,6 +316,8 @@ class FieldAnswerMixin:
             ):
                 break
             model = self.config.model_for(role)
+            if self._transport is None and rate_limited_for_run(model):
+                continue
             if model is None:
                 continue
             identity = provider_identity(model)
@@ -694,6 +697,8 @@ class FieldAnswerMixin:
             *TEXT_CASCADE_ROLES,
         ):
             model = self.config.model_for(role)
+            if self._transport is None and rate_limited_for_run(model):
+                continue
             if model is None:
                 continue
             try:
@@ -905,6 +910,8 @@ class FieldAnswerMixin:
             if remaining <= 0 or (limit > 0 and self._field_calls_by_job.get(job_key, 0) >= limit):
                 break
             model = self.config.model_for(role)
+            if self._transport is None and rate_limited_for_run(model):
+                continue
             if model is None:
                 continue
             try:

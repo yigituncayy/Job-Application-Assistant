@@ -391,6 +391,13 @@ def currency_in_question(text: str, *, local_currency: str = "") -> str:
     # known list so an ordinary three-letter word cannot be mistaken for one.
     for token in re.findall(r"\b[A-Za-z]{3}\b", str(text or "")):
         code = token.upper()
+        # "All fields are required" is not Albanian lek. A broad ATS helper
+        # context otherwise converts Germany's 44,000 EUR into 4,400,000 ALL.
+        if code == "ALL" and not re.search(
+            r"(?:\b(?:in|currency|währung|wahrung)\s*[:(]?\s*ALL\b|\d\s*ALL\b|\(ALL\))",
+            str(text or ""),
+        ):
+            continue
         if code in _EXTRA_CODES or code in EUR_RATES:
             return code
     return ""

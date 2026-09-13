@@ -452,6 +452,21 @@
                 // title and description alike and their adjacent date leaks
                 // into all three answers.
                 const explicitName = usableLabelText(node.getAttribute('aria-label'));
+                // Workday questionnaire buttons announce only their current
+                // choice ("Select One Required", "Yes Required"). The nearest
+                // single-control fieldset's legend owns the QUESTION.
+                const caption = clean(node.innerText || node.textContent || '');
+                const spokenChoice = clean(node.getAttribute('aria-label')).replace(/\s*required\s*$/i, '').trim();
+                if (node.matches('button[aria-haspopup="listbox"],[role="combobox"]')
+                    && (!spokenChoice || spokenChoice.toLowerCase() === caption.toLowerCase())) {
+                  const owner = node.closest('fieldset');
+                  const peers = owner ? [...owner.querySelectorAll('select,[role="combobox"],button[aria-haspopup="listbox"]')].filter(visible) : [];
+                  const legend = owner?.querySelector(':scope > legend');
+                  // This is an explicitly owned legend, not a geometric label
+                  // candidate. Keep long consent questions as well.
+                  const question = clean(legend?.innerText).replace(/\s*\*\s*$/, '').slice(0, 1000);
+                  if (peers.length === 1 && peers[0] === node && question) return question;
+                }
                 if (explicitName) return explicitName;
                 const placeholderName = usableLabelText(node.getAttribute('placeholder'));
                 if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities)$/i.test(placeholderName)) {

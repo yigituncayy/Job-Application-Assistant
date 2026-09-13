@@ -1,5 +1,6 @@
 """FormAudit responsibilities of RecoveryCoordinator."""
 from __future__ import annotations
+from .session_health import rate_limited_for_run
 
 import json
 import re
@@ -192,6 +193,8 @@ class FormAuditMixin:
             ):
                 break
             model = self.config.model_for(role)
+            if self._transport is None and rate_limited_for_run(model):
+                continue
             if model is None:
                 continue
             try:
@@ -443,6 +446,8 @@ class FormAuditMixin:
             ):
                 break
             model = self.config.model_for(role)
+            if self._transport is None and rate_limited_for_run(model):
+                continue
             if model is None:
                 continue
             try:
@@ -683,6 +688,8 @@ class FormAuditMixin:
             *TEXT_CASCADE_ROLES,
         ):
             model = self.config.model_for(role)
+            if self._transport is None and rate_limited_for_run(model):
+                continue
             if model is None:
                 continue
             try:

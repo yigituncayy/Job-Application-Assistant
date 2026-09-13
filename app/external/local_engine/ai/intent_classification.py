@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from .intent_history import (
     _FORMER_EMPLOYEE_MARKERS,
     _education_history_intent,
@@ -29,6 +30,34 @@ from .semantic_base import (
 
 
 def classify_intent(
+    label: str,
+    context: str = "",
+    *,
+    kind: str = "",
+    options: list[str] | None = None,
+) -> str:
+    """Memoized front of ``_classify_intent``: a pure function of its words.
+
+    The ordered fill loop asks it for every field on every iteration
+    (``_needs_processing`` / ``_operation_key``); measured live on Diehl it
+    was the whole ~2.8 s pause between two answers of a 20-field form.
+    """
+    try:
+        key = (label, context, kind, None if options is None else tuple(options))
+        return _classify_intent_cached(key)
+    except TypeError:  # unhashable input: classify without the cache
+        return _classify_intent(label, context, kind=kind, options=options)
+
+
+@lru_cache(maxsize=8192)
+def _classify_intent_cached(key: tuple) -> str:
+    label, context, kind, options = key
+    return _classify_intent(
+        label, context, kind=kind, options=None if options is None else list(options),
+    )
+
+
+def _classify_intent(
     label: str,
     context: str = "",
     *,
@@ -679,6 +708,11 @@ def classify_intent(
 
 
 def dependency_hint(label: str, context: str = "") -> dict[str, str]:
+    # Workday SMS consent asks its own Yes/No question, then explains "If
+    # Yes ...". That explanation does not depend on the preceding language.
+    head, separator, _ = str(label or "").partition("?")
+    if separator and re.match(r"\s*(?:would|do|does|are|is|have|has|can|will)\b", head, re.I):
+        return {}
     text = _text(label, context)
     if _contains_any(text, ("if you selected other", "if selected other", "if other")):
         return {"condition": "OTHER_SELECTED", "effect": "FOLLOWUP_REQUIRED"}
@@ -732,6 +766,8 @@ def asks_for_detail(question: str) -> bool:
         "explanation", "clarify", "clarification", "in your own words",
         "share more", "provide context", "more detail", "further detail",
         "if yes please", "if so please", "if applicable please",
+        "what visa sponsorship", "which visa sponsorship", "what type of visa",
+        "which type of visa", "what kind of sponsorship", "which work permit",
         "aciklama", "aciklayin", "kisaca acikla", "belirterek acikla",
         "erlautern", "erklaren", "erklarung", "begrunden", "begrundung",
         "toelichting", "uitleg", "expliquez", "explication", "explique",

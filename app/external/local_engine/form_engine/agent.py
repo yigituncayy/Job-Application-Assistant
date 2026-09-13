@@ -38,6 +38,8 @@ class FieldAgentMixin(FormEngineConstants):
     @staticmethod
     def _agent_option_semantic_key(field: DetectedField) -> str:
         return "semantic:" + "|".join((
+            str(field.frame_url or ""),
+            str(field.dom_id or field.fingerprint or field.key),
             normalize_text(field.label),
             normalize_text(field.kind),
         ))
@@ -104,7 +106,7 @@ class FieldAgentMixin(FormEngineConstants):
                       const r=el.getBoundingClientRect();
                       const ids=[el.getAttribute('aria-controls'),el.getAttribute('aria-owns')]
                         .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean);
-                      return {ids,x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};
+                      return {ids,expanded:el.getAttribute('aria-expanded'),x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};
                     }
                     """
                 ) or {})
@@ -116,7 +118,8 @@ class FieldAgentMixin(FormEngineConstants):
                 obs.swallowed(_obs_exc, "_discover_live_options")
             opened = False
             try:
-                target.click(force=True, timeout=1000)
+                if target_meta.get("expanded") != "true":
+                    target.click(force=True, timeout=1000)
                 opened = True
             except Exception:
                 try:
@@ -125,8 +128,20 @@ class FieldAgentMixin(FormEngineConstants):
                 except Exception:
                     opened = False
             if opened:
+                keep_open = False
                 try:
                     self.page.wait_for_timeout(80)
+                    # Ownership often appears only AFTER opening (Workday).
+                    # Read the current popup, not a neighbour's nearby list.
+                    popup_meta = target.evaluate(r"""el => {
+                      const ids=[el.getAttribute('aria-controls'),el.getAttribute('aria-owns')]
+                        .filter(Boolean).flatMap(v=>v.split(/\s+/)).filter(Boolean);
+                      const root=ids.length===1 ? el.getRootNode().getElementById?.(ids[0]) : null;
+                      return {ids, fixed:el.tagName==='BUTTON' && el.getAttribute('aria-haspopup')==='listbox'
+                        && !!root && !root.querySelector('input:not([type="hidden"]):not([readonly]),[contenteditable="true"]')};
+                    }""")
+                    target_meta["ids"] = popup_meta.get("ids", [])
+                    keep_open = bool(popup_meta.get("fixed"))
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_discover_live_options")
                 try:
@@ -211,7 +226,8 @@ class FieldAgentMixin(FormEngineConstants):
                 except Exception:
                     options = []
                 try:
-                    self.page.keyboard.press("Escape")
+                    if not keep_open:
+                        self.page.keyboard.press("Escape")
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_discover_live_options")
 
@@ -299,50 +315,47 @@ class FieldAgentMixin(FormEngineConstants):
         prepared = field
         try:
             target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
-            rebound_native = bool(target.count() and target.evaluate(
+            shape = target.evaluate_all(
                 r"""
-                node => {
-                  if(node.matches?.('input,textarea,select')) return false;
+                nodes => {
+                  const node=nodes[0];
+                  if(!node) return {};
+                  const shape={
+                    combo: node.getAttribute('role')==='combobox'
+                      || ['listbox','menu'].includes(node.getAttribute('aria-haspopup'))
+                      || !!node.getAttribute('aria-controls')
+                      || ['true','false'].includes(node.getAttribute('aria-expanded')),
+                    native: false
+                  };
+                  if(node.matches('input,textarea,select')) return shape;
                   const visible=el=>{
-                    if(!el) return false;
                     const r=el.getBoundingClientRect(),s=getComputedStyle(el);
                     return r.width>2&&r.height>2&&s.display!=='none'&&s.visibility!=='hidden';
                   };
                   const key=node.getAttribute('data-eaa-field');
-                  if(!key) return false;
-                  let candidates=[...(node.querySelectorAll?.('select')||[])].filter(visible);
+                  if(!key) return shape;
+                  let candidates=[...node.querySelectorAll('select')].filter(visible);
                   if(candidates.length!==1){
-                    const root=node.closest?.(
+                    const root=node.closest(
                       'label,fieldset,[role="group"],[class*="question" i],'
                       +'[class*="field" i],[class*="form-group" i],div'
                     );
-                    candidates=[...(root?.querySelectorAll?.('select')||[])].filter(visible);
+                    candidates=[...(root?.querySelectorAll('select')||[])].filter(visible);
                   }
-                  if(candidates.length!==1) return false;
+                  if(candidates.length!==1) return shape;
                   node.removeAttribute('data-eaa-field');
                   candidates[0].setAttribute('data-eaa-field',key);
-                  return true;
+                  shape.native=true;
+                  return shape;
                 }
                 """
-            ))
-            if rebound_native:
+            )
+            if shape.get("native"):
                 prepared = replace(field, kind="select")
                 print(f"      [FORM-AGENT] structural rebind: wrapper -> native select ({field.label[:80]})")
-        except Exception:
-            prepared = field
-
-        # Some ATS libraries expose a visual combobox as an <input type=text>.
-        # Promote it structurally before deciding whether options need probing.
-        try:
-            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
-            if target.count() and prepared.kind == "text":
-                role = normalize_text(str(target.get_attribute("role") or ""))
-                popup = normalize_text(str(target.get_attribute("aria-haspopup") or ""))
-                controls = str(target.get_attribute("aria-controls") or "").strip()
-                expanded = str(target.get_attribute("aria-expanded") or "").casefold()
-                if role == "combobox" or popup in {"listbox", "menu"} or controls or expanded in {"true", "false"}:
-                    prepared = replace(prepared, kind="combobox")
-                    print(f"      [FORM-AGENT] structural promotion: text -> combobox ({field.label[:80]})")
+            elif field.kind == "text" and shape.get("combo"):
+                prepared = replace(field, kind="combobox")
+                print(f"      [FORM-AGENT] structural promotion: text -> combobox ({field.label[:80]})")
         except Exception:
             prepared = field
 

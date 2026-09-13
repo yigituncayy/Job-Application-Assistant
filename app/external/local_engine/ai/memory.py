@@ -679,6 +679,33 @@ class AIRepairMemory:
         )
         self.conn.commit()
 
+    def verify_override(
+        self, override_id: str, *, source_incident_id: str, host: str, ats: str,
+        reuse_context: dict[str, Any] | None = None,
+    ) -> bool:
+        """Promote only the current incident's pending, attributable answer.
+
+        Context comes from the application, never from the model's candidate.
+        Unknown provenance remains pending for review rather than being labelled
+        verified and then silently rejected when read.
+        """
+        row = self.conn.execute(
+            "SELECT * FROM answer_overrides WHERE override_id=? AND status=? "
+            "AND source_incident_id=? AND host_scope=? AND ats_scope=?",
+            (override_id, RuleStatus.PENDING.value, source_incident_id, host, ats),
+        ).fetchone()
+        from ..database import Database
+        if not source_incident_id or row is None or not Database._current_answer(row, reuse_context):
+            return False
+        updated = self.conn.execute(
+            "UPDATE answer_overrides SET status=?, updated_at=? "
+            "WHERE override_id=? AND status=? AND provenance_json=?",
+            (RuleStatus.VERIFIED.value, _now(), override_id,
+             RuleStatus.PENDING.value, row["provenance_json"]),
+        )
+        self.conn.commit()
+        return updated.rowcount == 1
+
     def find_verified_override(
         self,
         *,
