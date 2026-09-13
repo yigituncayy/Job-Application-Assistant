@@ -136,7 +136,12 @@ class DropdownMixin(FormEngineConstants):
         # Lever's real place rows include both a district and the city itself:
         # İstanbul, Fatih, İstanbul, TUR / İstanbul, TUR. Generic substring
         # similarity ties them and can click Fatih before the city fallback.
-        place_rows = target.evaluate("e=>[...(e.parentElement?.querySelectorAll('.dropdown-location')||[])].filter(x=>x.getBoundingClientRect().height>0).map(x=>x.innerText.trim())") if "," not in answer else []
+        place_rows: list[str] = []
+        if target is not None and "," not in answer:
+            try:
+                place_rows = list(target.evaluate("e=>[...(e.parentElement?.querySelectorAll('.dropdown-location')||[])].filter(x=>x.getBoundingClientRect().height>0).map(x=>x.innerText.trim())") or [])
+            except Exception as _obs_exc:  # noqa: BLE001 - a rerendered control has no rows to read
+                obs.swallowed(_obs_exc, "_pick_matching_option.place_rows")
         if place_rows and "," not in answer:
             candidates = [row for row in place_rows
                           if normalize_text(row.split(',')[0]) == normalize_text(answer)]
