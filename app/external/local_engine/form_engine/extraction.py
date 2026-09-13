@@ -512,6 +512,20 @@ class FieldExtractionMixin(FormEngineConstants):
         added here; they receive the same temporary ``data-eaa-field`` contract
         used by every existing fill/verify method and AI form manifest.
         """
+        # NO SHADOW ROOT, NO SHADOW FIELDS. Every shadow tree hangs off an
+        # element of the light document, so one pass over it settles the
+        # question. Pages without web components -- nearly all of them -- paid
+        # four round trips here on every extraction (count, key scan, triage,
+        # radio groups) to learn nothing.
+        try:
+            has_shadow = bool(self._scope.evaluate(
+                "() => { for (const el of document.querySelectorAll('*')) "
+                "{ if (el.shadowRoot) return true; } return false; }"
+            ))
+        except Exception:  # noqa: BLE001 - cannot tell means look
+            has_shadow = True
+        if not has_shadow:
+            return []
         selector = (
             'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),'
             'textarea,select,[role="combobox"],[role="checkbox"]'

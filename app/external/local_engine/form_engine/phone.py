@@ -153,6 +153,20 @@ class PhoneNumberMixin(FormEngineConstants):
                 return True
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_is_phone_dial_field_runtime")
+        # A WIDGET'S SHAPE DOES NOT CHANGE WHEN A VALUE IS TYPED. This verdict
+        # was re-measured in the browser (count + a layout walk) on every
+        # _operation_key call -- for every such field, on every pass of the
+        # ordered loop. It is kept per control identity until the page moves
+        # or a rerender invalidates the DOM generation.
+        verdicts = getattr(self, "_dial_runtime_verdicts", None)
+        if verdicts is None:
+            verdicts = self._dial_runtime_verdicts = {}
+        verdict_key = (
+            str(getattr(self._scope, "url", "") or ""), str(field.key or ""),
+            str(field.fingerprint or ""),
+        )
+        if verdict_key in verdicts:
+            return verdicts[verdict_key]
         try:
             target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
             if not target.count():
@@ -172,7 +186,7 @@ class PhoneNumberMixin(FormEngineConstants):
                     "plz", "posta kodu", "codice postale", "codigo postal",
                 )
             )
-            return bool(target.evaluate(
+            verdict = bool(target.evaluate(
                 r"""
                 (node, explicitCode) => {
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
@@ -262,6 +276,8 @@ class PhoneNumberMixin(FormEngineConstants):
                 """,
                 explicit_code,
             ))
+            verdicts[verdict_key] = verdict
+            return verdict
         except Exception:
             return False
 
@@ -1240,8 +1256,11 @@ class PhoneNumberMixin(FormEngineConstants):
 
             status = str(result.get("status") or "")
             if status in {"ready", "changed"}:
-                self.page.wait_for_timeout(55)
-                self.page.evaluate("() => new Promise(requestAnimationFrame)")
+                # Only a change needs the widget to settle; an already-correct
+                # prefix is verified at once.
+                if status == "changed":
+                    self.page.wait_for_timeout(55)
+                    self.page.evaluate("() => new Promise(requestAnimationFrame)")
                 if self._any_verified_turkey_phone_country():
                     self._phone_country_ready = True
                     return status == "changed"

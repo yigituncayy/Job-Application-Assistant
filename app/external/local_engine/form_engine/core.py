@@ -13,7 +13,7 @@ from ..database import Database
 from ..models import DetectedField
 from ..models import FileBundle
 from ..models import JobContext
-from ..probe import deep_script, live_scopes
+from ..probe import deep_script, eval_deep, live_scopes
 from ..utils import normalize_text
 from ..utils import stable_hash
 from pathlib import Path
@@ -339,6 +339,8 @@ class FormEngineCore(FormEngineConstants):
         self._shadow_field_cache_control_count = -1
         self._shadow_field_cache_hits = 0
         self._agent_live_option_cache.clear()
+        self._scope_choice = None
+        self._dial_runtime_verdicts = {}
         try:
             self._scope = self._select_scope()
         except Exception:
@@ -627,6 +629,35 @@ class FormEngineCore(FormEngineConstants):
         """
         best: Scope = self.page
         best_score = -1
+        # ONE CANDIDATE NEEDS NO VOTE, AND AN UNCHANGED FIELD NEEDS NO RECOUNT.
+        #
+        # This ran at the top of every extraction (cache hits included), in
+        # every rescue sweep and phone probe: one scoring script per frame,
+        # 176 round trips on a single Greenhouse fill whose answer never
+        # changed. A page without child frames has exactly one candidate. With
+        # frames, a confident choice is kept until the frame list, the URL or
+        # the modal state changes (or a rerender invalidates it).
+        try:
+            frames = [f for f in self.page.frames if f is not self.page.main_frame]
+        except Exception:  # noqa: BLE001
+            frames = []
+        if not frames:
+            self._scope_choice = None
+            return self.page
+        try:
+            surface = bool(eval_deep(self.page, "() => Boolean(window.__EAA.surface())", default=False))
+            choice_key = (self.page.url, surface, tuple((id(f), f.url) for f in frames))
+        except Exception:  # noqa: BLE001
+            choice_key = None
+        cached = getattr(self, "_scope_choice", None)
+        if choice_key is not None and cached and cached[0] == choice_key:
+            chosen = cached[1]
+            try:
+                detached = chosen is not self.page and chosen.is_detached()
+            except Exception:  # noqa: BLE001
+                detached = True
+            if not detached:
+                return chosen
         # A frame behind an open modal cannot be the form this step fills,
         # and neither can the controls behind it in the top document.
         scopes = live_scopes(self.page)
@@ -671,6 +702,9 @@ class FormEngineCore(FormEngineConstants):
             if score > best_score:
                 best = scope
                 best_score = score
+        # Remember only a confident choice: a frame still loading its form
+        # scores low now and must be allowed to win on the next look.
+        self._scope_choice = (choice_key, best) if choice_key is not None and best_score >= 8 else None
         return best
 
     @property

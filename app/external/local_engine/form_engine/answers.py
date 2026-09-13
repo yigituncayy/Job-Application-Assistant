@@ -22,6 +22,7 @@ from ..utils import canonical_country_option
 from ..utils import find_option
 from ..utils import normalize_text
 from ..utils import semantically_equivalent
+from pathlib import Path
 from typing import Any
 import re
 from .common import (
@@ -483,6 +484,24 @@ class AnswerSelectionMixin(FormEngineConstants):
             self._operation_key(field)
         )
         if previous is not None:
+            # THIS PASS HAS ALREADY LOOKED. The ordered loop hands in fields
+            # it extracted moments ago, and the extraction signature digests
+            # every control's live value -- so for a typed-in box (and an
+            # upload whose name the same extraction found on the page) the
+            # observation IS the live check. Re-asking the browser for every
+            # finished field on every iteration made verification grow with
+            # the square of the form: ~480 round trips per answered field on a
+            # 22-field form (counted live). Anything that does not match still
+            # gets the exact live verification below.
+            if not str(field.error or "").strip() and field.valid:
+                if field.kind in self._TEXT_LIKE_KINDS and self._value_matches_expected(
+                    field, str(field.value or ""), str(previous)
+                ):
+                    return False
+                if field.kind == "file" and str(field.value or "").strip() and (
+                    Path(str(field.value)).name.casefold() == Path(str(previous)).name.casefold()
+                ):
+                    return False
             try:
                 return not self._operation_already_accepted(field, previous)
             except Exception:
