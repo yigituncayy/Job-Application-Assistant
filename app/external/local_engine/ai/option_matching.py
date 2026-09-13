@@ -196,14 +196,20 @@ def language_level_option(
     start = order.index(rung)
     # The documented grade itself, when the form offers it: an A2 record
     # answered "A1" because the basic rung lists A1 before A2.
+    # The grade is read ANYWHERE in the row: softgarden writes
+    # "Grundkentnisse (A1/A2)" -- typo included -- so a start-of-row match
+    # missed it and the scale walk fell all the way to "Keine Kenntnisse".
     grade = normalize_text(cefr)
     if re.fullmatch(r"[abc][12]", grade):
         for option in options:
-            if re.match(rf"{grade}\b", normalize_text(option)):
+            if re.search(rf"(?<![a-z0-9]){grade}(?![0-9])", normalize_text(option)):
                 return option
     # This rung first, then downwards. Understating is honest; overstating is
-    # not, so nothing above `start` is ever considered.
+    # not, so nothing above `start` is ever considered -- and "none" is a
+    # claim too: a documented level never answers "no knowledge".
     for name, words in _LANGUAGE_LEVEL_RUNGS[start:]:
+        if name == "none" and rung != "none":
+            break
         choice = _match_any(options, words)
         if choice:
             return choice

@@ -532,45 +532,18 @@ class AnswerEngine:
         cefr: str,
         options: list[str],
     ) -> str | None:
-        """Map a documented language level to bounded localized ATS bands."""
-        level = normalize_text(f"{raw_level} {cefr}")
-        if not level or not options:
+        """Map a documented language level to bounded localized ATS bands.
+
+        One scale, one owner: ``option_matching.language_level_option``. This
+        kept its own alias ladder, which offered "A1" before "A2" and read C1
+        as "Advanced", so the same record landed on different rungs depending
+        on which path answered the field.
+        """
+        from .ai.option_matching import language_level_option
+
+        if not options:
             return None
-        if any(token in level for token in ("c2", "native", "bilingual", "muttersprach")):
-            aliases = (
-                "Native", "Native or bilingual", "Mother tongue", "Muttersprache",
-                "Muttersprachlich", "C2", "Fluent", "Fließend", "Fliessend",
-            )
-        elif any(token in level for token in ("c1", "advanced", "professional", "fluent")):
-            aliases = (
-                "C1", "Advanced", "Professional", "Full professional proficiency",
-                "Professional working proficiency", "Fluent", "Fließend", "Fliessend",
-                "Verhandlungssicher", "Fortgeschritten",
-            )
-        elif any(token in level for token in ("b2", "upper intermediate")):
-            aliases = (
-                "B2", "Upper intermediate", "Intermediate", "Conversational",
-                "Gute Kenntnisse", "Mittelstufe", "Selbständige Sprachverwendung",
-            )
-        elif any(token in level for token in ("b1", "intermediate", "conversational")):
-            aliases = (
-                "B1", "Intermediate", "Conversational", "Limited working proficiency",
-                "Elementary proficiency", "Grundkenntnisse", "Mittelstufe", "Basic",
-            )
-        elif any(token in level for token in ("a1", "a2", "beginner", "basic", "elementary")):
-            aliases = (
-                "A1", "A2", "Beginner", "Basic", "Elementary",
-                "Elementary proficiency", "Grundkenntnisse", "Limited",
-            )
-        elif any(token in level for token in ("none", "no knowledge", "not spoken")):
-            aliases = ("None", "No knowledge", "Not spoken", "No")
-        else:
-            return None
-        for alias in aliases:
-            matched = find_option(alias, options)
-            if matched is not None:
-                return matched
-        return None
+        return language_level_option(list(options), str(raw_level or ""), str(cefr or ""))
 
     def remember_verified_answer(
         self,

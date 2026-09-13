@@ -251,6 +251,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     policy_plan = engine._agent_policy_plan(field) if chosen is None else None
     if policy_plan:
         policy_action_name = str(policy_plan.get("action") or "").casefold()
+        if policy_action_name == "manual_required" and not field.required:
+            # An OPTIONAL sensitive control is left as the page gave it. On
+            # Greenhouse the unticked "I consent to ... processing my
+            # responses to the demographic data surveys" stopped a finished
+            # form for a box nobody has to tick.
+            ignored_optional.add(field.fingerprint)
+            engine._mark_deliberate_blank(field)
+            print(f"      [FORM-AGENT] optional sensitive field left blank: {field.label[:100]}")
+            return None
         if policy_action_name == "manual_required":
             raise ManualCheckpoint(
                 f"Hassas/kimliksel alan güvenli biçimde otomatik cevaplanamaz: {field.label}",

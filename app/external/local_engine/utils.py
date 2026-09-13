@@ -7,6 +7,7 @@ import sys
 import time
 import unicodedata
 from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -161,18 +162,30 @@ def canonical_country_option(value: str) -> str | None:
 
 
 def normalize_text(value: str) -> str:
-    value = unicodedata.normalize("NFKD", str(value or ""))
+    return _normalize_cached(str(value or ""))
+
+
+#: Transliteration table, built once instead of on every call.
+_TRANSLITERATE = str.maketrans({
+    "ø": "o", "Ø": "O", "ł": "l", "Ł": "L",
+    "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
+    "ð": "d", "Ð": "D", "þ": "th", "Þ": "TH", "ß": "ss",
+    # Turkish dotless i is not decomposed by NFKD. Without this mapping
+    # "Hayır" became "hay r" and even an exact No option could not match.
+    "ı": "i", "İ": "I",
+})
+
+
+# MEMOIZED: a pure function of its text, called 191k times while filling one
+# 20-field form -- every label repair, receipt and upload-slot check
+# re-normalizes the same fixed marker lists on every pass (profiled live).
+@lru_cache(maxsize=65536)
+def _normalize_cached(value: str) -> str:
+    value = unicodedata.normalize("NFKD", value)
     value = "".join(ch for ch in value if not unicodedata.combining(ch))
     # NFKD does not decompose several common European letters (ø, ł, æ...).
     # Transliterate them before the ASCII-oriented tokenizer.
-    value = value.translate(str.maketrans({
-        "ø": "o", "Ø": "O", "ł": "l", "Ł": "L",
-        "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
-        "ð": "d", "Ð": "D", "þ": "th", "Þ": "TH", "ß": "ss",
-        # Turkish dotless i is not decomposed by NFKD. Without this mapping
-        # "Hayır" became "hay r" and even an exact No option could not match.
-        "ı": "i", "İ": "I",
-    }))
+    value = value.translate(_TRANSLITERATE)
     value = value.casefold()
     # Greek and Cyrillic survive the fold. Before this, the ASCII-only class
     # erased them completely: a Greek "Ονομα" or a Bulgarian "Име" normalised
