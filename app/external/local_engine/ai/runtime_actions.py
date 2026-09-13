@@ -10,7 +10,7 @@ from typing import Any
 from .cascade import RELAXED_GATE_ROLES, TEXT_CASCADE_ROLES
 from .observer import sanitize_known_facts
 from .provider import ProviderBadRequest, ProviderError, ProviderInvalidResponse
-from .form_contract import FORM_SYSTEM_PROMPT, compact_json, grounding_references, provider_identity, scalar_answer
+from .form_contract import FORM_SYSTEM_PROMPT, compact_json, grounding_references, leaked_evidence_key, provider_identity, scalar_answer
 from .prompts import coerce_confidence
 from .types import ModelUsage
 from .form_agent_v2 import action_compatible, classify_intent, policy_action, semantic_compatible
@@ -580,6 +580,13 @@ class FieldActionMixin:
                     continue
                 if not action_compatible(str(getattr(field, "kind", "") or ""), action, options):
                     self.log(f"[FORM-AGENT] {role} incompatible action={action} for kind={getattr(field,'kind','')}; escalating")
+                    continue
+                # The field resolver already refuses an answer that shows an
+                # evidence key or an unfilled template; the action path wrote
+                # them straight to the page.
+                leaked = leaked_evidence_key(value) if action == "fill_text" and not options else ""
+                if leaked:
+                    self.log(f"[FORM-AGENT] {role} answer exposes {leaked!r}; escalating")
                     continue
                 if action == "select_option":
                     from ..utils import find_option

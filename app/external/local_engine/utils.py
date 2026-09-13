@@ -263,6 +263,37 @@ def leading_bool_value(value: str) -> bool | None:
     return None
 
 
+#: Words that state a tick box's state rather than answer a yes/no question.
+_CHECK_WORDS = frozenset({
+    "checked", "check", "ticked", "tick", "on", "agree", "i agree", "accept",
+    "i accept", "akzeptiert", "akzeptieren", "einverstanden", "zustimmen",
+    "concordo", "aceito", "acepto", "j accepte", "accetto", "kabul", "onayliyorum",
+})
+_UNCHECK_WORDS = frozenset({"unchecked", "uncheck", "unticked", "off", "decline", "i decline"})
+
+
+def checkbox_intent(answer: str) -> bool | None:
+    """The state an answer wants a tick box in, or None when it does not say.
+
+    A model answers a consent box in the form's own words: "Sim, li e concordo
+    com o aviso de privacidade" opens with Sim. Read as an exact word it was
+    "not yes", the box was left unticked, and the same reading then verified
+    the empty box as the requested answer -- a required consent reported done.
+    """
+    exact = bool_value(answer)
+    if exact is not None:
+        return exact
+    normalized = normalize_text(answer)
+    if normalized in _CHECK_WORDS:
+        return True
+    if normalized in _UNCHECK_WORDS:
+        return False
+    leading = leading_bool_value(answer)
+    if leading is not None:
+        return leading
+    return None
+
+
 def canonical_level(value: str) -> str | None:
     normalized = normalize_text(value)
     for canonical, aliases in LEVEL_CANONICAL.items():

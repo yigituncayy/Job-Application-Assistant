@@ -510,7 +510,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         # "werbung" is a WORD here: as a substring it lives inside every
         # "Bewerbung", and "Bewerbungsquelle" became a marketing opt-out.
         return "MARKETING_CONSENT"
-    if has("privacy policy", "privacy notice", "data processing", "processing my personal data", "candidate privacy", "application privacy", "agree to the privacy", "consent to processing", "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung", "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin") and not has("marketing", "newsletter", "future opportunities", "talent pool"):
+    if has("privacy policy", "privacy notice", "data processing", "processing my personal data", "candidate privacy", "application privacy", "agree to the privacy", "consent to processing", "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung", "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin", "aviso de privacidade", "politica de privacidade", "aviso de privacidad", "politica de privacidad", "proteccion de datos", "protecao de dados", "informativa sulla privacy", "informativa privacy", "politique de confidentialite", "protection des donnees", "polityka prywatnosci", "ochrana osobnich udaju", "adatvedelmi") and not has("marketing", "newsletter", "future opportunities", "talent pool"):
         return "APPLICATION_PRIVACY_CONSENT"
     if has(
         "disability", "disabled", "medical condition", "health condition", "health information",

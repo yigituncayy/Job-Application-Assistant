@@ -4,6 +4,7 @@ from __future__ import annotations
 from .... import obs
 from ..models import DetectedField
 from ..utils import canonical_country_option
+from ..utils import checkbox_intent
 from ..utils import find_option
 from ..utils import normalize_text
 from ..utils import semantically_equivalent
@@ -32,13 +33,7 @@ class FieldStateMixin(FormEngineConstants):
         # AN EMPTY TICK BOX IS A "NO". An unchecked checkbox reads '', so the
         # answer guard called Diehl's "Ich bin bereits bei der Diehl-Gruppe
         # tätig." damaged after every write and answered it again.
-        if (
-            field.kind == "checkbox" and not current
-            and normalize_text(expected) in {
-                "no", "nein", "false", "0", "off", "unchecked", "uncheck",
-                "hayir", "non", "nee", "nej",
-            }
-        ):
+        if field.kind == "checkbox" and not current and checkbox_intent(expected) is False:
             return True
         if not current or not expected:
             return False
@@ -599,9 +594,9 @@ class FieldStateMixin(FormEngineConstants):
                 if str(item).strip()
             ]
             if field.kind == "checkbox":
-                wanted = normalize_text(expected) in {
-                    "yes", "evet", "true", "1", "ja", "oui", "sim", "si", "checked"
-                }
+                wanted = checkbox_intent(expected)
+                if wanted is None:
+                    return False
                 checked = bool(selected_values) or normalize_text(current) in {
                     "yes", "true", "1", "checked"
                 }

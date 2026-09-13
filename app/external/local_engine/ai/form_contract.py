@@ -148,7 +148,13 @@ FIELD_SYSTEM_PROMPT = (
 _EVIDENCE_LEAK_RX = re.compile(
     r"(?:(?<![A-Za-z0-9_])[a-z][a-z0-9]*(?:_[a-z0-9]+)+\s*[:=]\s*\d)"
     r"|(?:(?<![A-Za-z0-9_])(?:skills_years|known_facts|work_experience|grounding_keys|"
-    r"applicant_context|job_context|canonical_intent)(?![A-Za-z0-9_]))",
+    r"applicant_context|job_context|canonical_intent)(?![A-Za-z0-9_]))"
+    # AN UNFILLED TEMPLATE IS THE SAME LEAK. A rate-limited cascade fell to a
+    # small model that wrote "...your innovative approach to [industry/field]"
+    # into SmartRecruiters' message to the recruiter.
+    r"|(?:\[[^\]\n]*[A-Za-z]{3,}[^\]\n]*\])"
+    r"|(?:\{\{?\s*[A-Za-z_ ]{3,40}\s*\}?\})"
+    r"|(?:<\s*(?:company|employer|role|position|job title|name|industry)[^>]{0,30}>)",
     re.I,
 )
 

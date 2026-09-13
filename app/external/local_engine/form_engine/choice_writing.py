@@ -6,6 +6,7 @@ from dataclasses import replace
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
 from ..models import DetectedField
+from ..utils import checkbox_intent
 from ..utils import find_option
 from ..utils import normalize_text
 from playwright.sync_api import Locator
@@ -16,9 +17,13 @@ from ..probe import eval_deep
 
 class ChoiceWriterMixin(FormEngineConstants):
     def _fill_checkbox(self, target: Locator, answer: str, field: DetectedField | None = None) -> None:
-        yes = normalize_text(answer) in {
-            "yes", "evet", "true", "1", "ja", "oui", "sim", "si", "checked"
-        }
+        wanted = checkbox_intent(answer)
+        if wanted is None:
+            # A sentence that neither opens with yes/no nor names a state is
+            # not an instruction for a tick box; writing "no" for it is how an
+            # unticked required consent was reported as answered.
+            raise RuntimeError(f"checkbox cevabı durum belirtmiyor: {str(answer)[:60]}")
+        yes = wanted
         try:
             checked = target.is_checked()
         except Exception:
