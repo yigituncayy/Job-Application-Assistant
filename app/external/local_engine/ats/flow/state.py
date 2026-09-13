@@ -182,6 +182,15 @@ class PageState:
             self.starter_clicked or self.form_started or self.step > 1
         ):
             return True
+        # A LATER STEP OF AN APPLICATION WE ARE ALREADY IN.
+        #
+        # join.com and HeyJobs ask one thing per page -- a cover letter, a start
+        # date, one Ja/Nein -- and every such step was sent to the page
+        # classifier, 1-13 s and a model call each, to be told
+        # "application_form, run_form" again. Our own Next brought us here and
+        # nothing has been submitted: the question on screen is the form.
+        if self.step > 1 and self.form_started and not self.submitted_once and self.fields >= 1:
+            return True
         if self.fields < 2:
             return False
         if self.strong_markers >= 1 or self.files >= 1:

@@ -427,6 +427,20 @@ class WriteRecoveryMixin(FormEngineConstants):
                         self._question_moved_on(target_field)
                     ):
                         return
+                    # A calendar's month box is furniture: the chosen DAY in its
+                    # grid is the answer to the date question.
+                    if target_field.kind in {"select", "combobox"} and self._is_calendar_part(
+                        list(target_field.options or [])
+                    ):
+                        try:
+                            grid = dict(self._scope.locator(
+                                f'[data-eaa-field="{target_field.key}"]'
+                            ).first.evaluate(self._CALENDAR_DAY_JS, 0) or {})
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "_fill_field_with_recovery.calendar")
+                            grid = {}
+                        if grid.get("status") == "already":
+                            return
                     state = self._live_control_state(target_field)
                     raise RuntimeError(
                         "exact structured state did not commit: "

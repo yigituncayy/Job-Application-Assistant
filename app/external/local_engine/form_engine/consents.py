@@ -207,7 +207,11 @@ class ConsentMixin(FormEngineConstants):
                         )].filter(visible)
                           .map(el=>clean(el.innerText||el.textContent||''))
                           .filter(Boolean);
-                        if(blockers.length){
+                        // Only an opener that did not open is waiting for the
+                        // form. With none on the page, join.com's own heading
+                        // (inside a class*=error boundary) was reported as a
+                        // missing field three times on every step.
+                        if(blockers.length&&opener){
                           return {status:'blocked_by_form', opener:!!opener,
                                   blockers:blockers.slice(0,4)};
                         }

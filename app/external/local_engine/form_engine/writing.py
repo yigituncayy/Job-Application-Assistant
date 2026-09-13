@@ -115,6 +115,9 @@ class FieldWriterMixin(FormEngineConstants):
                 )
             target.set_input_files(str(path))
             return
+        if field.kind in {"select", "combobox"} and self._is_calendar_part(list(field.options or [])):
+            if self._answer_calendar_part(target, field, answer):
+                return
         if field.kind == "checkbox":
             self._fill_checkbox(target, answer, field)
             return
@@ -217,6 +220,116 @@ class FieldWriterMixin(FormEngineConstants):
             self._fill_combobox(target, field, answer)
             return
         raise RuntimeError(f"Desteklenmeyen alan türü: {field.kind}")
+
+    _CALENDAR_DAY_JS = r"""
+        (control, day) => {
+          const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+          const cls=n=>String(n?.className?.baseVal ?? n?.className ?? '');
+          const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+            return r.width>4&&r.height>4&&s.display!=='none'&&s.visibility!=='hidden';};
+          const numberOf=el=>clean(el.innerText||el.textContent);
+          const dayCells=root=>[...root.querySelectorAll('button,td,[role="gridcell"],[role="button"],div,span,abbr')]
+            .filter(el=>visible(el) && /^\d{1,2}$/.test(numberOf(el)));
+          // The calendar is the nearest box around the month control that
+          // holds a whole month of day numbers.
+          let root=control.parentElement, cells=[];
+          for(let i=0;i<10&&root;i++,root=root.parentElement){
+            cells=dayCells(root);
+            if(new Set(cells.map(numberOf)).size>=28) break;
+            cells=[];
+          }
+          if(!cells.length) return {status:'no_grid'};
+          // One node per day: the clickable one, not the span inside it.
+          const clickable=el=>el.closest('button,td,[role="gridcell"],[role="button"]')||el;
+          const days=[...new Set(cells.map(clickable))].filter(el=>root.contains(el)&&/^\d{1,2}$/.test(numberOf(el)));
+          const up=(el,test)=>{for(let n=el,i=0;n&&n!==root&&i<3;n=n.parentElement,i++){if(test(n)) return true;} return false;};
+          const chosen=el=>up(el,n=>n.getAttribute?.('aria-selected')==='true'||n.getAttribute?.('aria-pressed')==='true'
+            ||/(^|[\s_-])(is-)?selected([\s_-]|$)|--selected|day_selected|Mui-selected/i.test(cls(n)));
+          if(days.some(chosen)) return {status:'already'};
+          if(day<1) return {status:'none_chosen'};
+          const outside=el=>up(el,n=>n.disabled||n.getAttribute?.('aria-disabled')==='true'
+            ||/outside|other-?month|adjacent|disabled|muted/i.test(cls(n)));
+          let pick=days.find(el=>up(el,n=>n.getAttribute?.('aria-current')==='date'||/today/i.test(cls(n))));
+          if(!pick){
+            const same=days.filter(el=>numberOf(el)===String(day)&&!outside(el));
+            // A grid starts with the previous month's last days and ends with
+            // the next month's first ones.
+            pick=same.length===1?same[0]:(same.length>1?(day>15?same[same.length-1]:same[0]):null);
+          }
+          if(!pick) return {status:'no_today'};
+          document.querySelectorAll('[data-eaa-day-target]').forEach(e=>e.removeAttribute('data-eaa-day-target'));
+          pick.setAttribute('data-eaa-day-target','1');
+          try{pick.scrollIntoView({block:'nearest'});}catch(_){}
+          return {status:'marked', text:numberOf(pick)};
+        }
+    """
+
+    def _answer_calendar_part(self, target: Locator, field: DetectedField, answer: str) -> bool:
+        """A start-date question drawn as a calendar is answered by its day.
+
+        join.com asks "Wann wäre Ihr frühestmögliches Startdatum?" with a month
+        box, a year box and a grid of days, and Weiter stays disabled until a
+        DAY is clicked. The engine wrote "September" into a month box that
+        already said September -- 12 s of dropdown strategies -- and never
+        touched the grid, so the step could not move. The month/year box is
+        only set when it does not already show the answer; the day is today.
+        """
+        try:
+            shown = normalize_text(str(target.evaluate(
+                "el => String(el.tagName === 'SELECT' ? (el.options[el.selectedIndex]?.text || '') "
+                ": (el.value || el.innerText || el.textContent || ''))"
+            ) or ""))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_calendar_part.shown")
+            shown = ""
+        wanted = normalize_text(str(answer or ""))
+        if wanted and wanted not in shown:
+            if field.kind == "combobox":
+                self._fill_combobox(target, field, answer)
+            else:
+                target.select_option(label=find_option(answer, list(field.options or [])) or answer)
+            self.page.wait_for_timeout(150)
+            # Changing the month redraws the calendar: jQuery UI replaces the
+            # very select it was changed through.
+            if not target.count():
+                relocated = self._relocate_field(field)
+                if relocated is None:
+                    return False
+                target = self._scope.locator(f'[data-eaa-field="{relocated.key}"]').first
+                if not target.count():
+                    return False
+        from datetime import date as _date
+        try:
+            verdict = dict(target.evaluate(self._CALENDAR_DAY_JS, _date.today().day) or {})
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_calendar_part.grid")
+            return False
+        status = str(verdict.get("status") or "")
+        if status == "already":
+            return True
+        if status != "marked":
+            return False
+        # Month and year are two controls of ONE calendar. A grid that does not
+        # mark its chosen day would be clicked again for the year box, and a
+        # toggling picker un-chooses it.
+        clicked_here = (str(self.page.url or ""), _date.today().isoformat())
+        if getattr(self, "_calendar_day_receipt", None) == clicked_here:
+            return True
+        day = self._scope.locator('[data-eaa-day-target="1"]').first
+        point = self._visible_point_of(day)
+        try:
+            if point is not None:
+                self.page.mouse.click(point[0], point[1])
+            else:
+                day.click(timeout=2_000)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_calendar_part.click")
+            return False
+        self._calendar_day_receipt = clicked_here
+        self.page.wait_for_timeout(250)
+        print(f"      [CALENDAR] {str(field.label)[:50]}: bugünün günü seçildi ({verdict.get('text')})")
+        obs.event("field.calendar_day_clicked", label=str(field.label or "")[:120], day=str(verdict.get("text") or ""))
+        return True
 
     def _fill_textual(self, target: Locator, field: DetectedField, answer: str) -> None:
         value = answer
