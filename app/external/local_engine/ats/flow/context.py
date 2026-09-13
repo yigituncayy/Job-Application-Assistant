@@ -48,6 +48,10 @@ class ApplicationRun:
     resume_probe_done: bool = False
     #: How many times the operator took the browser over and gave it back.
     manual_resumes: int = 0
+    #: The submit gate's refills, and the blockers it last refilled for. A
+    #: blocker set that survives its own refill is not a late-revealed field.
+    submit_gate_refills: int = 0
+    submit_gate_issues: tuple[str, ...] = ()
 
     # ---- lifetime: one step ----------------------------------------------
     step: int = 0
@@ -165,6 +169,8 @@ class ApplicationRun:
         self.action = None
         self.action_label = ""
         self.submit_like = False
+        self.submit_gate_refills = 0
+        self.submit_gate_issues = ()
         if self.manual_resumes <= self.MAX_MANUAL_STEP_GRANTS:
             self.max_steps += self.MANUAL_STEP_GRANT
         print(

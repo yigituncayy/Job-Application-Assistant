@@ -1225,7 +1225,13 @@
                 const texts = target
                   ? [...target.controls, ...entry.controls].map(c => norm(optionText(c)))
                   : [];
-                if (target && sibling && sibling === target.lastRow && new Set(texts).size === texts.length) {
+                // A row that says more than its option carries the next
+                // question's label: that option starts a question of its own.
+                let rowRest = norm(row.innerText || '');
+                for (const control of entry.controls) rowRest = rowRest.replace(norm(optionText(control)), '');
+                const optionOnlyRow = !rowRest.replace(/[\s*:()\-]/g, '');
+                if (target && sibling && sibling === target.lastRow && optionOnlyRow
+                    && new Set(texts).size === texts.length) {
                   target.controls.push(...entry.controls);
                   target.lastRow = row;
                   // The options' common ancestor may be the whole form; the

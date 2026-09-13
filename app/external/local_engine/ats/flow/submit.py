@@ -120,6 +120,20 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             # scan eight times while a success page is still loading.
             post_click_issues = adapter.form.hard_required_dom_issues()
         if post_click_issues:
+            # A confirmation page can carry a form of its own -- talent pool,
+            # newsletter, "create your profile" -- with required boxes. The
+            # submit gate in transition.py already asks the success detector
+            # before trusting such blanks; here they were read as a server
+            # rejection, the repair pass WROTE into the post-submit form, and
+            # a sent application was handed to a human.
+            early = adapter.success_evidence(before=submit_before, submitted=True)
+            if early.confirmed:
+                return SubmissionResult(
+                    "SUBMITTED",
+                    "Başvuru gönderildi; onay sayfasındaki ek formun alanları yok sayıldı.",
+                    confirmation=early.confirmation,
+                    metadata={"success_score": early.score, "success_reasons": early.reasons},
+                )
             print(
                 "      [VALIDATION-INTERRUPT] server rejected submit: "
                 + ", ".join(post_click_issues[:12])

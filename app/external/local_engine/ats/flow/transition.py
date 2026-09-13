@@ -34,7 +34,7 @@ from ...action_words import is_next
 from ...exceptions import ManualCheckpoint
 from ...models import SubmissionResult
 from ..... import obs
-from .outcome import PhaseResult, carry_on
+from .outcome import PhaseResult, carry_on, restart
 
 NAME = "transition"
 
@@ -142,6 +142,28 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 adapter._last_success_evidence = evidence
                 return SubmissionResult(
                     "SUBMITTED", "Başarı ekranı doğrulandı."
+                )
+            # A QUESTION THE FILL NEVER SAW IS NOT A QUESTION IT FAILED.
+            #
+            # softgarden reveals "Zusaetzliche Fragen" under the contact block
+            # once that block is valid. The fill had already worked the six
+            # fields it was given, coverage and hard_gate passed, and this
+            # gate -- run after the action search -- found the new required
+            # "Sind Sie bereit ... vor Ort ... zu arbeiten?" radio and handed a
+            # nearly finished application to a human. Refill the step instead;
+            # only the SAME blockers surviving a refill go to the applicant.
+            signature = tuple(sorted(str(x).casefold() for x in last_dom_issues))
+            if run.submit_gate_refills < 2 and signature != run.submit_gate_issues:
+                run.submit_gate_refills += 1
+                run.submit_gate_issues = signature
+                obs.event(
+                    "submit_gate.refill",
+                    issues=[str(x)[:120] for x in last_dom_issues[:6]],
+                    attempt=run.submit_gate_refills,
+                )
+                return restart(
+                    "Submit öncesi yeni cevapsız alan: "
+                    + ", ".join(last_dom_issues[:4]) + "; adım yeniden dolduruluyor"
                 )
             raise ManualCheckpoint(
                 "Submit güvenlik kapısı: sayfada hâlâ zorunlu alan var: "

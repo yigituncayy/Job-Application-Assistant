@@ -114,6 +114,14 @@ class SubmissionSuccessDetector:
             "bewerbung erfolgreich eingereicht",
             "bewerbung wurde eingereicht",
             "wir haben ihre bewerbung erhalten",
+            # join.com in German: "Bewerbung gesendet / Du hast dich bei <Firma>
+            # beworben." Three submitted applications on 2026-09-13 scored 65
+            # on the /apply/success URL alone, were stored LOCAL_UNCONFIRMED
+            # and stayed eligible for a second send.
+            "bewerbung gesendet",
+            "bewerbung versendet",
+            "bewerbung abgeschickt",
+            "bewerbung ubermittelt",
             # Dutch
             "bedankt voor uw sollicitatie",
             "bedankt voor je sollicitatie",
@@ -284,7 +292,9 @@ class SubmissionSuccessDetector:
         r"\b(?:submitting|submitted|sending|sent|completing|completed|"
         r"applying|applied|eingereicht|einreichung|einreichen|gesendet|"
         r"senden|abgesendet|envoye|envoi|envoyer|soumission|soumettre|"
-        r"inviato|invio|inviare|enviada|enviado|enviar|"
+        # whunt.es: "Gracias por enviarnos tu candidatura" -- the enclitic
+        # form missed "enviar" at the word boundary and scored 30.
+        r"inviato|invio|inviare|enviada|enviado|enviar|enviarnos|"
         r"verzonden|verzenden|verstuurd|versturen|"
         r"gonderdiginiz|gonderdigin|gonderilen|gonderimi)\b"
         r"[^.!?;]{0,40}?"
@@ -317,6 +327,7 @@ class SubmissionSuccessDetector:
         r"|\b(?:tu|su|sua) (?:solicitud|candidatura) (?:ha sido|fue|foi)\s+"
         r"(?:enviada|recibida|registrada|recebida|submetida)\b"
         r"|\bla tua candidatura e stata\s+(?:inviata|ricevuta|registrata)\b"
+        r"|\b(?:du hast dich|sie haben sich)\s+(?:erfolgreich\s+)?bei\b[^.!?]{1,80}?\bbeworben\b"
         r"|\bbasvurunuz\s+(?:basariyla\s+)?"
         r"(?:gonderildi|gonderilmistir|alinmistir|alindi|iletildi|kaydedildi)\b",
         re.I,
