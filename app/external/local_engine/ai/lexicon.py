@@ -331,6 +331,9 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
      r"(?:kommunikations|korrespondenz|kontakt)sprache|\bbevorzugte sprache"
      r"|\bsprache (?:fur|der) (?:die )?(?:kommunikation|korrespondenz)"
      r"|\bin welcher sprache\b"),
+    ("LANGUAGE_FLUENCY",
+     r"\b(?:sprichst du|sprechen sie|beherrschst du|beherrschen sie)\b(?: \w+){0,3}"
+     r" (?:deutsch|englisch|franzosisch|spanisch|italienisch|turkisch|polnisch|niederlandisch)\b"),
     ("LANGUAGE_PROFICIENCY",
      r"(?:deutsch|englisch|franzosisch|spanisch|italienisch|turkisch|polnisch|niederlandisch"
      r"|fremdsprachen|sprach)kenntnis|(?:deutsch|englisch|sprach)niveau"
@@ -406,7 +409,11 @@ def german_lookup(label: str, kind: str = "") -> str:
     for intent, pattern in _GERMAN_COMPILED:
         if not pattern.search(own):
             continue
-        if tick and intent in _TEXT_ONLY_INTENTS:
+        # "Hast du mindestens 3 Jahre Berufserfahrung ...?" names its own
+        # threshold: a tick list answers it ("Ja, genau 3 Jahre.").
+        if tick and intent in _TEXT_ONLY_INTENTS and not (
+            intent == "EXPERIENCE_YEARS" and re.search(r"\d", own)
+        ):
             continue
         return intent
     return ""

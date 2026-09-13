@@ -175,6 +175,59 @@ def language_key(question: str) -> str | None:
     return next((name for name in _LANGUAGE_KEY_NAMES if name in q), None)
 
 
+def language_keys(question: str) -> list[str]:
+    """Every language a question names, in the order it names them.
+
+    "Verfügst du über verhandlungssichere Deutsch- und Englischkenntnisse?"
+    names two, and the claim is about both: `language_key` found English
+    first (C1) and answered Ja for an applicant whose German is A2.
+    """
+    q = normalize_text(question)
+    found: list[tuple[int, str]] = []
+    for name, key in (*_LANGUAGE_KEY_ALIASES, *((n, n) for n in _LANGUAGE_KEY_NAMES)):
+        at = q.find(name)
+        if at >= 0 and all(key != seen for _, seen in found):
+            found.append((at, key))
+    return [key for _, key in sorted(found)]
+
+
+#: CEFR order, and the level words a question uses to name its minimum.
+_CEFR_RANK: dict[str, int] = {"a1": 1, "a2": 2, "b1": 3, "b2": 4, "c1": 5, "c2": 6}
+_RUNG_RANK: dict[str, int] = {
+    "none": 0, "basic": 2, "intermediate": 3, "advanced": 4, "professional": 5, "native": 6,
+}
+_NAMED_MINIMUM: tuple[tuple[str, int], ...] = (
+    (r"muttersprach|native|mother tongue|bilingual", 6),
+    (r"verhandlungssicher|flie(?:ss|ß)end|fluent|business|professional|proficient"
+     r"|sehr gute?[rn]? |excellent|courant|fluido|fluente|vloeiend", 5),
+    (r"gute?[rn]? (?:\w+ )?(?:deutsch|englisch|\w*kenntnis)|good|fortgeschritten|advanced"
+     r"|upper intermediate", 4),
+    (r"intermediate|mittelstufe|conversational", 3),
+    (r"grundkenntnis|basic|elementary|beginner", 2),
+)
+
+
+def required_language_rank(question: str) -> int | None:
+    """The minimum a language question asks for, on the CEFR scale (1-6)."""
+    q = normalize_text(question)
+    grade = re.search(r"([abc][12])", q)
+    if grade:
+        return _CEFR_RANK[grade.group(1)]
+    for pattern, rank in _NAMED_MINIMUM:
+        if re.search(pattern, q):
+            return rank
+    return None
+
+
+def held_language_rank(level: str, cefr: str) -> int | None:
+    """The applicant's documented level on the same 1-6 scale, or None."""
+    grade = _CEFR_RANK.get(normalize_text(cefr))
+    if grade:
+        return grade
+    rung = _LANGUAGE_LEVEL_ALIASES.get(normalize_text(level))
+    return _RUNG_RANK.get(rung) if rung else None
+
+
 def language_level_option(
     options: list[str], level: str, cefr: str
 ) -> str | None:

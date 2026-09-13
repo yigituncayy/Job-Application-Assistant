@@ -653,6 +653,8 @@ def unecho(label: str) -> str:
     application, and half a minute lost on one button.
     """
     probe = re.sub(r"\s+", " ", str(label or "")).strip()
+    # "Absenden *" (FERCHAU) and "Weiter →": decoration, not the caption.
+    probe = re.sub(r"^[<‹«←*✱\s]+|[>›»→*✱\s]+$", "", probe)
     if len(probe) > 200:
         return probe
     match = re.fullmatch(r"(.+?)(?: \1)+", probe, re.I)

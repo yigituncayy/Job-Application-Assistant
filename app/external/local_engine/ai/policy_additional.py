@@ -7,8 +7,11 @@ from .option_matching import (
     _fact,
     _match_any,
     _shortest_notice_option,
+    held_language_rank,
     language_key,
+    language_keys,
     language_level_option,
+    required_language_rank,
     level_is_fluent,
     no_option,
     yes_option,
@@ -20,10 +23,55 @@ from .semantic_base import (
 from .policy_support import UNHANDLED
 
 
+def _every_language_meets(intent, named, options, facts, applicant, question):
+    """One claim about several languages holds only if it holds for each.
+
+    A scale cannot place two languages at once, and an undocumented one is
+    not a documented "no": both decline to the model.
+    """
+    if not options or not yes_option(options) or not no_option(options):
+        return None
+    wanted = required_language_rank(question)
+    meets = True
+    for lang in named:
+        level = str(_fact(facts, applicant, f"{lang}_level") or "")
+        cefr = str(_fact(facts, applicant, f"{lang}_cefr") or "")
+        held = held_language_rank(level, cefr)
+        if held is None:
+            return None
+        meets = meets and (held >= wanted if wanted else level_is_fluent(level, cefr))
+    choice = yes_option(options) if meets else no_option(options)
+    return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+            "confidence": 0.98, "grounding_keys": [f"{lang}_level" for lang in named],
+            "short_reason": "every named language against the stated minimum"}
+
+
 def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    if intent == "LEGAL_AGE":
+        born = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(_fact(facts, applicant, "date_of_birth") or ""))
+        if not born:
+            return None
+        from datetime import date
+        today = date.today()
+        year, month, day = (int(part) for part in born.groups())
+        age = today.year - year - ((today.month, today.day) < (month, day))
+        stated = re.search(r"\b(16|18|21)\b", normalize_text(question))
+        threshold = int(stated.group(1)) if stated else 18
+        adult = age >= threshold
+        if options:
+            choice = yes_option(options) if adult else no_option(options)
+            if not choice:
+                return None
+            return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                    "confidence":0.99,"grounding_keys":["date_of_birth"],
+                    "short_reason":f"age from the documented birth date vs {threshold}"}
+        return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if adult else "No",
+                "confidence":0.98,"grounding_keys":["date_of_birth"],
+                "short_reason":f"age from the documented birth date vs {threshold}"}
+
     if intent == "NOTICE_PERIOD":
         days = _fact(facts, applicant, "notice_period_days")
         # A TEXT box takes the words, a number box takes the number. Infoniqa's
@@ -70,6 +118,9 @@ def resolve(
                     "confidence":0.98,"grounding_keys":["notice_period_days"],"short_reason":"notice-period profile fact"}
 
     if intent == "LANGUAGE_PROFICIENCY":
+        named = language_keys(question)
+        if len(named) > 1:
+            return _every_language_meets(intent, named, options, facts, applicant, question)
         # PLACED ON THE SCALE, NEVER ROUNDED UP. The old candidate list put
         # "B1" first for German, so an A1 record answered B1 on every CEFR
         # dropdown (measured with the live profile: Deutschkenntnisse -> B1).
@@ -86,11 +137,12 @@ def resolve(
                 # "Ich bestätige, dass ich mindestens Deutschkenntnisse auf
                 # Level B2 beherrsche." with Ja/Nein: the record's grade
                 # against the one the sentence names, never a guess.
-                ranks = {"a1": 1, "a2": 2, "b1": 3, "b2": 4, "c1": 5, "c2": 6}
-                wanted = re.search(r"\b([abc][12])\b", normalize_text(question))
-                held = ranks.get(normalize_text(cefr))
+                # "verhandlungssichere Deutschkenntnisse" names its minimum in
+                # words (C1), and "gute" names B2: an A2 record meets neither.
+                wanted = required_language_rank(question)
+                held = held_language_rank(level, cefr)
                 if wanted and held:
-                    meets = held >= ranks[wanted.group(1)]
+                    meets = held >= wanted
                 else:
                     meets = level_is_fluent(level, cefr)
                 choice = yes_option(options) if meets else no_option(options)

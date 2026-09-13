@@ -878,12 +878,62 @@ class LocalFallbackProcessor:
                 # diagnostic check itself cannot complete.
                 print(f"[DB-RECOVERY] AI-learning health check failed: {type(exc).__name__}: {exc}")
 
+    def _ai_memo(self, call: str, field: Any, job_id: str) -> tuple[dict, tuple]:
+        """This job's memo of model answers, and the key of this question.
+
+        ONE QUESTION, ONE MODEL CALL PER JOB.
+
+        A write that fails, a recovery pass and a manual resume each start the
+        field over, and each of them used to ask the model again: one HeyJobs
+        Ja/Nein question cost five calls and a SuccessFactors source list three,
+        every one returning the same answer. The key is what the model is shown
+        of the question -- label, control kind, options and the site's own
+        validation message -- so a new message from the site still gets a new
+        answer.
+        """
+        memo = getattr(self, "_ai_answer_memo", None)
+        if memo is None or getattr(self, "_ai_answer_memo_job", None) != str(job_id):
+            memo = {}
+            self._ai_answer_memo = memo
+            self._ai_answer_memo_job = str(job_id)
+        key = (
+            call,
+            normalize_text(str(getattr(field, "label", "") or "")),
+            str(getattr(field, "kind", "") or "").casefold(),
+            tuple(normalize_text(str(item)) for item in (getattr(field, "options", None) or [])),
+            normalize_text(str(getattr(field, "error", "") or "")),
+        )
+        return memo, key
+
+    @staticmethod
+    def _ai_answer_on_list(field: Any, value: Any) -> bool:
+        """An answer that is not one of the control's options is not reused."""
+        options = list(getattr(field, "options", None) or [])
+        if not options or value is None or not str(value).strip():
+            return True
+        from .local_engine.utils import find_option
+        return find_option(str(value), options) is not None
+
     def _ai_resolve_field_action(
         self, field: Any, form_state: dict[str, Any], job: Any, job_id: str, page: Any
     ) -> dict[str, Any] | None:
         """V66 full-form semantic planner -> one current-field action."""
         if not getattr(self._ai, "enabled", False):
             return None
+        memo, key = self._ai_memo("action", field, job_id)
+        if key in memo:
+            plan, meta = memo[key]
+            self._ai.last_answer_meta = dict(meta)
+            print(f"      [AI-MEMO] {str(getattr(field, 'label', ''))[:70]}: bu ilanda zaten soruldu; model yeniden çağrılmadı")
+            return dict(plan) if isinstance(plan, dict) else plan
+        plan = self._ai_resolve_field_action_uncached(field, form_state, job, job_id, page)
+        if isinstance(plan, dict) and self._ai_answer_on_list(field, plan.get("value")):
+            memo[key] = (dict(plan), dict(getattr(self._ai, "last_answer_meta", {}) or {}))
+        return plan
+
+    def _ai_resolve_field_action_uncached(
+        self, field: Any, form_state: dict[str, Any], job: Any, job_id: str, page: Any
+    ) -> dict[str, Any] | None:
         try:
             from urllib.parse import urlparse
             url = str(getattr(page, "url", "") or "")
@@ -1031,6 +1081,18 @@ class LocalFallbackProcessor:
         """
         if not getattr(self._ai, "enabled", False):
             return None
+        memo, key = self._ai_memo("answer", field, job_id)
+        if key in memo:
+            answer, meta = memo[key]
+            self._ai.last_answer_meta = dict(meta)
+            print(f"      [AI-MEMO] {str(getattr(field, 'label', ''))[:70]}: bu ilanda zaten soruldu; model yeniden çağrılmadı")
+            return answer
+        answer = self._ai_resolve_field_uncached(field, job, job_id, page)
+        if answer is not None and str(answer).strip() and self._ai_answer_on_list(field, answer):
+            memo[key] = (answer, dict(getattr(self._ai, "last_answer_meta", {}) or {}))
+        return answer
+
+    def _ai_resolve_field_uncached(self, field: Any, job: Any, job_id: str, page: Any) -> str | None:
         try:
             from urllib.parse import urlparse
             url = str(getattr(page, "url", "") or "")

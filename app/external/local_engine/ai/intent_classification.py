@@ -3,6 +3,13 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
+
+_LEGAL_AGE_RX = re.compile(
+    r"\b(?:16|18|21)\s*(?:years?|yrs|jahre|ans|anos|anni)\b.{0,20}\b(?:old|older|of age|alt|alter|plus)\b"
+    r"|\b(?:over|older than|at least|mindestens|uber|ueber)\s+(?:the\s+age\s+of\s+)?(?:16|18|21)\b"
+    r"|\bage of (?:16|18|21)\b|\bvolljahrig|\blegal (?:working )?age\b|\bage of majority\b"
+    r"|\b(?:16|18|21) yasindan buyuk"
+)
 from .intent_history import (
     _FORMER_EMPLOYEE_MARKERS,
     _education_history_intent,
@@ -292,6 +299,12 @@ def _classify_intent(
     # still be recognised.
     if is_stance_question(label, context, options):
         return "WORK_STANCE"
+
+    # AN AGE THRESHOLD IS A YES/NO ABOUT THE BIRTH DATE, NOT THE DATE.
+    # "Are you 18 years or older?" was UNKNOWN and cost a model call on every
+    # SuccessFactors application.
+    if _LEGAL_AGE_RX.search(own):
+        return "LEGAL_AGE"
 
     # Long explicit labels that did not match a known policy are safer as
     # UNKNOWN than borrowing an unrelated neighbor's intent.  Context fallback

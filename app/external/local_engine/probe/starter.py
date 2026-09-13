@@ -89,9 +89,18 @@ _SCAN_JS = (
 #: An href that leads somewhere an application cannot be.
 _BAD_HREF = re.compile(
     r"privacy|terms|legal|cookie|policy|/login|/signin|/sign-in|oauth|authorize"
+    r"|datenschutz|dsgvo|impressum|gizlilik|kvkk|privacidad|confidentialite"
     # A sign-out link often carries no text of its own (an icon, a caret);
     # its href always says what it does.
     r"|/logout|/signout|/sign-out|/log-out|/logoff|logout=|signout=",
+    re.I,
+)
+
+
+_LEGAL_TEXT = re.compile(
+    r"datenschutz|privacy|gdpr|dsgvo|impressum|imprint|gizlilik|kvkk|aydinlatma|aydınlatma"
+    r"|privacidad|confidentialit|informativa|cookie|nutzungsbedingungen|terms of use"
+    r"|terms and conditions|conditions g[eé]n[eé]rales",
     re.I,
 )
 
@@ -107,6 +116,11 @@ def refuse_reason(text: str, href: str = "") -> str:
     # sends it. One veto by name is cheaper than one guard that has to work.
     if is_submit(text) and not is_apply_entry(text):
         return "form_submit"
+    # A NOTICE FOR APPLICANTS IS NOT THE APPLICATION. FERCHAU's footer link
+    # "Datenschutzhinweisen für Bewerbende" carries the stem "bewerb" and was
+    # pressed as the way in; the run then sat on the privacy page.
+    if _LEGAL_TEXT.search(text):
+        return "legal_document"
     if is_third_party_apply(text):
         return "third_party_channel"
     if is_decoy(text):

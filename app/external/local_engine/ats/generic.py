@@ -117,7 +117,10 @@ class GenericAdapter(ATSAdapter):
         return bool(re.search(
             r"/(?:legal/)?(?:privacy(?:[-_/]?(?:policy|notice|statement))?|"
             r"terms(?:[-_/]?(?:of[-_]?use|and[-_]?conditions|conditions))?|"
-            r"cookie[-_/]?policy)(?:/|$)",
+            r"cookie[-_/]?policy|"
+            # FERCHAU: /de/de/datenschutz/datenschutzhinweise-fuer-bewerber-...
+            r"datenschutz[\w-]*|dsgvo|impressum|agb|nutzungsbedingungen|"
+            r"gizlilik[\w-]*|kvkk[\w-]*|privacidad|politica-de-privacidad|confidentialite)(?:/|$)",
             path,
         ))
 
@@ -421,6 +424,9 @@ class GenericAdapter(ATSAdapter):
                       // "NEXT Next": a caption plus its screen-reader copy
                       // (action_words.unecho). Anchored matchers need one.
                       const unecho=v=>{const m=v.length<=200?/^(.+?)(?:\s+\1)+$/i.exec(v):null; return m?m[1]:v;};
+                      // "Absenden *": FERCHAU marks its submit like a required
+                      // field. Arrows and stars decorate a caption; they are not it.
+                      const strip=v=>String(v||'').replace(/[\s>›»→*✱]+$/g,'').replace(/^[<‹«←\s*✱]+/g,'').trim();
                       const finalRx=rx('final');
                       const nextRx=rx('next');
                       const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|\\b(?:' + words.furniture + ')\\b|\\b(?:' + words.completed + ')\\b|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
@@ -450,13 +456,13 @@ class GenericAdapter(ATSAdapter):
                       const sendsRx=words.sends ? new RegExp('\\b(?:' + words.sends + ')\\b', 'i') : null;
                       const sends=v=>Boolean(sendsRx) && sendsRx.test(v);
                       const hasExplicitFinal=els.some(el=>{
-                        const text=clean([el.innerText,el.value,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
+                        const text=strip(unecho(clean(el.innerText||el.value||el.getAttribute('aria-label')||el.getAttribute('title'))));
                         return (explicitFinalRx.test(text) || sends(text)) && (!badRx.test(text) || sends(text));
                       });
                       let best=null, bestScore=-1, bestText='';
                       for(const el of els){
                         const t=unecho(clean(el.innerText||el.value||el.getAttribute('aria-label')||el.getAttribute('title')));
-                        const actionText=t.replace(/[\s>›»→]+$/g,'').replace(/^[<‹«←\s]+/g,'').trim();
+                        const actionText=strip(t);
                         const typedSubmit=String(el.type||'').toLowerCase()==='submit'
                           && Boolean(el.closest('form,[data-eaa-application-root="1"]'));
                         const implicitSubmit=!t && typedSubmit;

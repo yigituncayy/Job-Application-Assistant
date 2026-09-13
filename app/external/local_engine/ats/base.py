@@ -547,6 +547,11 @@ class ATSAdapter(ABC):
                 r"^tout refuser$", r"^rifiuta(?: tutto)?$", r"^rechazar todo$",
                 r"^cookies ablehnen, die nicht notwendig sind$", r"^nur notwendige cookies(?: verwenden)?$",
                 r"^nur erforderliche cookies$", r"^solo necessari$", r"^solo cookie necessari$",
+                # FERCHAU: "Essentielle Cookies akzeptieren" beside "Cookies
+                # akzeptieren". The necessary-only choice is a reject.
+                r"^(?:nur )?(?:essentielle|essenzielle|notwendige|erforderliche|technisch notwendige) cookies"
+                r"(?: akzeptieren| zulassen| erlauben| verwenden)?$",
+                r"^(?:accept|allow|use) (?:only )?(?:essential|necessary|required) cookies(?: only)?$",
                 r"^odrzu[cć] wszystkie$", r"^alleen noodzakelijke cookies$", r"^alles weigeren$",
                 # Danish / Swedish / Norwegian / Finnish
                 r"^afvis alle ikke[- ]n[oø]dvendige cookies$", r"^afvis alle$", r"^kun n[oø]dvendige cookies$",
@@ -577,6 +582,7 @@ class ATSAdapter(ABC):
                 r"^accept cookies$", r"^alle akzeptieren$", r"^tout accepter$",
                 r"^accetta tutt[io]$", r"^aceptar todo$", r"^alles accepteren$",
                 r"^alle cookies akzeptieren$", r"^accepter tous les cookies$",
+                r"^cookies akzeptieren$", r"^alle cookies zulassen$",
                 r"^aceitar todos$", r"^zaakceptuj wszystkie$",
                 # Screenshot-relevant Danish and other Nordics
                 r"^accepter alle cookies$", r"^accepter alle$", r"^godkend alle$",
@@ -1052,6 +1058,20 @@ class ATSAdapter(ABC):
                     continue
                 visible_text = str(loc.inner_text(timeout=500) or "").strip()
                 aria = str(loc.get_attribute("aria-label") or "").strip()
+                # THE HREF VOUCHES ONLY FOR A LINK THAT SAYS NOTHING ELSE.
+                #
+                # FERCHAU files its whole applicant section under /bewerber/:
+                # "Karriere bei FERCHAU", "FAQ" and "Datenschutzhinweisen für
+                # Bewerbende" all carry "bewerb" in the URL. With no Next on the
+                # half-filled form, this fallback pressed them in turn for 30
+                # steps. A named link must itself be apply-shaped and pass the
+                # entry vetoes; only an icon-only link is judged by its href.
+                from ..probe.starter import _BAD_HREF, _STEM_RE, refuse_reason
+                spoken = visible_text or aria
+                if _BAD_HREF.search(href) or (spoken and (
+                    refuse_reason(spoken, href) or not _STEM_RE.search(spoken)
+                )):
+                    continue
                 if any(
                     rx.search(value)
                     for rx in exclude_rx

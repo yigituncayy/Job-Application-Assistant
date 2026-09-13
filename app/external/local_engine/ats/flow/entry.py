@@ -249,6 +249,23 @@ def require_entry(run: Any) -> PhaseResult:
         )
         return restart(f"giriş aksiyonu: {label}")
 
+    # A FORM STILL LOADING IS NOT A PAGE WITHOUT ONE.
+    #
+    # FERCHAU's Salesforce form is fetched only after cookie consent and shows
+    # "Das Formular wird geladen ..." for several seconds; this gate had already
+    # handed the tab over. Once per URL, give the page a bounded window to mount
+    # its controls; it returns the moment any appear.
+    url = str(getattr(adapter.page, "url", "") or "")
+    if url and url not in run.entry_hydration_waited:
+        run.entry_hydration_waited.add(url)
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            adapter.check_cancelled()
+            adapter.page.wait_for_timeout(400)
+            if run.reobserve().fields:
+                obs.event("form.late_mount", url=url[:300])
+                return restart("form geç yüklendi; sayfa yeniden okunacak")
+
     # Ne form ne de giriş aksiyonu var. Sayfa başvuranın konumunu reddediyorsa
     # bu bir checkpoint değil, kapalı bir kapıdır: recovery de manuel yardım da
     # aynı cümleyi bulur.

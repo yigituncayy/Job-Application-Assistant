@@ -67,6 +67,8 @@ class WriteRecoveryMixin(FormEngineConstants):
                 continue
 
             kind = str(field.kind or "").casefold()
+            # A password is never echoed into the console or the run log.
+            shown = "***" if kind == "password" else live[:24]
             # A file input never reports what we uploaded: the browser
             # exposes a basename, or nothing at all. Re-uploading the CV
             # because of that produced the observed endless
@@ -84,7 +86,7 @@ class WriteRecoveryMixin(FormEngineConstants):
                     restored += 1
                     print(
                         f"      [ANSWER-GUARD] {field.label[:46]}: değer bozulmuştu "
-                        f"({live[:24]!r}); geri yazıldı"
+                        f"({shown!r}); geri yazıldı"
                     )
                     continue
             # A select/radio/combobox cannot be forced safely. Drop the receipt
@@ -93,7 +95,7 @@ class WriteRecoveryMixin(FormEngineConstants):
             self._deferred_operations.discard(key)
             print(
                 f"      [ANSWER-GUARD] {field.label[:46]}: değer bozulmuştu "
-                f"({live[:24]!r}); yeniden cevaplanacak"
+                f"({shown!r}); yeniden cevaplanacak"
             )
             restored += 1
         return restored

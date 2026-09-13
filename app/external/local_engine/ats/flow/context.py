@@ -52,6 +52,8 @@ class ApplicationRun:
     #: blocker set that survives its own refill is not a late-revealed field.
     submit_gate_refills: int = 0
     submit_gate_issues: tuple[str, ...] = ()
+    #: URLs already given a window to mount a late-loading form.
+    entry_hydration_waited: set[str] = field(default_factory=set)
 
     # ---- lifetime: one step ----------------------------------------------
     step: int = 0

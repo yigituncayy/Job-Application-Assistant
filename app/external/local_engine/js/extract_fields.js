@@ -750,6 +750,25 @@
                   + '[data-automation-id*="error" i]';
                 const controlSaysInvalid =
                   node?.getAttribute?.('aria-invalid') === 'true';
+                // A LIVE REGION ANNOUNCES; IT DOES NOT ACCUSE.
+                //
+                // SuccessFactors writes "Password accepted" (with an okIcon) and
+                // "Password matches" into aria-live="assertive" regions named by
+                // the password boxes' aria-describedby. Read as errors, both
+                // boxes were invalid after a correct write and the answer guard
+                // re-answered them on every pass. Only a region with nothing
+                // but aria-live to its name is judged by what it says.
+                const strongError = '[role="alert"],[class*="error" i],[class*="invalid" i],'
+                  + '[data-automation-id*="error" i]';
+                const confirms = item => {
+                  if (item.matches?.(strongError) || item.querySelector?.(strongError)) return false;
+                  const tokens = [item, ...item.querySelectorAll('*')]
+                    .flatMap(el => String(el.className?.baseVal ?? el.className ?? '').split(/\s+/));
+                  if (tokens.some(t => /^(ok|Ok|OK|success|Success|valid|Valid|passed|Passed)(?:[A-Z_-]|$)/.test(t)
+                    || /^(is-valid|has-success)$/.test(t))) return true;
+                  return /^\W*(password\s+(accepted|matches|is\s+strong)|passwords?\s+match\b|passwort\s+(akzeptiert|stimmt|ist\s+sicher)|passw(o|ö)rter\s+stimmen)/i
+                    .test(clean(item.innerText));
+                };
                 const described = clean(node?.getAttribute?.('aria-describedby'))
                   .split(' ').filter(Boolean)
                   .map(id => document.getElementById(id))
@@ -758,6 +777,7 @@
                   .filter(item => controlSaysInvalid
                     || item.matches?.(errorMarkers)
                     || item.querySelector?.(errorMarkers))
+                  .filter(item => controlSaysInvalid || !confirms(item))
                   .map(item => clean(item.innerText))
                   .filter(Boolean);
                 if (described.length) return clean(described.join(' '));
@@ -771,6 +791,7 @@
                   '[role="alert"], [aria-live="assertive"], [class*="error"], [class*="invalid"]'
                 )]
                   .filter(visible)
+                  .filter(item => controlSaysInvalid || !confirms(item))
                   .map(item => clean(item.innerText))
                   .filter(Boolean)
                   .join(' '));
@@ -1730,12 +1751,21 @@
                 })();
 
                 const listRows = looksLikeDateWidget ? [] : listRowsFor(node);
+                // A TYPE-TO-PICK BOX OVER A HIDDEN <select> IS THAT SELECT.
+                // FERCHAU (Salesforce cxsForm) paints Anrede/Land as
+                // <input type=text data-placeholder="Anrede auswählen"> beside
+                // <select class="form--hidden">Frau/Herr/...</select>; read as
+                // text it was typed "Mr" and "Turkey", which the form refused.
+                const siblingSelect = (node.tagName === 'INPUT' && ['text', 'search', ''].includes(type))
+                  ? [...(node.parentElement?.children || [])].find(el =>
+                      el !== node && el.tagName === 'SELECT' && !visible(el) && el.options?.length > 1)
+                  : null;
                 let kind = 'text';
                 if (type === 'password') kind = 'password';
                 else if (type === 'file') kind = 'file';
                 else if (node.tagName === 'TEXTAREA' || norm(node.getAttribute('contenteditable')) === 'true' || role === 'textbox') kind = 'textarea';
                 else if (node.tagName === 'SELECT') kind = 'select';
-                else if (role === 'combobox' || hasListbox || listRows.length) kind = 'combobox';
+                else if (role === 'combobox' || hasListbox || listRows.length || siblingSelect) kind = 'combobox';
                 else if (type === 'checkbox' || role === 'checkbox') kind = 'checkbox';
 
                 // Strong DOM/semantic types MUST win before every numeric
@@ -1821,7 +1851,7 @@
                   // placeholder "Berufsfeld auswählen"; read as a value, the
                   // fill skipped it, coverage passed, and only the DOM hard
                   // gate stopped the finished form. Its options were [] too.
-                  const mirrored = (el=>{const host=el?.closest?.('.select2-container,.chosen-container');if(!host)return null;const r=host.querySelector?.('[id^="select2-"][id$="-container"]');const byId=r?document.getElementById(r.id.replace(/^select2-/,'').replace(/-container$/,'')):null;if(byId?.tagName==='SELECT')return byId;if(/_chosen$/.test(host.id||'')){const c=document.getElementById(host.id.replace(/_chosen$/,''));if(c?.tagName==='SELECT')return c;}let p=host.previousElementSibling;for(let i=0;p&&i<3;i++,p=p.previousElementSibling){if(p.tagName==='SELECT')return p;}return null;})(node);
+                  const mirrored = siblingSelect || (el=>{const host=el?.closest?.('.select2-container,.chosen-container');if(!host)return null;const r=host.querySelector?.('[id^="select2-"][id$="-container"]');const byId=r?document.getElementById(r.id.replace(/^select2-/,'').replace(/-container$/,'')):null;if(byId?.tagName==='SELECT')return byId;if(/_chosen$/.test(host.id||'')){const c=document.getElementById(host.id.replace(/_chosen$/,''));if(c?.tagName==='SELECT')return c;}let p=host.previousElementSibling;for(let i=0;p&&i<3;i++,p=p.previousElementSibling){if(p.tagName==='SELECT')return p;}return null;})(node);
                   if (mirrored) {
                     const picked = mirrored.options[mirrored.selectedIndex];
                     value = picked && clean(picked.value) && !isPlaceholder(picked.text) ? clean(picked.text) : '';

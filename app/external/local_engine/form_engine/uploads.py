@@ -530,6 +530,10 @@ class FileUploadMixin(FormEngineConstants):
         self._documents_first_done = True
         uploaded = 0
         try:
+            uploaded += int(self._upload_through_frame_inputs() or 0)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "documents_first_pass.frames")
+        try:
             uploaded += int(self._rescue_resume_upload_widgets() or 0)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "documents_first_pass.resume")
@@ -587,6 +591,88 @@ class FileUploadMixin(FormEngineConstants):
             if self._upload_through_attachment_card(slot, document):
                 self._file_upload_receipts[slot] = document.name
                 uploaded += 1
+        return uploaded
+
+    def _upload_through_frame_inputs(self) -> int:
+        """Upload slots that live in an iframe of their own.
+
+        FERCHAU (Salesforce cxsForm) lays one cross-origin iframe over each
+        "Jetzt CV hier hochladen" button; the file input is inside it and the
+        page has none. The CV is parsed to prefill the form, and "Persönliche
+        Daten" stays disabled until it arrives -- so the engine typed into
+        disabled boxes and stalled on a page whose first instruction is to
+        upload the CV. The slot is named by the iframe's host text on the page.
+        """
+        documents = {
+            "resume": self.files.resume,
+            "cover": getattr(self.files, "cover_letter_file", None),
+        }
+        uploaded = 0
+        # The parsed CV mounts the remaining slots (FERCHAU's
+        # "Motivationsschreiben hochladen" exists only afterwards), so a pass
+        # that uploaded something earns one more look.
+        for _pass in range(2):
+            before = uploaded
+            uploaded += self._frame_upload_pass(documents)
+            if uploaded == before:
+                break
+        return uploaded
+
+    def _frame_upload_pass(self, documents: dict) -> int:
+        uploaded = 0
+        for frame in list(self.page.frames):
+            if frame is self.page.main_frame:
+                continue
+            try:
+                inputs = frame.locator('input[type="file"]')
+                if inputs.count() != 1:
+                    continue
+                host_text = str(frame.frame_element().evaluate(
+                    "el => { for (let n = el.parentElement, i = 0; n && i < 4; n = n.parentElement, i++) {"
+                    " const t = (n.innerText || '').replace(/\\s+/g, ' ').trim();"
+                    " if (t) return t.slice(0, 300); } return ''; }"
+                ) or "")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_upload_through_frame_inputs.probe")
+                continue
+            text = normalize_text(host_text)
+            if re.search(r"\b(anschreiben|motivation\w*|cover letter|lettre de motivation)\b", text):
+                slot = "cover"
+            elif re.search(r"\b(lebenslauf|resume|curriculum|cv|ozgecmis)\b", text):
+                slot = "resume"
+            else:
+                continue
+            document = documents.get(slot)
+            if not document or not Path(str(document)).exists():
+                continue
+            name = Path(str(document)).name
+            if self._file_upload_receipts.get(slot) == name:
+                continue
+            try:
+                inputs.set_input_files(str(document), timeout=8_000)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_upload_through_frame_inputs.set")
+                continue
+            # Evidence, not hope: the page names the attached file.
+            stem = normalize_text(Path(name).stem)[:20]
+            seen = False
+            for _ in range(40):
+                self.page.wait_for_timeout(400)
+                try:
+                    body = normalize_text(self.page.locator("body").inner_text(timeout=2_000))
+                except Exception:  # noqa: BLE001
+                    body = ""
+                if stem and stem in body:
+                    seen = True
+                    break
+            if not seen:
+                print(f"      ! [DOCUMENTS-FIRST] iframe upload not confirmed: {host_text[:50]}")
+                continue
+            self._file_upload_receipts[slot] = name
+            uploaded += 1
+            print(f"      [DOCUMENTS-FIRST] iframe {host_text[:40]}: {name}")
+            obs.event("file.documents_first", slot=slot, label=host_text[:120], via="iframe")
+            self._invalidate_dom_generation("iframe upload")
         return uploaded
 
     def _rescue_resume_upload_widgets(self) -> int:

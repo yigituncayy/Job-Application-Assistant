@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from .... import obs
 from ..ai.form_agent_v2 import STRUCTURED_KINDS, classify_intent, semantic_compatible
 from ..exceptions import ManualCheckpoint
-from ..utils import normalize_text
+from ..utils import find_option, normalize_text
 from .common import _FieldUnrecoverable
 from .answer_selection import AnswerDecision
 
@@ -46,12 +46,31 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
         # once more with the exact validation text and retry the corrected
         # answer before giving up.
         validation_retry = False
+        # A WRITE THAT DID NOT COMMIT IS NOT A REJECTED ANSWER.
+        #
+        # With no message from the site, error_text used to fall back to the
+        # engine's own exception ("exact structured state did not commit",
+        # "Alan DOM'dan kayboldu"), and the model was asked for a "corrected"
+        # answer to a question it had already answered right: HeyJobs asked
+        # it five times about one Ja/Nein row, SuccessFactors twice about a
+        # source list whose answer was on screen. Another answer can only help
+        # when the site said no, or when the answer is not one of the options.
+        answer_rejected = True
         if field.kind != "password":
             try:
                 fields_now = engine.extract_fields()
                 refreshed = engine._match_field(fields_now, field)
-                error_text = str((refreshed.error if refreshed else "") or exc.__cause__ or exc).strip()
-                if error_text:
+                site_error = str((refreshed.error if refreshed else "") or "").strip()
+                error_text = str(site_error or exc.__cause__ or exc).strip()
+                live_options = list(((refreshed or field).options) or [])
+                off_list = bool(live_options) and find_option(str(answer), live_options) is None
+                answer_rejected = bool(site_error) or off_list
+                if error_text and not answer_rejected:
+                    print(
+                        f"      [FORM-AGENT-REPAIR] {field.label[:80]}: yazım tutmadı, "
+                        "cevap reddedilmedi; model yeniden sorulmadı"
+                    )
+                if error_text and answer_rejected:
                     repair_field = engine._agent_prepare_field(refreshed or field)
                     repair_field = replace(
                         repair_field, valid=False, error=error_text,
@@ -136,8 +155,9 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
         if not validation_retry:
             # Negatif kanıt: bu cevap bu form tarafından reddedildi.
             # Toplu cevap da yanlış çıkabilir; kovadan düşür.
-            engine._batch_answers.pop(field.fingerprint, None)
-            if engine.ai_reject_reporter is not None:
+            if answer_rejected:
+                engine._batch_answers.pop(field.fingerprint, None)
+            if answer_rejected and engine.ai_reject_reporter is not None:
                 try:
                     engine.ai_reject_reporter(
                         field, str(answer), str(exc.__cause__ or exc)
@@ -145,13 +165,14 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "fill_visible_form")
             try:
-                engine.answer_engine.reject_verified_answer(
-                    label=field.label,
-                    field_type=field.kind,
-                    answer=str(answer),
-                    context_text=field.context_text,
-                    error=str(exc.__cause__ or exc),
-                )
+                if answer_rejected:
+                    engine.answer_engine.reject_verified_answer(
+                        label=field.label,
+                        field_type=field.kind,
+                        answer=str(answer),
+                        context_text=field.context_text,
+                        error=str(exc.__cause__ or exc),
+                    )
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "fill_visible_form")
             engine.db.record_field(

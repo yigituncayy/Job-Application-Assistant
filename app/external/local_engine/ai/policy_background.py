@@ -7,6 +7,7 @@ from .option_matching import (
     _fact,
     _match_any,
     language_key,
+    language_keys,
     language_level_option,
     level_is_fluent,
     no_option,
@@ -139,6 +140,12 @@ def resolve(
                 "confidence":0.99,"grounding_keys":[grounding],"short_reason":"documented education profile fact"}
 
     if intent == "LANGUAGE_FLUENCY":
+        # "Do you speak fluent German and English?" is one claim about two
+        # languages; the first one named (English, C1) used to answer it.
+        named = language_keys(question)
+        if len(named) > 1:
+            from .policy_additional import _every_language_meets
+            return _every_language_meets(intent, named, options, facts, applicant, question)
         # The applicant applies across Europe, so a question can name any
         # language, in the form's own language ("Sprechen Sie Englisch?").
         lang_key = language_key(question)
