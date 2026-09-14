@@ -735,7 +735,18 @@ class ATSAdapter(ABC):
         after_fields = None
         if not self.page.is_closed():
             try:
-                after_fields = len(self.form.extract_fields())
+                remaining = self.form.extract_fields()
+                after_fields = len(remaining)
+                # A THANK-YOU PAGE KEEPS ITS FURNITURE. Personio's receipt
+                # still carries the "Select language" picker, so the form that
+                # vanished counted as one field, the page scored 30 on "Vielen
+                # Dank!" and the run waited out 24 s on a sent application.
+                if (
+                    before is not None and before.field_count >= 4
+                    and after_fields <= 2 and after_fields * 2 < before.field_count
+                    and not any(getattr(f, "required", False) for f in remaining)
+                ):
+                    after_fields = 0
             except Exception:
                 after_fields = None
         evidence = self.success_detector.assess_page(
