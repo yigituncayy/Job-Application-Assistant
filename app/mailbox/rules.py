@@ -31,6 +31,7 @@ from datetime import datetime, timedelta
 
 from .models import CATEGORY_ORDER, CalendarEvent, MailMessage, Triage
 from .timezones import local_now, to_local
+from .evidence import evidence, normalized
 
 # --------------------------------------------------------------------------
 # Text folding
@@ -93,7 +94,7 @@ MEETING_WORDS = (
     "interview", "meeting", "call with", "video call", "phone call",
     "screening call", "intro call", "introductory call", "conversation with",
     "gesprach", "vorstellungsgesprach", "telefoninterview", "termin",
-    "kennenlernen", "sollicitatiegesprek", "afspraak", "gesprek",
+    "kennenlernen", "kennenlerngesprach", "telefonat", "sollicitatiegesprek", "afspraak", "gesprek",
     "gorusme", "mulakat", "toplanti", "roportaj",
 )
 
@@ -102,7 +103,7 @@ INVITE_WORDS = (
     "would like to meet", "would like to speak", "like to schedule",
     "schedule a", "book a time", "pick a time", "choose a slot",
     "available for a", "availability for", "your availability",
-    "einladung", "einladen", "terminvorschlag", "gesprachstermin",
+    "einladung", "einladen", "laden dich", "laden sie", "laden wir dich", "laden wir sie", "terminvorschlag", "gesprachstermin",
     "uitnodiging", "uitnodigen", "inplannen",
     "davet", "davetiye", "gorusmeye davet", "musaitlik", "uygun oldugunuz",
     "takvim", "randevu",
@@ -127,10 +128,10 @@ MEETING_HOSTS = (
 #: scored 100 as TEKLIF. German "Angebot" and Dutch "aanbod" head every
 #: marketing mail ever sent. An offer of employment names the employment.
 OFFER_WORDS = (
-    "job offer", "offer letter", "we are pleased to offer", "pleased to offer",
+    "offer letter",
     "employment contract", "offer of employment", "your job offer",
     "letter of employment", "we would like to offer you the position",
-    "vertragsangebot", "arbeitsvertrag", "stellenangebot", "zusage fur die stelle",
+    "vertragsangebot", "arbeitsvertrag", "zusage fur die stelle",
     "arbeidsovereenkomst", "arbeidscontract", "aanbieding voor de functie",
     "is teklifi", "teklif mektubu", "is sozlesmesi", "istihdam teklifi",
 )
@@ -174,7 +175,10 @@ ACKNOWLEDGE_WORDS = (
     "eingang ihrer bewerbung", "bewerbung erhalten", "vielen dank fur ihre bewerbung",
     "we hebben je sollicitatie ontvangen", "bedankt voor je sollicitatie",
     "basvurunuz alinmistir", "basvurunuz alindi", "basvurunuz icin tesekkur",
-    "degerlendirme asamasinda", "wir melden uns", "we will be in touch",
+    "acknowledge receipt of your application", "eingangsbestatigung ihrer bewerbung",
+    "degerlendirme asamasinda", "we received your application", "we've received your application",
+    "deine bewerbung ist bei uns eingegangen", "dank fur deine bewerbung",
+    "submit your application", "wir melden uns", "we will be in touch",
     "basvurunuz kabul edildi", "we will contact you",
 )
 
@@ -409,7 +413,8 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     """Score and categorise one message with no network access."""
     now = now or local_now().replace(tzinfo=None)
     subject = fold(mail.subject)
-    body = fold(mail.body)
+    active_body, requests, future_sentences = evidence(mail.body)
+    body = fold(active_body)
     haystack = f"{subject}\n{body}"
     triage = Triage(company=_company_guess(mail))
     signals = triage.signals
@@ -495,12 +500,23 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     meeting_hit = _hit(haystack, MEETING_WORDS)
     invite_hit = _hit(haystack, INVITE_WORDS)
     offer_hit = _hit(haystack, OFFER_WORDS)
-    action_hit = _hit(haystack, ACTION_WORDS)
-    ack_hit = _hit(haystack, ACKNOWLEDGE_WORDS)
+    action_hit = requests[0] if requests else ""
+    if _hit(subject, ("action required", "verify email address", "self-identification form")):
+        action_hit = action_hit or mail.subject
+    ack_hit = _hit(f"{subject} {fold(mail.body)}", ACKNOWLEDGE_WORDS)
     alert_hit = _hit(haystack, ALERT_WORDS)
-    deadline_hit = _hit(haystack, DEADLINE_WORDS)
+    deadline_hit = _hit(" ".join(requests), DEADLINE_WORDS)
     question_hit = _hit(haystack, QUESTION_WORDS)
 
+    marketing = bool(mail.list_unsubscribe and _hit(fold(mail.body), (
+        "this is a marketing email", "marketing communication", "promotional email",
+    )))
+    if marketing and not (event or _hit(haystack, ("your application", "interview invitation", "job offer"))):
+        triage.category, triage.score = "ALERT", 5
+        triage.signals.append("explicit_marketing")
+        triage.summary = "Tanıtım/reklam; başvuruyla ilgili bir talep yok."
+        triage.action = "İşlem gerekmiyor"
+        return triage
     if offer_hit and not rejection_hit:
         vote("OFFER", 92, f"offer:{offer_hit}")
     if rejection_hit:
@@ -555,13 +571,17 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         if meeting_hit and invite_hit:
             vote("INTERVIEW", 86, f"invite:{invite_hit}")
         elif meeting_hit and personal:
-            vote("INTERVIEW", 70, f"meeting_word:{meeting_hit}")
+            vote("REVIEW", 60, f"meeting_word:{meeting_hit}")
     elif invite_is_boilerplate and (meeting_hit or invite_hit):
         signals.append("invite_words_in_acknowledgement")
     if _hit(haystack, ("complete your ai interview", "one-way interview", "recorded interview", "video assessment")):
-        vote("ACTION", 89, "assessment_request")
+        vote("ACTION", 74, "assessment_request")
     if action_hit:
-        vote("ACTION", 74, f"action:{action_hit}")
+        vote("ACTION", 64 if ack_hit else 74, "current_request")
+        triage.summary = "İstenen işlem: " + action_hit[:160]
+        triage.action = "Mesajdaki isteği incele"
+    elif ack_hit and future_sentences:
+        signals.append("conditional_future_steps")
     if ack_hit:
         vote("UPDATE", 34, f"acknowledged:{ack_hit}")
     if alert_hit:
@@ -588,7 +608,7 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         # unrecognised human is exactly the case ``should_review`` exists for,
         # so a real recruiter writing in words this vocabulary does not know
         # is rescued by the model rather than by a guess here.
-        vote("RECRUITER", 40, "human_sender")
+        vote("REVIEW", 55, "unclassified_personal_mail")
     elif not votes and not written_by_a_person:
         signals.append("bulk_sender")
 
@@ -635,8 +655,10 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         signals.append(f"ats:{mail.sender_domain}")
         if triage.category in ("ALERT", "OTHER"):
             # A real application platform is never a newsletter.
-            triage.category = "UPDATE"
-            triage.score = max(triage.score, 30)
+            triage.category = "REVIEW"
+            triage.score = max(triage.score, 55)
+            ceiling = max(ceiling, 55)
+            signals.append("unclassified_ats_mail")
 
     if mail.auto_submitted and triage.category not in ("MEETING", "INTERVIEW", "OFFER"):
         triage.score -= 6
@@ -711,9 +733,13 @@ def _finish(triage: Triage, mail: MailMessage, haystack: str, now: datetime) -> 
         triage.score = _NO_CLOCK_CEILING
         triage.signals.append("no_time_known")
 
+    if "assessment_request" in triage.signals and triage.deadline is None:
+        triage.score = min(triage.score, 75)
     triage.score = max(0, min(100, int(triage.score)))
     if not triage.action:
         triage.action = _DEFAULT_ACTION.get(triage.category, "")
+    if triage.category == "REVIEW" and not triage.summary:
+        triage.summary = "Kesin sınıflandırılamadı: " + (mail.snippet or mail.preview(140))[:140]
     if not triage.summary:
         summaries = {
             "UPDATE": "Başvuru alındı/değerlendiriliyor; bu mesaj görüşme daveti veya iş teklifi değil.",

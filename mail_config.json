@@ -8,7 +8,7 @@
     "gmail_query": ""
   },
   "ai": {
-    "enabled": true,
+    "enabled": false,
     "config_path": "external_config.json",
     "route": "heavy",
     "model_key": "",
