@@ -42,13 +42,15 @@ def extract_string(module: Path, function: str, marker: str) -> str:
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef) or node.name != function:
             continue
-        for sub in ast.walk(node):
-            if (
-                isinstance(sub, ast.Constant)
-                and isinstance(sub.value, str)
-                and marker in sub.value
-            ):
-                return sub.value
+        # The script, not the selector that reads its mark back: the longest
+        # literal carrying the marker (deep_script() nests the script deeper).
+        found = [
+            sub.value for sub in ast.walk(node)
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str)
+            and marker in sub.value
+        ]
+        if found:
+            return max(found, key=len)
     raise AssertionError(f"{function}: no literal containing {marker!r}")
 
 

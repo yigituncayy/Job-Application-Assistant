@@ -339,6 +339,23 @@ class SubmissionSuccessDetector:
         re.I,
     )
 
+    #: AFTER A SUBMIT, "ALREADY APPLIED" MEANS THE APPLICATION EXISTS.
+    #:
+    #: Heidelberg (talentsconnect) answered a press of its "Bewerben" with
+    #: "Sie haben sich bereits auf diese Position beworben"; the run read it as
+    #: a validation error and kept pressing. Counted only after a submit, and
+    #: not in a conditional ("if you have already applied, ...").
+    ALREADY_APPLIED_RE = re.compile(
+        r"\b(?:sie haben sich|du hast dich|ihr habt euch) bereits\s+"
+        r"(?:(?:auf|fur|um) (?:diese|die|dieses|das|eine) (?:\w+ ){0,2})?beworben\b"
+        r"|\byou (?:have|ve) already (?:applied|submitted (?:an|your) application)\b"
+        r"|\bvous avez deja postule\b"
+        r"|\b(?:u heeft|je hebt|jij hebt) al gesolliciteerd\b"
+        r"|\bya (?:has|te has) (?:aplicado|postulado|enviado tu candidatura)\b"
+        r"|\b(?:bu ilana|bu pozisyona|bu is ilanina) (?:zaten|daha once) basvur\w*",
+        re.I,
+    )
+
     #: The same words describe what WILL happen. "Once your application has
     #: been submitted you will receive an email" is instructions, and it sits
     #: on plenty of forms that have not been sent yet.
@@ -389,6 +406,11 @@ class SubmissionSuccessDetector:
             strong_hits = ["thanks_for_submitting_application"]
         if not strong_hits and cls._reports_submitted(normalized):
             strong_hits = ["application_reported_submitted"]
+        if not strong_hits and submitted:
+            for match in cls.ALREADY_APPLIED_RE.finditer(normalized):
+                if not cls.CONDITIONAL_PREFIX_RE.search(normalized[: match.start()]):
+                    strong_hits = ["ats_reports_existing_application"]
+                    break
         if strong_hits:
             score += 100
             reasons.append("strong_confirmation_text")
