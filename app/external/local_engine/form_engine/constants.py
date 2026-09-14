@@ -392,7 +392,9 @@ class FormEngineConstants:
     _OPTION_CONTAINER_SELECTORS = (
         '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],'
         '[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
-        '[class*="menu-list" i],[class*="autocomplete" i]'
+        '[class*="menu-list" i],[class*="autocomplete" i],'
+        # GWT draws its list in a body-level <div class="gwt-combo-box-popup">.
+        '[class*="combo-box-popup" i],[class*="combobox-popup" i]'
     )
 
     #: How far from the control an unnamed popup may sit and still be ITS

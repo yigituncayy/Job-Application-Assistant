@@ -63,8 +63,17 @@
               // Anchored, because a footer "Send us a message" must not
               // score as this page's application submit.
               const submitBareRx = /^(send|gönder|gonder|başvur|başvuruyu gönder|submit|apply)$/i;
-              const isSubmitText = value => submitRx.test(value) || submitBareRx.test(value);
-              const applicationRx = /\b(application|applicant|candidate|candidature|sollicitatie|bewerbung|resume|curriculum vitae|work experience|employment history|education history)\b/i;
+              // THE PAGE'S OWN LAST BUTTON, IN THE SHARED VOCABULARY. Celonic
+              // (GWT) ends its form in "JETZT BEWERBEN": no regex above knew
+              // it, the whole-form root was never a candidate, and the
+              // Personendaten table won -- start date, salary and all three
+              // document slots were never extracted (action_words finals +
+              // apply entries, whole label).
+              const finalsAlt = (typeof vocab === 'object' && vocab && vocab.finals) || '';
+              const finalsRx = finalsAlt ? new RegExp('^(?:' + finalsAlt + ')$', 'i') : null;
+              const isSubmitText = value => submitRx.test(value) || submitBareRx.test(value)
+                || Boolean(finalsRx && finalsRx.test(clean(value)));
+              const applicationRx = /\b(application|applicant|candidate|candidature|sollicitatie|bewerbung|bewerbungsunterlagen|bewerber|resume|curriculum vitae|lebenslauf|work experience|employment history|education history)\b/i;
               const badRootRx = /\b(newsletter|subscribe|subscription|job alerts?|marketing|promotional|sign[ -]?in|log[ -]?in|create account|member login)\b/i;
               const rootCandidates = new Set();
               document.querySelectorAll('form,[role="form"]').forEach(root => {
@@ -106,7 +115,7 @@
               // Accents are not meaning: MailerMen labels its field "Résumé",
               // and every ASCII test below read it as no resume at all.
               const plain = value => clean(value).normalize('NFKD').replace(/[̀-ͯ]/g, '');
-              const documentRx = /\b(resume|curriculum vitae|cv upload|cover letter|cover note|motivation letter)\b/i;
+              const documentRx = /\b(resume|curriculum vitae|cv upload|cover letter|cover note|motivation letter|lebenslauf|anschreiben|motivationsschreiben|lettre de motivation|lettera di motivazione|ozgecmis)\b/i;
               // A BUTTON THAT SENDS THE APPLICATION IS APPLICATION PROOF,
               // whatever else it says. MailerMen's only submit is "Create
               // account and send application"; badRootRx read "create account"
@@ -1565,6 +1574,17 @@
                   for (let owner = node.parentElement; owner; owner = owner.parentElement) {
                     const style = getComputedStyle(owner);
                     if (style.display === 'none' || style.visibility === 'hidden' || owner.hidden) {
+                      // THE UPLOADER'S OWN SHELL IS NOT A CLOSED PANEL. GWT
+                      // (Celonic) keeps every FileUpload in a display:none
+                      // <form> that holds nothing else; the painted paperclip
+                      // box beside it is the control. Read as a closed panel,
+                      // Anschreiben / Lebenslauf / Sonstiges never became
+                      // fields and a rescue put the CV in the first box. A
+                      // closed panel says something or holds other controls.
+                      const shell = !clean(owner.textContent)
+                        && [...owner.querySelectorAll('input,select,textarea,button')]
+                          .every(el => ['file', 'hidden'].includes(norm(el.getAttribute('type'))));
+                      if (shell) continue;
                       hiddenPanel = true;
                       break;
                     }
@@ -1780,7 +1800,10 @@
                 }
 
                 const emailHintRx = /(^|\b)(e-?mail|emailadresse|e-mail-adresse|courriel|correo electronico|correo electrónico|posta elettronica|adres e-mail|e-mailadres)(\b|$)/i;
-                const telHintRx = /(^|\b)(phone|telephone|telefon|telefono|téléphone|mobile|mobil|gsm|cellulare|telefono cellulare|numero di cellulare|num[eé]ro de t[eé]l[eé]phone)(\b|$)/i;
+                // German writes the mobile as "Handy" and compounds the rest
+                // (Telefonnummer, Mobilnummer): read as text, Celonic's Handy
+                // got the bare national number beside a +90 Telefon.
+                const telHintRx = /(^|\b)(phone|telephone|telefon|telefono|téléphone|mobile|mobil|gsm|cellulare|telefono cellulare|numero di cellulare|num[eé]ro de t[eé]l[eé]phone|handy|handynummer|mobilnummer|mobilfunknummer|telefonnummer|rufnummer|cep telefonu)(\b|$)/i;
                 const urlHintRx = /(^|\b)(url|website|web site|linkedin|portfolio|homepage|profil url|profile url)(\b|$)/i;
                 const postalHintRx = /(^|\b)(postal code|postcode|post code|zip code|zip|plz|postleitzahl|code postal|codice postale|c[oó]digo postal|codigo postal|kod pocztowy|poštovní směrovací číslo|psc|postnummer|postinumero|pasta indekss|pašto kodas|pasto kodas)(\b|$)/i;
                 const dateHintRx = /(^|\b)(date of birth|birth date|birthday|dob|geburtsdatum|fecha de nacimiento|date de naissance|data di nascita|geboortedatum|mm\s*\/\s*dd\s*\/\s*yyyy|dd\s*\/\s*mm\s*\/\s*yyyy)(\b|$)/i;
@@ -1791,7 +1814,7 @@
                 // word "Immediately", the picker discarded it, and a required
                 // field stopped the run. Its own class and its wrapper say
                 // date, and typing an ISO date into it works.
-                const datePickerRx = /(^|[\s_-])(date|datepicker|date-?picker|calendar)([\s_-]|$)|react-datepicker|flatpickr|air-datepicker|\bdatepicker\b/i;
+                const datePickerRx = /(^|[\s_-])(date|datepicker|date-?picker|date-?box|calendar)([\s_-]|$)|react-datepicker|flatpickr|air-datepicker|\bdatepicker\b/i;
                 const datePlaceholderRx = /(^|\b)(pick (a )?date|select (a )?date|choose (a )?date|tarih se[cç]|datum (aus)?w[aä]hlen|s[eé]lectionner une date|seleccionar fecha|scegli una data|dd\s*[.\/-]\s*mm\s*[.\/-]\s*yyyy|mm\s*[.\/-]\s*dd\s*[.\/-]\s*yyyy|yyyy\s*[.\/-]\s*mm\s*[.\/-]\s*dd)(\b|$)/i;
                 const looksLikeDateWidget = (() => {
                   if (node.tagName !== 'INPUT') return false;
@@ -1814,12 +1837,19 @@
                   ? [...(node.parentElement?.children || [])].find(el =>
                       el !== node && el.tagName === 'SELECT' && !visible(el) && el.options?.length > 1)
                   : null;
+                // A PICK-LIST SAYS SO IN ITS OWN CLASS. GWT's
+                // <input class="gwt-combo-box-input"> has no role, no ARIA and
+                // no rows until its arrow is pressed; read as text, Anrede was
+                // typed "Mr" where the list offers Frau/Herr/Divers.
+                const comboWidget = node.tagName === 'INPUT' && ['text', 'search', ''].includes(type)
+                  && /(^|[\s_-])(combo-?box|select-?box|pick-?list)(-input|-field)?([\s_-]|$)/i
+                    .test(clean(node.getAttribute('class')));
                 let kind = 'text';
                 if (type === 'password') kind = 'password';
                 else if (type === 'file') kind = 'file';
                 else if (node.tagName === 'TEXTAREA' || norm(node.getAttribute('contenteditable')) === 'true' || role === 'textbox') kind = 'textarea';
                 else if (node.tagName === 'SELECT') kind = 'select';
-                else if (role === 'combobox' || hasListbox || listRows.length || siblingSelect) kind = 'combobox';
+                else if (role === 'combobox' || hasListbox || listRows.length || siblingSelect || comboWidget) kind = 'combobox';
                 else if (type === 'checkbox' || role === 'checkbox') kind = 'checkbox';
 
                 // Strong DOM/semantic types MUST win before every numeric

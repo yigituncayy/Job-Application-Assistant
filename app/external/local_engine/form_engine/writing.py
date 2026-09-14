@@ -9,7 +9,7 @@ from ..utils import normalize_text
 from pathlib import Path
 from playwright.sync_api import Locator
 import re
-from .common import date_mask
+from .common import _MONTH_FIRST_COUNTRIES, _same_calendar_date, date_mask
 from .constants import FormEngineConstants
 
 
@@ -541,6 +541,47 @@ class FieldWriterMixin(FormEngineConstants):
         # Blur may replace the input. Waiting on its old locator turns an
         # accepted write into a detached-node failure and triggers another write.
         self._scope.evaluate("() => new Promise(resolve => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(true), 100); })")
+        if widget_typed and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            self._retype_date_in_local_order(target, value)
+
+    def _retype_date_in_local_order(self, target: Locator, value: str) -> None:
+        """A text date box with no mask parses in its own locale.
+
+        ISO is kept first because pickers such as Ashby's take it. Celonic's
+        GWT DateBox (dd.MM.yyyy) read "2026-09-14" as 20.02.1900 and the start
+        date failed verification; the birthday beside it, written day-first
+        by the profile formatter, was kept. When the box does not show the
+        day it was given, the role's country order is typed instead -- the
+        same rule _format_birth_date_for_field uses.
+        """
+        try:
+            shown = str(target.input_value(timeout=500) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_retype_date_in_local_order.read")
+            return
+        if _same_calendar_date(shown, value):
+            return
+        year, month, day = value.split("-")
+        location = str(getattr(getattr(self, "job", None), "location", "") or "")
+        try:
+            from app.country_pay import country_of
+
+            month_first = country_of(location) in _MONTH_FIRST_COUNTRIES
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_retype_date_in_local_order.country")
+            month_first = False
+        local = f"{month}/{day}/{year}" if month_first else f"{day}/{month}/{year}"
+        try:
+            target.click()
+            target.press("Control+A")
+            target.press("Delete")
+            target.type(local, delay=25)
+            target.press("Tab")
+            self.page.wait_for_timeout(120)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_retype_date_in_local_order.type")
+            return
+        print(f"      [DATE] kutu ISO'yu {shown!r} okudu; yerel sırayla yazıldı: {local}")
 
     @staticmethod
     def _normalize_date(

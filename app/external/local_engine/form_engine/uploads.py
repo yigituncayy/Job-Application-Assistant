@@ -763,23 +763,27 @@ class FileUploadMixin(FormEngineConstants):
         try:
             tagged = self._scope.evaluate(
                 r"""
-                () => {
+                (cfg) => {
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).toLowerCase();
                   const resumeRx=/(resume|curriculum vitae|lebenslauf|özgeçmiş|ozgecmis|\bcv\b)/i;
-                  const blockedRx=/(cover letter|motivation|photo|foto|certificate|diploma|transcript|portfolio sample)/i;
+                  const blockedRx=new RegExp('(cover letter|motivation|photo|foto|certificate|diploma|transcript|portfolio sample)|'+cfg.cover,'i');
+                  const labelled=el=>clean(clean(el.getAttribute('aria-labelledby')).split(' ').filter(Boolean)
+                    .map(id=>document.getElementById(id)?.innerText||'').join(' '));
                   document.querySelectorAll('[data-eaa-v62-resume-input]').forEach(el=>el.removeAttribute('data-eaa-v62-resume-input'));
                   const inputs=[...document.querySelectorAll('input[type="file"]')];
                   let seq=0;
                   const out=[];
                   for(const el of inputs){
-                    const parts=[el.name,el.id,el.getAttribute('aria-label'),el.getAttribute('title'),el.getAttribute('accept')];
+                    const parts=[el.name,el.id,el.getAttribute('aria-label'),el.getAttribute('title'),el.getAttribute('accept'),labelled(el)];
                     if(el.id){
                       const lab=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
                       if(lab) parts.push(lab.innerText||lab.textContent||'');
                     }
                     let cur=el.parentElement;
                     for(let d=0;cur && d<4;d++,cur=cur.parentElement){
+                      // A box holding another upload slot names that slot too.
+                      if(cur.querySelectorAll('input[type="file"]').length>1) break;
                       const text=clean(cur.innerText||cur.textContent||'');
                       if(text && text.length<900) parts.push(text);
                     }
@@ -794,7 +798,8 @@ class FileUploadMixin(FormEngineConstants):
                   }
                   return out;
                 }
-                """
+                """,
+                {"cover": self._ATTACHMENT_SLOT_RX["cover"]},
             ) or []
         except Exception:
             tagged = []
@@ -824,7 +829,7 @@ class FileUploadMixin(FormEngineConstants):
         try:
             buttons = self._scope.evaluate(
                 r"""
-                () => {
+                (cfg) => {
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const visible=el=>{
                     if(!el) return false;
@@ -833,19 +838,31 @@ class FileUploadMixin(FormEngineConstants):
                   };
                   const resumeRx=/(resume|curriculum vitae|lebenslauf|özgeçmiş|ozgecmis|\bcv\b)/i;
                   const uploadRx=/(upload|choose|attach|attachment|select the attachment|add file|browse|drag\s*&?\s*drop|click to upload)/i;
-                  const blockedRx=/(cover letter|motivation|photo|foto|certificate|diploma|transcript)/i;
+                  const blockedRx=new RegExp('(cover letter|motivation|photo|foto|certificate|diploma|transcript)|'+cfg.cover,'i');
+                  const labelled=el=>clean([el,...el.querySelectorAll('[aria-labelledby]')]
+                    .flatMap(node=>clean(node.getAttribute('aria-labelledby')).split(' ').filter(Boolean))
+                    .map(id=>document.getElementById(id)?.innerText||'').join(' '));
                   document.querySelectorAll('[data-eaa-v62-resume-button]').forEach(el=>el.removeAttribute('data-eaa-v62-resume-button'));
                   const candidates=[...document.querySelectorAll('button,[role="button"],label,[tabindex]')].filter(visible);
                   const out=[]; let seq=0;
                   for(const el of candidates){
                     const own=clean([el.innerText,el.textContent,el.getAttribute('aria-label'),el.getAttribute('title')].filter(Boolean).join(' '));
-                    let context=own, cur=el.parentElement;
+                    // THE CONTROL'S OWN NAME DECIDES ITS SLOT. Celonic's
+                    // paperclip box is named "Anschreiben" by aria-labelledby;
+                    // climbing its row read "Dokumentenupload ... Lebenslauf"
+                    // from the neighbours and the CV went into the cover slot.
+                    const name=labelled(el);
+                    if(name){
+                      if(blockedRx.test(name) || !resumeRx.test(name)) continue;
+                    }
+                    let context=clean(own+' '+name), cur=name ? null : el.parentElement;
                     for(let d=0;cur && d<4;d++,cur=cur.parentElement){
+                      if(cur.querySelectorAll('input[type="file"]').length>1) break;
                       const t=clean(cur.innerText||cur.textContent||'');
                       if(t && t.length<900){ context += ' ' + t; if(resumeRx.test(t)) break; }
                     }
                     if(blockedRx.test(context)) continue;
-                    if(!resumeRx.test(context) || !uploadRx.test(context)) continue;
+                    if(!resumeRx.test(context) || !(name || uploadRx.test(context))) continue;
                     const key=`b${seq++}`;
                     el.setAttribute('data-eaa-v62-resume-button',key);
                     out.push({key,text:own.slice(0,180),context:context.slice(0,300)});
@@ -853,7 +870,8 @@ class FileUploadMixin(FormEngineConstants):
                   }
                   return out;
                 }
-                """
+                """,
+                {"cover": self._ATTACHMENT_SLOT_RX["cover"]},
             ) or []
         except Exception:
             buttons = []
@@ -880,7 +898,13 @@ class FileUploadMixin(FormEngineConstants):
                 else:
                     self.page.wait_for_timeout(160)
                     # A lazy uploader may create the native input only after click.
-                    inputs = self._scope.locator('input[type="file"]')
+                    # Its own input first: the page's first input is another
+                    # slot's whenever the form has more than one.
+                    inputs = loc.locator('input[type="file"]')
+                    if not inputs.count():
+                        inputs = self._scope.locator('input[type="file"]')
+                        if inputs.count() > 1:
+                            continue
                     for j in range(min(inputs.count(), 30)):
                         inp = inputs.nth(j)
                         try:
