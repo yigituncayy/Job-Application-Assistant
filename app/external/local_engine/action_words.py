@@ -82,6 +82,9 @@ SUBMIT_WORDS: tuple[str, ...] = (
     "send application", "send my application", "send", "send now", "submit now",
     "finish", "complete application", "complete and submit",
     "confirm and submit", "finalize application", "finalise application",
+    # join.com's review step ends in "Bestätigen & bewerben" / "Confirm & apply";
+    # unknown here, it cost a 2 s action-find fallback and an AI call per job.
+    "confirm & apply", "confirm and apply",
     # THE SAME WORDS, ON THE OTHER KIND OF PAGE.
     #
     # "Submit your CV" is a landing CTA on some sites and the form's own last
@@ -99,7 +102,7 @@ SUBMIT_WORDS: tuple[str, ...] = (
     # German
     "absenden", "einreichen", "bewerbung absenden", "bewerbung einreichen",
     "bewerbung senden", "bewerbung abschicken", "abschicken", "fertigstellen",
-    "jetzt absenden",
+    "jetzt absenden", "bestätigen & bewerben", "bestätigen und bewerben",
     # French
     "envoyer", "soumettre", "envoyer ma candidature", "envoyer votre candidature",
     "valider ma candidature", "terminer", "envoyer la candidature",

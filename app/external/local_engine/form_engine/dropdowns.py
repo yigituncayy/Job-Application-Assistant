@@ -277,7 +277,10 @@ class DropdownMixin(FormEngineConstants):
         deadline = _time.monotonic() + max(0.1, budget_ms / 1000.0)
         while True:
             try:
-                state = str(target.evaluate(probe) or "")
+                # A control that is gone is not loading. The default locator
+                # wait (3 s) was spent on every join.com question whose option
+                # click had already moved the form to the next one.
+                state = str(target.evaluate(probe, timeout=500) or "")
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_await_owned_popup_rows")
                 return False

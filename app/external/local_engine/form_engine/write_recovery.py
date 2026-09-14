@@ -334,6 +334,7 @@ class WriteRecoveryMixin(FormEngineConstants):
         for the whole engine.
         """
         last_exc: Exception | None = None
+        start_url = str(getattr(self.page, "url", "") or "")
         # combobox/select en kırılgan tipler (sanal liste, typeahead); tel ile
         # aynı denemeyi hak ediyorlar.
         attempt_limit = 3 if field.kind in {"tel", "combobox", "select"} else 2
@@ -501,6 +502,29 @@ class WriteRecoveryMixin(FormEngineConstants):
                         self._is_phone_dial_field_runtime(field)
                         and self._any_verified_turkey_phone_country()
                     ):
+                        return
+                # A CHOICE THAT TOOK THE QUESTION WITH IT. join.com shows the
+                # next question the moment an option is picked: the control
+                # "vanished" (or read "did not commit" on the next screen), two
+                # more attempts found nothing to write, and a committed
+                # "Immediately" / "B Nein" was reported as an unrecoverable
+                # field -- 3-8 s per question.
+                if field.kind in {
+                    "radio", "checkbox", "checkbox_group", "select", "combobox",
+                }:
+                    # The last question's next screen (join's review) has no
+                    # field at all, so "another question in its place" cannot be
+                    # seen there; the page having moved is enough.
+                    moved_page = str(getattr(self.page, "url", "") or "") != start_url
+                    if moved_page and not self._relocate_field(field):
+                        print(
+                            f"      [STEP-RECEIPT] {str(field.label)[:70]}: cevap alındı, "
+                            "sayfa sonraki adıma geçti"
+                        )
+                        obs.event("field.committed_by_advance", label=str(field.label or "")[:120],
+                                  kind=str(field.kind or ""), reason="page_moved")
+                        return
+                    if stale and self._question_moved_on(field):
                         return
                 if target_field.kind == "file":
                     try:
