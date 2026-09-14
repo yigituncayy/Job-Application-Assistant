@@ -1017,6 +1017,21 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
     same country.
     """
     q = normalize_text(question)
+    # A PERIOD PICKER'S ROWS ARE NOT THE QUESTION. helixjobs lists "pro Jahr /
+    # pro Monat / pro Tag / pro Stunde" beside the amount; read as the asked
+    # period, "pro Stunde" turned 44000 into 21. Text naming more than one
+    # period says nothing about which one is meant: the annual default stands.
+    named_periods = sum(
+        any(token in q for token in group)
+        for group in (
+            ("hourly", "per hour", "stundenlohn", "pro stunde", "par heure", "por hora", "saatlik"),
+            ("daily", "per day", "pro tag", "par jour", "al giorno", "por dia", "gunluk"),
+            ("monthly", "per month", "monatlich", "pro monat", "par mois", "al mese", "por mes", "aylik"),
+            ("annual", "yearly", "per year", "jahrlich", "jährlich", "pro jahr", "par an", "per anno", "yillik"),
+        )
+    )
+    if named_periods > 1:
+        return int(annual), "annual"
     # In the form's own language: Fielmann de-DE's "Gehaltswunsch
     # (brutto/monatlich)" received the annual 44000 while the en-US twin of
     # the same question got the monthly 3650.
