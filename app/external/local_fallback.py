@@ -2954,6 +2954,7 @@ class LocalFallbackProcessor:
                 "gender": "Male",
                 "ats_password": "REDACTED",
                 "photo_file": "assets/profile_photo.jpg",
+                "reference_file": "assets/documents/Candidate_Arbeitszeugnis_Hinweis.pdf",
             },
             "preferences": {
                 "english_level": "Professional",

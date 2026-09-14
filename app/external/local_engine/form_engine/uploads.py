@@ -1361,6 +1361,29 @@ class FileUploadMixin(FormEngineConstants):
             "avatar", "vesikalik", "vesikalık", "photo de profil",
             "foto de perfil", "foto del perfil", "profielfoto",
         )
+        # A WORK REFERENCE IS ANSWERED WITH THE APPLICANT'S OWN STATEMENT.
+        #
+        # Personio (Recipharm) makes "Arbeitszeugnis*" mandatory. Turkish
+        # employers issue no German-style Zeugnis, so the profile carries a
+        # signed note listing the positions and offering proof on request
+        # (personal.reference_file). Diplomas and transcripts stay blocked:
+        # "Hochschulzeugnis" is a record, which is why bare "zeugnis" is not
+        # here and "zeugnisse" only counts as a whole word.
+        reference_tokens = (
+            "arbeitszeugnis", "dienstzeugnis", "zwischenzeugnis",
+            "praktikumszeugnis", "referenzschreiben", "empfehlungsschreiben",
+            "reference letter", "letter of reference", "letters of reference",
+            "work reference", "employment reference", "employment certificate",
+            "certificate of employment", "work certificate",
+            "employment verification", "recommendation letter",
+            "letter of recommendation", "referans mektubu", "calisma belgesi",
+            "çalışma belgesi",
+        )
+        reference_words = re.compile(r"\b(zeugnisse|referenzen|references)\b")
+
+        def references(text: str) -> bool:
+            return contains(text, reference_tokens) or bool(reference_words.search(text))
+
         blocked_tokens = (
             "certificate", "certificat", "reference", "referenz", "diploma",
             "transcript", "portfolio sample", "zeugnis",
@@ -1374,6 +1397,8 @@ class FileUploadMixin(FormEngineConstants):
             return "attachment"
         if contains(label, photo_tokens):
             return "photo"
+        if references(label):
+            return "reference"
         if contains(label, blocked_tokens):
             return "blocked"
 
@@ -1395,6 +1420,9 @@ class FileUploadMixin(FormEngineConstants):
                     ("blocked", blocked_tokens),
                 ) if contains(context, tokens)
             }
+            if references(context):
+                hits.add("reference")
+                hits.discard("blocked")
             if len(hits) == 1:
                 return next(iter(hits))
         return "generic"
@@ -1503,7 +1531,10 @@ class FileUploadMixin(FormEngineConstants):
         return fields
 
     def _profile_photo_path(self) -> Path | None:
-        raw = str(self.answer_engine.profile.personal.get("photo_file") or "").strip()
+        return self._profile_file("photo_file")
+
+    def _profile_file(self, key: str) -> Path | None:
+        raw = str(self.answer_engine.profile.personal.get(key) or "").strip()
         if not raw:
             return None
         path = Path(raw)
@@ -1534,6 +1565,11 @@ class FileUploadMixin(FormEngineConstants):
         elif slot == "photo":
             photo = self._profile_photo_path()
             chosen = Path(str(photo)) if photo else None
+        elif slot == "reference":
+            # Only where the form insists: an optional Zeugnis slot is left
+            # empty rather than filled with a note saying there is none.
+            reference = self._profile_file("reference_file") if field.required else None
+            chosen = Path(str(reference)) if reference else None
         elif slot == "blocked":
             chosen = None
         elif slot == "attachment":
