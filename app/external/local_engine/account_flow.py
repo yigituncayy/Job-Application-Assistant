@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 from typing import Callable
 
@@ -9,12 +10,70 @@ from playwright.sync_api import Page
 from urllib.parse import urlsplit
 
 from .credential_vault import CredentialVault
-from .email_code import fetch_verification_code, fetch_verification_link
-from .dom_utils import find_clickable, page_text, safe_click
+from .email_code import fetch_verification_code, fetch_verification_link, remember_opened
+from .dom_utils import find_clickable, has_security_challenge, page_text, safe_click
 from .probe import control_census
 from .exceptions import ManualCheckpoint
 from .utils import find_option, normalize_text
 from ... import obs
+
+
+class MailboxWatch:
+    """A mailbox read running beside a human hold.
+
+    ``fetch(stop)`` blocks on the network in a worker thread; ``apply(found)``
+    touches the page and runs only inside ``poll()``, on the thread that owns
+    Playwright. A found link that did not take is remembered as opened, and
+    the watch reads again for a newer mail -- ``max_applies`` times at most:
+    a portal whose verify page cannot finish in this browser bounces back to
+    a login URL that mails a fresh link every minute, and following each one
+    for an hour is a loop, not persistence (measured on Mercor).
+    """
+
+    max_applies = 2
+
+    def __init__(self, fetch: Callable[[Callable[[], bool]], str], apply: Callable[[str], bool]):
+        self._fetch = fetch
+        self._apply = apply
+        self._stop = threading.Event()
+        self._done = threading.Event()
+        self._found = ""
+        self._tried: set[str] = set()
+        self._start()
+
+    def _start(self) -> None:
+        self._done.clear()
+        self._found = ""
+        threading.Thread(target=self._run, name="mailbox-watch", daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            self._found = self._fetch(self._stop.is_set) or ""
+        except Exception as exc:  # noqa: BLE001 - a mailbox hiccup ends the watch, not the run
+            obs.swallowed(exc, "MailboxWatch")
+        finally:
+            self._done.set()
+
+    def poll(self) -> bool:
+        """True once the mailed code/link has cleared the page. Cheap until then."""
+        if self._stop.is_set() or not self._done.is_set() or not self._found:
+            return False
+        found, self._found = self._found, ""
+        if found in self._tried:
+            return False  # The same code again: nothing newer arrived; the watch ends.
+        self._tried.add(found)
+        print()
+        if self._apply(found):
+            return True
+        if len(self._tried) < self.max_applies:
+            self._start()
+        else:
+            self._stop.set()
+            print("      ! mailden gelen doğrulama iki kez tutmadı; sayfa insana bırakıldı")
+        return False
+
+    def stop(self) -> None:
+        self._stop.set()
 
 
 class AccountFlowManager:
@@ -1134,7 +1193,14 @@ class AccountFlowManager:
     def _verification_step_visible(self) -> bool:
         return bool(self._verification_inputs())
 
-    def _clear_verification_step(self, since: float, *, timeout_seconds: float = 90.0) -> bool:
+    def _code_senders(self) -> list[str]:
+        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        parts = [piece for piece in host.split(".") if piece not in {"www", "portal", "com", "org", "net", "io"}]
+        return [s for s in [host, ".".join(host.split(".")[-2:])] + parts[:1] if s]
+
+    def _clear_verification_step(
+        self, since: float, *, timeout_seconds: float = 90.0, code: str = "",
+    ) -> bool:
         """Read the mailed code and type it. The mailbox is only ever read.
 
         This is the last step of creating an account by e-mail, not an extra
@@ -1144,10 +1210,9 @@ class AccountFlowManager:
         """
         if not self._verification_step_visible():
             return False
-        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
-        parts = [piece for piece in host.split(".") if piece not in {"www", "portal", "com", "org", "net", "io"}]
-        senders = [host, ".".join(host.split(".")[-2:])] + parts[:1]
-        code = fetch_verification_code([s for s in senders if s], since=since, timeout_seconds=timeout_seconds)
+        code = code or fetch_verification_code(
+            self._code_senders(), since=since, timeout_seconds=timeout_seconds,
+        )
         if not code:
             return False
 
@@ -1227,14 +1292,15 @@ class AccountFlowManager:
         """
         url = str(self.page.url or "")
         is_code = self._verification_step_visible()
-        attempt_key = ("code:" if is_code else "link:") + url
-        if attempt_key in self._verification_attempts:
-            return False
-        self._verification_attempts.add(attempt_key)
-        since = self._account_created_at or (time.time() - self.VERIFICATION_LOOKBACK)
+        since = self._verification_since()
         if is_code:
+            attempt_key = "code:" + url
+            if attempt_key in self._verification_attempts:
+                return False
+            self._verification_attempts.add(attempt_key)
+            print(f"      -> e-posta doğrulama kodu gelen kutusunda aranıyor (≤{int(timeout_seconds)}s)")
             resolved = self._clear_verification_step(
-                max(since, time.time() - 600, getattr(self, "_last_code_accepted_at", 0)),
+                self._code_since(since),
                 timeout_seconds=timeout_seconds,
             )
             if resolved:
@@ -1242,6 +1308,40 @@ class AccountFlowManager:
                 self._verification_attempts.discard(attempt_key)
             return resolved
         return self._open_mailed_verification_link(since, timeout_seconds=timeout_seconds)
+
+    def _verification_since(self) -> float:
+        return self._account_created_at or (time.time() - self.VERIFICATION_LOOKBACK)
+
+    def _code_since(self, since: float) -> float:
+        return max(since, time.time() - 600, getattr(self, "_last_code_accepted_at", 0))
+
+    def start_verification_watch(self) -> "MailboxWatch | None":
+        """Keep reading the mailbox while a human hold is open on this page.
+
+        The blocking attempt waits ~90 s; a portal's mail can take longer, and
+        the hold that follows waits an hour for a person to click the very
+        link this engine can read. The mailbox is read on a worker thread
+        (network only); the page is touched only by ``MailboxWatch.poll`` on
+        the caller's thread, which is the only thread Playwright allows.
+        """
+        since = self._verification_since()
+        if self._verification_step_visible():
+            senders = self._code_senders()
+
+            def fetch_code(stop: Callable[[], bool]) -> str:
+                return fetch_verification_code(
+                    senders, since=self._code_since(since), timeout_seconds=3_600, stop=stop,
+                )
+
+            return MailboxWatch(fetch_code, lambda code: self._clear_verification_step(since, code=code))
+        hosts = self._portal_hosts()
+        if not hosts:
+            return None
+
+        def fetch_link(stop: Callable[[], bool]) -> str:
+            return fetch_verification_link(hosts, since=since, timeout_seconds=3_600, stop=stop)
+
+        return MailboxWatch(fetch_link, lambda link: self._follow_verification_link(link, hosts))
 
     def _open_mailed_verification_link(
         self, since: float, *, timeout_seconds: float = 180.0
@@ -1262,21 +1362,79 @@ class AccountFlowManager:
         hosts = self._portal_hosts()
         if not hosts:
             return False
-        link = fetch_verification_link(hosts, since=since, timeout_seconds=timeout_seconds)
+        # One blocking wait per portal: account creation, the security check
+        # and the outer hold all reach this wall, and a failed link moves the
+        # URL (Mercor: /login -> /verify-email -> /jobs/.../redirect), so a
+        # per-URL key let each of them wait and open another mail.
+        attempt_key = "link:" + hosts[0]
+        if attempt_key in self._verification_attempts:
+            return False
+        self._verification_attempts.add(attempt_key)
+        print(f"      -> e-posta doğrulama linki gelen kutusunda aranıyor (≤{int(timeout_seconds)}s)")
+        link = fetch_verification_link(
+            hosts, since=since, timeout_seconds=timeout_seconds, fresh_after=time.time(),
+        )
         if not link:
             return False
+        return self._follow_verification_link(link, hosts)
 
+    def _settled_on_portal(self, hosts: list[str], *, timeout_seconds: float = 60.0) -> bool:
+        """Wait until the tab is back on ``hosts``, still, and not a spinner."""
+        deadline = time.monotonic() + timeout_seconds
+        last_url, moved_at = "", time.monotonic()
+        while time.monotonic() < deadline:
+            current = str(self.page.url or "")
+            if current != last_url:
+                last_url, moved_at = current, time.monotonic()
+            host = (urlsplit(current).hostname or "").casefold()
+            if any(host == h or host.endswith("." + h) for h in hosts) and time.monotonic() - moved_at >= 3.0:
+                try:
+                    census = control_census(self.page)
+                    actionable = any(
+                        census.get(key) for key in (
+                            "field_count", "transition_actions", "application_markers",
+                            "sso_actions", "file_count",
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    obs.swallowed(exc, "_settled_on_portal.census")
+                    actionable = False
+                if actionable or len(self._text()) >= 200:
+                    return True
+            self.page.wait_for_timeout(500)
+        return False
+
+    def _follow_verification_link(self, link: str, hosts: list[str]) -> bool:
+        """Open ``link`` in THIS tab and wait until the portal has taken it.
+
+        A passwordless link leaves the portal first and comes back through
+        spinners (Mercor: firebaseapp.com/__/auth/action ->
+        work.mercor.com/verify-email -> /jobs/<id>/redirect -> the job). A
+        spinner has no verification text either, so it is not success, and
+        navigating away from it kills the sign-in it is still finishing
+        (measured: the Firebase user was never stored). The page is judged
+        only once it is back on the portal, its URL has stopped moving, and
+        it shows something a person could act on. The same browser must
+        open it: Firebase keeps the pending e-mail in this tab's storage.
+        """
+        remember_opened(link)
         print("      -> hesap doğrulama linki aynı sekmede açılıyor")
         obs.event("account.verification_link_opening", host=hosts[0])
         try:
             self.page.goto(link, wait_until="domcontentloaded", timeout=45_000)
-            self.page.wait_for_timeout(1_500)
         except Exception as exc:  # noqa: BLE001 - a slow redirect is not a failure
-            obs.swallowed(exc, "_open_mailed_verification_link")
+            obs.swallowed(exc, "_follow_verification_link")
+
+        if not self._settled_on_portal(hosts):
+            host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+            print(f"      ! doğrulama linki açıldı ama sayfa yerleşmedi ({host}; süresi dolmuş/kullanılmış olabilir)")
+            obs.event("account.verification_link_unresolved", level="WARNING", reason="not_settled", host=host[:120])
+            return False
 
         # The link lands where the portal's own ?redirect= says: back on the
         # application, or on its sign-in page with the account now active.
         # Both are progress; a page still asking for the mail is not.
+        since = self._verification_since()
         tried_login = False
         for _ in range(12):
             if self._verification_step_visible():
@@ -1290,9 +1448,22 @@ class AccountFlowManager:
                 break
             self.page.wait_for_timeout(500)
 
-        if any(marker in self._text() for marker in self.EMAIL_VERIFY_MARKERS):
+        # An expired or spent link stays on the provider ("the link has already
+        # been used") with no verification words at all -- that is not success.
+        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        if not any(host == h or host.endswith("." + h) for h in hosts):
+            print("      ! doğrulama linki portala geri dönmedi (süresi dolmuş/kullanılmış olabilir)")
+            obs.event("account.verification_link_unresolved", level="WARNING", reason="off_portal", host=host[:120])
+            return False
+        still_waiting = any(marker in self._text() for marker in self.EMAIL_VERIFY_MARKERS)
+        try:
+            # The outer hold asks this classifier; success must mean the same.
+            still_waiting = still_waiting or has_security_challenge(self.page) == "email_verification"
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_follow_verification_link.probe")
+        if still_waiting:
             print("      ! doğrulama linki açıldı ama sayfa hâlâ e-posta bekliyor")
-            obs.event("account.verification_link_unresolved", level="WARNING")
+            obs.event("account.verification_link_unresolved", level="WARNING", reason="still_waiting")
             return False
         self.vault.mark_status(self.page.url, "created")
         print("      -> hesap doğrulandı; başvuruya link üzerinden devam ediliyor")
