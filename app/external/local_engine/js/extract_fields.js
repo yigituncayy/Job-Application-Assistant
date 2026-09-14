@@ -395,7 +395,17 @@
               const rowText = row => clean(
                 row.getAttribute('data-text') || row.getAttribute('title') || row.textContent
               );
+              // A LISTBOX WITHOUT A COMBOBOX ROLE IS STILL A SELECT.
+              //
+              // Amadeus Fire: <label for="Anrede"> points at nothing, the value
+              // rides in <input type=hidden name=Anrede>, the painted control is
+              // a bare <span class="listbox-button">BITTE AUSWÄHLEN</span> and
+              // its rows are <ul role=listbox><li role=option data-value=Herr>.
+              // No control in the census, so three required questions were never
+              // seen and the hard gate reported the form clean. Filled below.
+              const listboxTriggerRows = new Map();
               const listRowsFor = node => {
+                if (listboxTriggerRows.has(node)) return listboxTriggerRows.get(node);
                 if (node?.tagName !== 'INPUT' || !node.readOnly) return [];
                 let root = node.parentElement;
                 for (let depth = 0; root && depth < 5; depth += 1, root = root.parentElement) {
@@ -1557,8 +1567,25 @@
                 });
               }
 
+              for (const list of document.querySelectorAll('[role="listbox"]')) {
+                const wrap = list.parentElement;
+                if (!wrap || handledControls.has(wrap)) continue;
+                const rows = [...list.querySelectorAll('[role="option"]')].filter(row => rowText(row));
+                if (rows.length < 2) continue;
+                // Its own widget only: a real control beside the list already
+                // owns it (Select2, Workday, a filter box).
+                if (wrap.querySelector(
+                  'input:not([type="hidden"]), textarea, select, [role="combobox"], [aria-haspopup="listbox"]'
+                )) continue;
+                const trigger = [...wrap.children].find(el =>
+                  el !== list && !el.contains(list) && visible(el) && clean(el.textContent));
+                if (!trigger) continue;
+                trigger.setAttribute('data-eaa-listbox-trigger', '1');
+                listboxTriggerRows.set(trigger, rows);
+              }
+
               for (const node of document.querySelectorAll(
-                'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], [contenteditable="true"], [role="textbox"]'
+                'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], [contenteditable="true"], [role="textbox"], [data-eaa-listbox-trigger="1"]'
               )) {
                 if (handledControls.has(node)) continue;
                 if (!inSurface(node)) continue;
@@ -1739,9 +1766,19 @@
                 // container is the button, holding neither the label nor the
                 // native control. The field's own block holds both.
                 const labelScope = backingNative ? ownBlockFor(backingNative) : container;
+                // A role-less listbox trigger: its <label for> names the hidden
+                // value carrier, not the painted span. Read by geometry, the
+                // right-hand column took its neighbour's rows as a label.
+                const carrierLabel = listboxTriggerRows.has(node) ? (() => {
+                  const carrier = [...(node.parentElement?.parentElement?.children || [])]
+                    .find(el => el.tagName === 'INPUT' && norm(el.getAttribute('type')) === 'hidden' && el.name);
+                  const owned = carrier
+                    ? document.querySelector(`label[for="${CSS.escape(carrier.name)}"]`) : null;
+                  return owned ? clean(owned.textContent) : '';
+                })() : '';
                 const label = backingNative
                   ? (labelFor(backingNative, labelScope) || labelFor(node, container))
-                  : labelFor(node, container);
+                  : (carrierLabel || labelFor(node, container));
                 const containerText = clean(container?.innerText);
                 const preliminaryError = errorFor(node, container);
                 const numericErrorRx = /(number|numeric|decimal|digit|greater than|more than|numero|nombre|zahl|getal|cijfer|maggiore di|superior a|meer dan|groesser als)/i;
@@ -1972,6 +2009,17 @@
                     options = [...backingNative.options]
                       .filter(option => clean(option.value) && !option.disabled && !isPlaceholder(option.text))
                       .map(option => clean(option.text));
+                  } else if (listboxTriggerRows.has(node)) {
+                    // The trigger paints its placeholder; the answer is the
+                    // chosen row, or the hidden input the widget writes.
+                    const carrier = [...(node.parentElement?.parentElement?.children || [])]
+                      .find(el => el.tagName === 'INPUT' && norm(el.getAttribute('type')) === 'hidden');
+                    const rows = listboxTriggerRows.get(node);
+                    const chosen = rows.find(row => row.getAttribute('aria-selected') === 'true')
+                      || (carrier && clean(carrier.value)
+                        ? rows.find(row => clean(row.getAttribute('data-value')) === clean(carrier.value))
+                        : null);
+                    value = chosen ? rowText(chosen) : '';
                   } else {
                     value = selectedValueFor(node, container) || committedChipsFor(node);
                   }

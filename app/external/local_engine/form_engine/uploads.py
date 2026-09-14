@@ -1542,6 +1542,17 @@ class FileUploadMixin(FormEngineConstants):
             path = self.answer_engine.profile.config.project_root / path
         return path if path.exists() else None
 
+    def _only_upload_on_page(self) -> bool:
+        """Exactly one file input in the composed tree of the current scope."""
+        count = eval_deep(
+            self._scope, "() => window.__EAA.deepQueryAll('input[type=\"file\"]').length",
+            default=0,
+        )
+        try:
+            return int(count or 0) == 1
+        except (TypeError, ValueError):
+            return False
+
     def _file_answer(self, field: DetectedField) -> str | None:
         """Choose the correct artifact for one upload control.
 
@@ -1577,11 +1588,16 @@ class FileUploadMixin(FormEngineConstants):
                 chosen = Path(str(self.files.cover_letter_file))
             elif field.required:
                 chosen = Path(str(self.files.resume))
-        elif field.required:
+        elif field.required or self._only_upload_on_page():
             # A completely generic required file input is most likely the
             # primary application document. Optional generic controls are left
-            # alone rather than spraying files into arbitrary attachment slots.
-            chosen = Path(str(self.files.resume))
+            # alone rather than spraying files into arbitrary attachment slots
+            # -- unless it is the page's ONLY upload: Amadeus Fire's single
+            # "Datei hochladen" (no required mark; "Bitte laden Sie Ihren
+            # Lebenslauf hoch" beside it) got nothing, and the form sat unsent.
+            resume = Path(str(self.files.resume))
+            if field.required or not self._resume_upload_persisted_anywhere(resume.name):
+                chosen = resume
 
         if chosen is None:
             return None
