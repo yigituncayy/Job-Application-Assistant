@@ -42,7 +42,14 @@ _FREE_MOVEMENT_CLAIMS: tuple[str, ...] = (
     "work permit not required", "no visa required", "no visa needed",
     "permanent resident", "settled status", "indefinite leave",
     "citizen of this country", "national of this country",
-    "keine arbeitserlaubnis", "eu burger", "eu burgerin",
+    # "Keine Arbeitserlaubnis" alone is NOT the claim: Applitrak's truthful row
+    # reads "Nein, ich habe keine Arbeitserlaubnis" (I do not hold one). Only
+    # the NEED shape says a permit is unnecessary.
+    "keine arbeitserlaubnis erforderlich", "keine arbeitserlaubnis notwendig",
+    "keine arbeitserlaubnis notig", "keine arbeitserlaubnis benotigt",
+    "benotige keine arbeitserlaubnis", "brauche keine arbeitserlaubnis",
+    "arbeitserlaubnis nicht erforderlich", "arbeitserlaubnis nicht notwendig",
+    "eu burger", "eu burgerin",
 )
 
 
