@@ -266,6 +266,101 @@ class FieldWriterMixin(FormEngineConstants):
         }
     """
 
+    _ISO_DATE_GRID_JS = r"""
+        (iso) => {
+          const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+            return r.width>4&&r.height>4&&s.display!=='none'&&s.visibility!=='hidden';};
+          const cells=[...document.querySelectorAll('[data-value]')]
+            .filter(el=>/^\d{4}-\d{2}-\d{2}$/.test(el.getAttribute('data-value')||'') && visible(el));
+          if(cells.length<20) return {status:'no_grid'};
+          const trigger=el=>el.matches('[data-part*="trigger"],button,[role="button"]')
+            ? el : (el.querySelector('[data-part*="trigger"],button,[role="button"]')||el);
+          const selected=el=>{for(let n=el,i=0;n&&i<3;n=n.parentElement,i++){
+            if(n.hasAttribute?.('data-selected')||n.getAttribute?.('aria-selected')==='true'
+               ||n.getAttribute?.('aria-pressed')==='true') return true;} return false;};
+          const today=cells.filter(el=>el.getAttribute('data-value')===iso
+            && !el.hasAttribute('data-outside-range') && !el.hasAttribute('data-disabled'));
+          if(today.length){
+            const node=trigger(today[today.length-1]);
+            if(today.some(selected)) return {status:'already'};
+            document.querySelectorAll('[data-eaa-day-target]').forEach(e=>e.removeAttribute('data-eaa-day-target'));
+            node.setAttribute('data-eaa-day-target','1');
+            return {status:'marked'};
+          }
+          // The view shows another month (a saved draft): step towards today.
+          const shown=cells.map(el=>el.getAttribute('data-value')).sort();
+          const middle=shown[Math.floor(shown.length/2)].slice(0,7);
+          const forward=middle < iso.slice(0,7);
+          const arrows=[...document.querySelectorAll(
+            forward ? '[data-part="next-trigger"],[aria-label*="next" i],[aria-label*="nächst" i]'
+                    : '[data-part="prev-trigger"],[aria-label*="prev" i],[aria-label*="vorherig" i]'
+          )].filter(visible);
+          if(!arrows.length) return {status:'no_today'};
+          document.querySelectorAll('[data-eaa-month-step]').forEach(e=>e.removeAttribute('data-eaa-month-step'));
+          arrows[0].setAttribute('data-eaa-month-step','1');
+          return {status:'step'};
+        }
+    """
+
+    def _click_today_in_date_grid(self) -> str:
+        """Click today's cell in a calendar whose days carry ISO dates.
+
+        join.com's start-date question is a Zag date picker: every day is
+        ``data-part="table-cell-trigger" data-value="2026-09-14"``. The month
+        and year boxes above it were answered as questions (one of them by a
+        model), a draft left the view on August, and the application went out
+        with 31 August. The date IS the cell; the boxes are furniture.
+
+        Returns "clicked", "already", or "" when there is no such calendar.
+        """
+        from datetime import date as _date
+
+        iso = _date.today().isoformat()
+        clicks = 0
+        for _ in range(26):
+            try:
+                verdict = dict(self._scope.evaluate(self._ISO_DATE_GRID_JS, iso) or {})
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_click_today_in_date_grid")
+                return ""
+            status = str(verdict.get("status") or "")
+            if status == "already":
+                if clicks:
+                    print(f"      [CALENDAR] bugünün tarihi tıklandı: {iso}")
+                    obs.event("field.calendar_day_clicked", day=iso, kind="iso_grid")
+                    self._calendar_day_receipt = (str(self.page.url or ""), iso)
+                    return "clicked"
+                return "already"
+            if status == "step":
+                try:
+                    self._scope.locator('[data-eaa-month-step="1"]').first.click(timeout=1500)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_click_today_in_date_grid.step")
+                    return ""
+                self.page.wait_for_timeout(120)
+                continue
+            if status != "marked":
+                return ""
+            # A picker whose saved answer is still being restored takes a
+            # click on that day as "un-choose it": the date left as "Keine
+            # Antwort" on join's review. So a click is only done when the
+            # cell reads chosen afterwards, and a second click puts it back.
+            if clicks >= 2:
+                return ""
+            clicks += 1
+            day = self._scope.locator('[data-eaa-day-target="1"]').first
+            point = self._visible_point_of(day)
+            try:
+                if point is not None:
+                    self.page.mouse.click(point[0], point[1])
+                else:
+                    day.click(timeout=2_000)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_click_today_in_date_grid.click")
+                return ""
+            self.page.wait_for_timeout(250)
+        return ""
+
     def _answer_calendar_part(self, target: Locator, field: DetectedField, answer: str) -> bool:
         """A start-date question drawn as a calendar is answered by its day.
 
@@ -276,6 +371,9 @@ class FieldWriterMixin(FormEngineConstants):
         touched the grid, so the step could not move. The month/year box is
         only set when it does not already show the answer; the day is today.
         """
+        # A calendar that names its days by date needs neither box.
+        if self._click_today_in_date_grid():
+            return True
         try:
             shown = normalize_text(str(target.evaluate(
                 "el => String(el.tagName === 'SELECT' ? (el.options[el.selectedIndex]?.text || '') "

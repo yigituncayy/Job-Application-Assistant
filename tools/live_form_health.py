@@ -122,6 +122,9 @@ def main() -> None:
                         stat["seconds"] += time.perf_counter() - start
                 setattr(form, method_name, measured)
             if args.watch:
+                # Adapters that drive their own screens (join.com) stop on the
+                # final send too.
+                adapter.stop_before_final_submit = True
                 from app.external.local_engine.ats.flow import sequencer
                 from app.external.local_engine.exceptions import ManualCheckpoint
                 from dataclasses import replace
