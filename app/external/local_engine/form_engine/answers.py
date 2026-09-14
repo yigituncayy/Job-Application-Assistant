@@ -551,6 +551,8 @@ class AnswerSelectionMixin(FormEngineConstants):
 
     @staticmethod
     def _single_choice_field(field: DetectedField) -> bool:
+        if getattr(field, "multiple", False):
+            return False
         if field.kind in {"radio", "select"}:
             return True
         if field.kind != "combobox":

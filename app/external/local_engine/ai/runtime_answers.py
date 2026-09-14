@@ -115,6 +115,8 @@ class FieldAnswerMixin:
             "options": options,
             "context": str(getattr(field, "context_text", "") or "")[:1800],
         }
+        if bool(getattr(field, "multiple", False)):
+            payload["multiple"] = True
         rejected = self.rejected_for(
             field, payload["question"], host=host, ats=ats
         )
@@ -131,6 +133,7 @@ class FieldAnswerMixin:
             {
                 "q": payload["question"],
                 "type": payload["field_type"],
+                "multiple": bool(payload.get("multiple")),
                 "required": payload["required"],
                 "options": payload["options"],
                 "context": payload["context"],
@@ -423,8 +426,11 @@ class FieldAnswerMixin:
                     # deterministic bridge so Türkiye -> Turkey works even if a
                     # model returns the canonical profile spelling.
                     if options:
-                        from ..utils import find_option
-                        matched = find_option(answer, options)
+                        from ..utils import find_option, find_options
+                        matched = (
+                            find_options(answer, options)
+                            if payload.get("multiple") else find_option(answer, options)
+                        )
                         if matched is None:
                             aliases = {
                                 "türkiye": ("turkey",),

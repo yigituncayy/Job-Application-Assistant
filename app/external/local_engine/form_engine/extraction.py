@@ -994,6 +994,7 @@ class FieldExtractionMixin(FormEngineConstants):
                     accept=str(row.get("accept", "") or "")[:400],
                     input_type=str(row.get("input_type", "") or "")[:40],
                     default_selection=bool(row.get("default_selection")),
+                    multiple=bool(row.get("multiple")),
                 )
             )
         # Merge controls inside open Shadow DOM into the same ordered field

@@ -77,6 +77,11 @@ class DetectedField:
     #: from ``value`` so a write receipt can still be compared against the live
     #: control; only the answered test consults it.
     default_selection: bool = False
+    #: The control takes SEVERAL options (react-select ``--is-multi``, Workday
+    #: ``multiselectInputContainer``, ``aria-multiselectable``, ``select[multiple]``).
+    #: Its answer is every applicable option joined with ``||``; each one is a
+    #: chip, and the field is verified chip by chip.
+    multiple: bool = False
 
     @property
     def answered(self) -> bool:

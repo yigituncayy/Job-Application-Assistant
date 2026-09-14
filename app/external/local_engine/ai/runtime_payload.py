@@ -103,6 +103,8 @@ def _compact_current_field(raw: Any) -> dict[str, Any]:
         "kind": _clean_text(current.get("kind"), 32),
         "required": bool(current.get("required")),
     }
+    if bool(current.get("multiple")):
+        bounded["multiple"] = True
     intent_hint = _clean_text(current.get("intent_hint"), 80)
     if intent_hint:
         bounded["intent_hint"] = intent_hint

@@ -117,6 +117,15 @@ class FieldWriterMixin(FormEngineConstants):
             if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
                 self._finish_image_crop()
             return
+        # SEVERAL ANSWERS, ONE CHIP EACH (multi_select.py). Routed by the
+        # control's shape before any single-choice path can clear its chips.
+        if (
+            field.kind in {"select", "combobox"}
+            and self._is_multi_select(target, field)
+            and not self._is_phone_dial_field_runtime(field)
+        ):
+            self._fill_multi_select(target, field, answer)
+            return
         if field.kind in {"select", "combobox"} and self._is_calendar_part(list(field.options or [])):
             if self._answer_calendar_part(target, field, answer):
                 return

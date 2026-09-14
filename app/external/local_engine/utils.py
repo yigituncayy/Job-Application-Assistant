@@ -672,6 +672,34 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
     return None
 
 
+def split_multi_answer(answer: str) -> list[str]:
+    """The parts of a multi-select answer (``A||B``), in order, no repeats."""
+    parts: list[str] = []
+    for part in str(answer or "").split("||"):
+        part = part.strip()
+        if part and normalize_text(part) not in {normalize_text(x) for x in parts}:
+            parts.append(part)
+    return parts
+
+
+def find_options(answer: str, options: list[str]) -> str | None:
+    """Resolve every ``||`` part of a multi-select answer to a listed option.
+
+    A part the list does not hold cannot become a chip, so it is dropped; the
+    answer survives when at least one part is real. With no options (a search
+    box such as Workday Skills) the parts are returned as they are.
+    """
+    parts = split_multi_answer(answer)
+    if not options:
+        return "||".join(parts) or None
+    resolved: list[str] = []
+    for part in parts:
+        choice = find_option(part, options)
+        if choice and choice not in resolved:
+            resolved.append(choice)
+    return "||".join(resolved) or None
+
+
 def materialize_canonical_answer(canonical: str, options: list[str]) -> str | None:
     canonical = str(canonical or "")
     if canonical.startswith("multi:"):
