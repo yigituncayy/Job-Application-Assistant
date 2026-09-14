@@ -320,8 +320,12 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
      r"|\bspeicherung (?:meiner|ihrer|der) (?:\w+ )?(?:bewerbung\w*|daten)"),
     ("PHONE_COUNTRY_CODE", r"^(?:telefon)?(?:lander)?vorwahl$|landervorwahl"),
     ("REFERRAL_SOURCE",
-     r"\bwie (?:sind|haben|wurden) sie (?:\w+ ){0,5}(?:aufmerksam|erfahren|gefunden|gestossen)"
-     r"|\bwo (?:sind|haben) sie (?:\w+ ){0,5}(?:aufmerksam|erfahren|gefunden|gesehen|entdeckt)"
+     # Du-form too: softgarden asked "Wie hast du diesen Job gefunden?*", it
+     # stayed UNKNOWN and the required select blocked the final Submit.
+     r"\bwie (?:sind|haben|wurden|hast|bist|habt|seid) (?:sie|du|ihr) (?:\w+ ){0,5}"
+     r"(?:aufmerksam|erfahren|gefunden|gestossen)"
+     r"|\bwo (?:sind|haben|hast|bist|habt|seid) (?:sie|du|ihr) (?:\w+ ){0,5}"
+     r"(?:aufmerksam|erfahren|gefunden|gesehen|entdeckt)"
      r"|bewerbungsquelle|\bquelle (?:der|ihrer) bewerbung|stellenquelle|aufmerksam geworden"
      r"|\bauf welche\w* (?:\w+ ){0,3}(?:aufmerksam|gestossen)"),
     ("SENSITIVE_MANUAL",

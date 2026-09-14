@@ -741,9 +741,10 @@ class ATSAdapter(ABC):
                 # still carries the "Select language" picker, so the form that
                 # vanished counted as one field, the page scored 30 on "Vielen
                 # Dank!" and the run waited out 24 s on a sent application.
+                # hempelmann lands on its job list: three search boxes.
                 if (
                     before is not None and before.field_count >= 4
-                    and after_fields <= 2 and after_fields * 2 < before.field_count
+                    and after_fields <= 3 and after_fields * 3 <= before.field_count
                     and not any(getattr(f, "required", False) for f in remaining)
                 ):
                     after_fields = 0

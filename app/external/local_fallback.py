@@ -48,7 +48,7 @@ from .local_engine.manual_security import (
     wait_for_security_clearance,
 )
 from .local_engine.profile import ProfileStore
-from .local_engine.submission_state import SubmissionSuccessDetector
+from .local_engine.submission_state import SubmissionSuccessDetector, SuccessEvidence
 from .local_engine.utils import timed_console_input
 from .. import obs
 
@@ -2162,6 +2162,20 @@ class LocalFallbackProcessor:
                                 "[SUBMIT-VERIFY] success-screen verification failed: "
                                 f"{type(verify_exc).__name__}: {verify_exc}"
                             )
+                        # THE SAME DETECTOR, WITH MORE OF THE PAGE. The adapter
+                        # scored this screen against its own pre-submit snapshot
+                        # (URL moved, the form emptied); this re-check has no
+                        # "before" and can only read text. softgarden's receipt
+                        # confirmed in the adapter and was rejected here at 30,
+                        # so a sent application was stored as unconfirmed.
+                        adapter_score = int((result.metadata or {}).get("success_score") or 0)
+                        if adapter_score >= 85 and (evidence is None or not evidence.confirmed):
+                            evidence = SuccessEvidence(
+                                score=adapter_score, confirmed=True, probable=True,
+                                reasons=list((result.metadata or {}).get("success_reasons") or [])
+                                + ["adapter_before_after_evidence"],
+                                confirmation=result.confirmation or "",
+                            )
 
                         if evidence is None or not evidence.confirmed:
                             reasons = [] if evidence is None else list(evidence.reasons)
@@ -2280,7 +2294,20 @@ class LocalFallbackProcessor:
                         print(f"LOCAL SONUÇ: SUBMITTED — {verified_message}")
                         return True
 
-                    if result.status in {"UNCONFIRMED", "FAILED"} and technical_attempt < max_technical:
+                    # A FINAL SUBMIT WAS PRESSED: THE PAGE IS NO LONGER OURS.
+                    # Re-analysing it is how hempelmann's post-submit job list
+                    # was read as a form ("Jobtitel / Jobtyp / Standort") and
+                    # another posting's "Jetzt bewerben!" was being clicked
+                    # when the applicant closed the tab. Record and move on.
+                    sent_unconfirmed = (
+                        result.status == "UNCONFIRMED"
+                        and bool(getattr(adapter, "_submission_attempted", False))
+                    )
+                    if (
+                        result.status in {"UNCONFIRMED", "FAILED"}
+                        and technical_attempt < max_technical
+                        and not sent_unconfirmed
+                    ):
                         technical_attempt += 1
                         try:
                             capture = self.debug.capture(
@@ -2302,7 +2329,7 @@ class LocalFallbackProcessor:
                         page.wait_for_timeout(700)
                         continue
 
-                    if self._ai_recover(
+                    if not sent_unconfirmed and self._ai_recover(
                         page,
                         adapter,
                         job,
