@@ -51,6 +51,8 @@ def main() -> None:
     parser.add_argument("--company", default="")
     parser.add_argument("--location", default="")
     parser.add_argument("--endpoint", default="http://127.0.0.1:9331")
+    parser.add_argument("--tab", type=int, default=None,
+                        help="Index among matching tabs when the URL is open twice.")
     args = parser.parse_args()
     obs.setup("external")
     config = _deep_merge(
@@ -63,8 +65,10 @@ def main() -> None:
         browser = pw.chromium.connect_over_cdp(args.endpoint, timeout=10000)
         context = browser.contexts[0]
         pages = [page for page in context.pages if args.host in page.url]
+        if args.tab is not None and 0 <= args.tab < len(pages):
+            pages = [pages[args.tab]]
         if len(pages) != 1:
-            raise SystemExit(f"Expected one matching tab, found {len(pages)}")
+            raise SystemExit(f"Expected one matching tab, found {len(pages)} (use --tab N)")
         page = pages[0]
         page.set_default_timeout(8000)
         db = ExternalDatabase(ROOT / "data" / "external_apply.db")

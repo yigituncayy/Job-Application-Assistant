@@ -148,7 +148,17 @@ def _classify_intent(
         "please select", "select an option", "select one", "choose one",
         "choose an option", "seciniz", "lutfen seciniz", "bir secenek seciniz",
     }
-    if label_is_chooser_furniture and options:
+    # A one- or two-word heading over rows that are whole sentences is the
+    # same furniture: Applitrak labels the radios "Eignung:" and the rows say
+    # "Nein, ich habe keine Arbeitserlaubnis." The label names a section; the
+    # rows state the question.
+    heading_over_sentences = (
+        "?" not in str(label or "")
+        and len(own.strip(" :*.-").split()) <= 2
+        and len(options or []) >= 2
+        and all(len(_text(x).split()) >= 3 for x in options or [])
+    )
+    if (label_is_chooser_furniture or heading_over_sentences) and options:
         text = _text(label, context, " ".join(str(x) for x in options))
 
     history_intent = _work_history_intent(label, context)
