@@ -696,11 +696,13 @@ class AnswerSelectionMixin(FormEngineConstants):
         if not semantic:
             return ""
         kind = str(getattr(field, "kind", "") or "").casefold()
+        # A paragraph over a pick-list is a question too: Fielmann's consent
+        # dropdown ends "... by post or email" and was offered the address.
         if (
             (kind in {"checkbox", "checkbox_group", "radio"}
-             or (kind in {"select", "combobox"} and re.match(
+             or (kind in {"select", "combobox"} and (re.match(
                  r"\s*(?:would|do|does|are|is|have|has|can|will)\b", str(field.label or ""), re.I
-             )))
+             ) or len(str(field.label or "")) > 80)))
             and semantic in FormEngineConstants._TEXT_ONLY_PROFILE_FACTS
         ):
             return ""

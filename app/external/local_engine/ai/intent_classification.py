@@ -57,6 +57,39 @@ def classify_intent(
 
 
 @lru_cache(maxsize=8192)
+def _consent_intent(text: str) -> str:
+    """Which consent a sentence asks for, or ""."""
+    if _contains_any(text, (
+        "retain your data", "keep your data", "future opportunities", "future roles",
+        "future vacancies", "talent pool", "candidate pool", "12 months",
+        "bewaren voor toekomstige", "toekomstige vacatures",
+        # Sharing the application inside the employer's group for its other
+        # openings (Fielmann: "provision of your personal data ... in the entire
+        # Fielmann Group"; German tenants "Unternehmensgruppe").
+        "provision of your personal data", "data being provided", "entire group",
+        "within the group", "group companies", "unternehmensgruppe",
+        "bereitstellung ihrer personenbezogenen daten", "bereitstellung ihrer daten",
+        "bereitstellung deiner personenbezogenen daten", "bereitstellung deiner daten",
+        "andere passende stellen", "andere passende stellenausschreibungen",
+    )):
+        return "FUTURE_OPPORTUNITIES_CONSENT"
+
+    if _contains_any(text, (
+        "marketing", "newsletter", "promotional", "promotions", "commercial email",
+        "offers and news", "product updates", "marketing communications",
+    )):
+        return "MARKETING_CONSENT"
+
+    if _contains_any(text, (
+        "privacy policy", "privacy notice", "data processing", "processing my personal data",
+        "candidate privacy", "application privacy", "agree to the privacy", "consent to processing",
+        "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung",
+        "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin",
+    )) and not _contains_any(text, ("marketing", "newsletter", "future opportunities", "talent pool")):
+        return "APPLICATION_PRIVACY_CONSENT"
+    return ""
+
+
 def _classify_intent_cached(key: tuple) -> str:
     label, context, kind, options = key
     return _classify_intent(
@@ -314,6 +347,14 @@ def _classify_intent(
     # not an explicit label: it says nothing that could be borrowed FROM, and
     # the guard was keeping the UKG disability dropdown at UNKNOWN.
     if len(own) >= 24 and not label_is_chooser_furniture:
+        # A consent notice is long by nature, and its own words say which
+        # consent it is. Read from the label only, like the lexicon below --
+        # which otherwise found "email" in Fielmann's notice ("by post or
+        # email") and filed a consent dropdown as PROFILE_EMAIL.
+        if len(own) > 120:
+            consent = _consent_intent(own)
+            if consent:
+                return consent
         # The guard above exists so a long label cannot borrow a neighbouring
         # field's meaning from context. The lexicon reads the LABEL only, never
         # context, so consulting it here breaks nothing - and without it every
@@ -324,6 +365,9 @@ def _classify_intent(
 
             found = _shape_allows(_lexicon_lookup(label), kind)
         except Exception:  # noqa: BLE001 - classification must never raise
+            found = ""
+        if found.startswith("PROFILE_") and len(own) > 120:
+            # A paragraph that mentions an address is not an address box.
             found = ""
         return found or "UNKNOWN"
 
@@ -366,26 +410,9 @@ def _classify_intent(
     )):
         return "VISA_SPONSORSHIP"
 
-    if _contains_any(text, (
-        "retain your data", "keep your data", "future opportunities", "future roles",
-        "future vacancies", "talent pool", "candidate pool", "12 months",
-        "bewaren voor toekomstige", "toekomstige vacatures",
-    )):
-        return "FUTURE_OPPORTUNITIES_CONSENT"
-
-    if _contains_any(text, (
-        "marketing", "newsletter", "promotional", "promotions", "commercial email",
-        "offers and news", "product updates", "marketing communications",
-    )):
-        return "MARKETING_CONSENT"
-
-    if _contains_any(text, (
-        "privacy policy", "privacy notice", "data processing", "processing my personal data",
-        "candidate privacy", "application privacy", "agree to the privacy", "consent to processing",
-        "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung",
-        "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin",
-    )) and not _contains_any(text, ("marketing", "newsletter", "future opportunities", "talent pool")):
-        return "APPLICATION_PRIVACY_CONSENT"
+    consent = _consent_intent(text)
+    if consent:
+        return consent
 
     # A CHECKBOX THAT SAYS ONLY "I AGREE" IS THE APPLICATION'S DECLARATION.
     #
@@ -728,7 +755,17 @@ def _classify_intent(
 
     if options and _is_job_location_preference(own):
         return "JOB_LOCATION_PREFERENCE"
-    if _contains_any(own, ("preferred location", "preferred office", "preferred work location")):
+    # Fielmann (Workday) asks "Location request 1/2/3": a branch the
+    # applicant would like, not an essay. Unclassified, each box got a
+    # nine-sentence relocation paragraph.
+    if _contains_any(own, (
+        "preferred location", "preferred office", "preferred work location",
+        "location request", "location preference", "desired location",
+        "desired work location", "wunschstandort", "standortwunsch",
+        "bevorzugter standort", "gewunschter standort", "gewünschter standort",
+        "gewunschter einsatzort", "gewünschter einsatzort", "wunscharbeitsort",
+        "ortswunsch", "wunschort", "standortpraferenz", "standortpräferenz",
+    )):
         return "PREFERRED_LOCATION"
     if _contains_any(own, ("current location", "current city", "where are you based")):
         return "CURRENT_LOCATION"

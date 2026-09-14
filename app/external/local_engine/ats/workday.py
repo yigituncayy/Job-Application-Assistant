@@ -155,6 +155,7 @@ class WorkdayAdapter(GenericAdapter):
             obs.swallowed(_obs_exc, "_answer_workday_widgets.experience")
 
         if not self.page.locator(workday_my_info.SIGNATURE).first.count():
+            self._answer_workday_dates(personal)
             obs.event(
                 "workday.step_not_recognised",
                 url=str(self.page.url or "")[:160],
@@ -198,6 +199,10 @@ class WorkdayAdapter(GenericAdapter):
             obs.swallowed(_obs_exc, "_answer_my_experience.profile")
         if not profile:
             return
+        # DOCUMENTS FIRST, here too. The step's CV upload is required, and the
+        # Next below was pressed with it empty: Workday answered "The field
+        # Upload a file is required" and the step stood still.
+        self._upload_workday_documents()
         try:
             counts = module.fill_my_experience(self.page, profile)
             print(
@@ -207,8 +212,193 @@ class WorkdayAdapter(GenericAdapter):
             )
             if module.press_next(self.page):
                 self._forget_the_previous_step()
+                # The page after My Experience is ours too (its dates): a
+                # generic pass got it first and typed "Immediately" into Tag,
+                # Monat and Jahr.
+                self._answer_workday_widgets(depth=3)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_answer_my_experience.fill")
+
+    #: Every Workday date is two or three spinbuttons named by one base id.
+    _DATE_GROUPS_JS = r"""() => {
+      const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+      return [...document.querySelectorAll('input[id$="-dateSectionYear-input"]')].map(year => {
+        const base = year.id.replace(/-dateSectionYear-input$/, '');
+        const owner = year.closest('[data-automation-id^="formField-"]') || year.closest('fieldset');
+        const label = owner ? owner.querySelector('legend, label') : null;
+        const part = name => document.getElementById(base + '-dateSection' + name + '-input');
+        const order = ['Day', 'Month', 'Year'].filter(part).sort((a, b) =>
+          part(a).compareDocumentPosition(part(b)) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+        return {
+          base, label: clean(label ? label.innerText : ''),
+          month: !!part('Month'), day: !!part('Day'), order,
+          shown: ['Day', 'Month', 'Year'].map(n => (part(n) || {}).value || ''),
+        };
+      });
+    }"""
+
+    _BIRTH_DATE_RX = re.compile(
+        r"birth|geburt|naissance|nascita|nacimiento|nascimento|do[gğ]um|urodzenia", re.I
+    )
+    _START_DATE_RX = re.compile(
+        r"start|beginn|eintritt|antritt|verf[uü]gbar|availab|earliest|join|disponib"
+        r"|inizio|incorpora|ba[sş]la|entry date|commencement|fr[uü]hest", re.I
+    )
+
+    def _answer_workday_dates(self, personal: dict) -> None:
+        """Write a Workday date as ONE answer, section by section.
+
+        The shared pass saw "Month", "Day" and "Year" as three questions and
+        asked a model for each: Fielmann's "Desired starting date" got month
+        01 and year 2026 with the day refused, and Debeka's Geburtsdatum came
+        out "17.12.2020" ("Ungültiges Datum"). The question is the fieldset's
+        legend; a start date is today, a birth date is the record's. Anything
+        else stays with the shared pass.
+        """
+        from datetime import date
+
+        from . import workday_my_experience as experience
+
+        try:
+            groups = self.page.evaluate(self._DATE_GROUPS_JS) or []
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_workday_dates.read")
+            return
+        for group in groups:
+            base = str(group.get("base") or "")
+            label = str(group.get("label") or "")
+            if not base or base.startswith(("workExperience-", "education-", "language-")):
+                continue
+            if self._BIRTH_DATE_RX.search(label):
+                raw = str(personal.get("date_of_birth") or "").strip()
+                match = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", raw)
+                if not match:
+                    continue
+                year, month, day = match.group(1), int(match.group(2)), int(match.group(3))
+            elif self._START_DATE_RX.search(label):
+                today = date.today()
+                year, month, day = str(today.year), today.month, today.day
+            else:
+                continue
+            values = {"Month": f"{month:02d}", "Day": f"{day:02d}", "Year": year}
+            # IN THE ORDER THE TENANT DRAWS THEM. Focusing an empty date
+            # sends the caret to its FIRST section: de-DE draws Tag.Monat.Jahr,
+            # so the month typed "first" landed in the day and Debeka's
+            # Geburtsdatum came out 01.12.2000. Typed from the first section,
+            # Workday advances by itself and every locale gets its own order.
+            order = [name for name in (group.get("order") or ["Month", "Day", "Year"])
+                     if name in values and (name != "Month" or group.get("month"))
+                     and (name != "Day" or group.get("day"))]
+            parts = [(name, values[name]) for name in order]
+            written = self._type_workday_date(base, parts)
+            if len(written) != len(parts):
+                written = []
+                for name, value in parts:
+                    dom_id = f"{base}-dateSection{name}-input"
+                    if experience._fill_spinbutton(self.page, dom_id, value):
+                        written.append((dom_id, value))
+            try:
+                self.page.keyboard.press("Tab")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_answer_workday_dates.blur")
+            shown = "/".join(value for _, value in parts)
+            if len(written) == len(parts):
+                for dom_id, value in written:
+                    self._claim_answered(dom_id, value)
+                print(f"      [WORKDAY] {label[:50]}: {shown}")
+                obs.event("workday.date_written", label=label[:80], value=shown)
+            else:
+                print(f"      ! [WORKDAY] {label[:50]}: tarih yazılamadı ({shown})")
+                obs.event("workday.date_refused", level="WARNING", label=label[:80], value=shown)
+
+    def _type_workday_date(self, base: str, parts: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """Type every section from the first one; return the sections that hold."""
+        if not parts:
+            return []
+        first = f"{base}-dateSection{parts[0][0]}-input"
+        try:
+            focused = bool(self.page.evaluate(
+                "(id) => { const el = document.getElementById(id);"
+                " if (!el) return false; el.focus(); return true; }",
+                first,
+            ))
+            if not focused:
+                return []
+            self.page.wait_for_timeout(90)
+            for _name, value in parts:
+                self.page.keyboard.type(value, delay=60)
+                self.page.wait_for_timeout(120)
+            self.page.wait_for_timeout(200)
+            held = []
+            for name, value in parts:
+                dom_id = f"{base}-dateSection{name}-input"
+                now = str(self.page.evaluate(
+                    "(id) => String(document.getElementById(id)?.value ?? '')", dom_id
+                ) or "")
+                if now.lstrip("0") == value.lstrip("0"):
+                    held.append((dom_id, value))
+            return held
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_type_workday_date")
+            return []
+
+    _DOCUMENT_INPUT = 'input[data-automation-id="file-upload-input-ref"]'
+    _DOCUMENT_DONE = '[data-automation-id="file-upload-successful"]'
+
+    def _upload_workday_documents(self) -> None:
+        """CV into My Experience's uploader, and the cover letter when it asks.
+
+        Debeka's box reads "Lebenslauf, ein Anschreiben, Zeugnisse und weitere
+        Dokumente"; Fielmann's only "Resume/CV". The cover letter goes in only
+        where the section names one.
+        """
+        try:
+            area = self.page.locator(self._DOCUMENT_INPUT).first
+            if not area.count():
+                return
+            names = " ".join(
+                (self.page.locator('[data-automation-id="file-upload-item-name"]')
+                 .all_inner_texts() or [])
+            ).casefold()
+            section = str(self.page.evaluate(
+                r"""(sel) => {
+                  const input = document.querySelector(sel);
+                  const group = input && input.closest('[role="group"]');
+                  return (group ? group.innerText : '').replace(/\s+/g, ' ').slice(0, 400);
+                }""",
+                self._DOCUMENT_INPUT,
+            ) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_upload_workday_documents.read")
+            return
+        from pathlib import Path
+
+        wanted = [("resume", getattr(self.files, "resume", None))]
+        cover = getattr(self.files, "cover_letter_file", None)
+        if cover and re.search(r"cover letter|anschreiben|motivationsschreiben|lettre de motivation|motivation letter", section, re.I):
+            # ANY of the applicant's cover letters already there is the cover
+            # letter: a second one (another variant) went up beside it once.
+            variants = {p.stem.casefold() for p in Path(str(cover)).parent.glob("*")}
+            if not any(Path(name).stem in variants for name in names.split()):
+                wanted.append(("cover", cover))
+        for slot, document in wanted:
+            if not document:
+                continue
+            path = Path(str(self.form._pdf_twin(document)))
+            if not path.is_file() or path.name.casefold() in names:
+                continue
+            try:
+                before = self.page.locator(self._DOCUMENT_DONE).count()
+                self.page.locator(self._DOCUMENT_INPUT).first.set_input_files(str(path), timeout=5_000)
+                for _ in range(50):
+                    self.page.wait_for_timeout(200)
+                    if self.page.locator(self._DOCUMENT_DONE).count() > before:
+                        break
+                print(f"      [WORKDAY] belge yüklendi ({slot}): {path.name}")
+                obs.event("workday.document_uploaded", slot=slot, name=path.name)
+                names += " " + path.name.casefold()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_upload_workday_documents.set")
 
     def _forget_the_previous_step(self) -> None:
         """The page moved; nothing observed on the old one is still true.
@@ -338,8 +528,8 @@ class WorkdayAdapter(GenericAdapter):
                 if not button.is_visible(timeout=400) or not button.is_enabled(timeout=400):
                     continue
                 label = " ".join((button.inner_text(timeout=600) or "").split())
-                if submit_only and not re.search(
-                    r"submit|send|apply|absenden|senden", label, re.I
+                if submit_only and "Submit" not in selector and not re.search(
+                    r"submit|send|apply|absenden|senden|übermitteln|ubermitteln", label, re.I
                 ):
                     continue
                 obs.event(
@@ -399,6 +589,9 @@ class WorkdayAdapter(GenericAdapter):
           const t = named(el);
           if (!doors.has(el) && (!t || t.length > 60 || !rx.test(t))) continue;
           el.style.pointerEvents = 'none';
+          // Not a question either: the extractor read the language menu as a
+          // combobox named "English Sign In" and offered it for answering.
+          el.setAttribute('aria-disabled', 'true');
           if (el.hasAttribute('href')) {
             el.setAttribute('data-eaa-href', el.getAttribute('href') || '');
             el.removeAttribute('href');

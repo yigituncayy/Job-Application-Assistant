@@ -1249,6 +1249,21 @@ class FieldExtractionMixin(FormEngineConstants):
         # "Country of residence?" still classifies from that same text.
         if explicit_question and hinted in weak_location_markers:
             hinted = ""
+        # A SENTENCE OVER A PICK-LIST IS ITS QUESTION, NOT A CONTACT FIELD.
+        # Fielmann's consent dropdown is headed by a paragraph that ends "by
+        # post or email"; the hint carried that word, the control was renamed
+        # "Email", and the profile address was offered to three consent
+        # options until the run stopped. A list cannot hold a name, an address
+        # or a number the applicant types.
+        if (
+            kind in {"select", "combobox", "radio", "checkbox_group"}
+            and len(raw) > 60
+            and hinted in {
+                "First Name", "Last Name", "Full Name", "Email", "Phone Number",
+                "LinkedIn URL", "Website / Portfolio", "Postal Code", "Address",
+            }
+        ):
+            hinted = ""
 
         if error_label:
             repaired_error = FieldExtractionMixin._clean_label(error_label)

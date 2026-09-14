@@ -32,6 +32,11 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     if german_name:
         return "PROFILE_" + german_name.upper()
     own = _strip_required_decoration(normalize_text(label))
+    # A PARAGRAPH IS NOT A CONTACT FIELD. Fielmann's consent dropdown is a
+    # 600-character notice ending "by post or email", and "email" made it
+    # PROFILE_EMAIL: the address was offered to three consent rows.
+    if len(own) > 120 and k not in {"email", "tel", "url"}:
+        return ""
     # An identity field the applicant can answer, or a detail only a returning
     # employee has? The second is not a profile fact at all.
     if refers_to_prior_employment(own):

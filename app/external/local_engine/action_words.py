@@ -103,6 +103,10 @@ SUBMIT_WORDS: tuple[str, ...] = (
     "absenden", "einreichen", "bewerbung absenden", "bewerbung einreichen",
     "bewerbung senden", "bewerbung abschicken", "abschicken", "fertigstellen",
     "jetzt absenden", "bestätigen & bewerben", "bestätigen und bewerben",
+    # Workday de-DE writes its Review button "Übermitteln". Unknown here, it
+    # was read as a step advance and pressed during a --watch run.
+    "übermitteln", "ubermitteln", "bewerbung übermitteln", "bewerbung ubermitteln",
+    "jetzt übermitteln", "jetzt ubermitteln",
     # French
     "envoyer", "soumettre", "envoyer ma candidature", "envoyer votre candidature",
     "valider ma candidature", "terminer", "envoyer la candidature",
@@ -119,7 +123,7 @@ SUBMIT_WORDS: tuple[str, ...] = (
     "submeter", "enviar candidatura", "submeter candidatura", "concluir",
     "finalizar candidatura",
     # Polish / Czech / Slovak
-    "wyślij", "wyslij", "wyślij aplikację", "wyslij aplikacje", "zakończ",
+    "wyślij", "wyslij", "wyślij aplikację", "wyslij aplikacje", "prześlij", "przeslij", "zakończ",
     "zakoncz", "odeslat", "odeslat žádost", "odeslat zadost", "odeslat přihlášku",
     "odeslat prihlasku", "dokončit", "dokoncit",
     # Hungarian / Romanian

@@ -192,6 +192,17 @@ def resolve(
             "short_reason": "profile country text",
         }
 
+    if intent == "PREFERRED_LOCATION" and not options and not required:
+        # "Location request 2" / "3": the advert's own location already went
+        # into the first box; the same words again are noise, not a wish.
+        import re as _re
+
+        ordinal = _re.search(r"(?:^|\s)(\d+)\.?\s*$|^\s*(\d+)\.", str(question or ""))
+        if ordinal and int(ordinal.group(1) or ordinal.group(2)) >= 2:
+            return {"status": "planned", "intent": intent, "action": "skip_optional", "value": "",
+                    "confidence": 0.9, "grounding_keys": ["job.location"],
+                    "short_reason": "later optional location wish; the first carries the role's location"}
+
     if intent in {"LOCATION", "CURRENT_LOCATION", "PREFERRED_LOCATION"}:
         city = str(_fact(facts, applicant, "city") or "").strip()
         role_location = str(job.get("location") or "").strip()

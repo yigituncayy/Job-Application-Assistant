@@ -45,10 +45,19 @@ from . import workday_widgets as widgets
 #: A dial code is written exactly as Workday writes it, because the chip is
 #: compared literally.
 SOURCE_PATH: tuple[str, ...] = ("Job Board", "LinkedIn")
-DEVICE_TYPE = "Mobile"
+#: Each answer in the words each tenant language writes it (en-US first).
+DEVICE_TYPE: tuple[str, ...] = (
+    "Mobile", "Mobil", "Mobiltelefon", "Handy", "Mobile Phone", "Cell", "Cellular",
+    "Portable", "Téléphone mobile", "Mobiel", "Cellulare", "Móvil", "Celular",
+    "Telefon komórkowy", "Cep Telefonu",
+)
 DIAL_CODE = "Türkiye (+90)"
-DIAL_SEARCH = "Türkiye"
-COUNTRY = "Türkiye"
+DIAL_NUMBER = "+90"
+DIAL_SEARCH: tuple[str, ...] = (
+    "Türkiye", "Türkei", "Turkey", "Turquie", "Turchia", "Turquía", "Turkije",
+    "Turcja", "Turkiet",
+)
+COUNTRY: tuple[str, ...] = DIAL_SEARCH
 
 #: Workday's radio group for the previous-employment question. The words
 #: "Yes"/"No" live only in the <label for>; the input carries true/false.
@@ -283,6 +292,8 @@ def fill_my_information(page: Page, personal: dict) -> tuple[dict[str, str], lis
             ok = _pick_radio(page, dom_id, value)
         elif how == "listbox":
             ok = widgets.select_listbox_button(page, f"#{dom_id}", value)
+            if ok:
+                value = widgets.listbox_text(page, f"#{dom_id}") or str(value[0])
         elif how == "prompt":
             if spec == "source":
                 # Search first -- "LinkedIn" + Enter is the path every tenant
@@ -293,9 +304,9 @@ def fill_my_information(page: Page, personal: dict) -> tuple[dict[str, str], lis
                     page, f"#{dom_id}", list(SOURCE_PATH)
                 )
             else:
-                ok = widgets.select_prompt_with_chip(
-                    page, f"#{dom_id}", [value], search=DIAL_SEARCH
-                )
+                chip = widgets.select_dial_code(page, f"#{dom_id}", DIAL_NUMBER, DIAL_SEARCH)
+                value = chip or DIAL_CODE
+                ok = bool(chip)
 
         if ok:
             committed[dom_id] = value

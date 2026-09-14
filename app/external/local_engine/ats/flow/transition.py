@@ -30,7 +30,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ...action_words import is_next
+from ...action_words import is_next, is_submit
 from ...exceptions import ManualCheckpoint
 from ...models import SubmissionResult
 from ..... import obs
@@ -60,7 +60,19 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         )
     except Exception:
         implicit_submit = False
-    hard_submit = implicit_submit or bool(re.search(
+    # THE SITE'S OWN NAME FOR ITS BUTTON, AND THE SHARED VOCABULARY. The
+    # regex below is English/Turkish/German-absenden only; Workday de-DE's
+    # "Übermitteln" (data-automation-id="pageFooterSubmitButton") passed as a
+    # step advance, so a --watch run that must stop before the send pressed it.
+    site_submit = False
+    try:
+        site_submit = bool(action.evaluate(
+            "el => /submit/i.test(el.getAttribute('data-automation-id') || '')"
+            " && !/next|continue/i.test(el.getAttribute('data-automation-id') || '')"
+        ))
+    except Exception:
+        site_submit = False
+    hard_submit = site_submit or (is_submit(label) and not explicit_transition) or implicit_submit or bool(re.search(
         r"\bsubmit\b|submit (?:my|your|this) application|"
         r"send (?:my|your|this)? ?application|finish|"
         r"confirm and submit|complete and submit|complete application|"

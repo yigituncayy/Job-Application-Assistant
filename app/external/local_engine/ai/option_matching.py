@@ -1017,13 +1017,28 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
     same country.
     """
     q = normalize_text(question)
+    # In the form's own language: Fielmann de-DE's "Gehaltswunsch
+    # (brutto/monatlich)" received the annual 44000 while the en-US twin of
+    # the same question got the monthly 3650.
     if any(token in q for token in (
         "hourly", "per hour", "an hour", "hour rate", "hourly rate",
+        "stundenlohn", "pro stunde", "stundlich", "stündlich", "par heure",
+        "all ora", "por hora", "saatlik", "per uur",
     )):
         return _hourly_from_annual(annual, currency), "hourly"
-    if any(token in q for token in ("annual", "yearly", "per year", "per annum", "gross year", "year gross")):
+    if any(token in q for token in (
+        "annual", "yearly", "per year", "per annum", "gross year", "year gross",
+        "jahrlich", "jährlich", "jahresgehalt", "jahresbrutto", "pro jahr",
+        "annuel", "par an", "annuale", "anual", "por ano", "por año", "yillik",
+        "yıllık", "jaarlijks", "per jaar", "roczn",
+    )):
         return int(annual), "annual"
-    if any(token in q for token in ("monthly", "per month", "month gross", "month net", "a month")):
+    if any(token in q for token in (
+        "monthly", "per month", "month gross", "month net", "a month",
+        "monatlich", "pro monat", "monatsgehalt", "monatsbrutto", "mensuel",
+        "par mois", "mensile", "al mese", "mensual", "al mes", "por mes",
+        "aylik", "aylık", "maandelijks", "per maand", "miesiecz", "miesięcz",
+    )):
         return _monthly_from_annual(annual, currency), "monthly"
     return int(annual), "annual"
 

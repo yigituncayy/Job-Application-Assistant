@@ -99,7 +99,15 @@ def _norm(value: str) -> str:
 
 
 def _click_row(page: Page, wanted: str) -> bool:
-    """A REAL click. Workday ignores the synthetic one on these widgets."""
+    """A REAL click. Workday ignores the synthetic one on these widgets.
+
+    SEVERAL ROWS MAY SAY THE SAME THING. Fielmann's source search for
+    "LinkedIn" answers with three "linkedin.com" rows, one per country branch;
+    a rule of "exactly one match" clicked none of them and the required
+    question stopped My Information. Same words are the same answer: the
+    first row actually on top at its centre is clicked (a copy another row is
+    painted over is not).
+    """
     target = _norm(wanted)
     for selector in ('[role="option"]', '[data-automation-id*="promptOption" i]', '[data-automation-id*="menuItem" i]'):
         try:
@@ -107,14 +115,24 @@ def _click_row(page: Page, wanted: str) -> bool:
             matches = rows.evaluate_all(r"""(nodes,wanted)=>nodes.flatMap((el,i)=>{
               const r=el.getBoundingClientRect(),s=getComputedStyle(el);
               const text=(el.innerText||'').replace(/\s+/g,' ').trim().toLowerCase().split(':').pop().trim();
-              return r.width>2&&r.height>2&&s.visibility!=='hidden'&&text===wanted ? [i] : [];
+              if(!(r.width>2&&r.height>2&&s.visibility!=='hidden'&&text===wanted)) return [];
+              const hit=document.elementFromPoint(r.x+r.width/2, r.y+r.height/2);
+              return [{i, onTop: !!hit && (el===hit || el.contains(hit) || hit.contains(el))}];
             })""", target)
-            if len(matches) != 1:
+            if not matches:
                 continue
-            rows.nth(matches[0]).click(timeout=2500)
-            page.wait_for_timeout(120)
-            page.evaluate("()=>new Promise(r=>{requestAnimationFrame(r);setTimeout(r,100)})")
-            return True
+            ordered = [m["i"] for m in matches if m.get("onTop")] + [
+                m["i"] for m in matches if not m.get("onTop")
+            ]
+            for index in ordered[:3]:
+                try:
+                    rows.nth(index).click(timeout=2500)
+                except Exception as exc:  # noqa: BLE001
+                    obs.swallowed(exc, "workday_widgets.click_row.try")
+                    continue
+                page.wait_for_timeout(120)
+                page.evaluate("()=>new Promise(r=>{requestAnimationFrame(r);setTimeout(r,100)})")
+                return True
         except Exception as exc:
             obs.swallowed(exc, "workday_widgets.click_row")
     return False
@@ -144,44 +162,134 @@ def _await_control(page: Page, selector: str, *, what: str) -> bool:
         return False
 
 
-def select_listbox_button(page: Page, selector: str, wanted: str) -> bool:
+def _choices(wanted) -> list[str]:
+    if isinstance(wanted, str):
+        return [wanted]
+    return [str(item) for item in wanted if str(item).strip()]
+
+
+def listbox_text(page: Page, selector: str) -> str:
+    try:
+        return str(page.locator(selector).first.inner_text(timeout=1_500) or "").strip()
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_widgets.listbox_text")
+        return ""
+
+
+def select_listbox_button(page: Page, selector: str, wanted, *, containing=()) -> bool:
     """Answer a `<button aria-haspopup="listbox">` chooser.
 
     Open it with a real click, wait for Workday to paint the rows, then click
     the row. The button's own text is the receipt.
+
+    ``wanted`` may name the same answer in several languages: a de-DE tenant
+    writes "Türkei" and "Mobil" where en-US writes "Türkiye" and "Mobile", and
+    the English word alone left Debeka's Country and Phone Device Type
+    unanswered although both already showed the right German row.
     """
-    if not _await_control(page, selector, what="listbox button"):
+    choices = _choices(wanted)
+    targets = {_norm(choice) for choice in choices}
+    if not choices or not _await_control(page, selector, what="listbox button"):
         return False
     try:
         button = page.locator(selector).first
-        if _norm(button.inner_text(timeout=1_500)) == _norm(wanted):
-            obs.event("workday.listbox_already", selector=selector, now=str(wanted)[:40])
+        if _norm(button.inner_text(timeout=1_500)) in targets:
+            obs.event("workday.listbox_already", selector=selector, now=str(choices[0])[:40])
             return True
         button.click(timeout=3_000)
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "workday_widgets.open_listbox")
         return False
 
-    if not _wait_for_rows(page, wanted):
+    row = ""
+    deadline = _POPUP_TIMEOUT_MS
+    words = [_norm(word) for word in _choices(containing)]
+    while deadline > 0 and not row:
+        shown_rows = [_norm(item).split(":")[-1].strip() for item in _rows(page)]
+        shown = set(shown_rows)
+        row = next((choice for choice in choices if _norm(choice) in shown), "")
+        if not row and words:
+            row = next((item for item in shown_rows if any(word in item for word in words)), "")
+            if row:
+                targets.add(row)
+        if not row:
+            page.wait_for_timeout(150)
+            deadline -= 150
+    if not row:
         obs.event(
             "workday.listbox_rows_missing",
-            level="WARNING", selector=selector, wanted=str(wanted)[:40],
+            level="WARNING", selector=selector, wanted=str(choices[0])[:40],
             seen=", ".join(_rows(page)[:8])[:200],
         )
+        try:
+            page.keyboard.press("Escape")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_widgets.listbox_escape")
         return False
-    if not _click_row(page, wanted):
+    if not _click_row(page, row):
         return False
     try:
         committed = _norm(page.locator(selector).first.inner_text(timeout=1_500))
     except Exception:
         committed = ""
-    ok = committed == _norm(wanted)
+    wanted = row
+    ok = committed in targets
     obs.event(
         "workday.listbox_committed" if ok else "workday.listbox_refused",
         level="INFO" if ok else "WARNING",
         selector=selector, wanted=str(wanted)[:40], now=committed[:40],
     )
     return ok
+
+
+def select_dial_code(page: Page, selector: str, dial: str, names) -> str:
+    """Country Phone Code by its number, in whatever language the tenant speaks.
+
+    The chip reads "Türkiye (+90)" on en-US and "Türkei (+90)" on de-DE; the
+    number is the one part every locale writes the same. Each country name is
+    searched until a row carrying the number appears, and that row is clicked.
+    Returns the chip, or "".
+    """
+    code = f"({dial})"
+
+    def chip() -> str:
+        try:
+            return str(page.evaluate(_CHIP_JS, selector) or "")
+        except Exception:  # noqa: BLE001
+            return ""
+
+    if code in chip():
+        return chip()
+    if not _await_control(page, selector, what="dial prompt"):
+        return ""
+    box = page.locator(selector).first
+    for term in _choices(names):
+        try:
+            page.keyboard.press("Escape")
+            box.click(timeout=3_000)
+            page.wait_for_timeout(300)
+            box.fill("", timeout=1_000)
+            box.press_sequentially(term, delay=35, timeout=4_000)
+            box.press("Enter", timeout=1_000)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_widgets.dial_search")
+            continue
+        deadline = _POPUP_TIMEOUT_MS
+        while deadline > 0:
+            if code in chip():
+                return chip()
+            rows = [row for row in _rows(page) if code in row]
+            if rows and _click_row(page, rows[0].split(":")[-1].strip()):
+                page.wait_for_timeout(300)
+                if code in chip():
+                    return chip()
+            page.wait_for_timeout(200)
+            deadline -= 200
+    try:
+        page.keyboard.press("Escape")
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_widgets.dial_escape")
+    return ""
 
 
 def search_prompt_for(page: Page, selector: str, term: str) -> str:
