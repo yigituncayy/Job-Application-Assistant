@@ -302,6 +302,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 f"conf={float(policy_plan.get('confidence') or 0):.2f}"
             )
 
+    multi_fallback = None
     # Deterministic/profile/learned DB answer wins when semantically
     # compatible with the CURRENT live option set.  A profile country
     # must not be forced into a dropdown that visibly offers only Other.
@@ -315,7 +316,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             structured_options = list(field.options or []) if field.kind in STRUCTURED_KINDS and field.options else []
             semantic_ok = semantic_compatible(intent, str(answer), structured_options)
             shape_ok = engine._answer_shape_safe(field, str(answer))
-            if semantic_ok and shape_ok:
+            if semantic_ok and shape_ok and (
+                getattr(field, "multiple", False)
+                and "||" not in str(answer)
+                and (engine.ai_field_action_resolver is not None or engine.ai_field_resolver is not None)
+            ):
+                # ONE REMEMBERED ROW IS NOT "SELECT ALL THAT APPLY". The model
+                # picks the whole set from the profile; the single stored row
+                # is written only if no model answers.
+                multi_fallback = (field, str(answer))
+                print(f"      [MULTI-SELECT] tek kayıtlı cevap AI'dan sonraya bırakıldı: {str(answer)[:60]}")
+            elif semantic_ok and shape_ok:
                 chosen = (field, str(answer))
                 chosen_meta = {"source": "LOCAL_MEMORY_OR_PROFILE", "intent": intent}
             else:
@@ -452,6 +463,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     except Exception as _obs_exc:
                         obs.swallowed(_obs_exc, "fill_visible_form")
 
+
+    if chosen is None and multi_fallback is not None:
+        chosen = multi_fallback
+        chosen_meta = {"source": "LOCAL_MEMORY_OR_PROFILE", "intent": classify_intent(
+            field.label, field.context_text, kind=field.kind, options=list(field.options or []),
+        )}
 
     if chosen is None:
         protected_semantic = engine._semantic_profile_kind(field)

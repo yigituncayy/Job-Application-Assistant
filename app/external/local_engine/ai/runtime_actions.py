@@ -144,6 +144,8 @@ class FieldActionMixin:
             "intent_hint": intent,
             "previously_rejected": rejected,
         }
+        if bool(getattr(field, "multiple", False)):
+            current_field["multiple"] = True
         job_key = str(job_id or "__default_job__")
 
         # First derive the form's semantic/option structure. On the first visit
@@ -612,8 +614,12 @@ class FieldActionMixin:
                     self.log(f"[FORM-AGENT] {role} answer exposes {leaked!r}; escalating")
                     continue
                 if action == "select_option":
-                    from ..utils import find_option
-                    matched = find_option(value, options) if options else None
+                    from ..utils import find_option, find_options
+                    # A multi-select answers with every applicable row, "A||B".
+                    if bool(getattr(field, "multiple", False)) and options:
+                        matched = find_options(value, options)
+                    else:
+                        matched = find_option(value, options) if options else None
                     if str(getattr(field, "kind", "") or "").casefold() in {"select", "radio"} and not options:
                         self.log(f"[FORM-AGENT] {role} select action has no observed options; escalating")
                         continue

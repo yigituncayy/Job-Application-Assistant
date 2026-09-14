@@ -298,7 +298,7 @@
                 return '';
               };
 
-              const usableLabelText = value => {
+              const usableLabelText = (value, ownLabel = false) => {
                 const text = clean(value);
                 if (!text) return '';
                 if (/^(required|verplicht|erforderlich|obligatoire|obbligatorio|obrigatorio|requerido|wymagane|\*)$/i.test(text)) return '';
@@ -333,8 +333,13 @@
                 // as the label for every single field.
                 const fieldWords = [/'?name'?/i,/email/i,/phone|telephone/i,/cv|resume/i,/eligib/i,/address/i];
                 const hits = fieldWords.filter(rx => rx.test(text)).length;
-                if (text.length > 320 || (text.length > 140 && hits >= 3)) return '';
-                return text;
+                // A <label for=id> / aria-labelledby node that holds no control
+                // IS this control's name, however long: IONOS's talent-pool
+                // consent is 355 characters, and refusing it handed the
+                // combobox the previous question's label ("Please select all
+                // of your tools and competencies").
+                if (!ownLabel && (text.length > 320 || (text.length > 140 && hits >= 3))) return '';
+                return ownLabel ? text.slice(0, 1200) : text;
               };
 
               // V65 PERFORMANCE: geometry fallback used to rebuild and measure
@@ -474,7 +479,8 @@
               const labelFor = (node, container) => {
                 if (node.id) {
                   const direct = document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
-                  if (direct && usableLabelText(direct.innerText)) return usableLabelText(direct.innerText);
+                  const directOwn = Boolean(direct) && ownedControlCount(direct) === 0;
+                  if (direct && usableLabelText(direct.innerText, directOwn)) return usableLabelText(direct.innerText, directOwn);
                 }
                 const wrappingLabel = node.closest?.('label');
                 if (
@@ -484,7 +490,10 @@
                 ) return usableLabelText(wrappingLabel.innerText);
                 const labelledIds = clean(node.getAttribute('aria-labelledby')).split(' ').filter(Boolean);
                 const labelled = labelledIds
-                  .map(id => usableLabelText(document.getElementById(id)?.innerText))
+                  .map(id => {
+                    const named = document.getElementById(id);
+                    return usableLabelText(named?.innerText, Boolean(named) && ownedControlCount(named) === 0);
+                  })
                   .filter(Boolean)
                   .join(' ');
                 if (labelled) return labelled;
@@ -939,6 +948,32 @@
               const CHOSEN_SEL = '[data-automation-id*="selectedItem" i],'
                 + '[class*="selectedItem" i],[class*="selected-item" i],'
                 + '[class*="multiValue" i],[class*="selection-item" i]';
+              // A CONTROL THAT TAKES SEVERAL ANSWERS SAYS SO IN ITS SHAPE.
+              // Greenhouse "Please select all of your tools and competencies"
+              // is react-select `value-container--is-multi` (id ends in `[]`);
+              // written as one option it kept one chip and its verifier could
+              // not tell a second from the first. Workday draws single prompts
+              // (Country Phone Code, source) with the SAME multiselect markup,
+              // so only its field id (`formField-skills`) says multi there.
+              // Same list: form_engine/multi_select.py MULTI_SELECT_JS.
+              const multiSelectFor = (node) => {
+                if (!node) return false;
+                if (node.tagName === 'SELECT') return Boolean(node.multiple);
+                if (node.getAttribute('aria-multiselectable') === 'true') return true;
+                const owned = clean(`${node.getAttribute('aria-controls') || ''} ${node.getAttribute('aria-owns') || ''}`)
+                  .split(' ').filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
+                if (owned.some(el => el.getAttribute('aria-multiselectable') === 'true')) return true;
+                try {
+                  return Boolean(node.closest(
+                    '[class*="value-container--is-multi"],[class*="ValueContainer--is-multi"],'
+                    + '[data-automation-id="formField-skills"],.ant-select-multiple,'
+                    + '.select2-selection--multiple,.select2-container--multiple,.chosen-container-multi,'
+                    + '.selectize-control.multi,.ts-wrapper.multi,[data-type="select-multiple"],'
+                    + '.MuiAutocomplete-root:has(.MuiAutocomplete-tag),.v-select--chips,.v-select--multiple'
+                  ));
+                } catch (_) { return false; }
+              };
+
               const committedChipsFor = (node) => {
                 let owner = node;
                 for (let depth = 0; depth < 5 && owner; depth++, owner = owner.parentElement) {
@@ -2080,6 +2115,8 @@
                   // A native select still sitting on its first option: the
                   // page's own loading state, not a choice anyone made.
                   default_selection: defaultSelection,
+                  multiple: (kind === 'combobox' || kind === 'select')
+                    && (multiSelectFor(node) || multiSelectFor(backingNative)),
                   // What the control will actually take. A cover letter ships
                   // as .docx and join.com's dropzone declares accept=".pdf";
                   // without this the engine only learns that after the upload

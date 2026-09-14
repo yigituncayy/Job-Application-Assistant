@@ -176,6 +176,8 @@ def compact_rows(form_state: dict[str, Any] | None) -> list[dict[str, Any]]:
             "label": _clean(raw.get("label"), 360),
             "kind": _clean(raw.get("kind"), 32),
         }
+        if bool(raw.get("multiple")):
+            item["multiple"] = True
         if bool(raw.get("required")):
             item["required"] = True
         if bool(raw.get("answered")):

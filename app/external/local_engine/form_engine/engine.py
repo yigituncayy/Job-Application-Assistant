@@ -16,6 +16,7 @@ from .field_state import FieldStateMixin
 from .write_recovery import WriteRecoveryMixin
 from .choice_writing import ChoiceWriterMixin
 from .dropdowns import DropdownMixin
+from .multi_select import MultiSelectMixin
 from .autocomplete import AutocompleteMixin
 from .phone import PhoneNumberMixin
 from .repeatables import RepeatableSectionMixin
@@ -35,6 +36,7 @@ class FormEngine(
     FieldStateMixin,
     WriteRecoveryMixin,
     ChoiceWriterMixin,
+    MultiSelectMixin,
     DropdownMixin,
     AutocompleteMixin,
     PhoneNumberMixin,

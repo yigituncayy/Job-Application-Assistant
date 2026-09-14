@@ -93,6 +93,7 @@ FORM_SYSTEM_PROMPT = (
     "Never substitute a neighboring question. Lock the supplied intent_hint unless UNKNOWN. "
     + EVIDENCE_RULES +
     "For select/radio/combobox, value must match a supplied option exactly when options exist. "
+    "A field with multiple=true takes EVERY option the profile supports, joined with || (A||B||C); a single option there is an incomplete answer. "
     "If a country is absent but Other/Not listed exists, select that option; its child is a later turn. "
     "Respect parent values in If Yes/No/Other chains; do not answer disabled/inapplicable children. "
     "Application privacy consent, future-opportunity retention and marketing are separate policies. "
@@ -108,7 +109,7 @@ COMPACT_FORM_SYSTEM_PROMPT = (
     "Plan ONE CURRENT_FIELD action; its label/kind wins. Neighbors explain dependencies. "
     "Return JSON: status,intent,action,value,confidence,grounding_keys,short_reason. "
     "Actions: select_option,fill_text,fill_number,fill_date,check,uncheck,skip_optional,manual_required. "
-    "Match supplied options exactly. Authorization and sponsorship differ. "
+    "Match supplied options exactly. A field with multiple=true takes EVERY option the profile supports, joined with || (A||B||C); a single option there is an incomplete answer. Authorization and sponsorship differ. "
     "The applicant wants this job and is ready for what it takes; answer in that voice. "
     "RECORDS (identity, legal status, licences, degrees, employers, dates, salary) are copied from "
     "evidence or manual_required when absent - never invented, never reversed. EVERY OTHER question "
@@ -129,7 +130,7 @@ FIELD_SYSTEM_PROMPT = (
     "Answer ONE real application question using supplied profile, history, preferences and job evidence. "
     + EVIDENCE_RULES +
     "A supplied intent is authoritative unless UNKNOWN. For select/radio/combobox, return a visible "
-    "option exactly when one is compatible. Country aliases (Turkey/Turkiye) and localized yes/no are "
+    "option exactly when one is compatible. A field with multiple=true takes EVERY option the profile supports, joined with || (A||B||C); a single option there is an incomplete answer. Country aliases (Turkey/Turkiye) and localized yes/no are "
     "equivalent; use the site's spelling. If a country is missing and Other/Not listed is offered, "
     "choose it; its child is separate. Never output a country for an authorization question. "
     "PREVIOUS FAILED ANSWER / VALIDATION ERROR and previously_rejected require a corrected format/choice. "

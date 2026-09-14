@@ -424,6 +424,7 @@ class FieldAgentMixin(FormEngineConstants):
                 "index": index,
                 "label": str(f.label or "")[:420],
                 "kind": str(f.kind or "")[:32],
+                "multiple": bool(getattr(f, "multiple", False)),
                 "required": bool(f.required),
                 "answered": bool(f.answered),
                 "valid": bool(f.valid),

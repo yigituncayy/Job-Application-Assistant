@@ -8,6 +8,7 @@ from ..utils import checkbox_intent
 from ..utils import find_option
 from ..utils import normalize_text
 from ..utils import semantically_equivalent
+from dataclasses import replace
 from pathlib import PurePath
 import re
 from .common import _same_amount, _same_calendar_date
@@ -72,6 +73,18 @@ class FieldStateMixin(FormEngineConstants):
                 return False
 
         if field.kind in {"select", "combobox", "radio", "checkbox", "checkbox_group"}:
+            # A MULTI-SELECT ANSWER IS A SET. Every wanted part must be one of
+            # the chips; one chip never stands for "A||B".
+            if field.kind != "checkbox_group" and (
+                getattr(field, "multiple", False) or "||" in expected
+            ):
+                wanted = [x.strip() for x in expected.split("||") if x.strip()]
+                have = [x.strip() for x in current.split("||") if x.strip()]
+                single = replace(field, multiple=False)
+                return bool(wanted) and all(
+                    any(FieldStateMixin._value_matches_expected(single, got, item) for got in have)
+                    for item in wanted
+                )
             if semantically_equivalent(current, expected):
                 return True
             if field.options:
@@ -614,6 +627,8 @@ class FieldStateMixin(FormEngineConstants):
         """Authoritative fast verification immediately after a fill operation."""
         if field.kind == "file":
             return self._file_evidence_present(field, expected)
+        if field.kind in {"select", "combobox"} and getattr(field, "multiple", False):
+            return self._multi_select_matches(field, expected)
 
         def state_matches(state: dict) -> bool:
             if not state:
