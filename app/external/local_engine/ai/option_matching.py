@@ -13,6 +13,7 @@ from .semantic_base import (
     find_option,
     normalize_text,
 )
+from ..utils import is_hyphen_compound_head
 
 
 _NEGATION_RX = re.compile(
@@ -381,6 +382,8 @@ def _leading_boolean_option(options: list[str], *, wanted: bool) -> str | None:
         normalized = normalize_text(option)
         if not normalized or any(normalized.startswith(x) for x in placeholder_prefixes):
             continue
+        if is_hyphen_compound_head(option):
+            continue
         first = normalized.split(" ", 1)[0]
         if first in expected:
             matches.append(str(option))
@@ -682,10 +685,22 @@ def _fact(facts: dict[str, Any], applicant: dict[str, Any], *keys: str) -> Any:
 
 
 _SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
-    (("race", "ethnicity", "ethnic origin", "hispanic", "latino"),
+    # Canada's employment-equity groups. "Visible minority" / "racialized"
+    # is a Yes/No of its own and says "race" in its definition, so it comes
+    # before the race row; "racialized" also contains "racial".
+    (("visible minorit", "racialized", "racialised", "member of a racial",
+      "minorite visible", "personne racisee"),
+     ("visible_minority",)),
+    # "Are you Hispanic/Latino?" is answered by the ethnicity record ("Not
+    # Hispanic or Latino"), not by the race name.
+    (("hispanic", "latino", "latina"), ("ethnicity", "race")),
+    (("race", "racial", "ethnicity", "ethnic", "population group"),
      ("race", "ethnicity")),
+    (("indigenous", "aboriginal", "first nation", "metis", "inuit",
+      "autochtone", "premieres nations"),
+     ("indigenous",)),
     (("veteran",), ("veteran_status",)),
-    (("disability", "disabled"), ("disability_status",)),
+    (("disability", "disabled", "handicap"), ("disability_status",)),
     (("criminal", "conviction", "convicted", "felony", "misdemeanor",
       "misdemeanour", "adli sicil"), ("criminal_record",)),
     (("politically exposed", "government official"),
@@ -693,19 +708,30 @@ _SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("related to or in a relationship with anyone who works",
       "family member close friend", "relative who works"),
      ("related_to_employee",)),
-    (("pronoun",), ("pronouns",)),
-    # These three come BEFORE gender on purpose: "transgender" and "gender
+    (("pronoun", "pronom"), ("pronouns",)),
+    # These come BEFORE gender on purpose: "transgender" and "gender
     # identity" both contain the word "gender", so the gender row used to
     # claim them and offer "Male" -- which no Yes/No transgender question can
     # take, and the field fell through to a decline.
     (("sexual orientation", "orientation sexuelle", "orientacion sexual",
       "sexuelle orientierung", "seksuele gerichtheid", "cinsel yonelim"),
      ("sexual_orientation",)),
+    # "Is your gender identity the same as the sex you were assigned at
+    # birth?" is Yes/No; the gender-identity row would offer "Male".
+    (("cisgender", "same as the sex", "same as your sex", "match the sex",
+      "matches the sex", "match your sex", "matches your sex",
+      "same as the gender you were assigned", "same as the gender assigned"),
+     ("cisgender",)),
     (("transgender", "trans gender"), ("transgender",)),
-    (("lgbt", "lgbtq", "lgbtq+", "lgbtqia"), ("lgbtq",)),
-    (("gender identity", "identify your gender", "gender you identify"),
+    (("lgbt", "2slgbt", "two spirit", "two-spirit"), ("lgbtq",)),
+    (("identify as a woman", "identify as woman", "are you a woman",
+      "identify as female", "self identify as a woman", "vous identifiez comme femme",
+      "vous identifiez comme une femme"),
+     ("identifies_as_woman",)),
+    (("gender identity", "identify your gender", "gender you identify",
+      "identite de genre"),
      ("gender_identity", "gender")),
-    (("gender", "sex"), ("gender", "sex")),
+    (("gender", "sex", "genre"), ("gender", "sex")),
 )
 
 
@@ -713,8 +739,8 @@ DEMOGRAPHIC_SYNONYMS: tuple[tuple[str, ...], ...] = (
     ("Heterosexual", "Straight", "Heterosexual/Straight", "Straight/Heterosexual",
      "Heterosexual (straight)", "Straight (heterosexual)",
      "Heterosexual or straight"),
-    ("Male", "Man", "M"),
-    ("Female", "Woman", "F"),
+    ("Male", "Man", "M", "Homme", "Masculin", "Hombre", "Masculino"),
+    ("Female", "Woman", "F", "Femme", "Féminin", "Mujer", "Femenino"),
 )
 
 
@@ -798,16 +824,24 @@ def _explicit_sensitive_answer(
     True/False would have to be interpreted -- which is the guessing this rule
     exists to prevent.
     """
-    # THE OPTIONS SAY WHAT THE QUESTION IS. A UKG form puts the whole
-    # disability statement in a heading and labels the control "Please choose
-    # one of the options below:" -- the label carries no topic and the rows
-    # carry all of it.
-    q = normalize_text(" ".join([str(question or ""), *[str(x) for x in (options or [])]]))
-    if not q:
-        return None
-    for needles, keys in _SENSITIVE_FACT_TOPICS:
-        if not _contains_any(q, needles):
-            continue
+    # THE QUESTION SAYS WHAT IT ASKS; THE OPTIONS ONLY WHEN IT SAYS NOTHING.
+    # A UKG form puts the whole disability statement in a heading and labels
+    # the control "Please choose one of the options below:" -- the label
+    # carries no topic and the rows carry all of it. But a Canadian gender
+    # identity list offers "Transgender" as one row: read together, the
+    # transgender record ("No") answered the question and picked "Non-binary".
+    question_text = normalize_text(str(question or ""))
+    asked = [
+        (needles, keys) for needles, keys in _SENSITIVE_FACT_TOPICS
+        if question_text and _contains_any(question_text, needles)
+    ]
+    if not asked:
+        q = normalize_text(" ".join([str(question or ""), *[str(x) for x in (options or [])]]))
+        asked = [
+            (needles, keys) for needles, keys in _SENSITIVE_FACT_TOPICS
+            if q and _contains_any(q, needles)
+        ]
+    for _needles, keys in asked:
         raw = _fact(facts, applicant, *keys)
         if isinstance(raw, str) and raw.strip():
             return raw.strip(), keys[0]

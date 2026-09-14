@@ -13,7 +13,7 @@ from ..ai.form_agent_v2 import (
 from ..ai.semantic_guard import plan_from_profile_object
 from ..exceptions import ManualCheckpoint
 from ..models import DetectedField
-from ..utils import find_option, normalize_text, stable_hash
+from ..utils import canonical_gender, find_option, normalize_text, stable_hash
 
 if TYPE_CHECKING:
     from .engine import FormEngine
@@ -101,6 +101,20 @@ def _truthful_replacement(engine: FormEngine, field: DetectedField) -> str:
     return str(answer)
 
 
+def _has_survey_consent_box(fields: list[DetectedField]) -> bool:
+    """Is there a tick box consenting to the processing of survey answers?"""
+    for other in fields or []:
+        if str(getattr(other, "kind", "") or "").casefold() not in {"checkbox", "radio"}:
+            continue
+        text = normalize_text(str(getattr(other, "label", "") or ""))
+        if re.search(r"consent|agree|authori[sz]e|einwillig", text) and re.search(
+            r"demographic|survey|self[\s-]*identif|diversity|equal\s+opportunit|\beeo",
+            text,
+        ):
+            return True
+    return False
+
+
 def choose_answer(engine: FormEngine, field: DetectedField,
                   fields: list[DetectedField], ignored_optional: set[str]) -> AnswerDecision | None:
     """None means re-observe; deliberate skips update the pass's ignored set.
@@ -119,18 +133,27 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # structurally impossible for Visa Sponsorship=Yes to leak into
     # First Name / Last Name / Email / Phone / Address / LinkedIn.
     protected_semantic = engine._semantic_profile_kind(field)
-    if protected_semantic:
+    if protected_semantic and field.kind in STRUCTURED_KINDS:
         # V68 PROFILE OPTION LOCK. Before writing an authoritative
         # profile fact into a structured widget, observe its REAL
         # options. If Istanbul/Turkey/etc. is not offered, do not let
         # an LLM invent an alternative such as "Global".
-        if field.kind in STRUCTURED_KINDS:
-            try:
-                prepared_profile_field = engine._agent_prepare_field(field)
-                if prepared_profile_field.options:
-                    field = prepared_profile_field
-            except Exception as _obs_exc:
-                obs.swallowed(_obs_exc, "fill_visible_form")
+        try:
+            prepared_profile_field = engine._agent_prepare_field(field)
+            if prepared_profile_field.options:
+                field = prepared_profile_field
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "fill_visible_form")
+    if (
+        protected_semantic in {"gender", "sex"}
+        and field.options
+        and not any(canonical_gender(o) in {"male", "female"} for o in field.options)
+    ):
+        # The label says "gender", the rows are not genders: "Is your gender
+        # identity the same as the sex you were assigned at birth?" is a
+        # Yes/No, and "Male" against it stopped a required question dead.
+        protected_semantic = ""
+    if protected_semantic:
         profile_answer = engine._deterministic_profile_answer(field)
         # A VOLUNTARY SURVEY IS NOT VOLUNTEERED INTO. Greenhouse's optional
         # "What is your gender identity?" sits under "Demographic Survey";
@@ -138,7 +161,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         # processing my responses to the demographic data surveys" box
         # required, which the engine may not tick for the applicant -- a
         # finished application stopped there. A required gender/Anrede
-        # question is unaffected.
+        # question is unaffected. The consent box is the reason, so the rule
+        # holds only where one is on the form: Workday's Canadian "Voluntary
+        # Disclosures" has none, and its sex/gender rows were left blank
+        # beside a race row the policy answered.
         if (
             profile_answer
             and not field.required
@@ -147,6 +173,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 r"demographic|voluntary|self[\s-]*identif|survey|diversity|equal\s+opportunit|\beeo",
                 normalize_text(f"{field.label} {field.context_text[:1200]}"),
             )
+            and _has_survey_consent_box(fields)
         ):
             ignored_optional.add(field.fingerprint)
             engine._mark_deliberate_blank(field)

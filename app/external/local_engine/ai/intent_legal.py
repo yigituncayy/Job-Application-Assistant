@@ -457,6 +457,38 @@ def _asks_whether_a_permit_is_needed(text: str) -> bool:
     )
 
 
+# Canada's employment-equity survey (and its French twin) names groups the
+# American EEO words never say. These words also turn up in professional
+# questions ("experience with Indigenous communities", "supporting LGBTQ+
+# youth"), so they count only when the label asks who the applicant IS.
+_EQUITY_GROUP_WORDS = (
+    "indigenous", "aboriginal", "first nation", "metis", "inuit", "autochtone",
+    "visible minorit", "racialized", "racialised", "minorite visible",
+    "racial", "ethnic", "lgbt", "transgender", "cisgender", "two spirit",
+    "marital status", "civil status", "familienstand", "etat civil",
+    "medeni hal", "orientation sexuelle", "identite de genre", "pronom",
+    "sexe", "handicap", "a woman", "population group", "hispanic", "latino",
+)
+_SELF_IDENTITY_RX = re.compile(
+    r"\b(?:identify|identifies|self identif\w*|member of|consider yourself"
+    r"|describes? (?:you|yourself|your)|vous identifiez|etes vous|appartenez"
+    r"|faites vous partie|population group"
+    # "Are you comfortable supporting 2SLGBTQIA+ clients?" is not about the
+    # applicant: only an article or "a member of" may sit between the words.
+    r"|are you (?:an? )?(?:member of (?:the |an? )?)?(?:indigenous|aboriginal"
+    r"|first nation|metis|inuit|transgender|cisgender|lgbt\S*|2slgbt\S*"
+    r"|racialized|racialised|visible|woman|person with|hispanic|latino))\b"
+)
+
+
+def asks_self_identification(label: str) -> bool:
+    """An equity self-identification question, read from its own words."""
+    own = normalize_text(label)
+    if not own or not any(word in own for word in _EQUITY_GROUP_WORDS):
+        return False
+    return len(own) <= 40 or bool(_SELF_IDENTITY_RX.search(own))
+
+
 def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] | None = None) -> str:
     """Return intent from the current field's own wording before nearby context.
 
@@ -517,7 +549,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         # "werbung" is a WORD here: as a substring it lives inside every
         # "Bewerbung", and "Bewerbungsquelle" became a marketing opt-out.
         return "MARKETING_CONSENT"
-    if has("privacy policy", "privacy notice", "data processing", "processing my personal data", "candidate privacy", "application privacy", "agree to the privacy", "consent to processing", "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung", "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin", "aviso de privacidade", "politica de privacidade", "aviso de privacidad", "politica de privacidad", "proteccion de datos", "protecao de dados", "informativa sulla privacy", "informativa privacy", "politique de confidentialite", "protection des donnees", "polityka prywatnosci", "ochrana osobnich udaju", "adatvedelmi") and not has("marketing", "newsletter", "future opportunities", "talent pool"):
+    if has("privacy policy", "privacy notice", "terms and conditions", "terms conditions", "terms of use", "nutzungsbedingungen", "conditions generales", "conditions d utilisation", "data processing", "processing my personal data", "candidate privacy", "application privacy", "agree to the privacy", "consent to processing", "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung", "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin", "aviso de privacidade", "politica de privacidade", "aviso de privacidad", "politica de privacidad", "proteccion de datos", "protecao de dados", "informativa sulla privacy", "informativa privacy", "politique de confidentialite", "protection des donnees", "polityka prywatnosci", "ochrana osobnich udaju", "adatvedelmi") and not has("marketing", "newsletter", "future opportunities", "talent pool"):
         return "APPLICATION_PRIVACY_CONSENT"
     if has(
         "disability", "disabled", "medical condition", "health condition", "health information",
@@ -528,7 +560,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "related to or in a relationship with anyone who works", "family member close friend",
     ):
         return "SENSITIVE_MANUAL"
-    if has("gender", "race", "ethnicity", "veteran", "disability status", "voluntary self identification", "self-identification", "demographic", "sex", "pronoun", "self identify", "hispanic or latino"):
+    if has("gender", "race", "ethnicity", "veteran", "disability status", "voluntary self identification", "self-identification", "demographic", "sex", "pronoun", "self identify", "hispanic or latino") or asks_self_identification(own):
         return "VOLUNTARY_DEMOGRAPHICS"
     if has(
         "vocational training in information technology", "vocational training in it",
