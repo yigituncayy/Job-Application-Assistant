@@ -564,6 +564,21 @@ def test_enter_in_the_console_is_not_a_pause_key():
     assert controller._console_key_pressed() is True
 
 
+def test_an_open_console_prompt_keeps_its_keystrokes():
+    """The manual prompt's ENTER was drained by the pause poll every 50 ms, so
+    only the 20 s timeout ever answered it."""
+    from app.external.manual_pause import ManualPauseController
+
+    controller = ManualPauseController()
+    drained = []
+    controller._drain_console = staticmethod(lambda: drained.append(1) or "\r")  # type: ignore[method-assign]
+    with controller.console_prompt():
+        assert controller._console_key_pressed() is False
+    assert not drained
+    controller._console_key_pressed()
+    assert drained
+
+
 def test_a_pause_is_not_undone_by_the_echo_of_its_own_press():
     """A held Ctrl+Alt+P repeats, and the console copy of the press arrives at
     the next checkpoint. Both used to resume the run by themselves, seconds
