@@ -113,7 +113,13 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 "deterministic challenge state is clear"
             )
         if post_page_type == "submitted":
-            evidence = adapter.success_evidence(submitted=run.submitted_once)
+            # SmartRecruiters' last button has no label, so its press was not
+            # recorded as a submit; /success was then "hint ignored" twice and
+            # handed to a human. A started application can be sent that way.
+            evidence = adapter.success_evidence(
+                submitted=run.submitted_once
+                or bool(getattr(adapter, "_application_form_started", False))
+            )
             if evidence.confirmed:
                 return SubmissionResult(
                     "SUBMITTED",
