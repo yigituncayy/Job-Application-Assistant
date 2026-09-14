@@ -890,10 +890,17 @@ class FieldExtractionMixin(FormEngineConstants):
             # owns the page (js/deep_dom.js, surface()).
             # The shared button vocabulary goes in with the script, so the
             # page scan and action_words cannot drift apart.
-            from ..action_words import application_send_alternation
+            from ..action_words import (
+                apply_entry_alternation,
+                application_send_alternation,
+                final_alternation,
+            )
             rows = self._scope.evaluate(
                 deep_script(_browser_script("extract_fields.js").strip().rstrip(";")),
-                {"sends": application_send_alternation()},
+                {
+                    "sends": application_send_alternation(),
+                    "finals": final_alternation() + "|" + apply_entry_alternation(),
+                },
             )
 
         result: list[DetectedField] = []
