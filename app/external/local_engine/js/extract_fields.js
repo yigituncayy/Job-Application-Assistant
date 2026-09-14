@@ -1274,7 +1274,27 @@
                 let rowRest = norm(row.innerText || '');
                 for (const control of entry.controls) rowRest = rowRest.replace(norm(optionText(control)), '');
                 const optionOnlyRow = !rowRest.replace(/[\s*:()\-]/g, '');
-                if (target && sibling && sibling === target.lastRow && optionOnlyRow
+                // NOTHING BETWEEN THE TWO OPTIONS, WHATEVER WRAPS THEM. On
+                // kuennecke's talentstorm form "Nein" shares its div.row with
+                // the next section's consent checkbox, so its row is an inner
+                // column with no previous sibling at all: Ja and Nein came out
+                // as two questions, each answer unticked the other and the
+                // answer guard rewrote them in turn, forever.
+                const emptyBetween = (() => {
+                  if (!target || !target.lastRow) return false;
+                  if (!(target.lastRow.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+                  if (target.lastRow.contains(row) || row.contains(target.lastRow)) return false;
+                  try {
+                    const range = document.createRange();
+                    range.setStartAfter(target.lastRow);
+                    range.setEndBefore(row);
+                    if (clean(range.toString())) return false;
+                    return !range.cloneContents().querySelector(anyControlSelector);
+                  } catch (_) {
+                    return false;
+                  }
+                })();
+                if (target && ((sibling && sibling === target.lastRow) || emptyBetween) && optionOnlyRow
                     && new Set(texts).size === texts.length) {
                   target.controls.push(...entry.controls);
                   target.lastRow = row;

@@ -92,6 +92,10 @@
     "skip_companies": [
       "micro1",
       "haystack"
+    ],
+    "skip_title_words": [
+      "senior",
+      "intern"
     ]
   },
   "salary_policy": {

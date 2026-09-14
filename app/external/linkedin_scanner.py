@@ -15,6 +15,7 @@ from playwright.sync_api import BrowserContext, Page
 
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
+from .job_filters import blocked_title_word
 from .local_engine.exceptions import HotSkip
 from .local_engine.location_block import LOCATION_BLOCK_STATUS
 from .models import ExternalJob
@@ -1268,6 +1269,14 @@ class ExternalLinkedInScanner:
                     self.db.set_status(job_id,"COMPANY_SKIPPED",f"Skipped company: {blocked}")
                     stats.processed+=1
                     print(f"[SKIP-COMPANY] {blocked} — {job.title}")
+                    continue
+                title_word = blocked_title_word(str(card.get("title") or ""), self.config)
+                if title_word:
+                    job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
+                    self.db.upsert_job(job)
+                    self.db.set_status(job_id,"TITLE_SKIPPED",f"Skipped title word: {title_word}")
+                    stats.processed+=1
+                    print(f"[SKIP-TITLE] {title_word} — {job.title}")
                     continue
                 # Left-card Easy Apply text is only a hint. LinkedIn DOM can
                 # leak filter/neighbour-card text into card containers, so the

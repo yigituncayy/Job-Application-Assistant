@@ -139,6 +139,11 @@ class ManualPauseController:
         self._last_key_at = 0.0
         #: Printed once per pause when an echo/repeat is refused.
         self._ignored_logged = False
+        #: P keydowns the low level hook has seen, and how many of them the
+        #: console drain has already matched. The hook sees keys typed into
+        #: this console too, so a console P it already counted is its echo.
+        self._hook_p_presses = 0
+        self._hook_p_at_drain = 0
 
     # ---- state ---------------------------------------------------------
 
@@ -298,6 +303,8 @@ class ManualPauseController:
             return 0
         if vk == self._VK_P and self._p_down:
             return 0  # auto-repeat of a held P is not a second press
+        if vk == self._VK_P:
+            self._hook_p_presses += 1
         previous = self._last_key_at
         self._last_key_at = now
         self._key_seq += 1
@@ -388,6 +395,8 @@ class ManualPauseController:
         belongs to that press and is thrown away.
         """
         pending = self._drain_console()
+        hook_presses = self._hook_p_presses - self._hook_p_at_drain
+        self._hook_p_at_drain = self._hook_p_presses
         # Expiry is decided by the clock alone. Tying it to an empty buffer
         # meant one unrelated keystroke arriving late kept the echo flag set
         # for good, and the next real P in this window was thrown away as an
@@ -396,8 +405,19 @@ class ManualPauseController:
             self._hotkey_echo.clear()
         if not pending:
             return False
-        if not any(key.casefold() in self._CONSOLE_KEYS for key in pending):
+        console_presses = sum(1 for key in pending if key.casefold() in self._CONSOLE_KEYS)
+        if not console_presses:
             # Typed while waiting, not a command. Swallowed, never a toggle.
+            return False
+        # THE HOOK ALREADY COUNTED THESE. P pressed in this window reaches the
+        # hook (which toggled at once) and the console buffer, which is read
+        # at the next checkpoint -- 13 s later on a live run, long past the
+        # echo window -- and the resume press paused the run again. Time does
+        # not decide it: a console P the hook also saw is that same press.
+        # Only when the hook saw fewer presses (a hook Windows removed) does
+        # the console speak for itself.
+        if self._hooked and hook_presses >= console_presses:
+            self._hotkey_echo.clear()
             return False
         if self._hotkey_echo.is_set():
             self._hotkey_echo.clear()

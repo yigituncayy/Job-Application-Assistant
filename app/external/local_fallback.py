@@ -1825,6 +1825,15 @@ class LocalFallbackProcessor:
             print(f"Local ilan atlandı: {row['location']} başvuruları kullanıcı tercihiyle kapalı.")
             return False
 
+        from .job_filters import blocked_title_word
+
+        title_word = blocked_title_word(str(row["title"] or ""), self.config)
+        if title_word:
+            self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"skipped title word: {title_word}")
+            obs.event("job.skipped_title", word=title_word, title=str(row["title"] or "")[:160])
+            print(f"Local ilan atlandı: başlıkta '{title_word}' var ({row['title']}).")
+            return False
+
         if any(marker in title_norm for marker in strong_skip):
             self.tracking_db.set_status(
                 job_id,
