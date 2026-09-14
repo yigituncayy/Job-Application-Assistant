@@ -30,7 +30,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "gmail_query": "",
     },
     "ai": {
-        "enabled": True,
+        "enabled": False,
         "config_path": "external_config.json",
         "route": "heavy",
         "model_key": "",
@@ -261,7 +261,7 @@ class MailTriage:
                 # machine with no API key would re-download its inbox forever.
                 if wants_ai and ai_wanted and (triage.source == "rules" or triage.ai_error):
                     triage.ai_pending = True
-                if wants_ai and triage.source == "rules":
+                if wants_ai and ai_wanted and triage.source == "rules":
                     if triage.category not in {"MEETING", "INTERVIEW", "OFFER", "ACTION"}:
                         triage.category = "REVIEW"
                     triage.score = max(65, triage.score)

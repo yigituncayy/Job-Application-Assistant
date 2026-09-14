@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .models import MailMessage, Triage, TriagedMail
+from .evidence import RULES_VERSION
 from .. import obs
 
 SCHEMA = """
@@ -89,6 +90,7 @@ class MailDatabase:
         have = {row[1] for row in self.conn.execute("PRAGMA table_info(messages)")}
         for name, ddl in (
             ("ai_pending", "ALTER TABLE messages ADD COLUMN ai_pending INTEGER NOT NULL DEFAULT 0"),
+            ("rules_version", "ALTER TABLE messages ADD COLUMN rules_version TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in have:
                 self.conn.execute(ddl)
@@ -128,9 +130,9 @@ class MailDatabase:
         """
         rows = self.conn.execute(
             "SELECT uid FROM messages WHERE folder=? AND uid_validity=? AND uid > 0 "
-            "AND (ai_pending=0 OR updated_at > ?)",
+            "AND (ai_pending=0 OR updated_at > ?) AND rules_version=?",
             (folder, int(uid_validity), (datetime.now(timezone.utc) - timedelta(
-                minutes=max(0, retry_minutes))).isoformat(timespec="seconds")),
+                minutes=max(0, retry_minutes))).isoformat(timespec="seconds"), RULES_VERSION),
         ).fetchall()
         return {int(row["uid"]) for row in rows}
 
@@ -222,6 +224,7 @@ class MailDatabase:
                 **row,
             },
         )
+        self.conn.execute("UPDATE messages SET rules_version=? WHERE message_id=?", (RULES_VERSION, mail.message_id))
         self.conn.commit()
 
     def mark_reported(self, message_ids: Iterable[str]) -> int:
