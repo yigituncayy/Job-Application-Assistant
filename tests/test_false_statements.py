@@ -111,6 +111,9 @@ def test_a_bare_no_never_matches_a_sentence_that_merely_contains_it():
         ("Work permit required", False),
         ("Third country national", False),
         ("US Citizen", False),
+        # Applitrak "Eignung:" -- the truthful row, vetoed until 2026-09-14.
+        ("Nein, ich habe keine Arbeitserlaubnis..", False),
+        ("Keine Arbeitserlaubnis erforderlich", True),
     ],
 )
 def test_the_free_movement_veto_knows_which_rows_are_claims(option, expected):
