@@ -2600,12 +2600,13 @@ class LocalFallbackProcessor:
                     except Exception:
                         manual_before_fields = []
                     recheck_seconds = max(10, min(60, int(self.local_cfg.get("manual_auto_recheck_seconds", 20))))
-                    raw = timed_console_input(
-                        "Tarayıcıda düzelt. ENTER=hemen yeniden analiz, :skip=bu ilanı atla "
-                        f"({recheck_seconds}s sonra otomatik yeniden analiz): ",
-                        recheck_seconds,
-                        cancel_check=self._check_hot_skip,
-                    )
+                    with self._manual_pause.console_prompt():
+                        raw = timed_console_input(
+                            "Tarayıcıda düzelt. ENTER=hemen yeniden analiz, :skip=bu ilanı atla "
+                            f"({recheck_seconds}s sonra otomatik yeniden analiz): ",
+                            recheck_seconds,
+                            cancel_check=self._check_hot_skip,
+                        )
                     if raw is not None and raw.strip().casefold() == ":skip":
                         print("[MANUAL-ASSIST] explicit :skip received; current job skipped.")
                         return False

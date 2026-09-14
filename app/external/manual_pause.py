@@ -144,6 +144,8 @@ class ManualPauseController:
         #: this console too, so a console P it already counted is its echo.
         self._hook_p_presses = 0
         self._hook_p_at_drain = 0
+        #: A prompt reading this console owns its keystrokes (console_prompt).
+        self._console_prompts = 0
 
     # ---- state ---------------------------------------------------------
 
@@ -384,6 +386,29 @@ class ManualPauseController:
             obs.swallowed(_obs_exc, "_drain_console")
             return ""
 
+    def console_prompt(self):
+        """Hand this console's keystrokes to a prompt for the ``with`` body.
+
+        The manual checkpoint prompt ("ENTER=hemen yeniden analiz, :skip=...")
+        polls its cancel check every 50 ms, and that check drained the console
+        looking for P -- so ENTER and ":skip" were swallowed before the prompt
+        could read them, and only the 20 s timeout ever answered. The hook
+        still sees a lone P while a prompt is open.
+        """
+        from contextlib import contextmanager
+
+        @contextmanager
+        def owned():
+            with self._lock:
+                self._console_prompts += 1
+            try:
+                yield
+            finally:
+                with self._lock:
+                    self._console_prompts -= 1
+
+        return owned()
+
     def _console_key_pressed(self) -> bool:
         """A deliberate keystroke in THIS console window, consumed.
 
@@ -394,6 +419,8 @@ class ManualPauseController:
         later, with one press. What waits in the console right after a hotkey
         belongs to that press and is thrown away.
         """
+        if self._console_prompts:
+            return False
         pending = self._drain_console()
         hook_presses = self._hook_p_presses - self._hook_p_at_drain
         self._hook_p_at_drain = self._hook_p_presses
