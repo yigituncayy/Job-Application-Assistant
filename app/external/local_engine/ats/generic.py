@@ -407,7 +407,7 @@ class GenericAdapter(ATSAdapter):
         """
         for scope in [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]:
             try:
-                meta = scope.evaluate(
+                meta = scope.evaluate(deep_script(
                     r"""
                     (words) => {
                       const rx = k => new RegExp('^(?:' + words[k] + ')$', 'i');
@@ -443,8 +443,16 @@ class GenericAdapter(ATSAdapter):
                         return visible(el) && r.width>120 && r.height>80
                           && el.querySelector('button,[role="button"],a[href]');
                       }).pop();
-                      const root=modal||document;
-                      const els=[...root.querySelectorAll('button,a[href],[role="button"],[onclick],input[type="submit"],input[type="button"]')].filter(visible);
+                      // THE ONE OWNER OF "IS A MODAL OPEN" (js/deep_dom.js).
+                      // Heidelberg's application is a role-less div.overlay:
+                      // the query above missed it and the page's own
+                      // "Jetzt bewerben" CTA behind it was chosen.
+                      const EAA=(typeof window!=='undefined' && window.__EAA) || null;
+                      const surface=EAA && EAA.surface ? EAA.surface() : null;
+                      const root=surface||modal||document;
+                      const els=[...root.querySelectorAll('button,a[href],[role="button"],[onclick],input[type="submit"],input[type="button"]')]
+                        .filter(visible)
+                        .filter(el=>!(surface && EAA.inert(el, surface)));
                       const explicitFinalRx=rx('submit');
                       // A WAY OUT OF THE SESSION, WITH NO SEND EXEMPTION.
                       // "Sign Out" was in no vocabulary, so this scan offered
@@ -465,7 +473,12 @@ class GenericAdapter(ATSAdapter):
                         const actionText=strip(t);
                         const typedSubmit=String(el.type||'').toLowerCase()==='submit'
                           && Boolean(el.closest('form,[data-eaa-application-root="1"]'));
-                        const implicitSubmit=!t && typedSubmit;
+                        // A captionless control submits only a real <form>. A
+                        // <button> with no type attribute defaults to "submit"
+                        // anywhere: Heidelberg's footer "copy e-mail" icon
+                        // (no form) outscored the modal's "Bewerben" and was
+                        // pressed as the application's last button.
+                        const implicitSubmit=!t && typedSubmit && Boolean(el.closest('form'));
                         if((!t && !implicitSubmit) || (badRx.test(actionText) && !sends(actionText))) continue;
                         if(exitRx.test(actionText)) continue;
                         // A form's own submit control is still the submit control
@@ -512,7 +525,7 @@ class GenericAdapter(ATSAdapter):
                       best.setAttribute('data-eaa-fast-post-action','1');
                       return {found:true,text:bestText,score:bestScore};
                     }
-                    """,
+                    """),
                     {
                         "next": next_alternation(),
                         # Ambiguous finals ("Done", "Complete") may be CLICKED last,

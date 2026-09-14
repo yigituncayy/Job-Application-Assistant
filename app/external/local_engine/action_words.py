@@ -154,6 +154,9 @@ SUBMIT_WORDS: tuple[str, ...] = (
 #: button -- treating one as a submit would send an unfinished application.
 WEAK_FINAL_WORDS: tuple[str, ...] = (
     "complete", "done", "apply", "apply now", "fertig", "abgeschlossen",
+    # "Apply" in German, for the same last-click ranking. Heidelberg's modal
+    # ended in "Bewerben", scored as a bare type=submit, and lost to an icon.
+    "bewerben", "jetzt bewerben",
     "terminé", "termine", "klaar", "fatto", "listo", "concluído", "concluido",
     "gotowe", "hotovo", "kész", "kesz", "gata", "klar", "ferdig", "færdig",
     "faerdig", "valmis", "tamam", "bitti",
