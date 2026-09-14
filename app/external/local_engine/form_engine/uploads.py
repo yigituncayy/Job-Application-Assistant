@@ -637,7 +637,7 @@ class FileUploadMixin(FormEngineConstants):
         ):
             if not document:
                 continue
-            document = Path(str(document))
+            document = self._pdf_twin(document)
             if not document.exists():
                 continue
             if self._resume_upload_persisted_anywhere(document.name):
@@ -661,9 +661,10 @@ class FileUploadMixin(FormEngineConstants):
         disabled boxes and stalled on a page whose first instruction is to
         upload the CV. The slot is named by the iframe's host text on the page.
         """
+        cover = getattr(self.files, "cover_letter_file", None)
         documents = {
             "resume": self.files.resume,
-            "cover": getattr(self.files, "cover_letter_file", None),
+            "cover": self._pdf_twin(cover) if cover else None,
         }
         uploaded = 0
         # The parsed CV mounts the remaining slots (FERCHAU's
@@ -1464,6 +1465,22 @@ class FileUploadMixin(FormEngineConstants):
         acceptable = self._document_in_accepted_format(chosen, field)
         return str(acceptable) if acceptable else None
 
+    @staticmethod
+    def _pdf_twin(document) -> Path:
+        """The PDF saved beside a Word letter, when there is one.
+
+        Some sites take a cover letter only as PDF without saying so in
+        ``accept``; the upload is refused after the fact. The letters are kept
+        in assets/cover_letters as both .docx (text for pasting) and a
+        Word-exported .pdf, and the PDF is what gets uploaded.
+        """
+        path = Path(str(document))
+        if path.suffix.casefold() in {".docx", ".doc", ".odt", ".rtf"}:
+            twin = path.with_suffix(".pdf")
+            if twin.is_file():
+                return twin
+        return path
+
     def _document_in_accepted_format(
         self, document: Path, field: DetectedField
     ) -> Path | None:
@@ -1481,6 +1498,7 @@ class FileUploadMixin(FormEngineConstants):
         the same file. Deciding it at the point of upload would leave the
         verification pass hunting the page for a filename it never sent.
         """
+        document = self._pdf_twin(document)
         accept = str(field.accept or "").casefold().strip()
         if not accept or self._file_allowed_by_accept(document, accept):
             return document

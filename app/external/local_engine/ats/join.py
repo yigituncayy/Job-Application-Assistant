@@ -242,7 +242,7 @@ class JoinAdapter(GenericAdapter):
 
         if not document:
             return False
-        path = Path(str(document))
+        path = self.form._pdf_twin(document)
         if not path.exists():
             return False
         try:
