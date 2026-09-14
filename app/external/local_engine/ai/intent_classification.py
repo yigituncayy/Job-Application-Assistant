@@ -20,6 +20,7 @@ from .intent_legal import (
     asks_citizenship_requirement,
     _asks_work_authorization,
     _own_high_confidence_intent,
+    asks_self_identification,
 )
 from .option_matching import (
     _is_job_location_preference,
@@ -83,6 +84,8 @@ def _consent_intent(text: str) -> str:
     if _contains_any(text, (
         "privacy policy", "privacy notice", "data processing", "processing my personal data",
         "candidate privacy", "application privacy", "agree to the privacy", "consent to processing",
+        "terms and conditions", "terms conditions", "terms of use", "nutzungsbedingungen",
+        "conditions generales", "conditions d utilisation",
         "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung",
         "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin",
     )) and not _contains_any(text, ("marketing", "newsletter", "future opportunities", "talent pool")):
@@ -510,7 +513,7 @@ def _classify_intent(
         # free-text box. Left to the model it becomes an invented sentence;
         # left to the applicant's own recorded answer it is one word.
         "pronoun",
-    )):
+    )) or asks_self_identification(label):
         return "VOLUNTARY_DEMOGRAPHICS"
 
     if _contains_any(text, (

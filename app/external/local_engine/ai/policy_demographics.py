@@ -1,6 +1,8 @@
 """Deterministic demographics answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+import re
+
 from .option_matching import (
     _explicit_sensitive_answer,
     _fact,
@@ -18,6 +20,56 @@ from .semantic_base import (
 from .policy_support import UNHANDLED
 
 
+def _stated_answer_plan(intent, question, facts, applicant, options, *, reason):
+    """The applicant's recorded answer placed on this control, or None."""
+    explicit = _explicit_sensitive_answer(question, facts, applicant, options)
+    if not explicit:
+        return None
+    stated, key = explicit
+    if not options:
+        return {
+            "status": "planned", "intent": intent,
+            "action": "fill_text", "value": stated,
+            "confidence": 0.98, "grounding_keys": [key],
+            "short_reason": reason,
+        }
+    choice = _match_any(options, _stated_spellings(stated))
+    if not choice:
+        # Some forms reduce the whole section to Yes / No / decline. The
+        # recorded answer opens with the word that answers it -- or, as
+        # "I am not a protected veteran" does, denies it in a sentence.
+        wanted = _stated_polarity(stated)
+        if wanted is not None:
+            choice = _leading_boolean_option(options, wanted=wanted)
+    if not choice:
+        choice = ethnic_origin_option(stated, options)
+    if not choice:
+        return None
+    return {
+        "status": "planned", "intent": intent,
+        "action": "select_option", "value": choice,
+        "confidence": 0.99, "grounding_keys": [key],
+        "short_reason": reason,
+    }
+
+
+def _stated_polarity(stated: str) -> bool | None:
+    """Yes/No a recorded sentence gives, or None when it names a value."""
+    said = normalize_text(stated)
+    lead = said.split(" ")[0] if said else ""
+    if lead in {"yes", "evet"}:
+        return True
+    if lead in {"no", "hayir"}:
+        return False
+    # "Heterosexual" or "White" is a value, not a Yes/No. A sentence that
+    # declines to answer is not a No either.
+    if any(x in said for x in ("prefer", "wish", "decline", "rather not")):
+        return None
+    if re.search(r"\b(not|don t|do not|does not|never)\b", said):
+        return False
+    return None
+
+
 def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
@@ -26,35 +78,12 @@ def resolve(
         # The applicant's own recorded answer comes first. Still never inferred
         # -- but where he has stated it himself, writing "Decline" over it is
         # not privacy, it is a wrong answer he has to fix by hand.
-        explicit = _explicit_sensitive_answer(question, facts, applicant, options)
-        if explicit:
-            stated, key = explicit
-            if options:
-                choice = _match_any(options, _stated_spellings(stated))
-                if not choice:
-                    # Some forms reduce the whole section to Yes / No / decline.
-                    # The recorded answer opens with the word that answers it.
-                    lead = normalize_text(stated).split(" ")[0] if stated else ""
-                    if lead in {"yes", "no", "evet", "hayir"}:
-                        choice = _leading_boolean_option(
-                            options, wanted=lead in {"yes", "evet"}
-                        )
-                if not choice:
-                    choice = ethnic_origin_option(stated, options)
-                if choice:
-                    return {
-                        "status": "planned", "intent": intent,
-                        "action": "select_option", "value": choice,
-                        "confidence": 0.99, "grounding_keys": [key],
-                        "short_reason": "sensitive attribute stated by the applicant",
-                    }
-            else:
-                return {
-                    "status": "planned", "intent": intent,
-                    "action": "fill_text", "value": stated,
-                    "confidence": 0.98, "grounding_keys": [key],
-                    "short_reason": "sensitive attribute stated by the applicant",
-                }
+        stated_plan = _stated_answer_plan(
+            intent, question, facts, applicant, options,
+            reason="sensitive attribute stated by the applicant",
+        )
+        if stated_plan:
+            return stated_plan
         # If the form itself offers an explicit non-disclosure choice, use that
         # instead of forcing the user to reveal or manually classify a sensitive
         # attribute. Never infer the underlying fact.
@@ -77,35 +106,12 @@ def resolve(
         # V108: the same rule as SENSITIVE_MANUAL above -- race, veteran status
         # and the rest are answered when the applicant recorded them, and left
         # alone when he did not.
-        explicit = _explicit_sensitive_answer(question, facts, applicant, options)
-        if explicit:
-            stated, key = explicit
-            if options:
-                choice = _match_any(options, _stated_spellings(stated))
-                if not choice:
-                    # Some forms reduce the whole section to Yes / No / decline.
-                    # The recorded answer opens with the word that answers it.
-                    lead = normalize_text(stated).split(" ")[0] if stated else ""
-                    if lead in {"yes", "no", "evet", "hayir"}:
-                        choice = _leading_boolean_option(
-                            options, wanted=lead in {"yes", "evet"}
-                        )
-                if not choice:
-                    choice = ethnic_origin_option(stated, options)
-                if choice:
-                    return {
-                        "status": "planned", "intent": intent,
-                        "action": "select_option", "value": choice,
-                        "confidence": 0.99, "grounding_keys": [key],
-                        "short_reason": "demographic attribute stated by the applicant",
-                    }
-            else:
-                return {
-                    "status": "planned", "intent": intent,
-                    "action": "fill_text", "value": stated,
-                    "confidence": 0.98, "grounding_keys": [key],
-                    "short_reason": "demographic attribute stated by the applicant",
-                }
+        stated_plan = _stated_answer_plan(
+            intent, question, facts, applicant, options,
+            reason="demographic attribute stated by the applicant",
+        )
+        if stated_plan:
+            return stated_plan
         # V71: the applicant explicitly supplied gender.  Use that fact only for
         # an actual Gender/Sex question; other demographic categories remain
         # non-inferred and preserve the old privacy-safe behavior.

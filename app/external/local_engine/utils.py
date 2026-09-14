@@ -245,6 +245,16 @@ def bool_value(value: str) -> bool | None:
     return None
 
 
+def is_hyphen_compound_head(value: str) -> bool:
+    """Does the text open with a hyphenated word ("Non-binary", "No-show")?
+
+    Such a word is not a yes/no: normalization turns "Non-binary" into
+    "non binary", French "non" is a No, and a gender-identity list answered
+    a bare No with "Non-binary".
+    """
+    return bool(re.match(r"\s*[^\W\d_]+-[^\W\d_]", str(value or "")))
+
+
 def leading_bool_value(value: str) -> bool | None:
     """The boolean an option OPENS with, or None.
 
@@ -253,7 +263,7 @@ def leading_bool_value(value: str) -> bool | None:
     put a false claim of EU citizenship on a live application.
     """
     normalized = normalize_text(value)
-    if not normalized:
+    if not normalized or is_hyphen_compound_head(value):
         return None
     head = normalized.split(" ", 1)[0].strip(",.;:-")
     if head in YES_WORDS:
