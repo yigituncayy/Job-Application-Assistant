@@ -44,6 +44,7 @@ from .local_engine.exceptions import (
 from .local_engine.location_block import LOCATION_BLOCK_STATUS, detect_location_block
 from .local_engine.models import JobContext
 from .local_engine.manual_security import (
+    EMAIL_VERIFICATION_CODES,
     SECURITY_CHECKPOINT_CODES,
     wait_for_security_clearance,
 )
@@ -1960,6 +1961,9 @@ class LocalFallbackProcessor:
             max_technical = int(self.local_cfg.get("technical_retry_attempts", 2))
             manual_attempt = 0
             technical_attempt = 0
+            #: Mailbox rounds for this job, cleared or not. Each round spends a
+            #: fresh mail; a portal that asks again every time is a loop.
+            mailbox_rounds = 0
             # An UNATTENDED re-analysis that finds the same page in the same
             # state cannot reach a different answer, and the loop had no end:
             # a SuccessFactors registration form whose country list has no
@@ -2412,6 +2416,24 @@ class LocalFallbackProcessor:
                         checkpoint_code = live_security
                         print(f"[SECURITY-HOLD] live challenge promoted: {live_security}")
 
+                    # An e-mail verification is not a CAPTCHA: the portal mailed
+                    # a code or link to the applicant's own inbox. Every route
+                    # here (account creation, check_security, the promotion
+                    # above) reads the mailbox before a human is asked; the
+                    # attempt is recorded per portal, so a route that already
+                    # waited does not wait again.
+                    if checkpoint_code in EMAIL_VERIFICATION_CODES and mailbox_rounds < 3:
+                        mailbox_rounds += 1
+                        try:
+                            mailed = bool(adapter.account_flow.resolve_email_verification())
+                        except Exception as _obs_exc:  # noqa: BLE001 - mailbox is best effort
+                            obs.swallowed(_obs_exc, "_run_one.email_verification")
+                            mailed = False
+                        if mailed:
+                            print("[MAILBOX] e-posta doğrulaması mailden tamamlandı; ilan yeniden analiz ediliyor.")
+                            technical_attempt = 0
+                            continue
+
                     # Some FormEngine failures are surfaced as ManualCheckpoint only
                     # because deterministic field recovery is exhausted.  They are
                     # technical/DOM recovery opportunities, not human/security
@@ -2553,13 +2575,30 @@ class LocalFallbackProcessor:
                     # bounded re-analysis loop below.
                     play_soft_alert()
                     if checkpoint_code in SECURITY_CHECKPOINT_CODES:
-                        cleared = wait_for_security_clearance(
-                            lambda: has_security_challenge(page),
-                            timeout_seconds=int(
-                                self.local_cfg.get("manual_security_wait_seconds", 3600)
-                            ),
-                            cancel_check=self._check_hot_skip,
-                        )
+                        # The mail may land after the blocking read gave up;
+                        # keep reading while the human is asked, and open it
+                        # the moment it arrives.
+                        watch = None
+                        if checkpoint_code in EMAIL_VERIFICATION_CODES and mailbox_rounds <= 3:
+                            try:
+                                watch = adapter.account_flow.start_verification_watch()
+                            except Exception as _obs_exc:  # noqa: BLE001
+                                obs.swallowed(_obs_exc, "_run_one.verification_watch")
+                        try:
+                            # The console belongs to this prompt: the pause
+                            # poll drained ENTER/:skip here as well.
+                            with self._manual_pause.console_prompt():
+                                cleared = wait_for_security_clearance(
+                                    lambda: has_security_challenge(page),
+                                    timeout_seconds=int(
+                                        self.local_cfg.get("manual_security_wait_seconds", 3600)
+                                    ),
+                                    cancel_check=self._check_hot_skip,
+                                    auto_clear=watch.poll if watch is not None else None,
+                                )
+                        finally:
+                            if watch is not None:
+                                watch.stop()
                         if not cleared:
                             return False
                         technical_attempt = 0

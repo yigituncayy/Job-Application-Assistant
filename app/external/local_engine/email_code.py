@@ -22,14 +22,17 @@ code or the token itself beyond the fact that one was found.
 from __future__ import annotations
 
 import email
+import email.utils
 import html
 import imaplib
 import os
 import re
 import time
+import urllib.error
+import urllib.request
 from email.header import decode_header, make_header
 from typing import Callable, Iterable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 from ... import obs
 
@@ -37,6 +40,7 @@ GMAIL_HOST = "imap.gmail.com"
 GMAIL_PORT = 993
 USER_ENV = ("GMAIL_ADDRESS", "GMAIL_USER")
 PASSWORD_ENV = ("GMAIL_APP_PASSWORD", "GMAIL_PASSWORD")
+MAILBOXES = ("INBOX", '"[Gmail]/Spam"')
 
 #: A verification code as portals actually print it: four to eight digits,
 #: standing alone. Bounded on both sides so a year, a price or an order number
@@ -63,7 +67,22 @@ _LINK_WORDS = (
     "confirmation", "validate", "token=", "key=", "code=", "otp",
     "registration", "signup", "sign-up", "setpassword", "set-password",
     "aktivieren", "bestatigen", "bestätigen", "dogrula", "doğrula", "onayla",
+    "oobcode", "passwordless", "auth/action",
 )
+
+#: Passwordless sign-in ("magic link") words. Measured Mercor mail:
+#: firebaseapp.com/__/auth/action?mode=signIn&oobCode=... They count only
+#: next to a one-time token: "log in to your account" in a job alert is not
+#: the key to the account.
+_WEAK_LINK_WORDS = ("signin", "sign-in", "login", "log-in", "magic", "callback")
+
+#: Query keys that carry the one-time secret. A link without one is a page
+#: ("log in to your account"), not the key to the account.
+_TOKEN_KEYS = {
+    "token", "code", "key", "otp", "oobcode", "ticket", "hash", "signature",
+    "sig", "nonce", "t", "k", "confirmation_token", "verification_token",
+    "access_token", "magic", "link",
+}
 
 #: Never these, whatever else the URL says. Unsubscribe lives in the same mail
 #: and on the same host, and opening it costs the applicant the mails.
@@ -71,6 +90,40 @@ _LINK_VETO = (
     "unsubscribe", "optout", "opt-out", "privacy", "cookie", "terms",
     "support", "help", "contact", "abmelden",
 )
+
+_ASSET_RX = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|ico|css|js)(?:$|\?)", re.I)
+
+#: One-time secrets already opened in this process (or the bare URL when a
+#: link carries none). Keyed by the secret, not the URL: the same mail holds
+#: the link twice (text part, tracker-wrapped href) with different utm tails,
+#: and reopening the second copy navigated away from the first copy's
+#: still-running sign-in. An oobCode works once; the next attempt waits for a
+#: NEWER mail.
+_OPENED: set[str] = set()
+
+
+def _tokens_of(url: str) -> set[str]:
+    parts = urlsplit(url)
+    found = {
+        value.strip()
+        for chunk in (parts.query, parts.fragment)
+        for key, value in parse_qsl(chunk, keep_blank_values=False)
+        if key.casefold() in _TOKEN_KEYS and len(value.strip()) >= 4
+    }
+    found.update(
+        seg for seg in parts.path.split("/")
+        if len(seg) >= 20 and re.search(r"[A-Za-z]", seg) and re.search(r"[0-9]", seg)
+    )
+    return found
+
+
+def remember_opened(link: str) -> None:
+    if link:
+        _OPENED.update(_tokens_of(link) or {link})
+
+
+def _already_opened(url: str) -> bool:
+    return bool((_tokens_of(url) or {url}) & _OPENED)
 
 
 def credentials() -> tuple[str, str]:
@@ -134,28 +187,140 @@ def _links_in(message) -> list[str]:
     return out
 
 
-def _link_in(message, hosts: tuple[str, ...]) -> str:
-    """The activation link, chosen by WHERE it points, not by who sent it.
+def _on_hosts(host: str, hosts: tuple[str, ...]) -> bool:
+    host = str(host or "").casefold().rstrip(".")
+    return bool(host) and any(host == h or host.endswith("." + h) for h in hosts)
 
-    The mail comes from ayvens@otp.workday.com while the account lives on
-    ayvens.wd3.myworkdayjobs.com, so the sender proves nothing. A link back to
-    the very host the run is standing on does.
+
+def _embedded_urls(url: str, depth: int = 2) -> list[str]:
+    """URLs carried inside ``url``'s query or fragment, a level or two deep.
+
+    Auth providers host the one-time link themselves and say where to go next
+    in a parameter: Firebase ``continueUrl``, Auth0 ``redirect_uri``, Supabase
+    ``redirect_to``, Workday ``redirect``.
     """
+    if depth <= 0:
+        return []
+    parts = urlsplit(url)
+    out: list[str] = []
+    for chunk in (parts.query, parts.fragment):
+        for _, value in parse_qsl(chunk, keep_blank_values=False):
+            value = value.strip()
+            if re.match(r"https?://", value, re.I):
+                out.append(value)
+                out.extend(_embedded_urls(value, depth - 1))
+    return out
+
+
+def _carries_token(url: str) -> bool:
+    # Workday: /activate/<token>. A path segment that long and mixed is a key.
+    return bool(_tokens_of(url))
+
+
+def _link_score(url: str, hosts: tuple[str, ...]) -> int:
+    """How surely ``url`` is THIS portal's activation link; 0 = not it.
+
+    Chosen by WHERE it leads, not by who sent it: the Workday mail comes from
+    ayvens@otp.workday.com while the account lives on
+    ayvens.wd3.myworkdayjobs.com. A link on the portal's own host qualifies
+    with an activation word. A link on an auth provider's host (Mercor:
+    mercor-prod-firebase.firebaseapp.com) qualifies only when it carries a
+    one-time token AND its continue/redirect parameter comes back to the
+    portal -- so no other mail in the inbox can steer the browser elsewhere.
+    """
+    if not url or _ASSET_RX.search(urlsplit(url).path or "") or _already_opened(url):
+        return 0
+    lowered = url.casefold()
+    own = urlsplit(url)
+    # Veto on the link itself, not on where it continues to: a redirect back
+    # to an "IT Support Specialist" posting still is the activation link.
+    own_words = [own.netloc, own.path] + [
+        f"{key} {'' if re.match(r'(?:https?://|/)', value, re.I) else value}"
+        for chunk in (own.query, own.fragment)
+        for key, value in parse_qsl(chunk, keep_blank_values=True)
+    ]
+    if any(word in " ".join(own_words).casefold() for word in _LINK_VETO):
+        return 0
+    token = _carries_token(url)
+    score = sum(1 for word in _LINK_WORDS if word in lowered)
+    if token:
+        score += sum(1 for word in _WEAK_LINK_WORDS if word in lowered)
+    if not score:
+        return 0
+    if _on_hosts(own.hostname or "", hosts):
+        return score + (2 if token else 0)
+    if token and any(
+        _on_hosts(urlsplit(inner).hostname or "", hosts) for inner in _embedded_urls(url)
+    ):
+        return score + 1
+    return 0
+
+
+def _sender_is_portal(message, hosts: tuple[str, ...]) -> bool:
+    address = email.utils.parseaddr(_header(message, "From"))[1]
+    domain = address.rpartition("@")[2].casefold()
+    return _on_hosts(domain, hosts)
+
+
+def _redirect_target(url: str, hosts: tuple[str, ...]) -> str:
+    """Follow a click tracker's redirects until a hop qualifies, WITHOUT
+    requesting that hop.
+
+    HTML-only mails wrap every link in a tracker (e.customeriomail.com/e/c/...,
+    ct.sendgrid.net/ls/click). The tracker's Location header names the real
+    link; the real link itself is never fetched here -- Supabase and Workday
+    spend the token on a plain GET, and the browser has to be the one that
+    spends it.
+    """
+    class _NoFollow(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):  # noqa: D401
+            return None
+
+    opener = urllib.request.build_opener(_NoFollow)
+    current = url
+    for _ in range(4):
+        request = urllib.request.Request(
+            current, method="GET", headers={"User-Agent": "Mozilla/5.0"}
+        )
+        try:
+            opener.open(request, timeout=8).close()
+            return ""
+        except urllib.error.HTTPError as err:
+            location = err.headers.get("Location") if err.code in (301, 302, 303, 307, 308) else ""
+            if not location:
+                return ""
+            current = urljoin(current, location)
+            if _link_score(current, hosts):
+                return current
+        except Exception:  # noqa: BLE001 - an unreachable tracker is just no link
+            return ""
+    return ""
+
+
+_TRACKER_CACHE: dict[tuple[str, tuple[str, ...]], str] = {}
+
+
+def _link_in(message, hosts: tuple[str, ...]) -> str:
+    """The activation link in ``message`` for this portal, or ""."""
+    links = _links_in(message)
     best, best_score = "", 0
-    for url in _links_in(message):
-        host = (urlsplit(url).hostname or "").casefold()
-        if not host or not any(host == h or host.endswith("." + h) for h in hosts):
-            continue
-        lowered = url.casefold()
-        if any(word in lowered for word in _LINK_VETO):
-            continue
-        score = sum(1 for word in _LINK_WORDS if word in lowered)
-        if not score:
-            continue
+    for url in links:
+        score = _link_score(url, hosts)
         # Ties go to the longer URL: that is the one carrying the token.
-        if (score, len(url)) > (best_score, len(best)):
+        if score and (score, len(url)) > (best_score, len(best)):
             best, best_score = url, score
-    return best
+    if best or not _sender_is_portal(message, hosts):
+        return best
+    # The portal's own mail with no readable link: every href is a tracker.
+    for url in links[:8]:
+        if _ASSET_RX.search(urlsplit(url).path or "") or _on_hosts(urlsplit(url).hostname or "", hosts):
+            continue
+        key = (url, hosts)
+        if key not in _TRACKER_CACHE:
+            _TRACKER_CACHE[key] = _redirect_target(url, hosts)
+        if _TRACKER_CACHE[key] and not _already_opened(_TRACKER_CACHE[key]):
+            return _TRACKER_CACHE[key]
+    return ""
 
 
 def _poll_mailbox(
@@ -165,37 +330,67 @@ def _poll_mailbox(
     timeout_seconds: float,
     poll_seconds: float,
     label: str,
+    stop: Callable[[], bool] | None = None,
+    fresh_after: float = 0.0,
+    grace_seconds: float = 20.0,
 ) -> str:
-    """Walk recent INBOX mail read-only until ``pick`` answers or time runs out."""
+    """Walk recent mail read-only until ``pick`` answers, time runs out or
+    ``stop()`` says the wait is over (a human hold that ended).
+
+    The newest answering mail wins. One older than ``fresh_after`` is held
+    for ``grace_seconds`` first: the wall is often reached a few seconds
+    before its mail lands, and a previous attempt's mail from the same portal
+    is a spent link -- opening it navigates away from the page that is still
+    waiting for the new one.
+    """
     address, password = credentials()
     if not address or not password:
         print(f"      ! {label}: GMAIL_ADDRESS/GMAIL_APP_PASSWORD tanımlı değil")
         return ""
-    deadline = time.monotonic() + max(10.0, float(timeout_seconds))
+    started = time.monotonic()
+    deadline = started + max(10.0, float(timeout_seconds))
     # IMAP's SINCE granularity is a day; the message list is filtered by the
     # real timestamp below, so only mail newer than the click can win.
     search_date = time.strftime("%d-%b-%Y", time.gmtime(max(0.0, since - 86_400)))
+    stopped = stop or (lambda: False)
+    seen: set[bytes] = set()
+    held = ""
 
-    while time.monotonic() < deadline:
+    while time.monotonic() < deadline and not stopped():
+        best, best_stamp = "", 0.0
         try:
             conn = imaplib.IMAP4_SSL(GMAIL_HOST, GMAIL_PORT, timeout=30)
             try:
                 conn.login(address, password)
-                # readonly: the mailbox is the applicant's, not the engine's.
-                conn.select("INBOX", readonly=True)
-                status, data = conn.search(None, "SINCE", search_date)
-                ids = (data[0].split() if status == "OK" and data and data[0] else [])[-40:]
-                for raw_id in reversed(ids):
-                    status, payload = conn.fetch(raw_id, "(BODY.PEEK[])")
-                    if status != "OK" or not payload or not isinstance(payload[0], tuple):
+                # Spam too: a small portal's first mail often lands there.
+                for box in MAILBOXES:
+                    # readonly: the mailbox is the applicant's, not the engine's.
+                    if conn.select(box, readonly=True)[0] != "OK":
                         continue
-                    message = email.message_from_bytes(payload[0][1])
-                    stamp = email.utils.parsedate_to_datetime(_header(message, "Date"))
-                    if stamp is not None and stamp.timestamp() < since - 120:
-                        continue
-                    found = pick(message)
-                    if found:
-                        return found
+                    status, data = conn.search(None, "SINCE", search_date)
+                    ids = (data[0].split() if status == "OK" and data and data[0] else [])[-40:]
+                    for raw_id in reversed(ids):
+                        if stopped():
+                            return ""
+                        status, head = conn.fetch(raw_id, "(BODY.PEEK[HEADER.FIELDS (DATE MESSAGE-ID)])")
+                        if status != "OK" or not head or not isinstance(head[0], tuple):
+                            continue
+                        header = email.message_from_bytes(head[0][1])
+                        stamp = email.utils.parsedate_to_datetime(_header(header, "Date"))
+                        stamp_ts = stamp.timestamp() if stamp is not None else time.time()
+                        if stamp_ts < since - 120 or stamp_ts <= best_stamp:
+                            continue
+                        mid = (_header(header, "Message-ID") or f"{box}:{raw_id!r}").encode()
+                        if mid in seen:
+                            continue
+                        status, payload = conn.fetch(raw_id, "(BODY.PEEK[])")
+                        if status != "OK" or not payload or not isinstance(payload[0], tuple):
+                            continue
+                        found = pick(email.message_from_bytes(payload[0][1]))
+                        if found:
+                            best, best_stamp = found, stamp_ts
+                            break  # Newest first: the rest of this box is older.
+                        seen.add(mid)
             finally:
                 try:
                     conn.logout()
@@ -203,8 +398,14 @@ def _poll_mailbox(
                     pass
         except Exception as exc:  # noqa: BLE001 - a mailbox hiccup is not fatal
             obs.swallowed(exc, f"poll_mailbox:{label}")
-        time.sleep(max(2.0, float(poll_seconds)))
-    return ""
+        if best:
+            if best_stamp >= fresh_after - 120 or time.monotonic() - started >= grace_seconds:
+                return best
+            held = best
+        pause_until = time.monotonic() + max(2.0, float(poll_seconds))
+        while time.monotonic() < min(pause_until, deadline) and not stopped():
+            time.sleep(0.25)
+    return "" if stopped() else held
 
 
 def fetch_verification_code(
@@ -213,6 +414,8 @@ def fetch_verification_code(
     since: float,
     timeout_seconds: float = 120.0,
     poll_seconds: float = 6.0,
+    stop: Callable[[], bool] | None = None,
+    fresh_after: float = 0.0,
 ) -> str:
     """Wait for a code addressed to this applicant from one of ``senders``.
 
@@ -234,13 +437,16 @@ def fetch_verification_code(
         timeout_seconds=timeout_seconds,
         poll_seconds=poll_seconds,
         label="e-posta kodu",
+        stop=stop,
+        fresh_after=fresh_after,
     )
     if code:
         print(f"      -> e-posta doğrulama kodu alındı ({len(code)} hane)")
         obs.event("account.email_code_found", digits=len(code))
         return code
-    print("      ! e-posta doğrulama kodu gelmedi")
-    obs.event("account.email_code_missing", level="WARNING")
+    if stop is None or not stop():
+        print("      ! e-posta doğrulama kodu gelmedi")
+        obs.event("account.email_code_missing", level="WARNING")
     return ""
 
 
@@ -250,13 +456,14 @@ def fetch_verification_link(
     since: float,
     timeout_seconds: float = 180.0,
     poll_seconds: float = 6.0,
+    stop: Callable[[], bool] | None = None,
+    fresh_after: float = 0.0,
 ) -> str:
     """Wait for the account-activation link that points back at ``hosts``.
 
     ``hosts`` are the portal's own hostname and its registrable domain. A link
-    to anywhere else - a tracker, a job board, the employer's marketing site -
-    is never opened, so no other mail sitting in the inbox can steer the
-    browser.
+    is opened only when it leads back there (`_link_score`), so no other mail
+    sitting in the inbox can steer the browser.
     """
     wanted = tuple(str(h).strip().casefold().lstrip(".") for h in hosts if str(h).strip())
     if not wanted:
@@ -268,11 +475,14 @@ def fetch_verification_link(
         timeout_seconds=timeout_seconds,
         poll_seconds=poll_seconds,
         label="e-posta doğrulama linki",
+        stop=stop,
+        fresh_after=fresh_after,
     )
     if link:
         print(f"      -> hesap doğrulama linki bulundu ({urlsplit(link).hostname})")
         obs.event("account.verification_link_found", host=str(urlsplit(link).hostname or "")[:120])
         return link
-    print("      ! hesap doğrulama linki gelmedi")
-    obs.event("account.verification_link_missing", level="WARNING")
+    if stop is None or not stop():
+        print("      ! hesap doğrulama linki gelmedi")
+        obs.event("account.verification_link_missing", level="WARNING")
     return ""
