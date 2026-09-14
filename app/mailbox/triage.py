@@ -34,7 +34,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "config_path": "external_config.json",
         "route": "heavy",
         "model_key": "",
-        "max_calls_per_run": 40,
+        "max_calls_per_run": 15,
+        "pending_retry_minutes": 120,
     },
     "report": {
         "min_score": 55,
@@ -124,6 +125,7 @@ class MailTriage:
         config_path = self.root / str(section.get("config_path") or "external_config.json")
         return MailReviewer(
             config_path=config_path,
+            cache_path=self.root / "data" / "mail_review_cache.db",
             route=str(section.get("route") or "heavy"),
             model_key=str(section.get("model_key") or ""),
         )
@@ -136,7 +138,7 @@ class MailTriage:
         folders = list(mailbox.get("folders") or ["INBOX"])
         max_messages = int(mailbox.get("max_messages", 800))
         gmail_query = str(mailbox.get("gmail_query") or "")
-        ai_budget = int(self.config.get("ai", {}).get("max_calls_per_run", 40)) if use_ai else 0
+        ai_budget = int(self.config.get("ai", {}).get("max_calls_per_run", 15)) if use_ai else 0
 
         report = RunReport()
         reader = self._reader or GmailReader()
@@ -194,7 +196,8 @@ class MailTriage:
             obs.event("mail.folder_empty", folder=folder, lookback_days=lookback)
             return
 
-        known = set() if refresh else self.db.known_uids(folder, uid_validity)
+        known = set() if refresh else self.db.known_uids(folder, uid_validity, retry_minutes=int(
+            self.config.get("ai", {}).get("pending_retry_minutes", 120)))
         fresh = [uid for uid in uids if uid not in known]
         report.skipped_known += len(uids) - len(fresh)
         # Newest first, so a capped run keeps the mail most likely to be urgent.
@@ -239,12 +242,15 @@ class MailTriage:
             mails = reader.fetch(batch, batch=chunk_size)
             report.fetched += len(mails)
 
-            for mail in mails:
-                triage = rules.analyze(mail, now=now)
+            analyzed = [(mail, rules.analyze(mail, now=now)) for mail in mails]
+            analyzed.sort(key=lambda pair: pair[1].score, reverse=True)
+            for mail, triage in analyzed:
                 wants_ai = should_review(mail, triage)
                 if wants_ai and report.ai_calls < ai_budget and self.reviewer.available:
                     report.ai_calls += 1
                     triage = self.reviewer.review(mail, triage)
+                    if getattr(self.reviewer, "last_cache_hit", False):
+                        report.ai_calls -= 1
                     if triage.ai_error:
                         report.ai_failures += 1
                 # A mail that deserved a summary and did not get one is left
@@ -255,6 +261,13 @@ class MailTriage:
                 # machine with no API key would re-download its inbox forever.
                 if wants_ai and ai_wanted and (triage.source == "rules" or triage.ai_error):
                     triage.ai_pending = True
+                if wants_ai and triage.source == "rules":
+                    if triage.category not in {"MEETING", "INTERVIEW", "OFFER", "ACTION"}:
+                        triage.category = "REVIEW"
+                    triage.score = max(65, triage.score)
+                    triage.signals.append("needs_human_review")
+                    triage.summary = "AI incelemesi tamamlanmadı; önemli bir talep olabilir."
+                    triage.action = "Orijinal e-postayı kontrol et"
                 item = TriagedMail(mail=mail, triage=triage)
                 self.db.save(item)
                 report.items.append(item)
@@ -292,6 +305,8 @@ class MailTriage:
             return
         now = datetime.now()
         for row in tracked:
+            if any(s in (row["signals"] or "") for s in ("ics_cancelled", "ics_reply")):
+                continue
             seen, _answered = live.get(int(row["uid"]), (bool(row["seen"]), False))
             try:
                 meeting_at = datetime.fromisoformat(row["meeting_at"])

@@ -21,6 +21,7 @@ CATEGORY_ORDER = (
     "INTERVIEW",    # they want to meet / please pick a slot
     "OFFER",        # an offer or a contract
     "ACTION",       # assessment, form, missing document, deadline
+    "REVIEW",       # uncertain; must remain visible
     "RECRUITER",    # a human wrote and expects an answer
     "UPDATE",       # received / in review / moved on, nothing to do
     "REJECTION",    # closed, negative
@@ -33,6 +34,7 @@ CATEGORY_LABEL_TR = {
     "INTERVIEW": "MULAKAT TALEBI",
     "OFFER": "TEKLIF",
     "ACTION": "ISLEM GEREKIYOR",
+    "REVIEW": "KONTROL GEREKIYOR",
     "RECRUITER": "ISE ALIMCI YAZMIS",
     "UPDATE": "DURUM BILGISI",
     "REJECTION": "RED",

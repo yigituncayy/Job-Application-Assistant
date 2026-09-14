@@ -145,9 +145,9 @@ REJECTION_WORDS = (
     "cannot offer you", "regret to inform", "no longer under consideration",
     "we have decided to move forward with", "we have decided not to",
     "position has been filled", "more closely match", "closer match",
-    "leider", "absage", "abgelehnt", "nicht weiter",
+    "leider nicht berucksichtigen", "absage", "abgelehnt", "nicht weiter berucksichtigen",
     "eine andere bewerberin", "einen anderen bewerber", "andere kandidaten",
-    "helaas", "afwijzing", "andere kandidaat", "niet verder",
+    "helaas niet", "afwijzing", "andere kandidaat", "niet verder",
     "olumsuz", "uygun bulunmadi", "degerlendirmeye alinamadi",
     "basvurunuz olumsuz", "devam etmeme karari",
 )
@@ -158,8 +158,7 @@ REJECTION_WORDS = (
 REJECTION_HINTS = (
     "other candidates", "another candidate",
     "keep your cv on file", "keep your details on file",
-    "thank you for your interest in",
-    "maalesef",
+    "maalesef", "leider", "helaas",
 )
 
 REJECTION_SUBJECT_WORDS = (
@@ -175,12 +174,14 @@ ACKNOWLEDGE_WORDS = (
     "eingang ihrer bewerbung", "bewerbung erhalten", "vielen dank fur ihre bewerbung",
     "we hebben je sollicitatie ontvangen", "bedankt voor je sollicitatie",
     "basvurunuz alinmistir", "basvurunuz alindi", "basvurunuz icin tesekkur",
-    "degerlendirme asamasinda",
+    "degerlendirme asamasinda", "wir melden uns", "we will be in touch",
+    "basvurunuz kabul edildi", "we will contact you",
 )
 
 ACTION_WORDS = (
     "assessment", "online test", "coding challenge", "take-home",
-    "technical test", "hackerrank", "codility", "testgorilla", "codesignal",
+    "start screening", "start assessment", "please click", "please consider completing",
+    "self-identification form", "technical test", "hackerrank", "codility", "testgorilla", "codesignal",
     "please complete", "please fill", "please provide", "please confirm",
     "please upload", "action required", "we need", "required document",
     "missing document", "complete your profile", "finish your application",
@@ -435,6 +436,11 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         elif event.method == "REPLY":
             signals.append("ics_reply")
             triage.score = 60
+        if event.method in {"CANCEL", "REPLY"}:
+            triage.summary = ("Görüşme iptal edildi: " if event.method == "CANCEL" else "Takvim davetine yanıt: ") + (event.summary or mail.subject)
+            if event.method == "REPLY":
+                triage.action = "Takvim yanıtını kontrol et"
+            return triage
         if triage.meeting_at is not None:
             naive = triage.meeting_at.replace(tzinfo=None)
             delta = naive - now
@@ -503,7 +509,7 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         # instruction in it, and it scored 86 as ISLEM GEREKIYOR.
         vote("REJECTION", 78, f"rejection:{rejection_hit}")
     elif rejection_hint:
-        vote("REJECTION", 60, f"rejection_hint:{rejection_hint}")
+        vote("REVIEW", 65, f"rejection_hint:{rejection_hint}")
     # A Zoom link in bulk mail from a job board is a webinar advertisement,
     # not an appointment. Kariyer.net's marketing mail scored 96 and sat one
     # line below a real confirmed interview because a link plus a date in the
@@ -520,12 +526,12 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     # unsubscribes from a colleague, and this is the vote marketing was
     # winning: temu@ and welcome@ scored 67 as RECRUITER.
     written_by_a_person = personal and not mail.list_unsubscribe
-    if meeting_link and personal:
+    if meeting_link and personal and (meeting_hit or invite_hit):
         vote("MEETING", 90, "meeting_link")
         triage.meeting_link = meeting_link
     elif meeting_link:
         signals.append("bulk_meeting_link")
-    if scheduling_link and personal:
+    if scheduling_link and personal and (meeting_hit or invite_hit):
         vote("INTERVIEW", 88, "scheduling_link")
         triage.meeting_link = triage.meeting_link or scheduling_link
 
@@ -534,14 +540,26 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     # Two ATS auto-replies scored 92 as interview requests on the first real
     # run. A real invitation carries a link or a calendar part; boilerplate
     # does not.
-    invite_is_boilerplate = bool(ack_hit) and not (scheduling_link or meeting_link)
+    direct_invite = _hit(haystack, (
+        "we would like to invite you", "please send your availability",
+        "please let us know your availability", "please choose a time",
+        "wir mochten sie einladen", "laden wir sie", "laden sie herzlich",
+        "bitte teilen sie uns mit", "gorusmeye davet ediyoruz",
+    ))
+    if rejection_hit and direct_invite:
+        vote("REVIEW", 93, "conflicting_invite_rejection")
+    invite_is_boilerplate = bool(ack_hit) and not (
+        scheduling_link or meeting_link or direct_invite
+    )
     if not rejection_hit and not invite_is_boilerplate:
         if meeting_hit and invite_hit:
             vote("INTERVIEW", 86, f"invite:{invite_hit}")
-        elif meeting_hit:
+        elif meeting_hit and personal:
             vote("INTERVIEW", 70, f"meeting_word:{meeting_hit}")
     elif invite_is_boilerplate and (meeting_hit or invite_hit):
         signals.append("invite_words_in_acknowledgement")
+    if _hit(haystack, ("complete your ai interview", "one-way interview", "recorded interview", "video assessment")):
+        vote("ACTION", 89, "assessment_request")
     if action_hit:
         vote("ACTION", 74, f"action:{action_hit}")
     if ack_hit:
@@ -697,7 +715,12 @@ def _finish(triage: Triage, mail: MailMessage, haystack: str, now: datetime) -> 
     if not triage.action:
         triage.action = _DEFAULT_ACTION.get(triage.category, "")
     if not triage.summary:
-        triage.summary = mail.snippet[:180]
+        summaries = {
+            "UPDATE": "Başvuru alındı/değerlendiriliyor; bu mesaj görüşme daveti veya iş teklifi değil.",
+            "INTERVIEW": "Görüşme talebi var; mesajdaki daveti ve istenen yanıtı kontrol et.",
+            "REJECTION": "Başvuruyla ilgili olumsuz sonuç bildiriliyor.",
+        }
+        triage.summary = summaries.get(triage.category, mail.snippet[:180])
     return triage
 
 
@@ -714,6 +737,7 @@ _DEFAULT_ACTION = {
     "INTERVIEW": "Musait saatini bildir",
     "OFFER": "Teklifi incele ve cevap ver",
     "ACTION": "Istenen islemi tamamla",
+    "REVIEW": "Orijinal e-postayı kontrol et",
     "RECRUITER": "Cevap yaz",
     "UPDATE": "Bilgi - islem yok",
     "REJECTION": "Islem yok",
