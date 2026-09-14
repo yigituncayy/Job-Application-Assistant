@@ -130,17 +130,42 @@ def main() -> None:
                         stat["calls"] += 1
                         stat["seconds"] += time.perf_counter() - start
                 setattr(form, method_name, measured)
-            if args.watch:
+            # THE SUBMIT BOUNDARY, MEASURED. After the press the run is only
+            # these calls; a site the bot "cannot submit" is one of them
+            # spending the applicant's patience.
+            for owner, names in ((adapter, ("check_security", "_snapshot", "_capture_before_transition",
+                                            "click_and_wait", "success_evidence",
+                                            "wait_for_submission_outcome")),
+                                 (form, ("validation_required_issues_all_scopes",
+                                         "hard_required_dom_issues", "fill_visible_form"))):
+                for method_name in names:
+                    original = getattr(owner, method_name, None)
+                    if original is None:
+                        continue
+                    def measured_submit(*args, _fn=original, _name=method_name, **kwargs):
+                        start = time.perf_counter()
+                        try:
+                            return _fn(*args, **kwargs)
+                        finally:
+                            spent = time.perf_counter() - start
+                            stat = metrics.setdefault(_name, {"calls": 0, "seconds": 0.0})
+                            stat["calls"] += 1
+                            stat["seconds"] += spent
+                            if spent > 0.25 or _name in ("click_and_wait", "wait_for_submission_outcome"):
+                                print(f"[TIMING] {_name}: {spent:.3f}s", flush=True)
+                    setattr(owner, method_name, measured_submit)
+            if args.watch or args.run:
                 # Adapters that drive their own screens (join.com) stop on the
                 # final send too.
-                adapter.stop_before_final_submit = True
+                if args.watch:
+                    adapter.stop_before_final_submit = True
                 from app.external.local_engine.ats.flow import sequencer
                 from app.external.local_engine.exceptions import ManualCheckpoint
                 from dataclasses import replace
                 def trace_phase(fn, name):
                     def execute(run):
                         print(f"[PHASE START] {name}", flush=True)
-                        if name == "submit" and run.submit_like:
+                        if args.watch and name == "submit" and run.submit_like:
                             raise ManualCheckpoint("Live watch stopped before final Submit", code="watch_before_submit")
                         start = time.perf_counter()
                         try:

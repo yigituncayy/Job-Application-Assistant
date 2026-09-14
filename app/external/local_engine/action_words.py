@@ -103,6 +103,10 @@ SUBMIT_WORDS: tuple[str, ...] = (
     "absenden", "einreichen", "bewerbung absenden", "bewerbung einreichen",
     "bewerbung senden", "bewerbung abschicken", "abschicken", "fertigstellen",
     "jetzt absenden", "bestätigen & bewerben", "bestätigen und bewerben",
+    # HeyJobs ends its last step in "Abschließen"; unknown, the run reported
+    # action_not_found on a finished form.
+    "abschließen", "abschliessen", "bewerbung abschließen", "bewerbung abschliessen",
+    "jetzt abschließen", "jetzt abschliessen",
     # Workday de-DE writes its Review button "Übermitteln". Unknown here, it
     # was read as a step advance and pressed during a --watch run.
     "übermitteln", "ubermitteln", "bewerbung übermitteln", "bewerbung ubermitteln",

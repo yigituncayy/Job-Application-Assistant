@@ -137,16 +137,30 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             "      [SECURITY-PROOF] AI security hint rejected; "
             "live widget/token state permits form processing"
         )
-    if run.submitted_once and (run.page_type == "submitted" or run.next_action == "submitted"):
+    # THE APPLICANT CAN PRESS SUBMIT TOO. HeyJobs' last button was unknown,
+    # the applicant sent the filled form by hand, and the recovery pass landed
+    # on /apply/success with no submit of its own on record: the hint was
+    # ignored and "Deine Bewerbungen" in the site header was pressed as Next.
+    form_started = bool(getattr(adapter, "_application_form_started", False))
+    if (run.submitted_once or form_started) and (
+        run.page_type == "submitted" or run.next_action == "submitted"
+    ):
         # AI classification is a hint, never submission proof.  Require
         # the deterministic success detector to confirm the live page.
-        evidence = adapter.success_evidence(submitted=run.submitted_once)
+        evidence = adapter.success_evidence(submitted=True)
         if evidence.confirmed:
             return SubmissionResult(
                 "SUBMITTED",
                 "Başarı ekranı doğrulandı.",
                 confirmation=evidence.confirmation,
                 metadata={"success_score": evidence.score, "success_reasons": evidence.reasons},
+            )
+        if not run.submitted_once and evidence.probable and "visible_error" not in evidence.reasons:
+            return SubmissionResult(
+                "UNCONFIRMED",
+                "Başvuru sayfası başarı ekranına geçti; gönderim motor dışında yapıldı.",
+                metadata={"success_score": evidence.score, "success_reasons": evidence.reasons,
+                          "confidence": "probable"},
             )
         print("[SUBMIT-VERIFY] AI submitted hint ignored; success evidence yok.")
 
