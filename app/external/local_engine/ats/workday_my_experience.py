@@ -69,6 +69,49 @@ _DEGREE_TO_OPTION = (
     ("associate", "Associates"), ("high school", "High School"),
 )
 
+#: What a tenant may call the same degree row, in its own words. An exact
+#: English "Bachelors" is tried first; a row CONTAINING one of these words is
+#: the fallback (de-DE "Bachelor", "Bachelor-Abschluss").
+_DEGREE_ROW_WORDS = {
+    "Doctorate": ("doctor", "phd", "promotion", "doktor", "doctorat", "dottorato"),
+    "Masters": ("master", "diplom", "magister", "laurea magistrale"),
+    "Bachelors": ("bachelor", "licence", "laurea", "grado", "lisans", "licenciatura"),
+    "Associates": ("associate",),
+    "High School": ("high school", "abitur", "baccalaur", "lise"),
+}
+
+#: A section's own title, in the languages tenants write it. Matched on the
+#: section group's label (`aria-labelledby="Berufserfahrung-section"`) or the
+#: heading above its Add button. English alone left Debeka's (de-DE) Work
+#: Experience and Education empty: no Add button was ever pressed.
+SECTION_TITLES = {
+    "work experience": (
+        "work experience", "berufserfahrung", "berufliche erfahrung", "arbeitserfahrung",
+        "expérience professionnelle", "experience professionnelle", "werkervaring",
+        "esperienza lavorativa", "esperienze lavorative", "experiencia laboral",
+        "experiência profissional", "doświadczenie zawodowe", "iş deneyimi",
+    ),
+    "education": (
+        "education", "ausbildung", "bildung", "schulbildung", "formation", "opleiding",
+        "istruzione", "formazione", "educación", "formación", "educação", "formação",
+        "wykształcenie", "eğitim",
+    ),
+    "languages": (
+        "languages", "sprachen", "sprachkenntnisse", "langues", "talen", "lingue",
+        "idiomas", "języki", "diller",
+    ),
+}
+
+#: The applicant's field, and what a list that lacks it most likely calls the
+#: nearest one. Searched in this order; the first row that answers is chosen.
+_FIELD_ALTERNATIVES = {
+    "computer engineering": (
+        "Computer Engineering", "Computer Science", "Computer and Information Science",
+        "Computer and Information Sciences", "Informatik", "Technische Informatik",
+        "Information Technology", "Computer Systems", "Engineering",
+    ),
+}
+
 _MONTHS = {
     "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
     "july": 7, "august": 8, "september": 9, "october": 10, "november": 11,
@@ -89,11 +132,18 @@ _SECTION_ROWS_JS = """(prefix) => {
   return seen;
 }"""
 
-_ADD_BUTTON_JS = """(heading) => {
-  const want = String(heading || '').toLowerCase();
+_ADD_BUTTON_JS = """(titles) => {
+  const clean = v => String(v || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+  const want = (Array.isArray(titles) ? titles : [titles]).map(clean).filter(Boolean);
   const buttons = [...document.querySelectorAll('[data-automation-id="add-button"]')];
-  for (let i = 0; i < buttons.length; i++) {
-    const btn = buttons[i];
+  const titleOf = btn => {
+    const group = btn.closest('[role="group"][aria-labelledby]');
+    if (group) {
+      const ref = group.getAttribute('aria-labelledby') || '';
+      const named = document.getElementById(ref);
+      const t = clean(named ? named.innerText : ref.replace(/-section$/i, ''));
+      if (t) return t;
+    }
     // Walk backwards through the document for the closest heading above it.
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
     let found = '';
@@ -101,11 +151,15 @@ _ADD_BUTTON_JS = """(heading) => {
     while ((node = walker.nextNode())) {
       if (node === btn) break;
       if (/^h[2-5]$/i.test(node.tagName)) {
-        const t = (node.innerText || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+        const t = clean(node.innerText);
         if (t && t.length <= 40) found = t;
       }
     }
-    if (found.startsWith(want)) { btn.setAttribute('data-eaa-add', '1'); return i; }
+    return found;
+  };
+  for (let i = 0; i < buttons.length; i++) {
+    const found = titleOf(buttons[i]);
+    if (want.some(w => found.startsWith(w))) { buttons[i].setAttribute('data-eaa-add', '1'); return i; }
   }
   return -1;
 }"""
@@ -318,6 +372,38 @@ def _commit_prompt_with_enter(page: Page, dom_id: str, value: str) -> bool:
     return ok
 
 
+def choose_field_of_study(page: Page, dom_id: str, field: str) -> str:
+    """Search the applicant's field, then its nearest neighbours; return the chip.
+
+    Workday's Field of Study is its own lookup: the word typed and Enter
+    searches it, and a row that says the word is chosen. A tenant that has no
+    "Computer Engineering" row usually has "Computer Science" (or, in German,
+    "Informatik"), so those are searched next -- a close field is the
+    applicant's real subject, an empty box is a required question unanswered.
+    The scroll walk stays as the last resort.
+    """
+    if not page.locator(f"#{dom_id}").first.count():
+        return ""
+    terms = [field] + [
+        term for term in _FIELD_ALTERNATIVES.get(_norm(field), ())
+        if _norm(term) != _norm(field)
+    ]
+    for term in terms:
+        chip = widgets.search_prompt_for(page, f"#{dom_id}", term)
+        if chip:
+            try:
+                page.keyboard.press("Escape")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.field_escape")
+            if _norm(term) != _norm(field):
+                print(f"      [WORKDAY] Field of Study: {field} yok; en yakını seçildi: {chip}")
+            obs.event("workday.field_of_study", wanted=field[:40], chip=chip[:40], term=term[:40])
+            return chip
+    if _commit_prompt_with_enter(page, dom_id, field):
+        return field
+    return ""
+
+
 def _rows(page: Page, prefix: str) -> list[str]:
     try:
         return [str(x) for x in (page.evaluate(_SECTION_ROWS_JS, prefix) or [])]
@@ -333,7 +419,8 @@ def _ensure_rows(page: Page, prefix: str, heading: str, wanted: int) -> list[str
     while len(rows) < wanted and guard < wanted + 3:
         guard += 1
         try:
-            if int(page.evaluate(_ADD_BUTTON_JS, heading)) < 0:
+            titles = list(SECTION_TITLES.get(heading, (heading,)))
+            if int(page.evaluate(_ADD_BUTTON_JS, titles)) < 0:
                 break
             button = page.locator('[data-eaa-add="1"]').first
             if not button.count():
@@ -368,7 +455,9 @@ def fill_work_experience(page: Page, history: list[dict]) -> int:
         _fill_spinbutton(page, f"{row}--startDate-dateSectionMonth-input", start_month)
         _fill_spinbutton(page, f"{row}--startDate-dateSectionYear-input", start_year)
 
-        if job.get("is_current"):
+        # The record writes "False" as a STRING; truthy, it ticked "I
+        # currently work here" on every past job.
+        if str(job.get("is_current") or "").strip().casefold() in {"true", "1", "yes"}:
             try:
                 box = page.locator(f"#{row}--currentlyWorkHere").first
                 if box.count() and not box.is_checked(timeout=600):
@@ -397,13 +486,18 @@ def fill_education(page: Page, education: list[dict]) -> int:
 
         option = _degree_option(str(school.get("degree") or ""))
         if option:
-            widgets.select_listbox_button(page, f"#{row}--degree", option)
+            widgets.select_listbox_button(
+                page, f"#{row}--degree", (option,),
+                containing=_DEGREE_ROW_WORDS.get(option, ()),
+            )
 
         # Field of Study is a PROMPT: typed, then chosen, and the chip is the
         # only proof. Typing alone leaves it empty on the submitted form.
         field = str(school.get("field") or school.get("major") or "").strip()
         if field:
-            _commit_prompt_with_enter(page, f"{row}--fieldOfStudy", field)
+            chosen = choose_field_of_study(page, f"{row}--fieldOfStudy", field)
+            if chosen:
+                field = chosen
 
         # AN INVENTED NUMBER IS WORSE THAN A BLANK. The shared pass answered
         # "Overall Result (GPA)" with 3.5 on this live form; the applicant's
@@ -550,8 +644,17 @@ def press_next(page: Page) -> bool:
         if not button.count() or not button.is_enabled(timeout=800):
             return False
         button.click(timeout=6_000)
-        page.wait_for_timeout(2_000)
-        moved = not page.locator(SIGNATURE).first.count()
+        # Workday answers the upload-bearing step slowly: at 2 s the page had
+        # not changed yet, "sayfa değişmedi" was reported and the next page's
+        # own work (its dates) was skipped although it had moved.
+        moved = False
+        for _ in range(16):
+            page.wait_for_timeout(500)
+            if not page.locator(SIGNATURE).first.count():
+                moved = True
+                break
+            if page.locator('[data-automation-id="errorMessage"]').first.count():
+                break
         print(
             "      [WORKDAY] Next basıldı; sonraki adım"
             if moved else

@@ -22,6 +22,20 @@ def resolve(
             consent = True
         if options:
             choice = yes_option(options) if bool(consent) else no_option(options)
+            if not choice:
+                # Graded rows ("1: Consent ... nationally and internationally",
+                # "2: ... nationally", "3: Decline"): the widest consent row
+                # when consenting, the refusal otherwise.
+                refuse = ("decline", "do not", "don't", "no consent", "not consent", "ablehn",
+                          "nicht einverstanden", "keine einwilligung", "refuse", "reddet")
+                agree = ("consent", "agree", "einverstanden", "einwillig", "zustimm", "accept", "onay")
+                rows = [str(x) for x in options]
+                if bool(consent):
+                    choice = next((row for row in rows
+                                   if any(w in normalize_text(row) for w in agree)
+                                   and not any(w in normalize_text(row) for w in refuse)), "")
+                else:
+                    choice = next((row for row in rows if any(w in normalize_text(row) for w in refuse)), "")
             if choice:
                 return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
                         "confidence": 0.99, "grounding_keys": ["future_opportunities_consent"], "short_reason": "talent-pool retention policy"}

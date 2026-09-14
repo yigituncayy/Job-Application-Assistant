@@ -42,6 +42,11 @@ def main() -> None:
              "the only way to SEE what a widget did with an answer instead of "
              "inferring it from a log line.",
     )
+    parser.add_argument(
+        "--step", action="store_true",
+        help="Run only the adapter's own per-step work (Workday My Information / "
+             "My Experience, join screens) on this page, then stop.",
+    )
     parser.add_argument("--title", default="")
     parser.add_argument("--company", default="")
     parser.add_argument("--location", default="")
@@ -156,7 +161,10 @@ def main() -> None:
                 form.ai_field_resolver = lambda field: processor._ai_resolve_field(field, job, job.job_id, page)
                 form.ai_field_action_resolver = lambda field, state: processor._ai_resolve_field_action(field, state, job, job.job_id, page)
                 form.ai_answer_meta_provider = lambda: dict(processor._ai.last_answer_meta or {})
-            if args.fill and not args.run:
+            if args.step:
+                adapter.before_step()
+                capture("after_step")
+            elif args.fill and not args.run:
                 # The adapter's own per-step work (an ATS screen of its own,
                 # a CV parser to feed) happens before the shared field pass in
                 # a real run, so it happens before it here too.
