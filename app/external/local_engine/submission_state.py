@@ -318,8 +318,14 @@ class SubmissionSuccessDetector:
         r"(?:has been|have been|had been|was|were|is)\s+"
         r"(?:successfully\s+)?"
         r"(?:submitted|sent|received|registered|recorded|forwarded)\b"
-        r"|\bihre bewerbung (?:wurde|ist)\s+(?:erfolgreich\s+)?"
+        # d.vinci "Wir haben die Bewerbung erhalten", softgarden "die
+        # Bewerbung ist bei uns erfolgreich eingegangen": both scored 30 and
+        # the sent applications were stored as submit_unconfirmed.
+        r"|\b(?:ihre|deine|eure|die) bewerbung (?:wurde|ist)\s+(?:bei uns\s+)?"
+        r"(?:erfolgreich\s+)?"
         r"(?:gesendet|versendet|ubermittelt|eingegangen|eingereicht|abgeschickt)\b"
+        r"|\bwir haben (?:ihre|deine|eure|die) (?:bewerbung|unterlagen)\s+"
+        r"(?:erfolgreich\s+|vollstandig\s+)?(?:erhalten|empfangen)\b"
         r"|\bvotre candidature a (?:bien )?ete\s+"
         r"(?:envoyee|enregistree|transmise|recue)\b"
         r"|\b(?:je|uw|jouw) sollicitatie is\s+(?:succesvol\s+)?"

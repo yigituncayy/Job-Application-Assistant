@@ -377,6 +377,24 @@ def test_a_submit_reported_in_place_is_confirmed() -> None:
     assert "strong_confirmation_text" in evidence.reasons
 
 
+@pytest.mark.parametrize("text", [
+    # data/external_debug/local/20260914_043713_*_submit_unconfirmed (d.vinci)
+    "Wir haben die Bewerbung erhalten. Vielen Dank.",
+    # data/external_debug/local/20260914_221710_*_submit_unconfirmed (softgarden)
+    "Vielen Dank, die Bewerbung ist bei uns erfolgreich eingegangen!",
+])
+def test_german_receipts_confirm_the_submit(text: str) -> None:
+    assert _assess(text).confirmed
+
+
+@pytest.mark.parametrize("text", [
+    "Wenn wir deine Bewerbung erhalten haben, melden wir uns.",
+    "Wir haben deine Bewerbung nicht erhalten",
+])
+def test_german_receipt_grammar_is_not_a_promise(text: str) -> None:
+    assert not _assess(text).confirmed
+
+
 def test_the_same_sentence_in_the_future_tense_is_not_proof() -> None:
     evidence = _assess(ACCENT_INSTRUCTIONS)
     assert not evidence.confirmed, evidence.reasons
