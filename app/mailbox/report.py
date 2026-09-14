@@ -23,7 +23,7 @@ _SUBJECT_PREFIX = re.compile(r"^\s*(re|fw|fwd|aw|antw|yan|ynt|vs)\s*:\s*", re.I)
 _SUBJECT_NOISE = re.compile(r"[\W\d_]+", re.UNICODE)
 
 
-def _thread_key(item: TriagedMail) -> tuple[str, str]:
+def _thread_key(item: TriagedMail) -> tuple[str, ...]:
     """What makes two mails 'the same nagging thread'.
 
     micro1.ai sent "Still interested in moving forward?" four times and
@@ -33,7 +33,9 @@ def _thread_key(item: TriagedMail) -> tuple[str, str]:
     reminder series collapses even when it is numbered.
     """
     subject = _SUBJECT_PREFIX.sub("", item.mail.subject or "")
-    return (item.mail.from_email, _SUBJECT_NOISE.sub("", subject).casefold()[:70])
+    return (item.mail.from_email, _SUBJECT_NOISE.sub("", subject).casefold()[:70],
+            item.triage.category, str(item.triage.meeting_at), str(item.triage.deadline),
+            " ".join((item.mail.body or item.mail.snippet).split()))
 
 
 def collapse_duplicates(items: list[TriagedMail]) -> list[tuple[TriagedMail, int]]:
@@ -43,7 +45,7 @@ def collapse_duplicates(items: list[TriagedMail]) -> list[tuple[TriagedMail, int
     sorted before this runs -- so a thread is shown at its most urgent, with
     the repeats counted rather than printed.
     """
-    seen: dict[tuple[str, str], int] = {}
+    seen: dict[tuple[str, ...], int] = {}
     out: list[list] = []
     for item in items:
         key = _thread_key(item)

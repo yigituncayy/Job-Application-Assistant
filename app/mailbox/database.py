@@ -118,7 +118,7 @@ class MailDatabase:
             found.update(row["message_id"] for row in rows)
         return found
 
-    def known_uids(self, folder: str, uid_validity: int) -> set[int]:
+    def known_uids(self, folder: str, uid_validity: int, *, retry_minutes: int = 0) -> set[int]:
         """UIDs already stored for this folder generation.
 
         Checked before the body fetch, not after: re-downloading a mail that
@@ -128,8 +128,9 @@ class MailDatabase:
         """
         rows = self.conn.execute(
             "SELECT uid FROM messages WHERE folder=? AND uid_validity=? AND uid > 0 "
-            "AND ai_pending=0",
-            (folder, int(uid_validity)),
+            "AND (ai_pending=0 OR updated_at > ?)",
+            (folder, int(uid_validity), (datetime.now(timezone.utc) - timedelta(
+                minutes=max(0, retry_minutes))).isoformat(timespec="seconds")),
         ).fetchall()
         return {int(row["uid"]) for row in rows}
 
@@ -314,5 +315,6 @@ def row_to_item(row: sqlite3.Row) -> TriagedMail:
         missed=bool(row["missed"]),
         source=row["source"],
         ai_confidence=row["ai_confidence"],
+        ai_pending=bool(row["ai_pending"]),
     )
     return TriagedMail(mail=mail, triage=triage)

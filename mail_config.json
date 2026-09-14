@@ -12,7 +12,8 @@
     "config_path": "external_config.json",
     "route": "heavy",
     "model_key": "",
-    "max_calls_per_run": 40
+    "max_calls_per_run": 15,
+    "pending_retry_minutes": 120
   },
   "report": {
     "min_score": 55,

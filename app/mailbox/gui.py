@@ -58,6 +58,7 @@ DB_PATH = _ROOT / "data" / "mail_triage.db"
 #: Filter entries: (label, predicate over a TriagedMail).
 FILTERS: tuple[tuple[str, str], ...] = (
     ("Bakmaya deger", "important"),
+    ("Kontrol gerekiyor", "review"),
     ("Hepsi", "all"),
     ("Gorusmeler", "meetings"),
     ("Islem gerekenler", "todo"),
@@ -316,11 +317,13 @@ class MailWindow(tk.Toplevel):
             triage, mail = item.triage, item.mail
             if mode == "important" and triage.score < self.min_score:
                 continue
+            if mode == "review" and triage.category != "REVIEW" and "needs_human_review" not in triage.signals:
+                continue
             if mode == "hidden" and triage.score >= self.min_score:
                 continue
             if mode == "meetings" and triage.meeting_at is None and not triage.missed:
                 continue
-            if mode == "todo" and triage.category not in ("ACTION", "INTERVIEW", "OFFER", "RECRUITER"):
+            if mode == "todo" and triage.category not in ("ACTION", "INTERVIEW", "OFFER", "RECRUITER", "REVIEW"):
                 continue
             if mode == "unread" and mail.seen:
                 continue
