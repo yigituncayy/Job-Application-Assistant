@@ -44,6 +44,26 @@ def resolve(
                         "grounding_keys":["start_availability","notice_period_days"],
                         "short_reason":"profile availability expressed as a date"}
         value = _fact(facts, applicant, "start_availability", "notice_period_text")
+        # A LIST OF STARTS IS ANSWERED FROM THE LIST. Amadeus Fire offers
+        # "sofort / In einem Monat / ..."; the profile's "Immediately" was sent
+        # as text into that dropdown and failed three times on a required field.
+        days = _fact(facts, applicant, "notice_period_days")
+        immediate = normalize_text(str(value or "")) in {
+            "immediately", "immediate", "now", "as soon as possible", "asap", "ab sofort", "sofort",
+        } or str(days).strip() in {"0", "0.0"}
+        if options and immediate:
+            wanted = {
+                "immediately", "immediate", "asap", "as soon as possible", "right away", "now",
+                "sofort", "ab sofort", "umgehend", "per sofort", "zum nachstmoglichen zeitpunkt",
+                "immediatement", "des que possible", "inmediatamente", "lo antes posible",
+                "subito", "immediatamente", "direct", "per direct", "onmiddellijk",
+                "hemen", "derhal", "en kisa surede",
+            }
+            choice = next((opt for opt in options if normalize_text(opt) in wanted), None)
+            if choice:
+                return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                        "confidence":0.97,"grounding_keys":["start_availability"],
+                        "short_reason":"profile start availability, from the offered list"}
         if value not in (None, ""):
             return {"status":"planned","intent":intent,"action":"fill_text","value":str(value),
                     "confidence":0.97,"grounding_keys":["start_availability"],
