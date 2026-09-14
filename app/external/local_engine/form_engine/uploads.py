@@ -646,10 +646,73 @@ class FileUploadMixin(FormEngineConstants):
             if self._upload_through_attachment_card(slot, document) or (
                 slot == "cover"
                 and self._upload_through_attachment_card("attachment", document)
+            ) or (
+                slot == "cover" and self._upload_into_shared_dropzone(document)
             ):
                 self._file_upload_receipts[slot] = document.name
                 uploaded += 1
         return uploaded
+
+    def _upload_into_shared_dropzone(self, document: Path) -> bool:
+        """The cover letter into the one box that takes every document.
+
+        helixjobs has a single multi-file dropzone: "Lade hier deine
+        Bewerbungsunterlagen hoch, z. B. Anschreiben, Lebenslauf, Zeugnisse".
+        A card naming two documents is refused as a cover slot (that rule keeps
+        a CV out of a neighbouring cover card), so the CV went in and the cover
+        letter never did. A box that takes several files AND names both
+        documents is both slots; it gets the cover letter once the CV is there.
+        """
+        resume = Path(str(self.files.resume))
+        if not self._resume_upload_persisted_anywhere(resume.name):
+            return False
+        try:
+            found = self._scope.evaluate(
+                r"""
+                (cfg) => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const resume=new RegExp(cfg.resume,'i'), cover=new RegExp(cfg.cover,'i');
+                  document.querySelectorAll('[data-eaa-shared-dropzone]')
+                    .forEach(el=>el.removeAttribute('data-eaa-shared-dropzone'));
+                  for(const input of document.querySelectorAll('input[type="file"][multiple]')){
+                    let box=input.parentElement, text='';
+                    for(let d=0; box && d<6; d++, box=box.parentElement){
+                      const r=box.getBoundingClientRect();
+                      if(r.width<40 || r.height<20) continue;
+                      if(getComputedStyle(box).visibility==='hidden') break;
+                      text=clean(box.innerText||'');
+                      if(text.length>900){ text=''; break; }
+                      if(resume.test(text) && cover.test(text)) break;
+                    }
+                    if(!text || !resume.test(text) || !cover.test(text)) continue;
+                    input.setAttribute('data-eaa-shared-dropzone','1');
+                    return true;
+                  }
+                  return false;
+                }
+                """,
+                {"resume": self._ATTACHMENT_SLOT_RX["resume"], "cover": self._ATTACHMENT_SLOT_RX["cover"]},
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_upload_into_shared_dropzone.scan")
+            return False
+        if not found:
+            return False
+        try:
+            self._scope.locator('[data-eaa-shared-dropzone="1"]').first.set_input_files(
+                str(document), timeout=4_000
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_upload_into_shared_dropzone.set")
+            return False
+        for _ in range(16):
+            self.page.wait_for_timeout(250)
+            if self._resume_upload_persisted_anywhere(document.name):
+                print(f"      [DOCUMENTS-FIRST] ortak belge alanı: {document.name}")
+                obs.event("file.shared_dropzone_upload", slot="cover", name=document.name)
+                self._invalidate_dom_generation("shared dropzone upload")
+                return True
+        return False
 
     def _upload_through_frame_inputs(self) -> int:
         """Upload slots that live in an iframe of their own.

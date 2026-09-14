@@ -50,6 +50,34 @@ def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    if intent == "DOCUMENT_TYPE" and options:
+        # The file's own name says what it is: the CV is the CV row, a cover
+        # letter the cover row, anything else the list's "other".
+        name = normalize_text(re.sub(r"[_\-.]+", " ", str(question or "")))
+        slots = (
+            (r"\b(?:cl|cover|anschreiben|motivation\w*|lettre)\b",
+             ("anschreiben", "cover letter", "cover", "motivationsschreiben", "lettre de motivation", "motivation")),
+            (r"\b(?:cv|resume|lebenslauf|curriculum|ozgecmis)\b",
+             ("lebenslauf", "cv", "resume", "curriculum vitae", "curriculum", "özgeçmiş")),
+            (r"\b(?:photo|foto|bewerbungsfoto|picture)\b",
+             ("foto", "bewerbungsfoto", "photo", "picture")),
+        )
+        for rx, words in slots:
+            if re.search(rx, name):
+                for word in words:
+                    choice = next((o for o in options if word in normalize_text(o)), "")
+                    if choice:
+                        return {"status": "planned", "intent": intent, "action": "select_option",
+                                "value": choice, "confidence": 0.99, "grounding_keys": ["file.name"],
+                                "short_reason": "document type named by the uploaded file"}
+                break
+        other = next((o for o in options if normalize_text(o) in {"sonstiges", "sonstige", "other", "others", "autre", "altro", "otro", "diğer", "diger"}), "")
+        if other:
+            return {"status": "planned", "intent": intent, "action": "select_option", "value": other,
+                    "confidence": 0.9, "grounding_keys": ["file.name"],
+                    "short_reason": "document of no listed type"}
+        return None
+
     if intent == "LEGAL_AGE":
         born = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(_fact(facts, applicant, "date_of_birth") or ""))
         if not born:

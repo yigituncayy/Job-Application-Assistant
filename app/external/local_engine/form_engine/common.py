@@ -80,6 +80,13 @@ COVER_LETTER_INTENTS = frozenset({
 #: Countries that write a date month-first. Everywhere else the fallback below
 #: stays day-first, which is what it has always been.
 _MONTH_FIRST_COUNTRIES = frozenset({"united states", "canada"})
+#: Where a date is written 15.01.2000. helixjobs (Hamburg) refused 15/01/2000.
+_DOTTED_DATE_COUNTRIES = frozenset({
+    "germany", "austria", "switzerland", "liechtenstein", "czechia", "slovakia",
+    "poland", "norway", "finland", "denmark", "estonia", "latvia", "croatia",
+    "slovenia", "serbia", "bosnia and herzegovina", "montenegro", "north macedonia",
+    "bulgaria", "romania", "russia", "ukraine", "belarus", "turkiye", "iceland",
+})
 
 
 #: A written date mask names its parts in the page's own language: gg-mm-aaaa
@@ -95,13 +102,46 @@ _MASK_MONTH_TOKENS = frozenset({"m", "mm", "mmm", "mmmm"})
 _MASK_YEAR_TOKENS = frozenset({"yy", "yyy", "yyyy", "aa", "aaaa", "jjjj", "rrrr"})
 
 
+_DATE_EXAMPLE_RX = re.compile(
+    r"(?:zum beispiel|z\.\s*b\.|beispiel|e\.\s*g\.|example|for instance|format|par exemple|"
+    r"ad esempio|por ejemplo|bijvoorbeeld|örneğin|ornegin)\s*:?\s*"
+    r"(\d{1,4})([./-])(\d{1,2})\2(\d{1,4})",
+    re.I,
+)
+
+
 def date_mask(hint: str) -> tuple[str, str] | None:
     """Return ``("dmy"|"mdy"|"ymd", separator)`` for a date mask in any language.
 
     ``jj`` is the day in French and the year in German; the token that names
     the year is decided first, so ``jj/mm/aaaa`` and ``tt.mm.jjjj`` both read
     correctly. Returns None when the text carries no mask at all.
+
+    A worked EXAMPLE is a mask too: helixjobs writes "Zum Beispiel:
+    01.10.2026" under Geburtsdatum and refused "15/01/2000" with "Bitte gib
+    ein gültiges Datum im Format 01.10.2026 ein."
     """
+    found = _date_mask_tokens(hint)
+    if found:
+        return found
+    for example in _DATE_EXAMPLE_RX.finditer(str(hint or "")):
+        first, separator, middle, last = example.groups()
+        if len(first) == 4:
+            return "ymd", separator
+        if len(last) != 4:
+            continue
+        a, b = int(first), int(middle)
+        if a > 12 and b <= 12:
+            return "dmy", separator
+        if b > 12 and a <= 12:
+            return "mdy", separator
+        if separator == ".":
+            # A dotted date is day-first wherever it is written that way.
+            return "dmy", separator
+    return None
+
+
+def _date_mask_tokens(hint: str) -> tuple[str, str] | None:
     for match in _DATE_MASK_RX.finditer(str(hint or "").casefold()):
         if match.group(2) != match.group(4):
             continue
@@ -173,7 +213,7 @@ def _format_birth_date_for_field(value: str, field, location: str = "") -> str:
         return f"{yyyy}-{mm}-{dd}"
     hint = " ".join(
         str(getattr(field, name, "") or "")
-        for name in ("placeholder", "label", "context_text", "format_hint")
+        for name in ("placeholder", "label", "context_text", "format_hint", "error")
     ).lower()
     mask = date_mask(hint)
     if mask:
@@ -183,8 +223,11 @@ def _format_birth_date_for_field(value: str, field, location: str = "") -> str:
     try:
         from app.country_pay import country_of
 
-        if country_of(location) in _MONTH_FIRST_COUNTRIES:
+        country = country_of(location)
+        if country in _MONTH_FIRST_COUNTRIES:
             return f"{mm}/{dd}/{yyyy}"
+        if country in _DOTTED_DATE_COUNTRIES:
+            return f"{dd}.{mm}.{yyyy}"
     except Exception as _obs_exc:
         obs.swallowed(_obs_exc, "birth_date_country_format")
     return f"{dd}/{mm}/{yyyy}"

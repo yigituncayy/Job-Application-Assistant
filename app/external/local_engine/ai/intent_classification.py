@@ -173,6 +173,19 @@ def _classify_intent(
     if _norm_kind(kind) == "file":
         return "UNKNOWN"
 
+    # THE TYPE OF A DOCUMENT ALREADY UPLOADED. helixjobs puts a chooser under
+    # every file ("Bitte Dokument-Typ auswählen...": Anschreiben / Lebenslauf /
+    # Arbeitszeugnis / Sonstiges) whose only label is the file's own name.
+    if _norm_kind(kind) in {"select", "combobox"} and (
+        re.search(r"\.(?:pdf|docx?|odt|rtf|txt|jpe?g|png)\s*$", str(label or ""), re.I)
+        or _contains_any(own, (
+            "dokument typ", "dokumenttyp", "document type", "type of document",
+            "art des dokuments", "type de document", "tipo de documento",
+            "tipo di documento", "belge turu", "belge türü",
+        ))
+    ):
+        return "DOCUMENT_TYPE"
+
     # A collection caption is not an atomic question. Missing labels must be
     # repaired from the control, never answered using the row's start date.
     if own in {"work history", "work experience", "employment history", "education history"}:

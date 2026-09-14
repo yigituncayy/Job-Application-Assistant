@@ -1728,7 +1728,11 @@
                 const backingNative = (node.tagName === 'INPUT'
                   || node.tagName === 'TEXTAREA' || node.tagName === 'SELECT')
                   ? null
-                  : [...(ownBlockFor(node)?.querySelectorAll?.('select') || [])]
+                  // The select beside the button first: a block holding two
+                  // questions gave the second one the first one's label.
+                  : [...(node.parentElement?.children || [])]
+                      .find(item => item.tagName === 'SELECT' && !visible(item) && item.options?.length > 1)
+                    || [...(ownBlockFor(node)?.querySelectorAll?.('select') || [])]
                       .filter(item => !visible(item) && item.options?.length > 1)[0] || null;
                 // fieldContainer() stops at the first `.field`, and this
                 // widget paints that class on the BUTTON itself -- so the
@@ -1886,6 +1890,10 @@
 
                 let options = [];
                 let value = '';
+                const pairedNative = (kind === 'combobox' && backingNative
+                    && backingNative.parentElement === node.parentElement) ? backingNative
+                  : (kind === 'combobox' ? [...(node.parentElement?.children || [])].find(el =>
+                      el !== node && el.tagName === 'SELECT' && !visible(el) && el.options?.length > 1) || null : null);
                 // THE OPTION THE BROWSER PICKED IS NOT AN ANSWER.
                 //
                 // A native <select> always has a selected option. When it is
@@ -1942,10 +1950,32 @@
                     options = [...mirrored.options]
                       .filter(option => clean(option.value) && !option.disabled && !isPlaceholder(option.text))
                       .map(option => clean(option.text));
+                  } else if (pairedNative) {
+                    // BOOTSTRAP-SELECT'S BUTTON SHOWS ITS PLACEHOLDER AS TEXT.
+                    // helixjobs (EDEKABANK) paints "Keine Angabe" on Land and
+                    // Staatsangehörigkeit and "Bitte Dokument-Typ auswählen..."
+                    // under an upload; read as values, all three counted as
+                    // answered and were never touched. The native select holds
+                    // the choice; the button says it is a placeholder in its
+                    // own class or by repeating the select's title.
+                    // Only the select BESIDE the button: the field's block can
+                    // hold the neighbour question's select too (helixjobs'
+                    // "Empfehlung ... ?" beside "aufmerksam über").
+                    const backingNative = pairedNative;
+                    const picked = backingNative.options[backingNative.selectedIndex];
+                    const native = picked && clean(picked.value) && !isPlaceholder(picked.text) ? clean(picked.text) : '';
+                    const shown = selectedValueFor(node, container) || '';
+                    const placeholderShown = /placeholder/i.test(String(node.getAttribute('class') || ''))
+                      || ['title', 'data-none-selected-text', 'placeholder', 'data-placeholder']
+                        .some(attr => clean(backingNative.getAttribute(attr)) && clean(backingNative.getAttribute(attr)) === clean(shown));
+                    value = native || (placeholderShown ? '' : shown);
+                    options = [...backingNative.options]
+                      .filter(option => clean(option.value) && !option.disabled && !isPlaceholder(option.text))
+                      .map(option => clean(option.text));
                   } else {
                     value = selectedValueFor(node, container) || committedChipsFor(node);
                   }
-                  if (!mirrored && listRows.length) {
+                  if (!mirrored && !pairedNative && listRows.length) {
                     options = [...new Set(
                       listRows.map(rowText).filter(text => text && !isPlaceholder(text))
                     )];

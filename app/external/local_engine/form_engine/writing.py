@@ -9,7 +9,7 @@ from ..utils import normalize_text
 from pathlib import Path
 from playwright.sync_api import Locator
 import re
-from .common import _MONTH_FIRST_COUNTRIES, _same_calendar_date, date_mask
+from .common import _DOTTED_DATE_COUNTRIES, _MONTH_FIRST_COUNTRIES, _same_calendar_date, date_mask
 from .constants import FormEngineConstants
 
 
@@ -566,11 +566,16 @@ class FieldWriterMixin(FormEngineConstants):
         try:
             from app.country_pay import country_of
 
-            month_first = country_of(location) in _MONTH_FIRST_COUNTRIES
+            country = country_of(location)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_retype_date_in_local_order.country")
-            month_first = False
-        local = f"{month}/{day}/{year}" if month_first else f"{day}/{month}/{year}"
+            country = ""
+        if country in _MONTH_FIRST_COUNTRIES:
+            local = f"{month}/{day}/{year}"
+        elif country in _DOTTED_DATE_COUNTRIES:
+            local = f"{day}.{month}.{year}"
+        else:
+            local = f"{day}/{month}/{year}"
         try:
             target.click()
             target.press("Control+A")
