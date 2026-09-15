@@ -22,6 +22,25 @@ from .common import (
 from .constants import FormEngineConstants
 
 
+#: Words an upload control uses when it says nothing about the document it
+#: wants: verbs ("upload", "hinzufügen", "ekle"), the word for "file" itself
+#: and the filler around them. A label made of these alone is a button, not a
+#: document name, and its section is what says which slot it is.
+_GENERIC_UPLOAD_WORDS = frozenset("""
+    upload uploads uploaded uploading add adding attach attaching attachment
+    attachments choose select pick browse drop drag here click new another
+    more your my our the a an of file files document documents doc docs
+    datei dateien dokument dokumente anhang anhange hochladen hochzuladen
+    hinzufugen auswahlen durchsuchen ziehen ablegen
+    dosya belge belgeler yukle yukleyin yukleme ekle ekleyin sec secin gozat
+    fichier fichiers ajouter parcourir telecharger choisir votre
+    archivo archivos documento documentos subir anadir seleccionar examinar
+    bestand bestanden toevoegen bladeren uploaden kiezen
+    carica caricare scegli sfoglia allega allegato
+    plik pliki dodaj wybierz przegladaj zalacznik
+""".split())
+
+
 class FileUploadMixin(FormEngineConstants):
     """Document slots, accepted formats and upload receipts."""
 
@@ -1121,8 +1140,13 @@ class FileUploadMixin(FormEngineConstants):
                     hit = token in blob
                 else:
                     # "cv" must not match "cvent"; "photo" must not match
-                    # "photos of the team".
-                    hit = re.search(rf"(?:^|\s){re.escape(token)}(?:$|\s)", blob) is not None
+                    # "photos of the team". The boundary is a letter or digit,
+                    # not a space: this normalizer keeps punctuation, and
+                    # "Resume/CV" -- the heading Lever and Greenhouse put over
+                    # their first dropzone -- named no document at all.
+                    hit = re.search(
+                        rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", blob
+                    ) is not None
                 if hit:
                     found.add(slot)
                     break
@@ -1252,6 +1276,66 @@ class FileUploadMixin(FormEngineConstants):
             return ""
         return self._document_slot_in(str(own))
 
+    def _control_section_slot(self, field: DetectedField) -> str:
+        """The heading standing over THIS control, nearest text first.
+
+        retarus (Cornerstone) draws both slots inside one card: "Upload
+        Resume*", whose hint asks for the cover letter too, and below it
+        "Upload Cover Letter" with a button labelled "Upload Document". The
+        card names both documents, so the flat context read is ambiguous by
+        design -- and the letter, optional but explicitly asked for, was never
+        attached. The text BEFORE the control belongs to the control: read
+        nearest first, never across another upload control, and the first line
+        that names exactly one document wins.
+        """
+        if not field.key:
+            return ""
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return ""
+            texts = target.evaluate(
+                r"""
+                node => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const holdsUpload=el=>{
+                    if(!el || el.nodeType!==1) return false;
+                    if(el.matches('input[type="file"]')) return true;
+                    return !!el.querySelector('input[type="file"]');
+                  };
+                  const out=[];
+                  let cur=node, stop=false;
+                  for(let depth=0; cur && depth<6 && !stop && out.length<6; depth++){
+                    for(let sib=cur.previousElementSibling; sib; sib=sib.previousElementSibling){
+                      // The neighbouring slot's own territory starts here.
+                      if(holdsUpload(sib)){ stop=true; break; }
+                      const text=clean(sib.innerText||sib.textContent);
+                      if(text && text.length<=160) out.push(text);
+                      if(out.length>=6) break;
+                    }
+                    cur=cur.parentElement;
+                    // The section itself, when heading, hint and button are
+                    // wrapped together instead of laid out as siblings. Short
+                    // enough to be one slot's own block; the card around
+                    // several slots is far longer and is skipped.
+                    if(cur && !stop){
+                      const own=clean(cur.innerText||cur.textContent);
+                      if(own && own.length<=160) out.push(own);
+                    }
+                  }
+                  return out;
+                }
+                """
+            ) or []
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_control_section_slot")
+            return ""
+        for text in texts:
+            slot = self._document_slot_in(str(text))
+            if slot:
+                return slot
+        return ""
+
     def _file_slot(self, field: DetectedField) -> str:
         """Which document an upload control is asking for.
 
@@ -1292,6 +1376,14 @@ class FileUploadMixin(FormEngineConstants):
             if own and own != "generic":
                 obs.event("file.slot_from_control", label=field.label, used=own)
                 slot = own
+        if slot in ("", "generic"):
+            # THE HEADING THE CONTROL SITS UNDER, before the flat blob below:
+            # a card holding two sections names two documents at once, and
+            # only the nearest heading above the control names this one.
+            section = self._control_section_slot(field)
+            if section and section not in ("resume", "generic"):
+                obs.event("file.slot_from_heading", label=field.label, used=section)
+                slot = section
         if slot in ("", "generic"):
             nearby = self._document_slot_in(str(field.context_text or "")[:160])
             if nearby and nearby not in ("resume", "generic"):
@@ -1402,12 +1494,16 @@ class FileUploadMixin(FormEngineConstants):
         if contains(label, blocked_tokens):
             return "blocked"
 
-        generic_label = (
-            not label
-            or label in {
-                "add file", "upload", "upload file", "choose file", "browse",
-                "file", "document", "attachment",
-            }
+        # A LABEL THAT ONLY SAYS "UPLOAD" NAMES NO DOCUMENT.
+        #
+        # This was a list of exact phrases, so a button missed it by one word
+        # and its section was never read: retarus (Cornerstone) labels the
+        # optional "Upload Cover Letter" button "Upload Document" and the
+        # letter was never attached, and Personio's "Datei hinzufügen" has the
+        # same shape. Generic is a SHAPE -- every word is an upload verb or a
+        # word for "file" -- not a phrase somebody remembered to add.
+        generic_label = not label or all(
+            word in _GENERIC_UPLOAD_WORDS for word in label.split()
         )
         if generic_label:
             # Broad containers can contain Photo + Resume + Cover controls at
