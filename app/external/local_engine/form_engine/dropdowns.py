@@ -651,7 +651,7 @@ class DropdownMixin(FormEngineConstants):
                   x0=Math.max(x0,0); y0=Math.max(y0,0);
                   x1=Math.min(x1,vw); y1=Math.min(y1,vh);
                   if (x1-x0 < 3 || y1-y0 < 3) return null;
-                  return {x:(x0+x1)/2, y:(y0+y1)/2};
+                  return {x:(x0+x1)/2, y:(y0+y1)/2, left:r.left, top:r.top};
                 }"""
             )
         except Exception as _obs_exc:  # noqa: BLE001
@@ -660,9 +660,31 @@ class DropdownMixin(FormEngineConstants):
         if not isinstance(box, dict):
             return None
         try:
-            return float(box["x"]), float(box["y"])
+            x, y = float(box["x"]), float(box["y"])
         except Exception:  # noqa: BLE001
             return None
+        # THE POINT IS IN THE ROW'S OWN FRAME; THE MOUSE IS IN THE PAGE'S.
+        #
+        # getBoundingClientRect answers inside the document that holds the
+        # row, and page.mouse clicks in the top-level viewport. On a form in an
+        # iframe -- Exness embeds its Greenhouse board -- every row click landed
+        # the iframe's offset away from the row and still reported success:
+        # "Istanbul, Turkey" was on screen, "clicked" six times, never chosen.
+        # Playwright's bounding_box is in page coordinates, so the difference
+        # between the two boxes is the frame's offset (zero on the main frame).
+        try:
+            page_box = row.bounding_box(timeout=1_000)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_visible_point_of.bounding_box")
+            page_box = None
+        if page_box is None:
+            return None
+        try:
+            x += float(page_box["x"]) - float(box["left"])
+            y += float(page_box["y"]) - float(box["top"])
+        except Exception:  # noqa: BLE001
+            return None
+        return x, y
 
     def _commit_option_by_keyboard(self, target: Locator, wanted: str) -> bool:
         """Walk the widget's own active row to ``wanted`` and press Enter.

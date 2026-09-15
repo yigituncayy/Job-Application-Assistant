@@ -377,7 +377,15 @@ class ChoiceWriterMixin(FormEngineConstants):
             # commit a selection that was already committed, and reported the
             # field as unfillable on every pass. Verify first, and write only
             # what is not already there.
-            if self._any_verified_turkey_phone_country():
+            # A picker that SHOWS its value answers for itself. The page-wide
+            # evidence is for pickers that keep their state elsewhere: on
+            # Exness' Greenhouse form it found +90 in the phone widget beside
+            # an EMPTY Country select and the writer returned in 0.2s without
+            # touching it (measured with this morning's code too).
+            if self._dial_control_shows_turkey(field) or (
+                field.kind not in {"select", "combobox"}
+                and self._any_verified_turkey_phone_country()
+            ):
                 self._phone_country_ready = True
                 return
             # THIS CONTROL, NOT SOME CONTROL.
