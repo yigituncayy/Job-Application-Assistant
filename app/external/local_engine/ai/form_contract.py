@@ -148,14 +148,12 @@ def prose_box_brief(
     job: dict[str, Any] | None,
     *,
     paragraph: bool = True,
+    question: str = "",
 ) -> str:
-    """What a free-text box must say, sized for the box and grounded in the move.
+    """What a free-text box must say: the answer to its own question.
 
-    A SuccessFactors "Genauere Informationen" textarea came back as two generic
-    sentences, and nothing a recruiter in Buchloe read said that the applicant
-    lives in Istanbul, wants to move there and needs a visa. That is the first
-    thing such a recruiter decides on, so an applicant who hides it looks
-    either careless or unaware; one who says it with a plan looks committed.
+    The move (Istanbul, relocation, visa) is said once and briefly, and only
+    when the question is about location, moving or the right to work.
     """
     from .option_matching import _fact, _role_scope_covers_turkiye
 
@@ -168,30 +166,54 @@ def prose_box_brief(
         value = _fact(facts, applicant, key)
         return recorded.get(key) if value is None else value
 
+    # THE QUESTION DECIDES WHAT THE BOX SAYS. The old brief ordered 6-9
+    # sentences naming the role and company "from the first day" into every
+    # textarea, so Orbital's "Why are you considering Germany as your next
+    # career destination?" got "I am applying for the IT Systems & Network
+    # Engineer role at Orbital Critical Systems because..." - the cover letter
+    # again, visibly machine-written, and nothing about Germany.
     # An oversized payload is compacted and the job evidence is the first
-    # thing dropped: the paragraph then said "this position at your company".
+    # thing dropped, so the role is restated here for questions that ask it.
     title = str(job.get("title") or "").strip()
     company = str(job.get("company") or "").strip()
     role = " at ".join(part for part in (title, company) if part)
-    if paragraph:
-        brief = (
-            " THIS BOX WANTS A REAL PARAGRAPH: 6-9 sentences (about 120-200 words) in the "
-            "applicant's own voice - first person, warm, eager and concrete. "
-            + (f"The job is {role}; name it. " if role else "Name the role and the company. ")
-            + "Say why this job is the one he wants, name the systems and tools the supplied "
-            "profile actually lists and what he will take on with them from the first day. Two or "
-            "three generic sentences, or a text that would read the same for any other employer, "
-            "is a WRONG answer. A word or character limit stated by the question still wins. "
+    asked = " ".join(str(question or "").split())
+    brief = (
+        (" THIS PARAGRAPH BOX" if paragraph else " THIS BOX")
+        + " ANSWERS ITS OWN QUESTION"
+        + (f' ("{asked[:300]}")' if asked else "")
+        + ". Work out what it asks and answer exactly that, the way the applicant would type "
+        "it himself: first person, plain words, concrete facts from the supplied profile, "
+        "nothing invented. "
+        + (
+            "Length follows the question: a why/describe/tell-us question gets about 3-6 "
+            "sentences, a narrow one fewer. "
+            if paragraph
+            else "A bare Yes, No or number is incomplete: give the position in a full "
+            "sentence, then the reason and the detail behind it, 2-4 sentences. Let the MAIN "
+            "clause decide what Yes and No mean. "
+        )
+        + "A word or character limit stated by the question wins. Answer every part of a "
+        "compound question. The CV and cover letter are already attached and the other boxes "
+        "answer their own questions: do not retell his background, do not open with 'I am "
+        "applying for', and never use stock lines such as 'strong candidate', 'from day one', "
+        "'perfect fit', 'passionate', 'enthusiasm for this role' or 'I am confident that'. "
+        + (
+            f"Mention the role or company ({role}) only when the question is about them. "
+            if role
+            else "Mention the role or company only when the question is about them. "
+        )
+        + "Why-this-company: what in the job ad matches his real work. Why-this-country or "
+        "city: reasons about that place his profile supports (the language he is learning, the "
+        "kind of work there that matches his). A time you / an example: the kind of problem "
+        "his real role handled and how he worked it through, told as that kind of case - not a "
+        "one-off story with an invented cause, name, number or date. "
+        + (
             "Never answer such a box with manual_required or skip_optional."
+            if paragraph
+            else "Never manual_required."
         )
-    else:
-        brief = (
-            " THIS BOX ASKED FOR AN EXPLANATION: a bare Yes, No or number is an incomplete "
-            "answer. Write 3-5 first-person sentences - the position in a full sentence first, "
-            "then the reason and the concrete detail behind it, from the supplied profile. Answer "
-            "every part of a compound question, and let its MAIN clause decide what Yes and No "
-            "mean. Never manual_required."
-        )
+    )
 
     location = str(job.get("location") or "").strip()
     remote_only = bool(re.search(r"\bremote\b", location, re.I)) and not re.search(
@@ -201,32 +223,75 @@ def prose_box_brief(
     country = str(fact("country_residence") or "").strip()
     if remote_only or not (city or country) or _role_scope_covers_turkiye(job):
         return brief
+    if asked and not _asks_about_the_move(asked, location):
+        return brief
     relocate = fact("willing_to_relocate")
     sponsorship = fact("requires_visa_sponsorship")
     home = ", ".join(part for part in (city, country) if part)
-    where = location or "the job's location"
-    plan = [f"he currently lives in {home}"]
+    where = re.sub(r"\s*\([^)]*\)", "", location).strip() or "the job's location"
+    plan = []
     if relocate is not False:
-        plan.append(
-            f"he is genuinely excited to relocate to {where} and will organise the move "
-            "himself as soon as the offer allows"
-        )
+        plan.append(f"will relocate to {where}")
     if sponsorship is not False:
-        plan.append(
-            "he will need visa sponsorship (a work visa and residence permit) and will "
-            "prepare every document for it quickly"
-        )
-    scope = (
-        "Say it in its own sentences, plainly and with enthusiasm: "
-        if paragraph
-        else "When the question touches location, start date, availability, work authorization, "
-             "relocation or motivation, also say plainly: "
-    )
+        plan.append("will need visa sponsorship")
+    said = f"he lives in {home}" + (", " + " and ".join(plan) if plan else "")
     return brief + (
-        " THE MOVE IS PART OF THE ANSWER. " + scope + "; ".join(plan) + ". Present relocation "
-        "and the visa as commitment to this role, never as a problem, a condition or an apology, "
-        "and never claim a permit he does not hold."
+        " This question touches location, relocation or permits, so add ONE short sentence "
+        "in his own words saying that " + said + ". Never claim a permit he does not hold."
     )
+
+
+#: A question about where the applicant lives, moving, or the right to work.
+#: Only these get the Istanbul / relocation / visa sentence; "describe a
+#: difficult ticket" with a visa paragraph attached reads as a form letter.
+_MOVE_QUESTION_RX = re.compile(
+    r"relocat|\bmov(?:e|ing)\b|based in|\blive\b|living|resid|location|\bcity\b|country|"
+    r"destination|abroad|commut|on ?site|\bvisa\b|sponsor|permit|authori[sz]|right to work|"
+    r"eligib\w* to work|citizen|nationalit|\bumz|wohnort|standort|arbeitserlaubnis|"
+    r"aufenthalt|demenag|reubic|traslad|\bpais\b|\bpays\b|"
+    # An open "anything else?" box is where a recruiter abroad expects it.
+    r"anything else|additional information|further information|weitere informationen|"
+    r"genauere informationen|zus\S*tzliche",
+    re.I,
+)
+
+
+#: The lines that make a box read as a machine-written cover letter. The
+#: prompt forbids them; a small fallback model writes them anyway, so a
+#: sentence carrying one is dropped when the rest still answers.
+_STOCK_LINE_RX = re.compile(
+    r"strong candidate|from day one|from the first day|perfect (?:fit|match|convergence)|"
+    r"passionate about|i(?: am|'m)(?: also)? confident|excited about the opportunity|"
+    r"enthusiasm for (?:this|the) (?:role|position|opportunity)|i am writing to|"
+    r"valuable asset|look(?:ing)? forward to contributing|"
+    r"makes? me an? (?:ideal|excellent|great|strong) (?:candidate|fit)",
+    re.I,
+)
+
+
+def strip_stock_lines(answer: str) -> str:
+    """The answer without its cover-letter stock sentences, or as it was."""
+    text = str(answer or "").strip()
+    if not text or not _STOCK_LINE_RX.search(text):
+        return text
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept = [sentence for sentence in sentences if not _STOCK_LINE_RX.search(sentence)]
+    return " ".join(kept) if kept else text
+
+
+def _asks_about_the_move(question: str, location: str = "") -> bool:
+    """Does the question itself ask about location, moving or the right to work?"""
+    text = str(question or "")
+    if _MOVE_QUESTION_RX.search(text):
+        return True
+    # "Why Germany?" / "Why Munich?" names the place without any keyword.
+    places = {
+        word.casefold()
+        for word in re.findall(r"[^\W\d_]{4,}", str(location or ""))
+        if word.casefold() not in {"remote", "hybrid", "site", "office"}
+    }
+    words = {word.casefold() for word in re.findall(r"[^\W\d_]{4,}", text)}
+    return bool(places & words)
 
 
 #: An evidence key that reached the applicant's answer. Prompts already forbid

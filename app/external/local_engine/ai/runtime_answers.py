@@ -20,6 +20,7 @@ from .form_contract import (
     prose_box_brief,
     provider_identity,
     scalar_answer,
+    strip_stock_lines,
 )
 from .prompts import coerce_confidence
 from .types import ModelUsage
@@ -239,6 +240,7 @@ class FieldAnswerMixin:
             system = system + prose_box_brief(
                 known_facts, applicant_context, job_context,
                 paragraph=professional_free_text,
+                question=str(payload["question"] or ""),
             ) + (
                 " If the question also asks a yes/no, open with it in a full "
                 "sentence and spend the rest on the detail."
@@ -493,6 +495,8 @@ class FieldAnswerMixin:
                             f"{leaked!r}; escalating"
                         )
                         continue
+                    if professional_free_text or explanation_box:
+                        answer = strip_stock_lines(answer)
                     if not semantic_compatible(effective_intent, answer, options if options else []):
                         self.log(
                             f"[SEMANTIC-GUARD] rejected AI field answer intent={effective_intent} "
@@ -568,6 +572,7 @@ class FieldAnswerMixin:
                 brief=prose_box_brief(
                     known_facts, applicant_context, job_context,
                     paragraph=str(getattr(field, "kind", "") or "").casefold() == "textarea",
+                    question=str(payload["question"] or ""),
                 ),
             )
             if forced:
@@ -943,6 +948,7 @@ class FieldAnswerMixin:
                         f"[AI-FIELD] forced free-text exposes evidence key {leaked!r} via {role}"
                     )
                     continue
+                answer = strip_stock_lines(answer)
                 if len(answer) >= 8:
                     self.log(
                         f"[AI-FIELD] FORCED free-text answer via {role}: {answer[:120]}"
