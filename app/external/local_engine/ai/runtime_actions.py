@@ -10,7 +10,7 @@ from typing import Any
 from .cascade import RELAXED_GATE_ROLES, TEXT_CASCADE_ROLES
 from .observer import sanitize_known_facts
 from .provider import ProviderBadRequest, ProviderError, ProviderInvalidResponse
-from .form_contract import FORM_SYSTEM_PROMPT, compact_json, grounding_references, leaked_evidence_key, prose_box_brief, provider_identity, scalar_answer
+from .form_contract import FORM_SYSTEM_PROMPT, compact_json, grounding_references, leaked_evidence_key, prose_box_brief, provider_identity, scalar_answer, strip_stock_lines
 from .intent_classification import asks_for_detail
 from .prompts import coerce_confidence
 from .types import ModelUsage
@@ -255,6 +255,7 @@ class FieldActionMixin:
             prose_brief = prose_box_brief(
                 facts, applicant, job,
                 paragraph=field_kind in {"textarea", "contenteditable"},
+                question=str(getattr(field, "label", "") or ""),
             )
             system = system + prose_brief
 
@@ -614,6 +615,8 @@ class FieldActionMixin:
                 if leaked:
                     self.log(f"[FORM-AGENT] {role} answer exposes {leaked!r}; escalating")
                     continue
+                if prose_brief and action == "fill_text":
+                    value = strip_stock_lines(value)
                 if action == "select_option":
                     from ..utils import find_option, find_options
                     # A multi-select answers with every applicable row, "A||B".
