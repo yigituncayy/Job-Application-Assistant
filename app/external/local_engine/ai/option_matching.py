@@ -75,6 +75,8 @@ _LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Native", "Native speaker", "Mother tongue", "Bilingual",
         "Native or bilingual", "Native or bilingual proficiency", "C2",
         "Muttersprache", "Muttersprachler", "Muttersprachlich", "Anadil",
+        "Nativo", "Bilingüe", "Lengua materna", "Langue maternelle",
+        "Bilingue", "Madrelingua", "Moedertaal",
     )),
     # German CV scale, placed conservatively: "Sehr gute Kenntnisse" only
     # from C1, "Gute Kenntnisse" from B2 -- a B1 speaker is written down as
@@ -83,30 +85,73 @@ _LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Professional fluency", "Full professional proficiency",
         "Professional working proficiency", "Fluent", "Fluent / C1",
         "Business fluent", "Verhandlungssicher", "Fließend",
-        "Sehr gute Kenntnisse", "C1", "Professional",
-        "Advanced", "Advance",
+        "Sehr gute Kenntnisse", "C1", "Professional", "Proficient",
+        "Profesional", "Professionnel", "Professionale", "Profissional",
+        "Fluido", "Fluente", "Courant", "Vloeiend", "Akıcı",
+        "Advanced", "Advance", "Avanzado", "Avancé", "Avanzato",
+        "Avançado", "Gevorderd",
     )),
     ("advanced", (
         "Advanced", "Advance", "Upper intermediate", "B2", "Very good",
         "Gute Kenntnisse", "Fortgeschritten", "Gut", "Ileri", "İleri",
+        "Avanzado", "Avancé", "Avanzato", "Avançado", "Gevorderd",
     )),
     ("intermediate", (
         "Intermediate", "B1", "Conversational", "Good", "Mittelstufe",
         "Mittlere Kenntnisse", "Erweiterte Grundkenntnisse", "Mittel", "Orta",
+        "Intermedio", "Intermédiaire", "Intermediário", "Conversacional",
+        "Gemiddeld",
     )),
     ("basic", (
         "Basic", "Basic Knowledge", "Basic knowledge", "Elementary",
         "Beginner", "A1", "A2", "Grundkenntnisse", "Basiskenntnisse",
         "Anfänger", "Erste Kenntnisse", "Baslangic", "Başlangıç",
+        "Básico", "Principiante", "Débutant", "Notions", "Base", "Basis",
+        "Temel",
     )),
     ("none", ("None", "No knowledge", "Keine Kenntnisse", "Keine", "Yok")),
 )
+
+#: Every long word the scale above is written in, for reading a misspelt row.
+_RUNG_SPELLINGS: tuple[str, ...] = tuple(sorted({
+    token
+    for _, words in _LANGUAGE_LEVEL_RUNGS
+    for word in words
+    for token in re.findall(r"[a-z]+", normalize_text(word))
+    if len(token) >= 7
+}))
+
+
+def _as_scale_spells_it(option: str) -> str:
+    """The row with each misspelt scale word written the way the scale writes it.
+
+    Orbital's form offers None / Conversational / "Proffesional" / Native or
+    Bilingual. "Proffesional" matched no rung word, so the walk below went down
+    one rung and a C1 applicant told an employer his English is conversational.
+    A typo or a spelling of another language ("Profesional") is not a different
+    level: a long word one or two letters away from a scale word, with the same
+    first three letters, is that word.
+    """
+    import difflib
+
+    text = normalize_text(option)
+
+    def spelled(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if token in _RUNG_SPELLINGS:
+            return token
+        near = difflib.get_close_matches(token, _RUNG_SPELLINGS, n=1, cutoff=0.85)
+        return near[0] if near and near[0][:3] == token[:3] else token
+
+    fixed = re.sub(r"[a-z]{7,}", spelled, text)
+    return fixed if fixed != text else option
 
 
 _LANGUAGE_LEVEL_ALIASES: dict[str, str] = {
     "native": "native", "bilingual": "native", "mother tongue": "native",
     "c2": "native", "anadil": "native",
     "professional": "professional", "fluent": "professional",
+    "proficient": "professional",
     "full professional proficiency": "professional",
     "professional working proficiency": "professional",
     "business fluent": "professional", "verhandlungssicher": "professional",
@@ -261,12 +306,15 @@ def language_level_option(
     # This rung first, then downwards. Understating is honest; overstating is
     # not, so nothing above `start` is ever considered -- and "none" is a
     # claim too: a documented level never answers "no knowledge".
+    readable: dict[str, str] = {}
+    for option in options:
+        readable.setdefault(_as_scale_spells_it(option), option)
     for name, words in _LANGUAGE_LEVEL_RUNGS[start:]:
         if name == "none" and rung != "none":
             break
-        choice = _match_any(options, words)
+        choice = _match_any(list(readable), words)
         if choice:
-            return choice
+            return readable[choice]
     return None
 
 

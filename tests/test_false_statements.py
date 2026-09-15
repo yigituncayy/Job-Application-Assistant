@@ -336,6 +336,18 @@ def test_a_language_level_is_never_overstated():
     assert language_level_option(scale, "", "") is None
 
 
+def test_a_misspelt_or_foreign_rung_keeps_its_level():
+    """Orbital (live): "Proffesional" matched no rung and C1 answered Conversational."""
+    from app.external.local_engine.ai.form_agent_v2 import language_level_option
+
+    orbital = ["None", "Conversational", "Proffesional", "Native or Bilingual"]
+    assert language_level_option(orbital, "Professional", "C1") == "Proffesional"
+    assert language_level_option(orbital, "Intermediate", "B1") == "Conversational"
+    spanish = ["Básico", "Intermedio", "Avanzado", "Nativo"]
+    assert language_level_option(spanish, "Professional", "C1") == "Avanzado"
+    assert language_level_option(spanish, "Basic", "A2") == "Básico"
+
+
 def test_the_free_text_questions_that_stayed_empty_are_answered():
     _intent, plan = _plan("Highest completed education", [], kind="text")
     assert plan is not None and plan["value"] == "Bachelor's degree"
