@@ -132,7 +132,28 @@ class ChoiceWriterMixin(FormEngineConstants):
                     return {ok:false, why:'no-button-for-answer'};
                   }
 
-                  // 3. Nothing visible to press at all.  Set the value the way
+                  // 3. The input's own drawn box: the nearest visible ancestor
+                  //    that holds this input and nothing else a person could
+                  //    press.  Victron: <div class="cursor-pointer"><input
+                  //    class="hidden"><div class="w-4 h-4"></div></div>, the
+                  //    toggle lives in React's onClick on that div.  Measured:
+                  //    the setter below reads checked=true, and the next
+                  //    keystroke in First Name re-renders it back to false,
+                  //    so the answer guard rewrote consent after every field
+                  //    and the form was submitted with the box empty.
+                  const pressable = 'input,select,textarea,button,a[href],[role="button"],[role="checkbox"],[role="switch"],[role="radio"]';
+                  let box = node.parentElement;
+                  for (let depth = 0; box && depth < 3; depth += 1, box = box.parentElement) {
+                    const others = [...box.querySelectorAll(pressable)].filter(el => el !== node);
+                    if (others.length || box.matches('form,fieldset,body')) break;
+                    if (!clickable(box)) continue;
+                    box.click();
+                    await settle();
+                    if (state() === want) return {ok:true, via:'box'};
+                    break;  // A second press on a toggle undoes the first.
+                  }
+
+                  // 4. Nothing visible to press at all.  Set the value the way
                   //    React listens for it.
                   if (node.matches('input')) {
                     const setter = Object.getOwnPropertyDescriptor(
