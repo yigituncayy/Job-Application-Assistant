@@ -184,7 +184,12 @@
                 if (!node) return true;
                 if (node.closest?.('footer,[role="contentinfo"]')) return true;
                 let owner=node.closest?.('form,[role="form"],[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
-                if (!owner || owner===applicationRoot) return false;
+                // An owner that ENCLOSES the chosen root is the page's
+                // wrapper, not a separate region. Salesforce Visualforce
+                // (BVI fRecruit) puts Register and Login in one <form>; the
+                // root was the Register table, the form's text said "log in",
+                // and every Register control was dropped (0 fields, 6 live).
+                if (!owner || owner===applicationRoot || (applicationRoot && owner.contains(applicationRoot))) return false;
                 const text=plain(owner.innerText||owner.textContent||'').slice(0,4000);
                 const strong=/\b(resume|curriculum vitae|cover letter|cover note|work experience|education|application questions?|candidate information)\b/i.test(text)
                   || !!owner.querySelector('input[type="file"]')
