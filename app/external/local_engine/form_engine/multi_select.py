@@ -160,6 +160,24 @@ class MultiSelectMixin(FormEngineConstants):
             for item in wanted
         )
 
+    def _multi_select_short_of_record(self, field: DetectedField) -> bool:
+        """A list box missing an option the applicant's record puts in it.
+
+        A receipt proves only what was written: careers-page.com "Languages:"
+        held one chip, "Turkish", matched its receipt and passed the submit
+        gate while the record holds three languages. For a language list the
+        record says when it is complete (only rows the list offers count). A
+        choice the operator made during a pause stays theirs.
+        """
+        if not getattr(field, "multiple", False) or not field.options:
+            return False
+        if self._operation_key(field) in getattr(self, "_manual_locked_operations", {}):
+            return False
+        if not self._is_language_list_field(field):
+            return False
+        record = self._language_list_answer(field)
+        return bool(record) and not self._multi_select_matches(field, record)
+
     def _await_multi_chip(self, target: Locator, item: str, budget_ms: int | None = None) -> bool:
         deadline = time.monotonic() + (budget_ms or self.MULTI_SELECT_COMMIT_BUDGET_MS) / 1000.0
         while True:
