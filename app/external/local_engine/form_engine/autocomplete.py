@@ -340,6 +340,23 @@ class AutocompleteMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_submit_search_term")
             return False
 
+    def _owned_list_has_focused_row(self, target: Locator) -> bool:
+        try:
+            return bool(target.evaluate(
+                r"""el => {
+                  if (el.getAttribute('aria-activedescendant')) return true;
+                  const ids = [el.getAttribute('aria-owns'), el.getAttribute('aria-controls')]
+                    .filter(Boolean).flatMap(v => String(v).split(/\s+/));
+                  return ids.map(id => document.getElementById(id)).filter(Boolean).some(list =>
+                    [...list.querySelectorAll('[role="option"],li')].some(row =>
+                      row.getAttribute('aria-selected') === 'true'
+                      || /(^|[\s_-])(focus|focused|active|highlight|highlighted)([\s_-]|$)/i.test(String(row.className || ''))));
+                }"""
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001 - unknown: do not press Enter
+            obs.swallowed(_obs_exc, "_owned_list_has_focused_row")
+            return True
+
     def _commit_text_autocomplete(self, target: Locator, field: DetectedField, answer: str) -> bool:
         """Type a location, WAIT for the suggestion list, then pick a real row.
 
@@ -453,7 +470,15 @@ class AutocompleteMixin(FormEngineConstants):
                 picked = self._pick_matching_option(target, answer, term, options)
                 if picked is not None:
                     return picked
-                if searched or not advertises or not self._submit_search_term(target):
+                # Enter on a list with a FOCUSED row commits that row on an
+                # ARIA combobox: SuccessFactors highlights the first match
+                # ("Turkmenistan" for "Tur") and Enter selects it. The
+                # second-chance search is only for a list nobody points at.
+                if (
+                    searched or not advertises
+                    or self._owned_list_has_focused_row(target)
+                    or not self._submit_search_term(target)
+                ):
                     break
                 searched = True
                 options = self._wait_for_real_dropdown_options(1800, target)
