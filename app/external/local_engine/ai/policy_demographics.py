@@ -70,10 +70,63 @@ def _stated_polarity(stated: str) -> bool | None:
     return None
 
 
+_CONSENT_WORDS = re.compile(
+    r"\b(consent|agree|authori[sz]e|allow|permit|einwillig\w*|zustimm\w*|toestemming|"
+    r"acconsento|consiento|autorizo|consentement|onay\w*)\b"
+)
+_PROCESSING_WORDS = re.compile(
+    r"\b(collect\w*|process\w*|use|store|record|hold|verarbeit\w*|erheb\w*|"
+    r"verwerk\w*|trattamento|tratamiento|traitement|isle\w*)\b"
+)
+
+
+def _sensitive_data_consent_plan(intent, question, facts, applicant, options):
+    """Consent to PROCESS a sensitive attribute is not the attribute.
+
+    Capgemini's SuccessFactors asks "I give my explicit consent for Capgemini
+    Group to collect and process information about my disability ..." (Yes/No)
+    above "I have a disability which I will need ... adjustments for", whose
+    list stays EMPTY until consent is Yes; the gender consent likewise unlocks
+    "How do you identify?". The recorded "No, I do not have a disability" was
+    read as the consent's answer, both consents became No, and both questions
+    below them stayed "No Selection". Where the applicant has recorded the
+    attribute, he has already chosen to give it: consent Yes, so the question
+    can take his answer. Where he has not, No.
+    """
+    q = normalize_text(question)
+    if not (options and _CONSENT_WORDS.search(q) and _PROCESSING_WORDS.search(q)):
+        return None
+    if not (yes_option(options) and no_option(options)):
+        return None
+    stated = _explicit_sensitive_answer(question, facts, applicant, None)
+    choice = yes_option(options) if stated else no_option(options)
+    return {
+        "status": "planned", "intent": intent, "action": "select_option",
+        "value": choice, "confidence": 0.99,
+        "grounding_keys": [stated[1]] if stated else [],
+        "short_reason": (
+            "consent to process an attribute the applicant has recorded"
+            if stated else "no recorded attribute; processing consent withheld"
+        ),
+    }
+
+
+def _options_name_genders(options) -> bool:
+    rows = {normalize_text(str(x)) for x in (options or [])}
+    return bool(rows & {"male", "man", "erkek", "mann", "homme"}) and bool(
+        rows & {"female", "woman", "kadin", "frau", "femme"}
+    )
+
+
 def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    if intent in {"SENSITIVE_MANUAL", "VOLUNTARY_DEMOGRAPHICS"}:
+        consent_plan = _sensitive_data_consent_plan(intent, question, facts, applicant, options)
+        if consent_plan:
+            return consent_plan
+
     if intent == "SENSITIVE_MANUAL":
         # The applicant's own recorded answer comes first. Still never inferred
         # -- but where he has stated it himself, writing "Decline" over it is
@@ -117,7 +170,8 @@ def resolve(
         # non-inferred and preserve the old privacy-safe behavior.
         q = normalize_text(question)
         explicit_gender = str(_fact(facts, applicant, "gender", "sex") or "").strip()
-        if explicit_gender and ("gender" in q or q in {"sex", "gender sex"}):
+        # "How do you identify?" names no topic; its rows are Man / Woman.
+        if explicit_gender and ("gender" in q or q in {"sex", "gender sex"} or _options_name_genders(options)):
             aliases = (explicit_gender, "Male", "Man", "M", "Erkek") if normalize_text(explicit_gender) in {"male","man","m","erkek"} else (explicit_gender,)
             if options:
                 choice = _match_any(options, aliases)

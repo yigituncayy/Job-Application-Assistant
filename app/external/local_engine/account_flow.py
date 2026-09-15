@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import threading
 import time
-from typing import Callable
+from typing import Any, Callable
 
 from playwright.sync_api import Page
 
@@ -215,6 +215,12 @@ class AccountFlowManager:
         #: Pages already answered with a mailed link: a wall that stays up is
         #: not polled for three minutes again on every security check.
         self._verification_attempts: set[str] = set()
+        #: The form engine's answering pass, installed by the adapter. The
+        #: account flow fills identity and credentials; an employer's own
+        #: questions on the registration page (residence, work permit, prior
+        #: employment, consents) are answered by the engine that owns the
+        #: answering doctrine and the picklist writers.
+        self.question_filler: Callable[[], Any] | None = None
 
     def _text(self) -> str:
         return normalize_text(page_text(self.page, limit=30_000))
@@ -639,7 +645,18 @@ class AccountFlowManager:
                       .map(el=>clean(el.innerText||el.textContent||'')).filter(Boolean);
                     if(direct.length) return clean(direct.join(' '));
                     const wrap=node.closest?.('[data-automation-id*=field i],[class*=field i],fieldset,div,li,tr');
-                    const err=wrap?.querySelector?.('[role=alert],[class*=error i],[class*=invalid i],[aria-live]');
+                    // A MESSAGE ABOUT THE CONTROL, NOT THE CONTROL OR A STATUS.
+                    // SuccessFactors' picklist carries a polite live region
+                    // ("One or more results available. Press Up or Down...")
+                    // and its dial select sits inside an error-styled wrapper;
+                    // both read as errors, so Country of Residence = Türkiye
+                    // and Country/Region Code = Türkiye (+90) stayed "invalid"
+                    // and the registration gate stopped a filled form.
+                    const err=[...(wrap?.querySelectorAll?.(
+                      '[role=alert],[aria-live=assertive],[class*=error i],[class*=invalid i]'
+                    )||[])].find(el=>!el.contains(node) && visible(el)
+                      && !/(^|\s)(hide|hidden|d-none|sr-only)(\s|$)/i.test(String(el.className||''))
+                      && clean(el.innerText||el.textContent||''));
                     return clean(err?.innerText||err?.textContent||'');
                   };
                   const nodes=[...document.querySelectorAll(
@@ -1052,6 +1069,15 @@ class AccountFlowManager:
                     # confirmation checks below and the site's own submit
                     # validation remain authoritative.
                     if key in {"email", "confirm_email", "password", "confirm_password", "first_name", "last_name", "full_name", "phone"} and value:
+                        continue
+                    # "X is required" beside an X that holds a value is the
+                    # site's blur check from before the value arrived
+                    # (SuccessFactors' dial select: "Country/Region Code is
+                    # required" under Türkiye (+90)). The submit re-validates.
+                    if value and re.search(
+                        r"\b(required|mandatory|erforderlich|pflichtfeld|obligatoire|obligatorio|obbligatorio|verplicht|zorunlu)\b",
+                        normalize_text(str(info.get("error") or "")),
+                    ):
                         continue
                     issues.append(label)
                     continue
@@ -1646,6 +1672,7 @@ class AccountFlowManager:
 
         # Bounded registration repair: fill -> submit -> if validation keeps the
         # same form open, fill/consent once more and submit one final time.
+        questions_answered = False
         for attempt in range(3):
             self._fill_registration(credentials)
 
@@ -1654,6 +1681,24 @@ class AccountFlowManager:
             # validation and repairs the actual semantic field instead of blindly
             # repeating the same selectors.
             issues = self._registration_required_issues()
+            # THE EMPLOYER'S QUESTIONS ARE NOT ACCOUNT FIELDS.
+            #
+            # Capgemini's SuccessFactors registration asks Country of
+            # Residence, legal right to work, prior employment and two
+            # consents through its own picklists, below the credentials.
+            # Refilling identity fields cannot answer them: every run since
+            # 2026-09-11 repaired "Country of Residence, Are you legally
+            # entitled..." twice and stopped for a human. Once identity is in,
+            # the form engine answers what is left, then the gate re-reads.
+            if issues and self.question_filler is not None and not questions_answered:
+                questions_answered = True
+                print(
+                    "      [ACCOUNT-GATE] kayıt formundaki sorular form motoruna "
+                    "cevaplatılıyor: " + ", ".join(issues[:6])
+                )
+                obs.event("account.questions_to_form_engine", issues=[str(x)[:80] for x in issues[:8]])
+                self.question_filler()
+                issues = self._registration_required_issues()
             if issues:
                 if attempt < 2:
                     print("      [ACCOUNT-GATE] repairing required registration fields: " + ", ".join(issues[:6]))

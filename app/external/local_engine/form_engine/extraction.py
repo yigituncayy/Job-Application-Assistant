@@ -1134,7 +1134,13 @@ class FieldExtractionMixin(FormEngineConstants):
                     break
 
         def from_hint() -> str:
-            padded = f" {hint_n} "
+            # "Country/Region" is ONE word pair and it means the country.
+            # SuccessFactors' dial-code select is labelled "Country/Region
+            # Code:"; the "region" rule below outranks "country", so it became
+            # "Province / State", was answered "Istanbul" against 246 rows of
+            # "Türkiye (+90)", and stopped Capgemini's registration for a human
+            # (4 such stops in ten days of runs).
+            padded = f" {re.sub(r'country[ /-]*region', 'country', hint_n)} "
             rules = (
                 (("confirmemail", "confirm email", "repeatemail", "repeat email",
                   "retype email", "email repeated", "email confirmation"), "Email"),

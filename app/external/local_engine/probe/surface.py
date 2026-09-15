@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ..action_words import application_send_alternation
+from ..action_words import application_send_alternation, final_alternation
 from .deep_dom import eval_deep, live_scopes
 from .selectors import ACTION_SELECTOR, CONTROL_SELECTOR
 
@@ -70,15 +70,29 @@ _MIXED_SURFACE_JS = (
       // a resume link and a cover note -- no file input, so this read as a
       // registration wall and the form engine was withheld.
       const sendsRx = SENDS_ALT ? new RegExp('\\b(?:' + SENDS_ALT + ')\\b', 'i') : null;
-      const sends = Boolean(sendsRx) && E.deepQueryAll(ACTIONS_CSS)
-        .filter(el => E.live(el, 0, 0, S))
-        .some(el => sendsRx.test(plain(E.actionText(el))));
-      return app.length >= 4 && (files >= 1 || (primaries >= 1 && markers >= 2) || sends);
+      const actions = E.deepQueryAll(ACTIONS_CSS).filter(el => E.live(el, 0, 0, S));
+      const sends = Boolean(sendsRx) && actions.some(el => sendsRx.test(plain(E.actionText(el))));
+      // THE PAGE'S LAST BUTTON SAYS WHAT THE PAGE DOES. Capgemini's
+      // SuccessFactors puts credentials, the employer's questions, a resume
+      // card (a link, not a file input) and a privacy notice over one bare
+      // "Apply" -- read as a registration wall, the account flow looked for
+      // "Create Account" that the page does not have. A final/apply label that
+      // CLOSES the controls (below the last one) is the application's own; a
+      // header "Apply" CTA sits above them and does not count.
+      const finalRx = FINAL_ALT ? new RegExp('^(?:' + FINAL_ALT + ')$', 'i') : null;
+      let lastBottom = -Infinity;
+      for (const el of app) lastBottom = Math.max(lastBottom, el.getBoundingClientRect().bottom);
+      const closes = Boolean(finalRx) && actions.some(el =>
+        el.getBoundingClientRect().top >= lastBottom - 4
+        && finalRx.test(plain(E.actionText(el)).trim()));
+      return app.length >= 4 && (files >= 1 || (primaries >= 1 && markers >= 2) || sends || (closes && markers >= 1));
     }
     """
 ).replace("SELECTOR", repr(CONTROL_SELECTOR)).replace(
     "ACTIONS_CSS", repr(ACTION_SELECTOR)
-).replace("SENDS_ALT", json.dumps(application_send_alternation()))
+).replace("SENDS_ALT", json.dumps(application_send_alternation())).replace(
+    "FINAL_ALT", json.dumps(final_alternation())
+)
 
 
 def mixed_application_surface(page: Any) -> bool:
