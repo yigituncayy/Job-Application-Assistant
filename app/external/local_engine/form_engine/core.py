@@ -604,6 +604,9 @@ class FormEngineCore(FormEngineConstants):
         # _dial_control_shows_turkey; acceptance asks the same question.
         if key == "phone:dial_country" and self._dial_control_shows_turkey(field):
             return True
+        # One language written into a language list matches its own receipt.
+        if self._multi_select_short_of_record(field):
+            return False
         # Freshly tagged live DOM is the strongest source after rerender. This
         # prevents an already-selected Workday/React combobox from re-entering
         # the operation loop merely because the extractor wrapper is stale.

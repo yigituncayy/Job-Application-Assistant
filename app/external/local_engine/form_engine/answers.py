@@ -304,6 +304,10 @@ class AnswerSelectionMixin(FormEngineConstants):
         """Verify accepted values semantically, not merely by non-empty state."""
         current = str(field.value or "").strip()
 
+        # A language list holding fewer languages than the record is not done.
+        if self._multi_select_short_of_record(field):
+            return False
+
         # A decline the applicant never chose is not an answer. Guarded by an
         # expected value: once the engine has written a decline ON PURPOSE, the
         # receipt comparison owns the field and this cannot re-open it.

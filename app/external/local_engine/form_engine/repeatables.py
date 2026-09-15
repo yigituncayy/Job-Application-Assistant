@@ -147,7 +147,59 @@ class RepeatableSectionMixin(FormEngineConstants):
             return ("English", "Englisch", "Anglais", "Ingles", "Inglés", "Inglese")
         if normalize_text(language) == "german":
             return ("German", "Deutsch", "Almanca", "Allemand", "Tedesco", "Alemán")
+        if normalize_text(language) == "turkish":
+            return ("Turkish", "Türkisch", "Turc", "Turco", "Türkçe", "Turks")
         return (language,)
+
+    def _is_language_list_field(self, field: DetectedField) -> bool:
+        """A multi-select whose options are languages ("Languages:", "What
+        languages do you speak fluently?"). "Programming languages" offers no
+        English row, so it is not one. Greenhouse lists its rows only once
+        opened; then the label alone decides."""
+        if not getattr(field, "multiple", False) or field.kind not in {"select", "combobox"}:
+            return False
+        if self._is_language_name_field(field):
+            return True
+        label = normalize_text(field.label)
+        if not re.search(r"\b(languages?|sprachen?|idiomas?|linguas?|langues?|talen|diller)\b", label):
+            return False
+        options = list(field.options or [])
+        if options:
+            return any(
+                find_option(alias, options, threshold=0.95)
+                for alias in self._language_option_aliases("English")
+            )
+        return not re.search(r"programm|coding|scripting|software|computer|query|markup|framework", label)
+
+    def _language_list_answer(self, field: DetectedField) -> str | None:
+        """Every language of the record, one chip each, for a language list.
+
+        The row rule in ``_repeatable_language_answer`` hands a Language control
+        ONE language by DOM position -- right for Language + Proficiency rows,
+        wrong for a list box: careers-page.com (LUZA) "Languages:" was submitted
+        with the single chip "Turkish" while the record holds three. A question
+        that asks only fluent (or native) languages takes only those. Only
+        languages the list offers are named when the list is known.
+        """
+        desired = self._preferred_language_rows()
+        label = normalize_text(field.label)
+        if any(token in label for token in ("native", "mother tongue", "muttersprache", "anadil", "first language")):
+            desired = [row for row in desired if "native" in normalize_text(f"{row[1]} {row[2]}")]
+        elif any(token in label for token in ("fluent", "fliessend", "fliesend", "fluente", "courant", "vloeiend", "akici")):
+            desired = [row for row in desired if level_is_fluent(row[1], row[2])]
+        options = list(field.options or [])
+        picked: list[str] = []
+        for language, _level, _cefr in desired:
+            choice = language
+            if options:
+                choice = next(
+                    (hit for alias in self._language_option_aliases(language)
+                     if (hit := find_option(alias, options, threshold=0.95))),
+                    None,
+                )
+            if choice and choice not in picked:
+                picked.append(choice)
+        return "||".join(picked) or None
 
     @staticmethod
     def _proficiency_option_candidates(language: str, level: str) -> tuple[str, ...]:
@@ -191,13 +243,17 @@ class RepeatableSectionMixin(FormEngineConstants):
         desired = self._preferred_language_rows()
         if not desired:
             return None
+        if self._is_language_list_field(field):
+            return self._language_list_answer(field)
         try:
             field_index = next(i for i, item in enumerate(fields) if item.fingerprint == field.fingerprint)
         except StopIteration:
             field_index = 0
 
+        # A language LIST is not a row; it must not shift the rows after it.
         language_positions = [
-            i for i, item in enumerate(fields) if self._is_language_name_field(item)
+            i for i, item in enumerate(fields)
+            if self._is_language_name_field(item) and not self._is_language_list_field(item)
         ]
         if self._is_language_name_field(field):
             try:

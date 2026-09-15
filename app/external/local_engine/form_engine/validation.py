@@ -196,7 +196,10 @@ class ValidationMixin(FormEngineConstants):
             ):
                 unresolved_ops.discard(op_key)
                 continue
-            if field.required or has_error or unresolved_question:
+            # An OPTIONAL language list with one language of three is still an
+            # incomplete answer (careers-page.com LUZA went out that way).
+            short_list = self._multi_select_short_of_record(field)
+            if field.required or has_error or unresolved_question or short_list:
                 problems.append(field.label or field.kind)
                 # WHY a finished control is still called unanswered.
                 #
