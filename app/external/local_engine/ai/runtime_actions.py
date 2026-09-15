@@ -102,6 +102,7 @@ class FieldActionMixin:
             job=job,
             required=bool(getattr(field, "required", False)),
             question=str(getattr(field, "label", "") or ""),
+            kind="multiselect" if getattr(field, "multiple", False) else str(getattr(field, "kind", "") or ""),
         )
         if deterministic:
             out = dict(deterministic)

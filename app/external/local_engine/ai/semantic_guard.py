@@ -79,8 +79,13 @@ def semantic_compatible(intent: str, answer: str, options: list[str] | None = No
             "dropdown list", "click the", "choose from", "select the",
             "list for what", "please open",
         )
-        if len(value) > 80 or any(token in norm for token in instruction_tokens):
-            return False
+        # Per option: ten joined sites are one long answer, not an instruction.
+        # Orbital's "Ubicaciones" plan (10 sites, 150 chars) was refused here
+        # and the field model ticked one box.
+        for part in (value.split("||") if "||" in value else [value]):
+            part = part.strip()
+            if len(part) > 80 or any(token in normalize_text(part) for token in instruction_tokens):
+                return False
 
     if intent in {
         "WORK_HISTORY_EMPLOYER", "WORK_HISTORY_LOCATION", "WORK_HISTORY_SUPERVISOR", "WORK_HISTORY_TYPE",
