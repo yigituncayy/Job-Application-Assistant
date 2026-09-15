@@ -249,7 +249,7 @@ class FieldAnswerMixin:
             # Groq recommends user-only instructions for Qwen reasoning models.
             # Keeping this model-specific avoids weakening GPT-OSS's system-role
             # instruction hierarchy.
-            if str(model_id or "").casefold() == "qwen/qwen3.6-27b":
+            if str(model_id or "").casefold().startswith("qwen/qwen3."):
                 return [{
                     "role": "user",
                     "content": system + "\n\nAPPLICATION FIELD INPUT JSON:\n" + user_payload,

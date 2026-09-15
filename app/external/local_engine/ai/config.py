@@ -473,11 +473,11 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
 
 
 #: More Groq models on the key already installed. Groq meters tokens-per-day
-#: PER MODEL: qwen3.6-27b ran out at 198,720/200,000 in a live run while
-#: qwen3.8-27b (0.17 s) and gpt-oss-20b (0.20 s) sat unused beside it.
+#: PER MODEL, so gpt-oss-20b (0.20 s) is capacity beside fast and heavy.
+#: qwen3.8-27b was a third entry until Groq withdrew qwen3.6-27b on
+#: 2026-09-15 and fast itself moved onto it.
 GROQ_EXTRA_ROUTES: tuple[tuple[str, str, str, str, str], ...] = (
     # role, model key, model id, route whose settings it copies, response mode
-    ("groq_alt", "groq_qwen38", "qwen/qwen3.8-27b", "fast", ""),
     # gpt-oss-20b under a strict schema answered the free-text probe with HTTP
     # 400 json_validate_failed (tools/ai_health.py, 2026-09-13); plain JSON mode.
     ("groq_small", "groq_gpt_oss_20b", "openai/gpt-oss-20b", "heavy", "json_object"),

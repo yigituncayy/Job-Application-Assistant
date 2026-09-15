@@ -353,7 +353,7 @@ def run_probe(config, role: str, probe_name: str) -> _Result:
 
     coordinator_system = FIELD_SYSTEM_PROMPT
     user_payload = compact_json(payload)
-    if str(model.model or "").casefold() == "qwen/qwen3.6-27b":
+    if str(model.model or "").casefold().startswith("qwen/qwen3."):
         messages = [{
             "role": "user",
             "content": coordinator_system + "\n\nAPPLICATION FIELD INPUT JSON:\n" + user_payload,

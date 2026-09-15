@@ -37,10 +37,9 @@ ROLE_LOCAL = "local_backup"
 ROLE_NVIDIA = "nvidia"
 ROLE_OPENROUTER = "openrouter"
 ROLE_QWEN = "qwen"
-# Two more Groq models on their OWN daily token buckets (measured 0.17 s and
-# 0.20 s on 2026-09-13; neither was routed), and the free independent accounts
-# that bind only when the operator installs their key.
-ROLE_GROQ_ALT = "groq_alt"
+# One more Groq model on its OWN daily token bucket (gpt-oss-20b, 0.20 s on
+# 2026-09-13), and the free independent accounts that bind only when the
+# operator installs their key.
 ROLE_GROQ_SMALL = "groq_small"
 ROLE_MISTRAL = "mistral"
 ROLE_SAMBANOVA = "sambanova"
@@ -53,7 +52,7 @@ ALL_ROLES = (
     ROLE_GEMINI_LITE,
     ROLE_COMPOUND, ROLE_CLOUDFLARE, ROLE_LOCAL,
     ROLE_NVIDIA, ROLE_OPENROUTER, ROLE_QWEN,
-    ROLE_GROQ_ALT, ROLE_GROQ_SMALL, ROLE_MISTRAL, ROLE_SAMBANOVA,
+    ROLE_GROQ_SMALL, ROLE_MISTRAL, ROLE_SAMBANOVA,
     ROLE_ZAI, ROLE_SILICONFLOW, ROLE_GITHUB,
 )
 
