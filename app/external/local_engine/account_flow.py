@@ -215,6 +215,8 @@ class AccountFlowManager:
         #: Pages already answered with a mailed link: a wall that stays up is
         #: not polled for three minutes again on every security check.
         self._verification_attempts: set[str] = set()
+        #: Portals whose "Resend code" was pressed: never twice.
+        self._codes_resent: set[str] = set()
         #: The form engine's answering pass, installed by the adapter. The
         #: account flow fills identity and credentials; an employer's own
         #: questions on the registration page (residence, work permit, prior
@@ -1195,7 +1197,7 @@ class AccountFlowManager:
         try:
             inputs = self.page.locator('input')
             indices = inputs.evaluate_all(r"""nodes => {
-              const words=/verification code|security code|one.time code|enter.{0,30}code|code.{0,60}(?:sent|email)|doğrulama kodu|dogrulama kodu|bestätigungscode/i;
+              const words=/verification code|security code|authentication code|one.time code|enter.{0,30}code|code.{0,60}(?:sent|email)|\*{2,}[^\s@]*@|doğrulama kodu|dogrulama kodu|bestätigungscode/i;
               const pageCode=words.test(document.body?.innerText||'')
                 || /\/(?:verification|verify|confirm|otp|code)(?:[/?#]|$)/i.test(location.href);
               return nodes.flatMap((el,i)=>{
@@ -1205,7 +1207,7 @@ class AccountFlowManager:
                 const label=[el.name,el.id,el.getAttribute('aria-label'),el.placeholder,
                   ...[...(el.labels||[])].map(x=>x.innerText)].join(' ');
                 if(/postal|postcode|zip|country|phone number/i.test(label)) return [];
-                const explicit=el.autocomplete==='one-time-code'||/otp|verification.?code|security.?code|passcode|one.?time.?(?:password|code)/i.test(label);
+                const explicit=el.autocomplete==='one-time-code'||/otp|(?:verification|authentication|security).?code|passcode|one.?time.?(?:password|code)/i.test(label);
                 // SuccessFactors masks its mailed passcode: type=password counts
                 // only when the box names itself a code.
                 if(el.type==='password' && !explicit) return [];
@@ -1272,11 +1274,16 @@ class AccountFlowManager:
             try:
                 owner = boxes[0].locator('xpath=ancestor::*[self::form or @role="dialog"][1]')
                 if owner.count() and owner.locator('input:visible:not([type="hidden"]):not([type="submit"]):not([type="button"])').count() == len(boxes):
-                    candidate = owner.get_by_role('button', name=re.compile(
-                        r"^\s*(?:continue|submit|next)\s*$", re.I,
-                    ))
-                    if candidate.count() == 1:
-                        submit = candidate
+                    # Inside a container holding nothing but the code, its
+                    # sign-in button sends the code (BVI: "Log in").
+                    for role in ('button', 'link'):
+                        candidate = owner.get_by_role(role, name=re.compile(
+                            r"^\s*(?:continue|submit|next|log\s*in|sign\s*in|anmelden|einloggen"
+                            r"|weiter|giri[sş]\s+yap|devam|se\s+connecter|iniciar\s+sesi[oó]n)\s*$", re.I,
+                        ))
+                        if candidate.count() == 1:
+                            submit = candidate
+                            break
             except Exception as exc:
                 obs.swallowed(exc, "verification.submit_scope")
         if submit is not None:
@@ -1325,15 +1332,48 @@ class AccountFlowManager:
                 return False
             self._verification_attempts.add(attempt_key)
             print(f"      -> e-posta doğrulama kodu gelen kutusunda aranıyor (≤{int(timeout_seconds)}s)")
-            resolved = self._clear_verification_step(
-                self._code_since(since),
-                timeout_seconds=timeout_seconds,
+            code = fetch_verification_code(
+                self._code_senders(), since=self._code_since(since), timeout_seconds=timeout_seconds,
             )
+            if not code and self._resend_code_once():
+                code = fetch_verification_code(
+                    self._code_senders(), since=time.time() - 30, timeout_seconds=timeout_seconds,
+                )
+            resolved = bool(code) and self._clear_verification_step(since, code=code)
             if resolved:
                 self._last_code_accepted_at = time.time()
                 self._verification_attempts.discard(attempt_key)
             return resolved
         return self._open_mailed_verification_link(since, timeout_seconds=timeout_seconds)
+
+    def _resend_code_once(self) -> bool:
+        """Ask the portal for another code -- once per portal, and only after
+        the mailbox stayed empty for a full wait. A resend kills the code
+        already on its way (BVI mailed two in nine seconds)."""
+        portal = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        if not portal or portal in self._codes_resent:
+            return False
+        from .action_words import RESEND_CODE_WORDS
+
+        try:
+            control = find_clickable(self.page, tuple(
+                re.escape(word).replace(r"\ ", r"\s+") for word in RESEND_CODE_WORDS
+            ))
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "verification.resend_scan")
+            control = None
+        if control is None:
+            return False
+        self._codes_resent.add(portal)
+        try:
+            safe_click(control, timeout=5_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "verification.resend_click")
+            return False
+        print("      -> kod gelmedi; 'kodu yeniden gönder' bir kez basıldı")
+        obs.event("account.email_code_resent", portal=portal)
+        self.page.wait_for_timeout(1_200)
+        return True
 
     def _verification_since(self) -> float:
         return self._account_created_at or (time.time() - self.VERIFICATION_LOOKBACK)

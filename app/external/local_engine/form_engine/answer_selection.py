@@ -12,6 +12,7 @@ from ..ai.form_agent_v2 import (
 )
 from ..ai.semantic_guard import plan_from_profile_object
 from ..exceptions import ManualCheckpoint
+from ..manual_security import is_one_time_code_field
 from ..models import DetectedField
 from ..utils import canonical_gender, find_option, normalize_text, stable_hash
 
@@ -144,6 +145,20 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     chosen: tuple[DetectedField, str] | None = None
     chosen_from_ai = False
     chosen_meta: dict[str, Any] = {"source": "UNKNOWN", "intent": ""}
+
+    # A one-time code comes from the mailbox (account_flow), never from the
+    # profile, a policy or a model: an invented code is a failed login on the
+    # applicant's real account. The checkpoint routes to the mail reader.
+    if is_one_time_code_field(field.label, field.context_text):
+        where = f"{field.label} {field.context_text[:1500]}"
+        texted = re.search(r"\bsms\b|text message|phone|telefon|mobil", where, re.I)
+        mailed = re.search(r"e-?mail|@|posta|courriel|postfach|inbox", where, re.I)
+        print(f"      [FORM-AGENT] tek kullanımlık kod kutusu cevaplanmaz, mailden okunur: {field.label[:80]}")
+        raise ManualCheckpoint(
+            f"Doğrulama kodu kutusu: {field.label}",
+            code="two_factor" if texted and not mailed else "email_verification",
+            recoverable=False,
+        )
 
     # V67 PROFILE-FIRST FIREWALL.  Authoritative identity/contact fields
     # are resolved from the local profile BEFORE any legal policy or LLM
