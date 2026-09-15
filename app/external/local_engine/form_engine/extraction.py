@@ -895,12 +895,14 @@ class FieldExtractionMixin(FormEngineConstants):
                 apply_entry_alternation,
                 application_send_alternation,
                 final_alternation,
+                sign_in_alternation,
             )
             rows = self._scope.evaluate(
                 deep_script(_browser_script("extract_fields.js").strip().rstrip(";")),
                 {
                     "sends": application_send_alternation(),
                     "finals": final_alternation() + "|" + apply_entry_alternation(),
+                    "signin": sign_in_alternation(),
                 },
             )
 

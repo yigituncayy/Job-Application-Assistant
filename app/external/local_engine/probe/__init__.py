@@ -8,6 +8,7 @@ One question per module:
 * :mod:`surface`    - is a form open / mixed with registration / already owned
 * :mod:`starter`    - which control opens an application, and which must not
 * :mod:`form_action` - which control moves the FILLED form forward, by structure
+* :mod:`lazy_regions` - load the frames that wait to be scrolled to (Teamtailor)
 * :mod:`text`       - what the page actually says, shadow roots included
 
 Import the function, not the module, at the call site.  These are pure

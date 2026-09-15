@@ -553,6 +553,10 @@ class ATSAdapter(ABC):
                 r"^(?:nur )?(?:essentielle|essenzielle|notwendige|erforderliche|technisch notwendige) cookies"
                 r"(?: akzeptieren| zulassen| erlauben| verwenden)?$",
                 r"^(?:accept|allow|use) (?:only )?(?:essential|necessary|required) cookies(?: only)?$",
+                # Teamtailor: "Rechazar cookies innecesarias" / "Reject unnecessary
+                # cookies". Unmatched, the banner stayed over "Enviar solicitud".
+                r"^(?:reject|decline) (?:all )?(?:unnecessary|non[- ]essential|optional) cookies$",
+                r"^rechazar (?:las )?cookies (?:innecesarias|no necesarias|opcionales)$",
                 r"^odrzu[cć] wszystkie$", r"^alleen noodzakelijke cookies$", r"^alles weigeren$",
                 # Danish / Swedish / Norwegian / Finnish
                 r"^afvis alle ikke[- ]n[oø]dvendige cookies$", r"^afvis alle$", r"^kun n[oø]dvendige cookies$",

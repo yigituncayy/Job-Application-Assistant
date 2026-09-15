@@ -125,6 +125,14 @@
               const sendsAlt = (typeof vocab === 'object' && vocab && vocab.sends) || '';
               const sendsApplicationRx = sendsAlt ? new RegExp('\\b(?:' + sendsAlt + ')\\b', 'i') : null;
               const sendsApplicationText = value => Boolean(sendsApplicationRx) && sendsApplicationRx.test(plain(value));
+              // A block whose own button only SIGNS IN is a login box in any
+              // language (action_words.SIGN_IN_WORDS, whole label). badRootRx
+              // knew English only: Teamtailor's employee box "¿Ya trabajas en
+              // Orbital?" + "Iniciar sesión" took the applicant's e-mail.
+              const signInAlt = (typeof vocab === 'object' && vocab && vocab.signin) || '';
+              const signInRx = signInAlt ? new RegExp('^(?:' + signInAlt + ')$', 'i') : null;
+              const signsIn = region => Boolean(signInRx) && [...region.querySelectorAll('button,input[type="submit"],[role="button"]')]
+                .some(action => signInRx.test(plain(action.innerText || action.value || action.getAttribute('aria-label') || '')));
               const scoreRoot = root => {
                 const controls = [...root.querySelectorAll(controlSelector)].filter(rawVisible);
                 if (!controls.length) return -999;
@@ -144,7 +152,7 @@
                 if (applicationWords) score += 18;
                 if (submitAction || sendsApplication) score += 32;
                 if (controls.some(node => node.matches('input[type="tel"]') || /phone|mobile|telephone/i.test([node.name,node.id,node.getAttribute('autocomplete'),node.getAttribute('aria-label')].join(' ')))) score += 8;
-                if (badRootRx.test(text) && !sendsApplication) score -= 55;
+                if ((badRootRx.test(text) || signsIn(root)) && !sendsApplication) score -= 55;
                 if (root.closest('footer,[role="contentinfo"]')) score -= 100;
                 // A PASSWORD BOX INSIDE AN APPLICATION IS NOT A LOGIN FORM.
                 //
@@ -195,7 +203,7 @@
                   || !!owner.querySelector('input[type="file"]')
                   || [...owner.querySelectorAll('button,input[type="submit"],[role="button"]')]
                     .some(action => sendsApplicationText(action.innerText || action.value || action.getAttribute('aria-label') || ''));
-                return badRootRx.test(text) && !strong;
+                return (badRootRx.test(text) || signsIn(owner)) && !strong;
               };
               const visible = node => rawVisible(node)
                 && (!applicationRoot || applicationRoot.contains(node))
