@@ -504,6 +504,39 @@ _EMAIL_RE = _marker_pattern(EMAIL_MARKERS)
 _TWO_FACTOR_RE = _marker_pattern(TWO_FACTOR_MARKERS)
 _STRONG_CAPTCHA_RE = _marker_pattern(STRONG_CAPTCHA_MARKERS)
 
+#: A CODE PAGE NAMES THE MAILBOX IT WROTE TO.
+#:
+#: BVI (Salesforce): "Enter authentication code", a 6-digit code sent to
+#: y***@gmail.com. No marker above says that, and normalize_text drops the
+#: asterisks, so the page was read as an ordinary form: its code box went to
+#: the model, which typed 123456. The masked address -- or a plain one next to
+#: a past-tense "sent" -- beside the word code is the mail-code shape in any
+#: language. Read from raw text.
+_MASKED_EMAIL_RE = re.compile(r"[\w.+-]{0,4}\*{2,}[\w.*+-]*@[\w*-]+(?:\.[\w*-]+)+")
+_PLAIN_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_CODE_WORD_RE = re.compile(
+    r"(?<![\w])(?:code|passcode|pin|kod|kodu|codice|c[oó]digo|verificatiecode)(?![\w])", re.I
+)
+_SENT_WORD_RE = re.compile(
+    r"(?:\b(?:have|has|'ve|was|were|just)\s+(?:been\s+)?sent\b|\bwe\s+sent\b|\bsent\s+(?:a|an|the|you)\b"
+    r"|gesendet|geschickt|envoy[ée]|inviato|enviado|verzonden|verstuurd|g[öo]nderdik|g[öo]nderildi)",
+    re.I,
+)
+
+
+def _mailed_code_page(text: str) -> bool:
+    raw = str(text or "")
+    for match in _MASKED_EMAIL_RE.finditer(raw):
+        if _CODE_WORD_RE.search(raw[max(0, match.start() - 220):match.end() + 220]):
+            return True
+    # An unmasked address is on every contact footer: only "sent a code to
+    # <address>" in one sentence counts.
+    for match in _PLAIN_EMAIL_RE.finditer(raw):
+        lead = raw[max(0, match.start() - 140):match.start()]
+        if _CODE_WORD_RE.search(lead) and _SENT_WORD_RE.search(lead):
+            return True
+    return False
+
 
 def classify_security_challenge_text(text: str, *, active_captcha: bool = False) -> str | None:
     """Classify an actual blocking security challenge.
@@ -514,7 +547,7 @@ def classify_security_challenge_text(text: str, *, active_captcha: bool = False)
     """
     normalized = normalize_text(text)
 
-    if _EMAIL_RE.search(normalized):
+    if _EMAIL_RE.search(normalized) or _mailed_code_page(text):
         return "email_verification"
     if _TWO_FACTOR_RE.search(normalized):
         return "two_factor"

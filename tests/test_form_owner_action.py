@@ -22,3 +22,5 @@ def test_controls_that_never_move_a_form_forward_are_refused():
     assert refuse_reason("Zurück", tag="button") == "back"
     assert refuse_reason("Paste resume", tag="button") == "auxiliary"
     assert refuse_reason("Sign Out", tag="a") in {"session_exit", "navigation_link"}
+    # BVI code page: "Resend code" was pressed as the step's Next.
+    assert refuse_reason("Resend code", tag="button") == "resend_code"

@@ -408,9 +408,32 @@ def forward_alternation() -> str:
     return _alternation(NEXT_WORDS + SUBMIT_WORDS + WEAK_FINAL_WORDS)
 
 
+#: ASKING FOR ANOTHER CODE IS NEVER THE WAY FORWARD.
+#:
+#: BVI's Salesforce portal mailed a code and showed "Authentication code",
+#: "Log in" and "Resend code". "Log in" was refused as a login button, so the
+#: form's only surviving control was "Resend code": it was pressed as the step's
+#: Next, a second mail went out and the first code died. The account flow may
+#: press it once, after the mailbox stayed empty -- nothing else may.
+RESEND_CODE_WORDS: tuple[str, ...] = (
+    "resend", "re-send", "send again", "send code again", "send a new code",
+    "send new code", "request a new code", "request new code", "get a new code",
+    "get new code", "didn't receive", "didnt receive", "did not receive",
+    "erneut senden", "code erneut", "neuen code", "renvoyer", "reenviar",
+    "volver a enviar", "reinvia", "invia di nuovo", "opnieuw verzenden",
+    "opnieuw versturen", "tekrar gönder", "tekrar gonder", "yeniden gönder",
+    "yeniden gonder",
+)
+
+
+def is_resend_code(label: str) -> bool:
+    probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
+    return bool(probe) and any(word in probe for word in RESEND_CODE_WORDS)
+
+
 def decoy_alternation() -> str:
     """Substring alternation: these are vetoes, so a partial hit is enough."""
-    return _alternation(DECOY_ACTION_WORDS)
+    return _alternation(DECOY_ACTION_WORDS + RESEND_CODE_WORDS)
 
 
 def decoy_regexes() -> tuple[str, ...]:
@@ -426,7 +449,9 @@ def decoy_regexes() -> tuple[str, ...]:
         for word in sorted(set(DECOY_ACTION_WORDS))
     # A sign-out carries no send exemption: no label that ends the session
     # also sends the application. See SESSION_EXIT_WORDS.
-    ) + session_exit_regexes()
+    ) + session_exit_regexes() + tuple(
+        re.escape(word).replace(r"\ ", r"\s+") for word in sorted(set(RESEND_CODE_WORDS))
+    )
 
 
 #: THE SAME WORDS, ON THE ONE PAGE WHERE THEY ARE THE WAY IN.
@@ -501,7 +526,7 @@ def is_decoy(label: str) -> bool:
     probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
     # Asked before the send exemption: nothing that signs the applicant out is
     # worth clicking, whatever else its label claims.
-    if is_session_exit(probe):
+    if is_session_exit(probe) or is_resend_code(probe):
         return True
     if is_third_party_apply(probe):
         return True

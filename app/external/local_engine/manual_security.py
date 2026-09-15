@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 
 from .utils import timed_console_input
@@ -22,6 +23,46 @@ SECURITY_CHECKPOINT_CODES = frozenset({
 #: The checkpoints the applicant's own mailbox can clear: the portal mailed a
 #: code or a link, and the engine reads that mailbox.
 EMAIL_VERIFICATION_CODES = frozenset({"email_verification", "account_email_verification"})
+
+#: A ONE-TIME CODE IS READ, NEVER ANSWERED.
+#:
+#: BVI's "Authentication code" box reached the form engine as a question and a
+#: model typed 123456 into it. A made-up code is a failed login attempt on the
+#: applicant's real account. The box's own name decides; a bare "Code" counts
+#: only when the page around it says a code was sent. Postal, dial, promo,
+#: reference codes are not secrets.
+_ONE_TIME_CODE_LABEL = re.compile(
+    r"\b(?:otp|passcode|one[\s-]?time[\s-]?(?:code|password|pin|passcode)"
+    r"|(?:verification|verify|authentication|auth|security|confirmation|login|log[\s-]?in"
+    r"|sign[\s-]?in|registration|access|sms|e-?mail)[\s-]?(?:code|pin)"
+    r"|einmal(?:code|passwort|kennwort)|best[aä]tigungscode|verifizierungscode|sicherheitscode"
+    r"|anmeldecode|code\s+de\s+(?:v[ée]rification|confirmation|s[ée]curit[ée])"
+    r"|c[oó]digo\s+de\s+(?:verificaci[oó]n|seguridad|confirmaci[oó]n)|codice\s+di\s+verifica"
+    r"|verificatiecode|beveiligingscode|do[gğ]rulama\s+kodu|onay\s+kodu)\b",
+    re.I,
+)
+_BARE_CODE_LABEL = re.compile(r"^\s*(?:enter\s+(?:the\s+)?)?(?:code|kod|kodu|pin)\s*\*?\s*$", re.I)
+_NOT_A_SECRET = re.compile(
+    r"postal|post\s*code|zip|country|dial|phone|area|promo|discount|coupon|voucher|referral"
+    r"|reference|job|vacancy|tax|sort|invit|posta\s+kodu|postleitzahl|plz",
+    re.I,
+)
+_CODE_SENT_CONTEXT = re.compile(
+    r"code.{0,80}(?:sent|gesendet|geschickt|envoy|inviato|enviado|verzonden|g[öo]nder)"
+    r"|(?:sent|gesendet|geschickt|envoy|inviato|enviado|verzonden|g[öo]nder).{0,80}code"
+    r"|\*{2,}[^\s@]*@",
+    re.I | re.S,
+)
+
+
+def is_one_time_code_field(label: str, context: str = "") -> bool:
+    """Is this control where a mailed/texted one-time code is typed?"""
+    name = " ".join(str(label or "").split())
+    if not name or _NOT_A_SECRET.search(name):
+        return False
+    if _ONE_TIME_CODE_LABEL.search(name):
+        return True
+    return bool(_BARE_CODE_LABEL.match(name) and _CODE_SENT_CONTEXT.search(str(context or "")[:1500]))
 
 
 class _AutoCleared(Exception):

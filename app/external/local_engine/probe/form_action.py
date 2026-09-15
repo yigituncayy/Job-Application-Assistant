@@ -198,6 +198,8 @@ def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", s
         return "navigation_link"
     if aw.is_session_exit(label):
         return "session_exit"
+    if aw.is_resend_code(label):
+        return "resend_code"
     if aw.is_third_party_apply(label):
         return "third_party_channel"
     if aw.is_completed_state(label):
