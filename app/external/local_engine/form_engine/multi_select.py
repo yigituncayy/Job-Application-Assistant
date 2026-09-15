@@ -22,6 +22,7 @@ done only when EVERY answer is a chip.
 """
 from __future__ import annotations
 
+import re
 import time
 
 from .... import obs
@@ -151,7 +152,7 @@ class MultiSelectMixin(FormEngineConstants):
         options = list(field.options or [])
         # A part the list never offered cannot be a chip; the writer skipped it.
         wanted = [
-            item for item in split_multi_answer(expected)
+            item for item in self._split_listed_answer(split_multi_answer(expected), options)
             if not options or find_option(item, options) or self._chip_holds(chips, item)
         ]
         return bool(wanted) and all(
@@ -217,6 +218,60 @@ class MultiSelectMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_type_multi_select_term.read")
             return True
 
+    @staticmethod
+    def _split_listed_answer(wanted: list[str], options: list[str]) -> list[str]:
+        """A prose list is several answers, when the list offers each part.
+
+        The model wrote careers-page.com Languages as "Turkish (Native),
+        English (C1), German (A2)" -- one part, no ``||`` -- and it was typed
+        whole into the search box. An option that itself holds a comma
+        ("Catalan; Valencian", "Antiguan, Barbudan (...)") is kept whole: the
+        split is used only when the whole text is not an option and at least
+        two of its parts are.
+        """
+        if len(wanted) != 1 or not options:
+            return wanted
+        whole = wanted[0]
+        if any(normalize_text(whole) == normalize_text(option) for option in options):
+            return wanted
+        parts = [p.strip() for p in re.split(r"[,;\n]+|\s+(?:and|und|et|y|ve)\s+", whole) if p.strip()]
+        listed = [p for p in parts if find_option(p, options)]
+        return listed if len(listed) >= 2 else wanted
+
+    def _multi_select_open(self, target: Locator) -> bool:
+        try:
+            return bool(target.evaluate(
+                "el => el.closest('[aria-expanded]')?.getAttribute('aria-expanded') === 'true'"
+                " || Boolean(el.closest('.select2-container--open,.chosen-with-drop,"
+                ".selectize-control .dropdown-active,.ts-wrapper.dropdown-active,.choices.is-open'))"
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_multi_select_open")
+            return False
+
+    def _close_multi_select_menu(self, target: Locator) -> None:
+        """Close THIS widget's list, and only if it is open.
+
+        A blind page Escape is not a close on select2: its inline search box
+        runs a query on every key-up, so Escape on a CLOSED multi-select opened
+        it again (measured on careers-page.com: locator Escape 2 -> 0 open,
+        the page Escape after it 0 -> 2). The list stayed over the next fields.
+        """
+        for _ in range(2):
+            if not self._multi_select_open(target):
+                return
+            try:
+                target.press("Escape", timeout=900)
+                self.page.wait_for_timeout(200)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_close_multi_select_menu")
+                return
+        if self._multi_select_open(target):
+            try:
+                target.evaluate("el => el.blur()")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_close_multi_select_menu.blur")
+
     def _leave_multi_select_box_empty(self, target: Locator) -> None:
         try:
             if str(target.input_value(timeout=600) or ""):
@@ -268,6 +323,7 @@ class MultiSelectMixin(FormEngineConstants):
         options = list(field.options or [])
         if not options and not is_select:
             options = list(self._discover_live_options(field) or [])
+        wanted = self._split_listed_answer(wanted, options)
         chips = self._multi_select_chips(target)
 
         if is_select:
@@ -291,7 +347,7 @@ class MultiSelectMixin(FormEngineConstants):
                 if not self._add_multi_select_item(target, field, row or item):
                     print(f"      [MULTI-SELECT] {field.label[:50]}: eklenemedi: {(row or item)[:40]}")
                 chips = self._multi_select_chips(target)
-            self._close_open_menu()
+            self._close_multi_select_menu(target)
 
         chips = self._multi_select_chips(target)
         expected = [

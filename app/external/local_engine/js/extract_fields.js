@@ -529,6 +529,19 @@
                   return placeholderName;
                 }
 
+                // A BARE CONSENT BOX IS NAMED BY THE SENTENCE BESIDE IT.
+                // careers-page.com: <div><input type=checkbox
+                // name=terms_and_condition> <span>Concordo com a termos e
+                // condições & política de privacidade</span></div> -- no
+                // <label>, so geometry named it after the question above it,
+                // "Languages:". Only a sentence counts: a short caption beside
+                // a box is one option of a checkbox group, not its question.
+                if (node.matches?.('input[type="checkbox"]') && node.parentElement
+                    && ownedControlCount(node.parentElement) <= 1) {
+                  const sentence = usableLabelText(node.parentElement.innerText);
+                  if (sentence && sentence.length >= 25) return sentence;
+                }
+
                 // A .field/.input wrapper may actually contain an entire form
                 // section. Its first label belongs to the first control, not to
                 // every descendant. Only borrow a container label when the
@@ -1779,6 +1792,37 @@
                 // needs the same surrogate before it can be dropped.
                 const styledChoice = type === 'checkbox' && choiceVisible(node);
                 if (!visible(node) && type !== 'file' && !hiddenNativeSelect && !styledChoice) continue;
+                // A SEARCH BOX INSIDE A SELECT WIDGET IS THAT WIDGET'S SELECT.
+                // select2/chosen/selectize/tom-select draw a MULTI-select as
+                // chips plus an <input type=search role=searchbox> -- no
+                // combobox role on the input, the hidden <select multiple> two
+                // levels away. Read as text, careers-page.com "Languages" got
+                // one pasted "Turkish (Native), English (C1), German (A2)" and
+                // "No results found" instead of three chips. The single-choice
+                // select2 kept working only because its span carries
+                // role=combobox.
+                const selectBehindWidget = el => {
+                  if (!el) return null;
+                  const host = el.closest?.('.select2-container,.chosen-container,.selectize-control,.ts-wrapper,.choices');
+                  if (!host) return null;
+                  const inside = host.querySelector?.('select');
+                  if (inside) return inside;
+                  const rendered = host.querySelector?.('[id^="select2-"][id$="-container"]');
+                  const byId = rendered ? document.getElementById(rendered.id.replace(/^select2-/, '').replace(/-container$/, '')) : null;
+                  if (byId?.tagName === 'SELECT') return byId;
+                  if (/_chosen$/.test(host.id || '')) {
+                    const chosen = document.getElementById(host.id.replace(/_chosen$/, ''));
+                    if (chosen?.tagName === 'SELECT') return chosen;
+                  }
+                  let prev = host.previousElementSibling;
+                  for (let i = 0; prev && i < 3; i++, prev = prev.previousElementSibling) {
+                    if (prev.tagName === 'SELECT') return prev;
+                  }
+                  return null;
+                };
+                // Only a search INPUT is re-typed as the widget; the single
+                // select2's span already says role=combobox.
+                const widgetSelect = node.tagName === 'INPUT' ? selectBehindWidget(node) : null;
                 // A SURROGATE INHERITS THE NAME AND THE OBLIGATION OF THE
                 // CONTROL IT REPLACES.
                 //
@@ -1805,7 +1849,12 @@
                 // widget paints that class on the BUTTON itself -- so the
                 // container is the button, holding neither the label nor the
                 // native control. The field's own block holds both.
-                const labelScope = backingNative ? ownBlockFor(backingNative) : container;
+                // The select behind a search-box widget names it the same way:
+                // once chips fill the box its placeholder is gone, and read by
+                // geometry "Languages" became the upload above it ("Escolher
+                // ficheiro") -- a new field after every chip.
+                const labelCarrier = backingNative || widgetSelect;
+                const labelScope = labelCarrier ? ownBlockFor(labelCarrier) : container;
                 // A role-less listbox trigger: its <label for> names the hidden
                 // value carrier, not the painted span. Read by geometry, the
                 // right-hand column took its neighbour's rows as a label.
@@ -1816,8 +1865,8 @@
                     ? document.querySelector(`label[for="${CSS.escape(carrier.name)}"]`) : null;
                   return owned ? clean(owned.textContent) : '';
                 })() : '';
-                const label = backingNative
-                  ? (labelFor(backingNative, labelScope) || labelFor(node, container))
+                const label = labelCarrier
+                  ? (labelFor(labelCarrier, labelScope) || labelFor(node, container))
                   : (carrierLabel || labelFor(node, container));
                 const containerText = clean(container?.innerText);
                 const preliminaryError = errorFor(node, container);
@@ -1930,7 +1979,7 @@
                 else if (type === 'file') kind = 'file';
                 else if (node.tagName === 'TEXTAREA' || norm(node.getAttribute('contenteditable')) === 'true' || role === 'textbox') kind = 'textarea';
                 else if (node.tagName === 'SELECT') kind = 'select';
-                else if (role === 'combobox' || hasListbox || listRows.length || siblingSelect || comboWidget) kind = 'combobox';
+                else if (role === 'combobox' || hasListbox || listRows.length || siblingSelect || widgetSelect || comboWidget) kind = 'combobox';
                 else if (type === 'checkbox' || role === 'checkbox') kind = 'checkbox';
 
                 // Strong DOM/semantic types MUST win before every numeric
@@ -2020,10 +2069,17 @@
                   // placeholder "Berufsfeld auswählen"; read as a value, the
                   // fill skipped it, coverage passed, and only the DOM hard
                   // gate stopped the finished form. Its options were [] too.
-                  const mirrored = siblingSelect || (el=>{const host=el?.closest?.('.select2-container,.chosen-container');if(!host)return null;const r=host.querySelector?.('[id^="select2-"][id$="-container"]');const byId=r?document.getElementById(r.id.replace(/^select2-/,'').replace(/-container$/,'')):null;if(byId?.tagName==='SELECT')return byId;if(/_chosen$/.test(host.id||'')){const c=document.getElementById(host.id.replace(/_chosen$/,''));if(c?.tagName==='SELECT')return c;}let p=host.previousElementSibling;for(let i=0;p&&i<3;i++,p=p.previousElementSibling){if(p.tagName==='SELECT')return p;}return null;})(node);
+                  const mirrored = siblingSelect || selectBehindWidget(node);
                   if (mirrored) {
                     const picked = mirrored.options[mirrored.selectedIndex];
                     value = picked && clean(picked.value) && !isPlaceholder(picked.text) ? clean(picked.text) : '';
+                    // A multi-select's answer is every chip, in the engine's
+                    // own A||B form -- not the first selected option.
+                    if (mirrored.multiple) {
+                      value = [...mirrored.selectedOptions]
+                        .filter(option => clean(option.value) && !isPlaceholder(option.text))
+                        .map(option => clean(option.text)).join('||');
+                    }
                     options = [...mirrored.options]
                       .filter(option => clean(option.value) && !option.disabled && !isPlaceholder(option.text))
                       .map(option => clean(option.text));
@@ -2099,8 +2155,8 @@
                   label,
                   options,
                   required: requiredFor(node, label, container, preliminaryError)
-                    || (Boolean(backingNative)
-                        && requiredFor(backingNative, label, labelScope, preliminaryError)),
+                    || (Boolean(labelCarrier)
+                        && requiredFor(labelCarrier, label, labelScope, preliminaryError)),
                   value,
                   valid,
                   error,
@@ -2121,7 +2177,7 @@
                   // page's own loading state, not a choice anyone made.
                   default_selection: defaultSelection,
                   multiple: (kind === 'combobox' || kind === 'select')
-                    && (multiSelectFor(node) || multiSelectFor(backingNative)),
+                    && (multiSelectFor(node) || multiSelectFor(backingNative) || multiSelectFor(widgetSelect)),
                   // What the control will actually take. A cover letter ships
                   // as .docx and join.com's dropzone declares accept=".pdf";
                   // without this the engine only learns that after the upload
