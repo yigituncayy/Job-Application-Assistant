@@ -21,6 +21,7 @@ from .intent_legal import (
     _asks_work_authorization,
     _own_high_confidence_intent,
     asks_self_identification,
+    asks_work_without_sponsorship,
 )
 from .option_matching import (
     _is_job_location_preference,
@@ -417,6 +418,8 @@ def _classify_intent(
     # sponsorship fact whose Yes would claim that passport.
     if asks_citizenship_requirement(text):
         return "CITIZENSHIP_REQUIREMENT"
+    if asks_work_without_sponsorship(own):
+        return "WORK_AUTHORIZATION"
     if _asks_whether_a_permit_is_needed(text):
         return "VISA_SPONSORSHIP"
 

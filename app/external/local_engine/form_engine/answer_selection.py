@@ -71,6 +71,24 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
             expected = str((plan or {}).get("value") or "").strip()
             if expected and is_affirmative_answer(expected) and normalize_text(expected) != normalize_text(answer):
                 return "no permit needed, when sponsorship is required"
+    # And the claim itself: "Are you eligible to work in Canada without
+    # sponsorship?" -> Yes came out of verified memory rows the misread
+    # sponsorship policy had written. Whatever wrote it, a Yes the
+    # right-to-work policy answers No is a right he does not hold.
+    if is_affirmative_answer(answer):
+        intent = classify_intent(
+            label, context, kind=field.kind, options=list(field.options or []),
+        )
+        if intent == "WORK_AUTHORIZATION":
+            plan = plan_from_profile_object(
+                intent, options=list(field.options or []),
+                profile=engine.answer_engine.profile, job=engine.job,
+                required=field.required, question=label,
+                profile_data=dict(engine.profile_data or {}), kind=field.kind,
+            )
+            expected = str((plan or {}).get("value") or "").strip()
+            if expected and not is_affirmative_answer(expected):
+                return "a right to work the applicant does not hold"
     return ""
 
 
