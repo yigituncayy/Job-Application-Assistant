@@ -457,6 +457,27 @@ def _asks_whether_a_permit_is_needed(text: str) -> bool:
     )
 
 
+#: "Are you eligible to work in Canada WITHOUT sponsorship?" asks whether the
+#: applicant already holds the right to work, and Yes claims it. The sentence
+#: names the sponsorship noun (often a need verb too: "without requiring visa
+#: sponsorship"), so the sponsorship rule owned it and wrote that rule's Yes --
+#: Kyndryl and Moneris (Canada) forms said he needs no sponsorship.
+_WITHOUT_PERMIT_RX = re.compile(
+    r"\b(?:without|with no|not requiring|no need (?:for|of))(?: \w+){0,4}? "
+    r"(?:sponsor\w*|visa|work permit|immigration)\b"
+)
+
+
+def asks_work_without_sponsorship(text: str) -> bool:
+    """True for "can you work here without sponsorship" (a right-to-work claim)."""
+    probe = normalize_text(text)
+    if not probe or not _WITHOUT_PERMIT_RX.search(probe):
+        return False
+    # "Will you require sponsorship? (If you can work without it, say No)"
+    # still asks the need: read what is left once the phrase is gone.
+    return not _asks_whether_a_permit_is_needed(_WITHOUT_PERMIT_RX.sub(" ", probe))
+
+
 # Canada's employment-equity survey (and its French twin) names groups the
 # American EEO words never say. These words also turn up in professional
 # questions ("experience with Indigenous communities", "supporting LGBTQ+
@@ -528,6 +549,8 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     # answered its Yes. Yes there means an EU passport. Read first.
     if asks_citizenship_requirement(own):
         return "CITIZENSHIP_REQUIREMENT"
+    if asks_work_without_sponsorship(own):
+        return "WORK_AUTHORIZATION"
     if _asks_whether_a_permit_is_needed(own):
         return "VISA_SPONSORSHIP"
     if has("citizenship employment eligibility", "employment eligibility",
