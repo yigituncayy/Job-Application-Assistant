@@ -593,8 +593,29 @@ class FieldAgentMixin(FormEngineConstants):
         # must NEVER inherit policy intent from neighboring wrapper text.
         # Teamtailor exposed Visa Sponsorship in the same section as First Name
         # and the old policy-first order wrote ``Yes`` into name/email fields.
-        if self._semantic_profile_kind(field):
+        profile_kind = self._semantic_profile_kind(field)
+        if profile_kind and profile_kind not in {"gender", "sex"}:
             return None
+        if profile_kind:
+            # The label says gender; only gender ROWS make it the profile's.
+            # choose_answer already lifts the lock for "Is your gender identity
+            # the same as...?" (Yes/No); here it stayed, so Capgemini's "I give
+            # my explicit consent ... information about my gender" (No/Yes)
+            # got no policy at all, the profile's "Male" was refused by the
+            # guard, and the model answered the consent "No" -- which keeps
+            # "How do you identify?" disabled.
+            from ..utils import canonical_gender
+
+            gender_field = field
+            if field.kind in STRUCTURED_KINDS and not field.options:
+                try:
+                    gender_field = self._agent_prepare_field(field)
+                except Exception:
+                    gender_field = field
+            rows = list(gender_field.options or [])
+            if not rows or any(canonical_gender(row) in {"male", "female"} for row in rows):
+                return None
+            field = gender_field
 
         # V70: policy decisions for custom selects/radios need the REAL choices.
         # This is especially important for required Gender fields where the only

@@ -113,6 +113,7 @@ class ATSAdapter(ABC):
         self.account_flow = AccountFlowManager(
             page, profile, config, self.credential_vault
         )
+        self.account_flow.question_filler = lambda: self.form.fill_visible_form()
         self.success_detector = SubmissionSuccessDetector()
         self._last_success_evidence = SuccessEvidence()
         self._submission_attempted = False
