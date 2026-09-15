@@ -1224,7 +1224,14 @@ class AccountFlowManager:
     def _code_senders(self) -> list[str]:
         host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
         parts = [piece for piece in host.split(".") if piece not in {"www", "portal", "com", "org", "net", "io"}]
-        return [s for s in [host, ".".join(host.split(".")[-2:])] + parts[:1] if s]
+        # A hosted portal mails from the employer's own domain: mybvi.my.
+        # salesforce-sites.com wrote from mybviportal@bvimedical.com. The
+        # brand without its "my"/"careers" prefix is what the sender carries.
+        generic = r"(?:my|careers?|jobs?|apply|join|recruit(?:ing)?|karriere)"
+        named = [piece for piece in parts if not re.fullmatch(generic, piece)]
+        brand = re.sub(rf"^{generic}[-_]?", "", named[0]) if named else ""
+        extra = [brand] if len(brand) >= 3 and brand not in parts[:1] else []
+        return [s for s in [host, ".".join(host.split(".")[-2:])] + parts[:1] + extra if s]
 
     def _clear_verification_step(
         self, since: float, *, timeout_seconds: float = 90.0, code: str = "",
@@ -1274,16 +1281,25 @@ class AccountFlowManager:
             try:
                 owner = boxes[0].locator('xpath=ancestor::*[self::form or @role="dialog"][1]')
                 if owner.count() and owner.locator('input:visible:not([type="hidden"]):not([type="submit"]):not([type="button"])').count() == len(boxes):
-                    # Inside a container holding nothing but the code, its
-                    # sign-in button sends the code (BVI: "Log in").
-                    for role in ('button', 'link'):
-                        candidate = owner.get_by_role(role, name=re.compile(
-                            r"^\s*(?:continue|submit|next|log\s*in|sign\s*in|anmelden|einloggen"
-                            r"|weiter|giri[sş]\s+yap|devam|se\s+connecter|iniciar\s+sesi[oó]n)\s*$", re.I,
-                        ))
-                        if candidate.count() == 1:
-                            submit = candidate
-                            break
+                    # Inside a container holding nothing but the code, the
+                    # button that is not "Resend"/"Back" sends it, whatever it
+                    # is called (BVI pinForm: input[type=button] "Log in").
+                    from .action_words import back_alternation, is_resend_code
+
+                    selector = 'button, input[type="submit"], input[type="button"], [role="button"], a'
+                    controls = owner.locator(selector)
+                    labels = controls.evaluate_all(r"""nodes => nodes.map(el => {
+                      const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                      if(el.disabled||r.width<2||r.height<2||s.visibility==='hidden'||s.display==='none') return null;
+                      return String(el.innerText||el.value||el.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();
+                    })""")
+                    back = re.compile(r"(?<![\w])(?:" + back_alternation() + r"|cancel|abbrechen|iptal)(?![\w])", re.I)
+                    forward = [
+                        index for index, label in enumerate(labels)
+                        if label and not is_resend_code(label) and not back.search(label)
+                    ]
+                    if len(forward) == 1:
+                        submit = controls.nth(forward[0])
             except Exception as exc:
                 obs.swallowed(exc, "verification.submit_scope")
         if submit is not None:
