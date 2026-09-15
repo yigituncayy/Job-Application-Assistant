@@ -7,6 +7,7 @@ unchanged; only their address is new.
 from __future__ import annotations
 
 from .... import obs
+from ..action_words import sign_in_alternation
 from ..models import DetectedField
 from ..utils import normalize_text
 from ..utils import stable_hash
@@ -116,7 +117,7 @@ class FieldRescueMixin(FormEngineConstants):
         try:
             found = self._scope.evaluate(
                 r"""
-                ({beforeTop, beforeKey, profile}) => {
+                ({beforeTop, beforeKey, profile, signin}) => {
                   profile = profile || {};
                   const cursorNode = beforeKey
                     ? document.querySelector(`[data-eaa-field="${CSS.escape(beforeKey)}"]`)
@@ -157,7 +158,12 @@ class FieldRescueMixin(FormEngineConstants):
                     const text=norm(owner.innerText||owner.textContent||'');
                     const strong=/resume|curriculum vitae|cover letter|work experience|education|application question/.test(text)
                       || !!owner.querySelector('input[type="file"]');
-                    return /newsletter|subscribe|job alert|marketing|promotional|sign in|log in|member login/.test(text) && !strong;
+                    // Sign-in buttons in any language (action_words.SIGN_IN_WORDS):
+                    // Teamtailor's employee box has "Iniciar sesión" and took the e-mail.
+                    const signInRx=signin ? new RegExp('^(?:'+signin+')$','i') : null;
+                    const signsIn=Boolean(signInRx) && [...owner.querySelectorAll('button,input[type="submit"],[role="button"]')]
+                      .some(b=>signInRx.test(norm(b.innerText||b.value||b.getAttribute('aria-label')||'')));
+                    return (/newsletter|subscribe|job alert|marketing|promotional|sign in|log in|member login/.test(text) || signsIn) && !strong;
                   };
                   const controls=[...applicationRoot.querySelectorAll(
                     'input:not([type="hidden"]):not([type="file"]):not([type="password"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]),textarea'
@@ -360,6 +366,7 @@ class FieldRescueMixin(FormEngineConstants):
                 {
                     "beforeTop": before_top, "beforeKey": before_key or "",
                     "profile": {"first_name": first, "last_name": last, "email": email},
+                    "signin": sign_in_alternation(),
                 },
             ) or []
         except Exception:
@@ -443,7 +450,7 @@ class FieldRescueMixin(FormEngineConstants):
         try:
             rows = self._scope.evaluate(
                 r"""
-                ({beforeTop, beforeKey}) => {
+                ({beforeTop, beforeKey, signin}) => {
                   const cursorNode = beforeKey
                     ? document.querySelector(`[data-eaa-field="${CSS.escape(beforeKey)}"]`)
                     : null;
@@ -494,7 +501,12 @@ class FieldRescueMixin(FormEngineConstants):
                     const text=norm(owner.innerText||owner.textContent||'');
                     const strong=/resume|curriculum vitae|cover letter|work experience|education|application question/.test(text)
                       || !!owner.querySelector('input[type="file"]');
-                    return /newsletter|subscribe|job alert|marketing|promotional|sign in|log in|member login/.test(text) && !strong;
+                    // Sign-in buttons in any language (action_words.SIGN_IN_WORDS):
+                    // Teamtailor's employee box has "Iniciar sesión" and took the e-mail.
+                    const signInRx=signin ? new RegExp('^(?:'+signin+')$','i') : null;
+                    const signsIn=Boolean(signInRx) && [...owner.querySelectorAll('button,input[type="submit"],[role="button"]')]
+                      .some(b=>signInRx.test(norm(b.innerText||b.value||b.getAttribute('aria-label')||'')));
+                    return (/newsletter|subscribe|job alert|marketing|promotional|sign in|log in|member login/.test(text) || signsIn) && !strong;
                   };
                   const geometricText=el=>{
                     try{
@@ -653,7 +665,7 @@ class FieldRescueMixin(FormEngineConstants):
                   return out;
                 }
                 """,
-                {"beforeTop": before_top, "beforeKey": before_key or ""},
+                {"beforeTop": before_top, "beforeKey": before_key or "", "signin": sign_in_alternation()},
             ) or []
         except Exception:
             return 0
@@ -859,7 +871,7 @@ class FieldRescueMixin(FormEngineConstants):
         try:
             rows = self._scope.evaluate(
                 r"""
-                () => {
+                (vocab) => {
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -870,12 +882,28 @@ class FieldRescueMixin(FormEngineConstants):
                       && s.display!=='none' && s.visibility!=='hidden'
                       && Number(s.opacity||1)>0;
                   };
+                  // Only the application's own boxes. Teamtailor's employee
+                  // login ("\u00bfYa trabajas en Orbital?" + "Iniciar sesi\u00f3n") sits
+                  // outside the application form; this page-wide scan read it
+                  // as a question and the model wrote a sentence into it.
+                  const applicationRoot=document.querySelector('[data-eaa-application-root="1"]');
+                  const signInRx=vocab && vocab.signin ? new RegExp('^(?:'+vocab.signin+')$','i') : null;
+                  const plain=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'');
+                  const loginBox=el=>{
+                    const owner=el.closest?.('form,[role="form"]');
+                    if(!owner || !signInRx) return false;
+                    if(applicationRoot && (owner===applicationRoot || owner.contains(applicationRoot))) return false;
+                    return [...owner.querySelectorAll('button,input[type="submit"],[role="button"]')]
+                      .some(b=>signInRx.test(plain(b.innerText||b.value||b.getAttribute('aria-label')||'')));
+                  };
                   const controls=[...document.querySelectorAll(
                     'textarea,[contenteditable="true"],[role="textbox"]'
                   )].filter(el=>{
                     if(!visible(el)) return false;
                     if(el.tagName==='INPUT') return false;
                     if(el.disabled || el.readOnly || el.getAttribute('aria-disabled')==='true') return false;
+                    if(applicationRoot && !applicationRoot.contains(el)) return false;
+                    if(loginBox(el)) return false;
                     return true;
                   });
 
@@ -1001,7 +1029,8 @@ class FieldRescueMixin(FormEngineConstants):
                   }
                   return out;
                 }
-                """
+                """,
+                {"signin": sign_in_alternation()},
             ) or []
         except Exception:
             return 0

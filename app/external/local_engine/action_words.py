@@ -478,6 +478,22 @@ ACCOUNT_ACTION_WORDS: tuple[str, ...] = (
 )
 
 
+#: SIGNING IN TO SOMETHING ELSE. A block whose own button only signs in is a
+#: login box, in any language: Teamtailor's "¿Ya trabajas en Orbital?"
+#: (e-mail + "Iniciar sesión", the employee referral login) was read as the
+#: application while the real form had not loaded, and got the applicant's
+#: e-mail. Sign-in only -- registering can be part of an application.
+SIGN_IN_WORDS: tuple[str, ...] = (
+    "sign in", "signin", "log in", "login", "anmelden", "einloggen",
+    "se connecter", "connexion", "inloggen", "accedi", "iniciar sesion",
+    "iniciar sesión", "giris yap", "giriş yap", "oturum ac", "oturum aç",
+)
+
+
+def sign_in_alternation() -> str:
+    return _alternation(SIGN_IN_WORDS)
+
+
 def is_account_action(label: str) -> bool:
     """Is this control account machinery (sign in, register, SSO provider)?"""
     probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
