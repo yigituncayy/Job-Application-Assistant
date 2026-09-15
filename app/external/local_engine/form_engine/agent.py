@@ -247,12 +247,83 @@ class FieldAgentMixin(FormEngineConstants):
             if raw and key and key not in seen and not self._is_stepper_pseudo_option(raw)                     and not self._PLACEHOLDER_RX.match(raw):
                 seen.add(key)
                 merged.append(raw)
+        if merged and tag != "select":
+            merged = self._reveal_applicant_country_rows(field, target, merged)
         if merged:
             self._agent_live_option_cache[cache_key] = merged
             self._agent_live_option_cache[semantic_key] = merged
             if len(merged) != len(list(field.options or [])):
                 print(f"      [FORM-AGENT] live options discovered: {field.label[:80]} -> {len(merged)}")
         return merged
+
+    #: Distinct three-letter heads of the applicant country's names in the
+    #: languages these lists use: "Tur" finds Turkey/Turquía/Turquie/Turchia,
+    #: "Tür" finds Türkiye/Türkei. A filter matches the letters as typed.
+    _COUNTRY_SEARCH_STEMS = ("Tur", "Tür", "Tyr")
+
+    def _reveal_applicant_country_rows(
+        self, field: DetectedField, target: Any, merged: list[str],
+    ) -> list[str]:
+        """A long type-to-filter country list shows a page, not the list.
+
+        SuccessFactors' picklist opens on its first 100 rows (Afghanistan to
+        Guatemala) and filters on keystrokes. Read as "all the options", the
+        Country list had no Türkiye, so the policy chose the visible regional
+        fallback "Asia/Pacific Other"; Nationality, whose list says "Turkey",
+        was searched as "Türkiye" and given up. The rows that answer are one
+        search away: ask the list itself, then decide.
+        """
+        if field.kind != "combobox" or len(merged) < 50:
+            return merged
+        from ..utils import canonical_country_option
+
+        if any(canonical_country_option(item) == "turkiye" for item in merged):
+            return merged
+        if canonical_country_option(str(field.value or "")) == "turkiye":
+            return merged
+        intent = classify_intent(
+            field.label, field.context_text, kind=field.kind, options=list(merged),
+        )
+        if intent not in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY"}:
+            return merged
+        try:
+            typeable = bool(target.evaluate(
+                "el => el.tagName === 'INPUT' && !el.readOnly && !el.disabled"
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_reveal_applicant_country_rows.typeable")
+            typeable = False
+        if not typeable:
+            return merged
+        def applicant_row(row: str) -> str:
+            # The filter bolds what was typed: <b>Tur</b>key reads "Tur key".
+            if canonical_country_option(row) == "turkiye":
+                return row
+            joined = row.replace(" ", "")
+            return joined if canonical_country_option(joined) == "turkiye" else ""
+
+        found: list[str] = []
+        for stem in self._COUNTRY_SEARCH_STEMS:
+            self._check_cancelled()
+            if not self._type_search_term(target, field, stem):
+                break
+            rows = self._wait_for_real_dropdown_options(1800, target)
+            found = [name for name in (applicant_row(row) for row in rows) if name]
+            if found:
+                break
+        try:
+            self._clear_text_control(field)
+            self.page.keyboard.press("Escape")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_reveal_applicant_country_rows.reset")
+        if not found:
+            return merged
+        print(
+            f"      [FORM-AGENT] {field.label[:60]}: uzun listede arandı; "
+            f"listedeki adı: {found[0]!r}"
+        )
+        obs.event("options.country_revealed", label=str(field.label or "")[:120], row=found[0][:80])
+        return [*merged, *[row for row in found if row not in merged]]
 
     @classmethod
     def _is_calendar_part(cls, options: list[str]) -> str:

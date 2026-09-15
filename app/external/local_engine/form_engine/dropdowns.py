@@ -326,11 +326,18 @@ class DropdownMixin(FormEngineConstants):
               // at, and the typing ladder wrote "Sí", "Oui" into its search.
               const isList=el=>!!el && (el.matches('[role="listbox"],[role="menu"],[role="tree"],[role="grid"],ul,ol')
                 || !!el.querySelector('[role="option"],[role="menuitem"],[role="treeitem"],li'));
-              const owned=[control.getAttribute?.('aria-controls'), control.getAttribute?.('aria-owns')]
-                .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean)
-                .map(id=>NS.deepQueryAll('#'+CSS.escape(id))[0]||null)
-                .find(isList)||null;
+              const namedIds=[control.getAttribute?.('aria-controls'), control.getAttribute?.('aria-owns')]
+                .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean);
+              const named=namedIds.map(id=>NS.deepQueryAll('#'+CSS.escape(id))[0]||null);
+              const owned=named.find(isList)||null;
               let root=owned;
+              // A CONTROL THAT NAMES ITS LIST, WHOSE LIST IS NOT DRAWN, HAS NO
+              // ROWS YET. SuccessFactors' picklist owns "22:_listSelect" and
+              // builds it ~300ms after the keystroke; the touching-container
+              // read below found the Currency <select> above it instead, so
+              // every search "answered" with one row of currency names in 0ms
+              // and Türkiye/Turkey were never looked for in the real list.
+              if(!root && namedIds.length && !named.some(Boolean)) return [];
               if(!root){
                 // No name for its list: accept the nearest option container
                 // that TOUCHES the control. A header menu matching the same
