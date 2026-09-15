@@ -6,7 +6,8 @@ section and adjusts the local endpoint.
 
 Model role defaults, as of this stage:
 
-* FAST + VISION -> ``qwen/qwen3.6-27b``. Preview, so model-unavailable is a
+* FAST + VISION -> ``qwen/qwen3.8-27b`` (qwen3.6 was withdrawn by Groq on
+  2026-09-15). Preview, so model-unavailable is a
   normal fallback condition, not an error.
 * PROFILE and HEAVY -> ``openai/gpt-oss-120b``. They deliberately share one
   ModelConfig. Roles stay separate everywhere that matters: separate prompt,
@@ -88,7 +89,7 @@ RECOMMENDED_AI_CONFIG: dict[str, Any] = {
             "provider": "openai_compatible",
             "base_url": GROQ_BASE_URL,
             "api_key_env": "GROQ_API_KEY",
-            "model": "qwen/qwen3.6-27b",
+            "model": "qwen/qwen3.8-27b",
             "supports_vision": True,
             "supports_reasoning": True,
             "reasoning_format": "hidden",

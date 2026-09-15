@@ -252,7 +252,7 @@
         "provider": "openai_compatible",
         "base_url": "https://api.groq.com/openai/v1",
         "api_key_env": "GROQ_API_KEY",
-        "model": "qwen/qwen3.6-27b",
+        "model": "qwen/qwen3.8-27b",
         "supports_vision": true,
         "supports_reasoning": true,
         "reasoning_format": "hidden",

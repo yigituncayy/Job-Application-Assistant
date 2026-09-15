@@ -306,7 +306,7 @@ class FieldActionMixin:
                     f"model={str(getattr(effective_model, 'model', '') or '')} "
                     f"chars={len(user_payload)} relaxed={bool(relaxed_json)}"
                 )
-            if str(getattr(effective_model, "model", "") or "").casefold() == "qwen/qwen3.6-27b":
+            if str(getattr(effective_model, "model", "") or "").casefold().startswith("qwen/qwen3."):
                 messages = [{
                     "role": "user",
                     "content": provider_system + "\n\nFORM STATE JSON:\n" + user_payload,
