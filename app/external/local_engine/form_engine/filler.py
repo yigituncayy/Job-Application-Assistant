@@ -376,23 +376,8 @@ class FormFillMixin(FormEngineConstants):
                 except Exception as exc:
                     print(f"      ! phone-country prepass skipped: {type(exc).__name__}: {exc}")
 
-            self.scroll_to_field(field.key)
-            decision = choose_answer(self, field, fields, ignored_optional)
-            if decision is None:
-                continue
-            chosen_meta = decision.metadata
-            chosen_from_ai = decision.from_ai
-            field, answer = decision.field, decision.answer
-            # V101's three-year floor holds for every reported figure, not only
-            # the policy's: the model opened Long View's years-and-detail
-            # textarea with "I have over 2 years". Only the opening count moves.
-            if field.kind in {"text", "textarea"} and classify_intent(
-                field.label, field.context_text,
-                kind=field.kind, options=list(field.options or []),
-            ) == "EXPERIENCE_YEARS":
-                from ..ai.option_matching import floor_reported_years
-                answer = floor_reported_years(str(answer))
-
+            # Decided BEFORE the answer is chosen: an accepted or non-holding
+            # field must not pay for a policy/AI decision it will not use.
             previous_answer = (
                 successful_answers.get(field.fingerprint)
                 or getattr(self, "_completed_operations", {}).get(
@@ -426,6 +411,52 @@ class FormFillMixin(FormEngineConstants):
                     ignored_optional.add(field.fingerprint)
                     self._deferred_operations.add(self._operation_key(field))
                     continue
+                # WRITTEN, ACCEPTED, AND BACK TO EMPTY: THE WRITE DOES NOT HOLD.
+                #
+                # A success resets _operation_attempts, so a value the page
+                # reverts on its next render was never bounded: Victron's
+                # consent box (React-controlled, set through a hidden input)
+                # read empty after every other field and went back through
+                # policy + surrogate + settle between First Name, Last Name,
+                # Email, Phone... One re-write is allowed (a neighbour really
+                # can clobber it once; a dial change rewrites the number);
+                # after that it is left for the pre-submit gate instead of
+                # taxing every other answer.
+                revert_key = self._operation_key(field)
+                reverts = self._reverted_writes.get(revert_key, 0) + 1
+                self._reverted_writes[revert_key] = reverts
+                if reverts > (2 if revert_key.startswith("phone:") else 1):
+                    ignored_optional.add(field.fingerprint)
+                    self._deferred_operations.add(revert_key)
+                    print(
+                        f"      ! {field.label[:50]}: yazılan değer {reverts} kez geri döndü; "
+                        "her alandan sonra yeniden yazılmıyor"
+                    )
+                    obs.event(
+                        "field.write_does_not_hold",
+                        level="WARNING",
+                        label=str(field.label or "")[:120],
+                        kind=str(field.kind or ""),
+                        reverts=reverts,
+                    )
+                    continue
+
+            self.scroll_to_field(field.key)
+            decision = choose_answer(self, field, fields, ignored_optional)
+            if decision is None:
+                continue
+            chosen_meta = decision.metadata
+            chosen_from_ai = decision.from_ai
+            field, answer = decision.field, decision.answer
+            # V101's three-year floor holds for every reported figure, not only
+            # the policy's: the model opened Long View's years-and-detail
+            # textarea with "I have over 2 years". Only the opening count moves.
+            if field.kind in {"text", "textarea"} and classify_intent(
+                field.label, field.context_text,
+                kind=field.kind, options=list(field.options or []),
+            ) == "EXPERIENCE_YEARS":
+                from ..ai.option_matching import floor_reported_years
+                answer = floor_reported_years(str(answer))
 
             op_key = self._operation_key(field)
             self._operation_attempts[op_key] = self._operation_attempts.get(op_key, 0) + 1

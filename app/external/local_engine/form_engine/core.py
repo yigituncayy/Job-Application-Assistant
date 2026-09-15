@@ -120,6 +120,9 @@ class FormEngineCore(FormEngineConstants):
         # collateral damage; a second identical failure means the value
         # simply cannot be read, not that the field is broken.
         self._answer_guard_repairs: dict[str, int] = {}
+        #: Accepted writes the page later reverted, per operation. Never reset
+        #: by a success: that reset is what let a non-holding value loop.
+        self._reverted_writes: dict[str, int] = {}
         self._phone_country_ready = False
         self._phone_fill_attempts: dict[str, int] = {}
         # alan+değer -> "profil ile çelişiyor mu" kararı. O(n²) answer-engine
@@ -221,6 +224,7 @@ class FormEngineCore(FormEngineConstants):
         self._repeatable_completed.clear()
         self._operation_attempts.clear()
         self._answer_guard_repairs.clear()
+        self._reverted_writes.clear()
         self._adopt_live_receipts = True
         self._phone_fill_attempts.clear()
         self._free_text_rescue_attempts.clear()
