@@ -2,7 +2,11 @@
 
 Order is the whole design, and it is an order of DECREASING certainty:
 
-1. the form's own Next/Submit, found structurally -- almost always this;
+1. the button that BELONGS to the form just filled (probe/form_action):
+   smallest container of the answered fields, the pressable control under the
+   last one, whatever it is called -- "Register", "zum nächsten Schritt",
+   "VERIFY". The vocabulary scan runs beside it; when it picks a control that
+   is not part of the filled form, the form's own button wins;
 2. the shared action vocabulary, for a button whose label we know;
 3. the success detector, because an actionless page after a submit is a
    confirmation, not a dead end;
@@ -21,9 +25,11 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from ..... import obs
 from ...action_words import is_non_application
 from ...exceptions import ManualCheckpoint
 from ...models import SubmissionResult
+from ...probe.form_action import find_form_action
 from .outcome import PhaseResult, carry_on, restart
 
 NAME = "action"
@@ -40,6 +46,8 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     adapter.check_cancelled()
     action_t0 = time.perf_counter()
     action = adapter._fast_post_form_action()
+    owner, owner_label, owner_scan = _form_owner_action(adapter)
+    action = _prefer_form_owner(adapter, action, owner, owner_label)
     fast_action_ms = int((time.perf_counter() - action_t0) * 1000)
     if action is not None:
         print(f"[PERF] post-form action FAST: {fast_action_ms}ms target={adapter._action_label(action)}")
@@ -129,9 +137,16 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 )
             print("[SUBMIT-VERIFY] post-supervisor submitted hint ignored; success evidence yok.")
         target_text = str(post_supervisor.get("target_text") or "").strip()
-        if post_next_action in {"click_continue", "click_apply"} and target_text:
+        # The supervisor names the button and calls the step "run_form": the
+        # form IS filled at this point (fill and the hard gate ran before this
+        # phase), so the name is the useful half. BVI: target='Register' with
+        # run_form was dropped and the run went to a human.
+        if target_text:
+            action = _bind_to_form_owner(owner_scan, target_text)
+        if action is None and post_next_action in {"click_continue", "click_apply", "run_form"} and target_text:
             action = adapter.find_supervisor_target_fast(target_text)
         if action is None:
+            _report_candidates(owner_scan, ai_click)
             raise ManualCheckpoint(
                 "Güvenilir Apply/Continue/Next/Submit butonu bulunamadı.",
                 code="action_not_found",
@@ -140,3 +155,92 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     run.action = action
 
     return carry_on()
+
+
+def _form_owner_action(adapter: Any) -> tuple[Any, str, list[dict[str, Any]]]:
+    try:
+        return find_form_action(adapter.page)
+    except Exception as exc:  # noqa: BLE001 - a probe never ends a step
+        obs.swallowed(exc, "action.form_owner")
+        return None, "", []
+
+
+def _prefer_form_owner(adapter: Any, vocab: Any, owner: Any, owner_label: str) -> Any:
+    """Vocabulary and structure agree almost always; decide when they do not.
+
+    Measured on 17 live forms: the same control on every healthy page. Where
+    the vocabulary found nothing (BVI "Register") the form's own button is the
+    answer. Where the vocabulary picked something the owner scan never saw --
+    not under the filled fields, or closer to another form -- it is not this
+    form's button, and the owner's wins. A vocabulary pick INSIDE the form is
+    kept: its label is certain and the owner may only have tied on structure.
+    """
+    if owner is None:
+        return vocab
+    if vocab is None:
+        print(f"      [ACTION] formun kendi butonu: {owner_label[:60]!r} (etiket sözlükte yok)")
+        obs.event("action.form_owner", label=owner_label[:120], reason="vocabulary_empty")
+        return owner
+    try:
+        in_form = vocab.get_attribute("data-eaa-form-action") is not None
+    except Exception:  # noqa: BLE001
+        in_form = True
+    if in_form:
+        return vocab
+    print(
+        f"      [ACTION] sözlük seçimi formun dışında ({adapter._action_label(vocab)[:40]!r}); "
+        f"formun kendi butonu seçildi: {owner_label[:60]!r}"
+    )
+    obs.event(
+        "action.form_owner",
+        label=owner_label[:120],
+        reason="vocabulary_outside_form",
+        vocabulary=str(adapter._action_label(vocab))[:120],
+    )
+    return owner
+
+
+def _norm(value: str) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def _bind_to_form_owner(scan: list[dict[str, Any]], target_text: str) -> Any:
+    """The control the supervisor named, if it is one of the form's own."""
+    wanted = _norm(target_text)
+    for row in scan:
+        if row.get("refused") or _norm(row.get("text")) != wanted:
+            continue
+        locator = row["scope"].locator(f'[data-eaa-form-action="{row["index"]}"]').first
+        try:
+            if locator.count() and locator.is_visible() and locator.is_enabled():
+                print(f"      [ACTION] supervisor hedefi formun kendi butonu: {target_text[:60]!r}")
+                obs.event("action.supervisor_bound_to_form", label=target_text[:120])
+                return locator
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "action.bind_to_form_owner")
+    return None
+
+
+def _report_candidates(scan: list[dict[str, Any]], ai_click: dict[str, Any]) -> None:
+    """Say what WAS under the form and why nothing was pressed.
+
+    "Güvenilir buton bulunamadı" alone sent the operator to the page to find
+    out; the verdicts are already computed.
+    """
+    if scan:
+        shown = ", ".join(
+            f"{str(row.get('text') or '?')[:28]!r}:{row.get('refused') or row.get('score')}"
+            for row in scan[:5]
+        )
+        print(f"      [ACTION] form altı adaylar: {shown}")
+    if ai_click and not ai_click.get("executed"):
+        print(f"      [AI-CLICK] tıklanmadı: {str(ai_click.get('reason') or 'model tıklama seçmedi')[:120]}")
+    obs.event(
+        "action.none_found",
+        candidates=[
+            {"text": str(row.get("text") or "")[:60], "verdict": row.get("refused") or row.get("score")}
+            for row in scan[:8]
+        ],
+        ai_reason=str((ai_click or {}).get("reason") or "")[:160],
+        level="WARNING",
+    )
