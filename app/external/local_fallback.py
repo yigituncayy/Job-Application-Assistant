@@ -968,6 +968,58 @@ class LocalFallbackProcessor:
             return None
 
     @staticmethod
+    def _page_identity(page: Any, adapter: Any) -> tuple[str, frozenset[str]]:
+        """Where the tab is and which questions it shows, for "did it move on"."""
+        try:
+            parts = urlsplit(str(page.url or ""))
+            where = f"{parts.netloc}{parts.path}".casefold()
+        except Exception:  # noqa: BLE001
+            where = ""
+        try:
+            labels = frozenset(
+                " ".join(str(getattr(f, "label", "") or "").split()).casefold()
+                for f in adapter.form.extract_fields()
+            )
+        except Exception:  # noqa: BLE001
+            labels = frozenset()
+        return where, labels
+
+    def _manual_page_advanced(
+        self, page: Any, adapter: Any, before: tuple[str, frozenset[str]],
+    ) -> bool:
+        """The human pressed the way forward while the prompt was open.
+
+        The prompt says "fix it in the browser", and the fix is often the very
+        button the engine could not find. The next pass then stood on a page it
+        had not reached itself and read it with the old page's state: Mercell's
+        /thanks/ page had its "connect with us" boxes filled as the application,
+        and Blauwtrust's /applied page was refused as success ("hint ignored;
+        success evidence yok") because the engine never pressed Submit.
+        """
+        after = self._page_identity(page, adapter)
+        if not before[0] or not after[0]:
+            return False
+        if before[0] != after[0]:
+            return True
+        old, new = before[1], after[1]
+        if len(old) < 2:
+            return False
+        # Same URL, a different step (SPA): most of the questions changed.
+        return len(old & new) * 2 < len(old)
+
+    @staticmethod
+    def _announce_manual_advance(page: Any, code: str) -> None:
+        print(
+            "[MANUAL-ASSIST] sayfa elle ilerletildi; önceki sayfanın cevap "
+            "fişleri bırakıldı, yeni sayfa baştan okunacak (başarı ekranıysa tanınacak)."
+        )
+        obs.event(
+            "manual.page_advanced",
+            code=str(code or ""),
+            url=str(getattr(page, "url", "") or "")[:200],
+        )
+
+    @staticmethod
     def _manual_state_signature(code: str, message: str, adapter: Any) -> str:
         """What "nothing has changed since we last asked for help" means.
 
@@ -2578,6 +2630,7 @@ class LocalFallbackProcessor:
                         # The mail may land after the blocking read gave up;
                         # keep reading while the human is asked, and open it
                         # the moment it arrives.
+                        page_before = self._page_identity(page, adapter)
                         watch = None
                         if checkpoint_code in EMAIL_VERIFICATION_CODES and mailbox_rounds <= 3:
                             try:
@@ -2601,6 +2654,10 @@ class LocalFallbackProcessor:
                                 watch.stop()
                         if not cleared:
                             return False
+                        if self._manual_page_advanced(page, adapter, page_before):
+                            carried_receipts.clear()
+                            carried_submission_attempted = carried_submission_attempted or carried_form_started
+                            self._announce_manual_advance(page, checkpoint_code)
                         technical_attempt = 0
                         manual_attempt += 1
                         continue
@@ -2638,6 +2695,7 @@ class LocalFallbackProcessor:
                         manual_before_fields = list(adapter.form.extract_fields())
                     except Exception:
                         manual_before_fields = []
+                    page_before = self._page_identity(page, adapter)
                     recheck_seconds = max(10, min(60, int(self.local_cfg.get("manual_auto_recheck_seconds", 20))))
                     with self._manual_pause.console_prompt():
                         raw = timed_console_input(
@@ -2649,7 +2707,17 @@ class LocalFallbackProcessor:
                     if raw is not None and raw.strip().casefold() == ":skip":
                         print("[MANUAL-ASSIST] explicit :skip received; current job skipped.")
                         return False
-                    if raw is None:
+                    advanced = self._manual_page_advanced(page, adapter, page_before)
+                    if advanced:
+                        # Answers belonged to the page that is gone; a same-
+                        # named question on the new step is a new question.
+                        carried_receipts.clear()
+                        carried_submission_attempted = carried_submission_attempted or carried_form_started
+                        manual_before_fields = []
+                        idle_manual_rounds = 0
+                        idle_manual_signature = ""
+                        self._announce_manual_advance(page, checkpoint_code)
+                    if raw is None and not advanced:
                         signature = self._manual_state_signature(
                             checkpoint_code, str(exc), adapter
                         )
@@ -2684,7 +2752,7 @@ class LocalFallbackProcessor:
                             f"DOM ile yeniden analiz ediliyor ({idle_manual_rounds}/"
                             f"{max_idle_manual_rounds})."
                         )
-                    else:
+                    elif raw is not None:
                         print("[MANUAL-ASSIST] user requested re-analysis; same job continues.")
                         manual_attempt += 1
                         idle_manual_rounds = 0

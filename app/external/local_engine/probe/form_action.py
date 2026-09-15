@@ -1,0 +1,297 @@
+"""Which button belongs to the form that was just filled.
+
+A label list cannot decide this, and it was the only thing deciding it. Every
+site names its way forward differently -- measured in ten days of runs, the
+page supervisor pointed at "Register" (Lenovo twice, BVI), "zum nächsten
+Schritt" (softgarden), "Überprüfen & Abschicken" (sikora) and "VERIFY"
+(Dayforce), and each one ended in "Güvenilir Apply/Continue/Next/Submit butonu
+bulunamadı" and a human pressing the button. "Register" was worse than
+unknown: it is a decoy on a job advert, so it was refused on the registration
+form it finishes.
+
+The question asked here is structural: the answered fields have a smallest
+common container; walk out from it until a container holds a pressable control
+that sits below the last field, and that control is the form's own way
+forward -- whatever it says. A control that shares a closer container with
+some OTHER form's input (the Login box beside a Register block, a header
+search) belongs to that form and is dropped. Labels only veto (back, cancel,
+sign out, add another, upload, legal links...) and break ties.
+
+Same split as :mod:`starter`: the page measures, Python judges.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from .. import action_words as aw
+from .deep_dom import eval_deep, live_scopes
+from .selectors import ACTION_SELECTOR, CONTROL_SELECTOR
+
+#: Structural facts only. No vocabulary in the page.
+_SCAN_JS = (
+    r"""
+    () => {
+      const E = window.__EAA;
+      for (const el of E.deepQueryAll('[data-eaa-form-action]')) {
+        el.removeAttribute('data-eaa-form-action');
+      }
+      const S = E.surface();
+      const parentOf = (node) => {
+        if (!node) return null;
+        if (node.parentElement) return node.parentElement;
+        const root = node.getRootNode ? node.getRootNode() : null;
+        return root && root.nodeType === 11 && root.host ? root.host : null;
+      };
+      const chainOf = (node) => {
+        const out = [];
+        for (let n = node, d = 0; n && d < 60; n = parentOf(n), d++) out.push(n);
+        return out;
+      };
+      // A hidden native control (display:none checkbox, file input) is
+      // rendered by its parent; that is where it sits on the page.
+      const anchorOf = (el) => {
+        for (let n = el, d = 0; n && d < 3; n = parentOf(n), d++) {
+          if (E.visible(n)) return n;
+        }
+        return null;
+      };
+      const tagged = E.deepQueryAll('[data-eaa-field]')
+        .filter((el) => !(S && E.inert(el, S)));
+      const anchors = [...new Set(tagged.map(anchorOf).filter(Boolean))];
+      if (!anchors.length) return {fields: 0, rows: []};
+
+      // Smallest container holding every answered field.
+      let owner = null;
+      for (const node of chainOf(anchors[0])) {
+        if (anchors.every((a) => E.containsDeep(node, a))) { owner = node; break; }
+      }
+      if (!owner) return {fields: anchors.length, rows: []};
+      let lastBottom = -Infinity;
+      for (const a of anchors) {
+        const r = a.getBoundingClientRect();
+        lastBottom = Math.max(lastBottom, r.bottom);
+      }
+      const ownerChain = chainOf(owner);
+      const depthAbove = (node) => {
+        // Steps from `owner` up to the lowest ancestor that also holds node.
+        for (let i = 0; i < ownerChain.length; i++) {
+          if (E.containsDeep(ownerChain[i], node)) return i;
+        }
+        return 99;
+      };
+      const lowestHolding = (node, other) => {
+        for (const n of chainOf(node)) if (E.containsDeep(n, other)) return n;
+        return null;
+      };
+      // Inputs that are not ours and not inside our container: another form.
+      const foreign = E.deepQueryAll(CONTROLS).filter((el) =>
+        !el.hasAttribute('data-eaa-field')
+        && E.live(el, 0, 0, S)
+        && !E.containsDeep(owner, el)
+      ).slice(0, 60);
+      const body = document.body;
+      const positioned = (el) => {
+        for (let n = el, d = 0; n && n !== body && d < 8; n = parentOf(n), d++) {
+          try {
+            const p = getComputedStyle(n).position;
+            if (p === 'fixed' || p === 'sticky') return true;
+          } catch (_) { return false; }
+        }
+        return false;
+      };
+      const rows = [];
+      for (const el of E.deepQueryAll(ACTIONS + ',input[type="image"]')) {
+        if (rows.length >= 60) break;
+        if (!E.live(el, 12, 12, S) || !E.enabled(el)) continue;
+        if (el.hasAttribute('data-eaa-field')) continue;
+        const text = E.actionText(el);
+        const type = String(el.getAttribute('type') || '').toLowerCase();
+        const tag = el.tagName.toLowerCase();
+        const inForm = Boolean(E.closestDeep(el, 'form'));
+        const typedSubmit = type === 'submit' || type === 'image'
+          || (tag === 'button' && !type && inForm);
+        if (!text && !typedSubmit) continue;
+        const rect = el.getBoundingClientRect();
+        const bar = positioned(el);
+        const below = rect.top + rect.height / 2 >= lastBottom - 4;
+        if (!below && !bar) continue;
+        const distance = depthAbove(el);
+        if (distance > 8) continue;
+        // Closer to another form's input than to ours: that form's button.
+        const mine = lowestHolding(el, owner);
+        const theirs = foreign.some((f) => {
+          const shared = lowestHolding(el, f);
+          return shared && shared !== mine && mine && E.containsDeep(mine, shared);
+        });
+        if (theirs) continue;
+        const chrome = E.closestDeep(el, 'nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]');
+        // A challenge widget draws its own button inside the form
+        // (catch-talents: Friendly Captcha "Click to start verification").
+        const security = Boolean(E.closestDeep(el,
+          '[class*="captcha" i],[id*="captcha" i],[data-sitekey],.cf-turnstile,.h-captcha,.g-recaptcha'));
+        const chromeOwnsForm = chrome && E.containsDeep(chrome, owner);
+        el.setAttribute('data-eaa-form-action', String(rows.length));
+        rows.push({
+          index: rows.length,
+          text,
+          href: String((el.getAttribute && el.getAttribute('href')) || ''),
+          tag,
+          role: String((el.getAttribute && el.getAttribute('role')) || ''),
+          typedSubmit,
+          distance,
+          bar,
+          chrome: Boolean(chrome) && !chromeOwnsForm,
+          security,
+          width: Math.round(rect.width),
+          top: Math.round(rect.top),
+        });
+      }
+      return {fields: anchors.length, rows};
+    }
+    """
+).replace("CONTROLS", repr(CONTROL_SELECTOR)).replace("ACTIONS", repr(ACTION_SELECTOR))
+
+
+def _rx(alternation: str) -> re.Pattern[str]:
+    return re.compile(r"(?<![\w])(?:" + alternation + r")(?![\w])", re.I)
+
+
+_BACK = _rx(aw.back_alternation())
+_ADD = re.compile(r"^(?:" + aw.add_entry_alternation() + r")\b", re.I)
+#: Pressing these never moves an application forward, whatever form they sit in.
+_AUXILIARY = re.compile(
+    r"\b(?:remove|delete|entfernen|löschen|loeschen|clear|reset|upload|browse|choose file"
+    r"|select file|attach|hochladen|durchsuchen|datei|print|download|share|save (?:as )?draft"
+    r"|save for later|save progress|entwurf|preview|vorschau|edit|bearbeiten|change|ändern"
+    r"|show more|mehr anzeigen|read more|close|schließen|schliessen|dismiss|skip to|paste"
+    r"|exit|powered by|click here|learn more|job board|toggle|captcha|not a robot)\b",
+    re.I,
+)
+#: Signing IN is the account flow's job; a registration form's own button
+#: ("Register", "Sign up", "Create account") is this form's way forward.
+_LOGIN_ONLY = re.compile(
+    r"^(?:sign ?in|log ?in|einloggen|login|already have an account.*|forgot.*password.*)$", re.I
+)
+_LEGAL = re.compile(
+    r"datenschutz|privacy|gdpr|dsgvo|impressum|imprint|gizlilik|kvkk|cookie|terms|nutzungsbedingungen",
+    re.I,
+)
+_BAD_HREF = re.compile(r"privacy|terms|legal|cookie|/logout|/signout|/sign-out|mailto:|tel:", re.I)
+
+
+def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", security: bool = False) -> str:
+    """Why this control is not a form's way forward, or ""."""
+    label = aw.unecho(str(text or "")).strip()
+    if security:
+        return "security_widget"
+    worded = aw.is_next(label) or aw.is_submit(label) or aw.sends_application(label)
+    # A real link goes somewhere else; a form's actions stay on the form.
+    # Rippling (measured): "Exit to job board" was the only survivor under
+    # the fields. Visualforce/ATS buttons drawn as <a href="#"> still count.
+    target = str(href or "").strip().casefold()
+    if (
+        tag == "a" and role != "button" and target
+        and not target.startswith(("#", "javascript:")) and not worded
+    ):
+        return "navigation_link"
+    if aw.is_session_exit(label):
+        return "session_exit"
+    if aw.is_third_party_apply(label):
+        return "third_party_channel"
+    if aw.is_completed_state(label):
+        return "already_done"
+    if _BACK.search(label) and not (aw.is_next(label) or aw.is_submit(label)):
+        return "back"
+    if _ADD.search(label):
+        return "add_entry"
+    if _AUXILIARY.search(label) and not (aw.is_next(label) or aw.is_submit(label)):
+        return "auxiliary"
+    if _LOGIN_ONLY.search(label):
+        return "login"
+    if _LEGAL.search(label) or (href and _BAD_HREF.search(href)):
+        return "legal_or_leaves"
+    if aw.is_non_application(label) and not aw.sends_application(label):
+        return "site_furniture"
+    if label and len(label) > 60:
+        return "not_a_button_caption"
+    return ""
+
+
+def _score(row: dict[str, Any]) -> int:
+    text = str(row.get("text") or "")
+    score = 100
+    if aw.is_submit(text) or aw.sends_application(text):
+        score += 60
+    elif aw.is_next(text):
+        score += 50
+    if row.get("typedSubmit"):
+        score += 30
+    if row.get("tag") == "a" and not row.get("role") and not row.get("typedSubmit"):
+        # A plain link under a form is more often "privacy" or "jobs" than Next.
+        score -= 35
+    if row.get("chrome"):
+        score -= 80
+    score -= 6 * int(row.get("distance") or 0)
+    if int(row.get("width") or 0) >= 100:
+        score += 5
+    return score
+
+
+def scan_form_actions(page: Any) -> list[dict[str, Any]]:
+    """Every control that could be the filled form's way forward, with verdicts."""
+    found: list[dict[str, Any]] = []
+    for scope in live_scopes(page):
+        result = eval_deep(scope, _SCAN_JS, default={}) or {}
+        rows = result.get("rows") if isinstance(result, dict) else None
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            text = str(row.get("text") or "")
+            found.append({
+                **row,
+                "scope": scope,
+                "score": _score(row),
+                "refused": refuse_reason(
+                    text, str(row.get("href") or ""),
+                    tag=str(row.get("tag") or ""), role=str(row.get("role") or ""),
+                    security=bool(row.get("security")),
+                ),
+            })
+    found.sort(key=lambda row: -row["score"])
+    return found
+
+
+#: How far ahead the best candidate must be when more than one survives.
+CLEAR_LEAD = 25
+
+#: A labelled button in the form's own container scores 100 before distance.
+MIN_SCORE = 60
+
+
+def find_form_action(page: Any) -> tuple[Any, str, list[dict[str, Any]]]:
+    """The filled form's own way forward: ``(locator, label, scan)``.
+
+    ``(None, "", scan)`` when nothing survives or two candidates are too close
+    to call -- a guess between "Save" and "Continue" is worse than asking.
+    """
+    scan = scan_form_actions(page)
+    # Personio (measured): no Submit mounted yet, and the best "candidate" was
+    # the footer's "Personio" link at -63. Site chrome and bare links are not a
+    # form's way forward just because nothing better is on the page.
+    usable = [row for row in scan if not row["refused"] and row["score"] >= MIN_SCORE]
+    if not usable:
+        return None, "", scan
+    best = usable[0]
+    if len(usable) > 1 and best["score"] - usable[1]["score"] < CLEAR_LEAD:
+        return None, "", scan
+    locator = best["scope"].locator(f'[data-eaa-form-action="{best["index"]}"]').first
+    try:
+        if not (locator.count() and locator.is_visible() and locator.is_enabled()):
+            return None, "", scan
+    except Exception:  # noqa: BLE001 - a detached node is not a way forward
+        return None, "", scan
+    return locator, str(best.get("text") or ""), scan
