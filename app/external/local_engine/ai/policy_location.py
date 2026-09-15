@@ -18,6 +18,28 @@ from .semantic_base import (
 from .policy_support import UNHANDLED
 
 
+def plural_location_value(question: str, options: list[str], kind: str) -> str | None:
+    """Every offered site, when the location question takes several.
+
+    Plural in the languages these forms use, not just English. The CONTROL
+    already answers the plural question: a checkbox group or a multi-select is
+    multi by construction, so the wording does not have to say so (the Swedish
+    "Platser" picker offered two Goteborg sites and only one was ticked).
+    Applying to more sites is strictly better than applying to fewer.
+    """
+    options = [str(x) for x in list(options or []) if str(x).strip()]
+    if len(options) < 2:
+        return None
+    plural = _norm_kind(kind) in {"checkbox_group", "multiselect"} or _contains_any(
+        normalize_text(question), (
+            "locations", "all that apply", "select all", "which locations",
+            "ubicaciones", "localizacoes", "standorte", "sedi", "lokasyonlar",
+            "lieux", "locaties", "todas las que", "seleccione todas",
+        ),
+    )
+    return "||".join(options) if plural else None
+
+
 def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
@@ -54,24 +76,11 @@ def resolve(
     ):
         if not options:
             return None
-        # Plural in the languages these forms use, not just English. A picker
-        # offering several sites is an invitation to accept several: applying
-        # to more sites is strictly better than applying to fewer.
-        plural = _contains_any(normalize_text(question), (
-            "locations", "all that apply", "select all", "which locations",
-            "ubicaciones", "localizacoes", "standorte", "sedi", "lokasyonlar",
-            "lieux", "locaties", "todas las que", "seleccione todas",
-        ))
-        # The CONTROL already answers the plural question. A checkbox group is
-        # multi-select by construction, so the wording does not have to say so:
-        # the Swedish "Platser" picker offered two Goteborg sites and only one
-        # was ticked. Applying to more sites is strictly better than fewer.
-        if _norm_kind(kind) == "checkbox_group":
-            plural = True
-        if plural and len(options) > 1:
+        every_site = plural_location_value(question, options, kind)
+        if every_site:
             return {
                 "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
-                "action": "select_option", "value": "||".join(options),
+                "action": "select_option", "value": every_site,
                 "confidence": 0.99, "grounding_keys": ["preferences.locations"],
                 "short_reason": "plural location question; accept every offered site",
             }

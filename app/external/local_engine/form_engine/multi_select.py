@@ -26,6 +26,9 @@ import re
 import time
 
 from .... import obs
+from ..ai.form_agent_v2 import classify_intent
+from ..ai.option_matching import _is_job_location_preference
+from ..ai.policy_location import plural_location_value
 from ..models import DetectedField
 from ..utils import find_option
 from ..utils import normalize_text
@@ -160,23 +163,48 @@ class MultiSelectMixin(FormEngineConstants):
             for item in wanted
         )
 
+    def _record_list_answer(self, field: DetectedField) -> str | None:
+        """The whole answer a list question is owed, when a rule fixes it.
+
+        Language list -> every record language the list offers. Site/location
+        list -> every offered site (Orbital "Ubicaciones": 10 sites, one ticked).
+        """
+        if self._is_language_list_field(field):
+            return self._language_list_answer(field)
+        options = list(field.options or [])
+        kind = "multiselect" if getattr(field, "multiple", False) else field.kind
+        if (
+            classify_intent(field.label, "", kind=field.kind, options=options) == "JOB_LOCATION_PREFERENCE"
+            or _is_job_location_preference(field.label)
+        ):
+            return plural_location_value(field.label, options, kind)
+        return None
+
     def _multi_select_short_of_record(self, field: DetectedField) -> bool:
-        """A list box missing an option the applicant's record puts in it.
+        """A list missing an option its rule puts in it (``_record_list_answer``).
 
         A receipt proves only what was written: careers-page.com "Languages:"
         held one chip, "Turkish", matched its receipt and passed the submit
-        gate while the record holds three languages. For a language list the
-        record says when it is complete (only rows the list offers count). A
+        gate while the record holds three languages; Orbital's location group
+        went out with one site of ten. Only rows the list offers count. A
         choice the operator made during a pause stays theirs.
         """
-        if not getattr(field, "multiple", False) or not field.options:
+        if not field.options or not (
+            getattr(field, "multiple", False) or field.kind == "checkbox_group"
+        ):
             return False
         if self._operation_key(field) in getattr(self, "_manual_locked_operations", {}):
             return False
-        if not self._is_language_list_field(field):
+        record = self._record_list_answer(field)
+        if not record:
             return False
-        record = self._language_list_answer(field)
-        return bool(record) and not self._multi_select_matches(field, record)
+        try:
+            if field.kind == "checkbox_group":
+                return not self._live_field_matches(field, record)
+            return not self._multi_select_matches(field, record)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_multi_select_short_of_record")
+            return False
 
     def _await_multi_chip(self, target: Locator, item: str, budget_ms: int | None = None) -> bool:
         deadline = time.monotonic() + (budget_ms or self.MULTI_SELECT_COMMIT_BUDGET_MS) / 1000.0

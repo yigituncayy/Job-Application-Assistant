@@ -663,7 +663,7 @@ class FieldAgentMixin(FormEngineConstants):
                 intent, options=policy_options,
                 profile=self.answer_engine.profile, job=self.job, required=policy_field.required,
                 question=policy_question, profile_data=dict(self.profile_data or {}),
-                kind=policy_field.kind,
+                kind="multiselect" if getattr(policy_field, "multiple", False) else policy_field.kind,
             )
             # A searchable/virtualized combobox exposes only its currently
             # rendered window.  "Turkey is not among these 90 rows" does not
