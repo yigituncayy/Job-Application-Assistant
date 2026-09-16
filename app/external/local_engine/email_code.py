@@ -40,7 +40,49 @@ GMAIL_HOST = "imap.gmail.com"
 GMAIL_PORT = 993
 USER_ENV = ("GMAIL_ADDRESS", "GMAIL_USER")
 PASSWORD_ENV = ("GMAIL_APP_PASSWORD", "GMAIL_PASSWORD")
+#: Fallback only: what to read when the server names no special folders.
 MAILBOXES = ("INBOX", '"[Gmail]/Spam"')
+
+#: A CODE MAIL DOES NOT HAVE TO LAND IN THE INBOX.
+#:
+#: This read INBOX and a folder spelled "[Gmail]/Spam". Gmail sorts mail into
+#: Promotions/Social, a filter can archive it or label it past the inbox, and
+#: the applicant's Gmail is Turkish, where All Mail is "[Gmail]/Tüm Postalar" --
+#: none of which INBOX covers. All Mail holds every message except Spam and
+#: Trash, so the two together are the whole mailbox. Folders are read from the
+#: server's own special-use flags rather than named here, because their names
+#: are localised (and \Junk happened to stay "Spam" only by luck).
+_FOLDER_RX = re.compile(rb'^\((?P<flags>[^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?P<name>.+)$')
+
+
+def _mailboxes(conn) -> list[str]:
+    """Every folder a mailed code can be in: All Mail plus Spam."""
+    every: list[str] = []
+    junk: list[str] = []
+    try:
+        status, rows = conn.list()
+    except Exception as exc:  # noqa: BLE001 - fall back to the plain names
+        obs.swallowed(exc, "email_code.list_folders")
+        return list(MAILBOXES)
+    if status != "OK":
+        return list(MAILBOXES)
+    for row in rows or []:
+        match = _FOLDER_RX.match(bytes(row).strip())
+        if not match:
+            continue
+        flags = match.group("flags").lower()
+        if b"\\noselect" in flags:
+            continue
+        if not any(flag in flags for flag in (b"\\all", b"\\junk")):
+            continue
+        name = match.group("name").decode("ascii", "replace").strip()
+        if not name.startswith('"'):
+            name = f'"{name}"'
+        (every if b"\\all" in flags else junk).append(name)
+    # All Mail first: a code is far more often filed than flagged as spam.
+    # Without one (a plain IMAP server), the inbox is still the best guess.
+    folders = every + junk if every else ["INBOX"] + junk
+    return folders or list(MAILBOXES)
 
 #: A verification code as portals actually print it: four to eight digits,
 #: standing alone. Bounded on both sides so a year, a price or an order number
@@ -362,13 +404,20 @@ def _poll_mailbox(
             conn = imaplib.IMAP4_SSL(GMAIL_HOST, GMAIL_PORT, timeout=30)
             try:
                 conn.login(address, password)
-                # Spam too: a small portal's first mail often lands there.
-                for box in MAILBOXES:
+                # All Mail and Spam: a code filed by a filter, sorted into
+                # Promotions or archived is not in INBOX at all.
+                for box in _mailboxes(conn):
                     # readonly: the mailbox is the applicant's, not the engine's.
                     if conn.select(box, readonly=True)[0] != "OK":
                         continue
                     status, data = conn.search(None, "SINCE", search_date)
-                    ids = (data[0].split() if status == "OK" and data and data[0] else [])[-40:]
+                    # All Mail holds every folder at once, so the day's window
+                    # is wider here than it was in the inbox alone.
+                    ids = (data[0].split() if status == "OK" and data and data[0] else [])[-200:]
+                    # Messages arrive in order, so once several in a row are
+                    # older than the window the rest of the folder is too: the
+                    # walk stops instead of fetching a day of All Mail headers.
+                    too_old = 0
                     for raw_id in reversed(ids):
                         if stopped():
                             return ""
@@ -378,7 +427,13 @@ def _poll_mailbox(
                         header = email.message_from_bytes(head[0][1])
                         stamp = email.utils.parsedate_to_datetime(_header(header, "Date"))
                         stamp_ts = stamp.timestamp() if stamp is not None else time.time()
-                        if stamp_ts < since - 120 or stamp_ts <= best_stamp:
+                        if stamp_ts < since - 120:
+                            too_old += 1
+                            if too_old >= 5:
+                                break
+                            continue
+                        too_old = 0
+                        if stamp_ts <= best_stamp:
                             continue
                         mid = (_header(header, "Message-ID") or f"{box}:{raw_id!r}").encode()
                         if mid in seen:
