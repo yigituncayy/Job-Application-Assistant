@@ -510,6 +510,20 @@ def asks_self_identification(label: str) -> bool:
     return len(own) <= 40 or bool(_SELF_IDENTITY_RX.search(own))
 
 
+def _legal_claim_intent(text: str) -> str:
+    """The intent of a standing question, read structurally. "" when none.
+
+    Citizenship stays with ``asks_citizenship_requirement`` above: it knows
+    demonyms and groups, and it has already had its turn when this runs.
+    """
+    from .legal_claim import CITIZENSHIP, claim_intent, read_legal_claim
+
+    claim = read_legal_claim(text)
+    if claim is None or claim.topic == CITIZENSHIP:
+        return ""
+    return claim_intent(claim)
+
+
 def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] | None = None) -> str:
     """Return intent from the current field's own wording before nearby context.
 
@@ -549,6 +563,13 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     # answered its Yes. Yes there means an EU passport. Read first.
     if asks_citizenship_requirement(own):
         return "CITIZENSHIP_REQUIREMENT"
+    # ONE READER FOR EVERY STANDING QUESTION (legal_claim). The phrase lists
+    # below only recognise wordings somebody has already met; this reads the
+    # sentence's shape, so "legally authorized ... to work and live in
+    # Portugal" and "Beschikt u over een werkvergunning" are the same question.
+    legal = _legal_claim_intent(own)
+    if legal:
+        return legal
     if asks_work_without_sponsorship(own):
         return "WORK_AUTHORIZATION"
     if _asks_whether_a_permit_is_needed(own):

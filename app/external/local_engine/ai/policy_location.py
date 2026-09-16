@@ -15,6 +15,7 @@ from .semantic_base import (
     _norm_kind,
     normalize_text,
 )
+from .legal_claim import read_legal_claim
 from .policy_support import UNHANDLED
 
 
@@ -71,8 +72,15 @@ def resolve(
     # PLURAL question takes every option. A singular question can hold only one
     # answer: prefer an option in the applicant's own city/country, otherwise
     # the first offered.
+    # THE SHAPE-BASED FALLBACK ONLY SPEAKS WHEN NOBODY ELSE OWNS THE FIELD.
+    # "Possedez-vous une autorisation de travail en France ?" names a country
+    # and has options, so this branch answered the work-permit question with
+    # "Oui" -- the applicant declaring himself allowed to work in France.
     if intent == "JOB_LOCATION_PREFERENCE" or (
-        options and _is_job_location_preference(question)
+        options
+        and intent in {"UNKNOWN", ""}
+        and _is_job_location_preference(question)
+        and read_legal_claim(question) is None
     ):
         if not options:
             return None

@@ -106,6 +106,43 @@ def semantic_compatible(intent: str, answer: str, options: list[str] | None = No
     return True
 
 
+def legal_truth_from_profile(
+    question: str,
+    *,
+    profile: Any,
+    job: Any,
+    profile_data: dict[str, Any] | None = None,
+    context: str = "",
+) -> tuple[Any, bool | None]:
+    """The claim a question makes and whether Yes would be honest.
+
+    The last gate cannot ask the classifier what a sentence is -- that is the
+    layer that mislabels it. It asks the sentence directly, through the same
+    reader the policy uses.
+    """
+    from .legal_claim import legal_truth, read_legal_claim
+
+    claim = read_legal_claim(question, context)
+    if claim is None:
+        return None, None
+    raw = dict(profile_data or {})
+    personal = {**dict(raw.get("personal") or {}), **dict(getattr(profile, "personal", {}) or {})}
+    preferences = {**dict(raw.get("preferences") or {}), **dict(getattr(profile, "preferences", {}) or {})}
+    facts = {**personal, **preferences, **dict(raw.get("facts") or {})}
+    if normalize_text(str(personal.get("country_residence") or "")) in {"turkiye", "turkey"}:
+        facts.setdefault("turkiye_work_authorized", True)
+        facts.setdefault("eu_work_authorized", False)
+        facts.setdefault("requires_visa_sponsorship", True)
+    applicant = {"personal": personal, "preferences": preferences, "facts": dict(raw.get("facts") or {})}
+    job_dict = {
+        "title": str(getattr(job, "title", "") or ""),
+        "company": str(getattr(job, "company", "") or ""),
+        "location": str(getattr(job, "location", "") or ""),
+        "description": str(getattr(job, "description", "") or "")[:3000],
+    }
+    return claim, legal_truth(claim, facts=facts, applicant=applicant, job=job_dict)
+
+
 def plan_from_profile_object(
     intent: str,
     *,

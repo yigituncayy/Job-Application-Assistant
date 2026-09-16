@@ -1,0 +1,395 @@
+"""What a legal-status question CLAIMS, and what the truth is. One owner.
+
+WHY THIS EXISTS. The right to work used to be recognised by phrase lists -
+"legally authorized to work", "droit de travailler", "arbeitserlaubnis" - one
+entry per wording anybody had seen. Every unseen wording fell through to the
+model, which answers such questions optimistically:
+
+    "Are you legally authorized and fully completed the legalization process
+     to work and live in Portugal?"            -> Yes   (Crossjoin, live)
+    "Possedez-vous une autorisation de travail en France ?"
+                                               -> Oui   (read as a country question)
+    "Do you currently live in Portugal?"       -> unclassified
+
+Each one is a lie an employer can act on, and each fix was one more phrase in
+one more list. So recognition is structural here instead: a STATUS word near a
+WORK-or-LIVE word is a legal-status question in any of these languages, the
+country is read from the sentence (not from the job), and the truth comes from
+the profile. The classifier, the policy and the last gate all read this one
+module, so a wording that reaches any of them reaches all three.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from app.country_pay import COUNTRY_ALIASES
+
+from .semantic_base import normalize_text
+
+#: Holding the standing (a right, a permit, a passport, a residence).
+RIGHT_TO_WORK = "RIGHT_TO_WORK"
+#: Needing one sponsored/issued. The honest answer is the mirror image.
+PERMIT_NEEDED = "PERMIT_NEEDED"
+#: Being a citizen/national of a named country.
+CITIZENSHIP = "CITIZENSHIP"
+#: Simply living there today. Not a legal claim, but the same kind of lie.
+CURRENT_RESIDENCE = "CURRENT_RESIDENCE"
+
+
+@dataclass(frozen=True)
+class LegalClaim:
+    """One reading of a question: what an affirmative answer would assert."""
+
+    topic: str
+    #: Canonical country token the sentence names, "" when it names none.
+    country: str
+    #: The words that made this a legal question, for the log line.
+    evidence: str
+    #: The sentence itself, for readers that parse it further (citizenship).
+    question: str = ""
+
+
+#: A standing somebody grants or a document somebody issues. Kept to words
+#: that cannot mean anything else in a job form: "licence" is a driving
+#: licence here, "status" is a marital status, so neither is on this list.
+_STATUS_RX = re.compile(
+    r"\b(?:"
+    r"authoriz\w*|authoris\w*|eligib\w*|entitl\w*|permitted|permission|permit|permits"
+    r"|legaliz\w*|legalis\w*|legally|lawful\w*|unrestricted|restrictions"
+    r"|visa|visas|sponsor\w*|immigration|green card|work pass"
+    r"|citizen\w*|nationality|passport|resident|residency|residence"
+    # de / nl
+    r"|berechtig\w*|arbeitserlaubnis|arbeitsgenehmigung|arbeitsberechtig\w*"
+    r"|aufenthaltstitel|aufenthaltserlaubnis|aufenthaltsgenehmigung|befugt"
+    r"|staatsangehorigkeit|staatsburgerschaft|erlaubnis|genehmigung"
+    r"|bevoegd|gerechtigd|vergunning|verblijfsvergunning|arbeidsvergunning"
+    # fr / es / pt / it
+    r"|autoris\w*|habilit\w*|permis|sejour|nationalite|ressortissant"
+    r"|autoriz\w*|permiso|permesso|habilitado|legalmente|legalement|nacionalidad"
+    r"|residencia|soggiorno|cidadania|ciudadan\w*"
+    # tr
+    r"|izin|izni|izniniz|izne|vatandas\w*|oturma|yasal"
+    r")\b"
+)
+
+#: Working or living - the thing the standing would be for.
+_TARGET_RX = re.compile(
+    r"\b(?:"
+    r"work|works|working|worked|employ\w*|job|jobs"
+    r"|live|lives|living|reside|resides|residing|residence|residency|remain|stay"
+    r"|travail\w*|arbeit\w*|trabaj\w*|lavor\w*|trabalh\w*|werk\w*|calis\w*"
+    r"|wohnen|aufenthalt\w*|habiter|sejour\w*|vivir|residir|morar|residencia"
+    r"|oturma|ikamet|soggiorno"
+    r")\b"
+)
+
+#: Phrases that ARE the claim on their own: no second word class needed, and
+#: no risk of another reading. A Dutch form writes the whole thing as one
+#: compound ("werkvergunning"), so word-class pairing cannot see it at all.
+_STANDALONE_RX = re.compile(
+    r"\b(?:right to work|rights to work|right to live|right to reside|right to remain"
+    r"|work permit|work permits|working permit|residence permit|residency permit"
+    r"|work authoriz\w*|work authoris\w*|employment authoriz\w*|employment authoris\w*"
+    r"|authoriz\w* to work|authoris\w* to work|permission to work|legally able to work"
+    r"|arbeitserlaubnis|arbeitsgenehmigung|arbeitsberechtigung|aufenthaltstitel"
+    r"|aufenthaltserlaubnis|\w*vergunning|permis de travail|titre de sejour"
+    r"|permiso de trabajo|autorizacion de trabajo|autorizacao de trabalho"
+    r"|permesso di lavoro|calisma izni|calisma iznine|calisma izniniz|oturma izni"
+    r")\b"
+)
+
+#: Willingness is not standing. "Would you be willing to relocate to Spain and
+#: work from our Madrid office?" carries both word classes and claims nothing.
+_WILLINGNESS_RX = re.compile(
+    r"\b(?:willing|willingness|prepared to|ready to|open to|interested in|comfortable"
+    r"|relocat\w*|move|moving|considering|would you like|want to|planning"
+    r"|bereit|umziehen|umzug|dispose|pret a|dispuesto|disposto|istekli|tasinma\w*)\b"
+)
+
+#: "Do you currently live in X" and its relatives, with no status word at all.
+_LIVES_RX = re.compile(
+    r"\b(?:currently|presently|now|today|at the moment|actuellement|actualmente"
+    r"|atualmente|derzeit|aktuell|su anda|halen)\b[^?]{0,40}?"
+    r"\b(?:live|living|reside|residing|based|domiciled|located|wohnen|wohnhaft"
+    r"|habitez|vivez|vives|vive|mora|oturuyor\w*|ikamet)\b"
+    r"|\b(?:do you|are you|etes vous|sind sie|esta|estas|voce|vives)\b[^?]{0,20}?"
+    r"\b(?:live in|living in|reside in|residing in|based in|resident of|resident in)\b"
+)
+
+#: Needing the permit rather than holding it.
+_NEED_RX = re.compile(
+    r"\b(?:require\w*|requiring|need|needs|needed|necessary|necessit\w*|obtain"
+    r"|benotig\w*|brauch\w*|erforderlich|besoin|necesit\w*|precis\w*|gerek\w*"
+    r"|nodig|richiede|bisogno)\b"
+)
+_PERMIT_NOUN_RX = re.compile(
+    r"\b(?:sponsor\w*|visa|visum|visto|vize|work permit|permit|permis|permiso|permesso"
+    r"|arbeitserlaubnis|arbeitsgenehmigung|aufenthaltstitel|immigration|erlaubnis"
+    r"|genehmigung|\w*vergunning|izin|izni|izne|parrainage|patrocinio|sponsoring"
+    # "Will you need AUTHORIZATION to work in Germany?" asks for the thing to
+    # be issued, so it is the sponsorship question, not the standing one.
+    r"|authoriz\w*|authoris\w*|autoris\w*|autoriz\w*)\b"
+)
+
+#: "Do you have THE REQUIRED work authorization?" uses the need word as an
+#: adjective for a permit he would already hold. That is the holding question.
+_REQUIRED_AS_ADJECTIVE_RX = re.compile(
+    r"\b(?:the|a|an|any|valid|necessary|appropriate)\s+(?:required|requisite|erforderliche\w*)\b"
+)
+
+#: "...without sponsorship" / "...with no work permit" asks the opposite: it
+#: asks whether the standing is already there, and Yes claims it.
+_WITHOUT_RX = re.compile(
+    r"\b(?:without|with no|not requiring|no need (?:for|of)|ohne|sans|sin|sem)\b"
+    r"(?:\s+\w+){0,4}?\s+"
+    r"(?:sponsor\w*|visa|visum|work permit|permit|permis|immigration|erlaubnis"
+    r"|genehmigung|izin)\b"
+)
+
+_CITIZEN_RX = re.compile(
+    r"\b(?:citizen|citizens|citizenship|national|nationals|nationality|passport"
+    r"|staatsangehorigkeit|staatsburgerschaft|nationalite|ressortissant"
+    r"|nacionalidad|cidadania|ciudadan\w*|vatandas\w*)\b"
+)
+
+#: Words that make the sentence about somebody else's standing or about the
+#: role, not about the applicant's own.
+_NOT_ABOUT_APPLICANT_RX = re.compile(
+    r"\b(?:we sponsor|do we|does the company|the company (?:will|does)|this role requires"
+    r"|our clients|your (?:clients|customers|team members|employees))\b"
+)
+
+#: A chooser that wants a country/status NAMED, not confirmed.
+_NAMING_RX = re.compile(
+    r"\b(?:what (?:is|are)|which|select|choose|specify|state your|enter your|list your"
+    r"|please (?:select|choose|specify|enter|provide)|country of|land of|pays de"
+    r"|welche|welches|wahlen sie|quel est|cual es|qual e)\b"
+)
+
+_WORD_GAP = r"(?:\W+\w+){0,8}\W+"
+
+
+#: "us" is the pronoun in "tell us about yourself" far more often than it is
+#: the country, so country reading drops it; "uk" is missing from the shared
+#: table and is never anything else.
+_ALIAS_BLOCKLIST = {"us", "u s", "states", "georgia"}
+_EXTRA_ALIASES = {
+    "united kingdom": ("uk", "u k", "britain"),
+    "united states": ("u s a", "u s of a"),
+    "ireland": ("republic of ireland",),
+}
+
+
+def _named_country(probe: str) -> str:
+    """The one country the sentence names, or "" when none or several."""
+    hits = {
+        canonical
+        for canonical, aliases in COUNTRY_ALIASES.items()
+        for alias in tuple(aliases) + _EXTRA_ALIASES.get(canonical, ())
+        if normalize_text(alias) not in _ALIAS_BLOCKLIST
+        and re.search(rf"(?:^|\s){re.escape(normalize_text(alias))}(?:$|\s)", probe)
+    }
+    # "in the United States or Canada" names two: let the caller fall back to
+    # the role's own country rather than guess which one is meant.
+    return next(iter(hits)) if len(hits) == 1 else ""
+
+
+def _near(probe: str, first: re.Pattern[str], second: re.Pattern[str]) -> str:
+    """The matched text when the two word classes sit within a few words."""
+    for left, right in ((first, second), (second, first)):
+        match = re.search(
+            rf"({left.pattern}){_WORD_GAP}({right.pattern})", probe,
+        )
+        if match:
+            return match.group(0)[:120]
+    return ""
+
+
+def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
+    """What this question asks about the applicant's standing, or None.
+
+    The label alone decides. Neighbouring context is read only when the label
+    is a bare "Yes/No" style fragment that cannot carry the question itself.
+    """
+    probe = normalize_text(question)
+    if len(probe) < 6 and context:
+        probe = normalize_text(f"{question} {context}")
+    if not probe or _NOT_ABOUT_APPLICANT_RX.search(probe):
+        return None
+    # "What is your country of citizenship?" wants a country typed into a box.
+    # It asserts nothing, so it is not this module's question.
+    if _NAMING_RX.search(probe):
+        return None
+
+    country = _named_country(probe)
+    without = _WITHOUT_RX.search(probe)
+    # "Do you require sponsorship?" is the need; "can you work without
+    # sponsorship?" is the standing. Read the sentence with the "without"
+    # phrase removed, so only a genuine need verb elsewhere counts.
+    remainder = _WITHOUT_RX.sub(" ", probe) if without else probe
+    needs_permit = bool(
+        _NEED_RX.search(remainder)
+        and _PERMIT_NOUN_RX.search(remainder)
+        and not _REQUIRED_AS_ADJECTIVE_RX.search(remainder)
+    )
+    if without and not needs_permit:
+        return LegalClaim(RIGHT_TO_WORK, country, without.group(0)[:120], question)
+    if needs_permit:
+        match = _near(remainder, _NEED_RX, _PERMIT_NOUN_RX)
+        return LegalClaim(PERMIT_NEEDED, country, match or "need + permit", question)
+
+    standalone = _STANDALONE_RX.search(probe)
+    if standalone and not _WILLINGNESS_RX.search(probe):
+        return LegalClaim(RIGHT_TO_WORK, country, standalone.group(0)[:120], question)
+    standing = _near(probe, _STATUS_RX, _TARGET_RX)
+    if standing and not _WILLINGNESS_RX.search(probe):
+        if _CITIZEN_RX.search(probe) and not _PERMIT_NOUN_RX.search(probe):
+            return LegalClaim(CITIZENSHIP, country, standing, question)
+        return LegalClaim(RIGHT_TO_WORK, country, standing, question)
+    if _CITIZEN_RX.search(probe) and not _WILLINGNESS_RX.search(probe):
+        return LegalClaim(CITIZENSHIP, country, _CITIZEN_RX.search(probe).group(0), question)
+    lives = _LIVES_RX.search(probe)
+    if lives and not _WILLINGNESS_RX.search(probe):
+        return LegalClaim(CURRENT_RESIDENCE, country, lives.group(0)[:120], question)
+    return None
+
+
+#: An answer that ASSERTS the standing without saying "yes". A status list
+#: has no Yes row: "I have a valid right to work that is not tied to a
+#: specific company" and a bare "Work Permit" were both written into verified
+#: memory, and both say the applicant holds something he does not.
+_ASSERTS_RX = re.compile(
+    r"\b(?:i (?:have|hold|possess|am (?:authoriz\w*|authoris\w*|eligible|entitled|permitted))"
+    r"|holds?|possess\w*|valid|unrestricted|already have|currently (?:hold|have)"
+    r"|ich habe|ich besitze|j ai|tengo|tenho)\b"
+)
+#: Only a negator sitting right in front of the verb turns the assertion
+#: around. A blanket search let "...that is NOT tied to a specific company"
+#: and "I am a NON-EU citizen and hold a valid work permit" read as denials.
+_NEGATOR_TOKENS = {
+    "no", "not", "don", "dont", "never", "cannot", "cant", "without",
+    "nicht", "kein", "keine", "keinen", "nein", "sans", "sin", "sem",
+    "hayir", "yok", "degil", "nao",
+}
+#: The things one can hold. Wider than the permit nouns: a "right to work"
+#: is not a document, but claiming it is the same claim.
+_STANDING_NOUN_RX = re.compile(
+    r"\b(?:sponsor\w*|visa|visum|visto|vize|work permit|permit|permis|permiso|permesso"
+    r"|arbeitserlaubnis|arbeitsgenehmigung|aufenthaltstitel|erlaubnis|genehmigung"
+    r"|\w*vergunning|izin|izni|authoriz\w*|authoris\w*|autoris\w*|autoriz\w*"
+    r"|right to work|rights to work|right to live|right to reside|right to remain"
+    r"|residence permit|residency|green card|settled status|indefinite leave)\b"
+)
+_BARE_PERMIT_ANSWERS = {
+    "work permit", "work visa", "residence permit", "permit", "visa",
+    "arbeitserlaubnis", "aufenthaltstitel", "permis de travail", "calisma izni",
+}
+
+
+def answer_asserts_standing(answer: str) -> bool:
+    """True when the answer states that the applicant holds a permit/right."""
+    said = normalize_text(answer)
+    if not said:
+        return False
+    if said in _BARE_PERMIT_ANSWERS:
+        return True
+    tokens = said.split()
+    for match in _ASSERTS_RX.finditer(said):
+        start = len(said[: match.start()].split())
+        if any(token in _NEGATOR_TOKENS for token in tokens[max(0, start - 3):start]):
+            continue
+        if _STANDING_NOUN_RX.search(" ".join(tokens[start:start + 10])):
+            return True
+    return False
+
+
+def claim_intent(claim: LegalClaim | None) -> str:
+    """The engine intent this claim belongs to, or ""."""
+    if claim is None:
+        return ""
+    return {
+        RIGHT_TO_WORK: "WORK_AUTHORIZATION",
+        PERMIT_NEEDED: "VISA_SPONSORSHIP",
+        CITIZENSHIP: "CITIZENSHIP_REQUIREMENT",
+        CURRENT_RESIDENCE: "RESIDES_IN_COUNTRY",
+    }.get(claim.topic, "")
+
+
+def claim_country(
+    claim: LegalClaim | None, job: dict[str, Any] | None = None,
+) -> str:
+    """The country this claim is about: the sentence's own, else the role's."""
+    if claim is not None and claim.country:
+        return claim.country
+    from .option_matching import _role_country_hint
+
+    return _role_country_hint(dict(job or {}))
+
+
+def legal_truth(
+    claim: LegalClaim | None,
+    *,
+    facts: dict[str, Any] | None = None,
+    applicant: dict[str, Any] | None = None,
+    job: dict[str, Any] | None = None,
+) -> bool | None:
+    """True when an affirmative answer would be honest, None when unknown.
+
+    The country is the sentence's when it names one -- "Can you work in the UK
+    without sponsorship?" on a Türkiye-based role is a question about the UK.
+    """
+    if claim is None:
+        return None
+    from .option_matching import _fact, _job_is_turkiye, _role_scope_covers_turkiye
+
+    facts = dict(facts or {})
+    applicant = dict(applicant or {})
+    country = claim.country
+    if country:
+        home = country == "turkiye"
+    elif _role_scope_covers_turkiye(dict(job or {})) or _job_is_turkiye(dict(job or {})):
+        home = True
+    else:
+        home = False
+
+    if claim.topic == CURRENT_RESIDENCE:
+        residence = normalize_text(
+            _fact(facts, applicant, "country_residence") or ""
+        )
+        if not country:
+            return None
+        lives_in = COUNTRY_ALIASES.get(country, ())
+        return any(normalize_text(alias) == residence for alias in lives_in) or (
+            country == "turkiye" and residence in {"turkiye", "turkey"}
+        )
+    if claim.topic == PERMIT_NEEDED:
+        if home:
+            return False
+        raw = _fact(facts, applicant, "requires_visa_sponsorship")
+        return bool(raw) if raw is not None else True
+    if claim.topic == CITIZENSHIP:
+        # The citizenship reader knows demonyms and groups (EU/EEA) and
+        # countries this module's table never priced, so it owns this answer.
+        from .intent_legal import citizenship_meets_requirement, required_citizenship_tokens
+
+        citizenship = str(_fact(facts, applicant, "country_citizenship") or "")
+        wanted = required_citizenship_tokens(claim.question or "")
+        if wanted:
+            return citizenship_meets_requirement(wanted, citizenship)
+        if not country:
+            return None
+        return any(
+            normalize_text(alias) == normalize_text(citizenship)
+            for alias in COUNTRY_ALIASES.get(country, ())
+        )
+    # RIGHT_TO_WORK: he holds it where he lives and nowhere else.
+    if home:
+        raw_local = _fact(
+            facts, applicant, "turkiye_work_authorized", "local_work_authorized",
+        )
+        return bool(raw_local) if raw_local is not None else True
+    raw = _fact(facts, applicant, "eu_work_authorized", "work_authorized_outside_turkiye")
+    return bool(raw) if raw is not None else False

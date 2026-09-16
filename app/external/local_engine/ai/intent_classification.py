@@ -17,6 +17,7 @@ from .intent_history import (
 )
 from .intent_legal import (
     _asks_whether_a_permit_is_needed,
+    _legal_claim_intent,
     asks_citizenship_requirement,
     _asks_work_authorization,
     _own_high_confidence_intent,
@@ -418,6 +419,10 @@ def _classify_intent(
     # sponsorship fact whose Yes would claim that passport.
     if asks_citizenship_requirement(text):
         return "CITIZENSHIP_REQUIREMENT"
+    # The same structural reader as the own-label pass (legal_claim).
+    legal = _legal_claim_intent(text)
+    if legal:
+        return legal
     if asks_work_without_sponsorship(own):
         return "WORK_AUTHORIZATION"
     if _asks_whether_a_permit_is_needed(text):
