@@ -20,6 +20,7 @@ from .semantic_base import (
     _text,
     normalize_text,
 )
+from .legal_claim import PERMIT_NEEDED, legal_truth, read_legal_claim
 from .policy_support import UNHANDLED
 
 
@@ -88,12 +89,21 @@ def resolve(
             authorized = normalize_text(citizenship) in {
                 "united states", "united states of america", "usa", "us",
             }
-        elif turkiye_role:
-            raw_local = _fact(facts, applicant, "turkiye_work_authorized", "local_work_authorized")
-            authorized = bool(raw_local) if raw_local is not None else True
         else:
-            raw = _fact(facts, applicant, "eu_work_authorized", "work_authorized_outside_turkiye")
-            authorized = bool(raw) if raw is not None else False
+            # THE SENTENCE'S OWN COUNTRY DECIDES. "Can you work in the UK
+            # without sponsorship?" on a Türkiye-based role is a question
+            # about the UK; reading only job.location answered it Yes.
+            truth = legal_truth(
+                read_legal_claim(question), facts=facts, applicant=applicant, job=job,
+            )
+            if truth is not None:
+                authorized = truth
+            elif turkiye_role:
+                raw_local = _fact(facts, applicant, "turkiye_work_authorized", "local_work_authorized")
+                authorized = bool(raw_local) if raw_local is not None else True
+            else:
+                raw = _fact(facts, applicant, "eu_work_authorized", "work_authorized_outside_turkiye")
+                authorized = bool(raw) if raw is not None else False
         if options:
             if authorized:
                 choice = _match_any(options, (
@@ -166,8 +176,41 @@ def resolve(
                 "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
                 "short_reason": "work authorization policy; options not observable"}
 
+    if intent == "RESIDES_IN_COUNTRY":
+        # "Do you currently live in Portugal?" is a fact about him, not about
+        # the role: the country named in the question is the only one that
+        # matters, and he lives in Türkiye.
+        lives_there = legal_truth(
+            read_legal_claim(question), facts=facts, applicant=applicant, job=job,
+        )
+        if lives_there is None:
+            return None
+        if options:
+            choice = _match_any(options, (
+                "Yes", "Ja", "Oui", "Si", "Sim", "Evet",
+            ) if lives_there else ("No", "Nein", "Non", "Nao", "Hayir"))
+            if not choice:
+                return None
+            return {"status": "planned", "intent": intent, "action": "select_option",
+                    "value": choice, "confidence": 0.98,
+                    "grounding_keys": ["country_residence"],
+                    "short_reason": "where the applicant actually lives"}
+        return {"status": "planned", "intent": intent, "action": "fill_text",
+                "value": "Yes" if lives_there else "No", "confidence": 0.95,
+                "grounding_keys": ["country_residence"],
+                "short_reason": "where the applicant actually lives"}
+
     if intent == "VISA_SPONSORSHIP":
-        if _role_scope_covers_turkiye(job, question):
+        claim = read_legal_claim(question)
+        named = (
+            legal_truth(claim, facts=facts, applicant=applicant, job=job)
+            if claim is not None and claim.topic == PERMIT_NEEDED and claim.country
+            else None
+        )
+        if named is not None:
+            # The question names its own country; the role's does not apply.
+            required_sponsorship = named
+        elif _role_scope_covers_turkiye(job, question):
             # Resident in Turkiye and the role hires within a scope that
             # includes Turkiye -> no permission has to be sponsored.
             required_sponsorship = False

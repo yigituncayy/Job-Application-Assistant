@@ -10,7 +10,8 @@ from ..ai.form_agent_v2 import (
     _asks_whether_a_permit_is_needed, answer_claims_unheld_citizenship,
     is_affirmative_answer,
 )
-from ..ai.semantic_guard import plan_from_profile_object
+from ..ai.legal_claim import PERMIT_NEEDED, answer_asserts_standing
+from ..ai.semantic_guard import legal_truth_from_profile, plan_from_profile_object
 from ..exceptions import ManualCheckpoint
 from ..manual_security import is_one_time_code_field
 from ..models import DetectedField
@@ -72,24 +73,24 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
             expected = str((plan or {}).get("value") or "").strip()
             if expected and is_affirmative_answer(expected) and normalize_text(expected) != normalize_text(answer):
                 return "no permit needed, when sponsorship is required"
-    # And the claim itself: "Are you eligible to work in Canada without
-    # sponsorship?" -> Yes came out of verified memory rows the misread
-    # sponsorship policy had written. Whatever wrote it, a Yes the
-    # right-to-work policy answers No is a right he does not hold.
-    if is_affirmative_answer(answer):
-        intent = classify_intent(
-            label, context, kind=field.kind, options=list(field.options or []),
-        )
-        if intent == "WORK_AUTHORIZATION":
-            plan = plan_from_profile_object(
-                intent, options=list(field.options or []),
-                profile=engine.answer_engine.profile, job=engine.job,
-                required=field.required, question=label,
-                profile_data=dict(engine.profile_data or {}), kind=field.kind,
-            )
-            expected = str((plan or {}).get("value") or "").strip()
-            if expected and not is_affirmative_answer(expected):
-                return "a right to work the applicant does not hold"
+    # And the claim itself, read from the sentence rather than from whatever
+    # intent it was given. Crossjoin's "Are you legally authorized and fully
+    # completed the legalization process to work and live in Portugal?" was
+    # classified UNKNOWN, so the model named its own intent and answered Yes;
+    # a gate that asks the classifier would have agreed with it.
+    claim, truth = legal_truth_from_profile(
+        label, profile=engine.answer_engine.profile, job=engine.job,
+        profile_data=dict(engine.profile_data or {}), context=context,
+    )
+    if claim is not None and truth is not None:
+        affirmative = is_affirmative_answer(answer)
+        if claim.topic == PERMIT_NEEDED:
+            if truth and not affirmative:
+                return "no permit needed, when sponsorship is required"
+        elif not truth and (affirmative or answer_asserts_standing(answer)):
+            # A status list has no Yes row: "I have a valid right to work that
+            # is not tied to a specific company" is the same claim in prose.
+            return f"a standing the applicant does not hold ({claim.evidence})"
     return ""
 
 
