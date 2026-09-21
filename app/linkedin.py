@@ -156,6 +156,8 @@ class LinkedInApplyBot:
         self.search_page: Page | None = None
         self.search_template_url = ""
         self.list_scroll_top = 0
+        #: Read once from the search page; "" until then, None = unread.
+        self._searched_location: str | None = None
 
         # Başvuru akışı 120 saniye ilerlemezse ilan kapatılıp atlanır.
         self.inactivity_timeout_seconds = int(
@@ -412,6 +414,7 @@ class LinkedInApplyBot:
                         title=metadata.get("title") or title,
                         company=metadata.get("company") or company,
                         location=metadata.get("location") or location,
+                        search_location=self._search_location(),
                     )
                     # CV kararı başvuru açılmadan verilmez. Akış önce Contact,
                     # sonra Resume ekranına geçer; CV yalnızca Resume adımında seçilir.
@@ -900,6 +903,44 @@ class LinkedInApplyBot:
         # The pane is often rendered even when neither readiness marker showed
         # up in time; the advert text is what matters here, so try anyway.
         self._capture_job_text(job_id)
+
+    def _search_location(self) -> str:
+        """The location the applicant searched for, e.g. "Canada".
+
+        A North American card carries a province and no country
+        ("Montreal, QC (On-site)"), and "Canada (Remote)" only sometimes.
+        The search itself always names the country - in the URL when
+        LinkedIn kept the text, in the location box when the URL carries
+        only a geoId. Read once per run; the search does not change
+        underneath a queue.
+        """
+        if self._searched_location is not None:
+            return self._searched_location
+        found = ""
+        try:
+            from urllib.parse import parse_qs, unquote, urlparse
+
+            query = parse_qs(urlparse(str(self.page.url)).query)
+            for key in ("location", "geoName", "locationFallback"):
+                value = (query.get(key) or [""])[0]
+                if value:
+                    found = unquote(value).replace("+", " ").strip()
+                    break
+            if not found:
+                box = self.page.locator(
+                    'input[aria-label*="location" i],'
+                    'input[id*="location" i],'
+                    'input[name*="location" i]'
+                ).first
+                if box.count():
+                    found = str(box.input_value() or "").strip()
+        except Exception as exc:  # noqa: BLE001 - the card still decides
+            obs.swallowed(exc, "_search_location")
+            found = ""
+        self._searched_location = found
+        if found:
+            obs.event("search.location", location=found)
+        return found
 
     def _job_description(self, job_id: str) -> str:
         """Advert text captured when the detail pane opened, or ""."""

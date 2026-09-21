@@ -7,6 +7,7 @@ unchanged; only their address is new.
 from __future__ import annotations
 
 from .... import obs
+from ..country_names import turkiye_js
 from ..utils import find_option
 from ..probe import eval_deep
 from ..models import DetectedField
@@ -14,6 +15,29 @@ from ..utils import normalize_text
 from playwright.sync_api import Locator
 import re
 from .constants import FormEngineConstants
+
+
+#: WHAT A PHONE WIDGET CALLS ITSELF. The probes below climb a few parents and
+#: ask whether the text around a control names a telephone; they asked it in
+#: English only, so on synergiecareers.be ("Telefoonnummer") the react-phone
+#: country select was never recognised as part of the phone widget at all.
+PHONE_WORDS: tuple[str, ...] = (
+    "phone number", "phone", "telephone", "mobile", "cellphone", "cell phone",
+    "telefoonnummer", "telefoon", "mobiel", "gsm",
+    "telefonnummer", "telefon", "mobiltelefon", "handynummer", "handy",
+    "numero de telephone", "telephone portable", "portable",
+    "numero di telefono", "telefono", "cellulare",
+    "numero de telefono", "movil", "celular", "telemovel",
+    "telefonnumer", "numer telefonu", "telefonu",
+    "telefonnummer", "mobilnummer",
+    "telefon numarasi", "cep telefonu", "telefon numarası",
+)
+
+
+def phone_word_alternation() -> str:
+    """Regex alternation of :data:`PHONE_WORDS`, longest first."""
+    ordered = sorted(set(PHONE_WORDS), key=lambda word: (-len(word), word))
+    return "|".join(re.escape(word).replace(r"\ ", r"\s+") for word in ordered)
 
 
 #: THE CONTROL'S OWN VALUE NAMES IT. Rippling draws the dial half as a
@@ -417,15 +441,14 @@ class PhoneNumberMixin(FormEngineConstants):
         """
         try:
             return bool(target.evaluate(
-                r"""
-                node => {
+                "node => {" + turkiye_js() + r"""
                   if(!node) return false;
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
                   const turkey=v=>{
                     const t=norm(v);
-                    return /(^|\b)(turkey|turkiye|turquia|turkei|turquie|turchia)(\b|$)/.test(t)
+                    return isTurkiye(v,'')
                       || /(^|[^a-z])tr([^a-z]|$)/.test(t);
                   };
                   const dial90=v=>/(^|\D)\+?\s*90(\D|$)/.test(clean(v));
@@ -433,7 +456,12 @@ class PhoneNumberMixin(FormEngineConstants):
                     if(!el || el===node) return false;
                     if(el.matches?.('select')){
                       const selected=el.options?.[el.selectedIndex];
-                      return !!selected && (turkey(selected.text) || dial90(selected.text));
+                      // The row's VALUE is the ISO code; its text is in the
+                      // page's language ("Turkije") and matched nothing.
+                      return !!selected && (
+                        isTurkiye(selected.text, selected.value)
+                        || dial90(selected.text)
+                      );
                     }
                     if(el.querySelector?.('select,[role="listbox"]')) return false;
                     const attrs=[
@@ -719,13 +747,12 @@ class PhoneNumberMixin(FormEngineConstants):
             # re-selected the country on every single pass and finally reported
             # the field as unfillable. The control was correct the whole time.
             try:
-                if bool(eval_deep(scope, r"""
-                    () => {
+                if bool(eval_deep(scope, "() => {" + turkiye_js() + r"""
                       const NS=window.__EAA;
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                       const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
                       const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>1&&r.height>1&&s.display!=='none'&&s.visibility!=='hidden';};
-                      const good=v=>{const raw=clean(v),t=norm(raw);return /\+?\s*90\b/.test(raw)||/(turkey|turkiye|turquia)/.test(t);};
+                      const good=(v,val)=>{const raw=clean(v);return /\+?\s*90\b/.test(raw)||isTurkiye(raw,val||'');};
                       for(const el of NS.deepQueryAll('select,[role="combobox"],[aria-haspopup="listbox"],button,input,[data-country-code],[data-dial-code]').filter(visible)){
                         const own=norm([el.getAttribute?.('aria-label'),el.getAttribute?.('placeholder'),el.getAttribute?.('title'),el.name,el.id].filter(Boolean).join(' '));
                         let wrap=''; let cur=el;
@@ -736,9 +763,9 @@ class PhoneNumberMixin(FormEngineConstants):
                           cur=cur.parentElement||((root&&root.nodeType===11)?root.host:null);
                         }
                         if(!(/country code|dial code|calling code|phone code/.test(own)||(/country code|dial code|calling code|phone code/.test(wrap)&&/phone number|telephone|mobile/.test(wrap)))) continue;
-                        if(String(el.tagName||'').toLowerCase()==='select'){const opt=el.options?.[el.selectedIndex];if(opt&&good(opt.text))return true;continue;}
+                        if(String(el.tagName||'').toLowerCase()==='select'){const opt=el.options?.[el.selectedIndex];if(opt&&good(opt.text,opt.value))return true;continue;}
                         const evidence=[NS.deepTextOf(el,120),el.value,el.getAttribute?.('aria-valuetext'),el.getAttribute?.('data-value'),el.getAttribute?.('data-country-code'),el.getAttribute?.('data-dial-code')].filter(Boolean).join(' ');
-                        if(good(evidence)) return true;
+                        if(good(evidence,'')) return true;
                       }
                       return false;
                     }
@@ -990,8 +1017,8 @@ class PhoneNumberMixin(FormEngineConstants):
         for scope in scopes:
             self._check_cancelled()
             try:
-                status = scope.evaluate(r"""
-                    () => {
+                status = scope.evaluate(
+                    "(vocab) => {" + turkiye_js() + r"""
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                       const norm=v=>clean(v).normalize('NFKD')
                         .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1001,7 +1028,7 @@ class PhoneNumberMixin(FormEngineConstants):
                         return r.width>1 && r.height>1 && st.display!=='none'
                           && st.visibility!=='hidden';
                       };
-                      const turkeyRx=/(turkey|turkiye|turquia|türkiye)/i;
+                      const phoneRx=new RegExp('(?:'+vocab.phone+')');
                       const dial90=/\+?\s*90\b/;
                       document.querySelectorAll('[data-eaa-global-phone-trigger]').forEach(
                         el=>el.removeAttribute('data-eaa-global-phone-trigger')
@@ -1015,7 +1042,7 @@ class PhoneNumberMixin(FormEngineConstants):
                         let cur=el.parentElement;
                         for(let depth=0;cur&&depth<5;depth++,cur=cur.parentElement){
                           const t=norm(cur.innerText||cur.textContent||'');
-                          if(/phone number|telephone|mobile/.test(t)) return t.slice(0,700);
+                          if(phoneRx.test(t)) return t.slice(0,700);
                         }
                         return '';
                       };
@@ -1030,7 +1057,7 @@ class PhoneNumberMixin(FormEngineConstants):
                         const own=ownHint(el), wrap=wrapperText(el);
                         const codeOwn=/country code|dial code|calling code|phone code/.test(own);
                         const codeWrap=/country code|dial code|calling code|phone code/.test(wrap);
-                        const phoneWrap=/phone number|telephone|mobile/.test(wrap);
+                        const phoneWrap=phoneRx.test(wrap);
                         const structuralHint=norm([
                           el.className, el.getAttribute?.('data-country-code'),
                           el.getAttribute?.('data-dial-code')
@@ -1039,7 +1066,7 @@ class PhoneNumberMixin(FormEngineConstants):
                         const tag=String(el.tagName||'').toLowerCase();
                         const role=norm(el.getAttribute?.('role'));
                         const popup=norm(el.getAttribute?.('aria-haspopup'));
-                        const subscriberOwn=/phone number|telephone|mobile|subscriber/.test(own) && !codeOwn;
+                        const subscriberOwn=(phoneRx.test(own)||/subscriber/.test(own)) && !codeOwn;
 
                         // Subscriber inputs MUST NEVER become a country-code
                         // trigger merely because their wrapper also contains a
@@ -1055,14 +1082,19 @@ class PhoneNumberMixin(FormEngineConstants):
 
                         if(tag==='select'){
                           const opts=[...(el.options||[])];
-                          const wanted=opts.find(o=>dial90.test(clean(o.text)) && turkeyRx.test(norm(o.text)))
-                            || opts.find(o=>dial90.test(clean(o.text)));
+                          const wanted=opts.find(o=>dial90.test(clean(o.text)) && isTurkiye(o.text,''))
+                            || opts.find(o=>dial90.test(clean(o.text)))
+                            || opts.find(o=>isTurkiye(o.text,o.value));
                           if(wanted){
                             const cur=el.options?.[el.selectedIndex];
-                            if(cur && dial90.test(clean(cur.text)) && turkeyRx.test(norm(cur.text))){
+                            if(cur && isTurkiye(cur.text,cur.value)){
                               return {status:'ready'};
                             }
-                            el.value=wanted.value; wanted.selected=true;
+                            const setter=Object.getOwnPropertyDescriptor(
+                              window.HTMLSelectElement.prototype,'value')?.set;
+                            if(setter){ setter.call(el, wanted.value); }
+                            else { el.value=wanted.value; }
+                            wanted.selected=true;
                             el.dispatchEvent(new Event('input',{bubbles:true}));
                             el.dispatchEvent(new Event('change',{bubbles:true}));
                             return {status:'changed'};
@@ -1074,7 +1106,7 @@ class PhoneNumberMixin(FormEngineConstants):
                           el.getAttribute?.('aria-valuetext'),el.getAttribute?.('data-value'),
                           el.getAttribute?.('title')
                         ].filter(Boolean).join(' '));
-                        if(dial90.test(current) && (turkeyRx.test(norm(current)) || /\+?\s*90\b/.test(current))){
+                        if(dial90.test(current) && isTurkiye(current,'')){
                           return {status:'ready'};
                         }
                         el.setAttribute('data-eaa-global-phone-trigger','1');
@@ -1082,7 +1114,9 @@ class PhoneNumberMixin(FormEngineConstants):
                       }
                       return {status:'none'};
                     }
-                """) or {}
+                    """,
+                    {"phone": phone_word_alternation()},
+                ) or {}
             except Exception:
                 continue
 
@@ -1208,8 +1242,7 @@ class PhoneNumberMixin(FormEngineConstants):
             self._check_cancelled()
             try:
                 result = scope.evaluate(
-                    r"""
-                    () => {
+                    "(vocab) => {" + turkiye_js() + r"""
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                       const norm=v=>clean(v).normalize('NFKD')
                         .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1219,7 +1252,7 @@ class PhoneNumberMixin(FormEngineConstants):
                         return r.width>0 && r.height>0
                           && st.display!=='none' && st.visibility!=='hidden';
                       };
-                      const turkeyRx=/(turkey|turkiye|turquia|türkiye)/i;
+                      const phoneRx=new RegExp('(?:'+vocab.phone+')');
                       const dialRx=/\+\s*90\b/;
 
                       const tels=[...document.querySelectorAll(
@@ -1242,19 +1275,33 @@ class PhoneNumberMixin(FormEngineConstants):
                           const opts=[...(sel.options||[])];
                           const dialCount=opts.filter(o=>/\+\s*\d{1,4}\b/.test(clean(o.text))).length;
                           const own=norm((sel.name||'')+' '+(sel.getAttribute('aria-label')||''));
-                          const namedPhoneCountry=/phone.*country|country.*phone|calling.*code|dial.*code/.test(own);
-                          if(dialCount < 8 && !namedPhoneCountry) continue;
+                          const namedPhoneCountry=phoneRx.test(own)
+                            || /country|calling|dial/.test(own);
+                          // A TRANSLATED LIST STILL CARRIES ISO CODES. The
+                          // Dutch rows say "Turkije" and no row shows a dial
+                          // code at all; every value is "BE", "TR", "DE".
+                          const isoRows=opts.filter(
+                            o=>/^[a-z]{2}$/i.test(String(o.value||'').trim())
+                          ).length;
+                          const isoList=opts.length>=30 && isoRows>=opts.length*0.8;
+                          if(dialCount < 8 && !namedPhoneCountry && !isoList) continue;
                           const wanted=opts.find(o=>
-                            dialRx.test(clean(o.text))
-                            && turkeyRx.test(norm(o.text))
+                            dialRx.test(clean(o.text)) && isTurkiye(o.text,'')
                           ) || opts.find(o=>dialRx.test(clean(o.text)))
-                            || (namedPhoneCountry && opts.find(o=>turkeyRx.test(norm(o.text))));
+                            || ((namedPhoneCountry||isoList)
+                                && opts.find(o=>isTurkiye(o.text,o.value)));
                           if(!wanted) continue;
                           const current=sel.options?.[sel.selectedIndex];
                           const already=current
                             && current.value === wanted.value;
                           if(!already){
-                            sel.value=wanted.value;
+                            // React keeps its own copy of the value; a plain
+                            // assignment is overwritten on the next render.
+                            const setter=Object.getOwnPropertyDescriptor(
+                              window.HTMLSelectElement.prototype,'value'
+                            )?.set;
+                            if(setter){ setter.call(sel, wanted.value); }
+                            else { sel.value=wanted.value; }
                             wanted.selected=true;
                             sel.dispatchEvent(new Event('input',{bubbles:true}));
                             sel.dispatchEvent(new Event('change',{bubbles:true}));
@@ -1274,7 +1321,7 @@ class PhoneNumberMixin(FormEngineConstants):
                             +(node.getAttribute('aria-label')||'')+' '
                             +(node.getAttribute('title')||'')
                           );
-                          if(dialRx.test(txt) && turkeyRx.test(norm(txt))){
+                          if(dialRx.test(txt) && isTurkiye(txt,'')){
                             return {status:'ready'};
                           }
                         }
@@ -1301,7 +1348,8 @@ class PhoneNumberMixin(FormEngineConstants):
                       }
                       return {status:'none'};
                     }
-                    """
+                    """,
+                    {"phone": phone_word_alternation()},
                 ) or {}
             except Exception:
                 continue
@@ -1343,8 +1391,7 @@ class PhoneNumberMixin(FormEngineConstants):
                 self._check_cancelled()
                 try:
                     clicked = bool(scope.evaluate(
-                        r"""
-                        () => {
+                        "() => {" + turkiye_js() + r"""
                           const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                           const norm=v=>clean(v).normalize('NFKD')
                             .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1359,10 +1406,12 @@ class PhoneNumberMixin(FormEngineConstants):
                             +'[class*="option" i],[class*="country" i] li'
                           )].filter(visible);
                           const score=el=>{
-                            const t=norm(el.innerText||el.textContent||'');
-                            if(/turkey|turkiye|turquia/.test(t) && /\+\s*90\b/.test(t)) return 3;
-                            if(/\+\s*90\b/.test(t)) return 2;
-                            if(/turkey|turkiye|turquia/.test(t)) return 1;
+                            const raw=el.innerText||el.textContent||'';
+                            const named=isTurkiye(raw,el.getAttribute?.('data-value')||'');
+                            const dial=/\+\s*90\b/.test(clean(raw));
+                            if(named && dial) return 3;
+                            if(dial) return 2;
+                            if(named) return 1;
                             return 0;
                           };
                           const best=candidates

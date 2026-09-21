@@ -418,7 +418,7 @@ def _answer_rules() -> dict[str, Any]:
     return _RULES_CACHE
 
 
-def _salary_facts(location: str = "") -> list[str]:
+def _salary_facts(location: str = "", title: str = "") -> list[str]:
     """The applicant's settled pay expectation, as a fact the model can apply.
 
     The preset matcher only recognises the wordings it happens to list, so a
@@ -447,7 +447,7 @@ def _salary_facts(location: str = "") -> list[str]:
     if country:
         # The same table the preset and the external engine read, so the model
         # can never quote a different figure than the deterministic path would.
-        annual, currency = annual_for(country)
+        annual, currency = annual_for(country, role=title, location=location)
         monthly = monthly_from_annual(annual, currency)
         hourly = hourly_from_annual(annual, currency)
     else:
@@ -535,7 +535,11 @@ def _personal_facts() -> list[str]:
     return lines
 
 
-def _facts_block(profile: dict[str, Any], location: str = "") -> str:
+def _facts_block(
+    profile: dict[str, Any],
+    location: str = "",
+    title: str = "",
+) -> str:
     """Render the profile as plain declarative facts the model may rely on."""
     readable = {
         "english_level": "English level",
@@ -583,7 +587,7 @@ def _facts_block(profile: dict[str, Any], location: str = "") -> str:
     lines.extend(legal_lines)
     lines.extend(_personal_facts())
     lines.extend(_career_facts())
-    lines.extend(_salary_facts(location))
+    lines.extend(_salary_facts(location, title))
     return "\n".join(lines)
 
 
@@ -667,7 +671,7 @@ def suggest_answer(
     if not str(label or "").strip():
         return ""
 
-    facts = _facts_block(profile or {}, location)
+    facts = _facts_block(profile or {}, location, title)
     if not facts:
         return ""
 

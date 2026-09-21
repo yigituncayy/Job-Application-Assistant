@@ -1,0 +1,111 @@
+"""Canada and the United States: role pay, country reading, posted bands.
+
+Written after the live check: real LinkedIn cards for "Jobs in Canada" and
+"Jobs in United States" resolved 14/14, and these are the cases that were
+wrong on the way there (a Cambridge, ON advert priced with the Boston
+multiplier) or that cost money if they ever regress.
+"""
+import pytest
+
+from app.country_pay import (
+    annual_for,
+    published_band,
+    region_code_country,
+    resolve_country,
+    role_of,
+    level_of,
+    target_in_band,
+)
+
+
+@pytest.mark.parametrize(
+    "location, expected",
+    [
+        ("Montreal, QC (On-site)", "canada"),
+        ("Vancouver, BC", "canada"),
+        ("Austin, TX", "united states"),
+        ("Moncton, NB (Hybrid)", "canada"),
+        ("Boise, ID", "united states"),
+        # Ordinary words that happen to be region codes stay words.
+        ("no, in the office three days", ""),
+        ("Remote", ""),
+        ("Istanbul, Türkiye", ""),
+    ],
+)
+def test_region_code_is_read_by_shape(location: str, expected: str) -> None:
+    assert region_code_country(location) == expected
+
+
+def test_search_box_settles_a_card_that_names_no_country() -> None:
+    # LinkedIn writes "(Remote)" on the card; the search said Canada.
+    assert resolve_country("(Remote)", "Canada") == "canada"
+    assert resolve_country("Greater Montreal Metropolitan Area") == "canada"
+    # A work mode alone never ends the search.
+    assert resolve_country("Hybrid", "") == ""
+
+
+@pytest.mark.parametrize(
+    "title, role, level",
+    [
+        ("Desktop Support Engineer", "help_desk", "mid"),
+        ("Junior System Administrator", "sysadmin", "junior"),
+        ("IT Support Analyst (L2)", "help_desk", "mid"),
+        ("Cloud Security Engineer", "security", "mid"),
+        ("Network Operations NOC Technician", "network", "mid"),
+        ("IT Infrastructure Engineer", "sysadmin", "mid"),
+    ],
+)
+def test_role_and_level_come_from_the_title(title: str, role: str, level: str) -> None:
+    assert role_of(title) == role
+    assert level_of(title) == level
+
+
+def test_metro_layer_is_scoped_to_its_own_country() -> None:
+    # Cambridge, ON is not Cambridge, MA: the Ontario advert was being priced
+    # with the Boston multiplier.
+    ontario, _ = annual_for("canada", role="IT Support Specialist",
+                            location="Cambridge, ON (On-site)")
+    massachusetts, _ = annual_for("united states", role="IT Support Specialist",
+                                  location="Cambridge, MA")
+    assert ontario == 62_000
+    assert massachusetts > 55_000  # 1.12 Boston tier applied
+
+
+def test_role_beats_the_flat_country_figure() -> None:
+    help_desk, currency = annual_for("canada", role="IT Support Specialist",
+                                     location="Ottawa, ON")
+    devops, _ = annual_for("canada", role="Cloud Engineer", location="Ottawa, ON")
+    assert currency == "CAD"
+    assert help_desk < devops
+
+
+def test_europe_keeps_its_single_national_figure() -> None:
+    from app.country_pay import COUNTRY_ANNUAL_SALARY
+
+    for country in ("germany", "poland", "turkiye"):
+        assert annual_for(country, role="Cloud Engineer", location="Berlin") == \
+            COUNTRY_ANNUAL_SALARY[country]
+
+
+@pytest.mark.parametrize(
+    "text, period, expected",
+    [
+        ("Compensation: $25 - $30/hr depending on experience", "hourly", (25, 30)),
+        ("The range for this role is $75,000 to $90,000 per year.", "annual", (75_000, 90_000)),
+        # A band in someone else's currency is not converted.
+        ("Salary: €45,000 - €55,000", "annual", None),
+        # An hourly band is not an annual one.
+        ("$40-$44/hour", "annual", None),
+    ],
+)
+def test_published_band_is_read_for_its_own_period(text, period, expected) -> None:
+    assert published_band(text, "CAD", period) == expected
+
+
+def test_answer_stays_inside_the_posted_band() -> None:
+    # Never under the posted floor...
+    assert target_in_band(40_000, 55_000, 60_000, "annual") >= 55_000
+    # ...and never over its ceiling, however high the policy figure is.
+    assert target_in_band(120_000, 40_000, 45_000, "annual") == 45_000
+    # Lower third of the band when policy sits below it.
+    assert target_in_band(0, 60_000, 90_000, "annual") == 70_000
