@@ -538,6 +538,59 @@ def _mailed_code_page(text: str) -> bool:
     return False
 
 
+#: "WE MAILED YOU A LINK" IS THE SAME WALL AS A CODE BOX.
+#:
+#: Ciena's Workday (measured 2026-09-21): a Sign In card reading "An email has
+#: been sent to you. Please verify your account." No marker above matched it --
+#: the page never says "check your e-mail" or "verify your e-mail" -- so the
+#: run asked a human while the activation mail (ciena@otp.workday.com, an
+#: /activate/<token> link on the page's own host) sat unread in the mailbox.
+#: Only some tenants word it this way, so the page's sentence decides, never
+#: the ATS.
+#:
+#: Both halves are required. A finished application's "a confirmation email has
+#: been sent to you" is the same first half and must NOT stop a sent
+#: application: what makes it a wall is being TOLD TO VERIFY something -- an
+#: account, a registration, an address.
+_MAIL_NOUN = r"(?:e[^a-z0-9]{0,2}mail|mail|posta|correo|courriel|e[^a-z0-9]{0,2}post)"
+_SENT_VERB = (
+    r"(?:sent|gesendet|geschickt|zugesandt|envoye|envoyee|enviado|enviada|inviato|inviata"
+    r"|verzonden|verstuurd|gonderildi|gonderdik|yollandi|skickat|sendt|wyslano|odeslan)"
+)
+_MAIL_WAS_SENT_RE = re.compile(
+    rf"{_MAIL_NOUN}[\s\S]{{0,70}}?{_SENT_VERB}|{_SENT_VERB}[\s\S]{{0,70}}?{_MAIL_NOUN}"
+)
+#: Stems, not words: a tenant writes "vérifié", "verifizieren" or "doğrulayın"
+#: of the same instruction. "activ" is spelled out rather than stemmed so an
+#: application's "Activities" cannot stand in for "activate your account".
+_VERIFY_VERB = (
+    r"(?:verif|aktiv|activate|activation|activer|activez|activar|attiva|active(?![a-z])"
+    r"|valid|confirm|bestatig|dogrula|onayla|bevestig)"
+)
+_VERIFY_OBJECT = (
+    r"(?:account|konto|kandidatenkonto|compte|cuenta|conto|profil|profile"
+    r"|registration|registrierung|registro|address|adresse|adres)"
+)
+#: The instruction is addressed to the applicant: "verify YOUR account". Its
+#: absence is what separates a wall from a finished application's "a
+#: confirmation email has been sent to you" beside an "Account" menu item.
+_POSSESSIVE = r"(?:your|the|this|ihr(?:e|en|em)?|euer|eure|votre|vos|su|sus|tu|uw|seu|sua|il tuo|la tua)"
+_VERIFY_THE_ACCOUNT_RE = re.compile(
+    rf"{_VERIFY_VERB}[a-z]{{0,8}}[\s\S]{{0,15}}?{_POSSESSIVE}\s[\s\S]{{0,15}}?{_VERIFY_OBJECT}"
+    rf"|{_POSSESSIVE}\s[\s\S]{{0,12}}?{_VERIFY_OBJECT}[\s\S]{{0,25}}?{_VERIFY_VERB}"
+    # Turkish carries the possessive as a suffix: "hesabınızı doğrulayın".
+    rf"|(?:hesab|kayd|kayit|adres)[a-z]{{2,10}}[\s\S]{{0,20}}?(?:dogrula|onayla|aktiv|tamamla)"
+)
+
+
+def _account_verification_page(normalized: str) -> bool:
+    """Told to verify an account, and told a mail was sent: a mailed link."""
+    return bool(
+        _MAIL_WAS_SENT_RE.search(normalized)
+        and _VERIFY_THE_ACCOUNT_RE.search(normalized)
+    )
+
+
 def classify_security_challenge_text(text: str, *, active_captcha: bool = False) -> str | None:
     """Classify an actual blocking security challenge.
 
@@ -547,7 +600,11 @@ def classify_security_challenge_text(text: str, *, active_captcha: bool = False)
     """
     normalized = normalize_text(text)
 
-    if _EMAIL_RE.search(normalized) or _mailed_code_page(text):
+    if (
+        _EMAIL_RE.search(normalized)
+        or _mailed_code_page(text)
+        or _account_verification_page(normalized)
+    ):
         return "email_verification"
     if _TWO_FACTOR_RE.search(normalized):
         return "two_factor"
