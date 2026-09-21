@@ -16,6 +16,38 @@ import re
 from .constants import FormEngineConstants
 
 
+#: THE CONTROL'S OWN VALUE NAMES IT. Rippling draws the dial half as a
+#: combobox labelled "Search" with no options until it opens, and its value
+#: reads "+1 US". Nothing else on an application form carries a value shaped
+#: like a dial code, so this is decisive where every label-based rule is
+#: blind -- and without it the Turkish number went in under the US code.
+_DIAL_VALUE_RX = re.compile(
+    r"^\s*\+\s*\d{1,4}\s*(?:[A-Za-z]{2,3}|\([A-Za-z]{2,3}\))?\s*$"
+)
+
+
+def dial_code_digits(value: str) -> str:
+    """The dial code a control is showing: "+1 US" -> "1", "(+90)" -> "90"."""
+    match = re.search(r"\+\s*(\d{1,4})", str(value or ""))
+    return match.group(1) if match else ""
+
+
+#: One row of a dial picker: "+90 TR - Türkiye", "+247 AC - Ascension Island".
+_DIAL_ROW_RX = re.compile(r"^\s*\+\s*\d{1,4}\b")
+
+
+def options_are_dial_rows(options) -> bool:
+    """Are these rows a phone-country list, however few of them are drawn?
+
+    ``looks_like_dial_option_list`` needs five rows, which a SEARCHED list
+    never has: Rippling's picker renders one row before it is typed into and
+    two for "Tur". Every row still opens with a dial code, and nothing else
+    on an application form does.
+    """
+    rows = [str(x) for x in (options or []) if str(x or "").strip()]
+    return bool(rows) and all(_DIAL_ROW_RX.match(row) for row in rows)
+
+
 class PhoneNumberMixin(FormEngineConstants):
     """Phone numbers, dial codes and the country selector beside them."""
 
@@ -43,6 +75,8 @@ class PhoneNumberMixin(FormEngineConstants):
         text_like = field.kind in {"text", "number", "tel"}
         if field.kind not in {"select", "combobox"} and not text_like:
             return False
+        if not text_like and _DIAL_VALUE_RX.match(str(field.value or "")):
+            return True
 
         label = normalize_text(field.label)
         context = normalize_text(field.context_text[:500])
@@ -104,6 +138,12 @@ class PhoneNumberMixin(FormEngineConstants):
     def _is_phone_dial_field_runtime(self, field: DetectedField) -> bool:
         """Static semantics + local DOM adjacency for ambiguous ``Code`` fields."""
         if self._is_phone_dial_field(field):
+            return True
+        # THE ROWS SETTLE IT BEFORE ANY LABEL RULE DOES. Rippling's picker is
+        # labelled "Search", which fails every label gate below, so the
+        # control was never recognised as the dial half at all once its box
+        # held a half-typed query instead of "+1 US".
+        if options_are_dial_rows(list(field.options or [])):
             return True
         # V102: a text/number "Code" box is still a dial control when the DOM
         # below proves a separate subscriber input in the same phone widget.
@@ -624,11 +664,23 @@ class PhoneNumberMixin(FormEngineConstants):
                 # verifier then reported an empty control and cleared a correct
                 # one. The site's own id does not move.
                 dom_id = str(getattr(field, "dom_id", "") or "").strip()
-                if not dom_id:
-                    return False
-                target = self.page.locator(f'[id="{dom_id}"]').first
-                if not target.count():
-                    return False
+                target = (
+                    self.page.locator(f'[id="{dom_id}"]').first if dom_id else None
+                )
+                if target is None or not target.count():
+                    # THE PICKER REPLACES ITS OWN INPUT, ID AND ALL.
+                    # Rippling's react-select mounts a new node per keystroke
+                    # with a new id ("field-158" -> "field-154"), so the marker
+                    # AND the extracted id are both gone the moment the row
+                    # commits: a write that had worked was reported unverified,
+                    # the writer raised, and the visible "+90 TR" was thrown
+                    # away on every pass.
+                    relocated = self._relocate_field(field)
+                    if relocated is None:
+                        return False
+                    target = self.field_locator(relocated.key)
+                    if not target.count():
+                        return False
             return bool(eval_deep(target, self._DIAL_SHOWS_TURKEY, default=False))
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_dial_control_shows_turkey")
