@@ -558,6 +558,10 @@ class ATSAdapter(ABC):
                 r"^(?:reject|decline) (?:all )?(?:unnecessary|non[- ]essential|optional) cookies$",
                 r"^rechazar (?:las )?cookies (?:innecesarias|no necesarias|opcionales)$",
                 r"^odrzu[cć] wszystkie$", r"^alleen noodzakelijke cookies$", r"^alles weigeren$",
+                # Synergie (nl): the banner's decline is a plain "No, thanks",
+                # and it sits over the page's own footer links.
+                r"^nee,? bedankt$", r"^nee,? dank je$", r"^no,? thanks$",
+                r"^nein,? danke$", r"^non,? merci$", r"^hayir,? te[sş]ekk[uü]rler$",
                 # Danish / Swedish / Norwegian / Finnish
                 r"^afvis alle ikke[- ]n[oø]dvendige cookies$", r"^afvis alle$", r"^kun n[oø]dvendige cookies$",
                 r"^avvisa alla$", r"^endast n[oö]dv[aä]ndiga$", r"^avvis alle$", r"^kun n[oø]dvendige$",
