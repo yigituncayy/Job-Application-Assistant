@@ -53,9 +53,23 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         return "PROFILE_LINKEDIN_URL"
     if k == "url" and "linkedin" in own:
         return "PROFILE_LINKEDIN_URL"
-    if re.search(r"(^|\b)(first name|given name|firstname|givenname|forename)(\b|$)", own):
+    # THE NAME BOXES ARE NOT ONLY ENGLISH. AFAS InSite (Neele-Vat) asks
+    # "Roepnaam" and got UNKNOWN, so the applicant's own given name reached no
+    # policy and was left to a rescue pass. The pairs below are the words a
+    # form uses when it asks for one half of a name, not for a name in general
+    # -- "Nome"/"Nombre" stay with the full-name rule underneath.
+    if re.search(
+        r"(^|\b)(first name|given name|firstname|givenname|forename|"
+        r"voornaam|roepnaam|prenom|pr[eé]nom|primeiro nome|etunimi|"
+        r"f[oö]rnamn|fornavn|imi[eę]|jm[eé]no)(\b|$)", own,
+    ):
         return "PROFILE_FIRST_NAME"
-    if re.search(r"(^|\b)(last name|surname|family name|lastname|familyname)(\b|$)", own):
+    if re.search(
+        r"(^|\b)(last name|surname|family name|lastname|familyname|"
+        r"achternaam|familienaam|nom de famille|cognome|apellidos?|sobrenome|"
+        r"sukunimi|efternamn|etternavn|nazwisko|p[rř][ií]jmen[ií]|"
+        r"soyad[iı]?|soyad[iı]n[iı]z)(\b|$)", own,
+    ):
         return "PROFILE_LAST_NAME"
     if re.search(r"(^|\b)(full name|applicant name|candidate name)(\b|$)", own) or own in {"name", "your name"}:
         return "PROFILE_FULL_NAME"

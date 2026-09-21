@@ -55,6 +55,8 @@ _LINK_RE = re.compile(r"https?://[^\s<>\"')\]]+")
 _UID_RE = re.compile(rb"UID\s+(\d+)")
 _FLAGS_RE = re.compile(rb"FLAGS\s+\(([^)]*)\)")
 _THRID_RE = re.compile(rb"X-GM-THRID\s+(\d+)")
+#: One LIST line: (flags) "delimiter" name
+_FOLDER_RX = re.compile(rb'^\((?P<flags>[^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?P<name>.+)$')
 
 
 class MailboxError(RuntimeError):
@@ -340,6 +342,51 @@ class GmailReader:
             quoted = text.rsplit(' "', 1)
             names.append(quoted[-1].strip('"') if len(quoted) == 2 else text.split()[-1])
         return names
+
+    def every_folder(self) -> list[str]:
+        """All Mail plus Spam: everything the account holds, read once.
+
+        INBOX is not the mailbox. Gmail files mail under Promotions, Updates
+        and Social, filters archive it, and a recruiter who fails SPF lands in
+        Spam -- and the applicant found exactly this, job mail the report had
+        never seen because it was never in INBOX.
+
+        The folders are found by the server's own special-use flags rather
+        than named here, because their names are localised: this account's
+        Gmail is Turkish, where All Mail is "[Gmail]/Tüm Postalar". ``\\Junk``
+        happened to stay "Spam" only by luck. All Mail is a superset of INBOX,
+        so reading it instead of INBOX is one folder fewer, not one more.
+        """
+        if self.conn is None:
+            return ["INBOX"]
+        try:
+            status, data = self.conn.list()
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "imap_list_special")
+            return ["INBOX"]
+        if status != "OK":
+            return ["INBOX"]
+
+        every: list[str] = []
+        junk: list[str] = []
+        for row in data or []:
+            blob = row if isinstance(row, (bytes, bytearray)) else str(row).encode()
+            match = _FOLDER_RX.match(bytes(blob).strip())
+            if not match:
+                continue
+            flags = match.group("flags").lower()
+            if b"\\noselect" in flags:
+                continue
+            if not any(flag in flags for flag in (b"\\all", b"\\junk")):
+                continue
+            name = match.group("name").decode("utf-8", "replace").strip().strip('"')
+            if not name:
+                continue
+            (every if b"\\all" in flags else junk).append(name)
+        found = every + junk
+        # No special-use flags at all (a non-Gmail server, a proxy): INBOX is
+        # still better than nothing.
+        return found or ["INBOX"]
 
     def select(self, folder: str = "INBOX") -> int:
         """Open a folder read-only. Returns its UIDVALIDITY."""

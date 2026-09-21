@@ -13,7 +13,7 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .models import CATEGORY_LABEL_TR, TriagedMail
+from .models import CATEGORY_LABEL_TR, OUTCOME_LABEL_TR, TriagedMail
 from .timezones import local_now
 
 BAR = "=" * 78
@@ -126,6 +126,16 @@ def console(
         lines.append("")
         return "\n".join(lines)
 
+    skipped = [item for item in items if item.triage.off_topic]
+    items = [item for item in items if not item.triage.off_topic]
+    if not items:
+        lines.append("")
+        lines.append("Ise dair yeni e-posta yok.")
+        if skipped:
+            lines.append(f"({len(skipped)} is disi e-posta hic degerlendirilmedi.)")
+        lines.append("")
+        return "\n".join(lines)
+
     folded = collapse_duplicates(items)
     repeats = {id(item): count for item, count in folded}
     items = [item for item, _ in folded]
@@ -173,12 +183,26 @@ def console(
         lines.append(f"Bakmaya degmeyen {len(rest)} e-posta gizlendi: {summary}")
         lines.append("Hepsini gormek icin: python mail_main.py --all")
 
+    tally: dict[str, int] = {}
+    for item in items:
+        label = OUTCOME_LABEL_TR.get(item.triage.outcome, "")
+        if label:
+            tally[label] = tally.get(label, 0) + 1
+    if tally:
+        lines.append("")
+        lines.append(THIN)
+        order = ("ILERLEDI", "SENDE", "BEKLEMEDE", "RED")
+        lines.append("SONUC: " + "  |  ".join(
+            f"{name} {tally[name]}" for name in order if name in tally))
+
     if stats:
         lines.append("")
         lines.append(THIN)
         parts = [f"{stats.get('fetched', 0)} yeni e-posta incelendi"]
         if stats.get("skipped_known"):
             parts.append(f"{stats['skipped_known']} tanesi daha once bakilmisti")
+        if skipped:
+            parts.append(f"{len(skipped)} is disi e-posta atlandi")
         if stats.get("ai_calls"):
             failed = stats.get("ai_failures", 0)
             note = f"{stats['ai_calls']} AI cagrisi"
@@ -197,7 +221,9 @@ def _block(item: TriagedMail, now: datetime, *, marker: str = "  ",
     lines: list[str] = [""]
     received = mail.date.strftime("%d.%m %H:%M") if mail.date else "?"
     unread = "" if mail.seen else " [OKUNMADI]"
-    lines.append(f"{marker} [{triage.score:3d}] {_headline(item)}{unread}   {received}")
+    outcome = OUTCOME_LABEL_TR.get(triage.outcome, "")
+    tag = f"{outcome} | " if outcome else ""
+    lines.append(f"{marker} [{triage.score:3d}] {tag}{_headline(item)}{unread}   {received}")
     lines.append(f"      {_sender(item)}")
     again = f"   (+{repeats} ayni konuda daha)" if repeats else ""
     lines.append(f"      Konu: {mail.subject[:90]}{again}")
@@ -317,6 +343,8 @@ def html_report(
             bits.append('<div class="meta">' + "".join(meta) + "</div>")
         bits.append("</div>")
         return "".join(bits)
+
+    items = [item for item in items if not item.triage.off_topic]
 
     folded = collapse_duplicates(items)
     repeats = {id(item): count for item, count in folded}

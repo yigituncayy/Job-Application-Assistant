@@ -1613,7 +1613,20 @@ class PhoneNumberMixin(FormEngineConstants):
         )
         international_digits = re.sub(r"\D", "", international)
 
-        if split:
+        # THE BOX'S OWN EXAMPLE OUTRANKS THE INFERENCE. AFAS InSite
+        # (werkenbijneelevat.nl) shows "+31612345678" in a single tel input,
+        # so the country code belongs IN this box -- and the prefix-selector
+        # test still said split, which wrote a bare "5301234566" to a Dutch
+        # employer. A placeholder or pattern that starts with "+" is the page
+        # telling us which of the two formats it takes.
+        wants_international = (
+            str(state.get("placeholder") or "").strip().startswith("+")
+            or pattern.lstrip("^").startswith(r"\+")
+            or pattern.lstrip("^").startswith("+")
+        )
+        if wants_international:
+            ordered = [international, international_digits, local_zero]
+        elif split:
             ordered = (
                 [local_zero, local, international_digits]
                 if zero_hint
