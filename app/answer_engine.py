@@ -189,6 +189,9 @@ class JobContext:
     title: str
     company: str
     location: str
+    #: What the applicant searched for ("Canada"). A card that says
+    #: only "Vancouver, BC" leaves the country to this.
+    search_location: str = ""
 
 
 @dataclass(slots=True)
@@ -1171,16 +1174,25 @@ class AnswerEngine:
         from app.country_pay import (
             annual_for,
             convert,
-            country_of,
             currency_in_question,
             hourly_from_annual,
             monthly_from_annual,
+            published_band,
+            resolve_country,
             round_for_period,
+            target_in_band,
         )
 
         period = "hourly" if hourly else ("annual" if annual else "monthly")
 
-        country = country_of(job.location)
+        # A North American card names a province far more often than a
+        # country ("Vancouver, BC"), and the search the applicant is
+        # running ("Jobs in Canada") settles what is left. Read in that
+        # order; a bare "(Remote)" names no country at all.
+        country = resolve_country(
+            job.location,
+            getattr(job, "search_location", ""),
+        )
         if not country:
             annual_amount = int(self.rules["salary_annual_eur"])
             currency = "EUR"  # the config keys are EUR by name
@@ -1190,7 +1202,9 @@ class AnswerEngine:
                 else int(self.rules["salary_monthly_eur"])
             )
         else:
-            amount, currency = annual_for(country)
+            amount, currency = annual_for(
+                country, role=job.title, location=job.location
+            )
 
         # The country's own currency settles a bare "$": on a Toronto form it
         # means CAD, and converting the CAD policy figure to USD would
@@ -1218,6 +1232,33 @@ class AnswerEngine:
                 amount = hourly_from_annual(amount, currency)
             elif not annual:
                 amount = monthly_from_annual(amount, currency)
+
+        # The employer's own published range outranks the policy table.
+        # Asking under a posted floor leaves money on the table; asking
+        # over its ceiling is filtered out before a human reads it.
+        if country and period in {"hourly", "annual"} and (
+            not wanted or wanted == currency
+        ):
+            try:
+                from app import job_corpus
+
+                advert = job_corpus.description_for(job.job_id)
+            except Exception:  # noqa: BLE001 - the policy figure stands
+                advert = ""
+            band = published_band(advert, currency, period)
+            if band:
+                in_band = target_in_band(amount, band[0], band[1], period)
+                obs.event(
+                    "salary.published_band",
+                    label=label,
+                    period=period,
+                    currency=currency,
+                    band_low=band[0],
+                    band_high=band[1],
+                    policy=amount,
+                    answer=in_band,
+                )
+                amount = in_band
 
         if wanted and wanted != currency:
             converted = convert(amount, currency, wanted)

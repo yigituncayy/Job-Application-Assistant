@@ -9,6 +9,7 @@ from playwright.sync_api import Page
 
 from urllib.parse import urlsplit
 
+from .country_names import turkiye_js
 from .credential_vault import CredentialVault
 from .email_code import fetch_verification_code, fetch_verification_link, remember_opened
 from .dom_utils import find_clickable, has_security_challenge, page_text, safe_click
@@ -429,8 +430,7 @@ class AccountFlowManager:
         """Set registration country/dial/residence selects to Türkiye in one DOM pass."""
         try:
             return int(self.page.evaluate(
-                r"""
-                () => {
+                "() => {" + turkiye_js() + r"""
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -440,7 +440,6 @@ class AccountFlowManager:
                     return r.width>0 && r.height>0
                       && s.display!=='none' && s.visibility!=='hidden';
                   };
-                  const turkey=/turkey|turkiye|turquia|turkei|turquie|turchia/;
                   let changed=0;
                   for(const sel of [...document.querySelectorAll('select')].filter(visible)){
                     const id=sel.id||'';
@@ -453,14 +452,17 @@ class AccountFlowManager:
                     ].filter(Boolean).join(' ')).slice(0,1000);
                     if(!/country|region|residence|calling|dial|phone code/.test(label)) continue;
                     const opts=[...(sel.options||[])];
-                    let wanted=opts.find(o=>turkey.test(norm(o.text)));
+                    let wanted=opts.find(o=>isTurkiye(o.text,o.value));
                     if(!wanted && /calling|dial|phone code|country.?region code/.test(label)){
                       wanted=opts.find(o=>/(^|\D)\+?\s*90(\D|$)/.test(clean(o.text)));
                     }
                     if(!wanted) continue;
                     const current=sel.options?.[sel.selectedIndex];
                     if(current?.value===wanted.value) continue;
-                    sel.value=wanted.value;
+                    const setter=Object.getOwnPropertyDescriptor(
+                      window.HTMLSelectElement.prototype,'value')?.set;
+                    if(setter){ setter.call(sel, wanted.value); }
+                    else { sel.value=wanted.value; }
                     wanted.selected=true;
                     sel.dispatchEvent(new Event('input',{bubbles:true}));
                     sel.dispatchEvent(new Event('change',{bubbles:true}));

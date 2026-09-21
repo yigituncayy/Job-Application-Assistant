@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from app.country_pay import COUNTRY_ANNUAL_SALARY as _LOW_SALARY_ANNUAL
+from app.country_pay import annual_for as _annual_for_role
 from app.country_pay import convert as _convert_currency
 from app.country_pay import currency_in_question as _currency_in_question
 from .option_matching import (
@@ -24,7 +25,14 @@ def resolve(
         # Salary country belongs to the advertised role, never to applicant
         # address/citizenship text that may be present in a broad form context.
         country = _role_country_hint(job, "")
-        annual, currency = _LOW_SALARY_ANNUAL.get(country, (28_000, "EUR"))
+        # Canada and the United States price the ROLE, not the country:
+        # the shared table reads the advert title and the metro, so this
+        # engine quotes exactly what Easy Apply would quote.
+        annual, currency = _annual_for_role(
+            country,
+            role=str((job or {}).get("title") or ""),
+            location=str((job or {}).get("location") or ""),
+        )
 
         # The pay table is denominated in each country's own currency, which is
         # right for a bare numeric field and wrong the moment the question names

@@ -163,10 +163,21 @@ def employment_card_context(context: str) -> bool:
     meaning.
     """
     nearby = normalize_text(context)
-    if any(marker in nearby for marker in EMPLOYMENT_SECTION_HEADINGS):
-        return True
+    # WHO YOU WORKED FOR IS THE CARD'S OWN QUESTION, AND IT IS NOT OPTIONAL.
+    #
+    # The heading was enough on its own, and a heading word is not a card: a
+    # Dutch job advert lists "WERKERVARING 1-2 jaar" among its attributes, the
+    # advert is the context every field on that page inherits, and the
+    # applicant's own "Phone Number" was therefore classified as an employer's
+    # phone. No profile fact answers that, so the policy returned
+    # manual_required and the whole application stopped on the phone box.
+    #
+    # An employment card always asks who the employer was; the heading now
+    # only replaces the second structural test, it no longer replaces both.
     if not _EMPLOYER_RX.search(nearby):
         return False
+    if any(marker in nearby for marker in EMPLOYMENT_SECTION_HEADINGS):
+        return True
     return sum(1 for pattern in _EMPLOYMENT_ROW_KINDS if pattern.search(nearby)) >= 2
 
 

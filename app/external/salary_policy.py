@@ -32,7 +32,13 @@ def is_turkiye_location(location: str) -> bool:
     text = _norm(location)
     return any(marker in text for marker in TURKEY_MARKERS)
 
-def salary_answer(question: str, location: str, policy: dict[str, Any] | None = None) -> str | None:
+def salary_answer(
+    question: str,
+    location: str,
+    policy: dict[str, Any] | None = None,
+    *,
+    title: str = "",
+) -> str | None:
     """Return a numeric salary answer only when currency/period is safe.
 
     Türkiye defaults to monthly TRY 100k. Outside Türkiye defaults to annual
@@ -66,7 +72,7 @@ def salary_answer(question: str, location: str, policy: dict[str, Any] | None = 
     # deliberately keeps its flat default -- that is what this module is for.
     country = _country_of(location)
     if country in _TABLE_COUNTRIES:
-        annual, currency = _annual_for(country)
+        annual, currency = _annual_for(country, role=title, location=location)
         wanted = _currency_in_question(question, local_currency=currency)
         if wanted and wanted != currency:
             converted = _convert(annual, currency, wanted)

@@ -227,9 +227,269 @@ def country_of(location: str) -> str:
     return next(iter(hits)) if len(hits) == 1 else ""
 
 
-def annual_for(country: str) -> tuple[int, str]:
-    """(annual gross, currency) for a table key, falling back to the default."""
-    return COUNTRY_ANNUAL_SALARY.get(country, DEFAULT_ANNUAL_SALARY)
+#: Province and state codes are read by SHAPE, never as words: an advert
+#: writes "Montreal, QC (On-site)" or "Austin, TX" and names no country. The
+#: alias list cannot carry them -- ON, IN, OR and CA are ordinary words, and
+#: "in" appears in every English sentence -- but a two-letter UPPERCASE token
+#: directly after a comma is a region code and nothing else.
+_CA_PROVINCE_CODES = {
+    "AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK",
+    "YT",
+}
+_US_STATE_CODES = {
+    "AK", "AL", "AR", "AZ", "CA", "CO", "CT", "DC", "DE", "FL", "GA", "HI",
+    "IA", "ID", "IL", "IN", "KS", "KY", "LA", "MA", "MD", "ME", "MI", "MN",
+    "MO", "MS", "MT", "NC", "ND", "NE", "NH", "NJ", "NM", "NV", "NY", "OH",
+    "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VA", "VT", "WA",
+    "WI", "WV", "WY",
+}
+
+#: "Remote", "Hybrid" and "On-site" describe the desk, not the country.
+_WORK_MODE_ONLY = re.compile(
+    r"^[\s(]*(remote|hybrid|on[- ]?site|anywhere|work from home)[\s)]*$", re.I
+)
+
+
+def region_code_country(location: str) -> str:
+    """"Montreal, QC (On-site)" -> canada. "" when no code is present.
+
+    Codes are disjoint between the two countries, so a hit is unambiguous.
+    Matched on the RAW text: the casefolded form the aliases use would make
+    every "on" and "in" in a sentence a province.
+    """
+    for code in re.findall(r",\s*([A-Z]{2})(?![A-Za-z])", str(location or "")):
+        if code in _CA_PROVINCE_CODES:
+            return "canada"
+        if code in _US_STATE_CODES:
+            return "united states"
+    return ""
+
+
+def resolve_country(*candidates: str) -> str:
+    """The first candidate that names a country - card, advert, search box.
+
+    LinkedIn writes the country on the card only sometimes ("Canada (Remote)"),
+    writes a bare province the rest of the time ("Vancouver, BC"), and the
+    search the applicant is running ("Jobs in Canada") settles what is left.
+    A bare work mode is skipped rather than allowed to end the search.
+    """
+    for candidate in candidates:
+        text = str(candidate or "").strip()
+        if not text or _WORK_MODE_ONLY.match(text):
+            continue
+        country = country_of(text)
+        if country:
+            return country
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Role pay for Canada and the United States
+# ---------------------------------------------------------------------------
+#
+# One flat figure per country is wrong on these two markets: a Toronto help
+# desk advert pays about half what a Toronto cloud role pays, and quoting the
+# country number loses the job either way. Europe keeps the flat table, where
+# the applicant's roles sit much closer together.
+#
+# Sources (September 2026): Robert Half 2026 salary guides, PayScale, Indeed
+# and Glassdoor medians, the Government of Canada Job Bank, plus the 146 North
+# American adverts already captured in data/linkedin_apply.db (36 of them with
+# a published band). Figures are APPLICANT POLICY, not medians: the lower part
+# of the market band for someone with the applicant's ~3 years, so the ask
+# never prices him out and never reads as underselling.
+ROLE_ANNUAL_SALARY: dict[str, dict[str, tuple[int, int]]] = {
+    # role -> (junior, mid) annual gross, in the country's own currency
+    "canada": {
+        "help_desk": (52_000, 62_000),
+        "sysadmin": (68_000, 80_000),
+        "network": (70_000, 82_000),
+        "security": (70_000, 85_000),
+        "devops": (82_000, 95_000),
+    },
+    "united states": {
+        "help_desk": (45_000, 55_000),
+        "sysadmin": (62_000, 75_000),
+        "network": (65_000, 80_000),
+        "security": (62_000, 85_000),
+        "devops": (85_000, 110_000),
+    },
+}
+
+#: Read in order; the first pattern the advert title matches wins, so a
+#: "Cloud Security Engineer" is security and a "Desktop Support Engineer" is
+#: help desk even though both end in "Engineer".
+_ROLE_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("help_desk",
+     r"help ?desk|service ?desk|desktop support|deskside|end[- ]user|"
+     r"technical support|it support|user support|"
+     r"support (?:analyst|specialist|technician|engineer|agent|associate)"),
+    ("devops",
+     r"devops|sre\b|site reliability|platform engineer|kubernetes|"
+     r"cloud (?:engineer|architect|administrator|ops)|aws engineer"),
+    ("security",
+     r"security|soc\b|cyber|incident response|threat|penetration"),
+    ("network",
+     r"network|noc\b|routing|switching|cisco|firewall engineer"),
+    ("sysadmin",
+     r"system(?:s)? admin|sysadmin|system(?:s)? engineer|infrastructure|"
+     r"server admin|windows admin|linux admin|vmware|virtuali[sz]ation|"
+     r"it admin|it engineer|it operations"),
+)
+
+#: Titles that say the POST is entry level. Anything else is answered at the
+#: applicant's own level - he does not ask senior money for a senior title he
+#: has not held.
+_JUNIOR_TITLE_RE = re.compile(
+    r"\b(junior|jr|entry[ -]level|graduate|trainee|apprentice|intern|"
+    r"tier\s*[1i]|level\s*[1i]|l1|i)\b", re.I
+)
+
+#: Metro pay layer, kept PER COUNTRY. A New York advert and a Winnipeg advert
+#: are not the same job at the same price. Scoped by country because the two
+#: share city names: Cambridge, ON is not Cambridge, MA, and a Canadian help
+#: desk advert was being priced with the Boston multiplier.
+_CITY_MULTIPLIERS: dict[str, tuple[tuple[str, float], ...]] = {
+    "united states": (
+        (r"san francisco|bay area|silicon valley|san jose|oakland|palo alto|"
+         r"new york|nyc|manhattan|brooklyn|seattle|bellevue", 1.25),
+        (r"boston|cambridge|washington,? ?d ?c|arlington|los angeles|"
+         r"san diego|denver|austin|san mateo|irvine", 1.12),
+    ),
+    "canada": (
+        (r"toronto|vancouver|mississauga|burnaby|markham|north york|"
+         r"etobicoke|richmond hill|oakville|brampton", 1.10),
+        (r"winnipeg|regina|saskatoon|halifax|moncton|fredericton|"
+         r"charlottetown|thunder bay|sudbury|st john", 0.92),
+    ),
+}
+
+
+def role_of(title: str) -> str:
+    """The pay-table role behind an advert title, or "" when unrecognised."""
+    probe = _normalize(title)
+    if not probe:
+        return ""
+    for role, pattern in _ROLE_PATTERNS:
+        if re.search(pattern, probe, re.I):
+            return role
+    return ""
+
+
+def level_of(title: str) -> str:
+    """"junior" only when the advert says so; otherwise the applicant's own."""
+    return "junior" if _JUNIOR_TITLE_RE.search(str(title or "")) else "mid"
+
+
+def _city_multiplier(country: str, location: str) -> float:
+    probe = _normalize(location)
+    tiers = _CITY_MULTIPLIERS.get(country, ())
+    if not probe or not tiers:
+        return 1.0
+    for pattern, factor in tiers:
+        if re.search(pattern, probe, re.I):
+            return factor
+    return 1.0
+
+
+def annual_for(
+    country: str,
+    *,
+    role: str = "",
+    location: str = "",
+) -> tuple[int, str]:
+    """(annual gross, currency) for a table key, falling back to the default.
+
+    ``role`` is the advert TITLE, not a table key - the caller has the title,
+    and the classification belongs here where both engines inherit it. On
+    Canada and the United States the role, its level and the metro decide the
+    figure; every other country keeps its single national number.
+    """
+    flat = COUNTRY_ANNUAL_SALARY.get(country, DEFAULT_ANNUAL_SALARY)
+    table = ROLE_ANNUAL_SALARY.get(country)
+    if not table:
+        return flat
+    key = role_of(role)
+    if key not in table:
+        return flat
+    junior, mid = table[key]
+    base = junior if level_of(role) == "junior" else mid
+    scaled = base * _city_multiplier(country, location)
+    return max(1_000, int(round(scaled / 500.0) * 500)), flat[1]
+
+
+# ---------------------------------------------------------------------------
+# The advert's own published band
+# ---------------------------------------------------------------------------
+#
+# North American adverts publish a range far more often than European ones
+# (36 of the 146 captured here do) and pay-transparency laws keep raising that
+# share. Once the employer has named the range, the policy figure is no longer
+# the best answer available: asking under the posted floor leaves money on the
+# table, asking over the posted ceiling is filtered out automatically.
+_BAND_RE = re.compile(
+    r"(?P<sym1>\$|CAD|USD|C\$|US\$)?\s?"
+    r"(?P<low>\d{1,3}(?:,\d{3})+|\d{2,6}(?:\.\d{1,2})?)"
+    r"\s*(?:-|\u2013|\u2014|to)\s*"
+    r"(?P<sym2>\$|CAD|USD|C\$|US\$)?\s?"
+    r"(?P<high>\d{1,3}(?:,\d{3})+|\d{2,6}(?:\.\d{1,2})?)"
+    r"\s*(?P<per>/\s?h(?:r|our)?|per\s+hour|an\s+hour|hourly|"
+    r"/\s?(?:yr|year)|per\s+(?:year|annum)|a\s+year|annually)?",
+    re.I,
+)
+_FOREIGN_MONEY_RE = re.compile(r"[\u20ac\u00a3\u20ba]|\bEUR\b|\bGBP\b|\bTRY\b", re.I)
+
+
+def published_band(
+    text: str,
+    currency: str,
+    period: str,
+) -> tuple[int, int] | None:
+    """(low, high) the advert itself names for this period, or None.
+
+    Only for the currencies where a bare "$" on the page is unambiguous (CAD,
+    USD). A band written in another currency is left alone - converting
+    someone else's posted range is guesswork the applicant cannot defend.
+    """
+    if currency not in {"CAD", "USD"} or period not in {"hourly", "annual"}:
+        return None
+    body = str(text or "")[:20_000]
+    for match in _BAND_RE.finditer(body):
+        window = body[max(0, match.start() - 24):match.end() + 24]
+        if _FOREIGN_MONEY_RE.search(window):
+            continue
+        try:
+            low = float(match.group("low").replace(",", ""))
+            high = float(match.group("high").replace(",", ""))
+        except (TypeError, ValueError):
+            continue
+        if high < low or low <= 0:
+            continue
+        marker = (match.group("per") or "").lower()
+        hourly = bool(re.search(r"h(?:r|our)|hourly", marker)) if marker else high < 500
+        if hourly != (period == "hourly"):
+            continue
+        if period == "hourly" and not (7 <= low and high <= 400):
+            continue
+        if period == "annual" and not (10_000 <= low and high <= 1_000_000):
+            continue
+        return int(low), int(high)
+    return None
+
+
+def target_in_band(policy: int, low: int, high: int, period: str) -> int:
+    """The lower part of a posted band, raised to policy but never past the top.
+
+    The applicant's standing rule is never to go below a posted range; the
+    lower third is where someone with under five years is credible inside one.
+    """
+    lower_middle = low + (high - low) / 3.0
+    target = max(float(policy), lower_middle) if policy else lower_middle
+    target = min(target, float(high))
+    step = 1 if period == "hourly" else 500
+    return max(step, int(round(target / step) * step))
+
+
 
 
 def monthly_from_annual(annual: int, currency: str) -> int:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable
 from app.country_pay import COUNTRY_ALIASES as _EUROPE_COUNTRY_ALIASES
+from app.country_pay import region_code_country as _region_code_country
 from app.country_pay import hourly_from_annual as _hourly_from_annual
 from app.country_pay import monthly_from_annual as _monthly_from_annual
 from .semantic_base import (
@@ -13,6 +14,7 @@ from .semantic_base import (
     find_option,
     normalize_text,
 )
+from ..country_names import TURKIYE_NAMES, is_turkiye_option
 from ..utils import is_hyphen_compound_head
 
 
@@ -517,7 +519,7 @@ def _country_text_value(value: str) -> str:
     it is what goes into a plain input.
     """
     raw = str(value or "").strip()
-    if normalize_text(raw) in {"turkiye", "turkey", "turquia", "turkei"}:
+    if is_turkiye_option(raw):
         return "Turkey"
     return raw
 
@@ -526,8 +528,11 @@ def _country_aliases(value: str, *, demonyms: bool = False) -> list[str]:
     raw = str(value or "").strip()
     norm = normalize_text(raw)
     aliases = [raw] if raw else []
-    if norm in {"turkiye", "turkey", "turquia", "turkei"}:
-        aliases.extend(["Turkey", "Türkiye", "Turkiye", "Turquia", "Türkei", "Turkei"])
+    if is_turkiye_option(raw):
+        # One list, shared with the phone/country probes: a Dutch form offers
+        # "Turkije" and a Swedish one "Turkiet", and neither used to match.
+        aliases.extend(["Turkey", "Türkiye", "Turkiye"])
+        aliases.extend(name.title() for name in TURKIYE_NAMES if name.isascii())
         if demonyms:
             # A nationality list is written as adjectives: German "Türkisch",
             # "türkische Staatsangehörigkeit", English "Turkish".
@@ -1088,6 +1093,13 @@ def _role_country_hint(job: dict[str, Any] | None, question: str = "") -> str:
             hits = {canonical for score, canonical in matches if score == strongest}
             if len(hits) == 1:
                 return next(iter(hits))
+    # "Moncton, NB" and "Boise, ID" name no city this alias list carries,
+    # but the province/state code does. Read from the RAW text by the
+    # shared reader, so ordinary words ("on", "in") stay words.
+    for raw in (str(job.get("location") or ""), str(question or "")):
+        code_country = _region_code_country(raw)
+        if code_country:
+            return code_country
     return ""
 
 
