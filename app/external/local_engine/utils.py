@@ -478,6 +478,11 @@ def _similarity(left: str, right: str) -> float:
 # dial branch -- which returns None for anything that is not a dial match
 # and so skipped the bool/level/fuzzy resolution those questions need.
 _DIAL_TOKEN_RX = re.compile(r"[(]?\s*\+\s*(\d{1,4})\s*[)]?\s*$")
+#: The same code at the FRONT of the row: Rippling writes "+90 TR -
+#: Turkiye", so every dial-aware path (the picker plan, the list
+#: classifier, find_option) read no code at all and the dial box could
+#: not be answered.
+_DIAL_LEAD_RX = re.compile(r"^\s*[(]?\s*\+\s*(\d{1,4})\s*[)]?(?=$|[\s,\-])")
 
 
 def dial_code_of(option: str) -> str:
@@ -489,14 +494,16 @@ def dial_code_of(option: str) -> str:
     matches the WRONG row ("90" is inside "Tokelau +690").
     """
     text = re.sub(r"\s+", " ", str(option or "")).strip()
-    match = _DIAL_TOKEN_RX.search(text)
+    match = _DIAL_TOKEN_RX.search(text) or _DIAL_LEAD_RX.match(text)
     return match.group(1) if match else ""
 
 
 def strip_dial_code(option: str) -> str:
     """The option text without its trailing dial code."""
     text = re.sub(r"\s+", " ", str(option or "")).strip()
-    return _DIAL_TOKEN_RX.sub("", text).strip(" -\u2013(),")
+    text = _DIAL_TOKEN_RX.sub("", text)
+    text = _DIAL_LEAD_RX.sub("", text)
+    return text.strip(" -\u2013(),")
 
 
 def looks_like_dial_option_list(options) -> bool:

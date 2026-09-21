@@ -94,7 +94,9 @@ COUNTRY_ANNUAL_SALARY: dict[str, tuple[int, str]] = {
     # These two are on the same doctrine as the rest: deliberately low for
     # their own market, well above its full-time wage floor.
     "canada": (78_000, "CAD"),
-    "united states": (78_000, "USD"),
+    # The applicant's own figure for the US market: a junior/mid support and
+    # systems role, asked for in the currency of the advert.
+    "united states": (60_000, "USD"),
 }
 
 

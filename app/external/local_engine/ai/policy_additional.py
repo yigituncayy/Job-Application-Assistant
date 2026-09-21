@@ -263,6 +263,22 @@ def resolve(
             if not choice:
                 return None
         else:
+            # A TYPED BOX TAKES THE ANSWER, NOT A ROW TO CLICK. Rippling asks
+            # "How did you learn about Foundant?" as a textarea; the plan below
+            # named an option, which no textarea can accept, so the question
+            # went to the model -- and the model wrote four sentences including
+            # employee testimonials the applicant never read.
+            typed = str(kind or "").casefold()
+            if typed in {"text", "textarea", "contenteditable", "email", ""}:
+                sentence = (
+                    "I found this role on LinkedIn."
+                    if typed in {"textarea", "contenteditable"}
+                    else "LinkedIn"
+                )
+                return {"status": "planned", "intent": intent, "action": "fill_text",
+                        "value": sentence, "confidence": 0.99,
+                        "grounding_keys": ["source_linkedin"],
+                        "short_reason": "job originated from LinkedIn"}
             # Custom ATS comboboxes frequently expose zero options until they
             # are opened. The application originated on LinkedIn, so this is a
             # deterministic search target rather than an AI question.

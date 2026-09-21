@@ -40,6 +40,30 @@ _GENERIC_UPLOAD_WORDS = frozenset("""
     plik pliki dodaj wybierz przegladaj zalacznik
 """.split())
 
+#: What a dropzone says about ITSELF instead of about the document: the
+#: formats it takes, the size cap, and the words holding them together.
+#: Rippling labels both of its dropzones "Drop or select (.doc / .docx /
+#: .pdf)", and three of those words ("or", "docx", "pdf") were enough to make
+#: the label look meaningful, so the heading above it -- "Résumé*" -- was
+#: never read and the CV was never attached.
+_UPLOAD_LABEL_NOISE = frozenset("""
+    or and to up max maximum size mb kb bis pdf doc docx rtf odt txt pages key
+    png jpg jpeg gif webp heic zip csv xls xlsx ppt pptx format formats only
+    accepted supported allowed each per here from computer device dropzone
+    veya ile ya bzw und oder ou y o e
+""".split())
+
+
+def _is_generic_upload_label(label: str) -> bool:
+    """Does the label name an action and a file type, but no document?"""
+    words = [word for word in str(label or "").split() if not word.isdigit()]
+    if not words:
+        return True
+    return all(
+        word in _GENERIC_UPLOAD_WORDS or word in _UPLOAD_LABEL_NOISE
+        for word in words
+    )
+
 
 class FileUploadMixin(FormEngineConstants):
     """Document slots, accepted formats and upload receipts."""
@@ -1380,8 +1404,15 @@ class FileUploadMixin(FormEngineConstants):
             # THE HEADING THE CONTROL SITS UNDER, before the flat blob below:
             # a card holding two sections names two documents at once, and
             # only the nearest heading above the control names this one.
+            #
+            # A "resume" heading counts too. The CV used to be treated as the
+            # fallback for any ambiguous control, but that fallback only fires
+            # for a REQUIRED or single control: Rippling marks its heading
+            # "Résumé*" while the input itself carries no required flag, and
+            # with a second upload on the page the CV was never attached at
+            # all -- the cover letter went up alone.
             section = self._control_section_slot(field)
-            if section and section not in ("resume", "generic"):
+            if section and section != "generic":
                 obs.event("file.slot_from_heading", label=field.label, used=section)
                 slot = section
         if slot in ("", "generic"):
@@ -1502,9 +1533,7 @@ class FileUploadMixin(FormEngineConstants):
         # letter was never attached, and Personio's "Datei hinzufügen" has the
         # same shape. Generic is a SHAPE -- every word is an upload verb or a
         # word for "file" -- not a phrase somebody remembered to add.
-        generic_label = not label or all(
-            word in _GENERIC_UPLOAD_WORDS for word in label.split()
-        )
+        generic_label = _is_generic_upload_label(label)
         if generic_label:
             # Broad containers can contain Photo + Resume + Cover controls at
             # once. Multiple semantic hits are ambiguity evidence, not a reason

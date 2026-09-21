@@ -214,6 +214,23 @@ class AnswerSelectionMixin(FormEngineConstants):
                     return not self._value_matches_expected(field, str(field.value or ""), expected)
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_should_correct_prefilled_uncached")
+        # A DIAL PICKER THAT MOUNTED ON THE SITE'S OWN COUNTRY IS NOT AN
+        # ANSWER. Rippling ships its phone widget showing "+1 US", which made
+        # the control count as answered: the engine typed the Turkish number
+        # beside an American dial code and the form was wrong before it was
+        # even finished.
+        if field.kind in {"select", "combobox"} and self._is_phone_dial_field(field):
+            from .phone import dial_code_digits
+
+            wanted = dial_code_digits(
+                str((dict(self.profile_data or {}).get("personal") or {}).get(
+                    "phone_country_code"
+                ) or "")
+            )
+            shown = dial_code_digits(str(field.value or ""))
+            if wanted and shown and wanted != shown:
+                return True
+
         label = normalize_text(f"{field.label} {field.context_text[:240]}")
         authoritative = (
             "citizenship", "nationality", "country", "country of residence",
@@ -755,13 +772,15 @@ class AnswerSelectionMixin(FormEngineConstants):
             field.label, field.context_text,
             kind=field.kind, options=list(field.options or []),
         )
+        # A QUESTION THE FIELD ASKS OUTRANKS A WORD IT CONTAINS. Rippling's
+        # "What is your desired salary range (in the currency applicable to
+        # your region)?" carries the word "region", so the address firewall
+        # claimed it and wrote "Istanbul" into the salary box. The control
+        # shape used to gate this (number/stepper); the question is the reason.
         if own_intent in {
             "START_DELAY_DAYS", "WEEKLY_AVAILABILITY_HOURS",
             "SALARY_EXPECTATION", "EXPERIENCE_YEARS", "NOTICE_PERIOD",
-        } and (
-            field.kind == "number"
-            or any(AnswerSelectionMixin._is_stepper_pseudo_option(x) for x in list(field.options or []))
-        ):
+        }:
             # A counter/rate/quantity control is never a contact phone field,
             # even when a reused React input carries stale tel/name metadata.
             return ""
@@ -919,11 +938,22 @@ class AnswerSelectionMixin(FormEngineConstants):
         # answered. It is never guessed: an address the applicant does not live
         # at is a false statement, so an empty profile leaves this to them.
         if re.search(
-            r"(^|\b)(nr|no|nr\.|huisnummer|huisnr|house number|street number|"
+            r"(^|\b)(huisnummer|huisnr|house number|street number|"
             r"hausnummer|haus nr|numero civico|numero de rue|bina no|kapi no|"
             r"building number)(\b|$)",
             label,
         ):
+            return "house_number"
+        # "No" IS THE ANSWER WORD BEFORE IT IS AN ABBREVIATION. The bare
+        # tokens used to sit in the pattern above, so every label containing
+        # the word "no" became a house number: Rippling renders the chosen
+        # option as the next control's label, the sponsorship dropdown arrived
+        # labelled "No", and the profile firewall tried to write "Istanbul"
+        # into a Yes/No control -- which stopped the whole application.
+        if re.fullmatch(
+            r"(?:nr|no|num|nro|n)[.:°]?(?:\s*[/-]?\s*(?:nr|no)[.:°]?)?",
+            label.strip(),
+        ) and AnswerSelectionMixin._context_asks_for_house_number(field):
             return "house_number"
         # "Email address" must not be treated as street address.
         if label == "address" or re.search(

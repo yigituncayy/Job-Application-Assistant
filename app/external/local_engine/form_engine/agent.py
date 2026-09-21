@@ -630,6 +630,13 @@ class FieldAgentMixin(FormEngineConstants):
                 policy_field = field
         policy_options = list(policy_field.options or [])
         intent=classify_intent(policy_field.label, policy_field.context_text, kind=policy_field.kind, options=policy_options)
+        # THE DIAL HALF OF A PHONE WIDGET NEEDS NO LABEL TO BE ITSELF.
+        # Rippling labels it "Search" and mounts it on "+1 US", so it
+        # classified as UNKNOWN, no policy ever saw it, and the question
+        # travelled to the model and then to a human -- while the Turkish
+        # number went in beside an American dial code. Shape decides here.
+        if intent == "UNKNOWN" and self._is_phone_dial_field_runtime(policy_field):
+            intent = "PHONE_COUNTRY_CODE"
         if intent == "UNKNOWN":
             return None
         if intent.startswith("WORK_HISTORY_"):
@@ -709,6 +716,25 @@ class FieldAgentMixin(FormEngineConstants):
                 dial_plan = self._dial_option_plan(intent, policy_options)
                 if dial_plan is not None:
                     plan = dial_plan
+            # A VIRTUAL DIAL LIST SHOWS ONE ROW UNTIL IT IS SEARCHED. Rippling
+            # renders "+247 AC - Ascension Island" and nothing else until the
+            # box is typed into, so "+90 is not among the options" was read as
+            # "+90 does not exist" and the plan was thrown away. The country is
+            # a profile fact; the executor types and picks the row.
+            if (
+                intent == "PHONE_COUNTRY_CODE"
+                and policy_options
+                and not self._dial_option_plan(intent, policy_options)
+            ):
+                plan = plan_from_profile_object(
+                    intent, options=[],
+                    profile=self.answer_engine.profile, job=self.job,
+                    required=policy_field.required, question=policy_question,
+                    profile_data=dict(self.profile_data or {}),
+                )
+                if plan:
+                    policy_options = []
+                    plan["short_reason"] = "dial code searched in a virtual list"
             if plan is None and policy_field.kind == "combobox" and intent in {
                 "RESIDENCE_COUNTRY", "RESIDENCE_COUNTRY_DETAIL",
                 "CITIZENSHIP_COUNTRY", "CITIZENSHIP_COUNTRY_DETAIL",
