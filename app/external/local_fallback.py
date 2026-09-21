@@ -2029,6 +2029,16 @@ class LocalFallbackProcessor:
             max_idle_manual_rounds = max(
                 1, int(self.local_cfg.get("manual_idle_rounds_before_skip", 3))
             )
+            # A CHECKPOINT A RETRY CANNOT CLEAR IS STILL ONE A PERSON CAN.
+            # The run used to drop the whole application the moment such a
+            # checkpoint was raised, so the operator never even saw the form:
+            # a required "Website / Portfolio" ended a Comeet application
+            # while the browser sat on the finished page. These count how
+            # often that hand-over has already been offered for this job.
+            unrecoverable_prompts = 0
+            max_unrecoverable_prompts = max(
+                1, int(self.local_cfg.get("manual_unrecoverable_prompts", 2))
+            )
 
             # V64: a recoverable/manual checkpoint owns the current tab until
             # success or an EXPLICIT user skip. Never silently advance to the
@@ -2680,6 +2690,51 @@ class LocalFallbackProcessor:
                                 "bırakılmıyor, sayfa yeniden analiz ediliyor."
                             )
                             continue
+                        # A RETRY CANNOT CLEAR THIS; A PERSON STILL CAN.
+                        # The job used to be dropped right here, so the form
+                        # the operator could have finished in ten seconds was
+                        # never shown to anybody. Hand it over first, and
+                        # abandon only when nobody takes it.
+                        unrecoverable_prompts += 1
+                        hand_over = unrecoverable_prompts <= max_unrecoverable_prompts
+                        wait_seconds = max(
+                            10,
+                            min(120, int(self.local_cfg.get(
+                                "manual_auto_recheck_seconds", 20,
+                            ))),
+                        )
+                        page_before = self._page_identity(page, adapter)
+                        raw = None
+                        if hand_over:
+                            with self._manual_pause.console_prompt():
+                                raw = timed_console_input(
+                                    "Motor bu engeli kendi asamiyor. Tarayicida "
+                                    "duzelt: ENTER=yeniden analiz, :skip=ilani atla "
+                                    f"({wait_seconds}s sessizlik = ilan birakilir): ",
+                                    wait_seconds,
+                                    cancel_check=self._check_hot_skip,
+                                )
+                        if raw is not None and raw.strip().casefold() == ":skip":
+                            print("[MANUAL-ASSIST] explicit :skip received; current job skipped.")
+                            return False
+                        advanced = (
+                            self._manual_page_advanced(page, adapter, page_before)
+                            if hand_over else False
+                        )
+                        if hand_over and (raw is not None or advanced):
+                            if advanced:
+                                carried_receipts.clear()
+                                carried_submission_attempted = (
+                                    carried_submission_attempted or carried_form_started
+                                )
+                                self._announce_manual_advance(page, checkpoint_code)
+                            print(
+                                "[MANUAL-ASSIST] insan devraldi; ayni ilan "
+                                "yeniden analiz ediliyor."
+                            )
+                            technical_attempt = 0
+                            manual_attempt += 1
+                            continue
                         obs.event(
                             "job.unrecoverable_checkpoint",
                             level="WARNING",
@@ -2688,7 +2743,8 @@ class LocalFallbackProcessor:
                         )
                         print(
                             "[MANUAL-ASSIST] bu engel yeniden denemeyle "
-                            "aşılamaz; ilan burada bırakılıyor."
+                            "asilamadi ve kimse devralmadi; ilan burada "
+                            "birakiliyor."
                         )
                         return False
                     try:

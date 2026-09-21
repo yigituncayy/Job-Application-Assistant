@@ -1098,7 +1098,16 @@ class AnswerSelectionMixin(FormEngineConstants):
             "phone": phone,
             "date_of_birth": birth,
             "linkedin_url": str(personal.get("linkedin_url") or "").strip(),
-            "website": str(personal.get("website") or "").strip(),
+            # A WEB PRESENCE HE DOES HAVE. The profile carries no personal
+            # site, so a REQUIRED "Website / Portfolio" (Comeet/Webbing) had
+            # no value, and the run abandoned a whole application over a box
+            # a person would fill with their LinkedIn in two seconds.
+            "website": str(
+                personal.get("website")
+                or personal.get("portfolio")
+                or personal.get("linkedin_url")
+                or ""
+            ).strip(),
             "postal_code": str(personal.get("postal_code") or "").strip(),
             "city": city,
             "state": state,
