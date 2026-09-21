@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS messages (
     meeting_link   TEXT NOT NULL DEFAULT '',
     missed         INTEGER NOT NULL DEFAULT 0,
     source         TEXT NOT NULL DEFAULT '',
+    off_topic      INTEGER NOT NULL DEFAULT 0,
+    outcome        TEXT NOT NULL DEFAULT '',
     ai_confidence  REAL NOT NULL DEFAULT 0,
     ai_pending     INTEGER NOT NULL DEFAULT 0,
     first_seen_at  TEXT NOT NULL DEFAULT '',
@@ -91,6 +93,8 @@ class MailDatabase:
         for name, ddl in (
             ("ai_pending", "ALTER TABLE messages ADD COLUMN ai_pending INTEGER NOT NULL DEFAULT 0"),
             ("rules_version", "ALTER TABLE messages ADD COLUMN rules_version TEXT NOT NULL DEFAULT ''"),
+            ("off_topic", "ALTER TABLE messages ADD COLUMN off_topic INTEGER NOT NULL DEFAULT 0"),
+            ("outcome", "ALTER TABLE messages ADD COLUMN outcome TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in have:
                 self.conn.execute(ddl)
@@ -180,13 +184,13 @@ class MailDatabase:
                 message_id, uid, folder, uid_validity, subject, from_name,
                 from_email, sent_at, seen, snippet, category, score, signals,
                 summary, action, company, role, deadline, meeting_at,
-                meeting_link, missed, source, ai_confidence, ai_pending,
+                meeting_link, missed, source, off_topic, outcome, ai_confidence, ai_pending,
                 first_seen_at, updated_at, reported_at
             ) VALUES (
                 :message_id, :uid, :folder, :uid_validity, :subject, :from_name,
                 :from_email, :sent_at, :seen, :snippet, :category, :score, :signals,
                 :summary, :action, :company, :role, :deadline, :meeting_at,
-                :meeting_link, :missed, :source, :ai_confidence, :ai_pending,
+                :meeting_link, :missed, :source, :off_topic, :outcome, :ai_confidence, :ai_pending,
                 :first_seen_at, :updated_at, :reported_at
             )
             ON CONFLICT(message_id) DO UPDATE SET
@@ -203,6 +207,8 @@ class MailDatabase:
                 meeting_link=excluded.meeting_link,
                 missed=excluded.missed,
                 source=excluded.source,
+                off_topic=excluded.off_topic,
+                outcome=excluded.outcome,
                 ai_confidence=excluded.ai_confidence,
                 ai_pending=excluded.ai_pending,
                 updated_at=excluded.updated_at
@@ -317,6 +323,8 @@ def row_to_item(row: sqlite3.Row) -> TriagedMail:
         meeting_link=row["meeting_link"],
         missed=bool(row["missed"]),
         source=row["source"],
+        off_topic=bool(row["off_topic"]) if "off_topic" in row.keys() else False,
+        outcome=row["outcome"] if "outcome" in row.keys() else "",
         ai_confidence=row["ai_confidence"],
         ai_pending=bool(row["ai_pending"]),
     )

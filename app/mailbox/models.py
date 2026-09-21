@@ -42,6 +42,27 @@ CATEGORY_LABEL_TR = {
     "OTHER": "DIGER",
 }
 
+#: What happened to the application, in one word. The category says what the
+#: mail IS; this says where it leaves you -- which is the question actually
+#: being asked of a mailbox full of outcomes.
+OUTCOME_BY_CATEGORY = {
+    "MEETING": "ILERI",
+    "INTERVIEW": "ILERI",
+    "OFFER": "ILERI",
+    "ACTION": "SENDE",
+    "REVIEW": "BEKLEMEDE",
+    "RECRUITER": "BEKLEMEDE",
+    "UPDATE": "BEKLEMEDE",
+    "REJECTION": "RED",
+}
+
+OUTCOME_LABEL_TR = {
+    "ILERI": "ILERLEDI",
+    "SENDE": "SENDE",
+    "BEKLEMEDE": "BEKLEMEDE",
+    "RED": "RED",
+}
+
 #: Anything at or above this is printed in the "bak" section of the report.
 WORTH_LOOKING_AT = 55
 
@@ -125,6 +146,10 @@ class Triage:
     meeting_link: str = ""
     missed: bool = False
     source: str = "rules"          # rules | rules+ai | ai
+    #: Not about a job at all. Never reported, never counted, never ranked.
+    off_topic: bool = False
+    #: ILERI | SENDE | BEKLEMEDE | RED | "" -- derived, see OUTCOME_BY_CATEGORY.
+    outcome: str = ""
     ai_confidence: float = 0.0
     ai_error: str = ""
     #: True when this mail deserved a model call and did not get a usable one
@@ -155,6 +180,8 @@ class Triage:
             "meeting_link": self.meeting_link,
             "missed": int(self.missed),
             "source": self.source,
+            "off_topic": int(self.off_topic),
+            "outcome": self.outcome,
             "ai_confidence": self.ai_confidence,
             "ai_pending": int(self.ai_pending),
         }

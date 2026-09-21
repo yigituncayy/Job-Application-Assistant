@@ -32,6 +32,7 @@ from .rules import fold
 from .. import obs
 
 try:
+    from ..external.local_engine.ai.cascade import text_cascade
     from ..external.local_engine.ai.config import ModelConfig, load_ai_config
     from ..external.local_engine.ai.provider import (
         OpenAICompatibleProvider,
@@ -41,6 +42,7 @@ try:
     _AI_IMPORTABLE = True
 except Exception as _import_error:  # pragma: no cover - degraded install
     ModelConfig = None  # type: ignore[assignment]
+    text_cascade = lambda: ()  # type: ignore[assignment]
     ProviderError = Exception  # type: ignore[misc,assignment]
     _AI_IMPORTABLE = False
 
@@ -254,20 +256,63 @@ class MailReviewer:
         self._failure_streak = 0
         self._fallback: "ModelConfig | None" = None
         self._used_fallback = False
+        #: Remaining routes, in cascade order. Popped as each one runs out.
+        self._queue: list["ModelConfig"] = []
         if self.model is None and _AI_IMPORTABLE and config_path is not None:
-            self.model = self._model_from_config(config_path, route, model_key)
-            # Groq meters each model separately, so an exhausted heavy model
-            # says nothing about the fast one. One switch is worth having;
-            # a cascade is not, this is a mailbox report.
-            candidate = self._model_from_config(config_path, fallback_route, "")
-            if candidate is not None and self.model is not None:
-                if candidate.model != self.model.model and candidate.key_available:
-                    self._fallback = candidate
+            # One model with one spare was the first design and it was wrong
+            # by a whole engine: both shipped routes read GROQ_API_KEY, so a
+            # single account's daily quota ended the analysis for the entire
+            # mailbox -- 700 mails classified by keywords alone, which is what
+            # "it is always wrong" actually was. The ATS engine solved this in
+            # cascade.py: a redundancy order where no two consecutive routes
+            # share an API key. A mailbox has exactly the same problem, so it
+            # gets exactly the same list rather than a second opinion about it.
+            self._queue = self._cascade_models(config_path, route, model_key)
+            self.model = self._queue.pop(0) if self._queue else None
         if self.model is None and not self.error:
             self.error = "AI yapilandirmasi bulunamadi"
         if self.model is not None and not self.model.key_available:
             self.error = f"{self.model.api_key_env} tanimli degil"
             self.model = None
+
+    @staticmethod
+    def _cascade_models(path: Path, route: str, model_key: str) -> list["ModelConfig"]:
+        """Every usable route, cascade order, strongest reachable first.
+
+        A route with no key in the environment costs nothing to list and is
+        skipped here, exactly as the router skips it -- which is why the list
+        is long on purpose and short in practice.
+        """
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "mail_ai_config_read")
+            return []
+        config = load_ai_config(raw.get("ai"))
+        if model_key:
+            explicit = config.models.get(model_key)
+            return [explicit] if explicit is not None and explicit.key_available else []
+
+        roles: list[str] = []
+        if route:
+            roles.append(route)          # the configured preference leads
+        try:
+            roles.extend(text_cascade())
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "mail_ai_cascade")
+
+        out: list[ModelConfig] = []
+        seen: set[str] = set()
+        for role in roles:
+            model = config.model_for(role)
+            if model is None or not model.key_available:
+                continue
+            fingerprint = f"{model.base_url}|{model.model}".casefold()
+            if fingerprint in seen:
+                continue
+            seen.add(fingerprint)
+            out.append(model)
+        return out
 
     @staticmethod
     def _model_from_config(path: Path, route: str, model_key: str) -> "ModelConfig | None":
@@ -373,32 +418,33 @@ class MailReviewer:
         """
         if type(exc).__name__ not in ("ProviderRateLimited", "ProviderQuotaUnavailable"):
             self._failure_streak += 1
-            if self._failure_streak >= 2:
+            if self._failure_streak >= 2 and not self._advance("hata"):
                 self.stopped_reason = "AI art arda hata verdi; kalan belirsiz postalar kontrol listesinde"
                 self.error = self.stopped_reason
                 self.model = None
             return
         self._rate_limit_streak += 1
-        if self._fallback is not None and not self._used_fallback:
-            self._used_fallback = True
-            self._rate_limit_streak = 0
-            previous = self.model.name if self.model else "?"
-            self.model = self._fallback
-            self.provider = None
-            obs.event(
-                "mail.ai_fallback",
-                level="WARNING",
-                frm=previous,
-                to=self.model.name,
-            )
-            return
-        if self._rate_limit_streak >= _RATE_LIMIT_GIVE_UP:
+        if self._rate_limit_streak >= _RATE_LIMIT_GIVE_UP and not self._advance("kota"):
             self.stopped_reason = (
-                "saglayici kotasi doldu, kalan postalar sadece kural motoruyla degerlendirildi"
+                "butun saglayicilarin kotasi doldu, kalan postalar sadece kural motoruyla degerlendirildi"
             )
             self.error = self.stopped_reason
             self.model = None
             obs.event("mail.ai_stopped", level="WARNING", reason="rate_limited")
+
+    def _advance(self, why: str) -> bool:
+        """Move to the next account in the cascade. False when none is left."""
+        if not self._queue:
+            return False
+        previous = self.model.name if self.model else "?"
+        self.model = self._queue.pop(0)
+        self.provider = None
+        self._used_fallback = True
+        self._rate_limit_streak = 0
+        self._failure_streak = 0
+        obs.event("mail.ai_fallback", level="WARNING", frm=previous,
+                  to=self.model.name, reason=why)
+        return True
 
     @staticmethod
     def merge(triage: Triage, payload: dict[str, Any]) -> Triage:

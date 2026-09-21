@@ -29,7 +29,13 @@ import re
 import unicodedata
 from datetime import datetime, timedelta
 
-from .models import CATEGORY_ORDER, CalendarEvent, MailMessage, Triage
+from .models import (
+    CATEGORY_ORDER,
+    OUTCOME_BY_CATEGORY,
+    CalendarEvent,
+    MailMessage,
+    Triage,
+)
 from .timezones import local_now, to_local
 from .evidence import evidence, normalized
 
@@ -248,6 +254,29 @@ NOREPLY_LOCALS = (
 )
 
 #: Sender domains whose mail is almost never a personal message.
+#: Does this mail concern a job application at all?
+#:
+#: The mailbox is a personal one: bank campaigns, shopping receipts, Microsoft
+#: service notices and newsletters outnumber the job mail several times over,
+#: and every one of them used to be scored, ranked and counted. The user's
+#: instruction is to not even consider them.
+#:
+#: One of these, anywhere in subject or body, is enough. The test is
+#: deliberately generous -- a false negative hides a real recruiter, a false
+#: positive only costs a row that the score then sends to the bottom.
+JOB_WORDS = (
+    "application", "applied", "apply", "applicant", "candidate", "candidacy",
+    "position", "vacancy", "vacancies", "job", "role", "hiring", "recruit",
+    "recruiter", "recruitment", "resume", "cv", "curriculum vitae",
+    "interview", "career", "employment", "hiring manager", "talent",
+    "shortlist", "onboarding", "offer of employment", "job description",
+    "bewerbung", "bewerber", "stelle", "stellenangebot", "lebenslauf",
+    "vorstellungsgesprach", "personalabteilung", "karriere", "einstellung",
+    "sollicitatie", "sollicitant", "vacature", "kandidaat", "werving",
+    "basvuru", "basvurdu", "ozgecmis", "mulakat", "pozisyon", "kariyer",
+    "ise alim", "is ilani", "aday", "istihdam", "insan kaynaklari",
+)
+
 BULK_DOMAINS = (
     "linkedin.com", "indeed.com", "glassdoor.com", "monster.com",
     "xing.com", "stepstone.de", "kariyer.net", "secretcv.com",
@@ -409,6 +438,31 @@ def _company_guess(mail: MailMessage) -> str:
     return (parts[0] if parts else "").replace("-", " ").title()[:60]
 
 
+def is_job_related(mail: MailMessage, haystack: str, *, ats: bool, bulk: bool) -> str:
+    """Why this mail concerns a job, or "" when it does not concern one at all.
+
+    The mailbox is a personal one. Bank campaigns, shopping receipts, service
+    notices and newsletters outnumber the job mail several times over, and
+    every one of them used to be scored, ranked and counted -- a Trendyol
+    discount blast came out of this function's absence as REVIEW 61, above
+    real applications.
+
+    An ATS or a job board is evidence by itself: everything those platforms
+    send concerns an application, including receipts that carry no vocabulary
+    of their own. A calendar invite is evidence too -- somebody booked time
+    with this person, and hiding a real interview because the invitation said
+    only "Let's connect" is not a mistake this report can afford.
+    """
+    if ats:
+        return "job_ats_sender"
+    if bulk:
+        return "job_board_sender"
+    if mail.events:
+        return "job_calendar_invite"
+    hit = _hit(haystack, JOB_WORDS)
+    return f"job_word:{hit}" if hit else ""
+
+
 def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     """Score and categorise one message with no network access."""
     now = now or local_now().replace(tzinfo=None)
@@ -422,6 +476,22 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     machine = _sender_is_machine(mail)
     bulk = any(mail.sender_domain.endswith(domain) for domain in BULK_DOMAINS)
     ats = any(mail.sender_domain.endswith(domain) for domain in ATS_DOMAINS)
+
+    # Nothing below this line runs for mail that is not about a job. It is not
+    # scored low, it is not categorised and it never reaches the report -- it
+    # is simply not this tool's business. Shopping receipts, bank campaigns
+    # and service notices were all being ranked, and the one that mattered had
+    # to compete with them.
+    evidence_of_job = is_job_related(mail, haystack, ats=ats, bulk=bulk)
+    if not evidence_of_job:
+        triage.category = "OTHER"
+        triage.score = 0
+        triage.off_topic = True
+        signals.append("off_topic")
+        triage.summary = mail.snippet[:180]
+        triage.outcome = ""
+        return triage
+    signals.append(evidence_of_job)
 
     meeting_link = _first_link(mail, MEETING_HOSTS)
     scheduling_link = _first_link(mail, SCHEDULING_HOSTS)
@@ -525,7 +595,12 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         # instruction in it, and it scored 86 as ISLEM GEREKIYOR.
         vote("REJECTION", 78, f"rejection:{rejection_hit}")
     elif rejection_hint:
-        vote("REVIEW", 65, f"rejection_hint:{rejection_hint}")
+        # "We will keep your CV on file" is boilerplate at the end of half the
+        # acknowledgements this mailbox receives. When the same message also
+        # says the application was received, the received part is the news --
+        # 62 "Eingang deiner Online-Bewerbung" mails were filed as things to
+        # investigate on the strength of their closing sentence.
+        vote("REVIEW", 40 if ack_hit else 65, f"rejection_hint:{rejection_hint}")
     # A Zoom link in bulk mail from a job board is a webinar advertisement,
     # not an appointment. Kariyer.net's marketing mail scored 96 and sat one
     # line below a real confirmed interview because a link plus a date in the
@@ -608,7 +683,12 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         # unrecognised human is exactly the case ``should_review`` exists for,
         # so a real recruiter writing in words this vocabulary does not know
         # is rescued by the model rather than by a guess here.
-        vote("REVIEW", 55, "unclassified_personal_mail")
+        # 40, and it must stay under WORTH_LOOKING_AT (55). It was 55 once,
+        # which is not "below the threshold" but exactly ON it, and the comment
+        # above went on claiming otherwise -- 99 unrecognised mails came back
+        # into the report through the same door this paragraph was written to
+        # close. The number is named here so the two cannot drift apart again.
+        vote("REVIEW", _UNCLASSIFIED_SCORE, "unclassified_personal_mail")
     elif not votes and not written_by_a_person:
         signals.append("bulk_sender")
 
@@ -736,6 +816,7 @@ def _finish(triage: Triage, mail: MailMessage, haystack: str, now: datetime) -> 
     if "assessment_request" in triage.signals and triage.deadline is None:
         triage.score = min(triage.score, 75)
     triage.score = max(0, min(100, int(triage.score)))
+    triage.outcome = OUTCOME_BY_CATEGORY.get(triage.category, "")
     if not triage.action:
         triage.action = _DEFAULT_ACTION.get(triage.category, "")
     if triage.category == "REVIEW" and not triage.summary:
@@ -756,6 +837,10 @@ _REJECTION_CEILING = 25
 #: Reserved band. Only a mail with an actual date -- a meeting, a deadline, or
 #: a meeting already missed -- may score above this.
 _NO_CLOCK_CEILING = 94
+
+#: "Nothing matched" is ignorance, not evidence, so it must land BELOW
+#: models.WORTH_LOOKING_AT rather than on it.
+_UNCLASSIFIED_SCORE = 40
 
 
 _DEFAULT_ACTION = {

@@ -24,13 +24,13 @@ from .. import obs
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "mailbox": {
-        "folders": ["INBOX"],
+        "folders": [],
         "lookback_days": 14,
         "max_messages": 800,
         "gmail_query": "",
     },
     "ai": {
-        "enabled": False,
+        "enabled": True,
         "config_path": "external_config.json",
         "route": "heavy",
         "model_key": "",
@@ -135,7 +135,7 @@ class MailTriage:
     def run(self, *, days: int | None = None, use_ai: bool = True, refresh: bool = False) -> RunReport:
         mailbox = self.config.get("mailbox", {})
         lookback = int(days if days is not None else mailbox.get("lookback_days", 14))
-        folders = list(mailbox.get("folders") or ["INBOX"])
+        configured_folders = list(mailbox.get("folders") or [])
         max_messages = int(mailbox.get("max_messages", 800))
         gmail_query = str(mailbox.get("gmail_query") or "")
         ai_budget = int(self.config.get("ai", {}).get("max_calls_per_run", 15)) if use_ai else 0
@@ -147,6 +147,12 @@ class MailTriage:
             self.say("Gmail'e baglaniliyor...")
             reader.connect()
         report.account = reader.address
+        # Empty config means "everywhere": All Mail + Spam, discovered from the
+        # server's special-use flags. Resolved here, after the connection, and
+        # not before it -- there is nobody to ask until then.
+        folders = configured_folders or reader.every_folder()
+        if not configured_folders:
+            self.say(f"Klasorler: {', '.join(folders)}")
         self.say(
             f"AI: {self.reviewer.describe()}"
             if self.reviewer.available

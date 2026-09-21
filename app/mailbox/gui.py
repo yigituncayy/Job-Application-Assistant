@@ -39,7 +39,11 @@ from app import obs  # noqa: E402
 from app.mailbox import report as report_module  # noqa: E402
 from app.mailbox.database import MailDatabase, row_to_item  # noqa: E402
 from app.mailbox.imap_client import MailboxError, credentials  # noqa: E402
-from app.mailbox.models import CATEGORY_LABEL_TR, TriagedMail  # noqa: E402
+from app.mailbox.models import (  # noqa: E402
+    CATEGORY_LABEL_TR,
+    OUTCOME_LABEL_TR,
+    TriagedMail,
+)
 from app.mailbox.triage import MailTriage, load_config  # noqa: E402
 
 BG = "#0f172a"
@@ -58,6 +62,8 @@ DB_PATH = _ROOT / "data" / "mail_triage.db"
 #: Filter entries: (label, predicate over a TriagedMail).
 FILTERS: tuple[tuple[str, str], ...] = (
     ("Bakmaya deger", "important"),
+    ("Reddedilenler", "rejected"),
+    ("Ilerleyenler", "advanced"),
     ("Kontrol gerekiyor", "review"),
     ("Hepsi", "all"),
     ("Gorusmeler", "meetings"),
@@ -209,7 +215,8 @@ class MailWindow(tk.Toplevel):
 
         self.tree = self._tree(body, (
             ("score", "Skor", 55, "center"),
-            ("category", "Kategori", 140, "w"),
+            ("outcome", "Sonuc", 90, "w"),
+            ("category", "Kategori", 130, "w"),
             ("sender", "Gonderen", 200, "w"),
             ("subject", "Konu", 420, "w"),
             ("when", "Geldi", 95, "center"),
@@ -315,6 +322,14 @@ class MailWindow(tk.Toplevel):
         out: list[TriagedMail] = []
         for item in self.items:
             triage, mail = item.triage, item.mail
+            # Not about a job: never ranked, never shown, not even under
+            # "Hepsi". The user asked for these not to be considered at all.
+            if triage.off_topic:
+                continue
+            if mode == "rejected" and triage.outcome != "RED":
+                continue
+            if mode == "advanced" and triage.outcome != "ILERI":
+                continue
             if mode == "important" and triage.score < self.min_score:
                 continue
             if mode == "review" and triage.category != "REVIEW" and "needs_human_review" not in triage.signals:
@@ -355,6 +370,7 @@ class MailWindow(tk.Toplevel):
                 meeting = "son: " + triage.deadline.strftime("%d.%m")
             row_id = self.tree.insert("", "end", values=(
                 triage.score,
+                OUTCOME_LABEL_TR.get(triage.outcome, ""),
                 label,
                 (mail.from_name or mail.from_email)[:34],
                 subject[:110],

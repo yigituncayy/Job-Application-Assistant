@@ -539,9 +539,17 @@ class FieldExtractionMixin(FormEngineConstants):
             has_shadow = True
         if not has_shadow:
             return []
+        # A RICH-TEXT BOX IS A CONTROL EVERYWHERE ELSE. The light extractor
+        # has read `[contenteditable="true"], [role="textbox"]` for a long
+        # time; this list did not, so AFAS InSite's only real question --
+        # "Waarom ben jij de juiste persoon voor deze functie?", a ProseMirror
+        # div inside a shadow root -- was not a field at all. The motivation
+        # then went to the one box that WAS extracted: the optional
+        # "Informatiebron" picker (where did you see this vacancy).
         selector = (
             'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),'
-            'textarea,select,[role="combobox"],[role="checkbox"]'
+            'textarea,select,[role="combobox"],[role="checkbox"],'
+            '[contenteditable="true"],[role="textbox"]'
         )
         try:
             controls = self._scope.locator(selector)
@@ -666,16 +674,20 @@ class FieldExtractionMixin(FormEngineConstants):
                       const tag=String(el.tagName||'').toLowerCase();
                       const type=String(el.getAttribute?.('type')||'').toLowerCase();
                       const role=String(el.getAttribute?.('role')||'').toLowerCase();
+                      const editable=String(el.getAttribute?.('contenteditable')||'').toLowerCase();
                       let kind='text';
                       if(tag==='textarea') kind='textarea';
                       else if(tag==='select') kind='select';
                       else if(role==='combobox') kind='combobox';
                       else if(role==='checkbox'||type==='checkbox') kind='checkbox';
+                      else if(editable==='true'||role==='textbox') kind='textarea';
                       else if(['email','tel','url','password','number','date','file'].includes(type)) kind=type;
                       const options=tag==='select'
                         ? [...el.options].map(o=>clean(o.text||o.label||o.value)).filter(Boolean)
                         : [];
                       let value=clean(el.value||el.getAttribute?.('aria-valuetext')||el.getAttribute?.('data-value')||'');
+                      // A contenteditable has no .value; what it holds is its text.
+                      if(!value && (editable==='true'||role==='textbox')) value=clean(el.innerText||el.textContent||'');
                       if(kind==='checkbox') value=(el.checked||el.getAttribute?.('aria-checked')==='true')?'Yes':'No';
                       if(kind==='file' && el.files?.length) value=[...el.files].map(f=>f.name).join(', ');
                       let valid=true;

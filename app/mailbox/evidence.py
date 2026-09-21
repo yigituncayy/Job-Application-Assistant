@@ -7,7 +7,10 @@ from __future__ import annotations
 import re
 import unicodedata
 
-RULES_VERSION = "sentence-evidence-v3"
+# v4: job-relatedness gate + outcome. Every stored verdict predates both,
+# so bumping this re-triages the mailbox instead of leaving half of it on
+# rules that no longer exist.
+RULES_VERSION = "job-gate-outcome-v5"
 
 
 def normalized(text: str) -> str:

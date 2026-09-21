@@ -1,18 +1,16 @@
 {
   "mailbox": {
-    "folders": [
-      "INBOX"
-    ],
+    "folders": [],
     "lookback_days": 14,
-    "max_messages": 800,
+    "max_messages": 3000,
     "gmail_query": ""
   },
   "ai": {
-    "enabled": false,
+    "enabled": true,
     "config_path": "external_config.json",
     "route": "heavy",
     "model_key": "",
-    "max_calls_per_run": 15,
+    "max_calls_per_run": 60,
     "pending_retry_minutes": 120
   },
   "report": {
