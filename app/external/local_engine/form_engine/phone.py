@@ -520,19 +520,18 @@ class PhoneNumberMixin(FormEngineConstants):
         except Exception:
             return False
 
-    _DIAL_SHOWS_TURKEY = r"""
-        (el) => {
+    _DIAL_SHOWS_TURKEY = "(el) => {" + turkiye_js() + r"""
           const NS = window.__EAA;
           const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
           const norm = v => clean(v).normalize('NFKD')
             .replace(/[\u0300-\u036f]/g, '').toLowerCase();
-          const good = v => {
-            const raw = clean(v), t = norm(raw);
-            return /\+?\s*90\b/.test(raw) || /(turkey|turkiye|turquia)/.test(t);
+          const good = (v, val) => {
+            const raw = clean(v);
+            return /\+?\s*90\b/.test(raw) || isTurkiye(raw, val || '');
           };
           if (String(el.tagName || '').toLowerCase() === 'select') {
             const option = el.options ? el.options[el.selectedIndex] : null;
-            return Boolean(option && good(option.text || option.value));
+            return Boolean(option && good(option.text || option.value, option.value));
           }
           // A REACT-SELECT KEEPS ITS ANSWER BESIDE THE INPUT, NOT IN IT.
           // The chosen row is rendered as a sibling node, so the control's own
@@ -1165,8 +1164,8 @@ class PhoneNumberMixin(FormEngineConstants):
                     obs.swallowed(_obs_exc, "_try_global_phone_country_selector")
 
                 try:
-                    clicked = bool(scope.evaluate(r"""
-                        () => {
+                    clicked = bool(scope.evaluate(
+                        "() => {" + turkiye_js() + r"""
                           const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                           const norm=v=>clean(v).normalize('NFKD')
                             .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1180,10 +1179,10 @@ class PhoneNumberMixin(FormEngineConstants):
                           )].filter(visible);
                           const score=el=>{
                             const raw=clean((el.innerText||el.textContent||'')+' '+(el.getAttribute?.('aria-label')||''));
-                            const t=norm(raw);
-                            if(/turkey|turkiye|turquia/.test(t) && /\+?\s*90\b/.test(raw)) return 4;
+                            const named=isTurkiye(raw, el.getAttribute?.('data-value')||'');
+                            if(named && /\+?\s*90\b/.test(raw)) return 4;
                             if(/^\+?\s*90\b/.test(raw) || /\(\+?\s*90\)/.test(raw)) return 3;
-                            if(/turkey|turkiye|turquia/.test(t)) return 2;
+                            if(named) return 2;
                             return 0;
                           };
                           const best=nodes.map(el=>({el,s:score(el)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s)[0];
