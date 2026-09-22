@@ -62,13 +62,43 @@ def test_role_and_level_come_from_the_title(title: str, role: str, level: str) -
 
 def test_metro_layer_is_scoped_to_its_own_country() -> None:
     # Cambridge, ON is not Cambridge, MA: the Ontario advert was being priced
-    # with the Boston multiplier.
+    # with the Boston multiplier. Each now carries its own region factor
+    # (ON 1.05 / the Boston metro tier), never the other country's.
     ontario, _ = annual_for("canada", role="IT Support Specialist",
                             location="Cambridge, ON (On-site)")
     massachusetts, _ = annual_for("united states", role="IT Support Specialist",
                                   location="Cambridge, MA")
-    assert ontario == 62_000
+    assert ontario == 65_000  # 62000 CAD scaled by Ontario, not by Boston
     assert massachusetts > 55_000  # 1.12 Boston tier applied
+
+
+def test_state_and_province_set_the_level() -> None:
+    """LinkedIn writes "Detroit, MI"; the pay table must read that code.
+
+    Every advert outside a named metro used to be priced as one national
+    average, so a Detroit help desk and a Mississippi help desk asked for the
+    same money.
+    """
+    detroit, _ = annual_for("united states", role="Help Desk Representative",
+                            location="Detroit, MI")
+    jackson, _ = annual_for("united states", role="Help Desk Representative",
+                            location="Jackson, MS")
+    seattle, _ = annual_for("united states", role="Systems Administrator",
+                            location="Seattle, WA")
+    kansas, _ = annual_for("united states", role="Systems Administrator",
+                           location="Wichita, KS")
+    winnipeg, _ = annual_for("canada", role="IT Support Specialist",
+                             location="Winnipeg, MB")
+    toronto, _ = annual_for("canada", role="IT Support Specialist",
+                            location="Toronto, ON")
+    assert jackson < detroit < seattle
+    assert kansas < seattle
+    assert winnipeg < toronto
+    # A spelled-out region counts too: "Michigan, United States".
+    assert annual_for(
+        "united states", role="Help Desk Representative",
+        location="Michigan, United States",
+    )[0] == detroit
 
 
 def test_role_beats_the_flat_country_figure() -> None:

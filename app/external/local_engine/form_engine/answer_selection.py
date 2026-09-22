@@ -94,6 +94,73 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
     return ""
 
 
+#: A question about what the applicant wants to be paid, in any of the words
+#: the forms use for it.
+_PAY_QUESTION_RX = re.compile(
+    r"salary|compensation|pay|wage|rate of pay|pay rate|hourly rate"
+    r"|remuneration|gehalt|verguetung|vergutung|loon|salaire|stipendio|sueldo"
+    r"|salario|maas|ucret",
+    re.I,
+)
+#: Money the applicant would be quoting in somebody else's currency.
+_MONEY_TOKENS = {
+    "try": ("try", "tl", "turkish lira", "turkish liras", "lira", "₺"),
+    "eur": ("eur", "euro", "euros", "€"),
+    "gbp": ("gbp", "pound", "pounds", "sterling", "£"),
+    "usd": ("usd", "us dollar", "us dollars", "american dollar"),
+    "cad": ("cad", "canadian dollar", "canadian dollars"),
+    "chf": ("chf", "swiss franc", "swiss francs"),
+    "pln": ("pln", "zloty", "zlotych"),
+    "sek": ("sek", "swedish krona"),
+    "dkk": ("dkk", "danish krone"),
+    "nok": ("nok", "norwegian krone"),
+    "czk": ("czk", "koruna"),
+    "huf": ("huf", "forint"),
+    "ron": ("ron", "leu", "lei"),
+}
+
+
+def _quoted_currency(answer: str) -> str:
+    """The currency this answer names, or "" when it names none."""
+    said = f" {normalize_text(answer)} "
+    for code, tokens in _MONEY_TOKENS.items():
+        for token in tokens:
+            needle = normalize_text(token)
+            if needle and f" {needle} " in said:
+                return code
+    return ""
+
+
+def _foreign_pay_quote(engine: FormEngine, field: DetectedField, answer: str) -> str:
+    """A pay answer denominated in a currency this job does not pay in.
+
+    A Workday help-desk advert in Detroit asked "What is your desired rate of
+    pay?", the wording reached no policy, and the model wrote a paragraph
+    ending "around 15,000-20,000 Turkish Lira per month" into an American
+    application. The figure belongs to app/country_pay.py; whatever writes the
+    box, it may not quote another country's money.
+    """
+    question = f"{field.label} {str(field.context_text or '')[:200]}"
+    if not _PAY_QUESTION_RX.search(question):
+        return ""
+    quoted = _quoted_currency(answer)
+    if not quoted:
+        return ""
+    try:
+        from app.country_pay import annual_for, country_of, currency_in_question
+
+        location = str(getattr(engine.job, "location", "") or "")
+        local = str(annual_for(country_of(location))[1] or "").casefold()
+        asked = str(currency_in_question(question, local_currency=local) or "").casefold()
+    except Exception as exc:  # noqa: BLE001 - a guard must never raise
+        obs.swallowed(exc, "_foreign_pay_quote")
+        return ""
+    wanted = asked or local
+    if not wanted or quoted == wanted:
+        return ""
+    return f"pay quoted in {quoted.upper()} on a {wanted.upper()} job"
+
+
 def _truthful_replacement(engine: FormEngine, field: DetectedField) -> str:
     """The policy's own answer for this question, when it has one."""
     question = str(field.label or "")
@@ -589,7 +656,9 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         chosen = (field, str(answer))
 
     selected_field, answer = chosen
-    untrue = _false_legal_claim(engine, selected_field, str(answer))
+    untrue = _false_legal_claim(engine, selected_field, str(answer)) or _foreign_pay_quote(
+        engine, selected_field, str(answer)
+    )
     if untrue:
         obs.event(
             "answer.false_legal_claim_blocked",
@@ -607,7 +676,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         answer = _truthful_replacement(engine, selected_field)
         if not answer:
             raise ManualCheckpoint(
-                "Hukuki soruya dogru cevap secilemedi, yanlis beyan engellendi: "
+                "Dogru cevap secilemedi, yanlis beyan engellendi: "
                 f"{selected_field.label}",
                 code="false_legal_claim",
                 recoverable=True,
