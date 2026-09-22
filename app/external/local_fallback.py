@@ -2550,6 +2550,12 @@ class LocalFallbackProcessor:
                         # Field/semantic blockers.
                         "field_unrecoverable",
                         "semantic_field_unknown",
+                        # A blocked false legal claim is a policy veto, not a DOM
+                        # timing issue: the per-field answer memo holds the same
+                        # rejected answer, so a blind deterministic re-run hits the
+                        # identical wall every time. Give AI recovery one immediate
+                        # try instead of burning two blind retries first.
+                        "false_legal_claim",
                         "required_fields_remaining",
                         "hard_required_fields_remaining",
                         "validation_error",
