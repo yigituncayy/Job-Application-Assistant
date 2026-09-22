@@ -463,6 +463,31 @@ def _poll_mailbox(
     return "" if stopped() else held
 
 
+#: A PORTAL CAN OUTSOURCE THE MAIL THAT LOGS YOU IN.
+#:
+#: talent.serviceglobal.com showed "Enter passcode - a 6-digit pass code was
+#: sent to you"; the mail came from login@stytch.com and named the portal
+#: "Serviceo Candidate Portal" -- neither the host nor the employer's own name
+#: ("Iron Systems, Inc") appears anywhere in it, so the sender filter threw the
+#: code away and the run stopped on a page whose code was already in the inbox.
+#: Stytch, Auth0, Okta, Descope, Clerk and Firebase all mail like this and
+#: naming them would be the same losing game as naming job boards, so the
+#: SENTENCE is the signal: a mail that says it carries a one-time login code is
+#: what this function was waiting for. It is used only after the portal's own
+#: name has had its turn, and only inside the wait this page opened -- a
+#: marketing mail with six digits in it says none of these things.
+_LOGIN_CODE_MAIL = re.compile(
+    r"one[\s-]?time\s+(?:code|password|passcode|login|pass\s?code)"
+    r"|(?:login|log[\s-]?in|sign[\s-]?in|security|verification|confirmation|access|authentication)"
+    r"\s+(?:code|passcode|pin)"
+    r"|passcode|einmal(?:code|passwort|kennwort)|anmeldecode|best[aä]tigungscode|verifizierungscode"
+    r"|code\s+de\s+(?:connexion|v[ée]rification)|c[oó]digo\s+de\s+(?:acceso|verificaci[oó]n)"
+    r"|codice\s+(?:di\s+accesso|di\s+verifica)|verificatiecode|inlogcode"
+    r"|(?:giri[sş]|do[gğ]rulama)\s+kodu",
+    re.I,
+)
+
+
 def fetch_verification_code(
     senders: Iterable[str],
     *,
@@ -476,25 +501,49 @@ def fetch_verification_code(
 
     ``senders`` are substrings matched against From/Subject - normally the
     portal's host ("emagine.org") and its name - so a code from an unrelated
-    service is never typed into this form.
+    service is never typed into this form. When none of them answers, a mail
+    that names itself a one-time login code is taken instead: see
+    ``_LOGIN_CODE_MAIL``.
     """
     wanted = [str(s).strip().casefold() for s in senders if str(s).strip()]
 
-    def pick(message) -> str:
-        haystack = f"{_header(message, 'From')} {_header(message, 'Subject')}".casefold()
-        if wanted and not any(word in haystack for word in wanted):
-            return ""
-        return _code_in(f"{_header(message, 'Subject')} {_text_of(message)}")
+    def pick_with(strict: bool) -> Callable[[object], str]:
+        def pick(message) -> str:
+            subject = _header(message, "Subject")
+            haystack = f"{_header(message, 'From')} {subject}".casefold()
+            body = _text_of(message)
+            code = _code_in(f"{subject} {body}")
+            if not code:
+                return ""
+            if not wanted or any(word in haystack for word in wanted):
+                return code
+            if strict:
+                return ""
+            return code if _LOGIN_CODE_MAIL.search(f"{subject} {body[:600]}") else ""
+        return pick
 
+    # The portal's own name goes first and gets most of the wait; only what is
+    # left over is offered to a mail that merely says it is a login code.
+    strict_budget = min(30.0, max(10.0, float(timeout_seconds) / 3.0))
     code = _poll_mailbox(
-        pick,
+        pick_with(True),
         since=since,
-        timeout_seconds=timeout_seconds,
+        timeout_seconds=strict_budget,
         poll_seconds=poll_seconds,
         label="e-posta kodu",
         stop=stop,
         fresh_after=fresh_after,
     )
+    if not code and float(timeout_seconds) > strict_budget and (stop is None or not stop()):
+        code = _poll_mailbox(
+            pick_with(False),
+            since=since,
+            timeout_seconds=float(timeout_seconds) - strict_budget,
+            poll_seconds=poll_seconds,
+            label="e-posta kodu (giriş sağlayıcısı)",
+            stop=stop,
+            fresh_after=fresh_after,
+        )
     if code:
         print(f"      -> e-posta doğrulama kodu alındı ({len(code)} hane)")
         obs.event("account.email_code_found", digits=len(code))
