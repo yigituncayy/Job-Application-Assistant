@@ -763,6 +763,11 @@ def _classify_intent(
         "salary", "compensation", "financial expectations", "expected pay",
         "desired pay", "pay expectation", "expected annual", "expected monthly",
         "expected hourly rate", "hourly rate", "pay rate",
+        # "What is your desired RATE OF PAY?" (Workday, Detroit) matched
+        # nothing here, so a US pay question reached the model and came
+        # back as a paragraph in Turkish Lira.
+        "rate of pay", "desired rate", "expected rate", "wage", "wages",
+        "remuneration", "how much do you expect", "how much would you like to earn",
         "gehaltsvorstellung", "gehaltswunsch", "wunschgehalt",
     )):
         return "SALARY_EXPECTATION"

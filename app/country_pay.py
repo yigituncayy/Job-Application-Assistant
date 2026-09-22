@@ -365,6 +365,85 @@ _CITY_MULTIPLIERS: dict[str, tuple[tuple[str, float], ...]] = {
 }
 
 
+#: PAY LEVEL BY STATE AND PROVINCE.
+#:
+#: LinkedIn writes the region as the two-letter code after the city -- "Detroit,
+#: MI", "Montreal, QC" -- and the metro list below knew a dozen big cities and
+#: nothing else, so every advert outside them was priced as if it were an
+#: average of the whole country. A Detroit help desk and a Mississippi help
+#: desk are not the same ask. The metro tiers still win where they hit: San
+#: Francisco is not California.
+_US_STATE_FACTORS: dict[str, float] = {
+    "AK": 1.05, "AL": 0.90, "AR": 0.88, "AZ": 0.98, "CA": 1.18, "CO": 1.08,
+    "CT": 1.06, "DC": 1.15, "DE": 1.00, "FL": 0.97, "GA": 0.98, "HI": 1.08,
+    "IA": 0.93, "ID": 0.94, "IL": 1.02, "IN": 0.93, "KS": 0.93, "KY": 0.91,
+    "LA": 0.91, "MA": 1.14, "MD": 1.08, "ME": 0.95, "MI": 0.95, "MN": 1.00,
+    "MO": 0.94, "MS": 0.87, "MT": 0.93, "NC": 0.98, "ND": 0.95, "NE": 0.94,
+    "NH": 1.02, "NJ": 1.10, "NM": 0.92, "NV": 0.98, "NY": 1.15, "OH": 0.95,
+    "OK": 0.90, "OR": 1.05, "PA": 1.00, "RI": 1.00, "SC": 0.93, "SD": 0.92,
+    "TN": 0.95, "TX": 1.00, "UT": 0.98, "VA": 1.06, "VT": 0.97, "WA": 1.15,
+    "WI": 0.95, "WV": 0.87, "WY": 0.93,
+}
+_CA_PROVINCE_FACTORS: dict[str, float] = {
+    "AB": 1.02, "BC": 1.05, "MB": 0.92, "NB": 0.90, "NL": 0.92, "NS": 0.92,
+    "NT": 1.05, "NU": 1.05, "ON": 1.05, "PE": 0.88, "QC": 0.97, "SK": 0.93,
+    "YT": 1.00,
+}
+#: The same regions spelled out, for adverts that never print the code
+#: ("Michigan, United States", "Ontario, Canada").
+_REGION_NAMES: dict[str, str] = {
+    "alaska": "AK", "alabama": "AL", "arkansas": "AR", "arizona": "AZ",
+    "california": "CA", "colorado": "CO", "connecticut": "CT",
+    "district of columbia": "DC", "washington dc": "DC", "delaware": "DE",
+    "florida": "FL", "georgia": "GA", "hawaii": "HI", "iowa": "IA",
+    "idaho": "ID", "illinois": "IL", "indiana": "IN", "kansas": "KS",
+    "kentucky": "KY", "louisiana": "LA", "massachusetts": "MA",
+    "maryland": "MD", "maine": "ME", "michigan": "MI", "minnesota": "MN",
+    "missouri": "MO", "mississippi": "MS", "montana": "MT",
+    "north carolina": "NC", "north dakota": "ND", "nebraska": "NE",
+    "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM",
+    "nevada": "NV", "new york state": "NY", "ohio": "OH", "oklahoma": "OK",
+    "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI",
+    "south carolina": "SC", "south dakota": "SD", "tennessee": "TN",
+    "texas": "TX", "utah": "UT", "virginia": "VA", "vermont": "VT",
+    "washington": "WA", "wisconsin": "WI", "west virginia": "WV",
+    "wyoming": "WY",
+    "alberta": "AB", "british columbia": "BC", "manitoba": "MB",
+    "new brunswick": "NB", "newfoundland": "NL", "labrador": "NL",
+    "nova scotia": "NS", "northwest territories": "NT", "nunavut": "NU",
+    "ontario": "ON", "prince edward island": "PE", "quebec": "QC",
+    "saskatchewan": "SK", "yukon": "YT",
+}
+
+
+def region_code_of(location: str) -> str:
+    """The US state / Canadian province an advert names, as its code, or "".
+
+    The code is read from the RAW text (a casefolded "on"/"in" is a word, not
+    a province); only when there is none does the spelled-out name decide.
+    """
+    for code in re.findall(r",\s*([A-Z]{2})(?![A-Za-z])", str(location or "")):
+        if code in _CA_PROVINCE_CODES or code in _US_STATE_CODES:
+            return code
+    probe = _normalize(location)
+    if not probe:
+        return ""
+    best = ""
+    for name, code in _REGION_NAMES.items():
+        if re.search(rf"(?:^|\s){re.escape(name)}(?:$|\s|,)", probe) and len(name) > len(best):
+            best = name
+    return _REGION_NAMES.get(best, "")
+
+
+def region_factor(country: str, location: str) -> float:
+    """Pay level of the advert's state/province, 1.0 when it names none."""
+    code = region_code_of(location)
+    if not code:
+        return 1.0
+    table = _CA_PROVINCE_FACTORS if country == "canada" else _US_STATE_FACTORS
+    return float(table.get(code, 1.0))
+
+
 def role_of(title: str) -> str:
     """The pay-table role behind an advert title, or "" when unrecognised."""
     probe = _normalize(title)
@@ -389,7 +468,8 @@ def _city_multiplier(country: str, location: str) -> float:
     for pattern, factor in tiers:
         if re.search(pattern, probe, re.I):
             return factor
-    return 1.0
+    # No metro of its own: the state/province is what the advert is saying.
+    return region_factor(country, location)
 
 
 def annual_for(
