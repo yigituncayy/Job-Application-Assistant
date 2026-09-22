@@ -10,7 +10,8 @@ What the page is, measured::
                                    --location, --currentlyWorkHere,
                                    --startDate-dateSection{Month,Year}-input,
                                    --endDate-..., --roleDescription
-    Education         repeatable   education-<n>--schoolName, --degree (listbox),
+    Education         repeatable   education-<n>--schoolName (a LOOKUP in some
+                                   tenants), --degree (listbox),
                                    --fieldOfStudy (PROMPT), --gradeAverage,
                                    --firstYearAttended / --lastYearAttended
     Languages         repeatable   language-<n>--language (listbox) plus three
@@ -404,6 +405,163 @@ def choose_field_of_study(page: Page, dom_id: str, field: str) -> str:
     return ""
 
 
+#: What a page calls the school box, in the tenant's own language. The words
+#: are matched inside the label, so "School or University" and
+#: "Hochschule/Universität" both answer.
+_SCHOOL_WORDS = (
+    "school", "universit", "college", "hochschule", "schule", "okul",
+    "uczelnia", "escola", "escuela", "universidade", "établissement",
+    "etablissement", "institution", "akademi", "academy",
+)
+#: A school lookup that finds nothing offers this instead: the name is then
+#: typed into the plain box the checkbox reveals.
+_NOT_LISTED_WORDS = (
+    "not listed", "nicht aufgef", "nicht gelistet", "nicht in der liste",
+    "listede yok", "pas répertorié", "pas repertorie", "no aparece",
+    "non elencat", "nao esta na lista", "não está na lista",
+)
+
+_ROW_CONTROL_JS = r"""(cfg) => {
+  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+  const words = cfg.words.map(w => w.toLowerCase());
+  const labelOf = el => {
+    const field = el.closest('[data-automation-id^="formField-"]');
+    let text = '';
+    if (field) {
+      const named = field.querySelector('label, legend');
+      text = clean(named ? named.innerText : '');
+      if (!text) text = clean(field.getAttribute('data-automation-id')).replace(/^formField-/i, '');
+    }
+    const by = el.getAttribute('aria-labelledby') || '';
+    if (!text && by) {
+      text = clean(by.split(/\s+/).map(id => document.getElementById(id))
+        .filter(Boolean).map(node => node.innerText).join(' '));
+    }
+    if (!text) text = clean(el.getAttribute('aria-label'));
+    return text.toLowerCase();
+  };
+  // A PROMPT IS A SHAPE, NOT A NAME. Workday draws the same question as a
+  // plain box in one tenant and as a lookup ("Search" + the list icon) in the
+  // next; typed text never reaches the second one.
+  const isPrompt = el => {
+    if (el.tagName === 'BUTTON') return true;
+    if (el.getAttribute('aria-haspopup')) return true;
+    const ph = clean(el.getAttribute('placeholder')).toLowerCase();
+    if (/^(search|suchen|suche|ara|rechercher|buscar|cerca|zoeken)$/.test(ph)) return true;
+    const field = el.closest('[data-automation-id^="formField-"]');
+    return !!(field && field.querySelector(
+      '[data-automation-id="promptIcon"],[data-automation-id="selectShowAll"],'
+      + '[data-automation-id="multiSelectContainer"],[data-automation-id="multiselectInputContainer"]'
+    ));
+  };
+  for (const el of document.querySelectorAll('input, textarea, button')) {
+    const id = el.id || '';
+    if (!id.startsWith(cfg.row + '--')) continue;
+    if (el.type === 'hidden' || el.type === 'checkbox' || el.type === 'radio') continue;
+    const label = labelOf(el);
+    if (!words.some(word => label.includes(word))) continue;
+    return {id: id, label: label, prompt: isPrompt(el)};
+  }
+  return null;
+}"""
+
+_ROW_CHECKBOX_JS = r"""(cfg) => {
+  const clean = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const words = cfg.words.map(w => w.toLowerCase());
+  for (const box of document.querySelectorAll('input[type="checkbox"]')) {
+    const id = box.id || '';
+    if (!id.startsWith(cfg.row + '--')) continue;
+    const field = box.closest('[data-automation-id^="formField-"]');
+    const named = field ? field.querySelector('label, legend') : null;
+    const text = clean(named ? named.innerText : box.getAttribute('aria-label'));
+    if (words.some(word => text.includes(word))) return id;
+  }
+  return '';
+}"""
+
+#: The word every school carries; without it what is left names THIS school.
+_SCHOOL_GENERIC_RX = re.compile(
+    r"\b(university|universitesi|üniversitesi|universität|universitat|universite|"
+    r"université|universidad|università|universidade|college|hochschule|schule|"
+    r"okulu|okul|academy|akademisi|institute|enstitüsü|enstitusu)\b",
+    re.I,
+)
+
+
+def _school_terms(name: str) -> list[str]:
+    """The name, then the name without the word that every school carries.
+
+    A lookup holds the school under its own spelling; when the full string
+    finds nothing, the distinguishing word does ("Anadolu") and the single
+    row that contains it is the school.
+    """
+    terms = [name]
+    shorter = " ".join(_SCHOOL_GENERIC_RX.sub(" ", name).split())
+    if shorter and _norm(shorter) != _norm(name):
+        terms.append(shorter)
+    return terms
+
+
+def fill_school(page: Page, row: str, name: str) -> bool:
+    """Write the school, whatever shape this tenant gave the box.
+
+    Measured on a live Education step: "School or University *" was a lookup,
+    not a text box -- `placeholder="Search"` and the list icon, the same
+    signature as Field of Study. `fill()` left it empty and the page answered
+    "The field School or University is required and must have a value", so
+    the name is SEARCHED, the row committed with Enter, and only the chip
+    counts. A tenant that keeps a plain box still gets a plain write.
+    """
+    if not name:
+        return False
+    control = None
+    try:
+        control = page.evaluate(_ROW_CONTROL_JS, {"row": row, "words": list(_SCHOOL_WORDS)})
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_my_experience.school_control")
+    dom_id = str((control or {}).get("id") or "") or f"{row}--schoolName"
+    if not (control or {}).get("prompt"):
+        if _fill(page, dom_id, name):
+            return True
+        if not page.locator(f"#{dom_id}").first.count():
+            return False
+
+    for term in _school_terms(name):
+        chip = widgets.search_prompt_for(page, f"#{dom_id}", term)
+        if chip:
+            try:
+                page.keyboard.press("Escape")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.school_escape")
+            obs.event("workday.school", wanted=name[:40], chip=chip[:40], term=term[:40])
+            return True
+
+    # Nothing in the lookup is this school: the page's own way out is its
+    # "my school is not listed" box, which turns the lookup into a text field.
+    try:
+        checkbox = str(page.evaluate(
+            _ROW_CHECKBOX_JS, {"row": row, "words": list(_NOT_LISTED_WORDS)}
+        ) or "")
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_my_experience.school_not_listed")
+        checkbox = ""
+    if checkbox:
+        try:
+            box = page.locator(f"#{checkbox}").first
+            if not box.is_checked(timeout=600):
+                box.check(timeout=2_500)
+            page.wait_for_timeout(400)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.school_check")
+        written = page.evaluate(_ROW_CONTROL_JS, {"row": row, "words": list(_SCHOOL_WORDS)}) or {}
+        typed = str(written.get("id") or "")
+        if typed and not written.get("prompt") and _fill(page, typed, name):
+            print(f"      [WORKDAY] School or University: listede yok, elle yazıldı: {name}")
+            return True
+    print(f"      [WORKDAY] School or University yazılamadı: {name}")
+    return False
+
+
 def _rows(page: Page, prefix: str) -> list[str]:
     try:
         return [str(x) for x in (page.evaluate(_SECTION_ROWS_JS, prefix) or [])]
@@ -482,7 +640,7 @@ def fill_education(page: Page, education: list[dict]) -> int:
     done = 0
     for row, school in zip(rows, education):
         name = str(school.get("school") or "").strip()
-        _fill(page, f"{row}--schoolName", name)
+        fill_school(page, row, name)
 
         option = _degree_option(str(school.get("degree") or ""))
         if option:
