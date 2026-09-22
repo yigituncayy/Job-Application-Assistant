@@ -86,3 +86,97 @@ def load_lazy_regions(page: Any, *, timeout_seconds: float = 8.0) -> int:
             eval_deep(scope, _RESTORE_JS, {"x": marked.get("x", 0), "y": marked.get("y", 0)})
         loaded += int(marked["count"]) - left
     return loaded
+
+
+#: A frame small enough to be furniture (chat bubble, pixel, ad slot) is not
+#: worth a wait. Measured on werkenbijneelevat.nl: the application frame is
+#: 638x1155; the two Drift chat frames beside it are 400x0 and 76x0.
+_FORM_FRAME_MIN_WIDTH = 300.0
+_FORM_FRAME_MIN_HEIGHT = 200.0
+
+
+def _frame_url(handle: Any) -> str | None:
+    """The document URL inside this iframe element, or None if it has none.
+
+    ``Locator.content_frame`` is a PROPERTY returning a FrameLocator, which has
+    no url at all -- reading it as a method raised TypeError, the caller
+    swallowed that, and every frame on the page counted as loaded. The Frame
+    itself hangs off the element handle.
+    """
+    try:
+        element = handle.element_handle(timeout=1_000)
+        frame = element.content_frame() if element is not None else None
+    except Exception:
+        return None
+    url = str(getattr(frame, "url", "") or "").strip()
+    if not url or url == "about:blank":
+        return None
+    return url
+
+
+def load_pending_frames(page: Any, *, timeout_seconds: float = 8.0) -> int:
+    """Wait for the big on-screen iframes that have not loaded yet.
+
+    werkenbijneelevat.nl puts the whole application in a cross-origin iframe
+    (AFAS InSite). Measured in Brave, that frame commits 3.7 s after the page
+    does -- and the step was read 446 ms in, so the engine saw a page with no
+    questions, pressed the apply link again, and paid another slow navigation
+    to see the same nothing.
+
+    Returns how many frames LOADED. A frame that never arrives is not counted,
+    so a caller that re-reads the page on a non-zero answer cannot loop on it.
+    """
+    try:
+        frames = page.locator("iframe")
+        total = min(frames.count(), 12)
+    except Exception:
+        return 0
+
+    pending: list[Any] = []
+    for index in range(total):
+        handle = frames.nth(index)
+        try:
+            if not handle.get_attribute("src"):
+                continue
+            box = handle.bounding_box()
+            if not box:
+                continue
+            if (box.get("width") or 0) < _FORM_FRAME_MIN_WIDTH:
+                continue
+            if (box.get("height") or 0) < _FORM_FRAME_MIN_HEIGHT:
+                continue
+        except Exception:
+            continue
+        if _frame_url(handle) is None:
+            pending.append(handle)
+
+    if not pending:
+        return 0
+
+    # A frame below the fold may be waiting for the viewport, like the lazy
+    # regions above; bringing it into view costs nothing when it is not.
+    for handle in pending:
+        try:
+            handle.scroll_into_view_if_needed(timeout=1_000)
+        except Exception:
+            continue
+
+    loaded = 0
+    deadline = time.monotonic() + timeout_seconds
+    waiting = list(pending)
+    while waiting and time.monotonic() < deadline:
+        still: list[Any] = []
+        for handle in waiting:
+            if _frame_url(handle) is not None:
+                loaded += 1
+                continue
+            still.append(handle)
+        waiting = still
+        if waiting:
+            page.wait_for_timeout(250)
+    return loaded
+
+
+def load_deferred_regions(page: Any) -> int:
+    """Everything this page has not drawn yet: lazy regions and blank frames."""
+    return load_lazy_regions(page) + load_pending_frames(page)

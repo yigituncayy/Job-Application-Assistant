@@ -58,19 +58,34 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     # policy and was left to a rescue pass. The pairs below are the words a
     # form uses when it asks for one half of a name, not for a name in general
     # -- "Nome"/"Nombre" stay with the full-name rule underneath.
-    if re.search(
+    # Turkish writes the pair with a word this list deliberately does not
+    # carry on its own: "Ad" is too short to search for safely ("this ad").
+    if own in {
+        "ad soyad", "ad ve soyad", "adi soyadi", "adiniz soyadiniz",
+        "isim soyisim", "isim ve soyisim", "ad soyadi",
+    }:
+        return "PROFILE_FULL_NAME"
+    # A BOX THAT NAMES BOTH HALVES ASKS FOR THE WHOLE NAME. "Twoje imię i
+    # nazwisko" and "Ad Soyad" carry a word for each half, so each half's
+    # pattern matches and whichever ran first would have taken the field.
+    # Only a label that names ONE half is that half.
+    wants_first = bool(re.search(
         r"(^|\b)(first name|given name|firstname|givenname|forename|"
         r"voornaam|roepnaam|prenom|pr[eé]nom|primeiro nome|etunimi|"
         r"f[oö]rnamn|fornavn|imi[eę]|jm[eé]no)(\b|$)", own,
-    ):
-        return "PROFILE_FIRST_NAME"
-    if re.search(
+    ))
+    wants_last = bool(re.search(
         r"(^|\b)(last name|surname|family name|lastname|familyname|"
         r"achternaam|familienaam|nom de famille|cognome|apellidos?|sobrenome|"
         r"sukunimi|efternamn|etternavn|nazwisko|p[rř][ií]jmen[ií]|"
         r"soyad[iı]?|soyad[iı]n[iı]z)(\b|$)", own,
-    ):
+    ))
+    if wants_first and not wants_last:
+        return "PROFILE_FIRST_NAME"
+    if wants_last and not wants_first:
         return "PROFILE_LAST_NAME"
+    if wants_first and wants_last:
+        return "PROFILE_FULL_NAME"
     if re.search(r"(^|\b)(full name|applicant name|candidate name)(\b|$)", own) or own in {"name", "your name"}:
         return "PROFILE_FULL_NAME"
     # "Cap residenza" is the Italian postal code, and it is written exactly

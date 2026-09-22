@@ -671,6 +671,8 @@ def _classify_intent(
         "wie haben sie von dieser stelle erfahren",
         "wie sind sie auf uns aufmerksam geworden",
         "wo haben sie diese stellenanzeige gefunden",
+        "informatiebron", "eerste keer gezien", "hoe ben je bij ons",
+        "waar heb je deze vacature", "hoe heb je deze vacature",
     )):
         return "REFERRAL_SOURCE"
 
@@ -805,6 +807,29 @@ def _classify_intent(
         return "CURRENT_LOCATION"
     if own in {"location", "office location"}:
         return "LOCATION"
+
+    # THE ROWS NAME THE QUESTION WHEN THE LABEL DOES NOT.
+    #
+    # AFAS InSite (Neele-Vat) labels this picker "Informatiebron" under the
+    # heading "Vacature eerste keer gezien bij" -- neither is in any phrase
+    # list -- and its rows are Instagram of Facebook / Linkedin / Medewerker /
+    # Overige / Vrienden / Zoekmachine. Unrecognised, it went to the model,
+    # which said the applicant found the job on Instagram or Facebook. The
+    # brands are spelled the same in every language, so the rows carry the
+    # meaning the label withheld, and the referral policy then picks the
+    # LinkedIn row it already knows how to pick.
+    rows = [normalize_text(str(option)) for option in (options or [])]
+    if 2 <= len(rows) <= 15:
+        brands = {
+            brand for brand in (
+                "linkedin", "indeed", "facebook", "instagram", "google",
+                "monster", "glassdoor", "xing", "stepstone", "twitter",
+                "tiktok", "youtube",
+            )
+            if any(brand in row for row in rows)
+        }
+        if len(brands) >= 2:
+            return "REFERRAL_SOURCE"
 
     # Nothing above recognised this label. Measured on a 179-question
     # European corpus, that is where 140 of 141 misses landed: Czech,

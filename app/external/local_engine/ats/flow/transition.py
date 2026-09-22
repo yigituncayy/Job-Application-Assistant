@@ -33,7 +33,7 @@ from typing import Any
 from ...action_words import is_next, is_submit
 from ...exceptions import ManualCheckpoint
 from ...models import SubmissionResult
-from ...probe.lazy_regions import load_lazy_regions
+from ...probe.lazy_regions import load_deferred_regions
 from ..... import obs
 from .outcome import PhaseResult, carry_on, restart
 
@@ -133,7 +133,7 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             controls=len(run.substantive_before),
             url=str(getattr(adapter.page, "url", ""))[:300],
         )
-    if submit_like and load_lazy_regions(adapter.page):
+    if submit_like and load_deferred_regions(adapter.page):
         # A GATE CANNOT JUDGE A FORM THAT HAS NOT ARRIVED. Teamtailor's job
         # page carries two formless "Enviar solicitud" buttons of its own
         # while the application waits in a lazy frame; with that frame

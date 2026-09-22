@@ -312,6 +312,70 @@ class AnswerSelectionMixin(FormEngineConstants):
         # answer the applicant has given.
         return bool(ethnic_origin_option(stated[0], options))
 
+    def _own_document_names(self, expected_answer: str | None) -> list[str]:
+        """The files this engine would send, so a slot can be asked if it has one.
+
+        The documents-first pass attaches the CV before the ordered loop ever
+        reaches the slot, so at that point there is no expected answer to
+        compare against -- and AFAS InSite, which empties input.files, was
+        handed the same CV a second time.
+        """
+        names: list[str] = []
+        if expected_answer:
+            names.append(str(expected_answer))
+        files = getattr(self, "files", None)
+        for attribute in ("resume", "cover_letter_file", "photo_file"):
+            value = getattr(files, attribute, None)
+            if value:
+                names.append(str(value))
+        seen: list[str] = []
+        for name in names:
+            if name not in seen:
+                seen.append(name)
+        return seen
+
+    def _upload_widget_shows_file(self, field: DetectedField, expected: str) -> bool:
+        """Does this upload control's own block display the file we sent it?
+
+        The name must be the document's own, and the search stops at a block
+        that owns a second file input -- otherwise a CV attached to the slot
+        above would answer for an empty cover-letter slot beside it.
+        """
+        import os
+
+        stem = normalize_text(os.path.splitext(os.path.basename(str(expected)))[0])
+        if len(stem) < 5:
+            return False
+        try:
+            shown = self._scope.locator(
+                f'[data-eaa-field="{field.key}"]'
+            ).first.evaluate(
+                r"""
+                (el) => {
+                  const NS = window.__EAA;
+                  const deep = node => (NS && NS.deepTextOf)
+                    ? NS.deepTextOf(node, 900)
+                    : String(node.innerText || node.textContent || '');
+                  const files = node => (NS && NS.deepQueryWithin)
+                    ? NS.deepQueryWithin(node, 'input[type="file"]').length
+                    : node.querySelectorAll('input[type="file"]').length;
+                  let node = el.parentElement, text = '';
+                  for (let depth = 0; node && depth < 5; depth++) {
+                    if (files(node) > 1) break;
+                    text = deep(node);
+                    const root = node.getRootNode && node.getRootNode();
+                    node = node.parentElement
+                      || ((root && root.nodeType === 11) ? root.host : null);
+                  }
+                  return text;
+                }
+                """
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_upload_widget_shows_file")
+            return False
+        return stem in normalize_text(str(shown or ""))
+
     def _field_effectively_answered(
         self,
         field: DetectedField,
@@ -320,6 +384,19 @@ class AnswerSelectionMixin(FormEngineConstants):
     ) -> bool:
         """Verify accepted values semantically, not merely by non-empty state."""
         current = str(field.value or "").strip()
+
+        # A WIDGET THAT MOVED THE FILE OUT OF THE INPUT STILL SHOWS IT.
+        #
+        # AFAS InSite (werkenbijneelevat.nl) clears input.files once it has
+        # taken the upload and draws an attachment row instead, so the slot
+        # read back empty on every pass and the CV was attached THREE times to
+        # one application. Same rule as the dial control below: what the page
+        # shows is the answer -- but only this exact file, never a ".pdf" in a
+        # hint, so a slot that really is empty still gets its document.
+        if field.kind == "file" and not current:
+            for candidate in self._own_document_names(expected_answer):
+                if self._upload_widget_shows_file(field, candidate):
+                    return True
 
         # A language list holding fewer languages than the record is not done.
         if self._multi_select_short_of_record(field):

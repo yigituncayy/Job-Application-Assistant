@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from ..... import obs
-from ...probe.lazy_regions import load_lazy_regions
+from ...probe.lazy_regions import load_deferred_regions
 from . import (
     account_gate,
     action,
@@ -116,7 +116,7 @@ def run_step(run: Any) -> Any:
     # A frame that loads only when scrolled to is part of THIS page. Read
     # before it arrives, Teamtailor's page was an employee-login box and a
     # Submit button (probe/lazy_regions.py).
-    lazy = load_lazy_regions(run.adapter.page)
+    lazy = load_deferred_regions(run.adapter.page)
     if lazy:
         print(f"      [HYDRATION] {lazy} geç yüklenen bölge kaydırılıp yüklendi")
         obs.event("form.lazy_region_loaded", regions=lazy, step=int(run.step))
