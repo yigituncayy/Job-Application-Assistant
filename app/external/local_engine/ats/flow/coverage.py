@@ -38,6 +38,13 @@ def execute(run: Any) -> PhaseResult:
     # live coverage ledger still contains a real unanswered question.
     # This keeps AI authority for unknown widgets while eliminating the
     # old pre_transition -> validation_repair -> final_preflight storm.
+    # The ordered pass's last write can still be mid-remount here (a whole
+    # screening-question list remounts on SmartRecruiters when ANY one of
+    # its selects is answered): reading the DOM the instant the pass ends
+    # caught the just-answered last field or two still showing blank,
+    # declared them unanswered, and spent a recovery round that could never
+    # find anything different to fix. Give the page one settle tick first.
+    adapter.page.wait_for_timeout(200)
     coverage_issues = adapter.form.application_coverage_issues()
     if coverage_issues:
         print(

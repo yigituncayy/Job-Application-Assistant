@@ -62,11 +62,25 @@ class WriteRecoveryMixin(FormEngineConstants):
             # _operation_already_accepted. Showing +90 is not damage.
             if key == "phone:dial_country" and self._dial_control_shows_turkey(field):
                 continue
-            if adopt_live and live.strip():
-                completed[key] = live
-                continue
-
             kind = str(field.kind or "").casefold()
+            # A full-question-list re-render (SmartRecruiters' screening step
+            # remounts every select the moment ANY one of them is answered)
+            # blanks a neighbour's reported value for one tick. `fields` was
+            # a snapshot taken mid-remount, and every non-text control below
+            # it got called "damaged" and dropped, only to read back correct
+            # the moment the ordered pass re-answered it -- burning a full
+            # write+verify cycle on an already-correct field, once per write.
+            # Re-read the live node directly before believing it, the same
+            # way _settle_before_retype does before a retype.
+            if kind not in self._TEXT_LIKE_KINDS and kind != "file":
+                self.page.wait_for_timeout(150)
+                fresh = self._live_control_state(field)
+                fresh_value = str(fresh.get("value") or "")
+                if fresh and self._value_matches_expected(field, fresh_value, str(expected)):
+                    continue
+                if fresh_value.strip():
+                    live = fresh_value
+
             # A password is never echoed into the console or the run log.
             shown = "***" if kind == "password" else live[:24]
             # A file input never reports what we uploaded: the browser
