@@ -270,7 +270,7 @@ class FormFillMixin(FormEngineConstants):
                 if not repairable:
                     self._deferred_operations.add(self._operation_key(field))
                     continue
-                self._completed_operations.discard(self._operation_key(field))
+                self._completed_operations.pop(self._operation_key(field), None)
                 self._phone_country_ready = False
                 print("      [ORDERED] telefon ön eki silinmiş; yeniden seçilecek")
 

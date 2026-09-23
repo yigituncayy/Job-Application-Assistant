@@ -43,6 +43,7 @@ from .local_engine.exceptions import (
     SkipCurrentJob,
 )
 from .local_engine.location_block import LOCATION_BLOCK_STATUS, detect_location_block
+from .local_engine.probe.surface import application_form_open
 from .local_engine.models import JobContext
 from .local_engine.manual_security import (
     EMAIL_VERIFICATION_CODES,
@@ -302,10 +303,15 @@ class LocalFallbackProcessor:
         self._boundary_generation = pause.generation
         try:
             before = self._manual_pause_enter()
+            pumped = time.monotonic()
             while pause.paused:
                 if self._hot_skip_event.is_set():
                     raise HotSkip()
                 pause.wait(0.08)
+                if time.monotonic() - pumped > 0.5:
+                    self._pump_browser_events()
+                    pumped = time.monotonic()
+            self._pump_browser_events(settle=True)
             live_page, advanced = self._manual_pause_leave(before)
         finally:
             self._in_pause_boundary = False
@@ -319,6 +325,26 @@ class LocalFallbackProcessor:
             return False
         self._manual_resume_pending = False
         return True
+
+    def _pump_browser_events(self, settle: bool = False) -> None:
+        """Let Playwright deliver what the browser did while we were blocked.
+
+        The sync client handles browser events only inside its own calls, and
+        a paused engine makes none. On resume a tab the operator had closed
+        still said is_closed() False and the tab they opened was missing from
+        context.pages, so the closed tab was "the same page" and read as an
+        empty, advanced one (measured). One context round trip delivers the
+        backlog; ``settle`` gives a new tab time to be announced.
+        """
+        rounds = 4 if settle else 1
+        for index in range(rounds):
+            try:
+                self.context.cookies("https://pause.invalid")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_pump_browser_events")
+                return
+            if index + 1 < rounds:
+                time.sleep(0.1)
 
     def _pause_page(self) -> Any:
         """The live page to look at while paused."""
@@ -336,25 +362,20 @@ class LocalFallbackProcessor:
                 continue
         return None
 
-    @staticmethod
-    def _tab_in_front(page: Any) -> bool | None:
-        """Is this the tab the operator is looking at? None: unreadable."""
-        try:
-            return bool(page.evaluate("() => document.visibilityState === 'visible'"))
-        except Exception:  # noqa: BLE001 - a busy/closed tab just is not known
-            return None
-
     def _resumed_live_page(self, old: Any) -> Any:
         """The tab the application lives in after a pause.
 
         The operator works in the browser, not in the engine's page object:
         they close the tab and reopen the form, or a click opens the next step
         in a new tab. The engine's rule for its own clicks is to follow the
-        new tab (click_and_wait); a pause follows the same rule, judged by
-        what the operator left in front. A tab the operator switched away
-        from to a NEW tab is replaced by it; tabs that existed before the
-        pause (the LinkedIn list, another job) are never adopted unless the
-        job's own tab is gone and they are on its site.
+        new tab (click_and_wait); a pause follows the same rule. Which tab is
+        in front cannot be read -- under Playwright every tab reports
+        visibilityState "visible" and hasFocus() true (measured on the CDP
+        browser) -- so the successor is chosen by what it is: opened BY the
+        application or on its site, and showing a form. A tab the operator
+        opened to look something up is neither; tabs that existed before the
+        pause (the LinkedIn list, another job) are adopted only when the job's
+        own tab is gone and they are on its site.
         """
         try:
             pages = [p for p in list(self.context.pages) if not p.is_closed()]
@@ -367,37 +388,55 @@ class LocalFallbackProcessor:
             except Exception:  # noqa: BLE001
                 return ""
 
+        def site(netloc: str) -> str:
+            return ".".join(netloc.casefold().split(":")[0].split(".")[-2:])
+
         old_url = self._pause_identity[0] if self._pause_identity else ""
-        on_linkedin = "linkedin.com" in (url_of(old) if old is not None else old_url)
+        host = old_url.split("/", 1)[0]
+        on_linkedin = "linkedin.com" in host
+
+        def related(p: Any) -> bool:
+            try:
+                if old is not None and p.opener() is old:
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
+            return bool(host) and site(urlsplit(url_of(p)).netloc) == site(host)
+
+        def has_form(p: Any) -> bool:
+            try:
+                return application_form_open(p, min_controls=2)
+            except Exception:  # noqa: BLE001
+                return False
+
         opened = [
             p for p in pages
             if p not in self._pause_pages
             and url_of(p) not in ("", "about:blank")
             and (on_linkedin or "linkedin.com" not in url_of(p).casefold())
         ]
-        front_new = [p for p in opened if self._tab_in_front(p)]
         try:
             old_open = old is not None and not old.is_closed()
         except Exception:  # noqa: BLE001
             old_open = False
         if old_open:
-            if front_new and self._tab_in_front(old) is False:
-                return front_new[-1]
-            return old
+            moved = [p for p in opened if related(p) and has_form(p)]
+            return moved[-1] if moved else old
         if opened:
-            return front_new[-1] if front_new else opened[-1]
-        host = old_url.split("/", 1)[0]
-        if not host:
+            ranked = (
+                [p for p in opened if related(p) and has_form(p)]
+                or [p for p in opened if related(p)]
+                or [p for p in opened if has_form(p)]
+                or opened
+            )
+            return ranked[-1]
+        if not host or on_linkedin:
             return None
-        same_site = [
-            p for p in pages
-            if (urlsplit(url_of(p)).netloc or "").casefold() == host
-            and "linkedin.com" not in host
-        ]
+        same_site = [p for p in pages if site(urlsplit(url_of(p)).netloc) == site(host)]
         if not same_site:
             return None
-        front = [p for p in same_site if self._tab_in_front(p)]
-        return front[-1] if front else same_site[-1]
+        with_form = [p for p in same_site if has_form(p)]
+        return (with_form or same_site)[-1]
 
     def _strip_pause_key_echo(self, page: Any) -> None:
         """Take back the "p" the pause key typed into the focused field.
@@ -463,6 +502,69 @@ class LocalFallbackProcessor:
         except Exception as _obs_exc:  # noqa: BLE001 - never block a resume
             obs.swallowed(_obs_exc, "_adopt_pause_state.lock")
 
+    _HUMAN_PROBE_JS = r"""() => {
+      window.__eaaHuman = 0;
+      if (window.__eaaHumanHook) return true;
+      window.__eaaHumanHook = true;
+      const count = e => {
+        if (!e.isTrusted) return;
+        // The pause key's own "p" is not the operator working on the page.
+        const bare = !e.ctrlKey && !e.altKey && !e.metaKey;
+        if (e.type === 'keydown' && bare && (e.key === 'p' || e.key === 'P')) return;
+        if (e.type === 'input' && (e.data === 'p' || e.data === 'P')) return;
+        window.__eaaHuman = (window.__eaaHuman || 0) + 1;
+      };
+      for (const t of ['keydown', 'pointerdown', 'input', 'paste', 'drop']) {
+        document.addEventListener(t, count, true);
+      }
+      return true;
+    }"""
+
+    def _arm_human_probe(self, page: Any) -> None:
+        """Count trusted input on the page while the engine is stopped.
+
+        The engine sends nothing during a pause, so a trusted keystroke or
+        pointer press there is a person. Every frame: embedded ATS forms
+        (Greenhouse, iCIMS) live in iframes.
+        """
+        if page is None:
+            return
+        try:
+            frames = list(page.frames)
+        except Exception:  # noqa: BLE001
+            return
+        for frame in frames:
+            try:
+                frame.evaluate(self._HUMAN_PROBE_JS)
+            except Exception as _obs_exc:  # noqa: BLE001 - detached/blocked frame
+                obs.swallowed(_obs_exc, "_arm_human_probe")
+
+    @staticmethod
+    def _human_activity(page: Any) -> int | None:
+        """Trusted input events since the pause; None when unknowable.
+
+        A frame that navigated lost its counter: that is a change a person
+        made, so unknown is never read as "nobody touched it".
+        """
+        if page is None:
+            return None
+        total = 0
+        try:
+            frames = list(page.frames)
+        except Exception:  # noqa: BLE001
+            return None
+        for frame in frames:
+            try:
+                value = frame.evaluate("() => window.__eaaHumanHook ? (window.__eaaHuman || 0) : null")
+            except Exception:  # noqa: BLE001
+                continue
+            if value is None:
+                if frame is page.main_frame:
+                    return None
+                continue
+            total += int(value)
+        return total
+
     def _take_resumed_page(self, page: Any) -> Any:
         """Adopt the tab a pause moved the application to, once."""
         resumed, self._resumed_page = self._resumed_page, None
@@ -526,6 +628,7 @@ class LocalFallbackProcessor:
             obs.swallowed(_obs_exc, "_manual_pause_enter")
         self._manual_pause.acknowledge(url[:120])
         self._strip_pause_key_echo(page)
+        self._arm_human_probe(page)
         try:
             self._pause_pages = set(self.context.pages)
         except Exception:  # noqa: BLE001
@@ -600,6 +703,9 @@ class LocalFallbackProcessor:
         swapped = page is not None and page is not old_page
         if swapped:
             self._resumed_page = page
+        # Read before the echo strip: its Backspace is the engine's, not a
+        # person's. Only asked of the page the probe was armed on.
+        human = None if swapped else self._human_activity(page)
         self._strip_pause_key_echo(page)
         shot = self._pause_screenshot(page, "resumed")
         adapter = self._current_adapter
@@ -629,6 +735,16 @@ class LocalFallbackProcessor:
             # Nothing on the new page is comparable with the old one: a
             # prefilled profile field there is the site's, not the operator's.
             self._pause_snapshot = None
+        elif human == 0:
+            # NOBODY TOUCHED THE PAGE. Whatever changed was the site: Lever's
+            # CV parser filled six fields during a pause, and the resume
+            # learned them as the operator's corrections and locked the
+            # parser's "YİĞİT" over the profile's spelling (measured).
+            self._operator_lock_pending = False
+            print(
+                "[MANUAL-PAUSE] sayfaya elle dokunulmadı; değişen değerler "
+                "sitenin, kullanıcı cevabı sayılmadı."
+            )
         elif adapter is not None and before and after:
             snapshot_before = self._pause_field_map(before)
             for key, value in self._pause_field_map(after).items():
