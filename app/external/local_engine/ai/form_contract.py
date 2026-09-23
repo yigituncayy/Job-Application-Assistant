@@ -46,6 +46,20 @@ ANSWERING_DOCTRINE = (
     "exists, and 'or similar' is an explicit invitation to answer with the similar thing. Help desk "
     "and technical support cover ticketing, live chat and customer contact; systems and network "
     "work covers monitoring, scripting, cloud consoles and on-call. "
+    # A GRADED LIST IS STILL A CAPABILITY QUESTION. "Which best describes
+    # your hands-on experience with macOS support, MDM (Hexnode, Jamf or
+    # Intune) and identity administration (Okta or Google Workspace)?" was
+    # answered "experience with ONE of these areas" by an applicant who
+    # runs Microsoft 365, Intune-managed endpoints and Active Directory --
+    # because the CV does not print the words Jamf, Okta or macOS.
+    "A named product stands for its FAMILY, and the family is what the question asks about: "
+    "Intune/Jamf/Hexnode/Workspace ONE are device management; Active Directory/Entra ID/Okta/"
+    "Google Workspace/LDAP are identity administration; Windows, Linux and macOS support are "
+    "endpoint support; Jira/ServiceNow/Zendesk/Freshdesk are ticketing; AWS/Azure/GCP are cloud. "
+    "So when the options GRADE how much of a list the applicant has done - all of these / most / "
+    "one of them / none - take the highest rung the whole profile supports through those "
+    "families, not the rung the CV spells out word for word. The lowest rung and 'none' are "
+    "for an applicant whose profile touches none of the named families at all. "
     "A HOW LONG or HOW MANY YEARS question always gets a number: the supplied figure when there is "
     "one, otherwise a conservative estimate from the closest related work - never above the total "
     "years of experience, and never zero when related work exists. "

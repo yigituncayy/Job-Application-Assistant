@@ -100,6 +100,35 @@ def resolve(
                 "confidence":0.98,"grounding_keys":["date_of_birth"],
                 "short_reason":f"age from the documented birth date vs {threshold}"}
 
+    if intent == "AGE_RANGE":
+        # The birth date is recorded; declining a bracket the profile answers
+        # is a wrong answer, not privacy.
+        born = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(_fact(facts, applicant, "date_of_birth") or ""))
+        if not born:
+            return None
+        from datetime import date
+        today = date.today()
+        year, month, day = (int(part) for part in born.groups())
+        age = today.year - year - ((today.month, today.day) < (month, day))
+        for option in options:
+            text = normalize_text(option)
+            nums = [int(n) for n in re.findall(r"\d+", text)]
+            if not nums:
+                continue
+            if len(nums) >= 2:
+                low, high = nums[0], nums[1]
+            elif re.search(r"\b(?:or (?:younger|less|under)|under|below|less than|unter|alti)\b", text):
+                low, high = 0, nums[0] - (1 if re.search(r"\b(?:under|below|less than|unter)\b", text) else 0)
+            elif re.search(r"\+|\b(?:or (?:older|more|over|above)|over|above|and up|plus|uber|ustu)\b", option.lower() + " " + text):
+                low, high = nums[0] + (1 if re.search(r"\b(?:over|above)\b", text) and "or" not in text else 0), 200
+            else:
+                continue
+            if low <= age <= high:
+                return {"status": "planned", "intent": intent, "action": "select_option",
+                        "value": option, "confidence": 0.99, "grounding_keys": ["date_of_birth"],
+                        "short_reason": f"age {age} from the documented birth date"}
+        return None
+
     if intent == "NOTICE_PERIOD":
         days = _fact(facts, applicant, "notice_period_days")
         # A TEXT box takes the words, a number box takes the number. Infoniqa's

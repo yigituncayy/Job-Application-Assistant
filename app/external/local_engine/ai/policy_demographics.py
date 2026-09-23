@@ -41,6 +41,8 @@ def _stated_answer_plan(intent, question, facts, applicant, options, *, reason):
         wanted = _stated_polarity(stated)
         if wanted is not None:
             choice = _leading_boolean_option(options, wanted=wanted)
+        if not choice and wanted is not None:
+            choice = _polar_sentence_option(options, wanted=wanted)
     if not choice:
         choice = ethnic_origin_option(stated, options)
     if not choice:
@@ -51,6 +53,25 @@ def _stated_answer_plan(intent, question, facts, applicant, options, *, reason):
         "confidence": 0.99, "grounding_keys": [key],
         "short_reason": reason,
     }
+
+
+def _polar_sentence_option(options, *, wanted: bool):
+    """"I am not a protected veteran" answers "I am not a veteran".
+
+    The recorded sentence and the row are the same claim in different words;
+    once the decline row is set aside, exactly one row denies and the rest
+    affirm. More than one candidate on the wanted side is ambiguous: None.
+    """
+    neutral = neutral_demographic_option(options)
+    rows = [
+        o for o in options
+        if o != neutral and normalize_text(o)
+        and not re.match(r"(?:select|choose|please select|seciniz|bitte)\b", normalize_text(o))
+    ]
+    denying = [o for o in rows if _stated_polarity(o) is False]
+    affirming = [o for o in rows if o not in denying]
+    picked = affirming if wanted else denying
+    return picked[0] if len(picked) == 1 and (denying and affirming) else None
 
 
 def _stated_polarity(stated: str) -> bool | None:
