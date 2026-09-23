@@ -10,7 +10,7 @@ from typing import Any
 from .cascade import RELAXED_GATE_ROLES, TEXT_CASCADE_ROLES
 from .observer import sanitize_known_facts
 from .provider import ProviderBadRequest, ProviderError, ProviderInvalidResponse
-from .form_contract import FORM_SYSTEM_PROMPT, compact_json, grounding_references, leaked_evidence_key, prose_box_brief, provider_identity, scalar_answer, strip_stock_lines
+from .form_contract import PROSE_TEMPERATURE, FORM_SYSTEM_PROMPT, compact_json, grounding_references, leaked_evidence_key, prose_box_brief, provider_identity, scalar_answer, strip_stock_lines
 from .intent_classification import asks_for_detail
 from .prompts import coerce_confidence
 from .types import ModelUsage
@@ -320,6 +320,7 @@ class FieldActionMixin:
                 ]
             return provider.complete(
                 messages,
+                temperature=PROSE_TEMPERATURE if prose_brief else None,
                 difficult=(role != "fast"),
                 json_schema=(
                     schema

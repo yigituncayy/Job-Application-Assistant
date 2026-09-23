@@ -782,12 +782,13 @@ class AnswerSelectionMixin(FormEngineConstants):
 
     @staticmethod
     def _is_cover_letter_question(field: DetectedField) -> bool:
-        """A cover-letter-family box that asks its OWN question.
+        """A cover-letter-family box that does not NAME a letter slot.
 
-        "Cover letter" / "Message to the hiring team" is a letter slot. "Tell
-        us why you are the best fit for the role" or "Why are you interested?"
-        is a question: the model answers it (prose_box_brief) instead of the
-        letter being pasted in a second time.
+        The letter goes only where the box calls itself a letter or a message
+        ("Cover letter", "Message to the Hiring Team", "Anschreiben"). Any
+        other box in the family asks its own question -- "tell us why you are
+        the best fit", "why are you interested" -- and the model answers it
+        (prose_box_brief) instead of the letter being pasted in a second time.
         """
         if not AnswerSelectionMixin._is_cover_letter_field(field):
             return False
@@ -796,9 +797,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             own = normalize_text(field.context_text[:700])
         questions = FormEngineConstants.COVER_LETTER_QUESTION_MARKERS
         letters = [m for m in FormEngineConstants.COVER_LETTER_MARKERS if m not in questions]
-        if any(marker in own for marker in letters):
-            return False
-        return "?" in str(field.label or "") or any(marker in own for marker in questions)
+        return not any(marker in own for marker in letters)
 
     @classmethod
     def _looks_like_phone_type_options(cls, options) -> bool:
