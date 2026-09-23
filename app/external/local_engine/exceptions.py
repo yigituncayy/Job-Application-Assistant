@@ -22,6 +22,25 @@ class HotSkip(BaseException):
     """
 
 
+class ManualResumeRestart(BaseException):
+    """The operator resumed a manual pause: drop this adapter run, read anew.
+
+    A BaseException for the same reason as ``HotSkip``: the resume lands at a
+    cancellation checkpoint in the middle of a phase, and every broad
+    ``except Exception`` between there and the job loop would otherwise keep
+    the phase going with locals taken from a page the operator has since
+    changed, advanced or closed.
+
+    ``page`` is the tab the application now lives in (None: it was closed and
+    no successor was found); ``advanced`` says the operator moved it on.
+    """
+
+    def __init__(self, page=None, advanced: bool = False) -> None:
+        super().__init__("manual resume")
+        self.page = page
+        self.advanced = advanced
+
+
 class UnsupportedSite(SkipCurrentJob):
     """The external site is not supported safely enough to continue."""
 
