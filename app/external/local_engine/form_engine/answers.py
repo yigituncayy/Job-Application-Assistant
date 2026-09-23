@@ -1020,7 +1020,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         # SuccessFactors can contain Cell Phone above Address Line 2; treating
         # surrounding text as ownership wrote +90... into the address field.
         if re.search(
-            r"(^|\b)(address line 2|address 2|street address 2|second address line|"
+            r"(^|\b)(address line [23]|address [23]|street address 2|second address line|"
             r"adresszusatz|addresszusatz)(\b|$)",
             label,
         ):

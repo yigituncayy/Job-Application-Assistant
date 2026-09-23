@@ -325,6 +325,15 @@ class FieldRescueMixin(FormEngineConstants):
                     else if(/^name$|\byour name\b/.test(hint)) semantic='generic_name';
                     if(historyOwner(el) && (semantic==='phone' || semantic==='city')) continue;
                     if(stepperOwner(el) && semantic==='phone') continue;
+                    // THE DIAL PICKER IS NOT THE NUMBER BOX. Oracle labels its
+                    // country-code combobox "Phone Number" and shows "+90";
+                    // read as a phone holding only a prefix, it had the whole
+                    // number typed into it on every pass and the correct code
+                    // was destroyed. A control that opens a list is a picker.
+                    if(semantic==='phone' && (el.tagName==='SELECT'
+                       || el.getAttribute('role')==='combobox'
+                       || /^(listbox|true)$/.test(el.getAttribute('aria-haspopup')||'')
+                       || /^(list|both)$/.test(el.getAttribute('aria-autocomplete')||''))) continue;
 
                     // A split phone widget may pre-populate only its dial code
                     // (e.g. Recruitee shows Ireland +353). That is NOT an
@@ -642,7 +651,9 @@ class FieldRescueMixin(FormEngineConstants):
                        || /\b(postal code|postcode|post code|zip code|zip|plz|postleitzahl|kod pocztowy)\b/.test(hint)) semantic='postal_code';
                     else if(ac==='street-address'
                        || ((/^address\b|\baddress\s*\*?$|\b(street address|address line 1|street and number|adres|adresse|indirizzo)\b/).test(hint)
-                           && !/email address|e mail address|web address|website address/.test(hint))) semantic='street_address';
+                           && !/email address|e mail address|web address|website address/.test(hint)
+                           // Address Line 2/3 hold no profile fact (Oracle).
+                           && !/\baddress[\s-]*(?:line)?[\s-]*[23]\b/.test(hint))) semantic='street_address';
                     else if(ac==='address-level1'
                        || /\b(state|province|region)\b/.test(hint)) semantic='state';
                     else if(ac==='address-level2'
@@ -772,6 +783,8 @@ class FieldRescueMixin(FormEngineConstants):
                     semantic = "last_name"
                 elif autocomplete == "name" or re.search(r"\b(full name|applicant name|candidate name|your full name)\b", hint):
                     semantic = "full_name"
+                if semantic == "phone" and info.get("picker"):
+                    continue  # the dial-code picker, not the number box
                 if not semantic or semantic in claimed or not values.get(semantic):
                     continue
                 claimed.add(semantic)
@@ -1235,6 +1248,24 @@ class FieldRescueMixin(FormEngineConstants):
                   const inChrome = el => {
                     try { return !!el.closest(CHROME); } catch (_) { return false; }
                   };
+                  const widgetFurniture = el => {
+                    // A BUTTON INSIDE A PICKER IS THE PICKER'S. Oracle draws "x"
+                    // (Remove value for the Country field.) and a caret (Open the
+                    // drop-down list for Country.) beside its combobox input; they
+                    // were read as a two-option radio and as collapsed section
+                    // headers, clicked, and the committed "Turkiye" was emptied.
+                    // The nearest wrapper holding any input holds only that one
+                    // picker input.
+                    let node = el.parentElement;
+                    for (let depth = 0; node && depth < 3; depth++, node = node.parentElement) {
+                      const inputs = [...new Set(node.querySelectorAll(
+                        'input:not([type="hidden"]),select,textarea,[role="combobox"]'))];
+                      if (!inputs.length) continue;
+                      return inputs.length === 1 && inputs[0].matches(
+                        'select,[role="combobox"],[aria-autocomplete],[aria-haspopup="listbox"]');
+                    }
+                    return false;
+                  };
                   const clickable = [...document.querySelectorAll(
                     'button,a[href],[role="button"],summary,[aria-expanded]')]
                     .filter(el => vis(el) && !inChrome(el));
@@ -1262,6 +1293,7 @@ class FieldRescueMixin(FormEngineConstants):
                     const role = (el.getAttribute('role') || '').toLowerCase();
                     if (role === 'combobox' || role === 'listbox' || role === 'option') continue;
                     if (el.closest('[role="combobox"],[role="listbox"]')) continue;
+                    if (widgetFurniture(el)) continue;
                     // A popup trigger opens a floating picker, not a panel:
                     // PeopleForce's "+90" dial button (aria-haspopup="dialog")
                     // was clicked here and left its country list open over

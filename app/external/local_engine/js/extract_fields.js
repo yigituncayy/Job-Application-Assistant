@@ -869,6 +869,13 @@
                 )]
                   .filter(visible)
                   .filter(item => controlSaysInvalid || !confirms(item))
+                  // THE CONTROL'S OWN LABEL IS NOT A FAULT. Oracle draws its
+                  // tick box's <label for=...> as role=status
+                  // aria-live=assertive; its text "Use SMS for communication"
+                  // became the optional box's error and blocked Next.
+                  .filter(item => controlSaysInvalid || !(
+                    item.matches?.('label') && (item.control === node
+                      || (node?.id && item.getAttribute('for') === node.id))))
                   .map(item => clean(item.innerText))
                   .filter(Boolean)
                   .join(' '));
@@ -1441,12 +1448,31 @@
               const actionButtonRx = /^(submit|submit application|apply|apply now|next|continue|back|previous|cancel|close|save|upload|replace|choose file|browse|add|remove|search|overview|application|job description)$/i;
               const boolChoiceRx = /^(yes|no|true|false|evet|hayir|hayır|ja|nein|oui|non|si|sí|sim|nao|não|nee|nej|tak|ano|da|nu)$/i;
               const choiceSelector = 'button:not([type="submit"]):not([type="reset"]),[role="button"],input[type="button"]';
+              const widgetFurniture = el => {
+                // A BUTTON INSIDE A PICKER IS THE PICKER'S. Oracle draws "x"
+                // (Remove value for the Country field.) and a caret (Open the
+                // drop-down list for Country.) beside its combobox input; they
+                // were read as a two-option radio and as collapsed section
+                // headers, clicked, and the committed "Turkiye" was emptied.
+                // The nearest wrapper holding any input holds only that one
+                // picker input.
+                let node = el.parentElement;
+                for (let depth = 0; node && depth < 3; depth++, node = node.parentElement) {
+                  const inputs = [...new Set(node.querySelectorAll(
+                    'input:not([type="hidden"]),select,textarea,[role="combobox"]'))];
+                  if (!inputs.length) continue;
+                  return inputs.length === 1 && inputs[0].matches(
+                    'select,[role="combobox"],[aria-autocomplete],[aria-haspopup="listbox"]');
+                }
+                return false;
+              };
               for (const control of document.querySelectorAll(choiceSelector)) {
                 if (!visible(control) || control.disabled || control.getAttribute('aria-disabled') === 'true') continue;
                 if (control.matches('[role="radio"],[role="checkbox"]')) continue;
                 if (control.querySelector?.('input[type="radio"],input[type="checkbox"]')) continue;
                 if (control.closest('nav,header,footer,[role="navigation"],[role="tablist"],[role="menu"],[role="listbox"]')) continue;
                 if (control.getAttribute('role') === 'tab') continue;
+                if (widgetFurniture(control)) continue;
                 const text = optionText(control);
                 if (!text || text.length > 160 || actionButtonRx.test(text)) continue;
                 const parent = control.parentElement;
