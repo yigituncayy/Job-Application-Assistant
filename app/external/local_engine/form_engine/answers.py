@@ -1322,6 +1322,9 @@ class AnswerSelectionMixin(FormEngineConstants):
                 continue
             if not any(marker in normalize_text(field.label) for marker in markers):
                 continue
+            # The operator typed it during a pause: their word, not autofill.
+            if self._manual_lock_active(field):
+                continue
             try:
                 target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
                 if target.count():

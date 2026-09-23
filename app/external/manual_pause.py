@@ -118,6 +118,10 @@ class ManualPauseController:
         self._requested_at = 0.0
         self._acknowledged = True
         self._warned_slow = False
+        #: Which route made the last toggle ("P" = the plain-letter tap).
+        self._last_toggle_source = ""
+        #: Executable of the window that had focus when the last P tap landed.
+        self._tap_foreground = ""
         self._hook_proc: Any = None
         self._hook_handle: Any = None
         self._pause_count = 0
@@ -170,6 +174,51 @@ class ManualPauseController:
     @property
     def pause_count(self) -> int:
         return self._pause_count
+
+    #: Where a plain P is also a letter in the page the engine drives.
+    _BROWSER_EXES = frozenset(
+        ("chrome.exe", "brave.exe", "msedge.exe", "chromium.exe", "opera.exe", "vivaldi.exe")
+    )
+
+    @property
+    def last_toggle_typed(self) -> bool:
+        """Did the last toggle also type a "p" into the browser?
+
+        Only a plain-P tap does (the hook passes the key on), and only when a
+        browser window had focus -- the same tap in this console or any other
+        window left the page alone.
+        """
+        return self._last_toggle_source == "P" and self._tap_foreground in self._BROWSER_EXES
+
+    @staticmethod
+    def _foreground_exe() -> str:
+        """Lower-case file name of the focused window's process, or ""."""
+        if os.name != "nt":
+            return ""
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return ""
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            handle = kernel32.OpenProcess(0x1000, False, pid.value)
+            if not handle:
+                return ""
+            try:
+                buf = ctypes.create_unicode_buffer(1024)
+                size = wintypes.DWORD(len(buf))
+                if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                    return ""
+                return os.path.basename(buf.value).casefold()
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:  # noqa: BLE001 - unknown is "not the browser"
+            return ""
 
     def consume_resume(self) -> bool:
         """True once per resume, for the caller that resets its own counters."""
@@ -233,6 +282,7 @@ class ManualPauseController:
         keyboard listener and from the console fallback.
         """
         with self._lock:
+            self._last_toggle_source = source
             if self._paused.is_set():
                 self._paused.clear()
                 self._generation += 1
@@ -322,6 +372,7 @@ class ManualPauseController:
     def _confirm_tap(self, seq: int) -> None:
         """A lone P becomes a toggle only if nothing was typed after it."""
         if self._key_seq == seq and not self._stop.is_set():
+            self._tap_foreground = self._foreground_exe()
             self._trigger("P")
 
     def _schedule_tap(self, seq: int) -> None:
