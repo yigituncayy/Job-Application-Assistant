@@ -145,7 +145,11 @@ class FieldExtractionMixin(FormEngineConstants):
 
     @staticmethod
     def _is_explicit_blank_field(field: DetectedField) -> bool:
-        text = normalize_text(f"{field.label} {field.context_text[:500]}")
+        # A trap is named by its OWN label. Oracle's e-mail step carries a
+        # hidden "honeypot" box beside Email; read through context_text, the
+        # word marked Email and "I agree with the terms" blank-by-design and
+        # the required consent blocked Next.
+        text = normalize_text(str(field.label or ""))
         return any(phrase in text for phrase in (
             "please leave this field blank",
             "leave this field blank",

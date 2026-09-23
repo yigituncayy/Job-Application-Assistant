@@ -148,6 +148,22 @@ def resolve(
             return {"status":"planned","intent":intent,"action":"fill_text","value":str(value),
                     "confidence":0.98,"grounding_keys":[key],"short_reason":"current employment profile fact"}
 
+    # The applicant's own sentence (profile facts.reason_for_leaving): every
+    # employment card says the same thing, and the model's version told a
+    # Canadian employer he had "completed his Bachelor's degree".
+    if intent == "WORK_HISTORY_REASON_LEAVING":
+        reason = str(_fact(facts, applicant, "reason_for_leaving") or "").strip()
+        if not reason:
+            return None
+        if options:
+            choice = _match_any(options, (reason, "Relocation", "Relocating", "Moving", "Career change", "Career growth", "Other"))
+            if not choice:
+                return None
+            return {"status":"planned","intent":intent,"action":"select_option","value":choice,
+                    "confidence":0.95,"grounding_keys":["reason_for_leaving"],"short_reason":"applicant's stated reason"}
+        return {"status":"planned","intent":intent,"action":"fill_text","value":reason,
+                "confidence":0.97,"grounding_keys":["reason_for_leaving"],"short_reason":"applicant's stated reason"}
+
     if intent == "ACADEMIC_DEGREE_TITLE":
         choice = degree_option(options, facts, applicant)
         if choice:

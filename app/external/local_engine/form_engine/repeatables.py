@@ -711,6 +711,51 @@ class RepeatableSectionMixin(FormEngineConstants):
             return False
         return False
 
+    def _open_invalid_history_tile(self) -> bool:
+        attempts = self.__dict__.setdefault("_invalid_tile_attempts", {})
+        try:
+            tiles = self.page.evaluate(
+                r"""
+                () => {
+                  const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+                  const out = [];
+                  const marked = [...document.querySelectorAll('[class*="invalid" i],[aria-invalid="true"]')]
+                    .filter(el => !el.matches('input,select,textarea,[role="combobox"]') && vis(el));
+                  for (const tile of marked) {
+                    if (tile.querySelector('input,select,textarea')) continue;
+                    const edit = [...tile.querySelectorAll('button,[role="button"]')].find(b => vis(b)
+                      && /edit|modify|pencil|duzenle|düzenle|bearbeiten|modifier|editar/i.test(
+                        [b.className, b.getAttribute('aria-label'), b.getAttribute('title'), b.innerText].join(' '))
+                      && !/delete|remove|sil|löschen|supprimer|eliminar/i.test(
+                        [b.className, b.getAttribute('aria-label'), b.getAttribute('title')].join(' ')));
+                    if (!edit) continue;
+                    const text = (tile.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+                    edit.setAttribute('data-eaa-invalid-tile-edit', String(out.length));
+                    out.push(text);
+                  }
+                  return out;
+                }
+                """
+            ) or []
+        except Exception as _obs_exc:
+            obs.swallowed(_obs_exc, "_open_invalid_history_tile")
+            return False
+        for index, text in enumerate(tiles):
+            key = normalize_text(str(text))
+            if attempts.get(key, 0) >= 2:
+                continue
+            attempts[key] = attempts.get(key, 0) + 1
+            try:
+                self.page.locator(f'[data-eaa-invalid-tile-edit="{index}"]').first.click(timeout=2000)
+                self.page.wait_for_timeout(900)
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_open_invalid_history_tile")
+                continue
+            print(f"      [HISTORY-TILE] site eksik diyor, kart açıldı: {str(text)[:90]}")
+            obs.event("history.invalid_tile_opened", tile=str(text)[:160])
+            return True
+        return False
+
     def handle_structured_history(self) -> bool:
         """Advance legacy ATS work/education card editors deterministically.
 
@@ -726,6 +771,7 @@ class RepeatableSectionMixin(FormEngineConstants):
 
         # If a work/education editor is open and all required visible fields are
         # answered, commit the card with its local Save button.
+        editor_open = False
         try:
             saves = self.page.get_by_role("button", name=re.compile(r"^save$", re.I))
             for i in range(min(saves.count(), 12)):
@@ -733,6 +779,7 @@ class RepeatableSectionMixin(FormEngineConstants):
                 btn = saves.nth(i)
                 if not btn.is_visible() or not btn.is_enabled():
                     continue
+                editor_open = True
                 try:
                     nearby = normalize_text(btn.evaluate("el => (el.closest('section,fieldset,.form-group,.card,[class*=history],[class*=experience]') || el.parentElement)?.innerText || ''"))
                 except Exception:
@@ -746,6 +793,16 @@ class RepeatableSectionMixin(FormEngineConstants):
                     return True
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "handle_structured_history")
+
+        # A SAVED CARD THE SITE CALLS INVALID IS OPENED AND FINISHED.
+        #
+        # Oracle builds Education/Experience tiles from the CV and marks each
+        # "Fields to fix: 2" (Degree, completed?; Responsibilities, Reason for
+        # Leaving) behind a pencil icon. Nothing opened them: Submit was pressed
+        # eight times against a form the server kept refusing. One editor at a
+        # time; the ordered pass answers it and the Save branch above commits.
+        if not editor_open and self._open_invalid_history_tile():
+            return True
 
         # Required history section not instantiated yet -> reveal it.
         reveal_patterns = []

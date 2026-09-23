@@ -179,8 +179,13 @@ class FieldAgentMixin(FormEngineConstants):
                             try{ return !!(el.matches?.(CHOSEN) || el.closest?.(CHOSEN)); }
                             catch(_){ return false; }
                           };
+                          // A combobox may own a GRID (ARIA 1.2): Oracle's
+                          // Degree list is role=grid of gridcells, and read as
+                          // nothing, the planner typed "Bachelor's degree" into
+                          // a list without that row and blur committed
+                          // "Master's Degree".
                           const containers=[...document.querySelectorAll(
-                            '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],'
+                            '[role="listbox"],[role="menu"],[role="grid"],[data-radix-popper-content-wrapper],'
                             +'[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
                             +'[class*="menu-list" i],[class*="autocomplete" i]'
                           )].filter(el=>visible(el) && !alreadyChosen(el));
@@ -207,7 +212,7 @@ class FieldAgentMixin(FormEngineConstants):
                           const seen=new Set();
                           for(const root of roots.slice(0,1)){
                             const nodes=[...root.querySelectorAll(
-                              '[role="option"],[role="menuitemradio"],[role="menuitem"],'
+                              '[role="option"],[role="menuitemradio"],[role="menuitem"],[role="gridcell"],'
                               +'[data-value],li,[class*="option" i]'
                             )].filter(visible);
                             for(const node of nodes){
@@ -639,7 +644,9 @@ class FieldAgentMixin(FormEngineConstants):
             intent = "PHONE_COUNTRY_CODE"
         if intent == "UNKNOWN":
             return None
-        if intent.startswith("WORK_HISTORY_"):
+        # The reason for leaving is the applicant's own stated sentence
+        # (facts.reason_for_leaving), not a row fact; its policy answers it.
+        if intent.startswith("WORK_HISTORY_") and intent != "WORK_HISTORY_REASON_LEAVING":
             # Repeatable history rows are filled only by the CV-grounded
             # collection resolver.  Missing supervisor/phone/salary/type facts
             # are never invented by an LLM or borrowed from another field.
