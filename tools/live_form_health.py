@@ -116,6 +116,10 @@ def main() -> None:
                 app_config, processor.debug,
             )
             form = adapter.form
+            # Same canonical profile the real run hands the form engine
+            # (local_fallback._run_one); without it every facts.* policy was
+            # silently missing here and the model answered in its place.
+            form.profile_data = processor._profile_data()
             for method_name in ("extract_fields", "_live_control_state", "_verify_field",
                                 "fill_field", "_reassert_damaged_answers", "_wait_for_field_commit",
                                 "_agent_prepare_field", "_rescue_core_contact_fields",

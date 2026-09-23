@@ -72,6 +72,31 @@ def resolve(
                     "grounding_keys": ["willing_to_relocate"],
                     "short_reason": "relocation preference"}
 
+    # One answer for every weekday box ("Sunday Availability" ... ), from the
+    # shift facts: left to the model, seven boxes got seven different phrasings.
+    if intent == "SHIFT_AVAILABILITY":
+        shifts = _fact(facts, applicant, "shift_work")
+        nights = _fact(facts, applicant, "night_shift")
+        weekend = _fact(facts, applicant, "weekend_work")
+        asked = normalize_text(str(question or ""))
+        if "saturday" in asked or "sunday" in asked or "weekend" in asked:
+            if weekend is False:
+                return None
+        if shifts is False:
+            return None
+        widest = ("anytime", "any time", "all day", "open", "flexible", "any shift", "full day")
+        if options:
+            choice = next((o for o in options if any(w in normalize_text(str(o)) for w in widest)), "")
+            if not choice:
+                return None
+            return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                    "confidence": 0.95, "grounding_keys": ["shift_work"],
+                    "short_reason": "open shift availability profile fact"}
+        value = "Available all day (any shift)" if nights is not False else "Available all day"
+        return {"status": "planned", "intent": intent, "action": "fill_text", "value": value,
+                "confidence": 0.95, "grounding_keys": ["shift_work", "night_shift"],
+                "short_reason": "open shift availability profile fact"}
+
     if intent == "WEEKEND_WORK":
         value = _fact(facts, applicant, "weekend_work")
         if value is not None:

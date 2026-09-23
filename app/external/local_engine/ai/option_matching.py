@@ -954,13 +954,18 @@ def _option_degree_level(option: str) -> int | None:
     tokens = _degree_tokens(option)
     if not tokens:
         return None
+    # Oracle's degree list names levels in words: "University Degree" is the
+    # completed first degree, "Master's Degree" the master's.
+    phrase = " ".join(tokens)
+    if phrase in {"university degree", "undergraduate degree", "first degree"}:
+        return 2
     levels = []
     for token in tokens:
         level = _DEGREE_TOKEN_LEVELS.get(token)
         if level is None:
             # Ignore pure qualifiers that decorate a real token: "(FH)",
             # "(TU)", "hons". Anything else makes the option unreadable.
-            if token in {"fh", "tu", "hons", "honours", "univ", "at", "de"}:
+            if token in {"fh", "tu", "hons", "honours", "univ", "at", "de", "degree", "s"}:
                 continue
             return None
         levels.append(level)

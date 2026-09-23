@@ -75,12 +75,16 @@ def _consent_intent(text: str) -> str:
         "bereitstellung ihrer personenbezogenen daten", "bereitstellung ihrer daten",
         "bereitstellung deiner personenbezogenen daten", "bereitstellung deiner daten",
         "andere passende stellen", "andere passende stellenausschreibungen",
+        # Oracle: "I agree to receive updates about new job opportunities."
+        "new job opportunities", "job alerts",
     )):
         return "FUTURE_OPPORTUNITIES_CONSENT"
 
     if _contains_any(text, (
         "marketing", "newsletter", "promotional", "promotions", "commercial email",
         "offers and news", "product updates", "marketing communications",
+        # Oracle: "I agree to receive Recruiting Campaigns" -- AI ticked it.
+        "recruiting campaign", "recruitment campaign",
     )):
         return "MARKETING_CONSENT"
 
@@ -170,9 +174,22 @@ def _classify_intent(
     history_intent = _work_history_intent(label, context)
     if history_intent:
         return history_intent
+    # "Reason for Leaving" only ever asks about a past employer, whatever
+    # card (Oracle's "Education | Experience") it sits in.
+    if own.strip(" *:") in {"reason for leaving", "leaving reason", "reason for departure"}:
+        return "WORK_HISTORY_REASON_LEAVING"
     education_history_intent = _education_history_intent(label, context)
     if education_history_intent:
         return education_history_intent
+
+    # A WEEKDAY'S AVAILABILITY IS A SHIFT QUESTION. Calgary Co-op asks
+    # "Sunday Availability" ... "Saturday Availability" (hours in a 24h
+    # period); read as a start date, all seven got "Immediately".
+    if re.search(
+        r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekday|weekend)s?\b.*\bavailab",
+        own,
+    ):
+        return "SHIFT_AVAILABILITY"
 
     # V111 A FILE INPUT IS NEVER A POLICY QUESTION.
     #
@@ -385,7 +402,10 @@ def _classify_intent(
         # consent it is. Read from the label only, like the lexicon below --
         # which otherwise found "email" in Fielmann's notice ("by post or
         # email") and filed a consent dropdown as PROFILE_EMAIL.
-        if len(own) > 120:
+        # A tick box's sentence is its consent whatever its length: Oracle's
+        # "I agree to receive Recruiting Campaigns" (39 chars) fell to the AI,
+        # which ticked it against marketing_opt_in=false.
+        if len(own) > 120 or _norm_kind(kind) == "checkbox":
             consent = _consent_intent(own)
             if consent:
                 return consent

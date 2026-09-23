@@ -16,6 +16,7 @@ from ..exceptions import ManualCheckpoint
 from ..manual_security import is_one_time_code_field
 from ..models import DetectedField
 from ..utils import canonical_gender, find_option, normalize_text, stable_hash
+from .constants import FormEngineConstants
 
 if TYPE_CHECKING:
     from .engine import FormEngine
@@ -186,6 +187,52 @@ def _truthful_replacement(engine: FormEngine, field: DetectedField) -> str:
     if _false_legal_claim(engine, field, str(answer)):
         return ""
     return str(answer)
+
+
+_MONTH_EN = (
+    "January", "February", "March", "April", "May", "June", "July",
+    "August", "September", "October", "November", "December",
+)
+
+
+def _date_part_of_field(field: DetectedField) -> str:
+    """"day" / "month" / "year" when this control is one piece of a date."""
+    part = str(getattr(field, "date_part", "") or "")
+    if part:
+        return part
+    if str(field.kind or "") not in {"select", "combobox", "text"}:
+        return ""
+    words = normalize_text(str(field.label or "")).split()
+    dom = str(getattr(field, "dom_id", "") or "").casefold()
+    for name, vocab in FormEngineConstants._DATE_SECTION_WORDS.items():
+        if (words and words[-1] in vocab) or dom.startswith(f"{name}-") or dom.startswith(f"{name}_"):
+            return name
+    return ""
+
+
+def _date_for_part(field: DetectedField, answer: str) -> str:
+    """ONE PART OF A DATE TAKES ONE PART OF THE ANSWER.
+
+    Oracle draws "Date Available" as three pickers (Month / Day / Year). The
+    policy's answer is a whole date, and "2026-09-23" was typed into each: the
+    month stayed empty, the day showed "2", and Submit was refused.
+    """
+    match = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", str(answer or "").strip())
+    part = _date_part_of_field(field) if match else ""
+    if not part:
+        return answer
+    year, month, day = (int(x) for x in match.groups())
+    wanted = {"year": str(year), "month": _MONTH_EN[month - 1], "day": str(day)}[part]
+    options = [str(o) for o in (field.options or []) if str(o).strip()]
+    if options:
+        for option in options:
+            text = normalize_text(option)
+            if part == "month" and (text.startswith(_MONTH_EN[month - 1][:3].casefold())
+                                    or (text.isdigit() and int(text) == month)):
+                return option
+            if part != "month" and text.isdigit() and int(text) == int(wanted):
+                return option
+    return wanted
 
 
 def _has_survey_consent_box(fields: list[DetectedField]) -> bool:
@@ -669,6 +716,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         chosen = (field, str(answer))
 
     selected_field, answer = chosen
+    answer = _date_for_part(selected_field, str(answer))
     untrue = _false_legal_claim(engine, selected_field, str(answer)) or _foreign_pay_quote(
         engine, selected_field, str(answer)
     )

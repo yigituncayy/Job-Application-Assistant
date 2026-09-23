@@ -93,6 +93,9 @@ class FormEngineConstants:
         r"no answer|no response|not answered|no selection made|nothing selected|"
         r"enter [a-z ]{0,24}(here)?|type [a-z ]{0,24}(here)?|"
         r"your [a-z ]{0,24}(here)?|"
+        # A CV parser's template, not a place: Oracle's education card came
+        # back with City = "City,Province".
+        r"(city|town|province|state|region|country)(\s*[,/]\s*(city|town|province|state|region|country))+|"
         r"bitte (w[aä]hlen|ausw[aä]hlen)|ausw[aä]hlen|"
         r"s[eé]lectionner|choisir|seleccionar|selecciona|"
         r"seleziona|selecteer|kies|wybierz|v[aä]lj|v[aæ]lg|"

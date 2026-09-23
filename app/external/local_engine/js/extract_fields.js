@@ -1594,6 +1594,22 @@
                 const hits = mirrorHits.get(select) || 0;
                 return hits >= 2 && hits >= Math.ceil(rows * 0.6);
               };
+              // A LIST OF TICK BOXES IS ONE QUESTION. Oracle's "Location
+              // Preference" draws twelve boxes with no fieldset and no shared
+              // name; one by one, the model answered each with a sentence
+              // naming the others. The nearest wrapper holding three or more
+              // boxes and no other control is the list.
+              const checkboxListFor = checkbox => {
+                let node = checkbox.parentElement;
+                for (let depth = 0; node && depth < 5; depth++, node = node.parentElement) {
+                  if (node.matches('form,body,main')) return null;
+                  if (node.querySelectorAll('input[type="checkbox"],[role="checkbox"]').length < 3) continue;
+                  return node.querySelector(
+                    'input:not([type="checkbox"]):not([type="hidden"]),select,textarea,[role="combobox"],[role="radio"],[role="textbox"]'
+                  ) ? null : node;
+                }
+                return null;
+              };
               for (const checkbox of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) {
                 if (mirrorsNativeControl(checkbox)) continue;
                 if (!choiceVisible(checkbox)) continue;
@@ -1601,11 +1617,13 @@
                 const candidate = explicitGroup ? null : mirrorOf.get(checkbox);
                 const mirror = candidate && trueMirror(candidate) ? candidate : null;
                 const name = checkbox.getAttribute('name') || '';
-                const identity = explicitGroup || mirror || (name ? `name:${name}` : null);
+                const identity = explicitGroup || mirror || (name ? `name:${name}` : null)
+                  || checkboxListFor(checkbox);
                 if (!identity) continue;
                 if (!checkboxGroups.has(identity)) {
                   checkboxGroups.set(identity, {
-                    container: explicitGroup || (mirror && fieldContainer(mirror)) || fieldContainer(checkbox),
+                    container: explicitGroup || (mirror && fieldContainer(mirror))
+                      || (typeof identity === 'object' ? identity : null) || fieldContainer(checkbox),
                     controls: [],
                     question: mirror ? usableLabelText(clean(mirror.labels?.[0]?.innerText || '')) : '',
                   });
@@ -1623,6 +1641,9 @@
                   ? Boolean(control.checked)
                   : control.getAttribute('aria-checked') === 'true');
                 const label = question || groupLabelFor(container)
+                  // The list's heading sits before it (Oracle's "Location
+                  // Preference"), the way a radio group's question does.
+                  || groupQuestionLabelFor(controls, container)
                   // usableLabelText, not the raw container text. clean()
                   // collapses every whitespace run into a single space, so
                   // the .split() that followed never split anything and this
