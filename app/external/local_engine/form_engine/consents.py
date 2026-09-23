@@ -97,7 +97,7 @@ class ConsentMixin(FormEngineConstants):
                         receiptSource.replace(/^\s*\/|\/i\s*$/g,'')
                           .replace(/\s*\n\s*/g,''), 'i');
                       const legal=/(privacy|data processing|personal data|data protection|consent statement|privacy notice|datenschutz|personendaten|persoonsgegevens|privacidad|protection des donnees)/i;
-                      const marketing=/(newsletter|marketing|promotional|advertis|job alert|product update|commercial communication)/i;
+                      const marketing=/(newsletter|marketing|campaigns?|promotional|advertis|job alert|product update|commercial communication)/i;
                       const accept=/^(accept|accept all|accept and continue|agree|i agree|acknowledge|consent|continue|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren|kabul et|kabul ediyorum)(?:\s*(?:&|and)\s*continue)?$/i;
                       const reject=/^(decline|reject|disagree|print|cancel|close|back|weigern|ablehnen|reddet)$/i;
                       const openerRx=/(read and accept|accept|acknowledge).{0,40}(privacy|data)|data privacy statement/i;
@@ -319,8 +319,8 @@ class ConsentMixin(FormEngineConstants):
                       const legalRx=/(consent|agree|accept|terms|privacy|privacy policy|data processing|personal data|processing your data|processing of.*data|candidate privacy|recruitment privacy|datenschutz|einwillig|zustimm|bedingungen|acepto|aceptar|consentimiento|privacidad|j'accepte|accepte|consenso|politica de privacidad|política de privacidad|informativa privacy|tratamiento de datos|proteccion de datos|protección de datos|akkoord|privacy\s*beleid|voorwaarden|toestemming|persoonsgegevens|gegevensverwerking)/i;
                       const strongLegalRx=/(i\s+(?:have\s+)?(?:read|understand|agree|accept|consent)|i\s+confirm|i\s+acknowledge|i\s+hereby\s+consent|agree\s+to\s+(?:the\s+)?(?:privacy|terms)|accept\s+(?:the\s+)?(?:privacy|terms)|consent\s+to\s+(?:the\s+)?processing|process(?:ing)?\s+of\s+my\s+personal\s+data|ik\s+ga\s+akkoord|ik\s+heb.*(?:gelezen|begrepen)|akkoord\s+met.*privacy|toestemming.*persoonsgegevens|verwerking.*persoonsgegevens)/i;
                       const requiredRx=/(must be accepted|must accept|please accept|required field|required|is required|please agree|accept.*required|consent.*required|mandatory|muss akzeptiert|erforderlich|pflichtfeld|obligatoire|requerido|debe aceptar|debe ser aceptado|obbligatorio|verplicht|vereist|moet.*akkoord|akkoord.*verplicht)/i;
-                      const marketingRx=/(newsletter|marketing|promotional|advertis|offers|job alerts|job notifications|email updates|receive emails|send me emails|email me|email communications|sms updates|text messages|commercial communications|product updates)/i;
-                      const futureRx=/(talent pool|talent community|future positions|future job opportunities|other suitable positions|retain my cv|retain my resume|keep my cv|keep my resume|future roles|12 months|24 months)/i;
+                      const marketingRx=/(newsletter|marketing|campaigns?|promotional|advertis|offers|job alerts|job notifications|email updates|receive emails|send me emails|email me|email communications|sms updates|text messages|commercial communications|product updates)/i;
+                      const futureRx=/(talent pool|talent community|future positions|future job opportunities|new job opportunities|other suitable positions|retain my cv|retain my resume|keep my cv|keep my resume|future roles|12 months|24 months)/i;
 
                       const stateOf=el=>{
                         if(!el) return false;
@@ -547,7 +547,7 @@ class ConsentMixin(FormEngineConstants):
                         return s.display!=='none' && s.visibility!=='hidden' && r.width>=0 && r.height>=0;
                       };
                       const futureRx=/(talent\s*pool|talent\s*community|talent\s*network|future positions?|future job opportunities|future opportunities|future roles?|other suitable positions|other suitable roles|consider(?:ed)? me for future|retain my (?:cv|resume)|keep my (?:cv|resume|application|details|profile)|store my (?:cv|resume|application)|(?:12|24) months)/i;
-                      const communicationRx=/(newsletter|marketing|promotional|stay up to date|follow company|job alerts?|job notifications?|email updates?|email notifications?|receive emails?|send me emails?|email me|email communications?|promotional emails?|sms updates?|text messages?)/i;
+                      const communicationRx=/(newsletter|marketing|campaigns?|promotional|stay up to date|follow company|job alerts?|job notifications?|email updates?|email notifications?|receive emails?|send me emails?|email me|email communications?|promotional emails?|sms updates?|text messages?)/i;
                       let count=0;
                       for(const el of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')){
                         const clickable=el.closest('label') || el;
@@ -586,7 +586,7 @@ class ConsentMixin(FormEngineConstants):
                 self._scope.evaluate(
                     r"""
                     () => {
-                      const rx = /(newsletter|marketing|stay up to date|follow company|job alerts|job notifications|email updates|email notifications|receive emails|send me emails|email me|email communications|promotional|promotional emails|sms updates|text messages)/i;
+                      const rx = /(newsletter|marketing|campaigns?|stay up to date|follow company|job alerts|job notifications|email updates|email notifications|receive emails|send me emails|email me|email communications|promotional|promotional emails|sms updates|text messages)/i;
                       let changed = 0;
                       for (const checkbox of document.querySelectorAll('input[type="checkbox"]')) {
                         const label = (checkbox.id ? document.querySelector(`label[for="${CSS.escape(checkbox.id)}"]`) : null) || checkbox.closest('label');
