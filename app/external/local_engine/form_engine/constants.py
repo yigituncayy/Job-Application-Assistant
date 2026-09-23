@@ -131,6 +131,19 @@ class FormEngineConstants:
         "hakemuskirje",
     )
 
+    #: The QUESTION-shaped subset of the markers above. "Tell us why you are
+    #: the best fit" is a question with its own answer, not a letter slot:
+    #: SmartRecruiters' box got the whole cover letter pasted in (cut at its
+    #: 1440-character limit) under the very next box's attached letter. Such a
+    #: box goes to the model with prose_box_brief; the letter firewall still
+    #: guards it against Yes/No and salutation plans.
+    COVER_LETTER_QUESTION_MARKERS: tuple[str, ...] = (
+        "why are you interested", "why you are interested",
+        "why do you want to join", "why would you like to join",
+        "interest in joining", "why are you applying", "why this role",
+        "what interests you about", "tell us why",
+    )
+
     #: A phone DEVICE-TYPE picker, which Workday labels "Phone Number" just
     #: like the number box beside it. The engine tried to select 5301234566
     #: among ["Select One", "Mobile", "Telephone", "VoIP"] and stopped the run

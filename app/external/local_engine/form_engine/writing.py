@@ -14,6 +14,34 @@ from .constants import FormEngineConstants
 
 
 class FieldWriterMixin(FormEngineConstants):
+    def _fit_to_max_length(self, field: DetectedField, answer: str) -> str:
+        """Cut prose to the control's own ``maxlength`` at a sentence end.
+
+        The browser truncates silently: SmartRecruiters' 1440-character box
+        kept "...would require employer sponsorship fo", the verifier compared
+        that with the full letter, called the write failed and stopped the run.
+        The answer is fitted BEFORE writing so the text ends on a whole
+        sentence and the verifier compares what the box can hold.
+        """
+        if field.kind not in {"text", "textarea"} or not answer:
+            return answer
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            limit = int(target.evaluate("n => n.maxLength") or 0) if target.count() else 0
+        except Exception:
+            return answer
+        if limit <= 0 or len(answer) <= limit:
+            return answer
+        head = answer[:limit]
+        cut = max(head.rfind(mark) for mark in (". ", "! ", "? ", ".\n", "!\n", "?\n"))
+        if cut >= limit // 2:
+            head = head[: cut + 1]
+        else:
+            head = head[: head.rfind(" ")] if " " in head else head
+        fitted = head.rstrip()
+        print(f"      [MAXLENGTH] {str(field.label)[:44]}: {len(answer)} -> {len(fitted)} karakter (sınır {limit})")
+        return fitted
+
     def fill_field(self, field: DetectedField, answer: str) -> None:
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
         if target.count() and not self._write_target_identity_ok(target, field):

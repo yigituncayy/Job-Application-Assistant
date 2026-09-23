@@ -1362,6 +1362,8 @@ class FieldRescueMixin(FormEngineConstants):
                 continue
             if not self._is_cover_letter_field(field):
                 continue
+            if self._is_cover_letter_question(field):
+                continue
             if self._semantic_profile_kind(field) == "street_address":
                 continue
             self.fill_field(field, text)

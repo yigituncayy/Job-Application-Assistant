@@ -24,6 +24,8 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
     field, answer = decision.field, decision.answer
     chosen_meta, chosen_from_ai = decision.metadata, decision.from_ai
     engine.scroll_to_field(field.key)
+    # The receipt holds what the box can hold (maxlength), not the draft.
+    answer = engine._fit_to_max_length(field, str(answer))
     try:
         engine._fill_field_with_recovery(field, answer)
     except _FieldUnrecoverable as exc:
