@@ -228,6 +228,19 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             recoverable=False,
         )
 
+    # A PASSWORD BOX TAKES THE STORED PASSWORD. It is a credential, not a
+    # sensitive fact: Lenovo's application form asked "Password" / "Confirm
+    # password" for its own portal and the policy planner stopped the run as
+    # "cannot be answered safely" with the password sitting in the profile.
+    # credentials_for() owns which password belongs to which host.
+    if field.kind == "password":
+        password = str(
+            engine.answer_engine.profile.credentials_for(str(engine.page.url or "")).get("password") or ""
+        )
+        if password:
+            print(f"      [PROFILE-FIRST] password: *** ({field.label[:60]})")
+            return AnswerDecision(field, password, {"source": "PROFILE", "intent": "PROFILE_PASSWORD"}, False)
+
     # V67 PROFILE-FIRST FIREWALL.  Authoritative identity/contact fields
     # are resolved from the local profile BEFORE any legal policy or LLM
     # sees them.  This preserves strict DOM order while making it
