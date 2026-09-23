@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
+_AGE_RANGE_RX = re.compile(r"\b(?:age (?:range|group|bracket|band|category)|how old|your age|altersgruppe|yas araligi|tranche d age|rango de edad)\b")
 _LEGAL_AGE_RX = re.compile(
     r"\b(?:16|18|21)\s*(?:years?|yrs|jahre|ans|anos|anni)\b.{0,20}\b(?:old|older|of age|alt|alter|plus)\b"
     r"|\b(?:over|older than|at least|mindestens|uber|ueber)\s+(?:the\s+age\s+of\s+)?(?:16|18|21)\b"
@@ -366,6 +367,11 @@ def _classify_intent(
     # SuccessFactors application.
     if _LEGAL_AGE_RX.search(own):
         return "LEGAL_AGE"
+
+    # "What is your age range?" over bracket rows ("21-29", "60 or older")
+    # is the birth date placed on a scale, not a sensitive decline.
+    if _AGE_RANGE_RX.search(own) and sum(bool(re.search(r"\d", str(o))) for o in options or []) >= 3:
+        return "AGE_RANGE"
 
     # Long explicit labels that did not match a known policy are safer as
     # UNKNOWN than borrowing an unrelated neighbor's intent.  Context fallback
