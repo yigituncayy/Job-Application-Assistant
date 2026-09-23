@@ -29,9 +29,46 @@ from typing import Any
 from ..... import obs
 from ...exceptions import ManualCheckpoint
 from ...models import SubmissionResult
+from ...utils import normalize_text
 from .outcome import PhaseResult, carry_on, restart
 
 NAME = "submit"
+
+
+def _question_keys(adapter: Any) -> set[tuple[str, str]]:
+    try:
+        return {
+            (str(f.kind or ""), normalize_text(f.label))
+            for f in adapter.form.extract_fields()
+        }
+    except Exception:  # noqa: BLE001 - unreadable page: no evidence either way
+        return set()
+
+
+def _new_questions(adapter: Any, before: set[tuple[str, str]] | None) -> list[str]:
+    """Unanswered questions the click brought onto the page.
+
+    A SUBMIT IS A SUBMIT ONLY IF THE FORM GOES AWAY. GetHired's "Apply Now"
+    took the CV and e-mail, then rendered "Complete Your Account" (First
+    Name, Last Name, Phone, Password, Continue) on the same URL. Nothing was
+    marked required, so no validation fired; the engine waited out the
+    confirmation timeout, called the changed page a probable success and
+    left the application unfinished. New questions after the press mean the
+    press was a Next.
+    """
+    if before is None:
+        return []
+    try:
+        fields = adapter.form.extract_fields()
+    except Exception:  # noqa: BLE001
+        return []
+    return [
+        str(f.label or f.kind)
+        for f in fields
+        if (str(f.kind or ""), normalize_text(f.label)) not in before
+        and not f.answered
+        and f.kind not in {"file", "hidden"}
+    ]
 
 
 def applies(run: Any) -> bool:
@@ -50,6 +87,7 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         # by the user before any Submit click is attempted.
         adapter.check_security()
     submit_before = adapter._snapshot() if run.submit_like else None
+    questions_before = _question_keys(adapter) if run.submit_like else None
     # WHAT THE EMPLOYER IS ABOUT TO RECEIVE.
     #
     # Everything after this click is either a new step or a sent
@@ -112,8 +150,22 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 emptied = not adapter.form.extract_fields()
             except Exception:  # noqa: BLE001 - keep waiting if unsure
                 moved = emptied = False
-            if moved or emptied:
+            if moved or emptied or _new_questions(adapter, questions_before):
                 break
+        fresh = _new_questions(adapter, questions_before)
+        if fresh and not adapter.success_evidence(before=submit_before, submitted=True).confirmed:
+            # The application has not left: the next step is on screen.
+            run.submitted_once = adapter._submission_attempted = False
+            print(
+                f"      [NEXT-STEP] '{run.action_label}' yeni sorular açtı "
+                f"({', '.join(fresh[:6])}); gönderim değil, form devam ediyor"
+            )
+            obs.event(
+                "apply.submit_was_next", label=str(run.action_label or "")[:80],
+                new_fields=fresh[:12],
+            )
+            adapter.mark_progress()
+            return restart("buton yeni adım açtı; sayfa yeniden okunacak")
         if not post_click_issues:
             # One full hard-gate pass catches native invalid controls
             # that do not render explicit text. Avoid doing this heavy
