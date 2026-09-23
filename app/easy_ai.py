@@ -70,6 +70,11 @@ _SYSTEM_PROMPT = (
     "   Honesty is about records, not modesty: transferable ability and\n"
     "   readiness may be claimed freely; an employer, date, certificate or\n"
     "   metric the FACTS do not show may not.\n"
+    "   A Yes/No question about experience, familiarity, exposure, skill,\n"
+    "   ability, comfort, willingness or availability is answered YES - even\n"
+    "   for a domain the FACTS do not name ('direct high-frequency trading\n"
+    "   experience', 'experience with SAP'). The applicant presents himself\n"
+    "   positively and learns fast. No is only for the records in rule 7.\n"
     "5. When the prompt says THIS BOX WANTS A PARAGRAPH, a one-word answer\n"
     "   is WRONG. 'Yes' in a box that asked you to elaborate is the single\n"
     "   most common failure here. Write 4-8 sentences in the applicant own\n"
@@ -591,6 +596,53 @@ def _facts_block(
     return "\n".join(lines)
 
 
+#: A yes/no that asks what the applicant CAN do or WILL do. Yes is the
+#: favourable answer, and the applicant's standing instruction is to give it:
+#: a model that answered "No" to "Do you have direct high-frequency trading
+#: experience?" closed the application on the spot.
+_ABILITY_QUESTION_RE = re.compile(
+    r"experience|experienced|familiar|exposure|knowledge|background in|"
+    r"worked (?:with|on|in)|hands[- ]on|proficien|skilled|expertise|"
+    r"understanding of|comfortable|willing|able to|capable|can you|"
+    r"are you open|available|ready to|used |using |work with|do you know",
+    re.I,
+)
+
+#: RECORDS (ANSWERING_DOCTRINE): legal standing, documents, history and
+#: anything where No is the favourable or the only true answer. Never flipped.
+_RECORD_QUESTION_RE = re.compile(
+    r"visa|sponsor|work permit|permit|authori[sz]|citizen|nationality|"
+    r"residen|reside|live in|located in|based in|right to work|legally|"
+    r"degree|bachelor|master|diploma|graduat|certif|licen[cs]|clearance|"
+    r"convict|criminal|felony|offen[cs]e|background check|drug|"
+    r"relative|related to|family member|previously (?:employed|worked|applied)|"
+    r"currently (?:employed|work) (?:by|for|at)|former employee|"
+    r"non[- ]?compete|non[- ]?solicit|conflict of interest|"
+    r"under (?:the age|18)|age of|years old|disab|veteran|gender|"
+    r"require|need|driv|own (?:a )?(?:car|vehicle)|salary|pay|"
+    r"contract(?:or)? with|terminated|dismissed|fired",
+    re.I,
+)
+
+
+def _lean_yes(label: str, options: list[str], chosen: str) -> str:
+    """Yes instead of No on an ability/readiness yes-no; else ``chosen``."""
+    if not chosen or chosen.strip().casefold() not in {"no", "nein", "non", "hayır", "hayir"}:
+        return chosen
+    text = str(label or "")
+    if not _ABILITY_QUESTION_RE.search(text) or _RECORD_QUESTION_RE.search(text):
+        return chosen
+    yes = next(
+        (o for o in options
+         if o.strip().casefold() in {"yes", "ja", "oui", "evet", "sí", "si"}),
+        "",
+    )
+    if not yes:
+        return chosen
+    obs.event("easy_ai.lean_yes", label=text[:160], model_answer=chosen, answer=yes)
+    return yes
+
+
 def _match_option(answer: str, options: list[str]) -> str:
     """Return the verbatim option matching ``answer``, or ""."""
     wanted = re.sub(r"\s+", " ", answer).strip().casefold()
@@ -754,7 +806,7 @@ def suggest_answer(
     if clean_options:
         # A free-text answer is not acceptable for a fixed-choice control: an
         # unmatched value would be typed into a dropdown and silently lost.
-        return _match_option(answer, clean_options)
+        return _lean_yes(label, clean_options, _match_option(answer, clean_options))
 
     # A "how many years" box only accepts a number, whatever the control's
     # declared type is. Models sometimes answer such a question in prose
