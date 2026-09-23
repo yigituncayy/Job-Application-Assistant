@@ -39,6 +39,7 @@ from .local_engine.exceptions import (
     HotSkip,
     LocationBlocked,
     ManualCheckpoint,
+    ManualResumeRestart,
     SkipCurrentJob,
 )
 from .local_engine.location_block import LOCATION_BLOCK_STATUS, detect_location_block
@@ -110,10 +111,26 @@ class LocalFallbackProcessor:
         # extraction), and extract_fields() polls cancellation.  Without this
         # flag the boundary would re-enter itself once per control.
         self._in_pause_boundary = False
+        #: The generation when the boundary was entered; what re-entrant
+        #: checks see, so the old form does not "resume" inside the boundary.
+        self._boundary_generation = 0
         #: True from a manual resume until the job loop has consumed it. A
         #: human editing the page is new evidence, so every give-up counter
         #: that was about to abandon the job has to start over.
         self._manual_resume_pending = False
+        #: True while adapter.run() is on the stack: a resume there unwinds
+        #: the run (ManualResumeRestart) instead of continuing a stale phase.
+        self._adapter_running = False
+        #: What the page looked like at the pause: tabs, URL, questions.
+        self._pause_pages: set[Any] = set()
+        self._pause_identity: tuple[str, frozenset[str]] = ("", frozenset())
+        #: label values at the pause, for the next adapter's operator lock
+        #: (None when the page moved on: nothing there is comparable).
+        self._pause_snapshot: dict[str, str] | None = None
+        #: The next adapter built for this job locks the operator's answers.
+        self._operator_lock_pending = False
+        #: A tab that replaced the job page during a pause, not yet adopted.
+        self._resumed_page: Any = None
         self._pause_shot_dir = project_root / "data" / "manual_pause"
         self._current_page: Any = None
         self._current_adapter: Any = None
@@ -260,27 +277,40 @@ class LocalFallbackProcessor:
         The returned generation is consumed by FormEngine and by the adapter
         flow.  A generation change means the user may have edited the page
         while paused, so cached field/option observations are stale.
+
+        A resume inside ``adapter.run()`` does not return at all: it raises
+        ``ManualResumeRestart`` and the job loop builds a new adapter on the
+        live tab. Returning let the interrupted phase carry on with what it
+        had read before the pause -- the step it was on, the locator it was
+        about to press, the page object itself -- so a page the operator had
+        advanced was still "the same page", and a tab they had closed ended
+        the job as "başvuru sekmesi kapatıldı" (Lever, Oracle, 2026-09-23).
         """
         if self._hot_skip_event.is_set():
             raise HotSkip()
+        if self._in_pause_boundary:
+            # Re-entered through a Playwright call the boundary made itself.
+            # The entry generation: the old form must not start a resume of
+            # its own halfway through the boundary.
+            return self._boundary_generation
         pause = self._manual_pause
         # A console keystroke may PAUSE, not only resume. Cheap: one kbhit().
         pause.poll()
         if not pause.paused:
             return pause.generation
-        if self._in_pause_boundary:
-            # Re-entered through a Playwright call the boundary made itself.
-            return pause.generation
         self._in_pause_boundary = True
+        self._boundary_generation = pause.generation
         try:
             before = self._manual_pause_enter()
             while pause.paused:
                 if self._hot_skip_event.is_set():
                     raise HotSkip()
                 pause.wait(0.08)
-            self._manual_pause_leave(before)
+            live_page, advanced = self._manual_pause_leave(before)
         finally:
             self._in_pause_boundary = False
+        if self._adapter_running:
+            raise ManualResumeRestart(live_page, advanced)
         return pause.generation
 
     def _consume_manual_resume(self) -> bool:
@@ -305,6 +335,150 @@ class LocalFallbackProcessor:
             except Exception:
                 continue
         return None
+
+    @staticmethod
+    def _tab_in_front(page: Any) -> bool | None:
+        """Is this the tab the operator is looking at? None: unreadable."""
+        try:
+            return bool(page.evaluate("() => document.visibilityState === 'visible'"))
+        except Exception:  # noqa: BLE001 - a busy/closed tab just is not known
+            return None
+
+    def _resumed_live_page(self, old: Any) -> Any:
+        """The tab the application lives in after a pause.
+
+        The operator works in the browser, not in the engine's page object:
+        they close the tab and reopen the form, or a click opens the next step
+        in a new tab. The engine's rule for its own clicks is to follow the
+        new tab (click_and_wait); a pause follows the same rule, judged by
+        what the operator left in front. A tab the operator switched away
+        from to a NEW tab is replaced by it; tabs that existed before the
+        pause (the LinkedIn list, another job) are never adopted unless the
+        job's own tab is gone and they are on its site.
+        """
+        try:
+            pages = [p for p in list(self.context.pages) if not p.is_closed()]
+        except Exception:  # noqa: BLE001
+            pages = []
+
+        def url_of(p: Any) -> str:
+            try:
+                return str(p.url or "")
+            except Exception:  # noqa: BLE001
+                return ""
+
+        old_url = self._pause_identity[0] if self._pause_identity else ""
+        on_linkedin = "linkedin.com" in (url_of(old) if old is not None else old_url)
+        opened = [
+            p for p in pages
+            if p not in self._pause_pages
+            and url_of(p) not in ("", "about:blank")
+            and (on_linkedin or "linkedin.com" not in url_of(p).casefold())
+        ]
+        front_new = [p for p in opened if self._tab_in_front(p)]
+        try:
+            old_open = old is not None and not old.is_closed()
+        except Exception:  # noqa: BLE001
+            old_open = False
+        if old_open:
+            if front_new and self._tab_in_front(old) is False:
+                return front_new[-1]
+            return old
+        if opened:
+            return front_new[-1] if front_new else opened[-1]
+        host = old_url.split("/", 1)[0]
+        if not host:
+            return None
+        same_site = [
+            p for p in pages
+            if (urlsplit(url_of(p)).netloc or "").casefold() == host
+            and "linkedin.com" not in host
+        ]
+        if not same_site:
+            return None
+        front = [p for p in same_site if self._tab_in_front(p)]
+        return front[-1] if front else same_site[-1]
+
+    def _strip_pause_key_echo(self, page: Any) -> None:
+        """Take back the "p" the pause key typed into the focused field.
+
+        The keyboard hook passes every key on (it cannot know a P is a lone
+        tap until 0.45 s later), so a P pressed with a text box focused in the
+        browser is also a letter in that box. Measured: School searched
+        "Anadolup" at the pause, and a value like that is exactly what the
+        resume locks as the operator's answer. Only a plain-P toggle, only in
+        the focused window, only a trailing p with the caret right after it.
+        """
+        if page is None or not self._manual_pause.last_toggle_typed:
+            return
+        try:
+            echoed = page.evaluate(
+                """() => {
+                  if (!document.hasFocus()) return false;
+                  let el = document.activeElement;
+                  while (el && el.shadowRoot && el.shadowRoot.activeElement) {
+                    el = el.shadowRoot.activeElement;
+                  }
+                  if (!el) return false;
+                  const tag = el.tagName;
+                  const type = String(el.type || '').toLowerCase();
+                  const textual = tag === 'TEXTAREA' || (tag === 'INPUT'
+                    && ['', 'text', 'search', 'email', 'url', 'tel'].includes(type));
+                  if (!textual || el.readOnly || el.disabled) return false;
+                  const v = String(el.value || '');
+                  if (!/[pP]$/.test(v)) return false;
+                  return el.selectionStart === v.length && el.selectionEnd === v.length;
+                }"""
+            )
+            if echoed:
+                page.keyboard.press("Backspace")
+                print("[MANUAL-PAUSE] P tuşunun odaktaki alana yazdığı 'p' geri alındı.")
+        except Exception as _obs_exc:  # noqa: BLE001 - never block a pause
+            obs.swallowed(_obs_exc, "_strip_pause_key_echo")
+
+    def _adopt_pause_state(self, adapter: Any) -> None:
+        """A new adapter starts at the current pause generation.
+
+        Both its generation counters used to start at 0, so after the first
+        pause of a run EVERY adapter built later -- the next job included --
+        took its first checkpoint for a manual resume: caches and give-up
+        ledgers wiped, filled fields locked as the operator's, step budget
+        grown to 42 (measured: Oracle job right after a Lever pause). The one
+        resume that is real is handed over here instead, once: the operator's
+        answers are locked on the page the new adapter is about to read.
+        """
+        generation = self._manual_pause.generation
+        try:
+            adapter._manual_pause_generation = generation
+            adapter._manual_resume_seen = generation
+            adapter.form._manual_pause_generation = generation
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_adopt_pause_state.generation")
+        if not self._operator_lock_pending:
+            return
+        self._operator_lock_pending = False
+        try:
+            adapter.form._manual_pause_snapshot = self._pause_snapshot
+            adapter.form._lock_operator_answers()
+        except Exception as _obs_exc:  # noqa: BLE001 - never block a resume
+            obs.swallowed(_obs_exc, "_adopt_pause_state.lock")
+
+    def _take_resumed_page(self, page: Any) -> Any:
+        """Adopt the tab a pause moved the application to, once."""
+        resumed, self._resumed_page = self._resumed_page, None
+        if resumed is None or resumed is page:
+            return page
+        try:
+            if resumed.is_closed():
+                return page
+        except Exception:  # noqa: BLE001
+            return page
+        self._track_job_page(resumed)
+        try:
+            resumed.bring_to_front()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_take_resumed_page")
+        return resumed
 
     def _pause_screenshot(self, page: Any, moment: str) -> str:
         """Photograph the page at a pause boundary.
@@ -351,9 +525,15 @@ class LocalFallbackProcessor:
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_manual_pause_enter")
         self._manual_pause.acknowledge(url[:120])
+        self._strip_pause_key_echo(page)
+        try:
+            self._pause_pages = set(self.context.pages)
+        except Exception:  # noqa: BLE001
+            self._pause_pages = set()
         shot = self._pause_screenshot(page, "paused")
         adapter = self._current_adapter
         before: list[Any] = []
+        self._pause_snapshot = None
         if adapter is not None:
             try:
                 # The baseline must be the live page, for the same reason the
@@ -367,11 +547,12 @@ class LocalFallbackProcessor:
                 before = list(adapter.form.extract_fields())
                 # What the page held when the engine stopped: on resume, a
                 # value that differs from this is the operator's (core.py
-                # _lock_operator_answers).
-                adapter.form._manual_pause_snapshot = {
+                # _lock_operator_answers, run on the next adapter).
+                self._pause_snapshot = {
                     adapter.form._operation_key(f): str(getattr(f, "value", "") or "").strip()
                     for f in before
                 }
+                adapter.form._manual_pause_snapshot = self._pause_snapshot
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_manual_pause_enter.fields")
             missing = [
@@ -386,6 +567,10 @@ class LocalFallbackProcessor:
                     + ", ".join(m[:48] for m in missing[:8])
                     + (f" (+{len(missing) - 8})" if len(missing) > 8 else "")
                 )
+        self._pause_identity = (
+            self._url_identity(url),
+            self._label_identity(before),
+        )
         if shot:
             print(f"[MANUAL-PAUSE] ekran görüntüsü: {shot}")
         obs.event(
@@ -397,22 +582,30 @@ class LocalFallbackProcessor:
         )
         return before
 
-    def _manual_pause_leave(self, before: list[Any]) -> None:
-        """Resume: photograph again, name what the human changed, learn it.
+    def _manual_pause_leave(self, before: list[Any]) -> tuple[Any, bool]:
+        """Resume: find the live tab, say whether it moved on, learn the edits.
 
         Everything here runs on the Playwright thread, after the pause event
-        cleared.  The generation bump alone was not enough: it dropped caches
-        but left every attempt budget, receipt and give-up ledger intact, so a
-        field the engine had already abandoned stayed abandoned no matter what
-        the operator did to it.  ``_manual_resume_pending`` is what tells the
-        job loop to start those counters over.
+        cleared. Returns the tab the application now lives in (None: closed,
+        no successor) and whether the operator advanced it. The next adapter
+        -- built by the job loop, never the interrupted one -- reads that tab
+        from scratch and locks what the operator answered
+        (``_operator_lock_pending``). ``_manual_resume_pending`` tells the job
+        loop to start its give-up counters over.
         """
         self._manual_resume_pending = True
-        page = self._pause_page()
+        self._operator_lock_pending = True
+        old_page = self._pause_page()
+        page = self._resumed_live_page(old_page)
+        swapped = page is not None and page is not old_page
+        if swapped:
+            self._resumed_page = page
+        self._strip_pause_key_echo(page)
         shot = self._pause_screenshot(page, "resumed")
         adapter = self._current_adapter
         changed = 0
-        if adapter is not None and before:
+        after: list[Any] = []
+        if adapter is not None and page is not None and not swapped:
             # READ THE PAGE, NOT THE CACHE. extract_fields() answers from a
             # snapshot keyed by a DOM signature that does not include control
             # VALUES -- exactly what a human changes while paused. Measured on
@@ -428,6 +621,15 @@ class LocalFallbackProcessor:
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_manual_pause_leave.fields")
                 after = []
+        advanced = swapped or self._identity_advanced(
+            self._pause_identity,
+            (self._url_identity(self._page_url(page)), self._label_identity(after)),
+        )
+        if advanced:
+            # Nothing on the new page is comparable with the old one: a
+            # prefilled profile field there is the site's, not the operator's.
+            self._pause_snapshot = None
+        elif adapter is not None and before and after:
             snapshot_before = self._pause_field_map(before)
             for key, value in self._pause_field_map(after).items():
                 if snapshot_before.get(key, value) != value:
@@ -446,16 +648,63 @@ class LocalFallbackProcessor:
                 obs.swallowed(_obs_exc, "_manual_pause_leave.learn")
         if shot:
             print(f"[MANUAL-PAUSE] devam ekran görüntüsü: {shot}")
-        print(
-            f"[MANUAL-PAUSE] devam ediliyor; kullanıcı {changed} alan değiştirdi, "
-            "sayfa yeniden taranacak."
-        )
+        where = self._page_url(page)[:120]
+        if page is None:
+            print(
+                "[MANUAL-PAUSE] başvuru sekmesi kapatılmış ve yerine açılan "
+                "bir sekme bulunamadı."
+            )
+        elif swapped:
+            print(f"[MANUAL-PAUSE] başvuru yeni sekmede sürüyor: {where}")
+        elif advanced:
+            print(f"[MANUAL-PAUSE] sayfa elle ilerletilmiş: {where}")
+        else:
+            print(f"[MANUAL-PAUSE] kullanıcı {changed} alan değiştirdi.")
+        print("[MANUAL-PAUSE] devam: sayfa baştan okunuyor.")
         obs.event(
             "manual.resume",
             level="INFO",
             changed_fields=changed,
+            advanced=advanced,
+            tab_swapped=swapped,
+            tab_lost=page is None,
+            url=where or None,
             screenshot=shot or None,
         )
+        return page, advanced
+
+    @staticmethod
+    def _page_url(page: Any) -> str:
+        try:
+            return str(getattr(page, "url", "") or "") if page is not None else ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    @staticmethod
+    def _url_identity(url: str) -> str:
+        parts = urlsplit(str(url or ""))
+        return f"{parts.netloc}{parts.path}".casefold()
+
+    @staticmethod
+    def _label_identity(fields: list[Any]) -> frozenset[str]:
+        return frozenset(
+            " ".join(str(getattr(f, "label", "") or "").split()).casefold()
+            for f in fields
+        )
+
+    @staticmethod
+    def _identity_advanced(
+        before: tuple[str, frozenset[str]], after: tuple[str, frozenset[str]],
+    ) -> bool:
+        """Different URL, or the same URL showing mostly other questions."""
+        if not before[0] or not after[0]:
+            return False
+        if before[0] != after[0]:
+            return True
+        old, new = before[1], after[1]
+        if len(old) < 2:
+            return False
+        return len(old & new) * 2 < len(old)
 
     def _stop_watchdog(self) -> None:
         self._watchdog = None
@@ -971,14 +1220,12 @@ class LocalFallbackProcessor:
     def _page_identity(page: Any, adapter: Any) -> tuple[str, frozenset[str]]:
         """Where the tab is and which questions it shows, for "did it move on"."""
         try:
-            parts = urlsplit(str(page.url or ""))
-            where = f"{parts.netloc}{parts.path}".casefold()
+            where = LocalFallbackProcessor._url_identity(str(page.url or ""))
         except Exception:  # noqa: BLE001
             where = ""
         try:
-            labels = frozenset(
-                " ".join(str(getattr(f, "label", "") or "").split()).casefold()
-                for f in adapter.form.extract_fields()
+            labels = LocalFallbackProcessor._label_identity(
+                list(adapter.form.extract_fields())
             )
         except Exception:  # noqa: BLE001
             labels = frozenset()
@@ -996,16 +1243,11 @@ class LocalFallbackProcessor:
         and Blauwtrust's /applied page was refused as success ("hint ignored;
         success evidence yok") because the engine never pressed Submit.
         """
-        after = self._page_identity(page, adapter)
-        if not before[0] or not after[0]:
-            return False
-        if before[0] != after[0]:
+        # A pause during the prompt may have moved the job to another tab.
+        if self._resumed_page is not None and self._resumed_page is not page:
             return True
-        old, new = before[1], after[1]
-        if len(old) < 2:
-            return False
         # Same URL, a different step (SPA): most of the questions changed.
-        return len(old & new) * 2 < len(old)
+        return self._identity_advanced(before, self._page_identity(page, adapter))
 
     @staticmethod
     def _announce_manual_advance(page: Any, code: str) -> None:
@@ -1922,6 +2164,9 @@ class LocalFallbackProcessor:
         # A takeover the previous job never had to act on must not credit this
         # one with a rescue it did not get.
         self._manual_resume_pending = False
+        self._operator_lock_pending = False
+        self._pause_snapshot = None
+        self._resumed_page = None
         # Track the page before the first navigation so the watchdog can close
         # it: page.goto is the single longest blocking call in the whole job.
         self._track_job_page(page)
@@ -2055,6 +2300,7 @@ class LocalFallbackProcessor:
             carried_submission_attempted = False
             while True:
                 self._check_hot_skip()
+                page = self._take_resumed_page(page)
                 _adapter_t0 = __import__("time").perf_counter()
                 adapter = build_adapter(page, job, memory_db, profile, app_config, self.debug)
                 adapter._application_form_started = carried_form_started
@@ -2146,11 +2392,14 @@ class LocalFallbackProcessor:
                     adapter.form.profile_data = self._profile_data()
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_run_one")
+                self._adopt_pause_state(adapter)
                 memory_db.upsert_job(job)
                 try:
                     try:
+                        self._adapter_running = True
                         result = adapter.run()
                     finally:
+                        self._adapter_running = False
                         carried_form_started = bool(getattr(adapter, "_application_form_started", False))
                         carried_submission_attempted = bool(getattr(adapter, "_submission_attempted", False))
                         # Keep whatever this attempt managed to answer, however
@@ -2441,6 +2690,32 @@ class LocalFallbackProcessor:
                     if bundle:
                         print(f"      Kanıt: {bundle}")
                     return False
+
+                except ManualResumeRestart as restart:
+                    # The operator paused inside the run and handed the page
+                    # back. Nothing the run held is trusted: a new adapter
+                    # reads the live tab from its first step.
+                    self._manual_resume_pending = False
+                    if restart.page is None:
+                        reason = "application tab closed during manual pause"
+                        self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", reason)
+                        memory_db.set_job_status(job_id, "LOCAL_SKIPPED", reason)
+                        print("Local ilan atlandı: başvuru sekmesi duraklamada kapatıldı.")
+                        return False
+                    page = self._take_resumed_page(page)
+                    if restart.advanced:
+                        # Answers belonged to the page that is gone; a same-
+                        # named question on the new step is a new question.
+                        carried_receipts.clear()
+                        carried_submission_attempted = (
+                            carried_submission_attempted or carried_form_started
+                        )
+                        self._announce_manual_advance(page, "manual_pause")
+                    technical_attempt = 0
+                    manual_attempt = 0
+                    idle_manual_rounds = 0
+                    idle_manual_signature = ""
+                    continue
 
                 except ManualCheckpoint as exc:
                     checkpoint_code = str(getattr(exc, "code", "manual_required") or "manual_required")
