@@ -707,6 +707,11 @@ class AnswerEngine:
             (("gender", "geslacht", "geschlecht", "genre", "sesso"), "gender"),
             (("salutation", "honorific", "anrede", "anredetitel", "civilite", "civilité", "tratamiento"), "title"),
         )
+        # The second and third address lines hold no profile fact: the
+        # "address line" alias below wrote the whole address into Oracle's
+        # optional Address Line 2 and 3 as well as Line 1.
+        if re.search(r"\baddress (?:line )?[23]\b", q):
+            return None
         for markers, key in profile_aliases:
             # A profile alias names a fact, not a substring: German "ort"
             # must not match "portfolio" when the website fact is absent.

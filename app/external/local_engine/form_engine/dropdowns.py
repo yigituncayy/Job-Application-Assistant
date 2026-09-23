@@ -263,7 +263,7 @@ class DropdownMixin(FormEngineConstants):
                 const list=(root.getElementById ? root.getElementById(id) : null)
                   || document.getElementById(id);
                 if (!list) { named=true; continue; }
-                const rows=list.querySelectorAll('[role="option"],[role="menuitem"],[role="treeitem"],li');
+                const rows=list.querySelectorAll('[role="option"],[role="menuitem"],[role="treeitem"],[role="gridcell"],li');
                 // Select2 names its rendered VALUE (<span id="...-container">)
                 // in aria-controls: not a list, never going to fill.
                 if (!rows.length && !list.matches('[role="listbox"],[role="menu"],[role="tree"],[role="grid"],ul,ol')) continue;
@@ -441,7 +441,7 @@ class DropdownMixin(FormEngineConstants):
                   // questions on a live SmartRecruiters form were unanswerable
                   // for the same reason.
                   const matched=NS.deepQueryAll(
-                    '[role="option"],[role="menuitem"],[role="listbox"] li,'
+                    '[role="option"],[role="menuitem"],[role="listbox"] li,[role="grid"] [role="gridcell"],'
                     +'[data-automation-id*="option"],[data-value],'
                     +'[class*="option" i],[class*="dropdown" i] li,'
                     +'[class*="menu" i] li,'
@@ -548,7 +548,7 @@ class DropdownMixin(FormEngineConstants):
                     return ad-bd;
                   });
                   const roots=owned&&visible(owned) ? [owned] : containers.slice(0,3);
-                  const selectors='[role="option"],[role="menuitem"],[role="listbox"] li,'
+                  const selectors='[role="option"],[role="menuitem"],[role="listbox"] li,[role="grid"] [role="gridcell"],'
                     +'[data-automation-id*="option"],[data-value],'
                     +'[class*="option" i],[class*="dropdown" i] li,[class*="menu" i] li,'
                     +'[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'

@@ -303,6 +303,9 @@ class ValidationMixin(FormEngineConstants):
                 const text=clean(el.innerText||el.textContent||'');
                 if(!text || !req.test(text)) continue;
                 if(instruction.test(text)) continue;
+                // A section's instruction ("Please enter your home address."
+                // in Oracle's <legend>) is not a validation message.
+                if(el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i]')) continue;
                 const explicit=/missing entry for required field\s*:/i.test(text);
                 if(!explicit && !ownsRequiredControl(el)) continue;
                 let label='';
@@ -361,7 +364,8 @@ class ValidationMixin(FormEngineConstants):
               const req=/(missing entry for required field|this (?:info|field) is required|field is required|required field|please select|please choose|please enter|must be selected|cannot be blank|is mandatory)/i;
               let count=0;
               const nodes=[...document.querySelectorAll('[role="alert"],[aria-live],[class*="error" i],[class*="invalid" i],p,span,small,div,li')]
-                .filter(el=>visible(el) && req.test(clean(el.innerText||el.textContent||'')));
+                .filter(el=>visible(el) && req.test(clean(el.innerText||el.textContent||'')))
+                .filter(el=>!el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i]'));
               for(const node of nodes.slice(0,30)){
                 const text=clean(node.innerText||node.textContent||'');
                 let target=null;
@@ -786,6 +790,12 @@ class ValidationMixin(FormEngineConstants):
                           // it lives inside a label, or the field it belongs
                           // to already holds a value.
                           if(el.closest?.('label')) continue;
+                          // A SECTION'S INSTRUCTION IS NOT A FAULT. Oracle
+                          // heads its address block with <legend> ... <p
+                          // class="apply-flow-block__instructions">Please enter
+                          // your home address.</p>; "please enter" made it a
+                          // blank required field on a completed form.
+                          if(el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i]')) continue;
                           const decorated=el.closest?.(
                             '[class*="field" i],[class*="question" i],'
                             +'[class*="form-group" i],fieldset,div'

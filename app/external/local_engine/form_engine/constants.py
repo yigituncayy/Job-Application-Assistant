@@ -391,8 +391,11 @@ class FormEngineConstants:
     #: The rows of an option list, wherever the ATS puts them. One string,
     #: because the code that READS a list and the code that CLICKS a row have
     #: to be looking at the same thing.
+    #: A combobox may own a GRID instead of a listbox (ARIA 1.2): Oracle's
+    #: cx-select rows are role=gridcell, and every list read came back empty,
+    #: so "Türkiye" in its Country list was never found.
     _OPTION_ROW_SELECTORS = (
-        '[role="option"],[role="menuitem"],[role="listbox"] li,'
+        '[role="option"],[role="menuitem"],[role="listbox"] li,[role="grid"] [role="gridcell"],'
         '[data-automation-id*="option"],[data-value],'
         '[class*="option" i],[class*="dropdown" i] li,[class*="menu" i] li,'
         '[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'

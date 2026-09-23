@@ -308,6 +308,11 @@ class FieldExtractionMixin(FormEngineConstants):
                     autocomplete:clean(el.getAttribute('autocomplete')).toLowerCase(),
                     value:clean('value' in el ? el.value : el.innerText),
                     checked:Boolean(el.checked || el.getAttribute('aria-checked')==='true'),
+                    // A control that opens a list is a picker, whatever its
+                    // label says (the dial-code box is labelled "Phone Number").
+                    picker:el.tagName==='SELECT' || el.getAttribute('role')==='combobox'
+                      || /^(listbox|true)$/.test(el.getAttribute('aria-haspopup')||'')
+                      || /^(list|both)$/.test(el.getAttribute('aria-autocomplete')||''),
                     own:ownText.slice(0,500),
                     declared:declared.slice(0,300),
                     label:labelText.slice(0,500),
@@ -1260,6 +1265,11 @@ class FieldExtractionMixin(FormEngineConstants):
                 (("postal", "postcode", "zipcode", "zip code"), "Postal Code"),
                 (("province", "state", "region"), "Province / State"),
                 (("city", "town", "miasto", "stadt", "ville", "citta", "ciudad"), "City"),
+                # The second and third address lines are not the street:
+                # Oracle's "Address Line 2/3" (autocomplete=address-line2)
+                # were both renamed "Address" and got "Istanbul" typed in.
+                (("addressline2", "address line2", "address line 2", "address2"), "Address Line 2"),
+                (("addressline3", "address line3", "address line 3", "address3"), "Address Line 3"),
                 (("street", "addressline", "address line", "streetaddress"), "Address"),
                 (("country",), "Country"),
                 (("linkedin",), "LinkedIn URL"),
