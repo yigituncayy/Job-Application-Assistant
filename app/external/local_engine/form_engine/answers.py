@@ -85,7 +85,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         # control must never be allowed to own this textarea. Generate the
         # already-configured company/role-specific letter locally, before DB or
         # provider-backed answer paths are considered.
-        if self._is_cover_letter_field(field):
+        if self._is_cover_letter_field(field) and not self._is_cover_letter_question(field):
             return self.answer_engine.profile.cover_letter_text(
                 company=self.job.company,
                 title=self.job.title,
@@ -779,6 +779,26 @@ class AnswerSelectionMixin(FormEngineConstants):
             return False
         context = normalize_text(field.context_text[:700])
         return any(marker in context for marker in markers)
+
+    @staticmethod
+    def _is_cover_letter_question(field: DetectedField) -> bool:
+        """A cover-letter-family box that asks its OWN question.
+
+        "Cover letter" / "Message to the hiring team" is a letter slot. "Tell
+        us why you are the best fit for the role" or "Why are you interested?"
+        is a question: the model answers it (prose_box_brief) instead of the
+        letter being pasted in a second time.
+        """
+        if not AnswerSelectionMixin._is_cover_letter_field(field):
+            return False
+        own = normalize_text(field.label)
+        if own in {"application free text question", "application question", ""}:
+            own = normalize_text(field.context_text[:700])
+        questions = FormEngineConstants.COVER_LETTER_QUESTION_MARKERS
+        letters = [m for m in FormEngineConstants.COVER_LETTER_MARKERS if m not in questions]
+        if any(marker in own for marker in letters):
+            return False
+        return "?" in str(field.label or "") or any(marker in own for marker in questions)
 
     @classmethod
     def _looks_like_phone_type_options(cls, options) -> bool:

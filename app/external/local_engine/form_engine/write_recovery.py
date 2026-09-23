@@ -347,6 +347,7 @@ class WriteRecoveryMixin(FormEngineConstants):
         with alternative strategy -> if still impossible, mark appropriately"
         for the whole engine.
         """
+        answer = self._fit_to_max_length(field, answer)
         last_exc: Exception | None = None
         start_url = str(getattr(self.page, "url", "") or "")
         # combobox/select en kırılgan tipler (sanal liste, typeahead); tel ile
