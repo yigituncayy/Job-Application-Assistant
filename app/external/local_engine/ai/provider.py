@@ -641,6 +641,7 @@ class OpenAICompatibleProvider:
         difficult: bool = False,
         json_schema: dict[str, Any] | None = None,
         max_tokens: int | None = None,
+        temperature: float | None = None,
     ) -> dict[str, Any]:
         base_url = str(self.config.base_url or "").casefold()
         provider_name = str(self.config.provider or "").casefold()
@@ -664,7 +665,9 @@ class OpenAICompatibleProvider:
         payload: dict[str, Any] = {
             "model": self.config.model,
             "messages": messages,
-            "temperature": self.config.temperature,
+            "temperature": (
+                self.config.temperature if temperature is None else float(temperature)
+            ),
         }
         budget = int(max_tokens or self.config.max_completion_tokens)
         # A reasoning model spends part of this budget thinking. Measured on
@@ -801,6 +804,7 @@ class OpenAICompatibleProvider:
         has_image: bool = False,
         time_budget_seconds: float | None = None,
         cancel_event: threading.Event | None = None,
+        temperature: float | None = None,
     ) -> ProviderResult:
         """One completion, with bounded retry. Raises only ProviderError."""
         if cancel_event is None:
@@ -843,7 +847,7 @@ class OpenAICompatibleProvider:
 
         payload = self.build_payload(
             messages, difficult=difficult, json_schema=json_schema,
-            max_tokens=max_tokens,
+            max_tokens=max_tokens, temperature=temperature,
         )
         body = json.dumps(payload).encode("utf-8")
         headers = self._headers()
@@ -1310,6 +1314,7 @@ class OllamaCompatibleProvider(OpenAICompatibleProvider):
         max_tokens: int | None = None,
         has_image: bool = False,
         time_budget_seconds: float | None = None,
+        temperature: float | None = None,
     ) -> ProviderResult:
         started = time.monotonic()
         self._discover_model()
@@ -1319,6 +1324,7 @@ class OllamaCompatibleProvider(OpenAICompatibleProvider):
             json_schema=json_schema,
             max_tokens=max_tokens,
             has_image=has_image,
+            temperature=temperature,
             time_budget_seconds=(
                 max(0.0, time_budget_seconds - (time.monotonic() - started))
                 if time_budget_seconds is not None else None

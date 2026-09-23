@@ -18,6 +18,7 @@ from .form_contract import (
     compact_json,
     leaked_evidence_key,
     prose_box_brief,
+    PROSE_TEMPERATURE,
     provider_identity,
     scalar_answer,
     strip_stock_lines,
@@ -292,6 +293,9 @@ class FieldAnswerMixin:
                 ),
                 has_image=False,
                 time_budget_seconds=remaining,
+                temperature=(
+                    PROSE_TEMPERATURE if (professional_free_text or explanation_box) else None
+                ),
             )
 
         # Field questions use a separate bounded semantic budget. A technical
@@ -933,6 +937,7 @@ class FieldAnswerMixin:
                     json_schema=schema if model.response_mode == "strict_json_schema" else None,
                     max_tokens=completion_budget(model, 1000 if "PARAGRAPH" in brief else 700),
                     has_image=False,
+                    temperature=PROSE_TEMPERATURE,
                     time_budget_seconds=remaining,
                 )
                 self._field_calls_by_job[job_key] = int(

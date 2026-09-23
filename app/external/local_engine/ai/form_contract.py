@@ -156,6 +156,13 @@ FIELD_SYSTEM_PROMPT = (
 )
 
 
+#: Sampling temperature for a box the applicant would write in his own words.
+#: Every route runs at 0.1, which is right for picking an option and wrong
+#: for prose: the same profile produced the same stock paragraph in every
+#: box and on every form, and read like the cover letter pasted again.
+PROSE_TEMPERATURE = 0.7
+
+
 def prose_box_brief(
     facts: dict[str, Any] | None,
     applicant: dict[str, Any] | None,
@@ -217,6 +224,10 @@ def prose_box_brief(
             if role
             else "Mention the role or company only when the question is about them. "
         )
+        + "Write it fresh for this question: pick the one or two parts of his real work "
+        "that answer it best and say them in new words - no sentence of the cover letter, no "
+        "letter shape (greeting, sign-off, 'I would welcome the opportunity'), no generic "
+        "opener about what motivates him. "
         + "Why-this-company: what in the job ad matches his real work. Why-this-country or "
         "city: reasons about that place his profile supports (the language he is learning, the "
         "kind of work there that matches his). A time you / an example: the kind of problem "
