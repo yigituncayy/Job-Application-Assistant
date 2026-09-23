@@ -168,7 +168,15 @@ class ProfileStore:
         # per-host vault entries.
         email = str(self.personal.get("email") or "").strip()
         fixed_password = str(self.personal.get("ats_password") or "").strip()
-        if email and fixed_password:
+        # ats_password is the EMPLOYER portal's. An identity provider's login
+        # takes only a record stored for that host (secrets below); the wrong
+        # password there is a failed attempt on the applicant's real account.
+        host = urlsplit(url).netloc.casefold()
+        identity_provider = any(
+            host == idp or host.endswith("." + idp)
+            for idp in ("google.com", "linkedin.com", "microsoftonline.com", "live.com", "apple.com")
+        )
+        if email and fixed_password and not identity_provider:
             return {
                 "email": email,
                 "password": fixed_password,
@@ -177,13 +185,12 @@ class ProfileStore:
 
         try:
             vault = CredentialVault(self.config.path("credential_vault"))
-            generated = vault.get(url)
+            generated = {} if identity_provider else vault.get(url)
             if generated.get("email") and generated.get("password"):
                 return generated
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "credentials_for")
 
-        host = urlsplit(url).netloc.casefold()
         credentials = self.secrets.get("credentials", {})
         if not isinstance(credentials, dict):
             return {}
