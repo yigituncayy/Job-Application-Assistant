@@ -232,6 +232,25 @@ class ExternalLinkedInScanner:
                 obs.swallowed(_obs_exc, "_find_search_page")
         return candidates[-1]
 
+    def reattach(self, page: Page, local_handler: Callable[[str], bool] | None) -> None:
+        """Continue the same search in a relaunched browser.
+
+        The results page is the one the run was on (``search_template_url``
+        carries its ``start``); adverts already handled are known to the
+        database, so nothing is applied to twice.
+        """
+        self.page = page
+        self.context = page.context
+        self.search_page = page
+        self.local_handler = local_handler
+        self.page.set_default_timeout(10_000)
+        self._safe_linkedin_goto(self.search_template_url, wait_until="domcontentloaded", timeout=60_000)
+        self.page.wait_for_timeout(1_500)
+        self.page.bring_to_front()
+        self._install_rate_limit_guard()
+        self.list_scroll_top = 0
+        print(f"[RECOVERY] LinkedIn araması geri açıldı: {self.search_template_url}")
+
     def _ensure_search_page(self) -> None:
         if self.search_page is None or self.search_page.is_closed():
             raise RuntimeError("External modun kilitlediği LinkedIn Search sekmesi kapatıldı")
