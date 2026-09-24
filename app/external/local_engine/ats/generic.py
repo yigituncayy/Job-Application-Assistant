@@ -739,8 +739,16 @@ class GenericAdapter(ATSAdapter):
         # the FINAL submit: every intermediate "Weiter" ran the post-submit
         # validation loop and the 24 s confirmation wait. aria-label speaks
         # only for a control that has no caption (icon buttons).
+        stamped = read(lambda: locator.get_attribute("data-eaa-action-label"))
+        if stamped:
+            return unecho(stamped)
         caption = read(lambda: locator.inner_text(timeout=1_000)) or read(
             lambda: locator.get_attribute("value")
+        ) or read(
+            # A button inside a web component shows its host's slotted text.
+            lambda: locator.evaluate(
+                "el => { const r = el.getRootNode(); return r && r.host ? r.host.innerText : ''; }"
+            )
         )
         # "NEXT Next" -- a caption and its screen-reader copy -- is one word.
         return unecho(caption or read(lambda: locator.get_attribute("aria-label")))

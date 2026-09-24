@@ -387,6 +387,25 @@ class FieldAgentMixin(FormEngineConstants):
         return None
 
     def _agent_prepare_field(self, field: DetectedField) -> DetectedField:
+        """Rebind/promote the control and read its live options -- once per DOM.
+
+        One field used to pay for this three or four times in a row (the
+        ordered pass, the policy plan, the profile lock, the AI): each call
+        opened the list again. Ryanair's eight screening questions spent 22 s
+        here. Same key, same fingerprint, same DOM signature -> same answer.
+        """
+        memo_key = (
+            str(field.key or ""), str(field.fingerprint or ""),
+            getattr(self, "_last_dom_signature", None),
+        )
+        memo = getattr(self, "_prepare_field_memo", None)
+        if memo_key[2] is not None and memo and memo[0] == memo_key:
+            return memo[1]
+        prepared = self._agent_prepare_field_uncached(field)
+        self._prepare_field_memo = (memo_key, prepared)
+        return prepared
+
+    def _agent_prepare_field_uncached(self, field: DetectedField) -> DetectedField:
         # Oracle/Hermes and several legacy ATSs put our extraction marker on a
         # visual wrapper while the actual native <select> lives just inside it.
         # Rebind ownership before option discovery; otherwise the planner sees
