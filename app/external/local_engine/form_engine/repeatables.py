@@ -604,6 +604,27 @@ class RepeatableSectionMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_click_section_add_button")
             return False
 
+    def _languages_saved_in_section(self, desired: list) -> bool:
+        """Does the marked Add button's own section already name every language?"""
+        try:
+            text = str(self._scope.locator('[data-eaa-repeat-add="languages"]').first.evaluate(
+                r"""btn => {
+                  let node = btn.parentElement;
+                  for (let depth = 0; node && depth < 8; depth++, node = node.parentElement) {
+                    if (node.querySelector('h1,h2,h3,h4,h5,h6,legend,[class*="title" i],[class*="heading" i]')) {
+                      return node.innerText || '';
+                    }
+                  }
+                  return '';
+                }"""
+            ) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_languages_saved_in_section")
+            return False
+        shown = f" {normalize_text(text)} "
+        names = [normalize_text(str(row[0] if row else "")) for row in desired]
+        return bool(names) and all(name and f" {name} " in shown for name in names)
+
     def _expand_repeatable_language_row(self, fields: list[DetectedField]) -> bool:
         """Click the local Add/+ control when another configured language remains.
 
@@ -626,7 +647,17 @@ class RepeatableSectionMixin(FormEngineConstants):
         # languages are never entered. Open the first row by its heading.
         if not current:
             self._scope = self._select_scope()
-            if self._mark_section_add_button("languages") and self._click_section_add_button("languages"):
+            if not self._mark_section_add_button("languages"):
+                return False
+            # SAVED CARDS ARE ROWS TOO. Oracle shows each saved language as a
+            # card and no control; read as "no row yet", every pass pressed
+            # Add Language again and CSC's profile collected a dozen
+            # "Turkish" and "Unnamed Language" rows. The section already
+            # naming every profile language is done.
+            if self._languages_saved_in_section(desired):
+                self._repeatable_completed.add("languages")
+                return False
+            if self._click_section_add_button("languages"):
                 self._repeatable_expand_attempts["languages"] = (
                     self._repeatable_expand_attempts.get("languages", 0) + 1
                 )
