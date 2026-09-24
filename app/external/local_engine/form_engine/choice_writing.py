@@ -24,6 +24,28 @@ class ChoiceWriterMixin(FormEngineConstants):
             # unticked required consent was reported as answered.
             raise RuntimeError(f"checkbox cevabı durum belirtmiyor: {str(answer)[:60]}")
         yes = wanted
+        # A Radix/shadcn bubble input: the <button role=checkbox> beside it
+        # holds the state and takes the click; the hidden input only posts.
+        try:
+            twin = target.evaluate(
+                """(el, want) => {
+                  if (!el.matches?.('input[type="checkbox"]')) return null;
+                  const rx = '[role="checkbox"],[role="switch"]';
+                  const prev = el.previousElementSibling;
+                  const sibs = [...(el.parentElement?.querySelectorAll(rx) || [])];
+                  const twin = prev?.matches?.(rx) ? prev : (sibs.length === 1 ? sibs[0] : null);
+                  if (!twin) return null;
+                  if ((twin.getAttribute('aria-checked') === 'true') !== want) twin.click();
+                  return true;
+                }""",
+                yes,
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_fill_checkbox.twin")
+            twin = None
+        if twin:
+            self.page.wait_for_timeout(120)
+            return
         try:
             checked = target.is_checked()
         except Exception:
@@ -264,16 +286,30 @@ class ChoiceWriterMixin(FormEngineConstants):
               const controls = NS.deepQueryAll(
                 `[data-eaa-radio-group="${CSS.escape(key)}"],[data-eaa-choice-group="${CSS.escape(key)}"]`
               );
+              // Radix/shadcn: the answer is a <button role=radio> and the
+              // unlabeled hidden native radio beside it only posts the value
+              // (extract_fields.js optionText, "bubble input").
+              const twinOf = control => {
+                if (!control.matches?.('input[type="radio"], input[type="checkbox"]')) return null;
+                const rx = '[role="radio"],[role="checkbox"],[role="switch"]';
+                const prev = control.previousElementSibling;
+                if (prev?.matches?.(rx)) return prev;
+                const siblings = [...(control.parentElement?.querySelectorAll(rx) || [])];
+                return siblings.length === 1 ? siblings[0] : null;
+              };
               const optionText = control => {
                 if (control.id) {
                   const root = control.getRootNode?.() || document;
                   const label = root.querySelector?.(`label[for="${CSS.escape(control.id)}"]`);
                   if (label) return clean(label.innerText);
                 }
-                return clean(control.getAttribute('aria-label'))
-                  || clean(NS.closestDeep(control, 'label')?.innerText)
-                  || clean(NS.deepTextOf(control, 80))
-                  || clean(control.value);
+                const own = clean(control.getAttribute('aria-label'))
+                  || clean(NS.closestDeep(control, 'label')?.innerText);
+                if (own) return own;
+                const twin = twinOf(control);
+                const spoken = twin ? optionText(twin) : '';
+                if (spoken && spoken !== clean(twin.getAttribute('value'))) return spoken;
+                return clean(NS.deepTextOf(control, 80)) || clean(control.value);
               };
               const wantedNorm = norm(wanted);
               const wantedBool = boolValue(wanted);
@@ -282,6 +318,14 @@ class ChoiceWriterMixin(FormEngineConstants):
                 return norm(text) === wantedNorm || (wantedBool && boolValue(text) === wantedBool);
               });
               if (!chosen) return {ok:false, options:controls.map(optionText)};
+              const twin = twinOf(chosen);
+              if (twin) {
+                // The button owns the state; forcing the posting input would
+                // report a choice the widget never made. React commits on its
+                // next render, so the ordered verifier reads the result.
+                if (twin.getAttribute('aria-checked') !== 'true') twin.click();
+                return {ok:true, selected:optionText(chosen), options:controls.map(optionText)};
+              }
               const customChoice = chosen.hasAttribute('data-eaa-choice-group');
               const chosenRoot = chosen.getRootNode?.() || document;
               const clickable = (chosen.id
@@ -339,18 +383,39 @@ class ChoiceWriterMixin(FormEngineConstants):
             )
         result = self._scope.evaluate(
             r"""
-            ({key, wanted}) => {
+            async ({key, wanted}) => {
               const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
               const wantedSet = new Set(wanted.map(norm));
               const stamped = [...document.querySelectorAll(`[data-eaa-checkbox-group="${CSS.escape(key)}"]`)];
+              // Radix/shadcn bubble input: the <button role=checkbox> beside
+              // the unlabeled hidden input is the option (see _fill_radio).
+              const twinOf = control => {
+                if (!control.matches?.('input[type="radio"], input[type="checkbox"]')) return null;
+                const rx = '[role="radio"],[role="checkbox"],[role="switch"]';
+                const prev = control.previousElementSibling;
+                if (prev?.matches?.(rx)) return prev;
+                const siblings = [...(control.parentElement?.querySelectorAll(rx) || [])];
+                return siblings.length === 1 ? siblings[0] : null;
+              };
               const optionText = control => {
                 if (control.id) {
                   const label = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
                   if (label) return clean(label.innerText);
                 }
-                return clean(control.getAttribute('aria-label') || control.closest('label')?.innerText || control.value || control.innerText);
+                const own = clean(control.getAttribute('aria-label') || control.closest('label')?.innerText);
+                if (own) return own;
+                const twin = twinOf(control);
+                const spoken = twin ? optionText(twin) : '';
+                if (spoken && spoken !== clean(twin.getAttribute('value'))) return spoken;
+                return clean(control.value || control.innerText);
               };
+              const isChecked = control => {
+                const twin = twinOf(control);
+                if (twin) return twin.getAttribute('aria-checked') === 'true';
+                return control.matches('input') ? Boolean(control.checked) : control.getAttribute('aria-checked') === 'true';
+              };
+              let twinClicked = false;
               // ONE OPTION IS ONE ANSWER, NOT ONE NODE.
               //
               // Jobvite draws each checkbox twice: the real <input> and an <i>
@@ -372,7 +437,12 @@ class ChoiceWriterMixin(FormEngineConstants):
               const controls = [...byOption.values()];
               for (const control of controls) {
                 const want = wantedSet.has(norm(optionText(control)));
-                const checked = control.matches('input') ? Boolean(control.checked) : control.getAttribute('aria-checked') === 'true';
+                const checked = isChecked(control);
+                if (checked !== want && twinOf(control)) {
+                  twinOf(control).click();
+                  twinClicked = true;
+                  continue;
+                }
                 if (checked !== want) {
                   const clickable = (control.id ? document.querySelector(`label[for="${CSS.escape(control.id)}"]`) : null)
                     || control.closest('label') || control;
@@ -386,7 +456,9 @@ class ChoiceWriterMixin(FormEngineConstants):
                   }
                 }
               }
-              const selected = controls.filter(control => control.matches('input') ? control.checked : control.getAttribute('aria-checked') === 'true').map(optionText);
+              // React commits a button click on its next render.
+              if (twinClicked) await new Promise(done => setTimeout(() => requestAnimationFrame(done), 90));
+              const selected = controls.filter(isChecked).map(optionText);
               return {ok:selected.length === wantedSet.size && selected.every(item => wantedSet.has(norm(item))), selected};
             }
             """,

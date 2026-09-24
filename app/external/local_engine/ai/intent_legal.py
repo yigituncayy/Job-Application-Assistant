@@ -537,7 +537,8 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return profile
 
     def has(*needles: str) -> bool:
-        return any(normalize_text(x) in own for x in needles)
+        # Word-start, like semantic_base._contains_any: "race" is not "wspolpracy".
+        return _contains_any(own, needles)
 
     # "DO YOU HAVE ANY CONCERNS WITH X?" ASKS ABOUT THE OBJECTION, NOT ABOUT X.
     # The words inside the question -- an on-site schedule, a federal
@@ -831,7 +832,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
            "public holidays", "bank holidays", "shift work", "shifts",
            "hafta sonu", "wochenendarbeit"):
         return "WEEKEND_WORK"
-    if has("willing to travel", "ready to travel", "able to travel", "open to travel",
+    if has("willing to travel", "ready to travel", "able to travel", "available to travel", "open to travel",
         "travel requirement", "business travel", "travel willingness",
         "much are you ready to travel", "reisebereitschaft", "seyahat engeli",
         "seyahat edebilir"):

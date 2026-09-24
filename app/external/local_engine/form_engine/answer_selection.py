@@ -532,7 +532,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # round ran into the TPM limit. Write the same text again instead; only
     # a field whose live options no longer carry it goes back to the model.
     if chosen is None:
-        reuse = engine._guard_dropped_answers.pop(engine._operation_key(field), "")
+        dropped_kind, reuse = engine._guard_dropped_answers.pop(engine._operation_key(field), ("", ""))
+        # Only the control that lost the value gets it back.
+        if dropped_kind != str(field.kind or "").casefold():
+            reuse = ""
         options = [normalize_text(str(o)) for o in list(field.options or [])]
         if reuse and (not options or all(
             normalize_text(part) in options for part in reuse.split("||")

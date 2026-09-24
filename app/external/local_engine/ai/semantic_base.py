@@ -7,6 +7,12 @@ from functools import lru_cache
 from typing import Any, Iterable
 
 
+_TRANSLITERATE = str.maketrans({
+    "ø": "o", "ł": "l", "æ": "ae", "œ": "oe", "ð": "d", "đ": "d",
+    "þ": "th", "ħ": "h", "ŧ": "t", "ı": "i",
+})
+
+
 def normalize_text(value: Any) -> str:
     """Small dependency-free normalizer used by the semantic layer."""
     return _normalize(str(value or ""))
@@ -19,7 +25,10 @@ def normalize_text(value: Any) -> str:
 def _normalize(value: str) -> str:
     raw = unicodedata.normalize("NFKD", value)
     raw = "".join(ch for ch in raw if not unicodedata.combining(ch))
-    raw = raw.casefold().replace("ı", "i")
+    # NFKD leaves ł/ø/æ/đ whole and the class below deleted them, splitting
+    # the word: Polish "współpracy" became "wspo pracy". utils.normalize_text
+    # already transliterates; this copy did not.
+    raw = raw.casefold().translate(_TRANSLITERATE)
     # This module keeps its own normalizer, so the Greek/Cyrillic fix in
     # utils.normalize_text did not reach the semantic layer - the most
     # important classification path in the engine. Without these ranges a
@@ -162,8 +171,24 @@ def _text(*parts: Any) -> str:
     return normalize_text(" ".join(str(x or "") for x in parts))
 
 
+@lru_cache(maxsize=8192)
+def _word_start_rx(needle: str) -> re.Pattern[str]:
+    return re.compile(r"(?<!\w)" + re.escape(needle))
+
+
 def _contains_any(text: str, needles: Iterable[str]) -> bool:
-    return any(normalize_text(x) in text for x in needles)
+    """A needle matches where a WORD starts; its end stays open for stems.
+
+    Plain substring search read the Polish "umowy o pracę" (-> "prace") as
+    "race" and sent a salary question to SENSITIVE_MANUAL; "trace",
+    "grace", "embrace" carry the same trap. Stems ("authoriz", "sponsor")
+    still match their inflections.
+    """
+    for x in needles:
+        needle = normalize_text(x)
+        if needle and _word_start_rx(needle).search(text):
+            return True
+    return False
 
 
 def _norm_kind(kind: Any) -> str:

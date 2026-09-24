@@ -511,6 +511,20 @@
                   .join(' ');
                 if (labelled) return labelled;
 
+                // A Radix/shadcn bubble input is named by its twin button
+                // (see optionText). eRecruiter's consent box otherwise took
+                // the section heading "Zgody" for its question.
+                if (node.matches?.('input[type="checkbox"], input[type="radio"]')) {
+                  const twinRx = '[role="radio"],[role="checkbox"],[role="switch"]';
+                  const prev = node.previousElementSibling;
+                  const siblings = [...(node.parentElement?.querySelectorAll(twinRx) || [])];
+                  const twin = prev?.matches?.(twinRx) ? prev : (siblings.length === 1 ? siblings[0] : null);
+                  if (twin && twin !== node) {
+                    const named = labelFor(twin, container);
+                    if (named) return named;
+                  }
+                }
+
                 // Atomic names on history inputs outrank a section caption.
                 // Breezy's Work History caption otherwise names the company,
                 // title and description alike and their adjacent date leaks
@@ -886,13 +900,28 @@
                   const label = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
                   if (label && clean(label.innerText)) return clean(label.innerText);
                 }
-                return clean(
+                const own = clean(
                   control.getAttribute('data-automation-label')
                   || control.getAttribute('aria-label')
                   || control.closest('label')?.innerText
-                  || control.value
-                  || control.innerText
                 );
+                if (own) return own;
+                // THE BUBBLE INPUT SPEAKS THROUGH ITS TWIN. Radix/shadcn draw
+                // the choice as <button role=radio aria-label=...> with its
+                // <label for=button> and put an unlabeled hidden native radio
+                // beside it for form posting. eRecruiter's four questions read
+                // as options '0','1','2','3' and nothing could answer them.
+                if (control.matches?.('input[type="radio"], input[type="checkbox"]')) {
+                  const twinRx = '[role="radio"],[role="checkbox"],[role="switch"]';
+                  const prev = control.previousElementSibling;
+                  const siblings = [...(control.parentElement?.querySelectorAll(twinRx) || [])];
+                  const twin = prev?.matches?.(twinRx) ? prev : (siblings.length === 1 ? siblings[0] : null);
+                  if (twin && twin !== control) {
+                    const spoken = optionText(twin);
+                    if (spoken && spoken !== clean(twin.getAttribute('value'))) return spoken;
+                  }
+                }
+                return clean(control.value || control.innerText);
               };
 
               const semanticChoiceSelected = control => {
