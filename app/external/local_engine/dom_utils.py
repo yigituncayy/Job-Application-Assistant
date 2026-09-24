@@ -537,7 +537,21 @@ def _mailed_code_page(text: str) -> bool:
         lead = raw[max(0, match.start() - 140):match.start()]
         if _CODE_WORD_RE.search(lead) and _SENT_WORD_RE.search(lead):
             return True
+    # No address at all: SuccessFactors' "We've sent a one-time password to
+    # your email address" beside a Passcode box was read as 2FA and the run
+    # waited for a human while the passcode sat in the mailbox.
+    for sentence in re.split(r"[.!?\n]+", raw):
+        if (
+            _SENT_WORD_RE.search(sentence)
+            and (_CODE_WORD_RE.search(sentence) or _ONE_TIME_SECRET_RE.search(sentence))
+            and _MAIL_WORD_RE.search(sentence)
+        ):
+            return True
     return False
+
+
+_ONE_TIME_SECRET_RE = re.compile(r"one[\s-]?time\s+(?:password|passcode|pin)|\botp\b", re.I)
+_MAIL_WORD_RE = re.compile(r"\be[\s-]?mail|\bmailbox\b|\binbox\b|\be[\s-]?posta", re.I)
 
 
 #: "WE MAILED YOU A LINK" IS THE SAME WALL AS A CODE BOX.
