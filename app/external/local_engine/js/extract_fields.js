@@ -1772,6 +1772,45 @@
                 });
               }
 
+              // A SLIDER IS A QUESTION WITH NUMBERED ANSWERS. Teamtailor's
+              // "On a scale of 0 to 5, how familiar are you with ServiceNow?"
+              // is an opacity:0, 1px <input type=range> under a painted widget:
+              // no pass read it, it stayed on 0, and the form's own "You must
+              // select a value" waited behind Submit. Its rows are its steps.
+              for (const range of document.querySelectorAll('input[type="range"]')) {
+                if (handledControls.has(range) || !inSurface(range) || range.disabled) continue;
+                const host = range.closest('[data-controller],.question,[class*="question" i],.form-group,fieldset')
+                  || range.parentElement;
+                if (!host || !visible(host)) continue;
+                const min = Number(range.min || 0), max = Number(range.max || 100);
+                const step = Number(range.step) > 0 ? Number(range.step) : 1;
+                const count = Math.floor((max - min) / step + 1e-9) + 1;
+                if (!(count >= 2 && count <= 21)) continue;
+                handledControls.add(range);
+                const options = Array.from({length: count}, (_, i) => String(+(min + i * step).toFixed(4)));
+                const container = range.closest('.question,[class*="question" i],.form-group,fieldset') || host;
+                const label = labelFor(range, container);
+                // The page loads on a number; only a moved slider is an answer.
+                const moved = range.getAttribute('data-eaa-range-set') === '1'
+                  || String(range.value) !== String(range.defaultValue);
+                const rect = host.getBoundingClientRect();
+                const context = contextFor(container);
+                rows.push({
+                  key: keyFor(range),
+                  kind: 'select',
+                  label,
+                  options,
+                  required: requiredFor(range, label, container),
+                  value: moved ? String(range.value) : '',
+                  valid: true,
+                  error: errorFor(range, container),
+                  context_text: context,
+                  identity: identityFor(range, label, 'select', context, range.getAttribute('name') || ''),
+                  top: rect.top,
+                  dom_order: domOrderFor(range)
+                });
+              }
+
               for (const list of document.querySelectorAll('[role="listbox"]')) {
                 const wrap = list.parentElement;
                 if (!wrap || handledControls.has(wrap)) continue;

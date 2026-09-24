@@ -728,7 +728,12 @@ class AnswerEngine:
         # optional Address Line 2 and 3 as well as Line 1.
         if re.search(r"\baddress (?:line )?[23]\b", q):
             return None
+        # A tick box takes a state, never a fact: "Securitas can use my phone
+        # number for ... SMS." was offered 5301234566 on every pass.
+        choice_control = str(request.field_type or "").casefold() in {"checkbox", "checkbox_group", "radio"}
         for markers, key in profile_aliases:
+            if choice_control and key not in {"gender", "title"}:
+                continue
             # A profile alias names a fact, not a substring: German "ort"
             # must not match "portfolio" when the website fact is absent.
             if any(re.search(r"(?<!\w)" + re.escape(normalize_text(marker)) + r"(?!\w)", q) for marker in markers):
