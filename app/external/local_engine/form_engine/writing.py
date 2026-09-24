@@ -171,6 +171,8 @@ class FieldWriterMixin(FormEngineConstants):
         if field.kind == "checkbox":
             self._fill_checkbox(target, answer, field)
             return
+        if field.kind == "select" and self._fill_range(target, field, answer):
+            return
         if field.kind == "select":
             live_options = list(field.options or [])
             if not live_options:
@@ -270,6 +272,44 @@ class FieldWriterMixin(FormEngineConstants):
             self._fill_combobox(target, field, answer)
             return
         raise RuntimeError(f"Desteklenmeyen alan türü: {field.kind}")
+
+    def _fill_range(self, target: Locator, field: DetectedField, answer: str) -> bool:
+        """A slider is answered by its number, set the way a drag sets it.
+
+        Teamtailor's "On a scale of 0 to 5" is an invisible <input type=range>
+        under a painted widget; nothing extracted it, it stayed on 0 and the
+        form's own "You must select a value" was waiting behind Submit.
+        """
+        choice = find_option(answer, list(field.options or [])) or str(answer).strip()
+        match = re.search(r"-?\d+(?:[.,]\d+)?", str(choice))
+        if not match:
+            return False
+        try:
+            return bool(target.evaluate(
+                r"""(el, wanted) => {
+                  if (!(el.tagName === 'INPUT' && el.type === 'range')) return false;
+                  const n = Number(wanted);
+                  el.setAttribute('data-eaa-range-set', '1');
+                  // The painted slider's own API first: rangeslider-js repaints
+                  // the handle on a bare 'input' but only its onSlide callback
+                  // tells the page (Teamtailor showed 0 over a value of 3).
+                  if (el.rangeSlider && typeof el.rangeSlider.update === 'function') {
+                    el.rangeSlider.update({value: n}, true);
+                  } else if (el.noUiSlider && typeof el.noUiSlider.set === 'function') {
+                    el.noUiSlider.set(n);
+                  } else {
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    setter.call(el, wanted);
+                    el.dispatchEvent(new Event('input', {bubbles: true}));
+                    el.dispatchEvent(new Event('change', {bubbles: true}));
+                  }
+                  return String(el.value) === String(n);
+                }""",
+                match.group(0).replace(",", "."),
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_fill_range")
+            return False
 
     _CALENDAR_DAY_JS = r"""
         (control, day) => {
