@@ -634,7 +634,56 @@ class PhoneNumberMixin(FormEngineConstants):
             target, answer=choice, known_options=options, phone_dial=True,
         ) and self._await_dial_shows_turkey(field):
             return True
-        return self._await_dial_shows_turkey(field, 400)
+        if self._await_dial_shows_turkey(field, 400):
+            return True
+        return self._typeahead_dial_row(target, field, str(choice))
+
+    def _typeahead_dial_row(self, target, field, row: str) -> bool:
+        """Type the row's own name into a list that holds the focus, then Enter.
+
+        Recruitee's picker (hallo.eu) is a Downshift listbox of 240 countries
+        with only seven rows drawn and no search box: the focus goes to the
+        list itself. A row clicked after scrolling was clicked on a list that
+        Downshift had scrolled back to its highlighted item, and the country
+        ended as "Cuba". Typing "Turkije" is the list's own typeahead; Enter
+        commits the highlighted row -- which is exactly how a person does it.
+        """
+        try:
+            target.click(timeout=3_000)
+            self.page.wait_for_function(
+                """() => { const a = document.activeElement;
+                  return !!a && (a.getAttribute('role') === 'listbox'
+                    || !!a.closest?.('[role="listbox"]')); }""",
+                timeout=800, polling="raf",
+            )
+        except Exception as _obs_exc:  # noqa: BLE001 - not a focus-owning list
+            obs.swallowed(_obs_exc, "_typeahead_dial_row.focus")
+            try:
+                self.page.keyboard.press("Escape")
+            except Exception as _obs_exc2:  # noqa: BLE001
+                obs.swallowed(_obs_exc2, "_typeahead_dial_row.escape")
+            return False
+        try:
+            self.page.keyboard.type(row, delay=40)
+            highlighted = str(self.page.evaluate(
+                """() => { const l = document.activeElement?.closest?.('[role="listbox"]')
+                    || document.activeElement;
+                  const id = l?.getAttribute?.('aria-activedescendant');
+                  const a = id && document.getElementById(id);
+                  return a ? a.innerText : ''; }"""
+            ) or "")
+            if normalize_text(highlighted) != normalize_text(row):
+                self.page.keyboard.press("Escape")
+                return False
+            self.page.keyboard.press("Enter")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_typeahead_dial_row.type")
+            return False
+        if self._await_dial_shows_turkey(field):
+            print(f"      ✓ Phone dial country: listede yazarak seçildi ({row})")
+            obs.event("phone.dial_typeahead", row=row[:60])
+            return True
+        return False
 
     def _await_dial_shows_turkey(self, field, budget_ms: int = 1400) -> bool:
         """Give the picker a moment to show what was just clicked.
@@ -1665,10 +1714,16 @@ class PhoneNumberMixin(FormEngineConstants):
         # test still said split, which wrote a bare "5301234566" to a Dutch
         # employer. A placeholder or pattern that starts with "+" is the page
         # telling us which of the two formats it takes.
+        # A BOX THAT ALREADY HOLDS "+CC" IS AN INTERNATIONAL INPUT. Recruitee
+        # (react-phone-number-input, hallo.eu) keeps the dial code inside the
+        # text: a bare "5301234566" was read as "+53 7..." and the country
+        # flipped to Cuba, which wiped the number, which re-picked Turkije --
+        # three rounds per form.
         wants_international = (
             str(state.get("placeholder") or "").strip().startswith("+")
             or pattern.lstrip("^").startswith(r"\+")
             or pattern.lstrip("^").startswith("+")
+            or str(state.get("value") or "").strip().startswith("+")
         )
         if wants_international:
             ordered = [international, international_digits, local_zero]
