@@ -47,6 +47,8 @@ def main() -> None:
         help="Run only the adapter's own per-step work (Workday My Information / "
              "My Experience, join screens) on this page, then stop.",
     )
+    parser.add_argument("--docs", action="store_true",
+                        help="Only run the documents-first pass (CV, cover letter, photo).")
     parser.add_argument("--gate", action="store_true",
                         help="Only run the read-only submit gate on the page as it is.")
     parser.add_argument("--profile", action="store_true",
@@ -242,6 +244,13 @@ def main() -> None:
 
                 form.fill_field = fill_field_with_shot
 
+            if args.docs:
+                if args.profile:
+                    from tools import pw_profile
+                    pw_profile.install(); pw_profile.reset(); pw_profile.stamp_stdout()
+                form.extract_fields()
+                print("[DOCS-FILES]", form.files.resume, getattr(form.files, "cover_letter_file", None), getattr(form, "_documents_first_done", None), flush=True)
+                print("[DOCS]", form.documents_first_pass(), flush=True)
             if args.gate:
                 form.extract_fields()
                 print("[GATE]", form.hard_required_dom_issues(), flush=True)

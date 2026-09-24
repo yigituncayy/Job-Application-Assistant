@@ -198,10 +198,14 @@ class FileUploadMixin(FormEngineConstants):
                       const dot=wanted.lastIndexOf('.');
                       const stem=dot>0 ? wanted.slice(0,dot) : wanted;
                       const ext=dot>0 ? wanted.slice(dot) : '';
+                      // A TRUNCATED NAME IS ONE TOKEN ("yigit_tunc...ucture.pdf"),
+                      // not a head and a tail anywhere on the page: the CV's
+                      // "yigit_" and the advert's "Infrastructure" read as the
+                      // cover letter already uploaded, so it never was (KUKA).
                       if(stem.length>=10){
+                        const esc=v=>v.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
                         const prefix=stem.slice(0,6), suffix=stem.slice(-6);
-                        if(body.includes(prefix) && body.includes(suffix)
-                           && (!ext || body.includes(ext))) return true;
+                        if(new RegExp(esc(prefix)+'[^\\s]{0,60}?'+esc(suffix)+esc(ext)).test(body)) return true;
                       }
                       return false;
                     }

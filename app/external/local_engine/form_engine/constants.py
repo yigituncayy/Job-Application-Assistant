@@ -438,7 +438,7 @@ class FormEngineConstants:
     #: rows -- "No options", "Keine Ergebnisse" -- are the answer).
     _DROPDOWN_PENDING_ROW_RX = re.compile(
         r"^(loading|searching|please wait|working|type to search|start typing|"
-        r"aranyor|araniyor|yukleniyor|laden|suche|chargement|cargando|caricamento)",
+        r"aranyor|araniyor|yukleniyor|laden|suche|chargement|cargando|caricamento)\b",
         re.I,
     )
     #: How long an own-popup "no results" must hold before the wait ends.

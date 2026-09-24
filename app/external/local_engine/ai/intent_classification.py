@@ -157,6 +157,17 @@ def _classify_intent(
         if looks_like_dial_option_list(options):
             return "PHONE_COUNTRY_CODE"
 
+    # A LIST OF CURRENCY CODES IS THE SALARY'S CURRENCY. SuccessFactors
+    # (KUKA) labels it just "Currency" beside "Expected Gross Salary": read
+    # as unknown, a model picked TRY for a role in Dortmund. The rows decide.
+    if options and _currency_code_list(options):
+        return "SALARY_CURRENCY"
+    if own.strip(" :*.-") in {
+        "pay type", "salary type", "pay period", "salary period", "pay basis",
+        "salary basis", "gehaltsart", "lohnart", "zeitraum",
+    }:
+        return "SALARY_FREQUENCY"
+
     # A LABEL THAT SAYS NOTHING LETS ITS ROWS SPEAK.
     #
     # A UKG form puts the whole disability statement in a heading and labels
@@ -697,6 +708,8 @@ def _classify_intent(
         "where did you hear about", "how did you learn of",
         "how did you learn about", "how did you come across",
         "how did you find us", "how did you find out about", "where did you find",
+        # SuccessFactors/KUKA: "How did you become aware of this position?"
+        "become aware of this", "became aware of this", "how did you become aware",
         "comment avez-vous entendu", "comment avez-vous connu",
         "como nos conociste", "donde encontraste esta oferta",
         "hoe heb je ons gevonden", "hoe hoorde je over",
@@ -1000,3 +1013,27 @@ def open_question(question: str) -> bool:
         "cual", "cuales", "como", "por",
         "hangi", "nasil", "neden", "ne",
     }
+
+
+_ISO_CURRENCIES = frozenset({
+    "AED", "AUD", "BGN", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP",
+    "HKD", "HUF", "IDR", "ILS", "INR", "JPY", "KRW", "MXN", "MYR", "NOK", "NZD",
+    "PHP", "PLN", "RON", "RSD", "RUB", "SAR", "SEK", "SGD", "THB", "TRY", "TWD",
+    "UAH", "USD", "VND", "ZAR",
+})
+
+
+def _currency_code_list(options) -> bool:
+    """Rows that are (mostly) ISO currency codes: 'EUR', 'EUR - Euro', 'Euro (EUR)'."""
+    import re as _re
+
+    rows = [str(x or "").strip() for x in options if str(x or "").strip()]
+    if len(rows) < 4:
+        return False
+    hits = sum(
+        1 for row in rows
+        # "EUR 40,000 - 50,000" is a salary band, not a currency row.
+        if not _re.search(r"\d", row) and len(row) <= 40
+        and any(code in _ISO_CURRENCIES for code in _re.findall(r"\b[A-Z]{3}\b", row))
+    )
+    return hits >= 4 and hits >= 0.6 * len(rows)
