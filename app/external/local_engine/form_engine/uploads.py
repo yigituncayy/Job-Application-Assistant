@@ -1424,6 +1424,13 @@ class FileUploadMixin(FormEngineConstants):
                 )
                 slot = nearby
 
+        if slot in ("", "generic") and self._document_category_list_offers_cv(field):
+            # ONE INPUT, A LIST OF DOCUMENT KINDS BESIDE IT: the CV goes first.
+            # hr-manager's only real upload is "Select File" next to a
+            # <select> of CV / Cover letter / Picture / Other documents; read
+            # as generic, the CV was never attached.
+            slot = "resume"
+
         page_slot = self._page_document_slot()
         if page_slot in ("", "resume") or page_slot == slot:
             return slot
@@ -1437,6 +1444,55 @@ class FileUploadMixin(FormEngineConstants):
                 used=resolved,
             )
         return resolved
+
+    def _is_document_category_select(self, field: DetectedField) -> bool:
+        """A <select> of document kinds sitting beside an upload input."""
+        options = [normalize_text(str(o)) for o in list(field.options or [])]
+        kinds = [o for o in options if re.search(
+            r"\b(cv|resume|cover letter|letter|documents?|picture|photo|diploma|certificates?)\b", o
+        )]
+        if len(kinds) < 2 or not field.key:
+            return False
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            return bool(target.count() and target.evaluate(
+                """el => { let box = el.parentElement;
+                  for (let d = 0; box && d < 3; d += 1, box = box.parentElement) {
+                    if (box.querySelector('input[type="file"]')) return true;
+                  }
+                  return false; }"""
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_is_document_category_select")
+            return False
+
+    def _document_category_list_offers_cv(self, field: DetectedField) -> bool:
+        """Does a document-type <select> next to this input list the CV?"""
+        if not field.key:
+            return False
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return False
+            return bool(target.evaluate(
+                r"""
+                el => {
+                  const norm = v => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+                  let box = el.parentElement, select = null;
+                  for (let d = 0; box && d < 3 && !select; d += 1, box = box.parentElement) {
+                    const lists = [...box.querySelectorAll('select')];
+                    if (lists.length === 1) select = lists[0];
+                  }
+                  if (!select) return false;
+                  const rows = [...select.options].map(o => norm(o.text));
+                  const kinds = rows.filter(t => /\b(cv|resume|cover|letter|document|picture|photo|diploma|certificate)\b/.test(t));
+                  return kinds.length >= 2 && rows.some(t => /^(cv|resume|curriculum vitae|lebenslauf)\b/.test(t));
+                }
+                """
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_document_category_list_offers_cv")
+            return False
 
     @staticmethod
     def _file_slot_from_label(field: DetectedField) -> str:
@@ -1512,6 +1568,11 @@ class FileUploadMixin(FormEngineConstants):
             "transcript", "portfolio sample", "zeugnis",
         )
 
+        # A video recorder's input is not a document slot. hr-manager's
+        # recorder hides three nameless file inputs (accept=video/*); named
+        # "CV / Resume" by the fallback they took 61 refused CV uploads.
+        if re.search(r"(^|\s)(video|videos|recording|camcorder|webcam)(\s|$)", label):
+            return "blocked"
         if contains(label, resume_tokens):
             return "resume"
         if contains(label, cover_tokens):
@@ -1769,6 +1830,14 @@ class FileUploadMixin(FormEngineConstants):
         # Only PDF is worth synthesising: it is the one format every ATS takes
         # and the one this renderer can produce faithfully.
         if not self._file_allowed_by_accept(Path("letter.pdf"), accept):
+            refused = getattr(self, "_upload_format_refused", None)
+            if not isinstance(refused, set):
+                refused = set()
+                self._upload_format_refused = refused
+            refusal = (str(field.key or ""), accept)
+            if refusal in refused:
+                return None
+            refused.add(refusal)
             print(
                 f"      [UPLOAD-FORMAT] {str(field.label)[:40]}: accept={accept} "
                 f"kabul etmiyor, PDF de kabul edilmiyor -> dosya gonderilmedi"

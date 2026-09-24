@@ -202,6 +202,19 @@
                 if (!applicationRoot || !applicationRoot.closest?.('header,nav,[role="banner"],[role="navigation"]')) {
                   if (node.closest?.('header,nav,[role="banner"],[role="navigation"],[role="search"]')) return true;
                 }
+                // A LOGIN BOX INSIDE THE APPLICATION'S OWN <form>. hr-manager
+                // (ASP.NET: one form per page) puts "Log in here if you
+                // previously applied" -- email, password, "Log in" -- above
+                // the application; the stored password was typed into it.
+                // A small box with a password and its own sign-in button,
+                // smaller than the application, is not part of it.
+                for (let box = node.parentElement, d = 0; box && d < 4; box = box.parentElement, d += 1) {
+                  if (applicationRoot && box.contains(applicationRoot)) break;
+                  const inBox = [...box.querySelectorAll(controlSelector)].filter(rawVisible);
+                  if (inBox.length > 3) break;
+                  if (box.querySelector('input[type="password"]') && !box.querySelector('input[type="file"]')
+                      && signsIn(box)) return true;
+                }
                 if (node.matches?.('input[type="checkbox"],input[type="radio"]') && !node.name
                     && !node.closest?.('form,[role="form"]')
                     && (node.parentElement === document.body
@@ -512,6 +525,13 @@
                 // certificate zones both read "CV / Resume" and both got the
                 // CV. The owning zone, found through the instance, names it.
                 if (node.matches?.('input[type="file"]')) {
+                  const acceptList = String(node.getAttribute('accept') || '').toLowerCase()
+                    .split(',').map(v => v.trim().split(';')[0]).filter(Boolean);
+                  const recorderHint = `${node.className || ''} ${node.id || ''} ${node.getAttribute('name') || ''}`;
+                  if ((acceptList.length && acceptList.every(v => v.startsWith('video/')))
+                      || /video|recorder|camcorder|webcam/i.test(recorderHint)) {
+                    return 'Video recording';
+                  }
                   const zones = [
                     ...(window.Dropzone?.instances || []).map(z => z.element),
                     ...document.querySelectorAll('.dropzone, .dz-clickable'),

@@ -533,6 +533,29 @@ class PhoneNumberMixin(FormEngineConstants):
             const option = el.options ? el.options[el.selectedIndex] : null;
             return Boolean(option && good(option.text || option.value, option.value));
           }
+          // A painted box over a hidden <select> (dselect, select2, chosen,
+          // bootstrap-select): the select is what the form posts.
+          {
+            const hidden = s => { const cs = getComputedStyle(s), r = s.getBoundingClientRect();
+              return cs.display === 'none' || cs.visibility === 'hidden' || r.width < 3 || r.height < 3
+                || /select2-hidden-accessible|bs-select-hidden/.test(s.className || ''); };
+            const known = el.closest && el.closest('.select2-container,.chosen-container,.dselect-wrapper,.bootstrap-select,.nice-select,.ts-wrapper,.selectize-control,.choices');
+            const host = known || el.parentElement;
+            let mirror = null;
+            for (let p = host && host.previousElementSibling, i = 0; !mirror && p && i < 3; i++, p = p.previousElementSibling) {
+              if (p.tagName === 'SELECT' && (known || hidden(p))) mirror = p;
+            }
+            if (!mirror && host) {
+              const marked = [...(host.parentElement ? host.parentElement.querySelectorAll('select[data-eaa-aux-select="surrogate-backed"]') : [])];
+              if (marked.length === 1) mirror = marked[0];
+            }
+            if (mirror) {
+              const option = mirror.options ? mirror.options[mirror.selectedIndex] : null;
+              if (option && String(option.value || '').trim()) {
+                return Boolean(good(option.text || option.value, option.value));
+              }
+            }
+          }
           // A REACT-SELECT KEEPS ITS ANSWER BESIDE THE INPUT, NOT IN IT.
           // The chosen row is rendered as a sibling node, so the control's own
           // text is always empty. Read the small value container around it,

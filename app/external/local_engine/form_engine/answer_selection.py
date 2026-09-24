@@ -261,6 +261,14 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     chosen_from_ai = False
     chosen_meta: dict[str, Any] = {"source": "UNKNOWN", "intent": ""}
 
+    # THE DOCUMENT-TYPE LIST OF AN UPLOAD IS NOT A QUESTION. The upload writer
+    # sets it before the file (_choose_document_category); answered again here
+    # hr-manager's list was switched to "Other documents" after the CV.
+    if field.kind in {"select", "combobox"} and engine._is_document_category_select(field):
+        ignored_optional.add(field.fingerprint)
+        engine._mark_deliberate_blank(field)
+        return None
+
     # A one-time code comes from the mailbox (account_flow), never from the
     # profile, a policy or a model: an invented code is a failed login on the
     # applicant's real account. The checkpoint routes to the mail reader.

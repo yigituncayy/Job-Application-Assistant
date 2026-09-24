@@ -141,9 +141,20 @@ class FieldWriterMixin(FormEngineConstants):
                 raise RuntimeError(
                     f"Dosya türü bu upload alanı tarafından kabul edilmiyor: {path.name}; accept={accept}"
                 )
+            self._choose_document_category(target, field)
             target.set_input_files(str(path))
             if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
                 self._finish_image_crop()
+            return
+        # A PAINTED BOX OVER A HIDDEN <select>: THE SELECT IS THE ANSWER.
+        # hr-manager's phone prefix is a dselect button over a display:none
+        # CountryCodeList; clicking "Turkey[+90]" in the painted list never
+        # reached the select the form posts, so the prefix stayed empty.
+        if (
+            field.kind == "combobox"
+            and not getattr(field, "multiple", False)
+            and self._write_backing_select(target, answer)
+        ):
             return
         # SEVERAL ANSWERS, ONE CHIP EACH (multi_select.py). Routed by the
         # control's shape before any single-choice path can clear its chips.
@@ -586,6 +597,114 @@ class FieldWriterMixin(FormEngineConstants):
         self._scope.evaluate("() => new Promise(resolve => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(true), 100); })")
         if widget_typed and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
             self._retype_date_in_local_order(target, value)
+
+    _BACKING_SELECT_JS = r"""
+    (el, pick) => {
+      const hidden=s=>{const cs=getComputedStyle(s),r=s.getBoundingClientRect();return cs.display==='none'||cs.visibility==='hidden'||r.width<3||r.height<3||/select2-hidden-accessible|bs-select-hidden/.test(s.className||'');};
+      const known=el.closest?.('.select2-container,.chosen-container,.dselect-wrapper,.bootstrap-select,.nice-select,.ts-wrapper,.selectize-control,.choices');
+      const host=known||el.parentElement;
+      if(!host) return null;
+      let select=null;
+      const inner=host.querySelector?.('select');
+      if(inner&&inner!==el&&hidden(inner)) select=inner;
+      for(let p=host.previousElementSibling,i=0;!select&&p&&i<3;i++,p=p.previousElementSibling){
+        if(p.tagName==='SELECT'&&(known||hidden(p))) select=p;
+      }
+      if(!select){
+        const marked=[...(host.parentElement?.querySelectorAll('select[data-eaa-aux-select="surrogate-backed"]')||[])];
+        if(marked.length===1) select=marked[0];
+      }
+      if(!select) return null;
+      const texts=[...select.options].map(o=>String(o.text||'').trim());
+      if(pick===null) return {texts};
+      const index=texts.indexOf(pick);
+      if(index<0) return {texts, ok:false};
+      if(select.selectedIndex!==index){
+        select.selectedIndex=index;
+        select.dispatchEvent(new Event('input',{bubbles:true}));
+        select.dispatchEvent(new Event('change',{bubbles:true}));
+        try{ if(window.jQuery) window.jQuery(select).trigger('change'); }catch(_){}
+      }
+      return {texts, ok:select.selectedIndex===index, value:select.value};
+    }
+    """
+
+    def _write_backing_select(self, target: Locator, answer: str) -> bool:
+        """Choose the row in the hidden native <select> a painted box mirrors."""
+        try:
+            probe = target.evaluate(self._BACKING_SELECT_JS, None)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_write_backing_select.probe")
+            return False
+        if not probe:
+            return False
+        texts = [t for t in list(probe.get("texts") or []) if str(t).strip()]
+        choice = find_option(str(answer or ""), texts)
+        if choice is None:
+            return False
+        try:
+            result = target.evaluate(self._BACKING_SELECT_JS, choice)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_write_backing_select.write")
+            return False
+        if result and result.get("ok"):
+            print(f"      [SELECT-MIRROR] gizli select'e yazıldı: {choice}")
+            return True
+        return False
+
+    def _choose_document_category(self, target: Locator, field: DetectedField) -> None:
+        """Set the "document type" list beside an upload input, before the file.
+
+        hr-manager uploads the moment a file is chosen (onchange), filed under
+        whatever the <select> in the same cell says -- "Select" by default.
+        The category has to name the slot first: CV for the CV, Cover letter
+        for the letter. A list whose rows are not document kinds is left alone.
+        """
+        try:
+            slot = self._file_slot(field)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_choose_document_category.slot")
+            return
+        wanted = {
+            "resume": ("cv", "resume", "curriculum vitae", "lebenslauf", "ozgecmis"),
+            "cover": ("cover letter", "motivation letter", "anschreiben", "application letter",
+                      "ansogning", "sollicitatiebrief"),
+            "photo": ("picture", "photo", "foto", "bild"),
+        }.get(slot)
+        if not wanted:
+            return
+        try:
+            chosen = target.evaluate(
+                r"""
+                (el, wanted) => {
+                  const norm = v => String(v || '').toLowerCase().normalize('NFKD')
+                    .replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
+                  let box = el.parentElement, select = null;
+                  for (let d = 0; box && d < 3 && !select; d += 1, box = box.parentElement) {
+                    const lists = [...box.querySelectorAll('select')];
+                    if (lists.length === 1) select = lists[0];
+                  }
+                  if (!select) return '';
+                  const rows = [...select.options].map(o => ({o, t: norm(o.text)}));
+                  const docWords = /\b(cv|resume|cover|letter|document|picture|photo|diploma|certificate|other)\b/;
+                  if (rows.filter(r => docWords.test(r.t)).length < 2) return '';
+                  const hit = rows.find(r => wanted.some(w => r.t === w || r.t.startsWith(w + ' ') || r.t.includes(w)));
+                  if (!hit) return '';
+                  if (select.value !== hit.o.value) {
+                    select.value = hit.o.value;
+                    select.dispatchEvent(new Event('input', {bubbles: true}));
+                    select.dispatchEvent(new Event('change', {bubbles: true}));
+                  }
+                  return hit.o.text;
+                }
+                """,
+                list(wanted),
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_choose_document_category")
+            return
+        if chosen:
+            print(f"      [UPLOAD] belge türü seçildi: {chosen}")
 
     _DATE_WIDGET_API_JS = r"""
     (el, ymd) => {
