@@ -368,6 +368,19 @@ class FieldStateMixin(FormEngineConstants):
                       || clone?.innerText || clone?.textContent || ''
                     );
                     if(spoken) return spoken;
+                    // Radix/shadcn bubble input: an unlabeled hidden native
+                    // radio/checkbox speaks through the role=radio button
+                    // beside it (extract_fields.js optionText).
+                    if(el.matches?.('input[type="radio"],input[type="checkbox"]')){
+                      const rx='[role="radio"],[role="checkbox"],[role="switch"]';
+                      const prev=el.previousElementSibling;
+                      const sibs=[...(el.parentElement?.querySelectorAll(rx)||[])];
+                      const twin=prev?.matches?.(rx)?prev:(sibs.length===1?sibs[0]:null);
+                      if(twin&&twin!==el){
+                        const said=optionText(twin);
+                        if(said&&said!==clean(twin.getAttribute('value'))) return said;
+                      }
+                    }
                     // AN OPAQUE VALUE IS TRANSPORT, NOT AN ANSWER.
                     //
                     // Infoniqa's Sex radios carry
@@ -429,7 +442,11 @@ class FieldStateMixin(FormEngineConstants):
                       if(checked) push(optionText(checked));
                     }else if(node.checked){ push(optionText(node)); }
                   }else if(type==='checkbox'){
-                    if(node.checked) push('Yes');
+                    const rx='[role="checkbox"],[role="switch"]';
+                    const prev=node.previousElementSibling;
+                    const sibs=[...(node.parentElement?.querySelectorAll(rx)||[])];
+                    const twin=prev?.matches?.(rx)?prev:(sibs.length===1?sibs[0]:null);
+                    if(twin ? twin.getAttribute('aria-checked')==='true' : node.checked) push('Yes');
                   }else if(kind==='combobox' || role==='combobox' || node.getAttribute?.('aria-haspopup')==='listbox'){
                     const ownedIds=clean(`${node.getAttribute?.('aria-controls')||''} ${node.getAttribute?.('aria-owns')||''}`).split(' ').filter(Boolean);
                     const roots=ownedIds.map(id=>document.getElementById(id)).filter(Boolean);

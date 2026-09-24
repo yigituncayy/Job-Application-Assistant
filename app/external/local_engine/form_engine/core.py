@@ -122,7 +122,7 @@ class FormEngineCore(FormEngineConstants):
         self._answer_guard_repairs: dict[str, int] = {}
         #: Answers ANSWER-GUARD dropped; the ordered pass writes them again
         #: instead of asking the model a second time.
-        self._guard_dropped_answers: dict[str, str] = {}
+        self._guard_dropped_answers: dict[str, tuple[str, str]] = {}
         #: Receipts whose value holds and only the page's aria-invalid is stale.
         self._guard_stale_invalid_ok: dict[str, str] = {}
         #: Accepted writes the page later reverted, per operation. Never reset
@@ -394,9 +394,18 @@ class FormEngineCore(FormEngineConstants):
         ):
             return f"numeric:{intent}:{stable_hash(normalize_text(field.label)[:180])}"
         own_hint = normalize_text(field.label)
-        if field.kind == "tel" or any(token in own_hint for token in (
-            "phone", "mobile", "telephone", "telefon", "telefono", "teléfono"
-        )):
+        # A SENTENCE THAT MENTIONS A PHONE IS NOT THE PHONE. eRecruiter's
+        # consent box lists "numer telefonu" among the data it covers; it
+        # took the phone's receipt key and was offered the phone number. A
+        # tick box, a choice or a paragraph is never the number itself.
+        named_phone = (
+            str(field.kind or "") not in {"checkbox", "radio", "checkbox_group", "textarea", "file"}
+            and len(own_hint) <= 80
+            and any(token in own_hint for token in (
+                "phone", "mobile", "telephone", "telefon", "telefono", "teléfono"
+            ))
+        )
+        if field.kind == "tel" or named_phone:
             return f"phone:{self._phone_part_role(field)}"
         # fingerprint is now deliberately rerender-stable.  The old
         # operation key mixed in context_text/options, both of which mutate

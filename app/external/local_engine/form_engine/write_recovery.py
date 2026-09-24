@@ -120,7 +120,7 @@ class WriteRecoveryMixin(FormEngineConstants):
                     continue
             # A select/radio/combobox cannot be forced safely. Drop the receipt
             # so the ordered pass answers it again through its own widget path.
-            self._guard_dropped_answers[key] = str(expected)
+            self._guard_dropped_answers[key] = (kind, str(expected))
             completed.pop(key, None)
             self._deferred_operations.discard(key)
             print(

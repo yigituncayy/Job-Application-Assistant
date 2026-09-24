@@ -808,7 +808,7 @@ def _classify_intent(
     )):
         return "WEEKEND_WORK"
 
-    if _contains_any(text, ("willing to travel", "ready to travel", "able to travel", "open to travel",
+    if _contains_any(text, ("willing to travel", "ready to travel", "able to travel", "available to travel", "open to travel",
         "travel requirement", "business travel", "travel willingness",
         "much are you ready to travel", "reisebereitschaft", "seyahat engeli",
         "seyahat edebilir")):

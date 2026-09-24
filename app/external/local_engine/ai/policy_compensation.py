@@ -1,14 +1,18 @@
 """Deterministic compensation answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+import re
+
 from app.country_pay import COUNTRY_ANNUAL_SALARY as _LOW_SALARY_ANNUAL
 from app.country_pay import annual_for as _annual_for_role
 from app.country_pay import convert as _convert_currency
+from app.country_pay import monthly_from_annual as _monthly_from_annual
 from app.country_pay import currency_in_question as _currency_in_question
 from app.country_pay import round_for_period as _round_for_period
 from .option_matching import (
     _match_any,
     _role_country_hint,
+    _salary_option_ceiling,
     _salary_period_amount,
     _salary_range_option,
 )
@@ -16,6 +20,11 @@ from .semantic_base import (
     normalize_text,
 )
 from .policy_support import UNHANDLED
+
+_CONTRACTOR_RX = re.compile(
+    r"(?<!\w)(b2b|contractor|contract rate|freelanc\w*|self employed|zzp|"
+    r"freiberuf\w*|autonomo|serbest calisan|day rate)"
+)
 
 
 def resolve(
@@ -56,7 +65,21 @@ def resolve(
                 return None
             annual, currency = _round_for_period(converted, wanted, "annual"), wanted
 
+        # A CONTRACTOR RATE IS NOT A SALARY. B2B / freelance pay carries the
+        # social costs an employer would otherwise pay, so the same person asks
+        # more: eRecruiter's "B2B (stawka godzinowa netto)" got the employee
+        # hourly (117000/2080 = 56 zl/h), the lowest row on the list.
+        if _CONTRACTOR_RX.search(normalize_text(question)):
+            annual = int(annual * 1.25)
         amount, period = _salary_period_amount(annual, currency, question)
+        # THE ROWS SAY THE PERIOD WHEN THE QUESTION DOES NOT. "UoP brutto"
+        # offered 6 000 - 25 000 PLN bands, monthly figures, and the annual
+        # 117000 picked "above 25 000". A list whose largest row is under a
+        # quarter of the annual ask is priced per month.
+        if options and period == "annual":
+            ceiling = _salary_option_ceiling(options)
+            if ceiling and annual > 4 * ceiling:
+                amount, period = _monthly_from_annual(annual, currency), "monthly"
         if options:
             choice = _salary_range_option(options, amount)
             if choice:

@@ -1137,7 +1137,7 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
     if any(token in q for token in (
         "hourly", "per hour", "an hour", "hour rate", "hourly rate",
         "stundenlohn", "pro stunde", "stundlich", "stündlich", "par heure",
-        "all ora", "por hora", "saatlik", "per uur",
+        "all ora", "por hora", "saatlik", "per uur", "godzin",
     )):
         return _hourly_from_annual(annual, currency), "hourly"
     if any(token in q for token in (
@@ -1157,8 +1157,24 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
     return int(annual), "annual"
 
 
+def _salary_option_ceiling(options: list[str]) -> int:
+    """The largest amount any salary row names, 0 when none names one."""
+    rows = _salary_option_rows(options)
+    return max((high for _low, high, _text in rows), default=0)
+
+
 def _salary_range_option(options: list[str], amount: int) -> str | None:
     """Select the lowest sensible salary band containing/nearest the target."""
+    rows = _salary_option_rows(options)
+    if not rows:
+        return None
+    containing = [row for row in rows if row[0] <= amount <= row[1]]
+    if containing:
+        return sorted(containing, key=lambda row: (row[0], row[1]))[0][2]
+    return min(rows, key=lambda row: (abs(row[0] - amount), row[0]))[2]
+
+
+def _salary_option_rows(options: list[str]) -> list[tuple[int, int, str]]:
     rows: list[tuple[int, int, str]] = []
     for option in options:
         tokens = re.findall(r"\d[\d\s.,]*(?:k)?", str(option), flags=re.I)
@@ -1179,12 +1195,7 @@ def _salary_range_option(options: list[str], amount: int) -> str | None:
             continue
         low, high = min(values), max(values)
         rows.append((low, high, str(option)))
-    if not rows:
-        return None
-    containing = [row for row in rows if row[0] <= amount <= row[1]]
-    if containing:
-        return sorted(containing, key=lambda row: (row[0], row[1]))[0][2]
-    return min(rows, key=lambda row: (abs(row[0] - amount), row[0]))[2]
+    return rows
 
 
 def _options_are_boolean(options) -> bool:
