@@ -272,6 +272,30 @@ class LocalFallbackProcessor:
         if page is not None:
             self._current_page = page
 
+    def _goto_live(self, page, url: str) -> None:
+        """Navigate, and call a page that has ARRIVED a page.
+
+        ``goto(domcontentloaded, 7 s)`` failed OKQ8's jobylon posting outright
+        (LOCAL_FAILED, no retry) while the page was on its way: one slow
+        script held DOMContentLoaded past the cap. The cap existed so Ctrl+C
+        and hot-skip are not dead for a minute. So: wait only for the
+        response to COMMIT, then wait for the DOM in one-second slices that
+        honour skip/pause, up to the configured navigation budget. A page
+        that committed but never finished parsing is still read as it is.
+        """
+        budget_ms = max(7_000, int(self.local_cfg.get("navigation_timeout_ms", 15_000)))
+        page.goto(url, wait_until="commit", timeout=budget_ms)
+        deadline = time.monotonic() + budget_ms / 1000.0
+        while time.monotonic() < deadline:
+            self._check_hot_skip()
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=1_000)
+                return
+            except Exception as exc:  # noqa: BLE001 - a slice ran out; look again
+                if "Timeout" not in type(exc).__name__ and "Timeout" not in str(exc):
+                    raise
+        print(f"[NAV] DOMContentLoaded {budget_ms} ms içinde gelmedi; sayfa olduğu haliyle okunuyor")
+
     def _check_hot_skip(self) -> int:
         """Poll current-job cancellation and cooperatively honor manual pause.
 
@@ -2291,17 +2315,8 @@ class LocalFallbackProcessor:
         page.set_default_timeout(min(int(self.local_cfg.get("action_timeout_ms", 12_000)), 3_000))
         try:
             if not supplied_page:
-                page.goto(
-                    final_url,
-                    wait_until="domcontentloaded",
-                    # 60s left Ctrl+C dead for a full minute on a slow ATS. A
-                    # bounded wait plus the watchdog keeps the worst case short;
-                    # genuinely slow pages still get the technical retry.
-                    timeout=min(
-                        int(self.local_cfg.get("navigation_timeout_ms", 15_000)),
-                        7_000,
-                    ),
-                )
+                # Commit, then the DOM in skip-aware slices (_goto_live).
+                self._goto_live(page, final_url)
             page.wait_for_timeout(250)
             job.external_url = page.url
 
@@ -2566,11 +2581,7 @@ class LocalFallbackProcessor:
                                 and (current_host != target_host or "linkedin.com" in current_host)
                             ):
                                 self._check_hot_skip()
-                                page.goto(
-                                    new_url,
-                                    wait_until="domcontentloaded",
-                                    timeout=min(int(self.local_cfg.get("navigation_timeout_ms", 15_000)), 7_000),
-                                )
+                                self._goto_live(page, new_url)
                                 page.wait_for_timeout(500)
                                 self._check_hot_skip()
                             technical_attempt = 0
