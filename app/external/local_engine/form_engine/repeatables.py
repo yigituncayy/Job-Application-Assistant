@@ -263,7 +263,15 @@ class RepeatableSectionMixin(FormEngineConstants):
             if row_index >= len(desired):
                 return None
             language = desired[row_index][0]
+            if not field.options and field.kind == "combobox":
+                typed = self._typed_rows(field, language)
+                picked = self._pick_language_option(language, typed) if typed else None
+                if picked:
+                    return picked
             if field.options:
+                picked = self._pick_language_option(language, list(field.options))
+                if picked:
+                    return picked
                 for candidate in self._language_option_aliases(language):
                     choice = find_option(candidate, field.options)
                     if choice:
@@ -856,11 +864,16 @@ class RepeatableSectionMixin(FormEngineConstants):
             else:
                 try:
                     visible_fields = self.extract_fields()
+                    # The page's own editor counts, whatever the classifier
+                    # makes of its labels (repeat_rows._editor_kind).
                     open_education_editor = any(
-                        classify_intent(
-                            item.label, item.context_text,
-                            kind=item.kind, options=list(item.options or []),
-                        ).startswith("EDUCATION_HISTORY_")
+                        (
+                            classify_intent(
+                                item.label, item.context_text,
+                                kind=item.kind, options=list(item.options or []),
+                            ).startswith("EDUCATION_HISTORY_")
+                            or self._editor_kind(item) == "education"
+                        )
                         and not self._field_effectively_answered(item)
                         for item in visible_fields
                     )
@@ -929,13 +942,22 @@ class RepeatableSectionMixin(FormEngineConstants):
         if not profile_rows or work_attempt >= len(profile_rows):
             return False
         try:
+            # ORACLE'S "Employer Name" EDITOR WAS INVISIBLE HERE. The
+            # classifier did not call its labels work history, so the editor
+            # read as closed and "Add" was pressed again (rows 1/3, 2/3 opened
+            # empty). The page's own editor shape counts too.
             open_work_editor = any(
-                classify_intent(
-                    field.label, field.context_text,
-                    kind=field.kind, options=list(field.options or []),
-                ).startswith("WORK_HISTORY_")
+                (
+                    (
+                        classify_intent(
+                            field.label, field.context_text,
+                            kind=field.kind, options=list(field.options or []),
+                        ).startswith("WORK_HISTORY_")
+                        and (field.required or self._repeatable_work_history_answer(visible_fields, field) is not None)
+                    )
+                    or self._editor_kind(field) == "work_experience"
+                )
                 and not self._field_effectively_answered(field)
-                and (field.required or self._repeatable_work_history_answer(visible_fields, field) is not None)
                 for field in visible_fields
             )
             if open_work_editor:

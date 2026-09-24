@@ -431,6 +431,11 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 print(f"      [ROW] {field.label[:60]}: kayıtta karşılığı yok, boş bırakıldı")
                 return None
             if verdict == "answer" and row_value:
+                history_keys = getattr(engine, "_history_operation_keys", None)
+                if not isinstance(history_keys, set):
+                    history_keys = set()
+                    engine._history_operation_keys = history_keys
+                history_keys.add(engine._operation_key(field))
                 chosen = (field, str(row_value))
                 chosen_meta = {"source": "REPEAT_ROW_PROFILE", "intent": "HISTORY_ROW"}
                 print(f"      [ROW] {field.label[:60]}: {str(row_value)[:100]}")

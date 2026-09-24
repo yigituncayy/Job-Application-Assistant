@@ -354,6 +354,16 @@ class FormEngineCore(FormEngineConstants):
         rejection; all verification must continue against the new generation.
         Session receipts and answer attempts deliberately remain intact.
         """
+        # A NEW HISTORY ROW IS A NEW QUESTION WITH AN OLD NAME. Oracle opens
+        # one editor per "Add"; row 2's "Language" had row 1's label, found
+        # its receipt ("duplicate operation suppressed") and stayed empty.
+        if "opened" in str(reason) and ("row" in str(reason) or "section" in str(reason)):
+            for key in list(getattr(self, "_history_operation_keys", set()) or set()):
+                self._completed_operations.pop(key, None)
+                self._answer_guard_repairs.pop(key, None)
+                self._deferred_operations.discard(key)
+                self._guard_dropped_answers.pop(key, None)
+            self._history_operation_keys = set()
         # A rerender means the cached extraction describes nodes that no
         # longer exist; drop it so the next call re-reads the DOM.
         self._extract_cache = None
