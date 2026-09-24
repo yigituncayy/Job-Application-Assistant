@@ -359,6 +359,11 @@ def answer_claims_unheld_citizenship(
     # control itself labelled "Do you meet this requirement?". Context may
     # answer for it only when the question has that shape -- otherwise a
     # neighbouring citizenship question would veto an unrelated Yes.
+    # The shape must be the control's OWN: Personio's page-wide context held
+    # "(erforderlich)" markers and an EU-citizen option row, and vetoed the
+    # Ja on "Verfuegbar fuer mehr als 50% der Arbeitszeit in Muenchen?".
+    if not _contains_any(normalize_text(label), _CITIZENSHIP_CONFIRM_SHAPES):
+        return False
     both = f"{label} {str(context or '')[:600]}"
     context_required = required_citizenship_tokens(both)
     if not context_required or citizenship_meets_requirement(context_required, citizenship):
