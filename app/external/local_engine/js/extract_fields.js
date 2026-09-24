@@ -191,6 +191,22 @@
               const excludedRegion = node => {
                 if (!node) return true;
                 if (node.closest?.('footer,[role="contentinfo"]')) return true;
+                // SITE CHROME IS NOT THE APPLICATION. ALPLA's step 1 keeps its
+                // Dropzone input outside the form, the root fell back to
+                // <body>, and the header's CSS-hack toggles became fields:
+                // "corporate-menustate" was ticked as a privacy consent (label
+                // "Direkt zum Inhalt"), "Languages" was answered "Turkish",
+                // the menu overlay opened and swallowed "Nächster Schritt".
+                // Header/nav controls, and a nameless menu/search switch
+                // hanging off <body>, are never application answers.
+                if (!applicationRoot || !applicationRoot.closest?.('header,nav,[role="banner"],[role="navigation"]')) {
+                  if (node.closest?.('header,nav,[role="banner"],[role="navigation"],[role="search"]')) return true;
+                }
+                if (node.matches?.('input[type="checkbox"],input[type="radio"]') && !node.name
+                    && !node.closest?.('form,[role="form"]')
+                    && (node.parentElement === document.body
+                        || /(menu|nav|search|drawer|burger|hamburger|sidebar|offcanvas|mobile)[-_]?(state|toggle|trigger|open|switch)?/i
+                          .test(`${node.id || ''} ${node.className || ''}`))) return true;
                 let owner=node.closest?.('form,[role="form"],[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
                 // An owner that ENCLOSES the chosen root is the page's
                 // wrapper, not a separate region. Salesforce Visualforce
@@ -490,6 +506,26 @@
               };
 
               const labelFor = (node, container) => {
+                // A DROPZONE INPUT LIVES AT THE END OF <body>. Dropzone.js
+                // appends its hidden <input type=file> outside the form, so
+                // nothing around it names the slot: ALPLA's cover-letter and
+                // certificate zones both read "CV / Resume" and both got the
+                // CV. The owning zone, found through the instance, names it.
+                if (node.matches?.('input[type="file"]')) {
+                  const zones = [
+                    ...(window.Dropzone?.instances || []).map(z => z.element),
+                    ...document.querySelectorAll('.dropzone, .dz-clickable'),
+                  ];
+                  const zone = zones.find(el => el?.dropzone?.hiddenFileInput === node)
+                    || (window.Dropzone?.instances || []).find(z => z.hiddenFileInput === node)?.element;
+                  if (zone) {
+                    const named = clean(zone.getAttribute('aria-label'))
+                      || clean(zone.previousElementSibling?.innerText)
+                      || clean(zone.closest('label, fieldset')?.querySelector('label, legend')?.innerText)
+                      || clean(zone.id);
+                    if (named && named.length <= 80) return named;
+                  }
+                }
                 if (node.id) {
                   const direct = document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
                   const directOwn = Boolean(direct) && ownedControlCount(direct) === 0;

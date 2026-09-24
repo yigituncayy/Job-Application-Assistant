@@ -660,13 +660,22 @@ class ValidationMixin(FormEngineConstants):
                             !!r.checked || r.getAttribute?.('aria-checked')==='true'
                           );
                         }else if(type==='checkbox' || role==='checkbox'){
-                          missing=!(
-                            !!el.checked
-                            || el.getAttribute?.('aria-checked')==='true'
+                          const on=x=>!!x.checked
+                            || x.getAttribute?.('aria-checked')==='true'
                             || ['checked','on','true'].includes(
-                              norm(el.getAttribute?.('data-state')||'')
-                            )
-                          );
+                              norm(x.getAttribute?.('data-state')||'')
+                            );
+                          // ONE TICK ANSWERS A REQUIRED GROUP. ALPLA's "Wie haben
+                          // Sie ... erfahren?*" had Social Media ticked and the
+                          // gate listed the seven unticked boxes as missing.
+                          const gk=el.getAttribute?.('data-eaa-checkbox-group');
+                          const base=String(el.name||'').replace(/\[[^\]]*\]$/,'');
+                          let peers=gk?[...document.querySelectorAll(`[data-eaa-checkbox-group="${CSS.escape(gk)}"]`)]:[];
+                          if(peers.length<2 && base && base!==String(el.name||'')){
+                            peers=[...document.querySelectorAll('input[type="checkbox"]')]
+                              .filter(x=>String(x.name||'').replace(/\[[^\]]*\]$/,'')===base);
+                          }
+                          missing=peers.length>=2 ? !peers.some(on) : !on(el);
                         }else if(el.tagName==='SELECT'){
                           const opt=el.options?.[el.selectedIndex];
                           const text=clean(opt?.text||'');

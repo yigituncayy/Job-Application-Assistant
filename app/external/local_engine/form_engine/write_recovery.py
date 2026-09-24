@@ -218,7 +218,8 @@ class WriteRecoveryMixin(FormEngineConstants):
                     }catch(_){return '';}
                   };
                   let changed=0;
-                  for(const el of [...document.querySelectorAll('input:not([type=file]):not([type=hidden]):not([type=password]),textarea')].filter(visible)){
+                  // A tick box's value is the option's id, not typed data: ALPLA's hear_about_social_media[linkedin] lost value="linkedin" here and the server refused the form.
+                  for(const el of [...document.querySelectorAll('input:not([type=file]):not([type=hidden]):not([type=password]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]):not([type=range]):not([type=color]),textarea')].filter(visible)){
                     const value=String(el.value||'').trim();
                     if(!value) continue;
                     const parts=[];

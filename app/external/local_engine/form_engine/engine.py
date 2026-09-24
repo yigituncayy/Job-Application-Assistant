@@ -20,6 +20,7 @@ from .multi_select import MultiSelectMixin
 from .autocomplete import AutocompleteMixin
 from .phone import PhoneNumberMixin
 from .repeatables import RepeatableSectionMixin
+from .repeat_rows import RepeatRowsMixin
 from .uploads import FileUploadMixin
 from .validation import ValidationMixin
 from .consents import ConsentMixin
@@ -40,6 +41,7 @@ class FormEngine(
     DropdownMixin,
     AutocompleteMixin,
     PhoneNumberMixin,
+    RepeatRowsMixin,
     RepeatableSectionMixin,
     FileUploadMixin,
     ValidationMixin,
