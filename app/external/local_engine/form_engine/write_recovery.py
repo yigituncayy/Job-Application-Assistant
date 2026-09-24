@@ -58,6 +58,21 @@ class WriteRecoveryMixin(FormEngineConstants):
             live = str(getattr(field, "value", "") or "")
             if field.valid and not field.error and self._value_matches_expected(field, live, str(expected)):
                 continue
+            # THE VALUE IS OURS AND ONLY THE PAGE'S FLAG DISAGREES. ADP keeps
+            # aria-invalid="true" on a textarea after a correct write; the
+            # writer accepts that as stale (_live_field_matches), this guard
+            # called it damage, dropped the receipt and every answer went to
+            # the model a second time until the TPM limit ran out. Same verdict
+            # as the writer: native validity decides.
+            if not field.error and self._value_matches_expected(field, live, str(expected)):
+                if self._guard_stale_invalid_ok.get(key) == str(expected):
+                    continue
+                try:
+                    if self._live_field_matches(field, str(expected)):
+                        self._guard_stale_invalid_ok[key] = str(expected)
+                        continue
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_reassert_damaged_answers.stale_invalid")
             # A dial picker's value is not where its answer lives; see
             # _operation_already_accepted. Showing +90 is not damage.
             if key == "phone:dial_country" and self._dial_control_shows_turkey(field):
