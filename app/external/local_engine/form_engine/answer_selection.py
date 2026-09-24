@@ -10,12 +10,12 @@ from ..ai.form_agent_v2 import (
     _asks_whether_a_permit_is_needed, answer_claims_unheld_citizenship,
     is_affirmative_answer,
 )
-from ..ai.legal_claim import PERMIT_NEEDED, answer_asserts_standing
+from ..ai.legal_claim import PERMIT_NEEDED, answer_asserts_standing, read_legal_claim
 from ..ai.semantic_guard import legal_truth_from_profile, plan_from_profile_object
-from ..exceptions import ManualCheckpoint
+from ..exceptions import LocationBlocked, ManualCheckpoint
 from ..manual_security import is_one_time_code_field
 from ..models import DetectedField
-from ..utils import canonical_gender, find_option, normalize_text, stable_hash
+from ..utils import canonical_gender, checkbox_intent, find_option, normalize_text, stable_hash
 from .constants import FormEngineConstants
 
 if TYPE_CHECKING:
@@ -98,7 +98,7 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
 #: A question about what the applicant wants to be paid, in any of the words
 #: the forms use for it.
 _PAY_QUESTION_RX = re.compile(
-    r"salary|compensation|pay|wage|rate of pay|pay rate|hourly rate"
+    r"salary|compensation|\bpay\b|\bwage|rate of pay|pay rate|hourly rate"
     r"|remuneration|gehalt|verguetung|vergutung|loon|salaire|stipendio|sueldo"
     r"|salario|maas|ucret",
     re.I,
@@ -766,4 +766,26 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         chosen_meta["source"] = "TRUTH_GUARD"
         chosen_from_ai = False
         print(f"      [TRUTH-GUARD] corrected to {answer[:60]}")
+    # A REQUIRED STATEMENT HE CANNOT TRUTHFULLY TICK CLOSES THE JOB.
+    # Snoeks: "Ik woon in Nederland en mag in Nederland werken." is a required
+    # tick box; the truth is No, so the form can never be sent honestly and
+    # filling the rest of it only ends at the submit gate.
+    if (
+        str(selected_field.kind or "") == "checkbox"
+        and selected_field.required
+        and checkbox_intent(str(answer)) is False
+    ):
+        label = str(selected_field.label or "")
+        # Only a STATEMENT box. Ashby draws "Are you authorized to work...?"
+        # as a hidden checkbox with Yes/No buttons, where No is an answer.
+        is_question = "?" in label or re.match(
+            r"\s*(are|do|does|have|has|can|will|would|is|bent|heeft|kunt|sind|haben|koennen|können)\b",
+            label, re.I,
+        )
+        claim = None if is_question else read_legal_claim(label)
+        if claim is not None and claim.topic != PERMIT_NEEDED:
+            raise LocationBlocked(
+                "Zorunlu hukuki beyan doğru olarak işaretlenemez "
+                f"({claim.topic}, {claim.country or 'ülke yok'}): {selected_field.label[:120]}"
+            )
     return AnswerDecision(selected_field, answer, chosen_meta, chosen_from_ai)

@@ -467,6 +467,8 @@ STRONG_CAPTCHA_MARKERS = (
     "move the element to the place",
     "robot olmadiginizi", "ich bin kein roboter", "bestatigen sie dass sie ein mensch",
     "je ne suis pas un robot", "non sono un robot", "no soy un robot",
+    "ik ben geen robot", "nie jestem robotem", "nao sou um robo",
+    "jag ar inte en robot", "jeg er ikke en robot", "en ole robotti",
 )
 
 
