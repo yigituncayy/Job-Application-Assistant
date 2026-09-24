@@ -184,7 +184,9 @@ def resolve(
             read_legal_claim(question), facts=facts, applicant=applicant, job=job,
         )
         if lives_there is None:
-            return None
+            # "Where do you currently reside?" over a country list asks for
+            # the country itself: the applicant's own row answers it.
+            return _residence_country_row(intent, options, residence)
         if options:
             choice = _match_any(options, (
                 "Yes", "Ja", "Oui", "Si", "Sim", "Evet",
@@ -269,3 +271,17 @@ def resolve(
                 "value": "Yes" if required_sponsorship else "No", "confidence": 0.94,
                 "grounding_keys": ["requires_visa_sponsorship"], "short_reason": "visa sponsorship policy; options not observable"}
     return UNHANDLED
+
+
+def _residence_country_row(intent, options, residence):
+    """The applicant's country among the rows of a country list, or None."""
+    from ..utils import canonical_country_option
+
+    home = canonical_country_option(residence or "") or "turkiye"
+    rows = [option for option in (options or []) if canonical_country_option(option) == home]
+    if len(options or []) < 20 or len(rows) != 1:
+        return None
+    return {"status": "planned", "intent": intent, "action": "select_option",
+            "value": rows[0], "confidence": 0.98,
+            "grounding_keys": ["country_residence"],
+            "short_reason": "the country the applicant lives in"}

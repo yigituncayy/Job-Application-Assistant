@@ -25,6 +25,8 @@ _depth = threading.local()
 _t0 = [time.perf_counter()]
 _installed = [False]
 #: Print every call at least this slow, inline with the console timeline.
+#: Print every call of these method names (e.g. "click,scroll_into_view_if_needed").
+_TRACE_KINDS = {x.strip() for x in os.environ.get("PW_PROFILE_TRACE_KINDS", "").split(",") if x.strip()}
 _TRACE_MS = float(os.environ.get("PW_PROFILE_TRACE_MS", "0") or 0)
 
 
@@ -32,7 +34,7 @@ def _site() -> str:
     frame = sys._getframe(2)
     while frame is not None:
         name = frame.f_code.co_filename
-        if name.startswith(APP):
+        if name.startswith(APP) and not name.endswith(("deep_dom.py", "dom_utils.py")):
             rel = name[len(str(ROOT)) + 1:].replace("\\", "/")
             return f"{rel}:{frame.f_lineno} {frame.f_code.co_name}"
         frame = frame.f_back
@@ -55,13 +57,42 @@ def _wrap(cls, name):
             kind = "SLEEP" if name == "wait_for_timeout" else f"{cls.__name__}.{name}"
             site = _site()
             stat = _stats[(kind, site)]
-            if _TRACE_MS and spent * 1000 >= _TRACE_MS:
+            if _SCROLL_TRACE and name != "wait_for_timeout":
+                _scroll_probe(self, kind, site)
+            if _TRACE_KINDS and name in _TRACE_KINDS:
+                print(f"        [PW-ACT] {kind} {site}")
+            elif _TRACE_MS and spent * 1000 >= _TRACE_MS:
                 print(f"        [PW {spent * 1000:5.0f}ms] {kind} {site}")
             stat[0] += 1
             stat[1] += spent
 
     timed.__wrapped__ = fn
     setattr(cls, name, timed)
+
+
+_SCROLL_TRACE = bool(os.environ.get("PW_PROFILE_SCROLL"))
+_last_y: list[float | None] = [None]
+
+
+def _scroll_probe(owner, kind, site) -> None:
+    """Report which call moved the page (the top window's scroll position)."""
+    page = getattr(owner, "page", None) or owner
+    main = getattr(page, "main_frame", None)
+    if main is None:
+        return
+    _depth.n = 1
+    try:
+        # Smooth scrolling would charge the jump to whatever call happens to
+        # read it next; make every scroll instant while tracing.
+        y = float(page.evaluate("() => { for (const n of [document.documentElement, document.body]) if (n) n.style.scrollBehavior = 'auto'; return window.scrollY; }"))
+    except Exception:
+        return
+    finally:
+        _depth.n = 0
+    prev = _last_y[0]
+    _last_y[0] = y
+    if prev is not None and abs(y - prev) >= 120:
+        print(f"        [SCROLL {prev:6.0f} -> {y:6.0f}] {kind} {site}")
 
 
 def install() -> None:

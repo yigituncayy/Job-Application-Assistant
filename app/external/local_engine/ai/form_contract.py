@@ -215,7 +215,11 @@ def prose_box_brief(
             "clause decide what Yes and No mean. "
         )
         + "A word or character limit stated by the question wins. Answer every part of a "
-        "compound question. The CV and cover letter are already attached and the other boxes "
+        "compound question: 'which X and how many years with each' names each X WITH its "
+        "years; 'if so, how many years' says the stance, the number and where it was used. "
+        "A tool or method he has not used by that name is answered with the closest thing he "
+        "has really done and how it carries over - never a bare 'no experience', never a bare "
+        "number or bare list. Be forthcoming and specific: an employer reads this box. The CV and cover letter are already attached and the other boxes "
         "answer their own questions: do not retell his background, do not open with 'I am "
         "applying for', and never use stock lines such as 'strong candidate', 'from day one', "
         "'perfect fit', 'passionate', 'enthusiasm for this role' or 'I am confident that'. "

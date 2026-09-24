@@ -58,6 +58,18 @@ class WriteRecoveryMixin(FormEngineConstants):
             live = str(getattr(field, "value", "") or "")
             if field.valid and not field.error and self._value_matches_expected(field, live, str(expected)):
                 continue
+            # "This field is required" under a control that holds our answer
+            # is the page's stale message, not damage: Greenhouse keeps it
+            # until submit, and the guard re-answered Yes with Yes.
+            if (
+                live.strip()
+                and (
+                    not str(field.error or "").strip()
+                    or self._STALE_REQUIRED_RX.match(normalize_text(str(field.error or "")))
+                )
+                and self._value_matches_expected(field, live, str(expected))
+            ):
+                continue
             # THE VALUE IS OURS AND ONLY THE PAGE'S FLAG DISAGREES. ADP keeps
             # aria-invalid="true" on a textarea after a correct write; the
             # writer accepts that as stale (_live_field_matches), this guard
@@ -68,7 +80,7 @@ class WriteRecoveryMixin(FormEngineConstants):
                 if self._guard_stale_invalid_ok.get(key) == str(expected):
                     continue
                 try:
-                    if self._live_field_matches(field, str(expected)):
+                    if self._live_field_matches(field, str(expected), settle=False):
                         self._guard_stale_invalid_ok[key] = str(expected)
                         continue
                 except Exception as _obs_exc:  # noqa: BLE001
@@ -134,7 +146,7 @@ class WriteRecoveryMixin(FormEngineConstants):
             self._deferred_operations.discard(key)
             print(
                 f"      [ANSWER-GUARD] {field.label[:46]}: değer bozulmuştu "
-                f"({shown!r}); yeniden cevaplanacak"
+                f"({shown!r} != {str(expected)[:24]!r}); yeniden cevaplanacak"
             )
             restored += 1
         return restored
@@ -448,12 +460,15 @@ class WriteRecoveryMixin(FormEngineConstants):
                 if attempt > 0:
                     settle_ms = 220
                 elif target_field.kind in {"text", "email", "tel", "url", "password", "number", "date", "textarea"}:
-                    settle_ms = 70
+                    # _fill_textual already waited two frames after the blur,
+                    # and the first read below is followed by polling.
+                    settle_ms = 0
                 elif target_field.kind == "file":
                     settle_ms = 180
                 else:
                     settle_ms = 120
-                self.page.wait_for_timeout(settle_ms)
+                if settle_ms:
+                    self.page.wait_for_timeout(settle_ms)
 
                 # FIRST verification source: the exact live control we just
                 # changed. V46 incorrectly relied on a complete form re-extract

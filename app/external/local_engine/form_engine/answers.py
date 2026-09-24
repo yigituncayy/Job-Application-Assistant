@@ -198,6 +198,11 @@ class AnswerSelectionMixin(FormEngineConstants):
             "WORK_AUTHORIZATION", "VISA_SPONSORSHIP", "CITIZENSHIP_REQUIREMENT",
             "FORMER_EMPLOYEE", "FORMER_EMPLOYEE_DETAIL",
             "CURRENT_TARGET_EMPLOYEE",
+            # Lever's CV parser fills "Current company" with the LAST
+            # employer; the record says he is not employed now. Whether the
+            # engine corrected it depended on whether the parser finished
+            # before the cursor arrived.
+            "CURRENT_COMPANY",
         }:
             try:
                 plan = plan_from_profile_object(

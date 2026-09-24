@@ -636,10 +636,12 @@ class FieldWriterMixin(FormEngineConstants):
                 target.press("Tab")
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_fill_textual")
-        self.page.wait_for_timeout(80)
         # Blur may replace the input. Waiting on its old locator turns an
         # accepted write into a detached-node failure and triggers another write.
-        self._scope.evaluate("() => new Promise(resolve => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(true), 100); })")
+        # Two frames let React commit the blur; the fixed 80 ms sleep before
+        # them was on top of this, and the verifier polls anyway
+        # (_wait_for_field_commit).
+        self._scope.evaluate("() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); setTimeout(() => resolve(true), 120); })")
         if widget_typed and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
             self._retype_date_in_local_order(target, value)
 

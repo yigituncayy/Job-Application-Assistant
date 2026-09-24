@@ -639,7 +639,7 @@ class FormEngineCore(FormEngineConstants):
         # prevents an already-selected Workday/React combobox from re-entering
         # the operation loop merely because the extractor wrapper is stale.
         try:
-            if self._live_field_matches(field, expected_answer):
+            if self._live_field_matches(field, expected_answer, settle=False):
                 return True
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_operation_already_accepted")

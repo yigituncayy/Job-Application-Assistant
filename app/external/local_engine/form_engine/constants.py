@@ -446,6 +446,14 @@ class FormEngineConstants:
     #: How long an open, empty, untyped search box may take to draw rows.
     AWAITING_INPUT_GRACE_S = 0.4
 
+    #: A validation message that only says "required" (normalized text).
+    _STALE_REQUIRED_RX = re.compile(
+        r"^(this field is required|this is a required field|required|field required|"
+        r"verplicht|pflichtfeld|dieses feld ist erforderlich|erforderlich|obligatoire|"
+        r"ce champ est obligatoire|obbligatorio|obligatorio|campo obligatorio|wymagane|"
+        r"bu alan zorunludur|zorunlu)[.!\s]*$"
+    )
+
     #: Rows a suggestion list shows while it has nothing to offer yet.
     _DROPDOWN_PLACEHOLDER_RX = re.compile(
         r"^(loading|searching|please wait|working|no results?|no options?|"
