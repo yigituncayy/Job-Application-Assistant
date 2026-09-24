@@ -123,6 +123,8 @@ class FormEngineCore(FormEngineConstants):
         #: Answers ANSWER-GUARD dropped; the ordered pass writes them again
         #: instead of asking the model a second time.
         self._guard_dropped_answers: dict[str, str] = {}
+        #: Receipts whose value holds and only the page's aria-invalid is stale.
+        self._guard_stale_invalid_ok: dict[str, str] = {}
         #: Accepted writes the page later reverted, per operation. Never reset
         #: by a success: that reset is what let a non-holding value loop.
         self._reverted_writes: dict[str, int] = {}
