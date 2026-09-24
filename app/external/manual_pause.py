@@ -96,6 +96,7 @@ class ManualPauseController:
     #: produced the same symptom: the engine announced DEVAM by itself while
     #: the operator was still reaching for the mouse.
     _MIN_PAUSE_S = 2.5
+    _MIN_PAUSE_GLOBAL_S = 0.8
 
     #: The ONLY console keys that mean pause/resume.  Every other key -- ENTER
     #: above all, which the operator presses constantly while working in this
@@ -321,7 +322,12 @@ class ManualPauseController:
             self._mark_global_press(now)
         if now - self._last_trigger < self._DEBOUNCE_S:
             return
-        if self._paused.is_set() and now - self._requested_at < self._MIN_PAUSE_S:
+        # The long guard is for the console, whose keys surface late. A
+        # global press is a fresh decision (a held key is already stopped by
+        # _p_down, a second route by the debounce): measured, a Ctrl+Alt+P
+        # 1.2 s after the pause was swallowed and the run looked deaf.
+        min_pause = self._MIN_PAUSE_S if source == "console" else self._MIN_PAUSE_GLOBAL_S
+        if self._paused.is_set() and now - self._requested_at < min_pause:
             # A resume this fast is not a decision. It is the same press
             # arriving by a second route, a key repeat, or a keystroke that
             # had been sitting in the console since before the pause.
