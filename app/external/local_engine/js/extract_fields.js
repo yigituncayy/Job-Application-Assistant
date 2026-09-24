@@ -23,8 +23,22 @@
                 }
                 return false;
               };
+              // ONE PASS, ONE ANSWER PER NODE. ownBlockFor/contextFor climb
+              // every ancestor and re-ask visibility of every control under
+              // it: O(n^2) getComputedStyle + layout reads, ~300 ms per scan
+              // on Greenhouse (CPU-profiled). Nothing in this pass changes
+              // layout, so each node's verdict is computed once.
+              const rawVisibleMemo = new Map();
               const rawVisible = node => {
                 if (!node) return false;
+                let known = rawVisibleMemo.get(node);
+                if (known === undefined) {
+                  known = rawVisibleUncached(node);
+                  rawVisibleMemo.set(node, known);
+                }
+                return known;
+              };
+              const rawVisibleUncached = node => {
                 const style = getComputedStyle(node);
                 const rect = node.getBoundingClientRect();
                 return style.display !== 'none'
@@ -234,10 +248,19 @@
                     .some(action => sendsApplicationText(action.innerText || action.value || action.getAttribute('aria-label') || ''));
                 return (badRootRx.test(text) || signsIn(owner)) && !strong;
               };
-              const visible = node => rawVisible(node)
-                && (!applicationRoot || applicationRoot.contains(node))
-                && !excludedRegion(node)
-                && inSurface(node);
+              const visibleMemo = new Map();
+              const visible = node => {
+                if (!node) return false;
+                let known = visibleMemo.get(node);
+                if (known === undefined) {
+                  known = rawVisible(node)
+                    && (!applicationRoot || applicationRoot.contains(node))
+                    && !excludedRegion(node)
+                    && inSurface(node);
+                  visibleMemo.set(node, known);
+                }
+                return known;
+              };
 
               // V111 STYLED CHOICE CONTROLS.
               //
@@ -416,8 +439,17 @@
                 return geometryTextCache;
               };
 
+              const ownedCountMemo = new Map();
               const ownedControlCount = container => {
                 if (!container?.querySelectorAll) return 0;
+                let known = ownedCountMemo.get(container);
+                if (known === undefined) {
+                  known = ownedControlCountUncached(container);
+                  ownedCountMemo.set(container, known);
+                }
+                return known;
+              };
+              const ownedControlCountUncached = container => {
                 try {
                   return [...container.querySelectorAll(
                     'input:not([type="hidden"]), textarea, select, '
