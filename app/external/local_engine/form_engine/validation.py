@@ -619,11 +619,25 @@ class ValidationMixin(FormEngineConstants):
                         );
                       };
 
+                      // AN ANTI-BOT TRAP IS NOT A QUESTION. Prodrive's hidden
+                      // "honeypot" box (required, pushed off screen) held a
+                      // complete application at this gate. Named as a trap,
+                      // hidden from assistive tech, or drawn outside the page.
+                      const trapRx=/honeypot|\bhp[_-]|[_-]hp\b|leave (?:this )?(?:field )?blank|do not (?:fill|complete) this/i;
+                      const isTrap=el=>{
+                        const said=[labelFor(el),el.name||'',el.id||'',
+                          el.getAttribute?.('aria-label')||'',el.className||''].join(' ');
+                        if(trapRx.test(said)) return true;
+                        if(el.closest?.('[aria-hidden="true"]')) return true;
+                        const r=el.getBoundingClientRect();
+                        return r.right<=-100 || r.bottom+window.scrollY<=-100
+                          || r.left>=document.documentElement.scrollWidth+100;
+                      };
                       const problems=[];
                       const controls=[...document.querySelectorAll(
                         'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),'
                         +'textarea,select,[role="combobox"],[role="radio"],[role="checkbox"]'
-                      )].filter(el=>visible(el)&&inApplication(el));
+                      )].filter(el=>visible(el)&&inApplication(el)&&!isTrap(el));
 
                       // Native/custom controls.
                       const seenRadioGroups=new Set();
