@@ -107,6 +107,11 @@ def _consent_intent(text: str) -> str:
     return ""
 
 
+# THE CACHE BELONGS HERE. ad99465 inserted `_consent_intent` between this
+# decorator and its function, so the memo moved to the helper and the ordered
+# loop re-classified every field on every rescan again (Lever, 12 fields:
+# 610 classifications, ~40% of the wall clock between answers).
+@lru_cache(maxsize=8192)
 def _classify_intent_cached(key: tuple) -> str:
     label, context, kind, options = key
     return _classify_intent(
