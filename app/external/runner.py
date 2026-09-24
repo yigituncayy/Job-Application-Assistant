@@ -68,25 +68,38 @@ class ExternalRunner:
                 )
                 scanner.open_start_page(); scanner.wait_for_user_setup()
                 total=ScanStats()
+                recoveries=0
                 while True:
-                    page_no=scanner.current_page_number()
-                    page_stats=scanner.scan_current_page(); self._merge_stats(total,page_stats)
-                    self._print_page_stats(page_no,page_stats)
-                    if shortlist_enabled and bridge is not None:
-                        self._process_shortlist_page(bridge,db)
-                    # IMPORTANT: do not drain LOCAL_PENDING from the database here.
-                    # External jobs are processed immediately from the LinkedIn card that
-                    # the scanner is currently visiting.  Draining the DB at page-end
-                    # caused the browser to leave the LinkedIn list and walk stale/backlog
-                    # jobs that the user never asked to process in this pass.
-                    print(f"\nLinkedIn sayfa {page_no} pipeline tamamlandı. Local backlog çalıştırılmıyor.")
-                    if scanner.advance_to_next_results_page():
-                        continue
-                    if not bool(self.external_cfg.get("continuous_until_stopped",True)):
-                        break
-                    wait=max(30,int(self.external_cfg.get("end_of_results_wait_seconds",180)))
-                    print(f"\nSon sonuç sayfası. Program açık kalacak; {wait} sn sonra aynı filtreler yeniden taranacak. Ctrl+C ile durdur.")
-                    self._wait(scanner,wait); scanner.reset_to_first_results_page()
+                  try:
+                    self._scan_until_done(scanner,total,shortlist_enabled,bridge,db)
+                    break
+                  except KeyboardInterrupt:
+                    raise
+                  except Exception as exc:
+                    # A BROWSER THAT DIED IS NOT THE END OF THE RUN. Brave went
+                    # away mid-application (talemetry, step 3) and took the
+                    # LinkedIn tab with it; the whole program exited on
+                    # "LinkedIn Search sekmesi kapatildi". Relaunch it, return
+                    # to the same results page and carry on -- the database
+                    # already knows every advert that was handled.
+                    if (
+                        self._browser_alive(session)
+                        or recoveries>=3
+                        or not scanner.search_template_url
+                    ):
+                        raise
+                    recoveries+=1
+                    print(
+                        f"\n[RECOVERY] Tarayıcı kapandı ({type(exc).__name__}); "
+                        f"yeniden açılıyor ({recoveries}/3). Durdurmak için Ctrl+C."
+                    )
+                    obs.event("browser.relaunched", level="WARNING", attempt=recoveries,
+                              error=f"{type(exc).__name__}: {exc}"[:300])
+                    session,processor=self._relaunch(playwright,session,processor,db)
+                    page=session.context.pages[-1] if session.context.pages else session.context.new_page()
+                    scanner.reattach(
+                        page, processor.process_job if processor is not None else None,
+                    )
                 self._print_stats(total,db); return 0
         except KeyboardInterrupt:
             print("\nExternal Apply durduruldu."); return 130
@@ -100,6 +113,61 @@ class ExternalRunner:
                 bridge.close()
             if session is not None: session.close()
             db.close()
+
+    @staticmethod
+    def _browser_alive(session) -> bool:
+        # is_connected()/is_closed() only change once Playwright's event queue
+        # is pumped; a browser killed a moment ago still reads alive. A real
+        # round trip answers the question.
+        try:
+            if not session.browser.is_connected():
+                return False
+            for page in list(session.context.pages):
+                if page.is_closed():
+                    continue
+                try:
+                    page.evaluate("1")
+                    return True
+                except Exception:
+                    continue
+        except Exception:
+            return False
+        return False
+
+    def _relaunch(self, playwright, session, processor, db):
+        """A fresh Brave on the same profile, and a Local engine bound to it."""
+        if processor is not None:
+            try: processor.close()
+            except Exception as _obs_exc: obs.swallowed(_obs_exc, "relaunch.processor")
+        try: session.close()
+        except Exception as _obs_exc: obs.swallowed(_obs_exc, "relaunch.session")
+        session=launch_browser(playwright,self.config,self.project_root)
+        processor=None
+        if bool(self.config.get("local_fallback", {}).get("enabled", True)):
+            from .local_fallback import LocalFallbackProcessor
+            processor=LocalFallbackProcessor(session.context, db, self.config, self.project_root)
+        return session,processor
+
+    def _scan_until_done(self,scanner,total,shortlist_enabled,bridge,db):
+        while True:
+            page_no=scanner.current_page_number()
+            page_stats=scanner.scan_current_page(); self._merge_stats(total,page_stats)
+            self._print_page_stats(page_no,page_stats)
+            if shortlist_enabled and bridge is not None:
+                self._process_shortlist_page(bridge,db)
+            # IMPORTANT: do not drain LOCAL_PENDING from the database here.
+            # External jobs are processed immediately from the LinkedIn card that
+            # the scanner is currently visiting.  Draining the DB at page-end
+            # caused the browser to leave the LinkedIn list and walk stale/backlog
+            # jobs that the user never asked to process in this pass.
+            print(f"\nLinkedIn sayfa {page_no} pipeline tamamlandı. Local backlog çalıştırılmıyor.")
+            if scanner.advance_to_next_results_page():
+                continue
+            if not bool(self.external_cfg.get("continuous_until_stopped",True)):
+                break
+            wait=max(30,int(self.external_cfg.get("end_of_results_wait_seconds",180)))
+            print(f"\nSon sonuç sayfası. Program açık kalacak; {wait} sn sonra aynı filtreler yeniden taranacak. Ctrl+C ile durdur.")
+            self._wait(scanner,wait); scanner.reset_to_first_results_page()
 
     def _process_shortlist_page(self,bridge,db):
         if bridge is None:
