@@ -590,8 +590,16 @@ class PhoneNumberMixin(FormEngineConstants):
               node = node.parentElement || ((root && root.nodeType === 11) ? root.host : null);
             }
           }
+          // A FLAG BUTTON HAS NO TEXT. intl-tel-input (between.tech) keeps the
+          // choice in title="Türkiye: +90" and the flag's class "iti__tr";
+          // unread, a correct +90 was clicked again on every pass.
+          for (const flag of [el, ...(el.querySelectorAll?.('[class*="flag" i]') || [])]) {
+            const iso = (String(flag.className?.baseVal ?? flag.className ?? '').match(
+              /(?:^|\s)(?:iti__|flag-icon-|fi-|flag-|flag--|fflag-)([a-z]{2})(?=\s|$)/i) || [])[1] || '';
+            if (iso && isTurkiye('', iso)) return true;
+          }
           const evidence = [
-            NS.deepTextOf(el, 120), shown, el.value,
+            NS.deepTextOf(el, 120), shown, el.value, el.getAttribute?.('title'),
             el.getAttribute?.('aria-valuetext'), el.getAttribute?.('data-value'),
             el.getAttribute?.('data-country-code'), el.getAttribute?.('data-dial-code'),
           ].filter(Boolean).join(' ');

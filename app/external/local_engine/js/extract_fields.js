@@ -552,15 +552,23 @@
                   if (direct && usableLabelText(direct.innerText, directOwn)) return usableLabelText(direct.innerText, directOwn);
                 }
                 const wrappingLabel = node.closest?.('label');
+                // A <label> wrapping only this control is its name however long:
+                // between.tech's 400-character RGPD consent was refused and the
+                // box took the question above it ("¿Cuál es tu nivel de inglés?").
                 if (
                   wrappingLabel
                   && ownedControlCount(wrappingLabel) <= 1
-                  && usableLabelText(wrappingLabel.innerText)
-                ) return usableLabelText(wrappingLabel.innerText);
+                  && usableLabelText(wrappingLabel.innerText, true)
+                ) return usableLabelText(wrappingLabel.innerText, true);
                 const labelledIds = clean(node.getAttribute('aria-labelledby')).split(' ').filter(Boolean);
                 const labelled = labelledIds
                   .map(id => {
                     const named = document.getElementById(id);
+                    // A node INSIDE the control is its value display, not its
+                    // name: select2 labels its box by its own rendered span,
+                    // which reads "× Istanbul" once a city is chosen -- the
+                    // answered City became a new unlabelled question.
+                    if (named && node.contains(named) && named !== node) return '';
                     return usableLabelText(named?.innerText, Boolean(named) && ownedControlCount(named) === 0);
                   })
                   .filter(Boolean)
@@ -1515,6 +1523,8 @@
                   options,
                   required: controls.some(control => requiredFor(control, label, container)),
                   value: selected ? optionText(selected) : '',
+                  // Checked in the page's own HTML: the site's default, not an answer.
+                  default_selection: Boolean(selected && selected.defaultChecked),
                   valid: Boolean(selected),
                   error: errorFor(null, container),
                   context_text: context,
@@ -1629,6 +1639,8 @@
                   options,
                   required: controls.some(control => requiredFor(control, label, fieldRoot)),
                   value: selected ? optionText(selected) : '',
+                  // Checked in the page's own HTML: the site's default, not an answer.
+                  default_selection: Boolean(selected && selected.defaultChecked),
                   valid: Boolean(selected),
                   error: errorFor(null, fieldRoot),
                   context_text: context,
@@ -2213,6 +2225,15 @@
                   if (mirrored) {
                     const picked = mirrored.options[mirrored.selectedIndex];
                     value = picked && clean(picked.value) && !isPlaceholder(picked.text) ? clean(picked.text) : '';
+                    // An ajax select2 writes <option value="Istanbul-id-..."> with
+                    // NO text: the choice is real, its name is only painted.
+                    if (!value && picked && clean(picked.value) && !clean(picked.text)) {
+                      const painted = node.cloneNode(true);
+                      painted.querySelectorAll('[class*="clear" i],[class*="remove" i],[class*="arrow" i]')
+                        .forEach(el => el.remove());
+                      const shown = clean(painted.textContent);
+                      value = shown && !isPlaceholder(shown) ? shown : clean(picked.value);
+                    }
                     // A multi-select's answer is every chip, in the engine's
                     // own A||B form -- not the first selected option.
                     if (mirrored.multiple) {
@@ -2287,6 +2308,12 @@
                   error = '';
                 }
                 if (error) valid = false;
+                // A flag button (intl-tel-input) has no text: its choice is the
+                // title "Türkiye: +90". Read as empty, the answered prefix was
+                // reported missing and chosen again on every pass.
+                if (!value && kind === 'combobox' && /\+\s*\d{1,4}\b/.test(clean(node.getAttribute('title')))) {
+                  value = clean(node.getAttribute('title'));
+                }
                 const context = contextFor(backingNative || container);
                 const rect = node.getBoundingClientRect();
                 rows.push({

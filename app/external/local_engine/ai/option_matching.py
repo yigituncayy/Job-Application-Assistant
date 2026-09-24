@@ -214,6 +214,31 @@ _LANGUAGE_KEY_NAMES: tuple[str, ...] = (
 )
 
 
+_RUNG_WORDS: frozenset[str] = frozenset(
+    normalize_text(word) for _, words in _LANGUAGE_LEVEL_RUNGS for word in words
+)
+
+
+def options_form_level_scale(options) -> bool:
+    """Are these rows a proficiency scale (CEFR grades / level words)?
+
+    The rows say what the question is when its words do not: between.tech's
+    "¿Cuál es tu nivel de inglés?" over C1 o superior / B2 / B1 was UNKNOWN,
+    and the model ticked two rungs of one scale.
+    """
+    rows = [normalize_text(str(o)) for o in (options or []) if str(o or "").strip()]
+    if len(rows) < 2:
+        return False
+    def rung(row: str) -> bool:
+        if re.search(r"\b[abc][12]\b", row):
+            return True
+        return row in _RUNG_WORDS or any(
+            re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", row)
+            for word in _RUNG_WORDS if len(word) >= 4
+        )
+    return sum(1 for row in rows if rung(row)) >= max(2, int(len(rows) * 0.6 + 0.999))
+
+
 def language_key(question: str) -> str | None:
     """The profile key of the language a question names, or None."""
     q = normalize_text(question)

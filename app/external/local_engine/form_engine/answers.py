@@ -419,10 +419,13 @@ class AnswerSelectionMixin(FormEngineConstants):
         # Same guard as the decline above: once the engine has written this
         # control on purpose -- even if the answer IS the first option -- the
         # receipt comparison owns it and this cannot re-open it.
+        # A radio the page's HTML ships checked is the same thing: between.tech
+        # pre-ticks "Yes" on "¿Dispones de certificado de discapacidad...?",
+        # and the applicant would have declared a disability he never stated.
         if (
             expected_answer is None
             and field.required
-            and field.kind == "select"
+            and field.kind in {"select", "radio"}
             and field.default_selection
         ):
             return False

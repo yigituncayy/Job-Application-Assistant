@@ -28,8 +28,10 @@ from .intent_legal import (
 from .option_matching import (
     _is_job_location_preference,
     _looks_like_salutation_options,
+    language_key,
     looks_like_degree_options,
     looks_like_salutation_options,
+    options_form_level_scale,
 )
 from .intent_stance import is_stance_question
 from .semantic_base import (
@@ -55,9 +57,14 @@ def classify_intent(
     """
     try:
         key = (label, context, kind, None if options is None else tuple(options))
-        return _classify_intent_cached(key)
+        intent = _classify_intent_cached(key)
     except TypeError:  # unhashable input: classify without the cache
-        return _classify_intent(label, context, kind=kind, options=options)
+        intent = _classify_intent(label, context, kind=kind, options=options)
+    # A LANGUAGE NAMED OVER A LEVEL SCALE IS A LEVEL QUESTION, in whatever
+    # language the form asks it ("¿Cuál es tu nivel de inglés?").
+    if intent == "UNKNOWN" and options and language_key(label) and options_form_level_scale(options):
+        return "LANGUAGE_PROFICIENCY"
+    return intent
 
 
 @lru_cache(maxsize=8192)

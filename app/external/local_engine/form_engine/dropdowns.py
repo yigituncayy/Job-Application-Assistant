@@ -1241,11 +1241,20 @@ class DropdownMixin(FormEngineConstants):
         if search is not None:
             for term in terms[:8]:
                 self._check_cancelled()
+                # KEYSTROKES, THEN THE SERVER'S ANSWER. select2 searches on
+                # keyup: fill() changed the box and the list stayed on its
+                # first 51 cities (between.tech), and the ajax rows arrive
+                # ~1 s after the last key -- read after 55 ms, "Istanbul" was
+                # declared missing from a list that had it one search away.
                 try:
-                    search.fill(term, timeout=650)
-                    self.page.wait_for_timeout(55)
+                    search.fill("", timeout=650)
+                    search.press_sequentially(term, delay=25, timeout=4000)
                 except Exception:
-                    continue
+                    try:
+                        search.fill(term, timeout=650)
+                    except Exception:
+                        continue
+                self._wait_for_real_dropdown_options(2400, target, term)
                 if self._click_visible_dropdown_choice(target, answer, terms):
                     # A CLICKED ROW IS READ WHEN THE WIDGET HAS ANSWERED.
                     # 70ms was not enough on Lucca's picker: the check said no,
