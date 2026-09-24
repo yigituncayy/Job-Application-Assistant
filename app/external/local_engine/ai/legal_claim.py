@@ -72,6 +72,9 @@ _STATUS_RX = re.compile(
     r"|residencia|soggiorno|cidadania|ciudadan\w*"
     # tr
     r"|izin|izni|izniniz|izne|vatandas\w*|oturma|yasal"
+    # A modal that grants: "mag in Nederland werken", "darf in Deutschland
+    # arbeiten", "allowed to work". Paired with a work/live word like the rest.
+    r"|allowed|mag|mogen|darf|durfen"
     r")\b"
 )
 
@@ -117,6 +120,10 @@ _LIVES_RX = re.compile(
     r"|habitez|vivez|vives|vive|mora|oturuyor\w*|ikamet)\b"
     r"|\b(?:do you|are you|etes vous|sind sie|esta|estas|voce|vives)\b[^?]{0,20}?"
     r"\b(?:live in|living in|reside in|residing in|based in|resident of|resident in)\b"
+    # A tick box states it in the first person: "Ik woon in Nederland",
+    # "I live in the UK", "Ich wohne in Deutschland", "J'habite en France".
+    r"|\b(?:i|ik|ich|je|j|yo|eu|io)\s+(?:\w+\s+){0,2}?"
+    r"(?:live|reside|am based|woon|wohne|habite|reside|vivo|moro|abito)\s+(?:in|en|em|a|au|im)\b"
 )
 
 #: Needing the permit rather than holding it.
