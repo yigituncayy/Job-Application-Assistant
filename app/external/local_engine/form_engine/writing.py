@@ -471,7 +471,9 @@ class FieldWriterMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_answer_calendar_part.shown")
             shown = ""
         wanted = normalize_text(str(answer or ""))
+        wrote = False
         if wanted and wanted not in shown:
+            wrote = True
             if field.kind == "combobox":
                 self._fill_combobox(target, field, answer)
             else:
@@ -496,7 +498,10 @@ class FieldWriterMixin(FormEngineConstants):
         if status == "already":
             return True
         if status != "marked":
-            return False
+            # NO GRID: a plain month/year box (Greenhouse education dates).
+            # The write above already answered it; returning False sent the
+            # same answer through the whole combobox path a second time.
+            return wrote
         # Month and year are two controls of ONE calendar. A grid that does not
         # mark its chosen day would be clicked again for the year box, and a
         # toggling picker un-chooses it.

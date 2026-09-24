@@ -443,6 +443,8 @@ class FormEngineConstants:
     )
     #: How long an own-popup "no results" must hold before the wait ends.
     EMPTY_VERDICT_HOLD_S = 0.6
+    #: How long an open, empty, untyped search box may take to draw rows.
+    AWAITING_INPUT_GRACE_S = 0.4
 
     #: Rows a suggestion list shows while it has nothing to offer yet.
     _DROPDOWN_PLACEHOLDER_RX = re.compile(

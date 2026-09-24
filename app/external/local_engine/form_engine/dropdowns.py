@@ -320,10 +320,29 @@ class DropdownMixin(FormEngineConstants):
                 const r=list.getBoundingClientRect();
                 if (r.width>0 && r.height>0 && rows.length) return 'ready';
               }
-              return named ? 'loading' : 'unnamed';
+              if (!named) return 'unnamed';
+              // A list that SAYS it is loading is loading, typed or not:
+              // Greenhouse's School fetches its catalogue on open.
+              for (const id of ids) {
+                const list=(root.getElementById ? root.getElementById(id) : null)
+                  || document.getElementById(id);
+                const box=list?.parentElement || list;
+                if (box && (box.querySelector('[class*="loading" i],[aria-busy="true"]')
+                    || /^(loading|searching|laden|chargement|cargando|yukleniyor)/i.test(String(box.innerText || '').trim()))) {
+                  return 'loading';
+                }
+              }
+              // AN EMPTY SEARCH BOX IS NOT LOADING. Greenhouse's Location is
+              // an async react-select: open, empty, its listbox drawn with no
+              // rows -- and it stays that way until something is typed.
+              const typeable = el.tagName === 'INPUT' && !el.readOnly && !el.disabled
+                && /^(list|both)$/i.test(el.getAttribute('aria-autocomplete') || '')
+                && !String(el.value || '').trim();
+              return typeable ? 'awaiting-input' : 'loading';
             }
         """
-        deadline = _time.monotonic() + max(0.1, budget_ms / 1000.0)
+        started = _time.monotonic()
+        deadline = started + max(0.1, budget_ms / 1000.0)
         while True:
             try:
                 # A control that is gone is not loading. The default locator
@@ -333,9 +352,14 @@ class DropdownMixin(FormEngineConstants):
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_await_owned_popup_rows")
                 return False
-            if state != "loading":
+            if state not in {"loading", "awaiting-input"}:
                 return state == "ready"
-            if _time.monotonic() >= deadline:
+            now = _time.monotonic()
+            if now >= deadline:
+                return False
+            # A server-fetched list (SuccessFactors) lands in 200-300 ms; an
+            # empty search box waited the whole 1.5 s, three times per field.
+            if state == "awaiting-input" and now - started >= self.AWAITING_INPUT_GRACE_S:
                 return False
             self.page.wait_for_timeout(90)
 

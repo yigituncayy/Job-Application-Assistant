@@ -88,10 +88,19 @@ class WriteRecoveryMixin(FormEngineConstants):
             # Re-read the live node directly before believing it, the same
             # way _settle_before_retype does before a retype.
             if kind not in self._TEXT_LIKE_KINDS and kind != "file":
+                # The same snapshot value the live node already disproved last
+                # time is how this widget reports itself, not fresh damage:
+                # Greenhouse paid 150 ms + a read for it on every field.
+                # An EMPTY snapshot is never memoized: a cleared widget reads
+                # exactly like one whose value extraction cannot see.
+                snapshot = (str(expected), live)
+                if live.strip() and self._guard_snapshot_ok.get(key) == snapshot:
+                    continue
                 self.page.wait_for_timeout(150)
                 fresh = self._live_control_state(field)
                 fresh_value = str(fresh.get("value") or "")
                 if fresh and self._value_matches_expected(field, fresh_value, str(expected)):
+                    self._guard_snapshot_ok[key] = snapshot
                     continue
                 if fresh_value.strip():
                     live = fresh_value

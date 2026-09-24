@@ -10,6 +10,7 @@ round trips, because a fixed sleep is pure waiting and a round trip is work.
 """
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import time
@@ -23,6 +24,8 @@ _stats: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0, 0.0])
 _depth = threading.local()
 _t0 = [time.perf_counter()]
 _installed = [False]
+#: Print every call at least this slow, inline with the console timeline.
+_TRACE_MS = float(os.environ.get("PW_PROFILE_TRACE_MS", "0") or 0)
 
 
 def _site() -> str:
@@ -50,7 +53,10 @@ def _wrap(cls, name):
             spent = time.perf_counter() - start
             _depth.n = 0
             kind = "SLEEP" if name == "wait_for_timeout" else f"{cls.__name__}.{name}"
-            stat = _stats[(kind, _site())]
+            site = _site()
+            stat = _stats[(kind, site)]
+            if _TRACE_MS and spent * 1000 >= _TRACE_MS:
+                print(f"        [PW {spent * 1000:5.0f}ms] {kind} {site}")
             stat[0] += 1
             stat[1] += spent
 
