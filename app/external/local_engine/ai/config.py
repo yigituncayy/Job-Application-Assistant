@@ -832,7 +832,12 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
         key = "cloudflare_workers_ai"
         model_id = str(
             os.environ.get("CLOUDFLARE_MODEL")
-            or "@cf/meta/llama-3.1-8b-instruct-fast"
+            # 2026-09-24 (ai_health --big, same account): the 8B answered
+            # "which languages and how many years" with a job it never had and
+            # a years probe with 7 (record: 5). mistral-small-24b 5/5 at p50
+            # 4.2 s; gpt-oss-120b 5/5 but 8-10 s here, and it is already the
+            # Groq heavy route.
+            or "@cf/mistralai/mistral-small-3.1-24b-instruct"
         ).strip()
         config.models[key] = ModelConfig(
             name=key,

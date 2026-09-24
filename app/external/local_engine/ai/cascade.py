@@ -92,7 +92,7 @@ from .budget import (
 #: OpenRouter, Google.
 TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_FAST,          # Groq qwen3.8-27b
-    ROLE_CLOUDFLARE,    # Cloudflare -- 0.9 s, strict gate (WEAK_ROLES)
+    ROLE_CLOUDFLARE,    # Cloudflare mistral-small-24b -- ~4 s, strict gate (WEAK_ROLES)
     ROLE_MISTRAL,       # Mistral (key-gated)
     ROLE_HEAVY,         # Groq gpt-oss-120b
     ROLE_NVIDIA,        # NVIDIA -- nemotron, ~3 s

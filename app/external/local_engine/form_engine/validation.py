@@ -286,6 +286,40 @@ class ValidationMixin(FormEngineConstants):
                   || (typeof control.checkValidity==='function' && !control.checkValidity())
                 );
               };
+              // THE MESSAGE'S OWN CONTROL ALREADY HOLDS AN ANSWER. Greenhouse
+              // keeps "This field is required." under a chosen react-select
+              // value until submit re-validates (a real mouse selection
+              // leaves it too); read as a blank field, the whole screening
+              // block was reported unanswered on a finished form.
+              const holdsAnswer=control=>{
+                if(!control) return false;
+                const type=String(control.type||'').toLowerCase();
+                if(type==='checkbox'||type==='radio'){
+                  const name=control.name;
+                  const peers=name?[...document.querySelectorAll(`input[name="${CSS.escape(name)}"]`)]:[control];
+                  return peers.some(x=>x.checked);
+                }
+                if(control.getAttribute?.('aria-checked')==='true') return true;
+                if(control.tagName==='SELECT'){
+                  const opt=control.options?.[control.selectedIndex];
+                  return !!(clean(control.value) && clean(opt?.text));
+                }
+                if(clean(control.value||'')) return true;
+                const chosen=control.closest?.('[class*="value-container" i],[class*="valueContainer" i]')
+                  ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i]');
+                return !!(chosen && clean(chosen.innerText||chosen.textContent||''));
+              };
+              const ownerOf=el=>{
+                const id=clean(el.id||'');
+                if(id){
+                  const described=[...document.querySelectorAll('[aria-describedby],[aria-errormessage]')]
+                    .find(control=>clean(
+                      `${control.getAttribute('aria-describedby')||''} ${control.getAttribute('aria-errormessage')||''}`
+                    ).split(' ').includes(id));
+                  if(described) return described;
+                }
+                return null;
+              };
               const out=[];
               const seen=new Set();
               const candidates=[...new Set([
@@ -308,6 +342,7 @@ class ValidationMixin(FormEngineConstants):
                 if(el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i]')) continue;
                 const explicit=/missing entry for required field\s*:/i.test(text);
                 if(!explicit && !ownsRequiredControl(el)) continue;
+                if(!explicit && holdsAnswer(ownerOf(el))) continue;
                 let label='';
                 const m=text.match(/missing entry for required field\s*:\s*(.+)$/i);
                 if(m && m[1]) label=clean(m[1]);
@@ -827,6 +862,12 @@ class ValidationMixin(FormEngineConstants):
                             'input:not([type="hidden"]),textarea,select'
                           );
                           if(owner && clean(owner.value||'')) continue;
+                          // react-select holds its answer beside the input
+                          // (Greenhouse keeps "This field is required." under a
+                          // chosen "No" until the submit re-validates).
+                          const chosen=owner?.closest?.('[class*="value-container" i],[class*="valueContainer" i]')
+                            ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i]');
+                          if(chosen && clean(chosen.innerText||chosen.textContent||'')) continue;
                           // A saved row the ATS itself marks broken (Oracle
                           // "Fields to fix: 1") has no control to own the text.
                           const explicit=/missing entry for required field\s*:|fields? to fix/i.test(text);

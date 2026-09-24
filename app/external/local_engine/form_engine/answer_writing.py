@@ -102,12 +102,18 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                         "RESIDENCE_COUNTRY", "RESIDENCE_COUNTRY_DETAIL",
                         "CITIZENSHIP_COUNTRY", "CITIZENSHIP_COUNTRY_DETAIL",
                         "NATIONALITY", "NOTICE_PERIOD", "SALARY_EXPECTATION",
+                        # Employer records: copied from the history or left to
+                        # a human, never "repaired" by a model (it ticked
+                        # Booking Holdings on OpenTable's sister-brand list).
+                        "FORMER_EMPLOYEE", "FORMER_EMPLOYEE_DETAIL",
+                        "CURRENT_TARGET_EMPLOYEE",
                     }
                     allow_ai_repair = (
                         not bool(engine._semantic_profile_kind(repair_field))
                         and repair_intent not in authoritative_intents
                         and not repair_intent.startswith("WORK_HISTORY_")
                     )
+                    planner_skipped = False
                     if allow_ai_repair and engine.ai_field_action_resolver is not None:
                         try:
                             observation = engine._agent_form_observation(fields_now, repair_field)
@@ -115,6 +121,7 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                         except Exception as planner_exc:  # noqa: BLE001
                             print(f"      [FORM-AGENT-REPAIR] planner failed: {type(planner_exc).__name__}: {planner_exc}")
                             plan = None
+                        planner_skipped = str((plan or {}).get("action") or "") == "skip_optional"
                         corrected = engine._agent_plan_answer(plan, repair_field)
                         if corrected and normalize_text(str(corrected)) != normalize_text(answer):
                             answer = str(corrected)
@@ -128,7 +135,13 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                                 f"value={answer[:100]}"
                             )
 
-                    if not validation_retry and allow_ai_repair and engine.ai_field_resolver is not None:
+                    # A planner that decided to leave the question blank has
+                    # answered it; asking the older resolver again is how a
+                    # blank optional became a made-up employer.
+                    if (
+                        not validation_retry and not planner_skipped
+                        and allow_ai_repair and engine.ai_field_resolver is not None
+                    ):
                         print(f"      [AI-VALIDATION] fallback: {field.label}: {error_text[:180]}")
                         corrected = engine.ai_field_resolver(repair_field)
                         if corrected is not None and str(corrected).strip() and normalize_text(str(corrected)) != normalize_text(answer):

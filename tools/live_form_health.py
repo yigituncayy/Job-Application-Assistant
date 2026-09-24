@@ -47,6 +47,8 @@ def main() -> None:
         help="Run only the adapter's own per-step work (Workday My Information / "
              "My Experience, join screens) on this page, then stop.",
     )
+    parser.add_argument("--gate", action="store_true",
+                        help="Only run the read-only submit gate on the page as it is.")
     parser.add_argument("--profile", action="store_true",
                         help="Charge every Playwright call and sleep to its app/ call site.")
     parser.add_argument("--title", default="")
@@ -240,6 +242,9 @@ def main() -> None:
 
                 form.fill_field = fill_field_with_shot
 
+            if args.gate:
+                form.extract_fields()
+                print("[GATE]", form.hard_required_dom_issues(), flush=True)
             if args.profile:
                 from tools import pw_profile
                 pw_profile.install()

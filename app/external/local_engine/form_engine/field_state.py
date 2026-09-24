@@ -337,7 +337,10 @@ class FieldStateMixin(FormEngineConstants):
                       // Some frameworks render the chosen display in a sibling
                       // value node (Workday promptInput, React single-value, ...).
                       if(!value){
-                        const wrap=node.closest?.(
+                        // react-select: the chosen value is the input's uncle
+                        // (value-container), not inside its nearest div.
+                        const wrap=node.closest?.('[class*="value-container" i],[class*="valueContainer" i]')
+                          || node.closest?.(
                           '[data-automation-id],[role=group],[class*=field i],div'
                         );
                         const candidates=wrap?.querySelectorAll?.(
@@ -659,6 +662,8 @@ class FieldStateMixin(FormEngineConstants):
         self,
         field: DetectedField,
         expected: str,
+        *,
+        settle: bool = True,
     ) -> bool:
         """Authoritative fast verification immediately after a fill operation."""
         if field.kind == "file":
@@ -747,6 +752,15 @@ class FieldStateMixin(FormEngineConstants):
         # blur/close event even after the correct option is visibly selected.
         # Settle the UI once, then re-read the SAME live control before treating
         # that transient flag as a real validation failure.
+        # OBSERVING IS NOT TOUCHING. The ordered loop asks this of every
+        # answered field on every pass; the settle below pressed Tab on each
+        # one still flagged aria-invalid, so the page jumped back to it and
+        # down again between every two answers (Greenhouse: the screening
+        # block, once per field). Only the writer settles its own control.
+        if not settle:
+            if bool(state.get("valid", True)):
+                return True
+            return bool(state.get("nativeValid", True))
         if not bool(state.get("valid", True)) and field.kind in {"select", "combobox"}:
             try:
                 target = self.field_locator(field.key)

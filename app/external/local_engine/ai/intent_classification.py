@@ -977,4 +977,26 @@ def asks_for_detail(question: str) -> bool:
         "erlautern", "erklaren", "erklarung", "begrunden", "begrundung",
         "toelichting", "uitleg", "expliquez", "explication", "explique",
         "explicacion", "spiegare", "spiegazione",
+        # A COMPOUND QUESTION IS A SENTENCE TO ANSWER, NOT A LIST TO PASTE.
+        # "Which programming language(s) are you the most proficient in? And
+        # how many years of experience with each?" got "Python, Java, C++";
+        # "Do you have hands on experience with OKTA or Entra? If so, how
+        # many years?" got a bare "3".
+        "if so", "if yes", "with each", "for each", "and how many",
+        "and how long", "and which", "and what", "and why", "and how",
+        "what experience", "which experience", "how have you", "how do you",
+        "what tools", "which tools", "what technologies", "which technologies",
     ))
+
+
+def open_question(question: str) -> bool:
+    """A long what/which/how/why question typed into a free box."""
+    text = _text(question)
+    words = text.split()
+    return len(words) >= 8 and bool(words) and words[0] in {
+        "what", "which", "how", "why", "describe", "tell", "please",
+        "welche", "welcher", "welches", "wie", "warum", "was",
+        "quel", "quels", "quelle", "comment", "pourquoi",
+        "cual", "cuales", "como", "por",
+        "hangi", "nasil", "neden", "ne",
+    }

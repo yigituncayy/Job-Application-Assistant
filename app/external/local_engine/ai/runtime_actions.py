@@ -11,7 +11,13 @@ from .cascade import RELAXED_GATE_ROLES, TEXT_CASCADE_ROLES
 from .observer import sanitize_known_facts
 from .provider import ProviderBadRequest, ProviderError, ProviderInvalidResponse
 from .form_contract import PROSE_TEMPERATURE, FORM_SYSTEM_PROMPT, compact_json, grounding_references, leaked_evidence_key, prose_box_brief, provider_identity, scalar_answer, strip_stock_lines
-from .intent_classification import asks_for_detail
+from .intent_classification import asks_for_detail, open_question
+
+#: Questions whose box wants a number or a short fact, however they are worded.
+_NUMERIC_ANSWER_INTENTS = frozenset({
+    "SALARY_EXPECTATION", "NOTICE_PERIOD", "START_DELAY_DAYS", "WEEKLY_AVAILABILITY_HOURS",
+    "START_AVAILABILITY", "EXPERIENCE_YEARS", "AGE", "DATE_OF_BIRTH",
+})
 from .prompts import coerce_confidence
 from .types import ModelUsage
 from .form_agent_v2 import action_compatible, classify_intent, policy_action, semantic_compatible
@@ -77,6 +83,16 @@ class FieldActionMixin:
         job = dict(job_context or {}) if isinstance(job_context, dict) else {}
         live_options = [str(x) for x in list(getattr(field, "options", []) or [])]
         options = [x[:180] for x in live_options[:120]]
+        # A LONG COUNTRY LIST KEEPS THE APPLICANT'S ROW. Greenhouse's reside
+        # list has TURKEY at row 225: cut at 120, every model was told the
+        # country was not offered, and its correct "TURKEY" was refused as
+        # an invented option -- a 20 s cascade ending in a manual stop.
+        if len(live_options) > 120:
+            from ..utils import canonical_country_option
+            options += [
+                x[:180] for x in live_options[120:]
+                if canonical_country_option(x) == "turkiye"
+            ]
         intent = classify_intent(
             str(getattr(field, "label", "") or ""),
             str(getattr(field, "context_text", "") or ""),
@@ -249,7 +265,15 @@ class FieldActionMixin:
             field_kind in {"textarea", "contenteditable"}
             or (
                 field_kind in {"text", ""}
-                and asks_for_detail(str(getattr(field, "label", "") or ""))
+                and (
+                    asks_for_detail(str(getattr(field, "label", "") or ""))
+                    # An open what/which/how question in a free box is prose
+                    # too -- but a number the question wants stays a number.
+                    or (
+                        open_question(str(getattr(field, "label", "") or ""))
+                        and intent not in _NUMERIC_ANSWER_INTENTS
+                    )
+                )
             )
         ):
             prose_brief = prose_box_brief(
@@ -621,10 +645,11 @@ class FieldActionMixin:
                 if action == "select_option":
                     from ..utils import find_option, find_options
                     # A multi-select answers with every applicable row, "A||B".
-                    if bool(getattr(field, "multiple", False)) and options:
-                        matched = find_options(value, options)
+                    # Checked against the whole live list, not the prompt's cut.
+                    if bool(getattr(field, "multiple", False)) and live_options:
+                        matched = find_options(value, live_options)
                     else:
-                        matched = find_option(value, options) if options else None
+                        matched = find_option(value, live_options) if live_options else None
                     if str(getattr(field, "kind", "") or "").casefold() in {"select", "radio"} and not options:
                         self.log(f"[FORM-AGENT] {role} select action has no observed options; escalating")
                         continue

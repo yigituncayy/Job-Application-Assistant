@@ -48,6 +48,17 @@ def resolve(
         # then opened the worker-id and company-email boxes underneath it.
         # A company that is nowhere in the work history is a No; a company
         # that IS there is not something to answer automatically.
+        if options and not no_option(options) and _names_only(options):
+            # THE OPTIONS ARE THE COMPANIES. Greenhouse/OpenTable asks "Have
+            # you worked for one of our sister brand companies?" as a tick
+            # list of Agoda / Booking Holdings / KAYAK ... with no "No". It
+            # went to a model and an 8B route ticked Booking Holdings -- an
+            # employment that never happened. A company is a record: tick one
+            # only from the history (left to a human), otherwise tick none.
+            return _former_employer_list(
+                intent, options, facts=facts, applicant=applicant,
+                required=required,
+            )
         if _worked_for_company(applicant, facts, job):
             return None
         company = _text(job.get("company")) or "this employer"
@@ -185,3 +196,37 @@ def resolve(
     # Europe" instead of naming the city, and never mentioned the visa; the
     # model writes that box with prose_box_brief (form_contract).
     return UNHANDLED
+
+
+def _former_employer_list(intent, options, *, facts, applicant, required):
+    """A tick list of the employer's group companies, answered from the record."""
+    # An empty history answers "unknown" for every name: do not claim none.
+    if _worked_for_company(applicant, facts, {"company": "zz no such employer qq"}):
+        return None
+    worked = [
+        option for option in options
+        if _worked_for_company(applicant, facts, {"company": option})
+    ]
+    if worked:
+        return None
+    none_row = not_applicable_option(options)
+    if none_row:
+        return {
+            "status": "planned", "intent": intent, "action": "select_option",
+            "value": none_row, "confidence": 0.99,
+            "grounding_keys": ["work_experience"],
+            "short_reason": "none of the listed companies is in the work history",
+        }
+    if required:
+        return None
+    return {
+        "status": "planned", "intent": intent, "action": "skip_optional",
+        "value": "", "confidence": 0.99,
+        "grounding_keys": ["work_experience"],
+        "short_reason": "none of the listed companies is in the work history",
+    }
+
+
+def _names_only(options) -> bool:
+    """Short name-like rows (Agoda, Booking Holdings), not answer sentences."""
+    return all(1 <= len(normalize_text(option).split()) <= 4 for option in options)
