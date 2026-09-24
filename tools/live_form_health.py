@@ -47,6 +47,8 @@ def main() -> None:
         help="Run only the adapter's own per-step work (Workday My Information / "
              "My Experience, join screens) on this page, then stop.",
     )
+    parser.add_argument("--profile", action="store_true",
+                        help="Charge every Playwright call and sleep to its app/ call site.")
     parser.add_argument("--title", default="")
     parser.add_argument("--company", default="")
     parser.add_argument("--location", default="")
@@ -238,8 +240,18 @@ def main() -> None:
 
                 form.fill_field = fill_field_with_shot
 
+            if args.profile:
+                from tools import pw_profile
+                pw_profile.install()
+                pw_profile.reset()
+                pw_profile.stamp_stdout()
             if args.fill:
-                print("[FILL]", form.fill_visible_form(), flush=True)
+                if args.profile:
+                    filled_count = pw_profile.cprofiled(
+                        form.fill_visible_form, str(folder / "fill.prof"))
+                else:
+                    filled_count = form.fill_visible_form()
+                print("[FILL]", filled_count, flush=True)
                 capture("after")
                 print("[LIVE-REQUIRED]", form.hard_required_dom_issues(), flush=True)
             if args.run or args.watch:
@@ -248,6 +260,9 @@ def main() -> None:
                 print(f"[CONFIRMATION] {result.confirmation}", flush=True)
                 capture("after_run")
         finally:
+            if args.profile:
+                from tools import pw_profile
+                print(pw_profile.report(), flush=True)
             print("[METRICS inclusive; nested times overlap] " + json.dumps(metrics), flush=True)
             (folder / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
             try:

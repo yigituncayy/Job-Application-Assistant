@@ -22,6 +22,7 @@ module, so a wording that reaches any of them reaches all three.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from dataclasses import dataclass
 from typing import Any
 
@@ -195,15 +196,36 @@ _EXTRA_ALIASES = {
 }
 
 
+@lru_cache(maxsize=1)
+def _alias_owners() -> tuple[dict[str, frozenset[str]], int]:
+    """Normalized alias -> the countries it names, built once.
+
+    The old read ran one dynamic ``re.search`` per alias (~700 per call);
+    they overflowed ``re``'s pattern cache and were recompiled every time --
+    3 s of an 8-field Lever form. An alias is a run of whole words, so
+    looking up the sentence's word n-grams is the same test.
+    """
+    owners: dict[str, set[str]] = {}
+    for canonical, aliases in COUNTRY_ALIASES.items():
+        for alias in tuple(aliases) + _EXTRA_ALIASES.get(canonical, ()):
+            norm = normalize_text(alias)
+            if norm and norm not in _ALIAS_BLOCKLIST:
+                owners.setdefault(norm, set()).add(canonical)
+    longest = max((len(a.split(" ")) for a in owners), default=1)
+    return {a: frozenset(c) for a, c in owners.items()}, longest
+
+
+@lru_cache(maxsize=4096)
 def _named_country(probe: str) -> str:
     """The one country the sentence names, or "" when none or several."""
-    hits = {
-        canonical
-        for canonical, aliases in COUNTRY_ALIASES.items()
-        for alias in tuple(aliases) + _EXTRA_ALIASES.get(canonical, ())
-        if normalize_text(alias) not in _ALIAS_BLOCKLIST
-        and re.search(rf"(?:^|\s){re.escape(normalize_text(alias))}(?:$|\s)", probe)
-    }
+    owners, longest = _alias_owners()
+    words = probe.split(" ")
+    hits: set[str] = set()
+    for start in range(len(words)):
+        for size in range(1, min(longest, len(words) - start) + 1):
+            found = owners.get(" ".join(words[start:start + size]))
+            if found:
+                hits |= found
     # "in the United States or Canada" names two: let the caller fall back to
     # the role's own country rather than guess which one is meant.
     return next(iter(hits)) if len(hits) == 1 else ""
