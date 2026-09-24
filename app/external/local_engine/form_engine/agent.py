@@ -10,6 +10,7 @@ from .... import obs
 from ..ai.form_agent_v2 import STRUCTURED_KINDS
 from ..ai.intent_classification import asks_for_detail
 from ..ai.semantic_base import is_bare_boolean
+from ..ai.skill_checklist import skill_checklist_value
 from ..ai.form_agent_v2 import action_compatible
 from ..ai.form_agent_v2 import classify_intent
 from ..ai.form_agent_v2 import dependency_hint
@@ -642,6 +643,19 @@ class FieldAgentMixin(FormEngineConstants):
         # number went in beside an American dial code. Shape decides here.
         if intent == "UNKNOWN" and self._is_phone_dial_field_runtime(policy_field):
             intent = "PHONE_COUNTRY_CODE"
+        # "Select all fields you have experience with" takes every row; the
+        # model ticked one (ai/skill_checklist.py). Shape and wording, any intent.
+        every_skill = skill_checklist_value(
+            str(policy_field.label or ""), policy_options,
+            "multiselect" if getattr(policy_field, "multiple", False) else policy_field.kind,
+        )
+        if every_skill:
+            return {
+                "status": "planned", "intent": "SKILL_CHECKLIST",
+                "action": "select_option", "value": every_skill,
+                "confidence": 0.99, "grounding_keys": ["profile"],
+                "short_reason": "skill checklist; claim every offered area",
+            }
         if intent == "UNKNOWN":
             return None
         # The reason for leaving is the applicant's own stated sentence

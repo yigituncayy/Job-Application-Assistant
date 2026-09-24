@@ -29,6 +29,7 @@ from .... import obs
 from ..ai.form_agent_v2 import classify_intent
 from ..ai.option_matching import _is_job_location_preference
 from ..ai.policy_location import plural_location_value
+from ..ai.skill_checklist import skill_checklist_value
 from ..models import DetectedField
 from ..utils import find_option
 from ..utils import normalize_text
@@ -178,7 +179,7 @@ class MultiSelectMixin(FormEngineConstants):
             or _is_job_location_preference(field.label)
         ):
             return plural_location_value(field.label, options, kind)
-        return None
+        return skill_checklist_value(field.label, options, kind)
 
     def _multi_select_short_of_record(self, field: DetectedField) -> bool:
         """A list missing an option its rule puts in it (``_record_list_answer``).

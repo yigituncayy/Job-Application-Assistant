@@ -1,0 +1,53 @@
+"""A "select all the fields you have experience with" list takes every row.
+
+Ashby (GrayMatter Robotics) offered five IT areas under "Please select all
+fields you have experience with:" and the model ticked one - Linux
+Administration - leaving networking, scripting and troubleshooting, all of
+which the profile holds, unclaimed. A skill checklist is not a record: under
+the answering doctrine it is answered from the whole profile, and the owner
+wants every area claimed. Only the rows that cancel the others ("None of the
+above", "Other") are left out.
+
+Shape first: the control must take several answers (checkbox group or a
+multi-select). Legal status, demographics, languages and locations have their
+own owners and never reach here.
+"""
+from __future__ import annotations
+
+import re
+
+from .legal_claim import read_legal_claim
+from .semantic_base import normalize_text
+
+_SKILL_WORDS = re.compile(
+    r"\b(experience[sd]?|experienced|familiar|familiarity|worked with|work with|"
+    r"used|use|proficien\w*|knowledge|skills?|expertise|tools?|technolog\w*|"
+    r"comfortable|hands on|erfahrung\w*|kenntnis\w*|experiencia|conocimientos?|"
+    r"esperienz\w*|ervaring|experiences?|competences?|deneyim\w*|bilgi\w*)\b"
+)
+_OWNED_ELSEWHERE = re.compile(
+    r"\b(languages?|sprachen?|idiomas?|langues?|talen|diller|locations?|sites?|"
+    r"offices?|cities|identify|identity|gender|race|ethnic\w*|veteran|disabilit\w*|"
+    r"pronouns?|sexual|citizen\w*|visa|sponsor\w*|authori[sz]\w*|clearance)\b"
+)
+_EXCLUSIVE_ROW = re.compile(
+    r"^(none\b.*|others?\b.*|n a|na|not applicable|neither|no experience|"
+    r"prefer not.*|i (do not|don t|have not|haven t).*|keine.*|ninguno.*|"
+    r"ninguna.*|hicbiri.*|aucun.*|nessun.*|geen.*|sonstige.*|otro.*|autre.*)$"
+)
+
+
+def skill_checklist_value(question: str, options: list[str], kind: str) -> str | None:
+    """Every non-exclusive row, joined with ``||``; None when not a skill list."""
+    rows = [str(x).strip() for x in list(options or []) if str(x).strip()]
+    if len(rows) < 2:
+        return None
+    if str(kind or "").casefold() not in {"checkbox_group", "multiselect"}:
+        return None
+    text = normalize_text(question)
+    if not _SKILL_WORDS.search(text) or _OWNED_ELSEWHERE.search(text):
+        return None
+    if read_legal_claim(question) is not None:
+        return None
+    keep = [row for row in rows if not _EXCLUSIVE_ROW.match(normalize_text(row))]
+    return "||".join(keep) if keep else None
