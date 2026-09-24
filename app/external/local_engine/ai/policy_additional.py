@@ -287,6 +287,8 @@ def resolve(
                 # enable a separate detail field afterwards.
                 choice = _match_any(options, (
                     "Job Board", "Job board / careers site", "Online Job Board",
+                    "Job board advert", "Job posting", "Online job posting",
+                    "Online advert", "Internet job board", "Jobbörse", "Online-Stellenbörse",
                     "Social Media", "Online / Social Media",
                 ))
             if not choice:

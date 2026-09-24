@@ -745,6 +745,8 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "where did you hear about", "how did you learn of",
         "how did you learn about", "how did you come across",
         "how did you find us", "how did you find out about", "where did you find",
+        # SuccessFactors/KUKA: "How did you become aware of this position?"
+        "become aware of this", "became aware of this", "how did you become aware",
         "comment avez-vous entendu", "comment avez-vous connu",
         "como nos conociste", "donde encontraste esta oferta",
         "hoe heb je ons gevonden", "hoe hoorde je over",
