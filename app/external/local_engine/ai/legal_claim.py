@@ -162,6 +162,11 @@ _CITIZEN_RX = re.compile(
     r"|nacionalidad|cidadania|ciudadan\w*|vatandas\w*)\b"
 )
 
+#: A word of its own that is not a bare answer token: the label names its field.
+_NAMING_WORD_RX = re.compile(
+    r"\b(?!(?:yes|no|ja|nein|oui|non|si|evet|hayir|nee|tak|nie|ok)\b)[a-z]{3,}"
+)
+
 #: Words that make the sentence about somebody else's standing or about the
 #: role, not about the applicant's own.
 _NOT_ABOUT_APPLICANT_RX = re.compile(
@@ -220,9 +225,12 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
 
     The label alone decides. Neighbouring context is read only when the label
     is a bare "Yes/No" style fragment that cannot carry the question itself.
+    A short label that NAMES a field is its own question: Personio's "Email"
+    (5 letters) borrowed a page-wide context holding "Arbeitserlaubnis (Visa)"
+    and the address was refused as a permit claim.
     """
     probe = normalize_text(question)
-    if len(probe) < 6 and context:
+    if context and not _NAMING_WORD_RX.search(probe):
         probe = normalize_text(f"{question} {context}")
     if not probe or _NOT_ABOUT_APPLICANT_RX.search(probe):
         return None
