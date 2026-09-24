@@ -70,6 +70,18 @@ node => {
   if (node.tagName === 'SELECT') {
     return [...(node.selectedOptions || [])].map(o => clean(o.text)).filter(Boolean);
   }
+  // bootstrap-select draws no chips: its button names the <select> it paints
+  // (data-id) and that select holds the answer. Unread, a ticked "B2" was
+  // reported missing and the next click un-ticked it (between.tech).
+  {
+    const id = node.getAttribute('data-id');
+    const byId = id ? document.getElementById(id) : null;
+    const backing = byId && byId.tagName === 'SELECT' ? byId
+      : node.closest('.bootstrap-select')?.querySelector('select');
+    if (backing && backing.multiple) {
+      return [...backing.selectedOptions].map(o => clean(o.text)).filter(Boolean);
+    }
+  }
   const LABELS = '[class*="multi-value__label" i],[class*="multiValue__label" i],'
     + '[class*="MultiValueLabel" i],[data-automation-id="selectedItem"],'
     + '.MuiChip-label,.ant-select-selection-item-content,.select2-selection__choice__display,'
