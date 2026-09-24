@@ -370,6 +370,7 @@ class WriteRecoveryMixin(FormEngineConstants):
         # combobox/select en kırılgan tipler (sanal liste, typeahead); tel ile
         # aynı denemeyi hak ediyorlar.
         attempt_limit = 3 if field.kind in {"tel", "combobox", "select"} else 2
+        self._search_verdict_keys.discard(str(field.key or ""))
         for attempt in range(attempt_limit):
             self._check_cancelled()
             try:
@@ -558,6 +559,10 @@ class WriteRecoveryMixin(FormEngineConstants):
                         return
                     if stale and self._question_moved_on(field):
                         return
+                # The widget searched every spelling and answered without the
+                # row: another round types the same terms into the same list.
+                if {str(field.key or ""), str(target_field.key or "")} & self._search_verdict_keys:
+                    break
                 if target_field.kind == "file":
                     try:
                         if self._file_step_transition_accepted(

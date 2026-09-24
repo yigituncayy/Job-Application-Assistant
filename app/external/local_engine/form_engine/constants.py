@@ -434,6 +434,16 @@ class FormEngineConstants:
         re.I,
     )
 
+    #: Status rows that still owe an answer (the rest of the placeholder
+    #: rows -- "No options", "Keine Ergebnisse" -- are the answer).
+    _DROPDOWN_PENDING_ROW_RX = re.compile(
+        r"^(loading|searching|please wait|working|type to search|start typing|"
+        r"aranyor|araniyor|yukleniyor|laden|suche|chargement|cargando|caricamento)",
+        re.I,
+    )
+    #: How long an own-popup "no results" must hold before the wait ends.
+    EMPTY_VERDICT_HOLD_S = 0.6
+
     #: Rows a suggestion list shows while it has nothing to offer yet.
     _DROPDOWN_PLACEHOLDER_RX = re.compile(
         r"^(loading|searching|please wait|working|no results?|no options?|"

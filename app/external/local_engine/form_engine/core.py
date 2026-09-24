@@ -96,6 +96,9 @@ class FormEngineCore(FormEngineConstants):
         self._learning_candidates: dict[str, dict[str, Any]] = {}
         self._operation_attempts: dict[str, int] = {}
         self._deferred_operations: set[str] = set()
+        # Fields whose own list answered every spelling without the row.
+        self._search_verdict_keys: set[str] = set()
+        self._list_said_empty = False
         #: Optional questions the planner DECIDED to leave blank, as opposed
         #: to ones it merely failed to reach. `_deferred_operations` collects
         #: both -- a bounded-retry give-up lands there too -- so the coverage

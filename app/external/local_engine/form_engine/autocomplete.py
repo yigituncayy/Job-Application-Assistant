@@ -412,6 +412,8 @@ class AutocompleteMixin(FormEngineConstants):
         except Exception:
             enter_search = False
         answered_lists = 0
+        searched_terms = 0
+        tried_terms = 0
         for index, term in enumerate(terms):
             self._check_cancelled()
             if index and _time.monotonic() >= deadline:
@@ -431,18 +433,22 @@ class AutocompleteMixin(FormEngineConstants):
             # advertises nothing is only here because its LABEL says "city".
             # Lever's box answers in a few hundred ms, so 1.2s is a full
             # chance -- and on a plain <input> it is the whole cost of asking.
+            tried_terms += 1
             options = self._wait_for_real_dropdown_options(
                 (2400 if index == 0 else 1600) if advertises else 1200, target
             )
+            # "No options" is the widget saying it searched: the reopen and
+            # the nudge below are for a widget that never did.
+            said_empty = bool(getattr(self, "_list_said_empty", False))
             # The box reads correctly but the widget never searched. Retype the
             # last character to fire its query once more. Worth one round on
             # the first spellings only; past those the list is simply empty.
             # Lever's box needs exactly this and advertises nothing, so the
             # nudge stays on both paths; it is what a plain-looking control
             # gets before we conclude it has no list to give.
-            if not options and not submitted and self._ensure_popup_open(target):
+            if not options and not submitted and not said_empty and self._ensure_popup_open(target):
                 options = self._wait_for_real_dropdown_options(1200, target, term)
-            if not options and not submitted and index < 2:
+            if not options and not submitted and not said_empty and index < 2:
                 if self._nudge_autocomplete(target, term):
                     options = self._wait_for_real_dropdown_options(
                         1600 if advertises else 1200, target
@@ -462,6 +468,8 @@ class AutocompleteMixin(FormEngineConstants):
             if not options and not submitted and advertises and self._submit_search_term(target):
                 submitted = True
                 options = self._wait_for_real_dropdown_options(1800, target, term)
+            if options or getattr(self, "_list_said_empty", False) or said_empty:
+                searched_terms += 1
             if not options:
                 if not advertises:
                     print(
@@ -524,4 +532,9 @@ class AutocompleteMixin(FormEngineConstants):
                     "ama aranan satır yok; yazım denemeleri durduruldu"
                 )
                 break
+        # EVERY SPELLING GOT AN ANSWER, NONE HELD THE ROW. The recovery loop
+        # reads this and does not run the same ladder again (Greenhouse
+        # School: three identical 8 s rounds for a school the list lacks).
+        if tried_terms and searched_terms >= tried_terms:
+            self._search_verdict_keys.add(str(field.key or ""))
         return False
