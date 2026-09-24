@@ -13,6 +13,7 @@ from ..exceptions import SkipCurrentJob
 from ..models import DetectedField
 from ..utils import normalize_text
 from dataclasses import replace
+import re
 from .constants import FormEngineConstants
 from .answer_selection import AnswerDecision, choose_answer
 from .answer_writing import write_answer
@@ -248,6 +249,23 @@ class FormFillMixin(FormEngineConstants):
                 ignored_optional.add(field.fingerprint)
                 self._deferred_operations.add(self._operation_key(field))
                 print(f"      [ORDERED] optional identity left blank: {field.label}")
+                continue
+            # The second and third address lines hold no profile fact: Oracle's
+            # optional Address Line 2 and 3 both received "Kadikoy, 34000"
+            # from the model, a copy of what Line 1 and Postal Code already say.
+            if (
+                not field.required
+                and field.kind in {"text", "textarea"}
+                and not str(field.value or "").strip()
+                and re.search(
+                    r"\baddress(?: line)? ?[23]\b|\baddress line (?:two|three)\b|adresszusatz"
+                    r"|\badresse ?[23]\b|\bdireccion ?[23]\b",
+                    normalize_text(field.label),
+                )
+            ):
+                ignored_optional.add(field.fingerprint)
+                self._deferred_operations.add(self._operation_key(field))
+                print(f"      [ORDERED] optional address line left blank: {field.label}")
                 continue
 
             # SYSTEM-WIDE LOOP GUARD.  If this logical operation was already
