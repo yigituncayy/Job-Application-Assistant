@@ -34,6 +34,9 @@ class JobContext:
     linkedin_url: str = ""
     external_url: str = ""
     ats_name: str = "generic"
+    #: Set only when the advert page lists several hiring countries
+    #: (country_pay.advert_pay_country); salary is priced there.
+    pay_country: str = ""
 
     @property
     def host(self) -> str:

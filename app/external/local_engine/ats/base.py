@@ -83,6 +83,17 @@ class ATSAdapter(ABC):
             description_hint = page_text(page, limit=24_000)
         except Exception:
             description_hint = job.description or ""
+        # The queue row carries no description; the ATS page is the advert.
+        if not job.description and description_hint:
+            job.description = description_hint[:6000]
+        if not job.pay_country and description_hint:
+            from app.country_pay import advert_pay_country
+
+            job.pay_country = advert_pay_country(
+                job.location, description_hint, role=job.title,
+            )
+            if job.pay_country:
+                print(f"      [SALARY] ilan birden çok ülkeden alıyor; maaş ülkesi: {job.pay_country}")
         self.files = profile.files_for_job(
             job.location,
             title=job.title,

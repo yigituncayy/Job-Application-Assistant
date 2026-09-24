@@ -766,6 +766,42 @@ def convert(amount: int, source: str, target: str) -> int | None:
     return int(round(amount / source_rate * target_rate))
 
 
+_MULTI_SITE_RE = re.compile(
+    r"\b(remote|fully remote|multiple locations|locations|hybrid remote)\b"
+)
+
+
+def advert_pay_country(location: str, page_text: str, *, role: str = "") -> str:
+    """The best-paid country a multi-country remote advert lists, else "".
+
+    Simple Life's "IT Systems Engineer" reached the queue as "Romania
+    (On-site)"; its own page says "Locations Poland, Armenia, Cyprus, Georgia,
+    Kazakhstan, Portugal, Romania, Serbia - Fully Remote" with the office in
+    Cyprus. The Romania figure went out (21932 EUR), the cheapest of the eight.
+    When the employer hires from several countries the applicant is one of
+    those hires, so the ask is the highest of them, compared in EUR.
+    """
+    probe = _normalize(page_text)
+    if not probe or not _MULTI_SITE_RE.search(probe):
+        return ""
+    listed = {
+        canonical
+        for canonical, alias_list in COUNTRY_ALIASES.items()
+        if canonical in COUNTRY_ANNUAL_SALARY
+        and re.search(rf"(?:^|\s){re.escape(_normalize(canonical))}(?:$|\s)", probe)
+    }
+    home = country_of(location)
+    if len(listed) < 2 or (home and home not in listed):
+        return ""
+
+    def in_eur(country: str) -> int:
+        annual, currency = annual_for(country, role=role, location=location)
+        return convert(annual, currency, "EUR") or 0
+
+    best = max(sorted(listed), key=in_eur)
+    return best if best != home else ""
+
+
 def round_for_period(amount: int, currency: str, period: str) -> int:
     """Round a converted figure the way that currency is normally quoted."""
     if period == "hourly":

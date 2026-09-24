@@ -5,6 +5,7 @@ from app.country_pay import COUNTRY_ANNUAL_SALARY as _LOW_SALARY_ANNUAL
 from app.country_pay import annual_for as _annual_for_role
 from app.country_pay import convert as _convert_currency
 from app.country_pay import currency_in_question as _currency_in_question
+from app.country_pay import round_for_period as _round_for_period
 from .option_matching import (
     _match_any,
     _role_country_hint,
@@ -24,7 +25,7 @@ def resolve(
     if intent == "SALARY_EXPECTATION":
         # Salary country belongs to the advertised role, never to applicant
         # address/citizenship text that may be present in a broad form context.
-        country = _role_country_hint(job, "")
+        country = str((job or {}).get("pay_country") or "") or _role_country_hint(job, "")
         # Canada and the United States price the ROLE, not the country:
         # the shared table reads the advert title and the metro, so this
         # engine quotes exactly what Easy Apply would quote.
@@ -53,7 +54,7 @@ def resolve(
             converted = _convert_currency(annual, currency, wanted)
             if converted is None:
                 return None
-            annual, currency = converted, wanted
+            annual, currency = _round_for_period(converted, wanted, "annual"), wanted
 
         amount, period = _salary_period_amount(annual, currency, question)
         if options:
@@ -84,7 +85,7 @@ def resolve(
         }
 
     if intent == "SALARY_CURRENCY":
-        country = _role_country_hint(job, "")
+        country = str((job or {}).get("pay_country") or "") or _role_country_hint(job, "")
         _annual, currency = _LOW_SALARY_ANNUAL.get(country, (28_000, "EUR"))
         if options:
             choice = _match_any(options, (currency,))
