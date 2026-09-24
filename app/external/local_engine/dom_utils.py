@@ -112,9 +112,14 @@ def find_clickable(
                   // intercepts it, and a forced click lands on the backdrop
                   // and closes the dialog (js/deep_dom.js, surface()).
                   const S = NS.surface();
-                  for (const stale of NS.deepQueryAll('[data-eaa-click]')) {
-                    stale.removeAttribute('data-eaa-click');
-                  }
+                  // A SCAN MUST NOT KILL THE LOCATOR THE LAST SCAN RETURNED.
+                  // Every call wiped every marker and numbered from c0 again,
+                  // so a Next button found, then a second find_clickable
+                  // before the press, left the first locator pointing at a
+                  // different control or at nothing -- "waiting for
+                  // [data-eaa-click=c31]" for 8 s (Capgemini). Keys are per
+                  // call and a node keeps its last few, space separated.
+                  const call = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
                   for (let i = 0; i < nodes.length && i < limit; i++) {
                     const el = nodes[i];
                     const style = getComputedStyle(el);
@@ -144,8 +149,10 @@ def find_clickable(
                     const inNav = !!NS.closestDeep(
                       el, 'nav,[role="navigation"],[role="menubar"],footer,[role="contentinfo"]'
                     );
-                    const key = 'c' + i;
-                    el.setAttribute('data-eaa-click', key);
+                    const key = 'c' + call + '_' + i;
+                    const kept = String(el.getAttribute('data-eaa-click') || '')
+                      .split(/\s+/).filter(Boolean).slice(-5);
+                    el.setAttribute('data-eaa-click', [...kept, key].join(' '));
                     out.push({
                       index: i, key: key, x: r.x, y: r.y, variants: variants,
                       inNav: inNav,
@@ -204,7 +211,7 @@ def find_clickable(
                 matches.append(
                     ClickableMatch(
                         locator=scope.locator(
-                            f'[data-eaa-click="{row.get("key")}"]'
+                            f'[data-eaa-click~="{row.get("key")}"]'
                         ).first,
                         name=best_name,
                         score=best_score,
