@@ -29,6 +29,12 @@ class ChoiceWriterMixin(FormEngineConstants):
         except Exception:
             checked = target.get_attribute("aria-checked") == "true"
         if checked == yes:
+            # AN EMPTY HIDDEN BOX IS NOT A "NO" THE FORM RECEIVED. Ashby's
+            # Yes/No pair keeps its value in a display:none checkbox that is
+            # unchecked before anyone answers; "No" returned here without a
+            # press and the required clearance question stayed blank.
+            if field is not None and not yes:
+                self._press_boolean_button(field, False)
             return
         try:
             target.click(force=True)
@@ -41,6 +47,43 @@ class ChoiceWriterMixin(FormEngineConstants):
             # no point to click.  The visible surrogate is the answer.
             if field is None or not self._toggle_surrogate_checkbox(field, yes):
                 raise click_error
+
+    def _press_boolean_button(self, field: DetectedField, want: bool) -> None:
+        """Press the Yes/No button beside a hidden checkbox unless it already is."""
+        try:
+            result = self._scope.evaluate(
+                r"""
+                async ({key, want}) => {
+                  const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase()
+                    .normalize('NFKD').replace(/[̀-ͯ]/g, '');
+                  const YES = ['yes','evet','ja','oui','si','sim','true','tak','ano','da'];
+                  const NO  = ['no','hayir','nein','nee','non','nao','false','nie','nej'];
+                  const node = document.querySelector(`[data-eaa-field="${CSS.escape(key)}"]`);
+                  const wrap = node?.parentElement;
+                  if (!wrap) return '';
+                  const words = el => [el.getAttribute('data-option'), el.getAttribute('aria-label'),
+                    el.value, el.innerText].map(norm).filter(Boolean);
+                  const buttons = [...wrap.querySelectorAll('button,[role="button"],[data-option]')];
+                  const match = buttons.find(el => words(el).some(w => (want ? YES : NO).includes(w)));
+                  if (!match || !buttons.some(el => words(el).some(w => (want ? NO : YES).includes(w)))) return '';
+                  const pressed = () => match.getAttribute('aria-pressed') === 'true'
+                    || /(^|[-_])(selected|active|pressed)([-_]|$)/i.test(match.className || '');
+                  if (pressed()) return 'already';
+                  match.click();
+                  await new Promise(done => setTimeout(() => requestAnimationFrame(done), 70));
+                  return pressed() ? 'pressed' : 'refused';
+                }
+                """,
+                {"key": field.key, "want": bool(want)},
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_press_boolean_button")
+            return
+        if result in {"pressed", "refused"}:
+            print(
+                f"      [CHECKBOX-SURROGATE] {str(field.label)[:40]}: "
+                f"{'Yes' if want else 'No'} düğmesi {'basıldı' if result == 'pressed' else 'basılamadı'}"
+            )
 
     def _toggle_surrogate_checkbox(self, field: DetectedField, want: bool) -> bool:
         """Drive a hidden checkbox through whatever the page shows instead.
