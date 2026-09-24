@@ -654,6 +654,13 @@ class PhoneNumberMixin(FormEngineConstants):
                 return False
             self.page.wait_for_timeout(150)
 
+    _DIAL_READY_JS = """() => {
+      const a = document.activeElement;
+      if (!a || !(a.tagName === 'INPUT' || a.isContentEditable)) return false;
+      return !![...document.querySelectorAll('[role="option"],[role="listbox"] li,[class*="option" i]')]
+        .find(o => { const r = o.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+    }"""
+
     def _open_dial_and_type(self, field, terms=("+90", "Turkey", "Türkiye")) -> bool:
         """Open the country picker and type into whatever it focuses.
 
@@ -682,17 +689,25 @@ class PhoneNumberMixin(FormEngineConstants):
         for term in terms:
             try:
                 target.click(timeout=4_000, force=True)
-                self.page.wait_for_timeout(350)
+                # Keys go to the focused element: wait until the picker is
+                # open with a typing box focused, not a fixed 350 ms.
+                try:
+                    self.page.wait_for_function(self._DIAL_READY_JS, timeout=350, polling="raf")
+                except Exception as _obs_exc:  # noqa: BLE001 - late picker: type anyway
+                    obs.swallowed(_obs_exc, "_open_dial_and_type.ready")
                 self.page.keyboard.type(term, delay=60)
-                self.page.wait_for_timeout(700)
-                options = self._wait_for_real_dropdown_options(1800, target)
+                # The term makes the wait end on the FILTERED list (<=12 rows
+                # or the term on top), which is what the fixed 700 ms
+                # sleep before it was guessing at.
+                options = self._wait_for_real_dropdown_options(2500, target, term)
                 if not options:
                     continue
                 picked = self._click_visible_dropdown_choice(
                     target, "Turkey +90",
                     ["Turkey +90", "Türkiye +90", "Turkey", "Türkiye", term],
                 )
-                self.page.wait_for_timeout(400)
+                # _await_dial_shows_turkey polls; it only needs a first beat.
+                self.page.wait_for_timeout(120)
                 if picked and self._await_dial_shows_turkey(field, 900):
                     print(f"      ✓ Phone dial country: '{term}' yazıldı, Türkiye +90 seçildi")
                     obs.event("phone.dial_typed", term=term)

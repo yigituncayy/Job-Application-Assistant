@@ -1206,6 +1206,18 @@
                   if (text && !isPlaceholder(text)) return text;
                 }
 
+                // REACT-SELECT'S VALUE IS THE INPUT'S UNCLE. The field
+                // container stops at `select__input-container`, and the chosen
+                // `select__single-value` sits beside it in the value container:
+                // Greenhouse's Location read '' after every commit, the damage
+                // guard re-read it on every field and once re-answered it.
+                const valueBox = node?.closest?.('[class*="value-container" i],[class*="valueContainer" i]');
+                const single = valueBox?.querySelector?.('[class*="single-value" i],[class*="singleValue" i]');
+                if (single) {
+                  const text = clean(single.innerText || single.textContent || '');
+                  if (text && !isPlaceholder(text)) return text;
+                }
+
                 // Framework-specific renderers (Workday/React/Material/etc.)
                 // commonly expose the chosen display value in a sibling node.
                 // Restrict to value/selected/prompt INPUT-ish nodes and never use

@@ -128,6 +128,7 @@ class FormEngineCore(FormEngineConstants):
         self._guard_dropped_answers: dict[str, tuple[str, str]] = {}
         #: Receipts whose value holds and only the page's aria-invalid is stale.
         self._guard_stale_invalid_ok: dict[str, str] = {}
+        self._guard_snapshot_ok: dict[str, tuple[str, str]] = {}
         #: Accepted writes the page later reverted, per operation. Never reset
         #: by a success: that reset is what let a non-holding value loop.
         self._reverted_writes: dict[str, int] = {}
