@@ -97,7 +97,7 @@ class DropdownMixin(FormEngineConstants):
         ]
 
     def _wait_for_real_dropdown_options(
-        self, budget_ms: int = 2400, target: Locator | None = None
+        self, budget_ms: int = 2400, target: Locator | None = None, term: str = "",
     ) -> list[str]:
         """Block until the suggestion list actually has entries, or time out.
 
@@ -116,14 +116,23 @@ class DropdownMixin(FormEngineConstants):
 
         deadline = _time.monotonic() + max(0.2, budget_ms / 1000.0)
         step = 80
+        # THE LIST BEFORE THE SEARCH IS NOT THE ANSWER TO IT. Oracle's
+        # cx-select paints its whole 498-row list first and filters after a
+        # debounce; read at once, "Turkish, Ottoman" was not among the first
+        # 400 rows and the row was declared missing. With a typed term, wait
+        # (inside the same budget) for rows that carry it.
+        stem = normalize_text(term)[:3] if term else ""
+        latest: list[str] = []
         while _time.monotonic() < deadline:
             self._check_cancelled()
             options = self._real_dropdown_options(target)
             if options:
-                return options
+                latest = options
+                if not stem or any(stem in normalize_text(o) for o in options[:3]) or len(options) <= 12:
+                    return options
             self.page.wait_for_timeout(step)
             step = min(240, step + 40)
-        return self._real_dropdown_options(target)
+        return self._real_dropdown_options(target) or latest
 
     def _pick_matching_option(
         self, target: Locator, answer: str, term: str, options: list[str]

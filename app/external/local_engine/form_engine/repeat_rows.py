@@ -148,9 +148,12 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
             "current", "currently", "present", "aktuell", "derzeit", "huidig", "actual",
             "actuel", "halen",
         ),
+        "country": _words(
+            "country", "land", "pais", "pays", "paese", "ulke", "staat",
+        ),
         "location": _words(
             "location", "ort", "city", "stadt", "standort", "plaats", "ubicacion",
-            "lieu", "konum", "sehir", "country", "land",
+            "lieu", "konum", "sehir",
         ),
         "description": _words(
             "description", "beschreibung", "tasks", "aufgaben", "responsibilities",
@@ -189,6 +192,8 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "level": _words(
             "level", "niveau", "proficiency", "kenntnis", "kenntnisse", "stufe",
             "beherrschung", "nivel", "seviye", "fluency", "competence",
+            "reading", "writing", "speaking", "spoken", "written", "comprehension",
+            "lesen", "schreiben", "sprechen", "lezen", "schrijven", "spreken",
         ),
         "language": _words(
             "language", "sprache", "taal", "idioma", "langue", "lingua", "dil",
@@ -258,14 +263,127 @@ class RepeatRowsMixin(FormEngineConstants):
         for role, words in specific.items():
             if _has_word(label, words):
                 return role
-        for role in ("location", "description"):
+        for role in ("country", "location", "description"):
             if _has_word(label, _ROLE_WORDS["common"][role]):
                 return role
         return ""
 
+    def _editor_info(self, field: DetectedField) -> dict[str, Any] | None:
+        """The one-row EDITOR a control sits in, when no sibling rows exist.
+
+        Oracle, Workday and SuccessFactors mount a single editor per "Add"
+        click. Its box is the smallest ancestor holding three or more
+        controls; what is already saved is the page text OUTSIDE that box.
+        """
+        if not field.key:
+            return None
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return None
+            return target.evaluate(_EDITOR_JS) or None
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_editor_info")
+            return None
+
+    def _history_records(self, kind: str) -> list[Any]:
+        if kind == "language":
+            return list(self._preferred_language_rows() or [])
+        return [
+            item for item in list((dict(getattr(self, "profile_data", {}) or {})).get(kind) or [])
+            if isinstance(item, dict)
+        ]
+
+    @staticmethod
+    def _record_name(kind: str, record: Any) -> str:
+        if kind == "language":
+            return normalize_text(str(record[0] if record else ""))
+        key = "company" if kind == "work_experience" else "school"
+        return normalize_text(str(record.get(key) or ""))
+
+    def _editor_kind(self, field: DetectedField) -> str:
+        """work_experience / education / language for a control in a history
+        row or editor, else "" -- read from the page, not the classifier."""
+        info = self._repeat_row_map().get(str(field.key or "")) or self._editor_info(field)
+        if not info:
+            return ""
+        kind = self._repeat_section_kind(info)
+        return kind if kind and self._repeat_field_role(kind, field) else ""
+
+    def _typed_rows(self, field: DetectedField, query: str) -> list[str]:
+        """Rows a search-as-you-type list offers for ``query``; box left empty."""
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return []
+            target.click(timeout=2_000)
+            target.fill("", timeout=1_500)
+            self.page.keyboard.type(query, delay=40)
+            rows: list[str] = []
+            stem = normalize_text(query)[:3]
+            for _ in range(24):
+                self.page.wait_for_timeout(250)
+                rows = [r for r in self._visible_dropdown_option_texts(target) if str(r).strip()]
+                # The unfiltered list paints first; wait for the search.
+                if rows and all(stem in normalize_text(r) for r in rows):
+                    break
+            target.fill("", timeout=1_500)
+            self.page.keyboard.press("Escape")
+            return rows
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_typed_rows")
+            return []
+
+    def _pick_language_option(self, language: str, options: list[str]) -> str | None:
+        """The row of a language list that names this language today.
+
+        Oracle's list has no plain "Turkish" -- only "Turkish, Ottoman" --
+        and English/German only as "English (United Kingdom)", "German
+        (Germany)". Exact name, then the national variant, then aliases, and
+        a historical "X, Ottoman/Old/Middle" row only when nothing else is.
+        """
+        want = normalize_text(language)
+        rows = [(o, normalize_text(o)) for o in options if str(o).strip()]
+        for row, norm in rows:
+            if norm == want:
+                return row
+        regional = [row for row, norm in rows if norm.startswith(want + " ") and "(" in row]
+        if regional:
+            preferred = {
+                "english": ("united kingdom", "united states", "ireland"),
+                "german": ("germany", "austria", "switzerland"),
+                "french": ("france",), "spanish": ("spain",), "dutch": ("netherlands",),
+                "portuguese": ("portugal", "brazil"), "italian": ("italy",),
+                "turkish": ("turkey", "turkiye"),
+            }.get(want, ())
+            for region in preferred:
+                for row in regional:
+                    if region in normalize_text(row):
+                        return row
+            return regional[0]
+        for candidate in self._language_option_aliases(language):
+            exact = [row for row, norm in rows if norm == normalize_text(candidate)]
+            if exact:
+                return exact[0]
+        historical = [row for row, norm in rows if norm.startswith(want + " ") or norm.startswith(want + ",")]
+        if historical:
+            return historical[0]
+        for candidate in self._language_option_aliases(language):
+            choice = find_option(candidate, [row for row, _ in rows])
+            if choice:
+                return choice
+        return None
+
     def _repeat_row_answer(self, field: DetectedField) -> tuple[str, str] | None:
         """("answer", value), ("blank", "") for a row past the record, or None."""
         info = self._repeat_row_map().get(str(field.key or ""))
+        editor = False
+        # Sibling boxes that name no record (Oracle's Start Date / End Date
+        # widgets are two boxes of "Month | Year") are not history rows; the
+        # editor around them is.
+        if not info or not self._repeat_section_kind(info):
+            info = self._editor_info(field)
+            editor = bool(info)
         if not info:
             return None
         kind = self._repeat_section_kind(info)
@@ -274,24 +392,40 @@ class RepeatRowsMixin(FormEngineConstants):
         role = self._repeat_field_role(kind, field)
         if not role:
             return None
-        row = int(info.get("row") or 0)
-        if kind == "language":
-            records = list(self._preferred_language_rows() or [])
+        records = self._history_records(kind)
+        if editor:
+            # THE NEXT RECORD THE PAGE DOES NOT SHOW YET. Saved cards carry the
+            # company / school / language name; the open editor is for the
+            # first profile row missing from them.
+            outside = normalize_text(str(info.get("outside") or ""))
+            row = next(
+                (i for i, record in enumerate(records)
+                 if self._record_name(kind, record) and self._record_name(kind, record) not in outside),
+                len(records),
+            )
         else:
-            records = [
-                item for item in list((dict(getattr(self, "profile_data", {}) or {})).get(kind) or [])
-                if isinstance(item, dict)
-            ]
+            row = int(info.get("row") or 0)
         if row >= len(records):
             return ("blank", "")
         if kind == "language":
             language, level, cefr = records[row]
             if role == "language":
-                if field.options:
-                    for candidate in self._language_option_aliases(language):
-                        choice = find_option(candidate, field.options)
-                        if choice:
-                            return ("answer", choice)
+                options = list(field.options or [])
+                if not options:
+                    try:
+                        options = list(self._agent_prepare_field(field).options or [])
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_repeat_row_answer.language_options")
+                choice = self._pick_language_option(language, options) if options else None
+                if choice is None and field.kind in {"combobox", "text"}:
+                    # A long list shows only its first rows until searched.
+                    typed = self._typed_rows(field, language)
+                    choice = self._pick_language_option(language, typed) if typed else None
+                if choice:
+                    return ("answer", choice)
+                # A list control is never handed the bare name: "English" was
+                # matched to "Creoles and pidgins, English based".
+                if options or field.kind in {"combobox", "select"}:
                     return None
                 return ("answer", language)
             candidates = self._proficiency_option_candidates(language, level)
@@ -308,15 +442,113 @@ class RepeatRowsMixin(FormEngineConstants):
 
         record = records[row]
         if role == "is_current":
-            return ("answer", "Yes" if bool(record.get("is_current")) else "No")
-        value = str(record.get(role) or "").strip()
+            current = bool(record.get("is_current"))
+            if field.kind == "checkbox":
+                return ("answer", "Yes" if current else "No")
+            return ("answer", "Yes" if current else "No")
+        source = "location" if role == "country" else role
+        value = str(record.get(source) or "").strip()
         if role == "major" and not value:
             value = str(record.get("field") or "").strip()
+        if role == "country" and value:
+            value = value.split(",")[-1].strip()
         if not value:
             # The record says nothing here (no end date on a current job):
             # an empty box is the true answer, not a model's guess.
             return ("blank", "")
         if role in {"start_date", "end_date"}:
-            part = self._date_section_value(value, field)
-            value = part if part is not None else _format_history_date_for_field(value, field)
+            part = _date_part_answer(value, field)
+            if part is not None:
+                return ("answer", part) if part else None
+            section = self._date_section_value(value, field)
+            value = section if section is not None else _format_history_date_for_field(value, field)
+        if field.options and field.kind in {"select", "combobox", "radio"}:
+            # A list that does not offer the record's own words is left to the
+            # owners that map records onto lists (degree levels, countries).
+            choice = find_option(value, list(field.options))
+            return ("answer", choice) if choice else None
         return ("answer", value)
+
+
+_EDITOR_JS = r"""
+el => {
+  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+  const labelOf = c => {
+    let text = '';
+    if (c.id) {
+      const root = c.getRootNode?.() || document;
+      text = root.querySelector?.(`label[for="${CSS.escape(c.id)}"]`)?.innerText || '';
+    }
+    if (!text) text = c.getAttribute('aria-label') || c.closest('label')?.innerText
+      || c.getAttribute('placeholder') || c.getAttribute('name') || '';
+    return clean(text).toLowerCase();
+  };
+  let box = el.parentElement;
+  for (let depth = 0; box && depth < 14; depth += 1, box = box.parentElement) {
+    const controls = [...box.querySelectorAll('[data-eaa-field]')];
+    if (controls.length < 3) continue;
+    if (box === document.body || box.matches('form,main')) return null;
+    // A personal-details block is not a history editor.
+    const said = controls.map(labelOf).join(' | ');
+    if (/(first|last|given|family|full)\s*name|e-?mail|phone|mobile|password|vorname|nachname/.test(said)) return null;
+    if (controls.length > 14) return null;
+    // A date widget alone ("Month | Year | Month | Year") names no record;
+    // keep climbing until the box says whose row it is.
+    if (!/employer|company|arbeitgeber|firma|unternehmen|organi[sz]ation|werkgever|empresa|entreprise|job title|position|institution|school|university|college|degree|abschluss|hochschule|language|sprache|idioma|langue|taal/.test(said)) continue;
+    let heading = '';
+    for (let n = box, d = 0; n && d < 5 && !heading; d += 1, n = n.parentElement) {
+      let prev = n.previousElementSibling;
+      for (let hops = 0; prev && hops < 3 && !heading; hops += 1, prev = prev.previousElementSibling) {
+        const h = prev.matches?.('h1,h2,h3,h4,h5,legend,[role="heading"]')
+          ? prev : prev.querySelector?.('h1,h2,h3,h4,h5,[role="heading"]');
+        heading = clean(h?.innerText).slice(0, 120);
+      }
+    }
+    const inside = clean(box.innerText || '');
+    const page = clean(document.body.innerText || '');
+    return {
+      row_labels: controls.map(labelOf).filter(Boolean),
+      heading,
+      outside: page.replace(inside, ' ').slice(0, 30000),
+    };
+  }
+  return null;
+}
+"""
+
+
+def _date_part_answer(value: str, field: DetectedField) -> str | None:
+    """The month or year piece of a CV date for a "... Month" / "... Year" list.
+
+    None when the control is a whole date; "" when the piece cannot be placed.
+    """
+    from .common import _MONTH_NAMES, _parse_history_date
+
+    label = normalize_text(field.label)
+    month_part = re.search(r"(?<!\w)(month|monat|mois|mese|mes|maand|ay)(?!\w)", label)
+    year_part = re.search(r"(?<!\w)(year|jahr|annee|anno|ano|jaar|yil)(?!\w)", label)
+    if not month_part and not year_part:
+        return None
+    parsed = _parse_history_date(value)
+    if not parsed:
+        return ""
+    year, month, _day = parsed
+    options = list(field.options or [])
+    if year_part and not month_part:
+        wanted = [f"{year:04d}"]
+    else:
+        if not month:
+            return ""
+        wanted = [name.title() for name in _MONTH_NAMES[month][:1]] + [f"{month:02d}", str(month)]
+        wanted += list(_MONTH_NAMES[month][1:])
+    if not options:
+        return wanted[0]
+    for candidate in wanted:
+        exact = [o for o in options if normalize_text(o) == normalize_text(candidate)]
+        if exact:
+            return exact[0]
+    for candidate in wanted:
+        choice = find_option(candidate, options)
+        if choice:
+            return choice
+    return ""

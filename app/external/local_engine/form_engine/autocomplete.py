@@ -133,6 +133,13 @@ class AutocompleteMixin(FormEngineConstants):
             if text and text not in terms:
                 terms.append(text)
 
+        # "X, Y" rows are searched by X. Oracle's language list finds
+        # "Turkish, Ottoman" for "Turkish" and shows its whole catalogue for
+        # the full row text; a place list finds "Istanbul, TUR" for
+        # "Istanbul". The row is still picked by the whole answer.
+        head = str(answer or "").split(",", 1)[0].strip()
+        if "," in str(answer or "") and len(head) >= 3:
+            add(head)
         add(answer)
         # A DIAL CODE IS DIGITS; THE PLUS IS PUNCTUATION.
         #
@@ -434,18 +441,27 @@ class AutocompleteMixin(FormEngineConstants):
             # nudge stays on both paths; it is what a plain-looking control
             # gets before we conclude it has no list to give.
             if not options and not submitted and self._ensure_popup_open(target):
-                options = self._wait_for_real_dropdown_options(1200, target)
+                options = self._wait_for_real_dropdown_options(1200, target, term)
             if not options and not submitted and index < 2:
                 if self._nudge_autocomplete(target, term):
                     options = self._wait_for_real_dropdown_options(
                         1600 if advertises else 1200, target
                     )
+            # A long list whose top rows ignore the term has not searched YET:
+            # Oracle's cx-select debounces ~2 s, and Enter there resets the
+            # filter to the whole catalogue. Give the search its time first.
+            stem = normalize_text(term)[:3]
+            if (
+                options and stem and len(options) > 12
+                and not any(stem in normalize_text(o) for o in options[:3])
+            ):
+                options = self._wait_for_real_dropdown_options(3000, target, term) or options
             # Still nothing: some prompts only query on Enter. Workday's Skills
             # box is one, and without this the engine reads the previous
             # search's rows -- or none at all -- and gives the field up.
             if not options and not submitted and advertises and self._submit_search_term(target):
                 submitted = True
-                options = self._wait_for_real_dropdown_options(1800, target)
+                options = self._wait_for_real_dropdown_options(1800, target, term)
             if not options:
                 if not advertises:
                     print(
@@ -454,7 +470,13 @@ class AutocompleteMixin(FormEngineConstants):
                     )
                     return False
                 continue
-            answered_lists += 1
+            # A list that ignored the search (its whole catalogue, top rows
+            # unrelated to the term) has not answered this spelling; the
+            # ladder goes on. Oracle searches "Turkish" but not "Turkish,
+            # Ottoman", and two catalogue reads used to end the attempt.
+            stem = normalize_text(term)[:3]
+            if not stem or len(options) <= 12 or any(stem in normalize_text(o) for o in options[:3]):
+                answered_lists += 1
 
             # A LIST THAT IS OPEN IS NOT A LIST THAT HAS SEARCHED.
             #
@@ -481,7 +503,7 @@ class AutocompleteMixin(FormEngineConstants):
                 ):
                     break
                 searched = True
-                options = self._wait_for_real_dropdown_options(1800, target)
+                options = self._wait_for_real_dropdown_options(1800, target, term)
                 if not options:
                     break
                 print(
