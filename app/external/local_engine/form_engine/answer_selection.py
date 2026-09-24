@@ -411,6 +411,22 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # for a field-only model, but their DOM occurrence unambiguously maps
     # to the ordered local language preferences.  Resolve them before
     # policy/LLM so provider rate limits cannot block the form.
+    # A control inside a repeated row box (experience / education / language)
+    # is answered from the row it sits in -- see repeat_rows.py.
+    if chosen is None:
+        row_answer = engine._repeat_row_answer(field)
+        if row_answer is not None:
+            verdict, row_value = row_answer
+            if verdict == "blank" and not field.required:
+                ignored_optional.add(field.fingerprint)
+                engine._mark_deliberate_blank(field)
+                print(f"      [ROW] {field.label[:60]}: kayıtta karşılığı yok, boş bırakıldı")
+                return None
+            if verdict == "answer" and row_value:
+                chosen = (field, str(row_value))
+                chosen_meta = {"source": "REPEAT_ROW_PROFILE", "intent": "HISTORY_ROW"}
+                print(f"      [ROW] {field.label[:60]}: {str(row_value)[:100]}")
+
     if chosen is None:
         history_answer = engine._repeatable_work_history_answer(fields, field)
         if history_answer:

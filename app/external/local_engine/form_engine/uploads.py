@@ -437,7 +437,7 @@ class FileUploadMixin(FormEngineConstants):
     #: What a card is FOR, by the words printed on it.
     _ATTACHMENT_SLOT_RX = {
         "resume": r"(resume|curriculum vitae|lebenslauf|ozgecmis|ozgecmis|\bcv\b)",
-        "cover": r"(cover letter|motivation letter|anschreiben|motivationsschreiben|"
+        "cover": r"(cover letter|covering letter|motivation letter|anschreiben|motivationsschreiben|bewerbungsschreiben|sollicitatiebrief|"
                  r"lettre de motivation|on yaz)",
         # The cover letter's home on a form that has no slot named for it:
         # Karwendel's SuccessFactors page offers "Lebenslauf hochladen" and
@@ -801,7 +801,7 @@ class FileUploadMixin(FormEngineConstants):
                 obs.swallowed(_obs_exc, "_upload_through_frame_inputs.probe")
                 continue
             text = normalize_text(host_text)
-            if re.search(r"\b(anschreiben|motivation\w*|cover letter|lettre de motivation)\b", text):
+            if re.search(r"\b(anschreiben|bewerbungsschreiben|sollicitatiebrief|motivation\w*|cover(?:ing)? letter|lettre de motivation)\b", text):
                 slot = "cover"
             elif re.search(r"\b(lebenslauf|resume|curriculum|cv|ozgecmis)\b", text):
                 slot = "resume"
@@ -1462,7 +1462,7 @@ class FileUploadMixin(FormEngineConstants):
             "upload resume", "upload your resume", "resume/cv", "cv upload", "cv",
         )
         cover_tokens = (
-            "cover letter", "motivation letter", "anschreiben", "motivationsschreiben",
+            "cover letter", "motivation letter", "anschreiben", "motivationsschreiben", "bewerbungsschreiben", "sollicitatiebrief", "covering letter",
             "lettre de motivation", "lettera di presentazione", "carta de presentacion",
             "motivatiebrief", "personligt brev",
         )

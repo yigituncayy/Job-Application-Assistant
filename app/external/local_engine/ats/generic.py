@@ -369,6 +369,13 @@ class GenericAdapter(ATSAdapter):
         page = getattr(self, "page", None)
         if debug is None or page is None:
             return
+        # EVIDENCE MUST NOT COST THE APPLICATION. A CDP capture has no timeout:
+        # on ALPLA it took 92-128 s per Submit (an occluded window paints
+        # nothing, so the capture waits). One slow capture switches them off
+        # for the rest of the run.
+        if getattr(self, "_capture_too_slow", False):
+            return
+        started = time.monotonic()
         try:
             directory = Path(getattr(debug, "directory", ""))
             if not str(directory):
@@ -385,7 +392,11 @@ class GenericAdapter(ATSAdapter):
             # Oracle that froze the engine for 12 s before a plain Next (see
             # dom_utils.capture_png). Workday's full_page timeout -- the 30 s
             # default on My Information -- is the same wait.
-            if not capture_png(page, str(path), full_page=True):
+            captured = capture_png(page, str(path), full_page=True)
+            if time.monotonic() - started > 5.0:
+                self._capture_too_slow = True
+                print("      [SS] ekran görüntüsü yavaş; bu çalışmada kapatıldı")
+            if not captured:
                 return
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_capture_before_transition")

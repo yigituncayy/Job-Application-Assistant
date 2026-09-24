@@ -9,7 +9,7 @@ from ..utils import normalize_text
 from pathlib import Path
 from playwright.sync_api import Locator
 import re
-from .common import _DOTTED_DATE_COUNTRIES, _MONTH_FIRST_COUNTRIES, _same_calendar_date, date_mask
+from .common import _DOTTED_DATE_COUNTRIES, _MONTH_FIRST_COUNTRIES, _parse_history_date, _same_calendar_date, date_mask
 from .constants import FormEngineConstants
 
 
@@ -517,6 +517,12 @@ class FieldWriterMixin(FormEngineConstants):
         # and dropped a birthday it had. The same characters as real key events
         # commit and survive, and the widget normalises the separator itself.
         widget_typed = False
+        # A PICKER WITH AN API IS WRITTEN THROUGH IT. ALPLA's flatpickr boxes
+        # are readonly: keys do nothing, the calendar opened over the form and
+        # the run sat on "Startdatum" until it was stopped. setDate() is the
+        # widget's own commit path -- same parse, same format, same events.
+        if field.kind == "date" and self._set_date_via_widget_api(target, answer):
+            return
         if field.kind == "date" and str(
             getattr(field, "input_type", "") or ""
         ).casefold() not in {"date", "month"}:
@@ -580,6 +586,70 @@ class FieldWriterMixin(FormEngineConstants):
         self._scope.evaluate("() => new Promise(resolve => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(true), 100); })")
         if widget_typed and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
             self._retype_date_in_local_order(target, value)
+
+    _DATE_WIDGET_API_JS = r"""
+    (el, ymd) => {
+      const [y, m, d] = ymd;
+      const when = new Date(y, Math.max(0, m - 1), Math.max(1, d));
+      const done = api => ({api, value: String(el.value || '')});
+      const fp = el._flatpickr
+        || el.parentElement?.querySelector?.('input.flatpickr-input')?._flatpickr;
+      if (fp && typeof fp.setDate === 'function') {
+        fp.setDate(when, true);
+        try { fp.close(); } catch (e) {}
+        return done('flatpickr');
+      }
+      if (el.datepicker && typeof el.datepicker.setDate === 'function') {
+        el.datepicker.setDate(when);
+        return done('vanillajs-datepicker');
+      }
+      if (el.airDatepicker && typeof el.airDatepicker.selectDate === 'function') {
+        el.airDatepicker.selectDate(when);
+        return done('air-datepicker');
+      }
+      const $ = window.jQuery;
+      if ($ && $.fn) {
+        const $el = $(el);
+        if ($el.hasClass('hasDatepicker') && $.datepicker) {
+          $el.datepicker('setDate', when); $el.trigger('change');
+          return done('jquery-ui');
+        }
+        if ($el.data('datepicker') && typeof $el.datepicker === 'function') {
+          $el.datepicker('update', when); $el.trigger('change');
+          return done('bootstrap-datepicker');
+        }
+        const dtp = $el.data('DateTimePicker');
+        if (dtp && typeof dtp.date === 'function') {
+          dtp.date(when); $el.trigger('change');
+          return done('bootstrap-datetimepicker');
+        }
+      }
+      return null;
+    }
+    """
+
+    def _set_date_via_widget_api(self, target: Locator, answer: str) -> bool:
+        """Write a date through the picker's own API; False when it has none."""
+        parsed = _parse_history_date(str(answer or ""))
+        if not parsed:
+            return False
+        year, month, day = parsed
+        if not month:
+            return False
+        try:
+            result = target.evaluate(self._DATE_WIDGET_API_JS, [year, month, day or 1])
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_set_date_via_widget_api")
+            return False
+        if not result or not str(result.get("value") or "").strip():
+            return False
+        # The calendar the API closed may still own the keyboard focus.
+        try:
+            self.page.keyboard.press("Escape")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_set_date_via_widget_api.escape")
+        print(f"      [DATE-API] {result.get('api')}: {result.get('value')}")
+        return True
 
     def _retype_date_in_local_order(self, target: Locator, value: str) -> None:
         """A text date box with no mask parses in its own locale.

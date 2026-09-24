@@ -125,7 +125,7 @@ class FormEngineConstants:
         "message to the hiring team", "message to the hiring manager",
         "note to the hiring team", "note to the hiring manager",
         "let the company know about your interest",
-        "anschreiben", "motivationsschreiben", "lettre de motivation",
+        "anschreiben", "motivationsschreiben", "bewerbungsschreiben", "sollicitatiebrief", "covering letter", "lettre de motivation",
         "lettera di presentazione", "carta de presentacion",
         "carta de motivacion", "carta de apresentacao", "carta motivacional",
         "lettera motivazionale", "motivasyon mektubu", "on yazi",
@@ -478,7 +478,7 @@ class FormEngineConstants:
         ("cover", (
             "cover letter", "coverletter", "cover-letter",
             "motivation letter", "motivationletter", "motivation statement",
-            "anschreiben", "motivationsschreiben", "lettre de motivation",
+            "anschreiben", "motivationsschreiben", "bewerbungsschreiben", "sollicitatiebrief", "covering letter", "lettre de motivation",
             "lettera di presentazione", "carta de presentacion",
             "carta de motivacion", "motivatiebrief", "list motywacyjny",
             "personligt brev", "motivationsbrev", "on yazi", "niyet mektubu",
