@@ -146,6 +146,23 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         if action is None and post_next_action in {"click_continue", "click_apply", "run_form"} and target_text:
             action = adapter.find_supervisor_target_fast(target_text)
         if action is None:
+            # A PAGE WITH NOTHING TO PRESS MAY BE THE THANK-YOU PAGE. Ryanair's
+            # /success came after a Submit the engine had recorded as Next,
+            # and the run was handed to a human as "no button found".
+            try:
+                evidence = adapter.success_evidence(
+                    submitted=run.submitted_once
+                    or bool(getattr(adapter, "_application_form_started", False))
+                )
+                if evidence.confirmed:
+                    return SubmissionResult(
+                        "SUBMITTED",
+                        "Başarı ekranı doğrulandı (sayfada ileri buton yok).",
+                        confirmation=evidence.confirmation,
+                        metadata={"success_score": evidence.score, "success_reasons": evidence.reasons},
+                    )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "action.success_before_giving_up")
             _report_candidates(owner_scan, ai_click)
             raise ManualCheckpoint(
                 "Güvenilir Apply/Continue/Next/Submit butonu bulunamadı.",
@@ -177,6 +194,15 @@ def _prefer_form_owner(adapter: Any, vocab: Any, owner: Any, owner_label: str) -
     """
     if owner is None:
         return vocab
+    # The scan read this control's caption through its shadow root; the
+    # caption readers downstream cannot (SmartRecruiters' spl-button slots its
+    # text from the host), so "Submit" was recorded as an unnamed Next and the
+    # /success page after it went unrecognised. Hand the caption on.
+    try:
+        if owner_label:
+            owner.evaluate("(el, t) => el.setAttribute('data-eaa-action-label', t)", owner_label[:120])
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "action.stamp_owner_label")
     if vocab is None:
         print(f"      [ACTION] formun kendi butonu: {owner_label[:60]!r} (etiket sözlükte yok)")
         obs.event("action.form_owner", label=owner_label[:120], reason="vocabulary_empty")

@@ -1014,7 +1014,11 @@ class AnswerSelectionMixin(FormEngineConstants):
             return "postal_code"
         if re.search(r"(^|\b)(city|town)(\b|$)", label):
             return "city"
-        if re.search(r"(^|\b)(state|province|region)(\b|$)", label):
+        # "State" the noun, not the verb: Ryanair's "Please state your
+        # gender?" was given the applicant's province, "Istanbul".
+        if re.search(r"(^|\b)(state|province|region)(\b|$)", label) and not re.search(
+            r"\b(please state|state (your|the|whether|if|which|why|how|any|what|in|on|a))\b", label
+        ):
             return "state"
         # Address Line 2 is not a contact-phone fallback. Broad wrappers on
         # SuccessFactors can contain Cell Phone above Address Line 2; treating

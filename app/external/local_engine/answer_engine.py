@@ -96,6 +96,22 @@ SKILL_ALIASES: dict[str, tuple[str, ...]] = {
     "monitoring": ("zabbix", "grafana", "monitoring", "observability"),
 }
 
+
+def _names_skill(question: str, alias: str) -> bool:
+    """A skill alias as a WORD of the normalized question.
+
+    "soc" inside "associated" made Ryanair's "operate on behalf of ... an
+    associated contract agency?" a cloud-security question, and its stored
+    "Yes" was written in; "cisco" sat inside "San Francisco". A long alias may
+    take a suffix ("sip trunking"), a short one only a plural.
+    """
+    token = normalize_text(alias)
+    if not token:
+        return False
+    tail = r"\w*" if len(token) >= 5 else r"(?:s|es)?"
+    return re.search(rf"(?<!\w){re.escape(token)}{tail}(?!\w)", question) is not None
+
+
 YEARS_MARKERS = (
     "years of experience",
     "how many years",
@@ -1209,10 +1225,11 @@ class AnswerEngine:
         if self._contains(q, ("salary", "compensation expectation", "expected pay")):
             return "salary_monthly"
         language = self._language_from_question(q)
-        if language and self._contains(q, ("proficiency", "level", "niveau", "kenntnisse")):
+        # Substring on purpose: German writes "Deutschkenntnisse" as one word.
+        if language and any(word in q for word in ("proficiency", "level", "niveau", "kenntnisse")):
             return f"language_level::{language}"
         for key, aliases in SKILL_ALIASES.items():
-            if any(normalize_text(alias) in q for alias in aliases):
+            if any(_names_skill(q, alias) for alias in aliases):
                 return f"skill::{key}"
         if self._contains(q, YEARS_MARKERS):
             return f"experience::{canonical_key(label)}"
@@ -1284,7 +1301,11 @@ class AnswerEngine:
 
     @staticmethod
     def _contains(value: str, markers: Iterable[str]) -> bool:
-        return any(normalize_text(marker) in value for marker in markers)
+        # Word-start, like semantic_base._contains_any; stems stay open.
+        return any(
+            re.search(rf"(?<!\w){re.escape(normalize_text(marker))}", value)
+            for marker in markers if normalize_text(marker)
+        )
 
     @classmethod
     def _is_marketing(cls, value: str) -> bool:

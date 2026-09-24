@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .... import obs
+from ..ai.semantic_base import is_bare_boolean
 from ..models import DetectedField
 from ..utils import canonical_country_option
 from ..utils import checkbox_intent
@@ -92,6 +93,24 @@ class FieldStateMixin(FormEngineConstants):
                 want = find_option(expected, field.options)
                 if have is not None and want is not None:
                     return normalize_text(have) == normalize_text(want)
+            else:
+                # THE ROW THAT SAYS THE ANSWER IS THE ANSWER. With no option
+                # list (SmartRecruiters' shadow select) the writer picked
+                # "Start Immediately" for the policy's "Immediately"; demanding
+                # the exact word failed a correct choice and the run sat on
+                # that question for 50 min. Every word of the answer must be a
+                # whole word of the row ("Male" is not in "Female", "1 month"
+                # is not "3 months"), and a bare Yes/No never widens this way.
+                want_words = normalize_text(expected).split()
+                have_words = set(normalize_text(current).split())
+                negators = {"not", "no", "non", "never", "nicht", "kein", "keine", "nie", "niet", "degil"}
+                if (
+                    want_words
+                    and not is_bare_boolean(expected)
+                    and all(word in have_words for word in want_words)
+                    and not ((have_words & negators) - set(want_words))
+                ):
+                    return True
             expected_country = canonical_country_option(expected)
             if expected_country and expected_country == canonical_country_option(current):
                 return True
