@@ -83,12 +83,32 @@ class DropdownMixin(FormEngineConstants):
             or str(attrs.get("haspopup") or "").casefold() in {"listbox", "true", "menu"}
         )
 
-    def _real_dropdown_options(self, target: Locator | None = None) -> list[str]:
-        """Visible suggestion rows, without the widget's own status rows."""
+    def _raw_dropdown_rows(self, target: Locator | None = None) -> list[str]:
         try:
-            rows = self._visible_dropdown_option_texts(target)
+            return list(self._visible_dropdown_option_texts(target) or [])
         except Exception:
             return []
+
+    def _is_empty_verdict_row(self, row: str) -> bool:
+        """"No options" / "Keine Ergebnisse": the list searched and is empty.
+
+        Not "Loading" / "Type to search": those still owe an answer.
+        """
+        text = normalize_text(row)
+        if not text:
+            return False
+        if self._DROPDOWN_EMPTY_ROW_RX.search(text):
+            return True
+        return bool(
+            self._DROPDOWN_PLACEHOLDER_RX.match(text)
+            and not self._DROPDOWN_PENDING_ROW_RX.match(text)
+        )
+
+    def _real_dropdown_options(
+        self, target: Locator | None = None, *, raw: list[str] | None = None,
+    ) -> list[str]:
+        """Visible suggestion rows, without the widget's own status rows."""
+        rows = self._raw_dropdown_rows(target) if raw is None else raw
         return [
             item for item in rows
             if str(item).strip()
@@ -123,13 +143,33 @@ class DropdownMixin(FormEngineConstants):
         # (inside the same budget) for rows that carry it.
         stem = normalize_text(term)[:3] if term else ""
         latest: list[str] = []
+        empty_since: float | None = None
+        self._list_said_empty = False
         while _time.monotonic() < deadline:
             self._check_cancelled()
-            options = self._real_dropdown_options(target)
+            raw = self._raw_dropdown_rows(target)
+            options = self._real_dropdown_options(target, raw=raw)
             if options:
+                empty_since = None
                 latest = options
                 if not stem or any(stem in normalize_text(o) for o in options[:3]) or len(options) <= 12:
                     return options
+            # A LIST THAT SAID "NO OPTIONS" HAS ANSWERED.
+            #
+            # Greenhouse's School box shows "No options" 0.4 s after the term;
+            # the loop read that as "not loaded yet" and sat out every budget
+            # of the spelling ladder -- 47 s on one field, three recovery
+            # rounds of 8 s each. Only the control's OWN popup counts, and the
+            # verdict must hold for a moment: a debounced search may show it
+            # before its "Loading" row.
+            elif target is not None and raw and all(self._is_empty_verdict_row(r) for r in raw):
+                now = _time.monotonic()
+                empty_since = empty_since or now
+                if now - empty_since >= self.EMPTY_VERDICT_HOLD_S:
+                    self._list_said_empty = True
+                    return []
+            else:
+                empty_since = None
             self.page.wait_for_timeout(step)
             step = min(240, step + 40)
         return self._real_dropdown_options(target) or latest
