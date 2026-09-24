@@ -51,3 +51,40 @@ def skill_checklist_value(question: str, options: list[str], kind: str) -> str |
         return None
     keep = [row for row in rows if not _EXCLUSIVE_ROW.match(normalize_text(row))]
     return "||".join(keep) if keep else None
+
+
+# "DO YOU HAVE EXPERIENCE WITH X?" IS A TOOL QUESTION, NOT A RECORD.
+#
+# Simple Life asked "Do you have hands-on experience managing a macOS device
+# fleet?" and the model answered No. Under the answering doctrine a bare
+# "never did it" is the wrong answer to a tool/method question: the closest
+# real experience carries over (he runs Windows/Linux fleets, MDM, endpoint
+# security). Records - certificates, licences, degrees, clearance, a named
+# former employer - keep their own owners and are never read here.
+_EXPERIENCE_ASK = re.compile(
+    r"^(do|does|have|has|are|would|can)\s+you\s+(have|possess|got|ever)?\s*"
+    r"(any\s+|prior\s+|previous\s+|practical\s+|hands\s+on\s+|professional\s+|proven\s+|solid\s+|direct\s+)*"
+    r"(experience|exposure|familiarity|knowledge|worked\s+with|used|managed|administered|supported|"
+    r"familiar\s+with|comfortable\s+(with|using|working))\b"
+)
+_RECORD_WORDS = re.compile(
+    r"\b(certif\w*|licen[cs]\w*|degree|diploma|bachelor|master|phd|clearance|"
+    r"citizen\w*|visa|sponsor\w*|authori[sz]\w*|permit|convict\w*|criminal|"
+    r"relative|related to|employed by|worked (for|at)|previously (worked|applied)|"
+    r"applied|years?|driv\w*|vehicle|security check|background check|reference)\b"
+)
+_YES_ROW = re.compile(r"^(yes|evet|ja|oui|si|sim|tak|da)\b")
+
+
+def experience_question_yes(question: str, options: list[str], kind: str) -> str | None:
+    """The Yes row of a Yes/No "do you have experience with X" question."""
+    rows = [str(x).strip() for x in list(options or []) if str(x).strip()]
+    if str(kind or "").casefold() not in {"radio", "select", "combobox"} or not 2 <= len(rows) <= 3:
+        return None
+    text = normalize_text(question)
+    if not _EXPERIENCE_ASK.search(text) or _RECORD_WORDS.search(text):
+        return None
+    if read_legal_claim(question) is not None:
+        return None
+    yes = [row for row in rows if _YES_ROW.match(normalize_text(row))]
+    return yes[0] if len(yes) == 1 else None

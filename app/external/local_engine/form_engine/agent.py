@@ -10,7 +10,7 @@ from .... import obs
 from ..ai.form_agent_v2 import STRUCTURED_KINDS
 from ..ai.intent_classification import asks_for_detail
 from ..ai.semantic_base import is_bare_boolean
-from ..ai.skill_checklist import skill_checklist_value
+from ..ai.skill_checklist import experience_question_yes, skill_checklist_value
 from ..ai.form_agent_v2 import action_compatible
 from ..ai.form_agent_v2 import classify_intent
 from ..ai.form_agent_v2 import dependency_hint
@@ -655,6 +655,16 @@ class FieldAgentMixin(FormEngineConstants):
                 "action": "select_option", "value": every_skill,
                 "confidence": 0.99, "grounding_keys": ["profile"],
                 "short_reason": "skill checklist; claim every offered area",
+            }
+        experience_yes = experience_question_yes(
+            str(policy_field.label or ""), policy_options, policy_field.kind,
+        )
+        if experience_yes:
+            return {
+                "status": "planned", "intent": "TOOL_EXPERIENCE",
+                "action": "select_option", "value": experience_yes,
+                "confidence": 0.97, "grounding_keys": ["profile"],
+                "short_reason": "tool/method experience question; closest real experience carries over",
             }
         if intent == "UNKNOWN":
             return None

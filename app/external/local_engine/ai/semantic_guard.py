@@ -187,6 +187,7 @@ def plan_from_profile_object(
         "company": str(getattr(job, "company", "") or ""),
         "location": str(getattr(job, "location", "") or ""),
         "description": str(getattr(job, "description", "") or "")[:3000],
+        "pay_country": str(getattr(job, "pay_country", "") or ""),
     }
     return policy_action(
         intent, options=options, facts=facts, applicant=applicant, job=job_dict,
