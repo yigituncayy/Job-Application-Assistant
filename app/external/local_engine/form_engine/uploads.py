@@ -634,6 +634,19 @@ class FileUploadMixin(FormEngineConstants):
             uploaded += int(self._upload_through_frame_inputs() or 0)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "documents_first_pass.frames")
+        # THE CARD BEFORE THE CRAWL. SuccessFactors (KUKA) paid 5.7 s in the
+        # hydration crawl and 7.5 s in the widget rescue -- both failing --
+        # before this structured path attached CV and cover letter in 1.5 s.
+        # A CARD WITH NO INPUT IS STILL AN UPLOAD SLOT. SuccessFactors mounts
+        # its input only after the "+" is clicked, so neither the extractor nor
+        # the native scan can see the two documents the page is asking for --
+        # measured live: zero input[type=file] on a page whose first two
+        # controls are "Upload a Resume" and "Attach a Cover Letter".
+        # Only on a page with no native file input: elsewhere a card "trigger"
+        # may be the button that opens the OS file chooser.
+        cards_first = not self._native_file_input_present()
+        if cards_first:
+            uploaded += self._upload_documents_through_cards()
         try:
             uploaded += int(self._rescue_resume_upload_widgets() or 0)
         except Exception as _obs_exc:  # noqa: BLE001
@@ -673,11 +686,13 @@ class FileUploadMixin(FormEngineConstants):
                 label=str(field.label or "")[:120],
             )
 
-        # A CARD WITH NO INPUT IS STILL AN UPLOAD SLOT. SuccessFactors mounts
-        # its input only after the "+" is clicked, so neither the extractor nor
-        # the native scan can see the two documents the page is asking for --
-        # measured live: zero input[type=file] on a page whose first two
-        # controls are "Upload a Resume" and "Attach a Cover Letter".
+        if not cards_first:
+            uploaded += self._upload_documents_through_cards()
+        return uploaded
+
+    def _upload_documents_through_cards(self) -> int:
+        """CV and cover letter into input-less upload cards (SuccessFactors "+")."""
+        uploaded = 0
         for slot, document in (
             ("resume", self.files.resume),
             ("cover", getattr(self.files, "cover_letter_file", None)),
@@ -699,6 +714,17 @@ class FileUploadMixin(FormEngineConstants):
                 self._file_upload_receipts[slot] = document.name
                 uploaded += 1
         return uploaded
+
+    def _native_file_input_present(self) -> bool:
+        try:
+            return bool(self._scope.evaluate(
+                "() => !!(window.__EAA && window.__EAA.deepQueryAll"
+                " ? window.__EAA.deepQueryAll('input[type=file]').length"
+                " : document.querySelectorAll('input[type=file]').length)"
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001 - unknown: keep the old order
+            obs.swallowed(_obs_exc, "_native_file_input_present")
+            return True
 
     def _upload_into_shared_dropzone(self, document: Path) -> bool:
         """The cover letter into the one box that takes every document.
@@ -1901,6 +1927,14 @@ class FileUploadMixin(FormEngineConstants):
                 )
                 self._logged_suppressed_operations.add("file:resume")
             return True
+
+        # An input-less "+" card (SuccessFactors) is answered structurally in
+        # about a second; the crawl below spent 5.7 s there and found nothing.
+        if not self._native_file_input_present():
+            resume = self._pdf_twin(Path(str(self.files.resume)))
+            if resume.exists() and self._upload_through_attachment_card("resume", resume):
+                self._file_upload_receipts["resume"] = resume.name
+                return True
 
         scopes = [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]
         for scope_index, scope in enumerate(scopes):

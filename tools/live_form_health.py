@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import sys
 import time
 from datetime import datetime
@@ -250,6 +251,9 @@ def main() -> None:
                     pw_profile.install(); pw_profile.reset(); pw_profile.stamp_stdout()
                 form.extract_fields()
                 print("[DOCS-FILES]", form.files.resume, getattr(form.files, "cover_letter_file", None), getattr(form, "_documents_first_done", None), flush=True)
+                if os.environ.get("PROBE_RESUME"):
+                    _t = time.perf_counter()
+                    print("[RESUME-PROBE]", form.try_resume_upload_via_button(), f"{time.perf_counter() - _t:.2f}s", flush=True)
                 print("[DOCS]", form.documents_first_pass(), flush=True)
             if args.gate:
                 form.extract_fields()
