@@ -524,6 +524,23 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     f"semantic_ok={semantic_ok} shape_ok={shape_ok}"
                 )
 
+    # AN ANSWER THE GUARD TOOK BACK IS STILL THE ANSWER.
+    #
+    # ANSWER-GUARD drops a receipt when a written value reads back damaged,
+    # and the planner's one-attempt key then sent the field to the heavy
+    # field model: every textarea on ADP was generated twice and the second
+    # round ran into the TPM limit. Write the same text again instead; only
+    # a field whose live options no longer carry it goes back to the model.
+    if chosen is None:
+        reuse = engine._guard_dropped_answers.pop(engine._operation_key(field), "")
+        options = [normalize_text(str(o)) for o in list(field.options or [])]
+        if reuse and (not options or all(
+            normalize_text(part) in options for part in reuse.split("||")
+        )):
+            chosen = (field, reuse)
+            chosen_meta = {"source": "ANSWER_GUARD_REUSE", "intent": ""}
+            print(f"      [ANSWER-GUARD] önceki cevap yeniden yazılıyor: {field.label[:70]}")
+
     # Form Agent v2 gets the whole ordered form but returns ONE action
     # for the current field only. Re-observation after the action reveals
     # any conditional follow-up before the next decision.

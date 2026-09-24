@@ -120,6 +120,9 @@ class FormEngineCore(FormEngineConstants):
         # collateral damage; a second identical failure means the value
         # simply cannot be read, not that the field is broken.
         self._answer_guard_repairs: dict[str, int] = {}
+        #: Answers ANSWER-GUARD dropped; the ordered pass writes them again
+        #: instead of asking the model a second time.
+        self._guard_dropped_answers: dict[str, str] = {}
         #: Accepted writes the page later reverted, per operation. Never reset
         #: by a success: that reset is what let a non-holding value loop.
         self._reverted_writes: dict[str, int] = {}
