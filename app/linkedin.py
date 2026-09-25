@@ -87,6 +87,78 @@ APPLY_BUTTON_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
 )
 
+
+_NEXT_LABEL_RE = re.compile(
+    r"^(next|continue|weiter|suivant|avanti|siguiente|volgende|próximo|proximo|ileri|devam)$", re.I
+)
+_REVIEW_LABEL_RE = re.compile(
+    r"^(review|review application|überprüfen|vérifier|rivedi|revisar|controleren|gözden geçir|incele)$", re.I
+)
+_SUBMIT_LABEL_RE = re.compile(
+    r"^(submit|submit application|send application|bewerbung (absenden|senden)|absenden|envoyer( la candidature)?|"
+    r"invia( candidatura)?|enviar( solicitud)?|verzenden|sollicitatie verzenden|başvuruyu gönder|gönder)$",
+    re.I,
+)
+
+
+def _action_from_label(label: str) -> str:
+    text = str(label or "").strip()
+    if _SUBMIT_LABEL_RE.match(text):
+        return "submit"
+    if _REVIEW_LABEL_RE.match(text):
+        return "review"
+    if _NEXT_LABEL_RE.match(text):
+        return "next"
+    return ""
+
+
+# The apply panel's bottom-right primary button, chosen in the page and marked
+# with data-yaa-action-pick. Buttons INSIDE the panel are tried first with no
+# lower edge: the 2026-09 <dialog> scrolls, so its Next sits below the panel's
+# visible box and the geometric test ("inside the box") dropped it -- the run
+# stopped with "Next butonu bulunamadı" on a filled contact step. Page-wide
+# buttons inside the box stay the fallback for the old footer.
+_ACTION_BUTTON_JS = r"""
+root => {
+    document.querySelectorAll('[data-yaa-action-pick]').forEach(n => n.removeAttribute('data-yaa-action-pick'));
+    const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+    const excluded = /back|indietro|zurück|retour|atrás|geri|close|dismiss|cancel|chiudi|kapat|annulla|save|share|upload|download|carica|yükle|show\s*\d*\s*more\s*resumes?|more\s+resumes?|resume\s+options?|not interested|discard|remove|delete/i;
+    const rb = root.getBoundingClientRect();
+    const sel = 'button, [role="button"], input[type="submit"], input[type="button"]';
+    const pick = (nodes, contained) => {
+        let best = null, bestScore = -Infinity;
+        for (const b of nodes) {
+            if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
+            const s = getComputedStyle(b), r = b.getBoundingClientRect();
+            if (s.visibility === 'hidden' || s.display === 'none' || !r.width || !r.height) continue;
+            const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+            if (cx < rb.x || cx > rb.x + rb.width) continue;
+            if (!contained && (cy < rb.y || cy > rb.y + rb.height + 12)) continue;
+            if (cx < rb.x + rb.width * 0.52 || cy < rb.y + rb.height * 0.55) continue;
+            const label = [clean(b.innerText), b.getAttribute('aria-label'), b.getAttribute('title'), b.value]
+                .filter(Boolean).join(' ');
+            if (excluded.test(label)) continue;
+            if (r.width < 52 || r.height < 28) continue;
+            let score = 0;
+            const m = String(s.backgroundColor || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+            if (m) {
+                const [red, green, blue] = m.slice(1).map(Number);
+                if (blue > red + 35 && blue >= green + 20) score += 1200;
+                else if (Math.max(red, green, blue) - Math.min(red, green, blue) > 45) score += 250;
+            }
+            if (/primary|artdeco-button--primary|submit/i.test(String(b.className || ''))) score += 900;
+            score += (cx - rb.x) * 1.5 + (cy - rb.y) * 2.0;
+            if (score > bestScore) { bestScore = score; best = b; }
+        }
+        return best;
+    };
+    const best = pick(root.querySelectorAll(sel), true) || pick(document.querySelectorAll(sel), false);
+    if (!best) return false;
+    best.setAttribute('data-yaa-action-pick', '1');
+    return true;
+}
+"""
+
 DONE_RE = re.compile(
     r"application submitted|application sent|your application was sent|başvurunuz gönderildi|bewerbung gesendet|candidature envoyée|solicitud enviada",
     re.I,
@@ -98,7 +170,11 @@ DONE_RE = re.compile(
 _RESUME_CARD_JS = r"""
 root => {
   const fileRx = /(^|[\s("'])[^\s\/\\()"']+\.(pdf|docx?)\b/i;
-  const radios = [...root.querySelectorAll('input[type="radio"], [role="radio"]')];
+  // 2026-09: div[role=radio][aria-label="<file>.pdf"] wraps a 0px native
+  // radio; counted twice, every card looked like a group and was skipped.
+  const own = n => [...n.querySelectorAll('input[type="radio"], [role="radio"]')]
+    .filter(r => !(r.matches('input') && r.parentElement?.closest('[role="radio"]')));
+  const radios = own(root);
   const shown = n => {
     const r = n.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
@@ -106,12 +182,13 @@ root => {
   for (const radio of radios) {
     let card = radio.closest('label') || radio;
     for (let n = card.parentElement, depth = 0; n && depth < 8; n = n.parentElement, depth++) {
-      if (n.querySelectorAll('input[type="radio"], [role="radio"]').length > 1) break;
+      if (own(n).length > 1) break;
       card = n;
       if (n === root) break;
     }
     if (!shown(card) && !shown(radio)) continue;
     if (fileRx.test(String(card.innerText || card.textContent || ''))) return true;
+    if (fileRx.test(String(radio.getAttribute('aria-label') || ''))) return true;
   }
   return false;
 }
@@ -867,6 +944,49 @@ class LinkedInApplyBot:
         )
         return True
 
+    def _left_search_page(self) -> bool:
+        """True when the tab is no longer on the locked search results.
+
+        Every submit used to reload the search URL twice (success screen, then
+        post-apply) and the next job a third time; the 2026-09 UI keeps the
+        tab on /jobs/search-results/?currentJobId=... and closes the success
+        dialog in place, so a reload only costs seconds.
+        """
+        url = str(self.page.url or "")
+        return not self._is_search_url(url) or "/post-apply/" in url.casefold()
+
+    def _click_job_card(self, job_id: str) -> bool:
+        """Select a job by its card in the 2026-09 list; False = not possible.
+
+        The new card is a [role=button] with no link: clicking it only swaps
+        the detail pane, ~1s, where reloading the search URL took 5-7s and
+        lost the list scroll. The old UI's cards are links to /jobs/view/ and
+        keep the URL route.
+        """
+        card = self.page.locator(
+            f'[role="button"][componentkey="job-card-component-ref-{job_id}"]'
+        ).first
+        try:
+            if not card.count():
+                return False
+            card.scroll_into_view_if_needed(timeout=2_000)
+            try:
+                card.click(timeout=1_500)
+            except Exception as _obs_exc:  # noqa: BLE001
+                # Something still covers the list (a closing success
+                # dialog); the card's own click handler does not care.
+                obs.swallowed(_obs_exc, "_click_job_card")
+                card.evaluate("el => el.click()")
+        except Exception as _obs_exc:  # noqa: BLE001 - the URL route still works
+            obs.swallowed(_obs_exc, "_click_job_card")
+            return False
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            if self._job_detail_drawn(job_id):
+                return True
+            self.page.wait_for_timeout(150)
+        return False
+
     def _select_job_without_click(self, job_id: str) -> None:
         # Preserve the left-list position, then load the same search URL with a
         # different currentJobId. No title/card/X control is clicked.
@@ -877,6 +997,10 @@ class LinkedInApplyBot:
             self.list_scroll_top = int(current or self.list_scroll_top)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_select_job_without_click")
+
+        if self._is_search_url(self.page.url) and self._click_job_card(job_id):
+            self._wait_for_job_detail(job_id)
+            return
 
         target = self._url_for_job(job_id)
         self.page.goto(target, wait_until="domcontentloaded", timeout=45_000)
@@ -1141,7 +1265,14 @@ class LinkedInApplyBot:
         self._mark_activity(
             "LinkedIn Apply açıldı"
         )
-        root = self._wait_for_apply_root()
+        root = self._wait_for_apply_root(timeout=6)
+        if root is None:
+            # The click can land while the pane is still hydrating and do
+            # nothing (CARMA, 2026-09-25: no dialog after 12s, button idle).
+            button = self._find_easy_apply_button()
+            if button is not None:
+                self._click(button, "LinkedIn Apply (tekrar)")
+                root = self._wait_for_apply_root(timeout=8)
         if root is None:
             bundle = self._save_debug(job.job_id, "apply_root_missing")
             obs.error("apply.root_missing", stage="open", debug_bundle=str(bundle))
@@ -1203,6 +1334,12 @@ class LinkedInApplyBot:
             if stage == "CONTACT":
                 self._fill_contact_location(root)
                 root = self._wait_for_apply_root(timeout=3) or root
+                # LinkedIn stopped prefilling the phone (2026-09); an empty
+                # required contact box keeps Next from moving. Only required
+                # ones: an optional "Photo" text box is not a question.
+                if self._unanswered_question_count(root):
+                    self._question_form_runner().fill(root, job, required_only=True)
+                    root = self._wait_for_apply_root(timeout=3) or root
                 self._click_action_and_wait(root, "next", stage, job.job_id, step_no)
                 continue
             if stage == "RESUME":
@@ -1240,6 +1377,12 @@ class LinkedInApplyBot:
                 fresh_stage = self._detect_stage(fresh_root)
                 if fresh_stage != "RESUME":
                     continue
+
+                # Workable-backed jobs put required Headline/Summary boxes
+                # under the CV cards; Next then stayed put.
+                if self._question_form_runner().missing_required(fresh_root):
+                    self._fill_questions(fresh_root, job)
+                    fresh_root = self._wait_for_apply_root(timeout=3) or fresh_root
 
                 self._click_action_and_wait(
                     fresh_root,
@@ -1452,32 +1595,39 @@ class LinkedInApplyBot:
             '.basic-typeahead__selectable'
         )
 
+        # The typeahead draws its rows a few hundred ms after the click; one
+        # read at 220ms found none, ArrowDown+Enter did not commit, and the
+        # 2026-09 modal kept the open list over the form: Next then only
+        # closed the list and the step never moved (EUROPEAN DYNAMICS).
         matches: list[tuple[int, Locator]] = []
+        deadline = time.monotonic() + 2.5
+        while not matches and time.monotonic() < deadline:
+            for index in range(min(options.count(), 12)):
+                option = options.nth(index)
+                try:
+                    if not option.is_visible():
+                        continue
+                    text = re.sub(
+                        r"\s+",
+                        " ",
+                        option.inner_text(),
+                    ).strip()
+                    normalized = normalize_text(text)
+                    if "istanbul" not in normalized:
+                        continue
 
-        for index in range(options.count()):
-            option = options.nth(index)
-            try:
-                if not option.is_visible():
+                    score = 0
+                    if normalized == normalize_text(desired):
+                        score += 100
+                    if "türkiye" in text.casefold() or "turkiye" in normalized:
+                        score += 50
+                    if normalized.startswith("istanbul"):
+                        score += 25
+                    matches.append((score, option))
+                except Exception:  # noqa: BLE001
                     continue
-                text = re.sub(
-                    r"\s+",
-                    " ",
-                    option.inner_text(),
-                ).strip()
-                normalized = normalize_text(text)
-                if "istanbul" not in normalized:
-                    continue
-
-                score = 0
-                if normalized == normalize_text(desired):
-                    score += 100
-                if "türkiye" in text.casefold() or "turkiye" in normalized:
-                    score += 50
-                if normalized.startswith("istanbul"):
-                    score += 25
-                matches.append((score, option))
-            except Exception:  # noqa: BLE001
-                continue
+            if not matches:
+                self.page.wait_for_timeout(150)
 
         if matches:
             matches.sort(
@@ -1485,12 +1635,14 @@ class LinkedInApplyBot:
                 reverse=True,
             )
             try:
-                matches[0][1].click(
-                    force=True,
-                    timeout=3_000,
-                )
-            except Exception as _obs_exc:  # noqa: BLE001
-                obs.swallowed(_obs_exc, "_fill_contact_location")
+                # A real click: the new list commits on the full pointer
+                # sequence and closes itself.
+                matches[0][1].click(timeout=3_000)
+            except Exception:  # noqa: BLE001
+                try:
+                    matches[0][1].click(force=True, timeout=3_000)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_fill_contact_location")
         else:
             # LinkedIn typeahead bazen option rolünü geç ekliyor.
             try:
@@ -1948,11 +2100,11 @@ class LinkedInApplyBot:
                         const hasForm=!!node.querySelector('input,select,textarea,[role="radio"],[role="combobox"]');
                         const hasPdf=/\.pdf/i.test(clean(node.innerText));
                         const hasButton=[...node.querySelectorAll('button')].some(b=>/next|review|submit application|continue|proceed/i.test(clean(b.innerText||b.getAttribute('aria-label'))));
-                        if(hasForm||hasPdf||hasButton) candidates.push({node,area:r.width*r.height,dialog:node.matches('[role="dialog"],[aria-modal="true"],.artdeco-modal')});
+                        if(hasForm||hasPdf||hasButton) candidates.push({node,area:r.width*r.height,dialog:node.matches('[role="dialog"],[aria-modal="true"],.artdeco-modal,dialog')});
                     }
                 }
                 if(!candidates.length){
-                    for(const node of document.querySelectorAll('[role="dialog"],[aria-modal="true"],.artdeco-modal,[class*="easy-apply"],[class*="linkedin-apply"]')){
+                    for(const node of document.querySelectorAll('[role="dialog"],[aria-modal="true"],.artdeco-modal,dialog[open],[class*="easy-apply"],[class*="linkedin-apply"]')){
                         if(!substantial(node)) continue;
                         const text=clean(node.innerText);
                         if(/contact info|resume|additional questions|review your application|submit application/i.test(text)){
@@ -2176,7 +2328,15 @@ class LinkedInApplyBot:
                         return action
                 except Exception:  # noqa: BLE001 - a detached node decides nothing
                     return ""
-        return ""
+        # The 2026-09 modal (<dialog data-testid="dialog">, hashed classes)
+        # marks no button at all; its own words are the only declaration left.
+        # Whole-label match only, so "Submit" inside a longer sentence is not
+        # read as the send button.
+        try:
+            label = re.sub(r"\s+", " ", button.inner_text(timeout=1_000)).strip()
+        except Exception:  # noqa: BLE001
+            return ""
+        return _action_from_label(label)
 
     def _action_exists(self, root: Locator, action: str) -> bool:
         if action != "primary" and self._marked_action_button(root, "primary") is not None:
@@ -2231,124 +2391,17 @@ class LinkedInApplyBot:
         if marked is not None:
             return marked
 
+        # One page round trip. The old loop asked Playwright for visibility,
+        # box, text, three attributes and the style of EVERY button on the
+        # LinkedIn page (60+), ~10 round trips each, on every stage check.
         try:
-            root_box = root.bounding_box()
-        except Exception:
-            root_box = None
-
-        if not root_box:
+            picked = root.evaluate(_ACTION_BUTTON_JS)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_find_action_button")
             return None
-
-        rx = float(root_box["x"])
-        ry = float(root_box["y"])
-        rw = float(root_box["width"])
-        rh = float(root_box["height"])
-
-        candidates = self.page.locator(
-            'button, [role="button"], input[type="submit"], input[type="button"]'
-        )
-        matches: list[tuple[float, float, float, Locator]] = []
-
-        excluded = re.compile(
-            r"back|indietro|zurück|retour|atrás|geri|"
-            r"close|dismiss|cancel|chiudi|kapat|annulla|"
-            r"save|share|upload|download|carica|yükle|"
-            r"show\s*\d*\s*more\s*resumes?|"
-            r"more\s+resumes?|resume\s+options?|"
-            r"not interested|discard|remove|delete",
-            re.I,
-        )
-
-        for i in range(candidates.count()):
-            candidate = candidates.nth(i)
-            try:
-                if not candidate.is_visible() or not candidate.is_enabled():
-                    continue
-                if candidate.get_attribute("aria-disabled") == "true":
-                    continue
-
-                box = candidate.bounding_box()
-                if not box:
-                    continue
-
-                x = float(box["x"])
-                y = float(box["y"])
-                width = float(box["width"])
-                height = float(box["height"])
-                center_x = x + width / 2
-                center_y = y + height / 2
-
-                # Yalnızca aktif başvuru panelinin içinde kalan kontroller.
-                if center_x < rx or center_x > rx + rw:
-                    continue
-                if center_y < ry or center_y > ry + rh + 12:
-                    continue
-
-                # Sağ-alt aksiyon bölgesi. Üstteki X ve soldaki Back dışarıda kalır.
-                if center_x < rx + rw * 0.52:
-                    continue
-                if center_y < ry + rh * 0.55:
-                    continue
-
-                values: list[str] = []
-                try:
-                    value = candidate.inner_text().strip()
-                    if value:
-                        values.append(value)
-                except Exception as _obs_exc:
-                    obs.swallowed(_obs_exc, "_find_action_button")
-                for attr in ("aria-label", "title", "value"):
-                    value = candidate.get_attribute(attr)
-                    if value and value.strip():
-                        values.append(value.strip())
-
-                label = " ".join(values)
-                if excluded.search(label):
-                    continue
-
-                # Küçük ikon/X kontrollerini ele.
-                if width < 52 or height < 28:
-                    continue
-
-                style = candidate.evaluate(
-                    """el => {
-                        const s = getComputedStyle(el);
-                        return {
-                            bg: s.backgroundColor || '',
-                            color: s.color || '',
-                            cls: String(el.className || '')
-                        };
-                    }"""
-                )
-                bg = str((style or {}).get("bg") or "")
-                cls = str((style or {}).get("cls") or "")
-
-                primary_score = 0.0
-                rgb = re.search(r"rgba?\((\d+),\s*(\d+),\s*(\d+)", bg)
-                if rgb:
-                    red, green, blue = map(int, rgb.groups())
-                    # LinkedIn birincil butonu mavi tonludur.
-                    if blue > red + 35 and blue >= green + 20:
-                        primary_score += 1200
-                    elif max(red, green, blue) - min(red, green, blue) > 45:
-                        primary_score += 250
-
-                if re.search(r"primary|artdeco-button--primary|submit", cls, re.I):
-                    primary_score += 900
-
-                # En alttaki ve en sağdaki butonu tercih et.
-                score = primary_score
-                score += (center_x - rx) * 1.5
-                score += (center_y - ry) * 2.0
-                matches.append((score, y, x, candidate))
-            except Exception:
-                continue
-
-        if not matches:
+        if not picked:
             return None
-
-        matches.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
-        return matches[0][3]
+        return self.page.locator('[data-yaa-action-pick="1"]').first
 
     def _scroll_single_page_to_follow(
         self,
@@ -3708,7 +3761,7 @@ class LinkedInApplyBot:
                 # Popup kapanmasa bile filtreli Jobs Search sayfasına dönmek
                 # başarı ekranını kesin olarak temizler ve döngüyü sürdürür.
                 try:
-                    if self.page.url != self.search_template_url:
+                    if self._left_search_page():
                         self.page.goto(
                             self.search_template_url,
                             wait_until="domcontentloaded",
@@ -3888,7 +3941,7 @@ class LinkedInApplyBot:
         # Her durumda başta kilitlenen filtreli search URL'sine dön ve kaldığımız
         # liste konumunu geri yükle.
         try:
-            if self.page.url != self.search_template_url:
+            if self._left_search_page():
                 self.page.goto(
                     self.search_template_url,
                     wait_until="domcontentloaded",
@@ -4214,20 +4267,28 @@ class LinkedInApplyBot:
         title = str(card.get("title") or "")
         company = str(card.get("company") or "")
         location = str(card.get("location") or "")
+        # The detail pane's own title: a /jobs/view/<id> link in the 2026-09
+        # UI, the h1 in the old one. Any h2 on the right half was taken before,
+        # and the new pane has many ("People you can reach out to", "Are these
+        # results helpful?") -- that text went to the AI and the cover letter
+        # as the job title.
         try:
-            headings = self.page.locator("h1,h2")
-            candidates: list[tuple[float, str]] = []
-            for i in range(min(headings.count(), 20)):
-                item = headings.nth(i)
-                if not item.is_visible():
-                    continue
-                box = item.bounding_box()
-                text = re.sub(r"\s+", " ", item.inner_text()).strip()
-                if box and box["x"] > 650 and 3 < len(text) < 180:
-                    candidates.append((box["y"], text))
-            if candidates:
-                candidates.sort()
-                title = candidates[0][1]
+            found = self.page.evaluate(
+                r"""jobId => {
+                    const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+                    const ok = el => {
+                        const r = el.getBoundingClientRect(), t = clean(el.innerText);
+                        return r.width > 0 && r.x > innerWidth * 0.4 && t.length > 3 && t.length < 180;
+                    };
+                    const link = [...document.querySelectorAll(`a[href*="/jobs/view/${jobId}"]`)].find(ok);
+                    if (link) return clean(link.innerText);
+                    const h1 = [...document.querySelectorAll('h1')].find(ok);
+                    return h1 ? clean(h1.innerText) : '';
+                }""",
+                str(card.get("job_id") or ""),
+            )
+            if found:
+                title = str(found)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_read_selected_job_metadata")
         # Card data is the reliable source for location and company. The selected
