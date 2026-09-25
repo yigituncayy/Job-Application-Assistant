@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .semantic_base import _COUNTRY_INTENTS, _PROFILE_INTENTS
+from .career_evidence import select_career_evidence
 
 
 def _clean(value: Any, limit: int) -> str:
@@ -135,11 +136,23 @@ def _compact_named_context(
     return dict(compact or {})
 
 
-def compact_applicant_context(raw: dict[str, Any] | None) -> dict[str, Any]:
-    return _compact_named_context(dict(raw or {}), (
+def compact_applicant_context(
+    raw: dict[str, Any] | None, *, question: str = "", job: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    raw = dict(raw or {})
+    evidence = select_career_evidence(raw.get("career_knowledge"), question, job) if question else []
+    if question:
+        # Select from the FULL store before any positional list truncation.
+        raw.pop("career_knowledge", None)
+    compact = _compact_named_context(raw, (
         "personal", "preferences", "skills_years", "skills", "languages",
         "work_experience", "education", "certifications", "career_knowledge",
     ), max_chars=12_000)
+    if evidence:
+        # Atomic records bypass generic depth/string limits (which otherwise
+        # stringify and cut nested facts to 240 characters).
+        compact = {"career_evidence": evidence, **compact}
+    return compact
 
 
 def compact_job_context(raw: dict[str, Any] | None) -> dict[str, Any]:
@@ -431,11 +444,12 @@ def field_evidence(
     kind: str,
     applicant: dict[str, Any] | None,
     job: dict[str, Any] | None,
+    *, question: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Public adaptive evidence selector for one-field answer generation."""
     return _evidence_context(
         _clean(intent, 80).upper(), _clean(kind, 32).casefold(),
-        compact_applicant_context(applicant), compact_job_context(job),
+        compact_applicant_context(applicant, question=question, job=job), compact_job_context(job),
     )
 
 
@@ -475,7 +489,9 @@ def prepare_payload(
     except (TypeError, ValueError):
         current_index = 0
 
-    applicant = compact_applicant_context(applicant)
+    applicant = compact_applicant_context(
+        applicant, question=str(current_field.get("label") or ""), job=job,
+    )
     job = compact_job_context(job)
     current_intent = _clean(current_field.get("intent_hint"), 80).upper()
     if not current_intent:

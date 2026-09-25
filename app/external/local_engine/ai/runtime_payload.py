@@ -143,6 +143,11 @@ def compact_form_payload_for_provider(
     if not force and str(role or "").casefold() not in _COMPACT_FORM_PROVIDER_ROLES:
         return payload
 
+    # Question-selected project records are atomic. Generic depth/character
+    # limits used to erase the actual actions while keeping the skills list.
+    applicant_source = dict(payload.get("applicant_evidence") or {})
+    career_evidence = applicant_source.pop("career_evidence", [])
+
     current_index = payload.get("current_index", 0)
     nearby: list[dict[str, Any]] = []
     for raw in list(payload.get("fields_in_dom_order") or []):
@@ -185,13 +190,15 @@ def compact_form_payload_for_provider(
         "context_mode": "CURRENT_FIELD_COMPACT_FALLBACK",
         "known_facts": _bounded_form_tree(payload.get("known_facts") or {}),
         "applicant_evidence": _bounded_form_tree(
-            payload.get("applicant_evidence") or {}
+            applicant_source
         ),
         "job_evidence": _bounded_form_tree(payload.get("job_evidence") or {}),
         "current_index": current_index,
         # Exact visible options and rejection history remain authoritative.
         "current_field": _compact_current_field(payload.get("current_field")),
     }
+    if career_evidence:
+        compact["career_evidence"] = list(career_evidence)
     if nearby:
         compact["nearby_fields"] = nearby
     if relevant_manifest:
@@ -203,7 +210,7 @@ def compact_form_payload_for_provider(
 
     for string_limit, list_limit, dict_limit in ((320, 6, 20), (200, 4, 14), (120, 3, 10)):
         for key in ("job_evidence", "applicant_evidence", "known_facts"):
-            source = payload.get(key)
+            source = applicant_source if key == "applicant_evidence" else payload.get(key)
             if isinstance(source, (dict, list)):
                 compact[key] = _bounded_form_tree(
                     source, string_limit=string_limit,
@@ -218,6 +225,10 @@ def compact_form_payload_for_provider(
     for key in ("job_evidence", "nearby_fields", "form_manifest", "live_delta"):
         if compact.pop(key, None) is not None and _payload_chars(compact) <= budget:
             return compact
+    # Prefer one complete, relevant project to four broken project fragments.
+    # Exact options and factual/legal context retain their existing priority.
+    while len(compact.get("career_evidence", [])) > 1 and _payload_chars(compact) > budget:
+        compact["career_evidence"].pop()
     return compact
 
 
