@@ -179,6 +179,21 @@ class FormFillMixin(FormEngineConstants):
             if not pending:
                 if reveal_or_rescue(self, fields, completion):
                     continue
+                # A postback can rebuild the phone widget at its default
+                # country after the dial was set (elevato: the notice-period
+                # select re-ran intl-tel-input, +48 under the number). One
+                # last look before the form is handed on.
+                if not completion.dial_rechecked and any(
+                    f.kind == "tel" or self._is_phone_dial_field_runtime(f) for f in fields
+                ):
+                    completion.dial_rechecked = True
+                    self._phone_country_ready = False
+                    try:
+                        if self._ensure_phone_country_selector():
+                            print("      [PHONE-DIAL] widget sıfırlanmıştı; +90 yeniden seçildi")
+                            continue
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "fill_visible_form.dial_recheck")
                 return filled
 
             field = pending[0]

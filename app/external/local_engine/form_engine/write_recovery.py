@@ -87,7 +87,11 @@ class WriteRecoveryMixin(FormEngineConstants):
                     obs.swallowed(_obs_exc, "_reassert_damaged_answers.stale_invalid")
             # A dial picker's value is not where its answer lives; see
             # _operation_already_accepted. Showing +90 is not damage.
-            if key == "phone:dial_country" and self._dial_control_shows_turkey(field):
+            # By shape, not key: elevato's second intl-tel-input flag is the
+            # same "Phone Number" label under another key.
+            if (
+                key == "phone:dial_country" or self._is_phone_dial_field_runtime(field)
+            ) and self._dial_control_shows_turkey(field):
                 continue
             kind = str(field.kind or "").casefold()
             # A full-question-list re-render (SmartRecruiters' screening step

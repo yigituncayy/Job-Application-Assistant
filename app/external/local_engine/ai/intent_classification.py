@@ -84,6 +84,10 @@ def _consent_intent(text: str) -> str:
         "andere passende stellen", "andere passende stellenausschreibungen",
         # Oracle: "I agree to receive updates about new job opportunities."
         "new job opportunities", "job alerts",
+        # Polish GDPR wording (Cloudica/elevato): "... for the purposes of
+        # future recruitment processes"; the model skipped it as optional.
+        "future recruitment", "future recruiting", "przyszlych rekrutacji",
+        "przyszłych rekrutacji", "przyszlych procesow rekrutacyjnych",
     )):
         return "FUTURE_OPPORTUNITIES_CONSENT"
 

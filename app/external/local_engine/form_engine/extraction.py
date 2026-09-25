@@ -1239,14 +1239,15 @@ class FieldExtractionMixin(FormEngineConstants):
                     error_label = candidate
                     break
 
-        def from_hint() -> str:
+        def from_hint(source: str | None = None) -> str:
             # "Country/Region" is ONE word pair and it means the country.
             # SuccessFactors' dial-code select is labelled "Country/Region
             # Code:"; the "region" rule below outranks "country", so it became
             # "Province / State", was answered "Istanbul" against 246 rows of
             # "Türkiye (+90)", and stopped Capgemini's registration for a human
             # (4 such stops in ten days of runs).
-            padded = f" {re.sub(r'country[ /-]*region', 'country', hint_n)} "
+            base = hint_n if source is None else normalize_text(source)
+            padded = f" {re.sub(r'country[ /-]*region', 'country', base)} "
             rules = (
                 (("confirmemail", "confirm email", "repeatemail", "repeat email",
                   "retype email", "email repeated", "email confirmation"), "Email"),
@@ -1289,7 +1290,7 @@ class FieldExtractionMixin(FormEngineConstants):
                     else (normalize_text(marker) in padded)
                     for marker in markers
                 ):
-                    if value == "Country" and any(x in hint_n for x in ("phone", "dial", "calling", "prefix")):
+                    if value == "Country" and any(x in base for x in ("phone", "dial", "calling", "prefix")):
                         continue
                     return value
             if kind == "email":
@@ -1417,6 +1418,18 @@ class FieldExtractionMixin(FormEngineConstants):
                 "Country", "Country of Residence", "Nationality",
                 "LinkedIn URL", "Website / Portfolio",
             }
+            # The visible label naming ANOTHER identity wins: ASP.NET
+            # prefixes every name with its container
+            # ("...FirstNameLastNameEmailFE1$TxtLastName"), so Last name,
+            # E-mail and Phone were all renamed First Name (elevato).
+            visible = (
+                from_hint(raw)
+                if raw and not generic_raw and len(raw) <= 40
+                and kind in {"text", "email", "tel", "url", ""}
+                else ""
+            )
+            if visible in strong_identity and visible != hinted:
+                return visible
             if generic_raw or hinted in strong_identity:
                 return hinted
 
