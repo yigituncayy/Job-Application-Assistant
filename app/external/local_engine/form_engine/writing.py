@@ -142,7 +142,9 @@ class FieldWriterMixin(FormEngineConstants):
                     f"Dosya türü bu upload alanı tarafından kabul edilmiyor: {path.name}; accept={accept}"
                 )
             self._choose_document_category(target, field)
+            self._begin_upload_watch()
             target.set_input_files(str(path))
+            self._note_consumed_upload(target, path)
             if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
                 self._finish_image_crop()
             return
@@ -254,6 +256,13 @@ class FieldWriterMixin(FormEngineConstants):
                           option.selected = true;
                           node.dispatchEvent(new Event('input', {bubbles:true}));
                           node.dispatchEvent(new Event('change', {bubbles:true}));
+                          // jQuery UI selectmenu paints its own button and
+                          // only re-reads the select on refresh (rexx: the
+                          // select said Turkey, the button still said "---").
+                          const jq = window.jQuery;
+                          try {
+                            if (jq && jq(node).data('ui-selectmenu')) jq(node).selectmenu('refresh');
+                          } catch (e) { /* not a selectmenu */ }
                           return true;
                         }
                         """,
@@ -672,6 +681,9 @@ class FieldWriterMixin(FormEngineConstants):
         select.dispatchEvent(new Event('change',{bubbles:true}));
         try{ if(window.jQuery) window.jQuery(select).trigger('change'); }catch(_){}
       }
+      // jQuery UI selectmenu repaints its button only on refresh (rexx:
+      // the select said Turkey, the button the applicant sees said "---").
+      try{ const jq=window.jQuery; if(jq&&jq(select).data('ui-selectmenu')) jq(select).selectmenu('refresh'); }catch(_){}
       return {texts, ok:select.selectedIndex===index, value:select.value};
     }
     """

@@ -58,6 +58,30 @@ class ChoiceWriterMixin(FormEngineConstants):
             if field is not None and not yes:
                 self._press_boolean_button(field, False)
             return
+        # A 1px box is painted by its label (rexx: <i> icon at the label's
+        # left edge). A forced click on the pixel landed on <body>; the
+        # label's middle is its "Privacy policy" link. Click the painted edge.
+        try:
+            box = target.bounding_box()
+            label_for = target.evaluate(
+                "el => { const l = el.id && document.querySelector("
+                "`label[for=\"${CSS.escape(el.id)}\"]`); if (!l) return null;"
+                " const r = l.getBoundingClientRect(); return r.width > 8 && r.height > 4"
+                " ? {h: r.height} : null; }"
+            )
+        except Exception:  # noqa: BLE001
+            box, label_for = None, None
+        if box and box["width"] <= 4 and box["height"] <= 4 and label_for:
+            try:
+                label = self._scope.locator(
+                    f'label[for="{target.get_attribute("id")}"]'
+                ).first
+                label.click(position={"x": 6, "y": min(12, float(label_for["h"]) / 2)})
+                self.page.wait_for_timeout(120)
+                if target.is_checked() == yes:
+                    return
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_fill_checkbox.label_edge")
         try:
             target.click(force=True)
             return

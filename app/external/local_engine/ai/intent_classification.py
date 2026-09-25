@@ -693,6 +693,15 @@ def _classify_intent(
     )):
         return "EMPLOYEE_REFERRAL"
 
+    # WHO RECOMMENDED YOU is a name box. rexx's "Personal recommendation"
+    # meant nothing alone, so its section's "Earliest starting date" made it
+    # START_AVAILABILITY and today's date went in as the referrer.
+    if _contains_any(own, (
+        "personal recommendation", "recommended by", "referred by", "referrer",
+        "name of referrer", "referral name", "who referred you", "who recommended you",
+    )) and _norm_kind(kind) not in {"radio", "checkbox", "checkbox_group"}:
+        return "EMPLOYEE_REFERRAL_DETAIL"
+
     if _contains_any(text, (
         "how did you hear", "where did you hear", "source of application",
         "how did you find this job", "how did you find out about this job",
