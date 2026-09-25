@@ -166,7 +166,14 @@
                 if (applicationWords) score += 18;
                 if (submitAction || sendsApplication) score += 32;
                 if (controls.some(node => node.matches('input[type="tel"]') || /phone|mobile|telephone/i.test([node.name,node.id,node.getAttribute('autocomplete'),node.getAttribute('aria-label')].join(' ')))) score += 8;
-                if ((badRootRx.test(text) || signsIn(root)) && !sendsApplication) score -= 55;
+                // A form that submits AND carries the documents is the
+                // application, whatever opt-in it ends with: Oracle's closing
+                // "I agree to receive marketing communications" cost the whole
+                // form 55 and section 1's list won -- every application
+                // question below it was never extracted.
+                const applicationProof = submitAction && (hasUpload || documentWords);
+                if (badRootRx.test(text) && !sendsApplication && !applicationProof) score -= 55;
+                else if (signsIn(root) && !sendsApplication) score -= 55;
                 if (root.closest('footer,[role="contentinfo"]')) score -= 100;
                 // A PASSWORD BOX INSIDE AN APPLICATION IS NOT A LOGIN FORM.
                 //
@@ -803,6 +810,19 @@
                 if (direct && !optionLabels.has(direct) && direct.length <= 180) {
                   return direct;
                 }
+                // The group's own ARIA name is the question, however long:
+                // Oracle's consent radiogroup names a 350-character paragraph
+                // via aria-labelledby, and the first option became the label.
+                const owner = common?.closest?.('[role="radiogroup"],[role="group"],fieldset');
+                if (owner && owner !== common) {
+                  const named = usableLabelText(
+                    clean(owner.getAttribute('aria-labelledby')).split(' ').filter(Boolean)
+                      .map(id => clean(document.getElementById(id)?.innerText)).filter(Boolean).join(' ')
+                    || owner.getAttribute('aria-label')
+                    || clean(owner.querySelector(':scope > legend')?.innerText)
+                  , true);
+                  if (named && !optionLabels.has(named) && named.length <= 700) return named;
+                }
 
                 // A radiogroup often owns only options. Its question is a
                 // preceding sibling of an outer wrapper, not inside the group.
@@ -1326,6 +1346,14 @@
                   const block = ownBlockFor(node);
                   if (block && block !== container
                       && classMarked(block.querySelector?.('label,legend'))) return true;
+                  // A choice option's own block is its <li>; the question's
+                  // label sits beside the whole group (Oracle pills:
+                  // label.input-row__label--required + ul[role=radiogroup]).
+                  if (container && node?.matches?.('[role="radio"],[role="checkbox"],input[type="radio"]')) {
+                    const groupBlock = ownBlockFor(container);
+                    if (groupBlock && groupBlock !== container
+                        && classMarked(groupBlock.querySelector?.('label,legend'))) return true;
+                  }
                 } catch (_) { /* className may be an SVGAnimatedString */ }
                 // Only inherit a container-level aria-required marker when this
                 // container belongs to a single control. A large ATS row may

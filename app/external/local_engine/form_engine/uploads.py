@@ -521,7 +521,17 @@ class FileUploadMixin(FormEngineConstants):
                     // upload dialog (SmartRecruiters' footer "Privacy Notice").
                     const href=clean(el.closest('a[href]')?.getAttribute('href'));
                     if(href && !/^(#|javascript:)/i.test(href)) continue;
+                    // A trigger is one control, not a region: Oracle's whole
+                    // form section carries tabindex=-1, its text says "resume"
+                    // and "select", and the click on its centre answered the
+                    // education question ("Some college, but no degree").
+                    if(el.querySelector('input,select,textarea,button,[role="button"],[role="radio"],[role="checkbox"],[role="combobox"]')) continue;
                     const own=named(el);
+                    if(own.length>160) continue;
+                    // A named control says what it does. "+ Add Another Link"
+                    // under the CV card is not the CV's trigger; SuccessFactors'
+                    // "+" is named "Upload a Resume" through aria-labelledby.
+                    if(own && !/^[+＋]$/.test(own) && !wanted.test(own) && !verb.test(own)) continue;
                     let card=own, cur=el.parentElement;
                     for(let d=0;cur&&d<4;d++,cur=cur.parentElement){
                       const t=clean(cur.innerText||cur.textContent);
