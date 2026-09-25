@@ -107,6 +107,10 @@ class FormEngineCore(FormEngineConstants):
         self._resolved_blank_operations: set[str] = set()
         self._logged_suppressed_operations: set[str] = set()
         self._file_upload_receipts: dict[str, str] = {}
+        #: Control identity (name/id) -> file the engine handed it and the
+        #: page took out of the input at once (a CV parser). See uploads.py.
+        self._consumed_upload_controls: dict[str, str] = {}
+        self._upload_watch: dict | None = None
         # Which document the current application STEP is asking for, and the
         # (url, dom signature) it was read at. See _page_document_slot.
         self._page_document_slot_cache: tuple[tuple[str, Any], str] | None = None

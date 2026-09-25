@@ -526,6 +526,11 @@ class FileUploadMixin(FormEngineConstants):
                     // and "select", and the click on its centre answered the
                     // education question ("Some college, but no degree").
                     if(el.querySelector('input,select,textarea,button,[role="button"],[role="radio"],[role="checkbox"],[role="combobox"]')) continue;
+                    // A real input (rexx gives its file inputs tabindex=0) or
+                    // its label is a slot, not a card: clicking it opens the
+                    // OS file dialog, and the file went into the page's FIRST
+                    // input instead of this one.
+                    if(el.matches('input,select,textarea,label')) continue;
                     const own=named(el);
                     if(own.length>160) continue;
                     // A named control says what it does. "+ Add Another Link"
@@ -570,12 +575,32 @@ class FileUploadMixin(FormEngineConstants):
             control = self._scope.locator(
                 '[data-eaa-attach-trigger="' + str(item.get("key")) + '"]'
             ).first
+            chooser = None
             try:
                 if not control.count():
                     continue
-                control.click(timeout=2_000)
+                # Never leave an OS file dialog open over the browser: a card
+                # that opens the chooser itself gets the file through it.
+                try:
+                    with self.page.expect_file_chooser(timeout=700) as info:
+                        control.click(timeout=2_000)
+                    chooser = info.value
+                except Exception:  # noqa: BLE001 - no chooser: the card mounts an input
+                    chooser = None
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_upload_through_attachment_card.click")
+                continue
+            if chooser is not None:
+                try:
+                    chooser.set_files(str(path))
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_upload_through_attachment_card.chooser")
+                    continue
+                for _ in range(8):
+                    self.page.wait_for_timeout(250)
+                    if self._resume_upload_persisted_anywhere(path.name):
+                        obs.event("file.attachment_card_upload", slot=slot)
+                        return True
                 continue
             self.page.wait_for_timeout(500)
             # The click mounts the real input; some cards want the "Upload from
@@ -686,6 +711,15 @@ class FileUploadMixin(FormEngineConstants):
                 obs.swallowed(_obs_exc, "documents_first_pass.fill")
                 continue
             uploaded += 1
+            # A parser answers late: the next document goes in after its
+            # result, or the parse lands on top of it (rexx put the CV over
+            # the cover letter already uploaded).
+            identity = self._upload_control_identity(
+                self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            )
+            if identity and identity in self._consumed_upload_controls:
+                self._await_parsed_upload()
+                self._invalidate_dom_generation("parsed upload")
             print(
                 f"      [DOCUMENTS-FIRST] {str(field.label)[:50]}: "
                 f"{Path(str(answer)).name}"
@@ -960,7 +994,13 @@ class FileUploadMixin(FormEngineConstants):
                 ).first
                 if not loc.count():
                     continue
+                self._begin_upload_watch()
                 loc.set_input_files(str(resume), timeout=2200)
+                self._note_consumed_upload(loc, resume)
+                if self._upload_watch:
+                    # A parser: its answer lands seconds later, over whatever
+                    # the next upload would have put in place.
+                    self._await_parsed_upload()
                 for _ in range(5):
                     self.page.wait_for_timeout(220)
                     if self._resume_upload_persisted_anywhere(resume_name):
@@ -1034,11 +1074,11 @@ class FileUploadMixin(FormEngineConstants):
                     with self.page.expect_file_chooser(timeout=750) as info:
                         loc.click(force=True, timeout=750)
                     chooser = info.value
-                except Exception:
-                    try:
-                        loc.click(force=True, timeout=750)
-                    except Exception as _obs_exc:
-                        obs.swallowed(_obs_exc, "_rescue_resume_upload_widgets")
+                except Exception as _obs_exc:
+                    # No second click outside the chooser guard: the first one
+                    # already happened, and a late chooser from a repeat opens
+                    # the OS file dialog over the browser (rexx label -> input).
+                    obs.swallowed(_obs_exc, "_rescue_resume_upload_widgets")
                 if chooser is not None:
                     chooser.set_files(str(resume))
                 else:
@@ -1680,9 +1720,25 @@ class FileUploadMixin(FormEngineConstants):
                     if(node?.files?.length){
                         return [...node.files].some(file=>clean(file.name)===wanted);
                     }
+                    // A long name is shown shortened, as ONE token:
+                    // rexx prints "Candidate_CL_Sy...re.pdf" in the slot.
+                    const dotAt=wanted.lastIndexOf('.');
+                    const stemOf=dotAt>0 ? wanted.slice(0,dotAt) : wanted;
+                    const extOf=dotAt>0 ? wanted.slice(dotAt) : '';
+                    const esc=v=>v.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+                    const shortened=stemOf.length>=12
+                        ? new RegExp(esc(stemOf.slice(0,8))+'[^\\s]{0,60}?'+esc(stemOf.slice(-2))+esc(extOf))
+                        : null;
                     let current=node;
                     for(let depth=0; current && depth<6; depth++){
-                        if(clean(NS.deepTextOf(current, 4000)).includes(wanted)) return true;
+                        // A box holding another slot's input shows THAT
+                        // slot's file: rexx's "Other attachments" cover
+                        // letter read as the empty cover slot's upload.
+                        if(depth && node && current.querySelectorAll
+                           && [...current.querySelectorAll('input[type="file"]')].some(other=>other!==node)) break;
+                        const own=clean(NS.deepTextOf(current, 4000));
+                        if(own.includes(wanted)) return true;
+                        if(shortened && /\.\.\.|…/.test(own) && shortened.test(own)) return true;
                         const root=current.getRootNode?.();
                         current=current.parentElement
                             || ((root && root.nodeType===11) ? root.host : null);
@@ -1726,7 +1782,99 @@ class FileUploadMixin(FormEngineConstants):
             found = None
         if not isinstance(found, list) or len(found) != len(items):
             return [False] * len(items)
-        return [bool(value) and bool(item["filename"]) for value, item in zip(found, items)]
+        result = [bool(value) and bool(item["filename"]) for value, item in zip(found, items)]
+        consumed = getattr(self, "_consumed_upload_controls", {})
+        for index, ((field, _answer), ok) in enumerate(zip(pairs, result)):
+            name = items[index]["filename"]
+            if ok or not name or name not in consumed.values():
+                continue
+            identity = self._upload_control_identity(
+                self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            )
+            if identity and consumed.get(identity) == name and (
+                self._resume_upload_persisted_anywhere(name)
+            ):
+                result[index] = True
+        return result
+
+    @staticmethod
+    def _upload_control_identity(target: Locator) -> str:
+        try:
+            return str(target.evaluate(
+                "el => el.getAttribute('name') || el.id || ''", timeout=800
+            ) or "")
+        except Exception:  # noqa: BLE001 - a vanished control has no identity
+            return ""
+
+    def _note_consumed_upload(self, target: Locator, path: Path) -> None:
+        # A CV PARSER TAKES THE FILE AND KEEPS NOTHING. rexx's "CV-Upload"
+        # empties its input at once, parses for ~5 s, then fills the names
+        # and drops the CV into the first attachment slot. Its own control
+        # never shows a file, so it read as not uploaded and every pass
+        # uploaded again -- re-parsing over the answers each time. The
+        # control the engine fed and the page emptied is remembered; it
+        # counts as answered once the file is on the page.
+        try:
+            self.page.wait_for_timeout(150)
+            kept = int(target.evaluate("el => (el.files || []).length", timeout=800) or 0)
+        except Exception:  # noqa: BLE001
+            return
+        if kept:
+            self._end_upload_watch()
+            return
+        identity = self._upload_control_identity(target)
+        if identity:
+            self._consumed_upload_controls[identity] = path.name
+
+    def _begin_upload_watch(self) -> None:
+        """Count the page's XHR/fetch from the moment a file is handed over."""
+        self._end_upload_watch()
+        watch = {"inflight": set(), "n": 0}
+
+        def started(request) -> None:
+            if request.resource_type in {"xhr", "fetch"}:
+                watch["inflight"].add(request)
+                watch["n"] += 1
+
+        def ended(request) -> None:
+            watch["inflight"].discard(request)
+
+        watch["handlers"] = (("request", started), ("requestfinished", ended), ("requestfailed", ended))
+        for event, handler in watch["handlers"]:
+            self.page.on(event, handler)
+        self._upload_watch = watch
+
+    def _end_upload_watch(self) -> None:
+        watch = getattr(self, "_upload_watch", None)
+        self._upload_watch = None
+        for event, handler in (watch or {}).get("handlers", ()):
+            try:
+                self.page.remove_listener(event, handler)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_end_upload_watch")
+
+    def _await_parsed_upload(self, timeout_ms: int = 12_000) -> None:
+        """Wait for the page's own requests about a consumed upload to end.
+
+        The parse is silent on the page for ~5 s (rexx), so DOM quiet proves
+        nothing; the XHR carrying the file is still open.
+        """
+        watch = getattr(self, "_upload_watch", None)
+        if not watch:
+            return
+        try:
+            waited, quiet = 0, 0
+            while waited < timeout_ms:
+                self.page.wait_for_timeout(200)
+                waited += 200
+                quiet = quiet + 200 if not watch["inflight"] else 0
+                # Nothing started within 1.5 s: the upload was synchronous.
+                if not watch["n"] and waited >= 1_500:
+                    break
+                if watch["n"] and quiet >= 600:
+                    break
+        finally:
+            self._end_upload_watch()
 
     def _file_evidence_present(self, field: DetectedField, answer: str | Path) -> bool:
         """Detect a persisted upload even when the native file input is cleared."""
