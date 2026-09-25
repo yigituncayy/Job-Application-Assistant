@@ -160,7 +160,7 @@ class QuestionFormRunner:
         except Exception as _obs_exc:  # noqa: BLE001 - never break the fill loop
             obs.swallowed(_obs_exc, "_log_form_snapshot")
 
-    def fill(self, root: Locator, job: JobContext) -> None:
+    def fill(self, root: Locator, job: JobContext, required_only: bool = False) -> None:
         ignored_optional: set[str] = set()
 
         for question_no in range(1, 81):
@@ -171,6 +171,7 @@ class QuestionFormRunner:
                 field
                 for field in fields
                 if not field.answered and field.signature not in ignored_optional
+                and (field.required or not required_only)
             ]
 
             if not incomplete:
@@ -1102,6 +1103,14 @@ root => {
             const label = document.querySelector(`label[for="${CSS.escape(radio.id)}"]`);
             if (label && clean(label.innerText)) return clean(label.innerText);
         }
+        // 2026-09 div[role=radio]: aria-label is the QUESTION, the option is
+        // its own <p> ("Yes"). Reading aria-label first made both options the
+        // question text and the AI "chose" the first row: "Do you live in
+        // Athens, Greece?" went out as Yes. Own text wins; aria-label only
+        // for a textless wrapper (the CV card: aria-label="<file>.pdf").
+        if (!radio.matches('input')) {
+            return clean(radio.innerText) || clean(radio.getAttribute('aria-label')) || clean(radio.value);
+        }
         return clean(radio.getAttribute('aria-label') || radio.closest('label')?.innerText || radio.innerText || radio.value);
     };
 
@@ -1115,7 +1124,12 @@ root => {
     };
 
     const rows = [];
-    const radios = [...root.querySelectorAll('input[type="radio"],[role="radio"]')];
+    // 2026-09 modal: a div[role=radio|checkbox][aria-checked] wraps a 0px
+    // native input with an EMPTY label; the option text is the div's own <p>.
+    // The wrapper is the control; the native input inside it is not a second
+    // option (Yes/No groups came out as two copies of the question).
+    const wrapped = n => n.matches('input') && n.parentElement?.closest('[role="radio"],[role="checkbox"]');
+    const radios = [...root.querySelectorAll('input[type="radio"],[role="radio"]')].filter(n => !wrapped(n));
     const groups = new Map();
     const objectIds = new WeakMap();
     let objectCounter = 0;
@@ -1150,7 +1164,8 @@ root => {
         );
         const required = groupRadios.some(radio => radio.required || radio.getAttribute('aria-required') === 'true')
             || groupContainer?.getAttribute('aria-required') === 'true'
-            || /\*\s*$/.test(clean(label));
+            || /\*\s*$/.test(clean(label))
+            || /\*\s*$/.test(clean(first.closest('[componentkey^="easyApplyFieldFocus"]')?.querySelector('p,label,legend')?.innerText));
         const selected = groupRadios.find(radio => radio.matches('input') ? Boolean(radio.checked) : radio.getAttribute('aria-checked') === 'true');
         const error = errorFor(groupContainer || fieldContainer);
         const key = nextKey('r');
@@ -1175,10 +1190,10 @@ root => {
     }
 
     const handledRadioSet = new Set(radios);
-    for (const node of root.querySelectorAll('input,textarea,select,[role="combobox"]')) {
+    for (const node of root.querySelectorAll('input,textarea,select,[role="combobox"],[role="checkbox"]')) {
         const type = norm(node.getAttribute('type'));
         const role = norm(node.getAttribute('role'));
-        if (handledRadioSet.has(node)) continue;
+        if (handledRadioSet.has(node) || wrapped(node)) continue;
         if (['hidden','file','submit','radio'].includes(type)) continue;
         if (type === 'button' && role !== 'combobox') continue;
         if (!visible(node)) continue;
@@ -1196,7 +1211,7 @@ root => {
         if (node.tagName === 'TEXTAREA') kind = 'textarea';
         else if (node.tagName === 'SELECT') kind = 'select';
         else if (role === 'combobox') kind = 'combobox';
-        else if (type === 'checkbox') kind = 'checkbox';
+        else if (type === 'checkbox' || role === 'checkbox') kind = 'checkbox';
         else if (type === 'number' || ['numeric','decimal'].includes(inputMode) || node.hasAttribute('step') || node.hasAttribute('min') || node.hasAttribute('max') || numericRx.test(error)) kind = 'number';
 
         let options = [];
@@ -1212,7 +1227,7 @@ root => {
             const selected = optionRows.find(option => option.selected);
             value = selected && selected.value && !selected.disabled && !placeholderRx.test(selected.text) ? selected.text : '';
         } else if (kind === 'checkbox') {
-            value = node.checked ? 'Yes' : '';
+            value = (node.matches('input') ? node.checked : node.getAttribute('aria-checked') === 'true') ? 'Yes' : '';
         } else if (kind === 'combobox') {
             const displayed = clean(node.getAttribute('aria-valuetext') || node.getAttribute('data-value') || node.value || node.innerText);
             value = placeholderRx.test(displayed) ? '' : displayed;
@@ -1220,8 +1235,23 @@ root => {
             value = clean(node.value);
         }
 
-        const label = directLabel(node, container, options);
-        const required = Boolean(node.required) || node.getAttribute('aria-required') === 'true' || /\*\s*$/.test(clean(label));
+        let label = directLabel(node, container, options);
+        // A checkbox named only "Confirmed" / "I agree" carries its question
+        // in the block above it. Alone, the label reached the AI as the whole
+        // question ("Confirmed") and two such boxes looked like one field.
+        if (kind === 'checkbox' && label && !label.includes('?') && label.split(/\s+/).length <= 3) {
+            for (let a = node.parentElement, i = 0; a && a !== root && i < 6; a = a.parentElement, i++) {
+                if ([...a.querySelectorAll('input,select,textarea')].some(x => x.type !== 'checkbox')) break;
+                const legend = a.matches('fieldset') ? clean(a.querySelector('legend')?.innerText) : '';
+                const context = clean((legend || clean(a.innerText)).replace(label, ''));
+                if (context.length > 8) { label = `${context.slice(0, 300)} — ${label}`; break; }
+            }
+        }
+        // The new modal marks "required" only with the "*" of the field's
+        // own heading, which directLabel strips.
+        const block = node.closest('[componentkey^="easyApplyFieldFocus"]');
+        const starred = Boolean(block) && /\*\s*$/.test(clean(block.querySelector('p,label,legend')?.innerText));
+        const required = Boolean(node.required) || node.getAttribute('aria-required') === 'true' || /\*\s*$/.test(clean(label)) || starred;
         let valid = node.getAttribute('aria-invalid') !== 'true';
         try { if (typeof node.checkValidity === 'function') valid = valid && node.checkValidity(); } catch (_) {}
         if (error) valid = false;

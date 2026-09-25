@@ -714,9 +714,13 @@ class AnswerEngine:
         self.db = db
         self.config = config
         self.profile = config["profile"]
-        # Questions already offered to the AI once. "Ask the model once,
-        # then ask the human" must hold across retries of the same field.
-        self._ai_attempted: set[str] = set()
+        # What the model said per (job, question), so a retry of the same
+        # field never pays for a second call. A set of "already asked" labels
+        # was used before: the answer was thrown away, so a re-ask after a
+        # failed fill, a second checkbox with the same label, and the same
+        # question in a LATER job all went straight to the console prompt
+        # without the AI (answer.blocked_on_human, 2026-09-24 x3).
+        self._ai_answers: dict[tuple[str, ...], str] = {}
         self.rules = config["answer_rules"]
 
     def answer(
@@ -1370,8 +1374,20 @@ class AnswerEngine:
     ) -> str | None:
         q = normalize_text(label)
 
-        # Contact information is normally already filled by LinkedIn.
-        if any(x in q for x in ("email address", "e posta", "phone number", "mobile phone")):
+        # LinkedIn used to prefill the phone from the account; since 2026-09 the
+        # contact step can arrive with "Mobile phone number" empty and Next
+        # then refuses to move. The country code is its own select, so the box
+        # takes the national number.
+        if "country code" not in q and any(x in q for x in ("phone number", "mobile phone")):
+            try:
+                from app.easy_ai import _applicant_profile
+
+                phone = str((_applicant_profile().get("personal") or {}).get("phone") or "")
+            except Exception:  # noqa: BLE001 - no record, no answer
+                phone = ""
+            return re.sub(r"\D", "", phone) or None
+        # The email is a select of the account's own addresses, already set.
+        if any(x in q for x in ("email address", "e posta")):
             return None
 
         # How the applicant came across this posting. The bot is applying
@@ -2056,9 +2072,19 @@ class AnswerEngine:
         prompts the user exactly as it always did. This is strictly additive:
         with AI disabled or unreachable the Easy Apply flow is unchanged.
         """
-        key = normalize_text(question.label) or str(question.label or "")
-        if not key or key in self._ai_attempted:
+        label_key = normalize_text(question.label) or str(question.label or "")
+        if not label_key:
             return ""
+        # Per job: another job's company/location/currency can change the
+        # answer, so the next job asks the model afresh.
+        key = (
+            str(job.job_id or ""),
+            label_key,
+            str(question.field_type or ""),
+            *[str(o) for o in (question.options or [])],
+        )
+        if key in self._ai_answers:
+            return self._ai_answers[key]
         # The model call is the one place in the Easy Apply flow that blocks on
         # a network round trip, so it dominates per-question wall clock
         # whenever it fires. `python tools/logs.py slow` ranks it against the
@@ -2066,17 +2092,17 @@ class AnswerEngine:
         _ai_timer = obs.timed("answer.ai_call", warn_ms=4000, label=question.label)
         _ai_timer.__enter__()
         try:
-            return self._ai_suggest_once_inner(question, job, key)
+            answer = self._ai_suggest_once_inner(question, job)
         finally:
             _ai_timer.__exit__(None, None, None)
+        self._ai_answers[key] = answer
+        return answer
 
     def _ai_suggest_once_inner(
         self,
         question: Question,
         job: JobContext,
-        key: str,
     ) -> str:
-        self._ai_attempted.add(key)
 
         print(f"    [EASY-AI] soruluyor: {str(question.label)[:70]}")
         try:
