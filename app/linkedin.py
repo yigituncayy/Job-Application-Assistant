@@ -2084,8 +2084,31 @@ class LinkedInApplyBot:
             root = self._apply_root()
             if root is not None:
                 return root
+            self._stop_on_daily_limit()
             self.page.wait_for_timeout(150)
         return None
+
+    def _stop_on_daily_limit(self) -> None:
+        """LinkedIn's "You reached today's Easy Apply limit" dialog.
+
+        It opens instead of the application; unrecognised, every following
+        job ended "Easy Apply penceresi bulunamadı" after 14s (2026-09-25).
+        """
+        try:
+            hit = self.page.evaluate(
+                r"""() => [...document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"]')]
+                    .some(d => /easy apply limit|reached today.s .*limit|başvuru limit/i.test(d.innerText || ''))"""
+            )
+        except Exception:  # noqa: BLE001
+            return
+        if not hit:
+            return
+        try:
+            self.page.get_by_role("button", name=re.compile(r"^(got it|tamam|ok)$", re.I)).first.click(timeout=2_000)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_stop_on_daily_limit")
+        obs.event("apply.daily_limit", level="WARNING")
+        raise StopAutomation("LinkedIn günlük Easy Apply limiti doldu; yarın devam edilebilir")
 
     def _apply_root(self) -> Locator | None:
         result = self.page.evaluate(
