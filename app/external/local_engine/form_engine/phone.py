@@ -1128,8 +1128,12 @@ class PhoneNumberMixin(FormEngineConstants):
                         el=>el.removeAttribute('data-eaa-global-phone-trigger')
                       );
 
+                      const labelledBy=el=>String(el.getAttribute?.('aria-labelledby')||'')
+                        .split(/\s+/).map(id=>id&&document.getElementById(id))
+                        .filter(Boolean).map(n=>n.innerText||n.textContent||'').join(' ');
                       const ownHint=el=>norm([
-                        el.getAttribute?.('aria-label'), el.getAttribute?.('placeholder'),
+                        el.getAttribute?.('aria-label'), labelledBy(el),
+                        el.getAttribute?.('placeholder'),
                         el.getAttribute?.('title'), el.name, el.id, el.innerText
                       ].filter(Boolean).join(' '));
                       const wrapperText=el=>{
@@ -1147,9 +1151,19 @@ class PhoneNumberMixin(FormEngineConstants):
                         +'[class*="selected-country" i],[class*="country-selector" i],'
                         +'[class*="dial-code" i],[data-country-code],[data-dial-code]'
                       )].filter(visible);
+                      // A control that names itself for the dial code wins over
+                      // one that only sits near that text: DOM order put Oracle's
+                      // "Edit email address" (same card as "Country code") first
+                      // and clicking it left the application.
+                      const codeRx=/country code|dial code|calling code|phone code/;
+                      candidates.sort((a,b)=>Number(codeRx.test(ownHint(b)))-Number(codeRx.test(ownHint(a))));
                       for(const el of candidates){
                         const own=ownHint(el), wrap=wrapperText(el);
-                        const codeOwn=/country code|dial code|calling code|phone code/.test(own);
+                        const codeOwn=codeRx.test(own);
+                        // Named for another job (edit email, back, submit): never a
+                        // dial trigger, whatever text its wrapper carries.
+                        const ownForeign=!!own && !codeOwn
+                          && !/\+\s*\d|\bflag|countr|dial|\biti\b/.test(own);
                         const codeWrap=/country code|dial code|calling code|phone code/.test(wrap);
                         const phoneWrap=phoneRx.test(wrap);
                         const structuralHint=norm([
@@ -1170,7 +1184,7 @@ class PhoneNumberMixin(FormEngineConstants):
                         if(tag==='input' && !codeOwn && role!=='combobox' && popup!=='listbox') continue;
                         if(!(
                           codeOwn
-                          || ((tag!=='input' || role==='combobox' || popup==='listbox') && codeWrap && phoneWrap)
+                          || (!ownForeign && (tag!=='input' || role==='combobox' || popup==='listbox') && codeWrap && phoneWrap)
                           || (structuralDial && phoneWrap)
                         )) continue;
 
@@ -1412,10 +1426,14 @@ class PhoneNumberMixin(FormEngineConstants):
                         for(const node of nodes){
                           const txt=clean(
                             (node.innerText||'')+' '
+                            +(node.value||'')+' '
                             +(node.getAttribute('aria-label')||'')+' '
                             +(node.getAttribute('title')||'')
                           );
-                          if(dialRx.test(txt) && isTurkiye(txt,'')){
+                          // +90 is Türkiye's code alone: Oracle's combobox
+                          // shows just "+90", and reopening it to re-pick the
+                          // row left the list open over the form.
+                          if(dialRx.test(txt) && (isTurkiye(txt,'') || /^\+\s*90$/.test(clean(node.value)))){
                             return {status:'ready'};
                           }
                         }
@@ -1508,9 +1526,14 @@ class PhoneNumberMixin(FormEngineConstants):
                             if(named) return 1;
                             return 0;
                           };
-                          const best=candidates
+                          const scored=candidates
                             .map(el=>({el,s:score(el)}))
-                            .filter(x=>x.s>0)
+                            .filter(x=>x.s>0);
+                          // The row, not the list: Oracle's container
+                          // "cx-select__options" matches [class*=option] too
+                          // and holds the +90 row's text.
+                          const best=scored
+                            .filter(x=>!scored.some(y=>y!==x && x.el.contains(y.el)))
                             .sort((a,b)=>b.s-a.s)[0];
                           if(best){
                             best.el.click();

@@ -246,6 +246,11 @@ class ManualPauseController:
             self._error = "global hotkey is available on Windows only"
             self._ready.set()
             return False
+        if os.environ.get("EAA_NO_PAUSE_HOTKEY"):
+            # A test process beside a live run: the operator's P is for that run.
+            self._error = "disabled by EAA_NO_PAUSE_HOTKEY"
+            self._ready.set()
+            return False
         self._stop.clear()
         self._ready.clear()
         self._thread = threading.Thread(
