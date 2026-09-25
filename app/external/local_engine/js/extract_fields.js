@@ -446,6 +446,22 @@
                 return geometryTextCache;
               };
 
+              // A <label> that WRAPS its control (JazzHR: <label>Race/Ethnicity<select>)
+              // has the option rows in its innerText. "Gender Decline to answer Female
+              // Male" missed every demographic rule, and the 9-row race list was too
+              // long to be a label at all, so the select took its neighbour's "City"
+              // and kept the preselected decline. The name is the label minus the
+              // controls inside it.
+              const labelOwnText = label => {
+                if (!label?.querySelector?.('select, textarea, [role="listbox"]')) return label?.innerText;
+                const parts = [];
+                const walk = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+                for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+                  if (t.parentElement?.closest?.('select, textarea, [role="listbox"]')) continue;
+                  parts.push(t.nodeValue);
+                }
+                return parts.join(' ');
+              };
               const ownedCountMemo = new Map();
               const ownedControlCount = container => {
                 if (!container?.querySelectorAll) return 0;
@@ -588,7 +604,7 @@
                 if (node.id) {
                   const direct = document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
                   const directOwn = Boolean(direct) && ownedControlCount(direct) === 0;
-                  if (direct && usableLabelText(direct.innerText, directOwn)) return usableLabelText(direct.innerText, directOwn);
+                  if (direct && usableLabelText(labelOwnText(direct), directOwn)) return usableLabelText(labelOwnText(direct), directOwn);
                 }
                 const wrappingLabel = node.closest?.('label');
                 // A <label> wrapping only this control is its name however long:
@@ -597,8 +613,8 @@
                 if (
                   wrappingLabel
                   && ownedControlCount(wrappingLabel) <= 1
-                  && usableLabelText(wrappingLabel.innerText, true)
-                ) return usableLabelText(wrappingLabel.innerText, true);
+                  && usableLabelText(labelOwnText(wrappingLabel), true)
+                ) return usableLabelText(labelOwnText(wrappingLabel), true);
                 const labelledIds = clean(node.getAttribute('aria-labelledby')).split(' ').filter(Boolean);
                 const labelled = labelledIds
                   .map(id => {

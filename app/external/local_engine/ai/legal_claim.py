@@ -343,6 +343,32 @@ def answer_asserts_standing(answer: str) -> bool:
     return False
 
 
+def answer_states_permit_need(answer: str) -> bool:
+    """True when a prose answer says the applicant NEEDS the permit/sponsorship.
+
+    The sponsorship box on JazzHR was answered "I live in Istanbul, Türkiye,
+    and I will need visa sponsorship to relocate..." -- the honest Yes in a
+    sentence. The last gate read only the first word, saw no "Yes", and
+    refused it as "no permit needed".
+    """
+    from .intent_legal import is_affirmative_answer
+
+    if is_affirmative_answer(answer):
+        return True
+    said = normalize_text(answer)
+    if not said or _WITHOUT_RX.search(said):
+        return False
+    tokens = said.split()
+    for match in _NEED_RX.finditer(said):
+        start = len(said[: match.start()].split())
+        if any(token in _NEGATOR_TOKENS for token in tokens[max(0, start - 3):start]):
+            continue
+        window = " ".join(tokens[max(0, start - 6):start + 6])
+        if _PERMIT_NOUN_RX.search(window):
+            return True
+    return False
+
+
 def claim_intent(claim: LegalClaim | None) -> str:
     """The engine intent this claim belongs to, or ""."""
     if claim is None:

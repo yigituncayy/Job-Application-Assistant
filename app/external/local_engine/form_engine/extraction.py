@@ -1284,10 +1284,14 @@ class FieldExtractionMixin(FormEngineConstants):
                 # Coveto's name="bw_titel" (Titel / academic title) contains
                 # "tel". Short abbreviations must be whole tokens, otherwise
                 # a non-phone field receives the applicant's phone number.
+                # Longer markers match from a word's START: JazzHR's
+                # "Race/Ethnicity" contains "city", was renamed City and kept
+                # its preselected "Decline to answer". camelCase ids are split
+                # above, and compound ids have their own markers ("firstname").
                 if any(
                     (f" {normalize_text(marker)} " in padded)
                     if len(normalize_text(marker)) <= 3
-                    else (normalize_text(marker) in padded)
+                    else (f" {normalize_text(marker)}" in padded)
                     for marker in markers
                 ):
                     if value == "Country" and any(x in base for x in ("phone", "dial", "calling", "prefix")):

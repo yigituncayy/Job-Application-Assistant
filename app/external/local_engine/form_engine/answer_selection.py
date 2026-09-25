@@ -10,7 +10,12 @@ from ..ai.form_agent_v2 import (
     _asks_whether_a_permit_is_needed, answer_claims_unheld_citizenship,
     is_affirmative_answer,
 )
-from ..ai.legal_claim import PERMIT_NEEDED, answer_asserts_standing, read_legal_claim
+from ..ai.legal_claim import (
+    PERMIT_NEEDED,
+    answer_asserts_standing,
+    answer_states_permit_need,
+    read_legal_claim,
+)
 from ..ai.semantic_guard import legal_truth_from_profile, plan_from_profile_object
 from ..exceptions import LocationBlocked, ManualCheckpoint
 from ..manual_security import is_one_time_code_field
@@ -60,7 +65,7 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
         return "citizenship/passport the applicant does not hold"
     # The mirror image: denying a permit he does need. "Do you require
     # sponsorship?" -> No is the same lie told backwards.
-    if _asks_whether_a_permit_is_needed(label) and not is_affirmative_answer(answer):
+    if _asks_whether_a_permit_is_needed(label) and not answer_states_permit_need(answer):
         intent = classify_intent(
             label, context, kind=field.kind, options=list(field.options or []),
         )
@@ -86,7 +91,7 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
     if claim is not None and truth is not None:
         affirmative = is_affirmative_answer(answer)
         if claim.topic == PERMIT_NEEDED:
-            if truth and not affirmative:
+            if truth and not answer_states_permit_need(answer):
                 return "no permit needed, when sponsorship is required"
         elif not truth and (affirmative or answer_asserts_standing(answer)):
             # A status list has no Yes row: "I have a valid right to work that
