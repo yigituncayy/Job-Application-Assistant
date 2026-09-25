@@ -1912,25 +1912,35 @@ class LinkedInApplyBot:
         """Üst filtre çipini değil sağ detay panelindeki başvuru butonunu bulur."""
         try:
             viewport = self.page.evaluate(
-                "() => ({w: innerWidth, h: innerHeight})"
+                "() => ({w: innerWidth, h: innerHeight, list: document.querySelector("
+                "'[data-yaa-list-root]')?.getBoundingClientRect().right || 0})"
             )
             viewport_width = float(
                 viewport.get("w") or 0
             )
+            # The detail pane starts where the result list ends. A fixed
+            # 45%-of-window line put the pane's button on the "list" side
+            # in a non-maximised window (list 206-641, button x=681 < 778).
+            list_right = float(viewport.get("list") or 0)
         except Exception:
             viewport_width = 0.0
+            list_right = 0.0
 
         # One browser pass narrows ~100 controls (the search-results UI adds a
         # role=button per card) to the apply-worded ones; probing each control
         # from Python cost ~7s per call and this runs 2-3 times per job.
-        selector = "button, [role='button']"
+        # Since 2026-09-25 the pane's Easy Apply is an <a aria-label="Easy
+        # Apply to this job"> whose href is the search URL itself; buttons
+        # only, every job came out NOT_EASY_APPLY.
+        selector = "button, [role='button'], a[aria-label]"
         try:
             self.page.evaluate(
                 r"""() => {
                     document.querySelectorAll('[data-yaa-apply-candidate]')
                         .forEach(el => el.removeAttribute('data-yaa-apply-candidate'));
-                    for (const el of document.querySelectorAll("button, [role='button']")) {
-                        if (el.matches('[componentkey^="job-card-component-ref-"]')) continue;
+                    for (const el of document.querySelectorAll("button, [role='button'], a[aria-label]")) {
+                        if (el.closest('[componentkey^="job-card-component-ref-"]')) continue;
+                        if (el.matches('a') && /\/jobs\/view\/|externalApply|\/redir\//i.test(el.getAttribute('href') || '')) continue;
                         const label = (el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '');
                         if (/apply|başvur|bewerb|postul|solicit|sollicit|candidat/i.test(label))
                             el.setAttribute('data-yaa-apply-candidate', '1');
@@ -2031,7 +2041,10 @@ class LinkedInApplyBot:
                 # Gerçek başvuru butonu sağ detay panelindedir.
                 if y < 185:
                     continue
-                if (
+                if list_right:
+                    if x < list_right:
+                        continue
+                elif (
                     viewport_width
                     and x < viewport_width * 0.45
                 ):
@@ -3892,7 +3905,9 @@ class LinkedInApplyBot:
                         for (const el of nodes) {
                             const r = el.getBoundingClientRect();
                             const centerX = r.left + r.width / 2;
-                            if (centerX < innerWidth * 0.50) continue;
+                            const listRight = document.querySelector('[data-yaa-list-root]')
+                                ?.getBoundingClientRect().right;
+                            if (centerX < (listRight || innerWidth * 0.50)) continue;
                             if (r.top < 165 || r.top > Math.min(innerHeight - 10, 760)) {
                                 continue;
                             }
