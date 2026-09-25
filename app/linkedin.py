@@ -38,6 +38,8 @@ SEARCH_PREFIXES = (
     "https://linkedin.com/jobs/search/",
     "http://www.linkedin.com/jobs/search/",
     "http://linkedin.com/jobs/search/",
+    "https://www.linkedin.com/jobs/search-results/",
+    "https://linkedin.com/jobs/search-results/",
 )
 EASY_APPLY_RE = re.compile(
     r"linkedin apply|easy apply|kolay başvuru|einfach bewerben|"
@@ -651,18 +653,21 @@ class LinkedInApplyBot:
                 };
                 const idFrom = value => {
                     const text = String(value || '');
-                    for (const rx of [/\/jobs\/view\/(\d+)/i, /[?&](?:currentJobId|jobId)=(\d+)/i, /jobPosting:(\d+)/i]) {
+                    for (const rx of [/\/jobs\/view\/(\d+)/i, /[?&](?:currentJobId|jobId)=(\d+)/i, /jobPosting:(\d+)/i, /job-card-component-ref-(\d+)/i]) {
                         const m = text.match(rx); if (m) return m[1];
                     }
                     return '';
                 };
                 document.querySelectorAll('[data-yaa-list-root]').forEach(el => el.removeAttribute('data-yaa-list-root'));
-                const links = [...document.querySelectorAll('a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]')]
-                    .filter(a => visible(a) && clean(a.innerText).length >= 3 && clean(a.innerText).length < 180);
+                // 2026-09 /jobs/search-results/: kart link tasimaz; kart kendisi
+                // [role=button][componentkey=job-card-component-ref-<id>].
+                const cardKey = '[role="button"][componentkey^="job-card-component-ref-"]';
+                const links = [...document.querySelectorAll(document.querySelector(cardKey) ? cardKey : 'a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]')]
+                    .filter(a => visible(a) && clean(a.innerText).length >= 3 && (a.matches(cardKey) || clean(a.innerText).length < 180));
                 const seen = new Set(), rows = [];
                 for (const a of links) {
-                    const href = a.getAttribute('href') || '';
-                    let card = a.closest('li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id]');
+                    const href = a.getAttribute('href') || a.getAttribute('componentkey') || '';
+                    let card = a.closest('[componentkey^="job-card-component-ref-"],li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id]');
                     if (!card) {
                         let node = a.parentElement;
                         for (let i=0; node && i<8; i++, node=node.parentElement) {
@@ -679,15 +684,16 @@ class LinkedInApplyBot:
                     seen.add(id);
                     const lines = String(card.innerText || '').split(/\n+/).map(clean).filter(Boolean);
                     const rawAnchor = clean(a.innerText);
-                    const visualTitle = clean(a.querySelector('[aria-hidden="true"]')?.innerText || lines[0] || rawAnchor);
-                    const title = visualTitle.replace(/\s+with verification.*$/i, '').trim() || visualTitle;
+                    const titleNode = a.matches(cardKey) ? a.querySelector('p > span[aria-hidden="true"]') : a.querySelector('[aria-hidden="true"]');
+                    const visualTitle = clean(titleNode?.innerText || lines[0] || rawAnchor);
+                    const title = visualTitle.replace(/\s+with verification.*$/i, '').replace(/\s*\(verified job\)\s*$/i, '').trim() || visualTitle;
                     const ignore = /linkedin apply|easy apply|viewed|applied|actively reviewing|promoted|save|dismiss|not interested|applicant|company review time|^apply$|^bewerben$|^postuler$|^solicitar$/i;
                     const salary = /(?:€|£|\$)|\b(?:per annum|per year|\/yr|salary)\b/i;
                     const titleNorm = title.toLowerCase();
                     const meta = lines.filter(x => {
                         const n=x.toLowerCase();
-                        if(ignore.test(x)||salary.test(x)||/^\d+\s+(day|week|month|hour)s?\s+ago/i.test(x)) return false;
-                        if(n===titleNorm||n.includes('with verification')||titleNorm.includes(n)) return false;
+                        if(n.length<2||ignore.test(x)||salary.test(x)||/^(?:posted\s+)?\d+\s+(day|week|month|hour|minute)s?\s+ago/i.test(x)) return false;
+                        if(n===titleNorm||n.includes('with verification')||titleNorm.includes(n)||n.startsWith(titleNorm)) return false;
                         return true;
                     });
                     const locationRx = /\((?:remote|hybrid|on[- ]?site)\)|,|\b(?:ireland|germany|italy|belgium|netherlands|united kingdom|france|spain|poland|czechia|austria|switzerland|denmark|sweden|norway|finland|portugal|romania|hungary|luxembourg|united states|usa|canada)\b/i;
@@ -708,7 +714,7 @@ class LinkedInApplyBot:
                 }
                 rows.sort((a,b)=>a.top-b.top);
                 const firstLink = links[0];
-                const firstCard = firstLink?.closest('li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id]');
+                const firstCard = firstLink?.closest('[componentkey^="job-card-component-ref-"],li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id]');
                 for (let node=firstCard?.parentElement; node && node!==document.body; node=node.parentElement) {
                     const s=getComputedStyle(node), r=node.getBoundingClientRect();
                     if (node.scrollHeight > node.clientHeight+40 && /auto|scroll|overlay/.test(s.overflowY)
@@ -893,10 +899,28 @@ class LinkedInApplyBot:
                 obs.swallowed(_obs_exc, "_select_job_without_click")
         self._wait_for_job_detail(job_id)
 
+    def _job_detail_drawn(self, job_id: str) -> bool:
+        """The /jobs/search-results/ UI puts currentJobId in the URL at once
+        and draws the panel ~1s later; there the panel's own JobDetails_*_<id>
+        components are the readiness marker, the URL is not."""
+        try:
+            return bool(self.page.evaluate(
+                r"""jobId => {
+                    if (!location.pathname.startsWith('/jobs/search-results')
+                        && !document.querySelector('[componentkey^="job-card-component-ref-"]'))
+                        return new RegExp('[?&]currentJobId=' + jobId + '(?:&|$)').test(location.href);
+                    return [...document.querySelectorAll('[componentkey^="JobDetails"]')]
+                        .some(el => el.getAttribute('componentkey').endsWith('_' + jobId));
+                }""",
+                str(job_id),
+            ))
+        except Exception:
+            return f"currentJobId={job_id}" in self.page.url
+
     def _wait_for_job_detail(self, job_id: str) -> None:
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline:
-            if f"currentJobId={job_id}" in self.page.url or self._find_easy_apply_button() is not None:
+            if self._job_detail_drawn(job_id) or self._find_easy_apply_button() is not None:
                 self._capture_job_text(job_id)
                 return
             self.page.wait_for_timeout(250)
@@ -1744,9 +1768,27 @@ class LinkedInApplyBot:
         except Exception:
             viewport_width = 0.0
 
-        buttons = self.page.locator(
-            "button, [role='button']"
-        )
+        # One browser pass narrows ~100 controls (the search-results UI adds a
+        # role=button per card) to the apply-worded ones; probing each control
+        # from Python cost ~7s per call and this runs 2-3 times per job.
+        selector = "button, [role='button']"
+        try:
+            self.page.evaluate(
+                r"""() => {
+                    document.querySelectorAll('[data-yaa-apply-candidate]')
+                        .forEach(el => el.removeAttribute('data-yaa-apply-candidate'));
+                    for (const el of document.querySelectorAll("button, [role='button']")) {
+                        if (el.matches('[componentkey^="job-card-component-ref-"]')) continue;
+                        const label = (el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '');
+                        if (/apply|başvur|bewerb|postul|solicit|sollicit|candidat/i.test(label))
+                            el.setAttribute('data-yaa-apply-candidate', '1');
+                    }
+                }"""
+            )
+            selector = "[data-yaa-apply-candidate]"
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_find_easy_apply_button")
+        buttons = self.page.locator(selector)
         matches: list[
             tuple[float, float, Locator]
         ] = []
@@ -3801,6 +3843,10 @@ class LinkedInApplyBot:
                             if (r.top < 165 || r.top > Math.min(innerHeight - 10, 760)) {
                                 continue;
                             }
+                            // search-results UI: a wrapper spanning both panes
+                            // centres right of the midline but holds the cards.
+                            if (el.closest('[componentkey^="job-card-component-ref-"]')
+                                || el.querySelector('[componentkey^="job-card-component-ref-"]')) continue;
 
                             const raw = String(
                                 el.innerText || el.textContent || ''
@@ -3900,11 +3946,13 @@ class LinkedInApplyBot:
                               node.getAttribute('data-job-id'),
                               node.getAttribute('data-occludable-job-id'),
                               node.getAttribute('data-entity-urn'),
+                              node.getAttribute('componentkey'),
                               node.querySelector('a[href]')?.getAttribute('href') || ''
                             ].filter(Boolean).join(' ');
                             for (const rx of [/\/jobs\/view\/(\d+)/i,
                                               /[?&](?:currentJobId|jobId)=(\d+)/i,
                                               /jobPosting:(\d+)/i,
+                                              /job-card-component-ref-(\d+)/i,
                                               /(?:^|\s)(\d{6,})(?:\s|$)/]) {
                               const m = probes.match(rx);
                               if (m) return m[1];
@@ -3926,7 +3974,8 @@ class LinkedInApplyBot:
                           );
                           const cards = [...document.querySelectorAll(
                             'li,[role="listitem"],article,.job-card-container,'
-                            + '[data-job-id],[data-occludable-job-id]'
+                            + '[data-job-id],[data-occludable-job-id],'
+                            + '[role="button"][componentkey^="job-card-component-ref-"]'
                           )].filter(node => idOf(node) === wanted);
                           if (!cards.length) return {status: 'no_card'};
 
