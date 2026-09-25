@@ -28,6 +28,8 @@ SEARCH_PREFIXES = (
     "https://linkedin.com/jobs/search/",
     "http://www.linkedin.com/jobs/search/",
     "http://linkedin.com/jobs/search/",
+    "https://www.linkedin.com/jobs/search-results/",
+    "https://linkedin.com/jobs/search-results/",
 )
 
 EASY_APPLY_RX = re.compile(
@@ -313,18 +315,21 @@ class ExternalLinkedInScanner:
                 };
                 const idFrom = value => {
                     const text=String(value||'');
-                    for(const rx of [/\/jobs\/view\/(\d+)/i,/[?&](?:currentJobId|jobId)=(\d+)/i,/jobPosting:(\d+)/i]){
+                    for(const rx of [/\/jobs\/view\/(\d+)/i,/[?&](?:currentJobId|jobId)=(\d+)/i,/jobPosting:(\d+)/i,/job-card-component-ref-(\d+)/i]){
                         const m=text.match(rx); if(m) return m[1];
                     }
                     return '';
                 };
                 document.querySelectorAll('[data-yaa-ext-list-root]').forEach(el=>el.removeAttribute('data-yaa-ext-list-root'));
-                const links=[...document.querySelectorAll('a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]')]
-                    .filter(a=>visible(a)&&clean(a.innerText).length>=3&&clean(a.innerText).length<180);
+                // 2026-09 /jobs/search-results/: kart link tasimaz; kart kendisi
+                // [role=button][componentkey=job-card-component-ref-<id>].
+                const cardKey='[role="button"][componentkey^="job-card-component-ref-"]';
+                const links=[...document.querySelectorAll(document.querySelector(cardKey)?cardKey:'a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]')]
+                    .filter(a=>visible(a)&&clean(a.innerText).length>=3&&(a.matches(cardKey)||clean(a.innerText).length<180));
                 const seen=new Set(), rows=[];
                 for(const a of links){
-                    const href=a.getAttribute('href')||'';
-                    let card=a.closest('li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id]');
+                    const href=a.getAttribute('href')||a.getAttribute('componentkey')||'';
+                    let card=a.closest('[componentkey^="job-card-component-ref-"],li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id]');
                     if(!card){
                         let node=a.parentElement;
                         for(let i=0;node&&i<8;i++,node=node.parentElement){
@@ -338,12 +343,13 @@ class ExternalLinkedInScanner:
                     let id=''; for(const v of values){id=idFrom(v);if(id)break;}
                     if(!id||seen.has(id))continue;seen.add(id);
                     const lines=String(card.innerText||'').split(/\n+/).map(clean).filter(Boolean);
-                    const rawTitle=clean(a.querySelector('[aria-hidden="true"]')?.innerText||lines[0]||a.innerText);
-                    const title=rawTitle.replace(/\s+with verification.*$/i,'').trim()||rawTitle;
+                    const titleNode=a.matches(cardKey)?a.querySelector('p > span[aria-hidden="true"]'):a.querySelector('[aria-hidden="true"]');
+                    const rawTitle=clean(titleNode?.innerText||lines[0]||a.innerText);
+                    const title=rawTitle.replace(/\s+with verification.*$/i,'').replace(/\s*\(verified job\)\s*$/i,'').trim()||rawTitle;
                     const ignore=/easy apply|linkedin apply|viewed|applied|actively reviewing|promoted|save|dismiss|not interested|applicant|company review time/i;
                     const salary=/(?:€|£|\$)|\b(?:per annum|per year|\/yr|salary)\b/i;
                     const titleNorm=title.toLowerCase();
-                    const meta=lines.filter(x=>{const n=x.toLowerCase();if(ignore.test(x)||salary.test(x)||/^\d+\s+(day|week|month|hour)s?\s+ago/i.test(x))return false;if(n===titleNorm||n.includes('with verification')||titleNorm.includes(n))return false;return true;});
+                    const meta=lines.filter(x=>{const n=x.toLowerCase();if(n.length<2||ignore.test(x)||salary.test(x)||/^(?:posted\s+)?\d+\s+(day|week|month|hour|minute)s?\s+ago/i.test(x))return false;if(n===titleNorm||n.includes('with verification')||titleNorm.includes(n)||n.startsWith(titleNorm))return false;return true;});
                     const locationRx=/\((?:remote|hybrid|on[- ]?site)\)|,|\b(?:ireland|germany|italy|belgium|netherlands|united kingdom|france|spain|poland|czechia|austria|switzerland|denmark|sweden|norway|finland|portugal|romania|hungary|luxembourg|greece|bulgaria|türkiye|turkey)\b/i;
                     const location=meta.find(x=>locationRx.test(x))||meta[1]||'';
                     const company=meta.find(x=>x!==location)||'';
@@ -354,7 +360,7 @@ class ExternalLinkedInScanner:
                 }
                 rows.sort((a,b)=>a.top-b.top);
                 const firstLink=links[0];
-                const firstCard=firstLink?.closest('li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id]');
+                const firstCard=firstLink?.closest('[componentkey^="job-card-component-ref-"],li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id]');
                 for(let node=firstCard?.parentElement;node&&node!==document.body;node=node.parentElement){
                     const s=getComputedStyle(node),r=node.getBoundingClientRect();
                     if(node.scrollHeight>node.clientHeight+40&&/auto|scroll|overlay/.test(s.overflowY)&&r.left<innerWidth*.56&&r.width>280&&r.height>300){node.setAttribute('data-yaa-ext-list-root','active');break;}
@@ -416,6 +422,43 @@ class ExternalLinkedInScanner:
         new_ids={str(c.get("job_id") or "") for c in cards if str(c.get("job_id") or "")}
         return not (new_ids and new_ids.issubset(processed_ids))
 
+    def _wait_detail_ready(self, job_id: str, timeout: float) -> bool:
+        """True once the right panel shows ``job_id``.
+
+        search-results UI: the panel's own JobDetails_*_<id> components; the
+        old UI: currentJobId in the URL or a sized details container.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            self._stop_on_security_page()
+            try:
+                if self.page.evaluate(
+                    r"""
+                    jobId => {
+                        if(location.pathname.startsWith('/jobs/search-results')
+                           ||document.querySelector('[componentkey^="job-card-component-ref-"]')){
+                            return [...document.querySelectorAll('[componentkey^="JobDetails"]')]
+                                .some(el=>el.getAttribute('componentkey').endsWith('_'+jobId));
+                        }
+                        const url=String(location.href||'');
+                        if(new RegExp('[?&]currentJobId='+jobId+'(?:&|$)','i').test(url)) return true;
+                        const roots=[...document.querySelectorAll(
+                            '.jobs-search__job-details--container,.jobs-details,.job-view-layout'
+                        )];
+                        return roots.some(root=>{
+                            const r=root.getBoundingClientRect();
+                            return r.width>300 && r.height>200;
+                        });
+                    }
+                    """,
+                    str(job_id),
+                ):
+                    return True
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "_wait_detail_ready")
+            self.page.wait_for_timeout(80)
+        return False
+
     def _select_job(self, job_id: str) -> None:
         """Select a LinkedIn job with a fast in-place card click when possible.
 
@@ -445,7 +488,8 @@ class ExternalLinkedInScanner:
                             for(const rx of [
                                 /\/jobs\/view\/(\d+)/i,
                                 /[?&](?:currentJobId|jobId)=(\d+)/i,
-                                /jobPosting:(\d+)/i
+                                /jobPosting:(\d+)/i,
+                                /job-card-component-ref-(\d+)/i
                             ]){
                                 const m=text.match(rx); if(m) return m[1];
                             }
@@ -459,11 +503,13 @@ class ExternalLinkedInScanner:
                                 && r.width>20 && r.height>8;
                         };
                         const links=[...document.querySelectorAll(
-                            'a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]'
+                            document.querySelector('[role="button"][componentkey^="job-card-component-ref-"]')
+                            ?'[role="button"][componentkey^="job-card-component-ref-"]'
+                            :'a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]'
                         )];
                         const a=links.find(el=>{
                             if(!visible(el)) return false;
-                            const href=el.getAttribute('href')||'';
+                            const href=el.getAttribute('href')||el.getAttribute('componentkey')||'';
                             const card=el.closest(
                                 'li,[role="listitem"],article,.job-card-container,'
                                 +'[data-job-id],[data-occludable-job-id],[data-entity-urn]'
@@ -489,39 +535,20 @@ class ExternalLinkedInScanner:
             clicked = False
 
         if clicked:
-            # Wait only for the selected detail panel to hydrate.
-            deadline = time.monotonic() + 1.8
-            while time.monotonic() < deadline:
-                self._stop_on_security_page()
-                try:
-                    ready = bool(
-                        self.page.evaluate(
-                            r"""
-                            jobId => {
-                                const url=String(location.href||'');
-                                if(new RegExp('[?&]currentJobId='+jobId+'(?:&|$)','i').test(url)) return true;
-                                const roots=[...document.querySelectorAll(
-                                    '.jobs-search__job-details--container,.jobs-details,.job-view-layout'
-                                )];
-                                return roots.some(root=>{
-                                    const r=root.getBoundingClientRect();
-                                    return r.width>300 && r.height>200;
-                                });
-                            }
-                            """,
-                            str(job_id),
-                        )
-                    )
-                    if ready:
-                        break
-                except Exception as _obs_exc:
-                    obs.swallowed(_obs_exc, "_select_job")
-                self.page.wait_for_timeout(80)
-            print(f"[PERF-LI] card select fast: {int((time.monotonic()-started)*1000)}ms")
-        else:
+            # The search-results UI rewrites the URL at once but draws the
+            # panel ~0.9-1.4s later; reading it before that saw the previous
+            # job.  A click landing while the page still hydrates is lost, so
+            # an undrawn panel falls through to navigation.
+            clicked = self._wait_detail_ready(job_id, 3.5)
+            if clicked:
+                print(f"[PERF-LI] card select fast: {int((time.monotonic()-started)*1000)}ms")
+        if not clicked:
+            # Not _safe_linkedin_goto: it drops a goto that differs only in
+            # currentJobId, which is exactly this one.
             target = self.url_for_job(job_id)
-            self._safe_linkedin_goto(target, wait_until="domcontentloaded", timeout=20_000)
+            self.page.goto(target, wait_until="domcontentloaded", timeout=20_000)
             self.page.wait_for_timeout(180)
+            self._wait_detail_ready(job_id, 6.0)
             print(
                 f"[PERF-LI] card select fallback navigation: "
                 f"{int((time.monotonic()-started)*1000)}ms"
@@ -544,6 +571,22 @@ class ExternalLinkedInScanner:
             value=self.page.evaluate(
                 r"""
                 () => {
+                    // search-results UI: <main> holds the card list too, so an
+                    // "Applied" card made every job ALREADY_APPLIED.  The panel is
+                    // the widest box around JobDetails_* that holds no card; its
+                    // keyed sections (description, Premium "49% ... applied for
+                    // this job", company, people) are not the job's status.
+                    const d=document.querySelector('[componentkey^="JobDetails"]');
+                    if(d){
+                        let n=d;
+                        while(n.parentElement&&n.parentElement!==document.body
+                              &&!n.parentElement.querySelector('[componentkey^="job-card-component-ref-"]')) n=n.parentElement;
+                        let text=String(n.innerText||'');
+                        for(const sec of n.querySelectorAll('[componentkey^="JobDetails"]')){
+                            const t=sec.innerText||''; if(t.trim()) text=text.split(t).join(' ');
+                        }
+                        if(text.trim()) return text;
+                    }
                     const selectors=['.jobs-search__job-details--container','.jobs-details','.job-view-layout','main'];
                     for(const s of selectors){const n=document.querySelector(s);if(n&&n.innerText&&n.getBoundingClientRect().width>300)return n.innerText;}
                     return document.body?.innerText||'';
@@ -664,6 +707,7 @@ class ExternalLinkedInScanner:
                         for (const node of descendants.slice(0, 80)) {
                             const attrs = clean([
                                 node.getAttribute?.('class'),
+                                node.getAttribute?.('id'),
                                 node.getAttribute?.('type'),
                                 node.getAttribute?.('data-test-icon'),
                                 node.getAttribute?.('aria-label'),
@@ -944,6 +988,12 @@ class ExternalLinkedInScanner:
 
         direct_href = str(info.get("href") or "").strip()
         direct_host = (urlsplit(direct_href).hostname or "").casefold()
+        # search-results UI wraps the employer link in linkedin.com/safety/go/?url=<target>.
+        if "linkedin.com" in direct_host and urlsplit(direct_href).path.startswith("/safety/go"):
+            target = dict(parse_qsl(urlsplit(direct_href).query)).get("url", "").strip()
+            if target.startswith(("http://", "https://")):
+                direct_href = target
+                direct_host = (urlsplit(target).hostname or "").casefold()
         if (
             direct_href.startswith(("http://", "https://"))
             and direct_host
@@ -1137,21 +1187,24 @@ class ExternalLinkedInScanner:
                     for(const rx of [
                       /\/jobs\/view\/(\d+)/i,
                       /[?&](?:currentJobId|jobId)=(\d+)/i,
-                      /jobPosting:(\d+)/i
+                      /jobPosting:(\d+)/i,
+                      /job-card-component-ref-(\d+)/i
                     ]){ const m=text.match(rx); if(m) return m[1]; }
                     return '';
                   };
                   const cardFor=()=>{
                     const links=[...document.querySelectorAll(
-                      'a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]'
+                      document.querySelector('[role="button"][componentkey^="job-card-component-ref-"]')
+                      ?'[role="button"][componentkey^="job-card-component-ref-"]'
+                      :'a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]'
                     )];
                     for(const a of links){
                       const card=a.closest(
-                        'li,[role="listitem"],article,.job-card-container,'
+                        '[componentkey^="job-card-component-ref-"],li,[role="listitem"],article,.job-card-container,'
                         +'[data-job-id],[data-occludable-job-id],[data-entity-urn]'
                       );
                       if(!card) continue;
-                      const vals=[a.getAttribute('href'),card.getAttribute('data-job-id'),
+                      const vals=[a.getAttribute('href')||a.getAttribute('componentkey'),card.getAttribute('data-job-id'),
                         card.getAttribute('data-occludable-job-id'),card.getAttribute('data-entity-urn')];
                       if(vals.some(v=>idFrom(v)===String(jobId))) return card;
                     }
@@ -1175,7 +1228,9 @@ class ExternalLinkedInScanner:
                       el.getAttribute('data-control-name'),el.innerText,el.textContent]
                       .map(clean).filter(Boolean);
                     const text=variants.join(' ');
-                    if(blocked.test(text)) continue;
+                    // Yeni kartin X'i "Dismiss <baslik> job": baslik 'Apply/Save' tasiyabilir.
+                    const label=clean(el.getAttribute('aria-label')||'');
+                    if(blocked.test(text) && !/^dismiss.*job$/i.test(label)) continue;
                     let score=-1;
                     if(explicit.test(text)) score=200;
                     else {
@@ -1216,19 +1271,21 @@ class ExternalLinkedInScanner:
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
                       const idFrom=value=>{
                         const text=String(value||'');
-                        for(const rx of [/\/jobs\/view\/(\d+)/i,/[?&](?:currentJobId|jobId)=(\d+)/i,/jobPosting:(\d+)/i]){
+                        for(const rx of [/\/jobs\/view\/(\d+)/i,/[?&](?:currentJobId|jobId)=(\d+)/i,/jobPosting:(\d+)/i,/job-card-component-ref-(\d+)/i]){
                           const m=text.match(rx); if(m) return m[1];
                         }
                         return '';
                       };
                       const links=[...document.querySelectorAll(
-                        'a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]'
+                        document.querySelector('[role="button"][componentkey^="job-card-component-ref-"]')
+                        ?'[role="button"][componentkey^="job-card-component-ref-"]'
+                        :'a[href*="/jobs/view/"],a[href*="currentJobId="],a[href*="jobId="]'
                       )];
                       let card=null;
                       for(const a of links){
-                        const c=a.closest('li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id],[data-entity-urn]');
+                        const c=a.closest('[componentkey^="job-card-component-ref-"],li,[role="listitem"],article,.job-card-container,[data-job-id],[data-occludable-job-id],[data-entity-urn]');
                         if(!c) continue;
-                        const vals=[a.getAttribute('href'),c.getAttribute('data-job-id'),c.getAttribute('data-occludable-job-id'),c.getAttribute('data-entity-urn')];
+                        const vals=[a.getAttribute('href')||a.getAttribute('componentkey'),c.getAttribute('data-job-id'),c.getAttribute('data-occludable-job-id'),c.getAttribute('data-entity-urn')];
                         if(vals.some(v=>idFrom(v)===String(jobId))){card=c;break;}
                       }
                       if(!card) return true;
