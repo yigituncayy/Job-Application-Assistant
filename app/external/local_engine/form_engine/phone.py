@@ -1369,6 +1369,8 @@ class PhoneNumberMixin(FormEngineConstants):
                         + 'input[name*="phone" i], input[id*="phone" i], '
                         + 'input[name*="mobile" i], input[id*="mobile" i]'
                       )].filter(visible);
+                      document.querySelectorAll('[data-eaa-phone-trigger]')
+                        .forEach(el=>el.removeAttribute('data-eaa-phone-trigger'));
 
                       for(const tel of tels.slice(0,8)){
                         const wrapper=tel.parentElement.closest(
@@ -1418,12 +1420,21 @@ class PhoneNumberMixin(FormEngineConstants):
                         }
 
                         // Detect an already selected custom +90 button.
+                        // Nearest to the number first: elevato initialises
+                        // intl-tel-input twice on one box, and the OUTER flag
+                        // (+90) answered for the inner one the input obeys (+48).
+                        const depth=n=>{let d=0;for(let c=n;c;c=c.parentElement)d++;return d;};
+                        const shared=n=>{let c=n;while(c&&!c.contains(tel))c=c.parentElement;return c?depth(c):0;};
                         const nodes=[...wrapper.querySelectorAll(
                           'button,[role="button"],[role="combobox"],'
                           + '[aria-haspopup="listbox"],[class*="country" i],'
                           + '[class*="dial" i],[class*="flag" i]'
-                        )].filter(visible);
+                        )].filter(visible)
+                          .map((n,i)=>({n,i,s:shared(n)}))
+                          .sort((a,b)=>b.s-a.s||a.i-b.i).map(x=>x.n);
+                        const nearest=nodes.length?shared(nodes[0]):0;
                         for(const node of nodes){
+                          if(shared(node)<nearest) break;
                           const txt=clean(
                             (node.innerText||'')+' '
                             +(node.value||'')+' '

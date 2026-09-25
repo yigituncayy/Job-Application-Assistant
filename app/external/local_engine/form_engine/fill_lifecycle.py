@@ -21,6 +21,7 @@ class CompletionState:
     section_expand_passes: int = 0
     progressive_scroll_passes: int = 0
     fallback_rescue_passes: int = 0
+    dial_rechecked: bool = False
 
 
 def prepare_fill_pass(
