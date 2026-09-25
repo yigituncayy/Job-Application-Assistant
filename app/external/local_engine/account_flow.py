@@ -262,9 +262,15 @@ class AccountFlowManager:
                   const first=controls.some(el=>/first.?name|given.?name|vorname|prenom|prénom/.test(hintOf(el)));
                   const last=controls.some(el=>/last.?name|family.?name|surname|nachname|nom de famille/.test(hintOf(el)));
                   const retype=controls.some(el=>/retype|repeat|confirm|again|verify/.test(hintOf(el)));
+                  // autocomplete="new-password" is the page saying "choose a
+                  // password": a sign-up, whatever else it shows.
+                  const newPasswords=passwords.filter(el=>String(el.getAttribute('autocomplete')||'').toLowerCase()==='new-password');
+                  const currentPasswords=passwords.filter(el=>String(el.getAttribute('autocomplete')||'').toLowerCase()==='current-password');
                   return {
                     visible_controls:controls.length,
                     password_count:passwords.length,
+                    new_password_count:newPasswords.length,
+                    current_password_count:currentPasswords.length,
                     email_count:emails.length,
                     has_first:first,
                     has_last:last,
@@ -289,6 +295,15 @@ class AccountFlowManager:
         has_identity = bool(shape.get("has_first")) and bool(shape.get("has_last"))
         has_retype = bool(shape.get("has_retype"))
         if passwords >= 2 or (passwords >= 1 and has_identity and has_retype):
+            return True
+        # Auth0's sign-up is e-mail + ONE password marked new-password, no
+        # names: it read as neither login nor registration, the engine walked
+        # the "e-mail step" and stopped with account_create_action_not_found.
+        if (
+            int(shape.get("new_password_count") or 0) >= 1
+            and not int(shape.get("current_password_count") or 0)
+            and int(shape.get("email_count") or 0) >= 1
+        ):
             return True
         text = self._text()
         return bool(
@@ -1663,6 +1678,18 @@ class AccountFlowManager:
             return True
         return False
 
+    def _registration_form_submit(self):
+        try:
+            candidates = self.page.locator(
+                'form:has(input[autocomplete="new-password"]) button[type="submit"]:visible, '
+                'form:has(input[autocomplete="new-password"]) input[type="submit"]:visible'
+            )
+            if candidates.count() == 1:
+                return candidates.first
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_registration_form_submit")
+        return None
+
     def _wait_for_registration_form(self, seconds: float = 5.0) -> bool:
         loops = max(1, int(seconds / 0.2))
         for _ in range(loops):
@@ -1791,6 +1818,10 @@ class AccountFlowManager:
                 )
 
             submit = find_clickable(self.page, self.SUBMIT_CREATE_PATTERNS, prefer_bottom=True)
+            if submit is None:
+                # The form's own submit, whatever it says ("Continue" on
+                # Auth0): the button that posts the form holding new-password.
+                submit = self._registration_form_submit()
             if submit is None:
                 raise ManualCheckpoint(
                     "Hesap formu dolduruldu ancak Create/Register butonu bulunamadı.",
