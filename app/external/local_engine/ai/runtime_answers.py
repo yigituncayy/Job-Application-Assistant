@@ -28,6 +28,7 @@ from .types import ModelUsage
 from .form_agent_v2 import classify_intent, semantic_compatible
 from .intent_classification import asks_for_detail
 from .form_context import compact_applicant_context, compact_job_context, field_evidence
+from .career_evidence import select_career_evidence
 from .... import obs
 from .runtime_payload import (
     completion_budget,
@@ -79,7 +80,7 @@ class FieldAnswerMixin:
             dict(known_facts or {}), allowed_keys=allowed_fact_keys
         )
 
-        applicant = compact_applicant_context(applicant_context)
+        applicant = dict(applicant_context or {})
         job = compact_job_context(job_context)
         options = [str(x) for x in list(getattr(field, "options", []) or [])]
         intent = classify_intent(
@@ -100,7 +101,8 @@ class FieldAnswerMixin:
         locked_intent = intent if intent == own_intent else "UNKNOWN"
         field_type = str(getattr(field, "kind", "") or "")[:40]
         applicant_evidence, job_evidence = field_evidence(
-            intent, field_type, applicant, job
+            intent, field_type, applicant, job,
+            question=str(getattr(field, "label", "") or ""),
         )
         # Shared/stable evidence comes first so GPT-OSS automatic prompt caching
         # can reuse the prefix. Current question/options/error stay last.
@@ -642,6 +644,10 @@ class FieldAnswerMixin:
                 "options": [str(o)[:120] for o in list(getattr(item, "options", []) or [])[:60]],
                 "context": context,
                 "current_value": str(getattr(item, "value", "") or "")[:120],
+                "career_evidence": select_career_evidence(
+                    dict(applicant_context or {}).get("career_knowledge"),
+                    question, job_context, max_chars=1900, max_items=2,
+                ) if kind in {"text", "textarea", "contenteditable"} and not getattr(item, "options", None) else [],
             })
         if not askable:
             return {}
@@ -650,7 +656,10 @@ class FieldAnswerMixin:
             "host": str(host or "")[:160],
             "ats": str(ats or "")[:80],
             "job": self._bounded_ctx(job_context),
-            "applicant": self._bounded_ctx(applicant_context),
+            "applicant": self._bounded_ctx({
+                key: value for key, value in dict(applicant_context or {}).items()
+                if key != "career_knowledge"
+            }),
             "known_facts": facts,
             "fields": askable,
         }
@@ -691,7 +700,9 @@ class FieldAnswerMixin:
             "LANGUAGE BOUNDARY: job country/location and applicant country do not choose the answer language. Use only the live field label/question, form UI and visible options; English fields stay English even for jobs in Türkiye. "
             "For free-text fields write a concise, specific, first-person answer in the question's language. "
             "For behavioral/scenario free text, choose the closest REAL example from work_experience/career_knowledge and write a compact Situation-Action-Outcome answer. If there is no named incident, use a grounded example from the applicant's documented responsibilities without inventing metrics or achievements. "
-            "career_knowledge is curated evidence; prefer it over generic filler. "
+            "Each field's career_evidence contains relevant sourced experience; prefer it over generic filler. "
+            "Keep its company attribution and claim_limits: never invent a result, commands or metrics. "
+            "Work performed during internships is professional work; describe the actual actions directly. "
             "Leave answer empty ONLY for a missing identity/legal fact (passport number, national id, "
             "exact salary history, a licence not held). Never leave motivation, availability, relocation, "
             "language level, work style or experience questions empty. "

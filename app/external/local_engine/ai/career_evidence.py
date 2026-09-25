@@ -1,0 +1,72 @@
+"""Question-first retrieval of local career facts; no model or network calls.
+
+Select before generic context truncation. Keep each project's attribution,
+facts and claim limits together so a short packet cannot turn a lab into a
+production deployment or borrow another employer's achievement.
+"""
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from typing import Any
+
+
+def _words(value: Any) -> str:
+    text = str(value or "").casefold().replace("ı", "i")
+    text = unicodedata.normalize("NFKD", text)
+    return " ".join(re.findall(r"[a-z0-9]+", "".join(
+        c for c in text if not unicodedata.combining(c)
+    )))
+
+
+def _score(row: dict[str, Any], query: str) -> int:
+    padded = f" {_words(query)} "
+    # Full phrases, never substrings: AD must not match 'administration'.
+    topics = {_words(t) for t in row.get("topics", []) if isinstance(t, str)}
+    if row.get("company"):
+        topics.add(_words(row["company"]))
+    return sum(2 + len(topic.split()) for topic in topics
+               if topic and f" {topic} " in padded)
+
+
+def select_career_evidence(
+    knowledge: Any, question: str, job: dict[str, Any] | None = None,
+    *, max_chars: int = 2900, max_items: int = 4,
+) -> list[dict[str, Any]]:
+    """Return complete, sourced records, ranked by question then role.
+
+    The advert breaks ties; it cannot outweigh the actual question. Pending
+    facts are never sent as experience. Existing v1 records remain usable
+    but are explicitly attributed to legacy notes rather than a new CV audit.
+    """
+    if not isinstance(knowledge, dict):
+        return []
+    rows = [row for row in knowledge.get("evidence", [])
+            if isinstance(row, dict)
+            and row.get("status", "documented") in {"documented", "user_confirmed"}]
+    job = dict(job or {})
+    role = " ".join(str(job.get(key) or "") for key in ("title", "description"))
+    ranked = sorted(enumerate(rows), key=lambda pair: (
+        -_score(pair[1], question), -_score(pair[1], role), pair[0],
+    ))
+    has_question_match = any(_score(row, question) for row in rows)
+    result: list[dict[str, Any]] = []
+    for _, row in ranked:
+        if has_question_match and not _score(row, question):
+            continue
+        facts = [fact for fact in row.get("facts", []) if isinstance(fact, str) and fact.strip()]
+        if not facts:
+            continue
+        record = {key: row[key] for key in (
+            "id", "company", "role", "type", "source", "claim_limits",
+        ) if row.get(key)}
+        record.setdefault("source", "legacy career_knowledge; not independently reverified")
+        record["facts"] = facts
+        # Do not slice facts mid-sentence or discard a claim limit to fit.
+        if len(json.dumps(result + [record], ensure_ascii=False)) > max_chars:
+            continue
+        result.append(record)
+        if len(result) >= max_items:
+            break
+    return result
