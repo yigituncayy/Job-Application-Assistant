@@ -502,22 +502,91 @@ def annual_for(
 # The advert's own published band
 # ---------------------------------------------------------------------------
 #
-# North American adverts publish a range far more often than European ones
-# (36 of the 146 captured here do) and pay-transparency laws keep raising that
-# share. Once the employer has named the range, the policy figure is no longer
-# the best answer available: asking under the posted floor leaves money on the
-# table, asking over the posted ceiling is filtered out automatically.
-_BAND_RE = re.compile(
-    r"(?P<sym1>\$|CAD|USD|C\$|US\$)?\s?"
-    r"(?P<low>\d{1,3}(?:,\d{3})+|\d{2,6}(?:\.\d{1,2})?)"
-    r"\s*(?:-|\u2013|\u2014|to)\s*"
-    r"(?P<sym2>\$|CAD|USD|C\$|US\$)?\s?"
-    r"(?P<high>\d{1,3}(?:,\d{3})+|\d{2,6}(?:\.\d{1,2})?)"
-    r"\s*(?P<per>/\s?h(?:r|our)?|per\s+hour|an\s+hour|hourly|"
-    r"/\s?(?:yr|year)|per\s+(?:year|annum)|a\s+year|annually)?",
-    re.I,
+# Pay-transparency laws keep raising the share of adverts that publish a range
+# (36 of the 146 captured here did, most of them North American; EU adverts
+# follow from 2026). Once the employer has named the range, the policy figure
+# is no longer the answer: the applicant's standing rule is to ask for the
+# FLOOR of the posted band -- the lowest figure the employer already accepts.
+_NUMBER = (
+    r"(?:\d{1,3}(?:[,.'’   ]\d{3})+|\d{2,7})(?:[.,]\d{1,2})?"
+    r"(?:\s?[kK](?![a-zA-Z]))?"
 )
-_FOREIGN_MONEY_RE = re.compile(r"[\u20ac\u00a3\u20ba]|\bEUR\b|\bGBP\b|\bTRY\b", re.I)
+_BAND_SEP = r"\s*(?:-|–|—|to|bis|do|a)\s*"
+_BAND_PERIODS = {
+    "hourly": (
+        r"/\s?h(?:r|our)?\b|per\s+hour|an\s+hour|hourly|/\s?std\b|pro\s+stunde|"
+        r"stundenlohn|na\s+godzin\w*|/\s?godz\w*"
+    ),
+    "monthly": (
+        r"/\s?(?:mo|mth|month|monat|mies\w*|mc)\b|per\s+month|a\s+month|monthly|"
+        r"pro\s+monat|monatlich|miesięcznie|mesicne|měsíčně|"
+        r"mensuel\w*|par\s+mois|al\s+mes|mensual\w*|per\s+maand"
+    ),
+    "daily": r"/\s?(?:day|tag)\b|per\s+day|a\s+day|daily|day\s+rate|pro\s+tag|tagessatz",
+    "annual": (
+        r"/\s?(?:yr|year|jahr|an)\b|per\s+(?:year|annum)|a\s+year|annual(?:ly)?|yearly|"
+        r"p\.\s?a\.?|pro\s+jahr|jährlich|jahresgehalt|par\s+an|al\s+año|"
+        r"anual\w*|rocznie|per\s+jaar"
+    ),
+}
+_PERIOD_RE = "|".join(f"(?P<{k}>{v})" for k, v in _BAND_PERIODS.items())
+_DOLLAR_TOKENS = {"USD": (r"US\$", r"\$", r"\bUSD\b"), "CAD": (r"C\$", r"CAD\$", r"\$", r"\bCAD\b")}
+# Local names too short or too common to stand for money on their own ("try",
+# "lei", "ft", "zl") are left out; the ISO code still tags the band.
+_WORD_MARKER_MIN = 4
+
+
+def _money_tokens(currency: str) -> tuple[str, ...]:
+    if currency in _DOLLAR_TOKENS:
+        return _DOLLAR_TOKENS[currency]
+    tokens = [rf"\b{currency}\b"]
+    for marker in _CURRENCY_MARKERS.get(currency, ()):
+        if any(ch in marker for ch in "€$£łčć"):
+            tokens.append(re.escape(marker))
+        elif len(marker) >= _WORD_MARKER_MIN and " " not in marker:
+            tokens.append(rf"\b{re.escape(marker)}\b")
+    return tuple(tokens)
+
+
+def _foreign_money_re(currency: str) -> re.Pattern[str]:
+    own = set(_money_tokens(currency))
+    foreign: list[str] = [r"₺"]
+    for code in set(EUR_RATES) | set(_CURRENCY_MARKERS):
+        if code == currency or code == "TRY":
+            continue
+        foreign.extend(t for t in _money_tokens(code) if t not in own)
+    return re.compile("|".join(dict.fromkeys(foreign)), re.I)
+
+
+def _band_re(currency: str) -> re.Pattern[str]:
+    tok = "(?:" + "|".join(_money_tokens(currency)) + ")"
+    return re.compile(
+        rf"(?P<s1>{tok})?\s?(?P<low>{_NUMBER})\s?(?P<s2>{tok})?"
+        rf"{_BAND_SEP}"
+        rf"(?P<s3>{tok})?\s?(?P<high>{_NUMBER})\s?(?P<s4>{tok})?"
+        rf"(?:\s*(?:gross|brutto|net|netto|base|\(.{{0,12}}\)))?"
+        rf"\s*(?:{_PERIOD_RE})?",
+        re.I,
+    )
+
+
+def _band_number(raw: str) -> float | None:
+    text = raw.strip()
+    thousands = text[-1:] in "kK"
+    text = text.rstrip("kK").strip()
+    if re.fullmatch(r"\d{1,3}(?:[,.'’   ]\d{3})+", text):
+        value = float(re.sub(r"\D", "", text))
+    else:
+        try:
+            value = float(text.replace(",", "."))
+        except ValueError:
+            return None
+    return value * 1000 if thousands else value
+
+
+def _to_period(amount: float, source: str, target: str) -> float:
+    per_year = {"hourly": FULL_TIME_HOURS_PER_YEAR, "monthly": 12, "annual": 1}
+    return amount * per_year[source] / per_year[target]
 
 
 def published_band(
@@ -525,49 +594,64 @@ def published_band(
     currency: str,
     period: str,
 ) -> tuple[int, int] | None:
-    """(low, high) the advert itself names for this period, or None.
+    """(low, high) the advert itself names, in ``period``, or None.
 
-    Only for the currencies where a bare "$" on the page is unambiguous (CAD,
-    USD). A band written in another currency is left alone - converting
-    someone else's posted range is guesswork the applicant cannot defend.
+    The band must be in ``currency``: tagged with its symbol or code, or --
+    for CAD/USD only, where the page's bare "$" is unambiguous -- untagged. A
+    band written in another currency is left alone; converting someone else's
+    posted range is guesswork the applicant cannot defend. A band posted per
+    hour/month/year is carried to the asked period (hourly = annual/2080); a
+    day rate is never carried.
     """
-    if currency not in {"CAD", "USD"} or period not in {"hourly", "annual"}:
+    currency = (currency or "").upper()
+    if period not in {"hourly", "monthly", "annual"} or currency not in EUR_RATES:
         return None
+    rate = EUR_RATES[currency]
     body = str(text or "")[:20_000]
-    for match in _BAND_RE.finditer(body):
+    foreign = _foreign_money_re(currency)
+    for match in _band_re(currency).finditer(body):
+        tagged = any(match.group(g) for g in ("s1", "s2", "s3", "s4"))
+        if not tagged and currency not in _DOLLAR_TOKENS:
+            continue
         window = body[max(0, match.start() - 24):match.end() + 24]
-        if _FOREIGN_MONEY_RE.search(window):
+        if foreign.search(window):
             continue
-        try:
-            low = float(match.group("low").replace(",", ""))
-            high = float(match.group("high").replace(",", ""))
-        except (TypeError, ValueError):
+        low_raw, high_raw = match.group("low"), match.group("high")
+        low, high = _band_number(low_raw), _band_number(high_raw)
+        if low is None or high is None:
             continue
+        # "120-150k": the suffix on the top figure covers the floor too.
+        if high_raw.strip()[-1:] in "kK" and low < 1000 <= high:
+            low *= 1000
         if high < low or low <= 0:
             continue
-        marker = (match.group("per") or "").lower()
-        hourly = bool(re.search(r"h(?:r|our)|hourly", marker)) if marker else high < 500
-        if hourly != (period == "hourly"):
+        if match.group("daily"):
             continue
-        if period == "hourly" and not (7 <= low and high <= 400):
+        if not tagged and not any(match.group(k) for k in ("hourly", "monthly", "annual"))                 and low < 10_000:
             continue
-        if period == "annual" and not (10_000 <= low and high <= 1_000_000):
+        band_period = next(
+            (k for k in ("hourly", "monthly", "annual") if match.group(k)), ""
+        )
+        high_eur = high / rate
+        if not band_period:
+            if high_eur < 500:
+                band_period = "hourly"
+            elif currency not in _DOLLAR_TOKENS and high_eur <= 15_000:
+                band_period = "monthly"
+            else:
+                band_period = "annual"
+        low_eur = low / rate
+        sane = {
+            "hourly": 7 <= low_eur and high_eur <= 400,
+            "monthly": 500 <= low_eur and high_eur <= 40_000,
+            "annual": 7_000 <= low_eur and high_eur <= 1_000_000,
+        }[band_period]
+        if not sane:
             continue
-        return int(low), int(high)
+        low = _to_period(low, band_period, period)
+        high = _to_period(high, band_period, period)
+        return int(round(low)), int(round(high))
     return None
-
-
-def target_in_band(policy: int, low: int, high: int, period: str) -> int:
-    """The lower part of a posted band, raised to policy but never past the top.
-
-    The applicant's standing rule is never to go below a posted range; the
-    lower third is where someone with under five years is credible inside one.
-    """
-    lower_middle = low + (high - low) / 3.0
-    target = max(float(policy), lower_middle) if policy else lower_middle
-    target = min(target, float(high))
-    step = 1 if period == "hourly" else 500
-    return max(step, int(round(target / step) * step))
 
 
 

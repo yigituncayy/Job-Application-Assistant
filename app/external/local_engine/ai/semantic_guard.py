@@ -139,6 +139,8 @@ def legal_truth_from_profile(
         "company": str(getattr(job, "company", "") or ""),
         "location": str(getattr(job, "location", "") or ""),
         "description": str(getattr(job, "description", "") or "")[:3000],
+        # Salary reads the posted band, which usually sits at the bottom.
+        "advert": str(getattr(job, "description", "") or ""),
     }
     return claim, legal_truth(claim, facts=facts, applicant=applicant, job=job_dict)
 
@@ -187,6 +189,8 @@ def plan_from_profile_object(
         "company": str(getattr(job, "company", "") or ""),
         "location": str(getattr(job, "location", "") or ""),
         "description": str(getattr(job, "description", "") or "")[:3000],
+        # Salary reads the posted band, which usually sits at the bottom.
+        "advert": str(getattr(job, "description", "") or ""),
         "pay_country": str(getattr(job, "pay_country", "") or ""),
     }
     return policy_action(

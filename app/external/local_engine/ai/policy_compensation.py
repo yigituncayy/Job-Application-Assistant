@@ -7,6 +7,7 @@ from app.country_pay import COUNTRY_ANNUAL_SALARY as _LOW_SALARY_ANNUAL
 from app.country_pay import annual_for as _annual_for_role
 from app.country_pay import convert as _convert_currency
 from app.country_pay import monthly_from_annual as _monthly_from_annual
+from app.country_pay import published_band as _published_band
 from app.country_pay import currency_in_question as _currency_in_question
 from app.country_pay import round_for_period as _round_for_period
 from .option_matching import (
@@ -80,6 +81,14 @@ def resolve(
             ceiling = _salary_option_ceiling(options)
             if ceiling and annual > 4 * ceiling:
                 amount, period = _monthly_from_annual(annual, currency), "monthly"
+        # A range the advert publishes outranks the table: the answer is its
+        # floor, the lowest figure the employer already pays (Easy Apply too).
+        band = _published_band(
+            str((job or {}).get("advert") or (job or {}).get("description") or ""),
+            currency, period,
+        )
+        if band:
+            amount = band[0]
         if options:
             choice = _salary_range_option(options, amount)
             if choice:

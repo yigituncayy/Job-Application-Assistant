@@ -14,7 +14,6 @@ from app.country_pay import (
     resolve_country,
     role_of,
     level_of,
-    target_in_band,
 )
 
 
@@ -124,18 +123,17 @@ def test_europe_keeps_its_single_national_figure() -> None:
         ("The range for this role is $75,000 to $90,000 per year.", "annual", (75_000, 90_000)),
         # A band in someone else's currency is not converted.
         ("Salary: €45,000 - €55,000", "annual", None),
-        # An hourly band is not an annual one.
-        ("$40-$44/hour", "annual", None),
+        # An hourly band is carried to the asked period (x2080).
+        ("$40-$44/hour", "annual", (83_200, 91_520)),
+        # Years of experience are not pay.
+        ("10 to 15 years of experience", "hourly", None),
     ],
 )
 def test_published_band_is_read_for_its_own_period(text, period, expected) -> None:
     assert published_band(text, "CAD", period) == expected
 
 
-def test_answer_stays_inside_the_posted_band() -> None:
-    # Never under the posted floor...
-    assert target_in_band(40_000, 55_000, 60_000, "annual") >= 55_000
-    # ...and never over its ceiling, however high the policy figure is.
-    assert target_in_band(120_000, 40_000, 45_000, "annual") == 45_000
-    # Lower third of the band when policy sits below it.
-    assert target_in_band(0, 60_000, 90_000, "annual") == 70_000
+def test_european_band_is_read_in_its_own_currency() -> None:
+    assert published_band("Gehalt: 55.000 € - 65.000 € brutto pro Jahr", "EUR", "annual") == (55_000, 65_000)
+    assert published_band("15 000 - 20 000 PLN brutto/mies.", "PLN", "monthly") == (15_000, 20_000)
+    assert published_band("£40,000 - £50,000", "EUR", "annual") is None

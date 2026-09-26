@@ -1184,7 +1184,6 @@ class AnswerEngine:
             published_band,
             resolve_country,
             round_for_period,
-            target_in_band,
         )
 
         period = "hourly" if hourly else ("annual" if annual else "monthly")
@@ -1237,12 +1236,10 @@ class AnswerEngine:
             elif not annual:
                 amount = monthly_from_annual(amount, currency)
 
-        # The employer's own published range outranks the policy table.
-        # Asking under a posted floor leaves money on the table; asking
-        # over its ceiling is filtered out before a human reads it.
-        if country and period in {"hourly", "annual"} and (
-            not wanted or wanted == currency
-        ):
+        # The employer's own published range outranks the policy table, and
+        # the answer is its FLOOR: the lowest figure the employer has already
+        # said it pays (the applicant's standing rule).
+        if not wanted or wanted == currency:
             try:
                 from app import job_corpus
 
@@ -1251,7 +1248,7 @@ class AnswerEngine:
                 advert = ""
             band = published_band(advert, currency, period)
             if band:
-                in_band = target_in_band(amount, band[0], band[1], period)
+                in_band = band[0]
                 obs.event(
                     "salary.published_band",
                     label=label,
