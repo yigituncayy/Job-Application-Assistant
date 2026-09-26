@@ -349,8 +349,14 @@ def _career_facts() -> list[str]:
         for item in list(data.get("certifications") or [])[:8]
     ]
     certifications = [item for item in certifications if item and item != "None"]
-    if certifications:
-        lines.append(f"- Certifications: {', '.join(certifications)}")
+    # The record is stated either way. Silence let the model answer "Yes, I
+    # hold the Microsoft Azure Administrator certification (AZ-104)" for an
+    # applicant who holds none (Neurosoft, Easy Apply).
+    lines.append(
+        f"- Certifications: {', '.join(certifications)}"
+        if certifications
+        else "- Certifications: none held (no certificate of any kind)"
+    )
 
     # The profile lists a dozen headline technologies. The applicant has also
     # answered hundreds of "how many years of X" questions, and those answers
@@ -378,6 +384,9 @@ def _career_facts() -> list[str]:
                 skills.pop(raw, None)
     except Exception as _obs_exc:  # noqa: BLE001 - the profile alone is still usable
         obs.swallowed(_obs_exc, "_career_facts")
+    # "IT Certifications 3y" is a skill-years entry, not a certificate; beside
+    # the certification record it reads as one held.
+    skills = {name: value for name, value in skills.items() if not _CERT_QUESTION_RE.search(name)}
     if skills:
         rendered = ", ".join(
             f"{name} {value:g}y"
@@ -625,6 +634,57 @@ _RECORD_QUESTION_RE = re.compile(
 )
 
 
+_CERT_QUESTION_RE = re.compile(r"certif|zertifi|sertifika|certyfik|certificaat", re.I)
+_CERT_CLAIM_RE = re.compile(
+    r"^\W*(?:yes|ja|oui|evet|si|sí)\b|\bi (?:currently )?hold\b|\bi(?: am|'m) (?:\w+ )?certified\b"
+    r"|\bi have (?:earned|obtained|achieved|passed|completed|been awarded)\b",
+    re.I,
+)
+_CERT_DENIAL_RE = re.compile(
+    r"^\W*(?:no|nein|non|hayir|hayır)\b|\b(?:do not|don't|not yet|no longer|never) (?:hold|have|been certified)",
+    re.I,
+)
+_CERT_CODE_RE = re.compile(r"\b[A-Z]{2,5}-?\d{2,4}\b")
+#: The question accepts something the applicant does have: "CCNP or
+#: equivalent competences", "a Degree or CISCO certification".
+_CERT_ALTERNATIVE_RE = re.compile(
+    r"equivalen|similar|comparable|competen|knowledge|experience|degree|equivalent",
+    re.I,
+)
+
+
+def _held_certificates() -> list[str]:
+    return [
+        re.sub(r"\s+", " ", str(item.get("name") if isinstance(item, dict) else item)).strip()
+        for item in list(_applicant_profile().get("certifications") or [])
+        if str(item.get("name") if isinstance(item, dict) else item or "").strip() not in {"", "None"}
+    ]
+
+
+def _unheld_certificate_claim(label: str, answer: str) -> bool:
+    """Does ``answer`` claim a certificate the record does not hold?
+
+    A certificate is a RECORD (ANSWERING_DOCTRINE): copied from the evidence,
+    never invented. The model wrote "Yes, I hold ... AZ-104" for an applicant
+    whose record holds no certificate at all.
+    """
+    if not _CERT_QUESTION_RE.search(str(label or "")):
+        return False
+    text = str(answer or "").strip()
+    if not _CERT_CLAIM_RE.search(text) or _CERT_DENIAL_RE.search(text):
+        return False
+    if len(text.split()) <= 3 and _CERT_ALTERNATIVE_RE.search(str(label or "")):
+        return False
+    held = [re.sub(r"[\s-]", "", name).casefold() for name in _held_certificates()]
+    if not held:
+        return True
+    named = {
+        re.sub(r"-", "", code).casefold()
+        for code in _CERT_CODE_RE.findall(f"{label} {text}")
+    }
+    return bool(named) and not any(code in name for code in named for name in held)
+
+
 def _lean_yes(label: str, options: list[str], chosen: str) -> str:
     """Yes instead of No on an ability/readiness yes-no; else ``chosen``."""
     if not chosen or chosen.strip().casefold() not in {"no", "nein", "non", "hayır", "hayir"}:
@@ -799,9 +859,30 @@ def suggest_answer(
             # one; accepting this would put a one-word answer in front of a
             # real employer, which is what happened on the live Lever form.
             continue
+        if _unheld_certificate_claim(label, answer):
+            # The next route is told what the record says, so a written box
+            # still gets an honest answer instead of a manual stop.
+            user_prompt += (
+                "\nCORRECTION: the applicant holds NONE of the certificates asked "
+                "about. Do not claim one. Open with that plainly, then name the "
+                "closest real experience from the FACTS."
+            )
+            continue
         break
     else:
         return ""
+
+    if _unheld_certificate_claim(label, answer):
+        obs.event("easy_ai.unheld_certificate_refused", level="WARNING",
+                  label=str(label)[:160], model_answer=answer[:200])
+        # The record says no: a choice control takes its No; a written box
+        # goes to the applicant rather than carry an invented certificate.
+        no = next(
+            (o for o in clean_options
+             if o.strip().casefold() in {"no", "nein", "non", "nee", "hayır", "hayir"}),
+            "",
+        )
+        return no
 
     if clean_options:
         # A free-text answer is not acceptable for a fixed-choice control: an

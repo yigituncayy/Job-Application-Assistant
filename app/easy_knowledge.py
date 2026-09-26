@@ -94,10 +94,16 @@ def past_answers(label: str, *, limit: int = 3) -> list[tuple[str, str]]:
     if len(wanted) < 2:
         return []
 
+    from app.easy_ai import _unheld_certificate_claim
+
     scored: list[tuple[float, int, str, str]] = []
     seen: set[tuple[str, str]] = set()
     for question, answer, weight in _candidates():
         if not str(question or "").strip():
+            continue
+        # An invented certificate stored once must not teach the next answer
+        # ("Yes, I hold ... AZ-104" came back as PRECEDENT and was repeated).
+        if _unheld_certificate_claim(str(question), str(answer)):
             continue
         other = _tokens(question)
         if not other:
