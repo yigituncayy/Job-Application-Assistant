@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from .config import AppConfig
 from .models import FileBundle
 from .credential_vault import CredentialVault
-from .cover_letter import CoverLetterSelector, extract_docx_text
+from .cover_letter import CoverLetterSelector
 from .utils import load_json, normalize_text
 from ... import obs
 
@@ -113,7 +113,7 @@ class ProfileStore:
     def cover_letter_choice(self, *, title: str = "", description: str = ""):
         return self._cover_letter_selector().choose(title=title, description=description)
 
-    def files_for_job(self, location: str, *, title: str = "", description: str = "") -> FileBundle:
+    def files_for_job(self, location: str, *, title: str = "", description: str = "", company: str = "") -> FileBundle:
         # One CV for every country and ATS. Country detection is retained only
         # as metadata; it no longer changes which resume is uploaded.
         country = self.country_from_text(location)
@@ -132,11 +132,11 @@ class ProfileStore:
                     rule = "turkish_description"
             except Exception as _obs_exc:  # noqa: BLE001 - never block on the detector
                 obs.swallowed(_obs_exc, "files_for_job")
-        choice = self.cover_letter_choice(title=title, description=description)
+        letter = self.job_cover_letter(company=company, title=title, description=description)
         return FileBundle(
             resume=resume,
-            cover_letter_text=self.config.file_path("cover_letter_text"),
-            cover_letter_file=choice.path,
+            cover_letter_text=letter.text_path if letter else self.config.file_path("cover_letter_text"),
+            cover_letter_file=letter.docx if letter else None,
             rule=rule,
             detected_country=country or "unknown",
         )
@@ -206,16 +206,15 @@ class ProfileStore:
 
         return {}
 
-    def cover_letter_text(self, *, company: str = "", title: str = "", description: str = "") -> str:
-        choice = self.cover_letter_choice(title=title, description=description)
-        if choice.path is not None and choice.path.suffix.casefold() == ".docx":
-            text = extract_docx_text(choice.path)
-            if text:
-                return text
+    def job_cover_letter(self, *, company: str = "", title: str = "", description: str = ""):
+        from ...job_cover_letter import prepare_letter
 
-        template = self.config.file_path("cover_letter_text").read_text(encoding="utf-8")
-        return (
-            template.replace("{{company}}", company or "your company")
-            .replace("{{position}}", title or "this position")
-            .replace("{{full_name}}", str(self.personal.get("full_name", "Yiğit Tuncay")))
+        return prepare_letter(
+            root=self.config.project_root, company=company, title=title,
+            description=description,
+            template_path=self.cover_letter_choice(title=title, description=description).path,
         )
+
+    def cover_letter_text(self, *, company: str = "", title: str = "", description: str = "") -> str:
+        letter = self.job_cover_letter(company=company, title=title, description=description)
+        return letter.text if letter else ""
