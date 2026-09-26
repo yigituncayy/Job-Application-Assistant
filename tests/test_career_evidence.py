@@ -34,6 +34,31 @@ def test_user_linux_question_keeps_actual_projects():
     assert all(row.get("source") and row.get("claim_limits") for row in selected)
 
 
+def test_motivation_does_not_retrieve_linux_repair_from_the_advert():
+    knowledge = applicant()["career_knowledge"]
+    job = {"title": "Linux systems engineer", "description": "Ubuntu Terraform Proxmox"}
+    for question in (
+        "Why do you want to work with us?", "Neden bizimle çalışmak istiyorsunuz?",
+        "Why are you interested in this Linux role?", "Bu pozisyon neden ilginizi çekiyor?",
+        "What attracts you to our company?", "Warum möchten Sie bei uns arbeiten?",
+    ):
+        assert select_career_evidence(knowledge, question, job) == []
+    assert "career_evidence" not in packet("Neden bizimle çalışmak istiyorsunuz?")["applicant_evidence"]
+
+
+def test_compound_motivation_can_still_request_a_technical_example():
+    selected = select_career_evidence(
+        applicant()["career_knowledge"],
+        "Why join us, and describe your Linux experience with a concrete example?",
+    )
+    assert selected and selected[0]["id"] == "northwind_linux_recovery"
+
+
+def test_unrelated_questions_do_not_fall_back_to_first_project():
+    for question in ("When can you start?", "What is your preferred work style?"):
+        assert select_career_evidence(applicant()["career_knowledge"], question) == []
+
+
 def test_education_beyond_old_list_cutoff_is_retrieved_before_compaction():
     p = packet("Tell us about your education at university.")
     first = p["applicant_evidence"]["career_evidence"][0]

@@ -30,6 +30,25 @@ def _score(row: dict[str, Any], query: str) -> int:
                if topic and f" {topic} " in padded)
 
 
+def asks_for_career_example(question: str) -> bool:
+    """Do not let an advert's technology list turn motivation into a war story."""
+    q = _words(question)
+    # An explicit experience sub-question still deserves evidence in a compound
+    # motivation question. Merely naming a Linux role does not.
+    explicit = re.search(
+        r"\b(experience|experiences|background|example|examples|project|projects|"
+        r"accomplishment|achievement|achievements|deneyim\w*|tecrube\w*|"
+        r"ornek\w*|proje\w*|neler yaptin\w*|ne yaptin\w*|"
+        r"what (?:have you|did you)|tell us about yourself|kendini tanit\w*|"
+        r"erfahrung\w*|beispiel\w*|projet\w*|experiencia\w*)\b", q)
+    motivation = re.search(
+        r"\b(why|neden|niye|nicin|warum|weshalb|pourquoi|por que|"
+        r"motivat\w*|interested|interest in|attract\w*|appeal\w*|"
+        r"ilgi\w*|calismak ist\w*|katilmak ist\w*|career goals|"
+        r"kariyer hedef\w*|work style|calisma tarzi\w*)\b", q)
+    return bool(explicit) or not bool(motivation)
+
+
 def select_career_evidence(
     knowledge: Any, question: str, job: dict[str, Any] | None = None,
     *, max_chars: int = 2900, max_items: int = 4,
@@ -42,6 +61,8 @@ def select_career_evidence(
     """
     if not isinstance(knowledge, dict):
         return []
+    if not asks_for_career_example(question):
+        return []
     rows = [row for row in knowledge.get("evidence", [])
             if isinstance(row, dict)
             and row.get("status", "documented") in {"documented", "user_confirmed"}]
@@ -51,6 +72,14 @@ def select_career_evidence(
         -_score(pair[1], question), -_score(pair[1], role), pair[0],
     ))
     has_question_match = any(_score(row, question) for row in rows)
+    # No unrelated first record fallback for availability, salary or a generic
+    # question. Broad experience/behavioral prompts may use role-relevant facts.
+    if not has_question_match and not re.search(
+        r"\b(experience|background|example|project|achievement|challenge|"
+        r"tell us about yourself|deneyim\w*|tecrube\w*|ornek\w*|"
+        r"proje\w*|zorluk\w*|kendini tanit\w*|erfahrung\w*)\b", _words(question)
+    ):
+        return []
     result: list[dict[str, Any]] = []
     for _, row in ranked:
         if has_question_match and not _score(row, question):
