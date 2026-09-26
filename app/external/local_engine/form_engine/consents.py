@@ -319,7 +319,12 @@ class ConsentMixin(FormEngineConstants):
                       const legalRx=/(consent|agree|accept|terms|privacy|privacy policy|data processing|personal data|processing your data|processing of.*data|candidate privacy|recruitment privacy|datenschutz|einwillig|zustimm|bedingungen|acepto|aceptar|consentimiento|privacidad|j'accepte|accepte|consenso|politica de privacidad|política de privacidad|informativa privacy|tratamiento de datos|proteccion de datos|protección de datos|akkoord|privacy\s*beleid|voorwaarden|toestemming|persoonsgegevens|gegevensverwerking)/i;
                       const strongLegalRx=/(i\s+(?:have\s+)?(?:read|understand|agree|accept|consent)|i\s+confirm|i\s+acknowledge|i\s+hereby\s+consent|agree\s+to\s+(?:the\s+)?(?:privacy|terms)|accept\s+(?:the\s+)?(?:privacy|terms)|consent\s+to\s+(?:the\s+)?processing|process(?:ing)?\s+of\s+my\s+personal\s+data|ik\s+ga\s+akkoord|ik\s+heb.*(?:gelezen|begrepen)|akkoord\s+met.*privacy|toestemming.*persoonsgegevens|verwerking.*persoonsgegevens)/i;
                       const requiredRx=/(must be accepted|must accept|please accept|required field|required|is required|please agree|accept.*required|consent.*required|mandatory|muss akzeptiert|erforderlich|pflichtfeld|obligatoire|requerido|debe aceptar|debe ser aceptado|obbligatorio|verplicht|vereist|moet.*akkoord|akkoord.*verplicht)/i;
-                      const marketingRx=/(newsletter|marketing|campaigns?|promotional|advertis|offers|job alerts|job notifications|email updates|receive emails|send me emails|email me|email communications|sms updates|text messages|commercial communications|product updates)/i;
+                      const marketingRx=/(newsletter|marketing|campaigns?|promotional|advertis|offers|job alerts|job notifications|email updates|receive emails|send me emails|email me|email communications|update messages|(?:updates?|messages|news) by e-?mail|sms updates|text messages|commercial communications|product updates)/i;
+                      // Consent the applicant WITHHOLDS is a choice, not a
+                      // consent to give: Thales pairs "I have read the Privacy
+                      // Notice and I agree ..." with "... and I do not agree ...";
+                      // ticking both left the refusal checked.
+                      const declineRx=/\b(?:do\s+not|don['’]?t|not)\s+(?:agree|consent|accept)|\bdisagree\b|\bich\s+stimme\s+nicht\b|\bniet\s+akkoord\b|\bno\s+acepto\b|\bnon\s+accetto\b|\bje\s+n['’]accepte\s+pas\b/i;
                       const futureRx=/(talent pool|talent community|future positions|future job opportunities|new job opportunities|other suitable positions|retain my cv|retain my resume|keep my cv|keep my resume|future roles|12 months|24 months)/i;
 
                       const stateOf=el=>{
@@ -454,6 +459,7 @@ class ConsentMixin(FormEngineConstants):
                         if(!clickable || !visible(clickable)) continue;
                         const text=textFor(el,wrapper);
                         if(!legalRx.test(text)) continue;
+                        if(declineRx.test(text)) continue;
                         if(marketingRx.test(text)) continue;
                         if(futureRx.test(text)) continue; // separate policy
                         if(stateOf(el)) continue;
@@ -475,6 +481,7 @@ class ConsentMixin(FormEngineConstants):
                         const raw=clean(textNode.innerText||textNode.textContent||'');
                         if(raw.length<12 || raw.length>1800) continue;
                         if(!legalRx.test(raw)) continue;
+                        if(declineRx.test(raw)) continue;
                         if(marketingRx.test(raw) || futureRx.test(raw)) continue;
 
                         const wrapper=textNode.closest(
@@ -546,8 +553,8 @@ class ConsentMixin(FormEngineConstants):
                         const s=getComputedStyle(el), r=el.getBoundingClientRect();
                         return s.display!=='none' && s.visibility!=='hidden' && r.width>=0 && r.height>=0;
                       };
-                      const futureRx=/(talent\s*pool|talent\s*community|talent\s*network|future positions?|future job opportunities|future opportunities|future roles?|other suitable positions|other suitable roles|consider(?:ed)? me for future|retain my (?:cv|resume)|keep my (?:cv|resume|application|details|profile)|store my (?:cv|resume|application)|(?:12|24) months)/i;
-                      const communicationRx=/(newsletter|marketing|campaigns?|promotional|stay up to date|follow company|job alerts?|job notifications?|email updates?|email notifications?|receive emails?|send me emails?|email me|email communications?|promotional emails?|sms updates?|text messages?)/i;
+                      const futureRx=/(talent\s*pool|talent\s*community|talent\s*network|future positions?|future job opportunities|future opportunities|future roles?|other suitable positions|other suitable roles|consider(?:ed)? me for future|consider(?:ed)? for (?:other|alternative|future) (?:job )?(?:opportunities|positions|roles)|retain my (?:cv|resume)|keep my (?:cv|resume|application|details|profile)|store my (?:cv|resume|application)|(?:12|24) months)/i;
+                      const communicationRx=/(newsletter|marketing|campaigns?|promotional|stay up to date|follow company|job alerts?|job notifications?|email updates?|email notifications?|receive emails?|send me emails?|email me|email communications?|update messages?|(?:updates?|messages|news) by e-?mail|promotional emails?|sms updates?|text messages?)/i;
                       let count=0;
                       for(const el of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')){
                         const clickable=el.closest('label') || el;
@@ -586,7 +593,7 @@ class ConsentMixin(FormEngineConstants):
                 self._scope.evaluate(
                     r"""
                     () => {
-                      const rx = /(newsletter|marketing|campaigns?|stay up to date|follow company|job alerts|job notifications|email updates|email notifications|receive emails|send me emails|email me|email communications|promotional|promotional emails|sms updates|text messages)/i;
+                      const rx = /(newsletter|marketing|campaigns?|stay up to date|follow company|job alerts|job notifications|email updates|email notifications|receive emails|send me emails|email me|email communications|update messages|(?:updates?|messages|news) by e-?mail|promotional|promotional emails|sms updates|text messages)/i;
                       let changed = 0;
                       for (const checkbox of document.querySelectorAll('input[type="checkbox"]')) {
                         const label = (checkbox.id ? document.querySelector(`label[for="${CSS.escape(checkbox.id)}"]`) : null) || checkbox.closest('label');

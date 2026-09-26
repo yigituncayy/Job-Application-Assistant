@@ -286,6 +286,18 @@ MARKETING_MARKERS = (
     "talentpool",
     "job benachrichtigungen",
     "stellenbenachrichtigungen",
+    "update messages",
+    "updates by email",
+    "messages by email",
+)
+
+#: A consent statement the applicant WITHHOLDS. Thales offers "I have read
+#: the Privacy Notice and I agree ..." next to "... and I do not agree ...";
+#: both name the privacy notice, and a required-consent "Yes" ticked the
+#: refusal too.
+_DECLINED_CONSENT_RX = re.compile(
+    r"\b(?:do not|dont|don t|not)\s+(?:agree|consent|accept)|\bdisagree\b"
+    r"|\bich stimme nicht\b|\bniet akkoord\b|\bno acepto\b|\bnon accetto\b"
 )
 
 #: Advertising, as a WORD. "werbung" as a substring sits inside every
@@ -750,7 +762,7 @@ class AnswerEngine:
             return str(personal.get("phone_country_code", "+90"))
 
         if self._contains(q, CONSENT_MARKERS):
-            if self._is_marketing(q):
+            if self._is_marketing(q) or _DECLINED_CONSENT_RX.search(q):
                 return "No"
             if request.required and self.auto_accept_required_consents:
                 return "Yes"

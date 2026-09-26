@@ -1764,11 +1764,27 @@
               // A mirror only counts when the boxes ARE its options: most of
               // the select's rows must exist as boxes. One consent box whose
               // text happens to equal a row of some hidden select is not one.
+              // A FIELDSET IS A LIST ONLY WHEN THE BOXES ARE ITS CONTENT.
+              // Phenom (Thales) wraps the whole form in one rjsf <fieldset>
+              // legended "You are applying for -": four unrelated boxes (AI
+              // consent yes/no, other roles, email updates) became one group
+              // at the top of the form, answered first, then re-ticked by the
+              // consent pass. A group holding more other fields than boxes is
+              // a form section, not the boxes' question.
+              const explicitGroupFor = checkbox => {
+                const group = checkbox.closest('fieldset, [role="group"]');
+                if (!group) return null;
+                const boxes = group.querySelectorAll('input[type="checkbox"],[role="checkbox"]').length;
+                const others = group.querySelectorAll(
+                  'input:not([type="checkbox"]):not([type="hidden"]):not([type="radio"]),select,textarea,[role="combobox"],[role="textbox"]'
+                ).length;
+                return others < boxes ? group : null;
+              };
               const mirrorOf = new Map();
               const mirrorHits = new Map();
               for (const checkbox of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) {
                 if (mirrorsNativeControl(checkbox) || !choiceVisible(checkbox)) continue;
-                if (checkbox.closest('fieldset, [role="group"]')) continue;
+                if (explicitGroupFor(checkbox)) continue;
                 const select = mirroredSelectFor(checkbox);
                 if (!select) continue;
                 mirrorOf.set(checkbox, select);
@@ -1798,7 +1814,7 @@
               for (const checkbox of document.querySelectorAll('input[type="checkbox"], [role="checkbox"]')) {
                 if (mirrorsNativeControl(checkbox)) continue;
                 if (!choiceVisible(checkbox)) continue;
-                const explicitGroup = checkbox.closest('fieldset, [role="group"]');
+                const explicitGroup = explicitGroupFor(checkbox);
                 const candidate = explicitGroup ? null : mirrorOf.get(checkbox);
                 const mirror = candidate && trueMirror(candidate) ? candidate : null;
                 const name = checkbox.getAttribute('name') || '';
