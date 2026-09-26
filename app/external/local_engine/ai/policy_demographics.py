@@ -139,6 +139,12 @@ def _options_name_genders(options) -> bool:
     )
 
 
+_DECLINED_CONSENT = re.compile(
+    r"\b(?:do not|dont|don t|not)\s+(?:agree|consent|accept)\b|\bdisagree\b"
+    r"|\bich stimme nicht\b|\bniet akkoord\b|\bno acepto\b|\bnon accetto\b"
+)
+
+
 def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
@@ -231,6 +237,11 @@ def resolve(
         consent = _fact(facts, applicant, "application_privacy_consent")
         if consent is None:
             consent = True
+        # A lone box that WITHHOLDS consent ("I have read the Privacy Notice
+        # and I do not agree ...", Thales) is the refusal's tick: consenting
+        # means leaving it empty.
+        if not options and _DECLINED_CONSENT.search(normalize_text(question or "")):
+            consent = not bool(consent)
         if options:
             choice = yes_option(options) if bool(consent) else no_option(options)
             if choice:

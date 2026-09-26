@@ -84,6 +84,8 @@ def _consent_intent(text: str) -> str:
         "andere passende stellen", "andere passende stellenausschreibungen",
         # Oracle: "I agree to receive updates about new job opportunities."
         "new job opportunities", "job alerts",
+        # Thales: "I want to be considered for other Job Opportunities."
+        "other job opportunities", "alternative opportunities",
         # Polish GDPR wording (Cloudica/elevato): "... for the purposes of
         # future recruitment processes"; the model skipped it as optional.
         "future recruitment", "future recruiting", "przyszlych rekrutacji",
@@ -96,6 +98,8 @@ def _consent_intent(text: str) -> str:
         "offers and news", "product updates", "marketing communications",
         # Oracle: "I agree to receive Recruiting Campaigns" -- AI ticked it.
         "recruiting campaign", "recruitment campaign",
+        # Thales: "I consent to receive update messages by email."
+        "update messages", "updates by email", "messages by email",
     )):
         return "MARKETING_CONSENT"
 
