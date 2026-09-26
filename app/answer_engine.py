@@ -1744,6 +1744,11 @@ class AnswerEngine:
             and not self._contains_any(q, self.FORMER_EMPLOYEE_MARKERS)
             and not self._contains_any(q, self.COMPANY_CONNECTION_MARKERS)
             and not self._contains_any(q, self.APPLICATION_SOURCE_MARKERS)
+            # "Do you have the following license or certification: Cisco
+            # Routing and Switching Field Specialist" was filed under
+            # semantic::skill::routers_switches and answered "Yes" from
+            # switching experience. A certificate is a record, not a skill.
+            and not re.search(r"certif|zertifi|sertifika|certyfik|certificaat", q)
         ) and (
             self._is_experience_question(label)
             or any(marker in q for marker in technical_markers)
