@@ -184,7 +184,7 @@ def text_to_pdf(text: str, destination: Path, *, title: str = "") -> Path:
     for content_id in content_ids:
         page_ids.append(add(
             b"<< /Type /Page /Parent " + str(pages_id).encode()
-            + b" R /MediaBox [0 0 " + f"{PAGE_WIDTH:.2f} {PAGE_HEIGHT:.2f}".encode()
+            + b" 0 R /MediaBox [0 0 " + f"{PAGE_WIDTH:.2f} {PAGE_HEIGHT:.2f}".encode()
             + b"] /Resources << /Font << /F1 " + str(font_id).encode()
             + b" 0 R >> >> /Contents " + str(content_id).encode() + b" 0 R >>"
         ))

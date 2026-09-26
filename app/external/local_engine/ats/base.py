@@ -97,7 +97,8 @@ class ATSAdapter(ABC):
         self.files = profile.files_for_job(
             job.location,
             title=job.title,
-            description=description_hint or job.description,
+            description=job.description,
+            company=job.company,
         )
         self.answer_engine = AnswerEngine(
             db,

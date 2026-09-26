@@ -13,15 +13,15 @@
     "follow_company": false,
     "auto_submit": true,
     "resumes": {
-      "default_filename": "Candidate_CV_2026_09.pdf",
-      "international_filename": "Candidate_CV_International_2026_09.pdf",
+      "default_filename": "Candidate_CV.pdf",
+      "international_filename": "Candidate_CV_International.pdf",
       "international_countries": [
         "Netherlands",
         "United Kingdom",
         "Ireland",
         "Belgium"
       ],
-      "turkish_filename": "Candidate_CV_TR_2026_09.pdf",
+      "turkish_filename": "Candidate_CV_TR.pdf",
       "folder": "assets"
     }
   },

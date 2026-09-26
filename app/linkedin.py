@@ -3440,30 +3440,15 @@ class LinkedInApplyBot:
             print(f"    ! Cover letter eklenemedi: {type(exc).__name__}: {exc}")
 
     def _cover_letter_path(self, job: JobContext) -> Path | None:
-        """The letter matching this advert, reusing the external selector."""
-        folder = Path(__file__).resolve().parents[1] / "assets" / "cover_letters"
-        try:
-            from app.external.local_engine.cover_letter import CoverLetterSelector
+        """Use the same job-specific letter as external ATS applications."""
+        from .job_cover_letter import prepare_letter
 
-            selector = CoverLetterSelector(
-                search_paths=[folder],
-                files={
-                    "cloud_devops": "Candidate_CL_Cloud_DevOps.docx",
-                    "it_support": "Candidate_CL_IT_Support.docx",
-                    "systems_infrastructure": "Candidate_CL_Systems_Infrastructure.docx",
-                },
-            )
-            choice = selector.choose(
-                title=str(getattr(job, "title", "") or ""),
-                description=self._job_description(job.job_id),
-            )
-            candidate = Path(str(getattr(choice, "path", "") or ""))
-            if candidate.exists():
-                return candidate
-        except Exception as _obs_exc:  # noqa: BLE001 - fall through to the plain lookup
-            obs.swallowed(_obs_exc, "_cover_letter_path")
-        fallback = folder / "Candidate_CL_Systems_Infrastructure.docx"
-        return fallback if fallback.exists() else None
+        letter = prepare_letter(
+            root=Path(__file__).resolve().parents[1],
+            company=job.company, title=job.title,
+            description=self._job_description(job.job_id),
+        )
+        return letter.docx if letter else None
 
     def _select_resume(self, root: Locator, choice: ResumeChoice) -> None:
         """CV'yi yalnızca görünen tam dosya adına göre seç."""
