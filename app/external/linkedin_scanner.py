@@ -1330,6 +1330,14 @@ class ExternalLinkedInScanner:
                 if not job_id or job_id in self.processed_ids: continue
                 self.processed_ids.add(job_id)
                 if self.db.should_skip(job_id):
+                    # Said out loud: silently passing cards an earlier run had
+                    # finished (Ctrl+C / closed tab -> LOCAL_SKIPPED) looked
+                    # like the list jumping 2-3 jobs after every skip.
+                    row = self.db.get_job(job_id)
+                    print(
+                        f"[SKIP-ONCEKI] {row['status']} "
+                        f"({str(row['updated_at'] or '')[:10]}) — {card.get('title') or job_id}"
+                    )
                     continue
                 # The left LinkedIn card already exposes Easy Apply.  External
                 # mode should discard it HERE without selecting/opening the job.
