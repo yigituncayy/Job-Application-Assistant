@@ -157,6 +157,14 @@ class ManualIntervention(RuntimeError):
     """Raised when the user chooses to finish the current application manually."""
 
 
+#: What the applicant types at the console to steer the run, with or without
+#: the leading colon. None of them is ever an answer: "skip" typed without
+#: the colon was saved as the answer to "Where are you currently located?"
+#: and then typed into every form that asked it.
+_CONSOLE_SKIP = {":skip", "skip", ":atla", "atla"}
+_CONSOLE_MANUAL = {":manual", "manual", ":manuel", "manuel"}
+
+
 class SkipCurrentJob(RuntimeError):
     """Raised when the user chooses to skip the current job."""
 
@@ -2040,6 +2048,8 @@ class AnswerEngine:
         value = str(answer or "").strip()
         if not value:
             return False
+        if value.casefold() in _CONSOLE_SKIP | _CONSOLE_MANUAL:
+            return False
 
         # A remembered "Yes" is a perfectly good answer to the yes/no question
         # it was given to, and no answer at all to the paragraph box that
@@ -2149,6 +2159,10 @@ class AnswerEngine:
         job: JobContext,
         suggested: str | None = None,
     ) -> str:
+        # A console command is never offered back as a default: ENTER on
+        # "Eski öneri: skip" is how "skip" became a saved answer.
+        if suggested and suggested.strip().casefold() in _CONSOLE_SKIP | _CONSOLE_MANUAL:
+            suggested = None
         ai_answer = self._ai_suggest_once(question, job)
         if ai_answer:
             # The AI answered, so the run never stopped. Distinguishing this
@@ -2228,11 +2242,11 @@ class AnswerEngine:
 
             raw = timed_raw.strip()
 
-            if raw.casefold() == ":skip":
+            if raw.casefold() in _CONSOLE_SKIP:
                 raise SkipCurrentJob(
                     "Kullanıcı ilanı atladı"
                 )
-            if raw.casefold() == ":manual":
+            if raw.casefold() in _CONSOLE_MANUAL:
                 raise ManualIntervention(
                     "Kullanıcı manuel müdahale seçti"
                 )
