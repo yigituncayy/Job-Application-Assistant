@@ -750,7 +750,7 @@ class AnswerSelectionMixin(FormEngineConstants):
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const bits=[];
                   if(node.id){
-                    const l=document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+                    const l=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`);
                     if(l) bits.push(l.innerText||'');
                   }
                   bits.push(node.getAttribute('aria-label')||'');

@@ -262,7 +262,7 @@ class FieldStateMixin(FormEngineConstants):
                       if (el.id) {
                         try {
                           named = clean(
-                            document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.innerText
+                            document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`)?.innerText
                           );
                         } catch (_) { named = ''; }
                       }
@@ -275,7 +275,7 @@ class FieldStateMixin(FormEngineConstants):
                     };
                     let checked = null;
                     if(node.name){
-                      const esc=CSS.escape(node.name);
+                      const esc=(window.__eaaEsc||CSS.escape)(node.name);
                       checked=document.querySelector(
                         `input[type="radio"][name="${esc}"]:checked`
                       );
@@ -366,7 +366,7 @@ class FieldStateMixin(FormEngineConstants):
                   const optionText=el=>{
                     if(!el) return '';
                     if(el.id){
-                      const lab=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                      const lab=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);
                       if(lab) return clean(lab.innerText||lab.textContent||'');
                     }
                     // A wrapping <label> names it too, and so does
@@ -439,7 +439,7 @@ class FieldStateMixin(FormEngineConstants):
                     ||node.getAttribute?.('data-eaa-radio-group')
                     ||node.getAttribute?.('data-eaa-field')||'';
                   const groupMembers=key=>{
-                    const esc=CSS.escape(key);
+                    const esc=(window.__eaaEsc||CSS.escape)(key);
                     return [...document.querySelectorAll(
                       `[data-eaa-checkbox-group="${esc}"],`
                       +`[data-eaa-choice-group="${esc}"],`
@@ -460,7 +460,7 @@ class FieldStateMixin(FormEngineConstants):
                     [...(node.selectedOptions||[])].forEach(opt=>push(opt.text||opt.value));
                   }else if(type==='radio'){
                     if(node.name){
-                      const checked=document.querySelector(`input[type="radio"][name="${CSS.escape(node.name)}"]:checked`);
+                      const checked=document.querySelector(`input[type="radio"][name="${(window.__eaaEsc||CSS.escape)(node.name)}"]:checked`);
                       if(checked) push(optionText(checked));
                     }else if(node.checked){ push(optionText(node)); }
                   }else if(type==='checkbox'){
@@ -566,7 +566,7 @@ class FieldStateMixin(FormEngineConstants):
                     node.getAttribute?.('aria-label'),
                     node.getAttribute?.('data-automation-label'),
                     node.id ? document.querySelector(
-                      `label[for="${CSS.escape(node.id)}"]`
+                      `label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`
                     )?.innerText : '',
                     node.closest?.('label')?.innerText,
                     node.getAttribute?.('placeholder'),

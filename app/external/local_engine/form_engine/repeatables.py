@@ -686,7 +686,7 @@ class RepeatableSectionMixin(FormEngineConstants):
                   const controls=[...document.querySelectorAll('select,[role="combobox"],[aria-haspopup="listbox"]')].filter(visible);
                   const anchors=controls.filter(el=>{
                     const id=el.id||'';
-                    const lab=id?document.querySelector(`label[for="${CSS.escape(id)}"]`):null;
+                    const lab=id?document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(id)}"]`):null;
                     const wrap=el.closest('fieldset,[role="group"],[class*="field" i],[class*="form" i],div');
                     const t=norm([lab?.innerText,el.getAttribute('aria-label'),wrap?.querySelector('label')?.innerText].filter(Boolean).join(' '));
                     return /(^|\b)language(\b|$)|proficiency/.test(t);

@@ -246,7 +246,7 @@ class FieldWriterMixin(FormEngineConstants):
                     applied = self._scope.evaluate(
                         r"""
                         ({key, wanted}) => {
-                          const node = document.querySelector(`[data-eaa-field="${CSS.escape(key)}"]`);
+                          const node = document.querySelector(`[data-eaa-field="${(window.__eaaEsc||CSS.escape)(key)}"]`);
                           if (!node || node.tagName !== 'SELECT') return false;
                           const norm = value => String(value || '').normalize('NFKD')
                             .replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();

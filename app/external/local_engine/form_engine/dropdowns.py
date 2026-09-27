@@ -401,7 +401,7 @@ class DropdownMixin(FormEngineConstants):
                 || !!el.querySelector('[role="option"],[role="menuitem"],[role="treeitem"],li'));
               const namedIds=[control.getAttribute?.('aria-controls'), control.getAttribute?.('aria-owns')]
                 .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean);
-              const named=namedIds.map(id=>NS.deepQueryAll('#'+CSS.escape(id))[0]||null);
+              const named=namedIds.map(id=>NS.deepQueryAll('#'+(window.__eaaEsc||CSS.escape)(id))[0]||null);
               const owned=named.find(isList)||null;
               let root=owned;
               // A CONTROL THAT NAMES ITS LIST, WHOSE LIST IS NOT DRAWN, HAS NO
@@ -606,7 +606,7 @@ class DropdownMixin(FormEngineConstants):
                     || !!el.querySelector('[role="option"],[role="menuitem"],[role="treeitem"],li'));
                   const owned=[control.getAttribute?.('aria-controls'), control.getAttribute?.('aria-owns')]
                     .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean)
-                    .map(id=>NS.deepQueryAll('#'+CSS.escape(id))[0]||null)
+                    .map(id=>NS.deepQueryAll('#'+(window.__eaaEsc||CSS.escape)(id))[0]||null)
                     .find(isList)||null;
                   const containers=NS.deepQueryAll(
                     '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],'

@@ -458,7 +458,7 @@ class AccountFlowManager:
                   let changed=0;
                   for(const sel of [...document.querySelectorAll('select')].filter(visible)){
                     const id=sel.id||'';
-                    const explicit=id ? document.querySelector(`label[for="${CSS.escape(id)}"]`) : null;
+                    const explicit=id ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(id)}"]`) : null;
                     const wrapper=sel.closest('tr,fieldset,[class*="field" i],[class*="form" i],div');
                     const label=norm([
                       explicit?.innerText, sel.getAttribute('aria-label'),
@@ -631,7 +631,7 @@ class AccountFlowManager:
                   const labelFor=node=>{
                     const bits=[];
                     if(node.id){
-                      const l=document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+                      const l=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`);
                       if(l) bits.push(l.innerText||l.textContent||'');
                     }
                     const ids=clean(node.getAttribute?.('aria-labelledby')).split(' ').filter(Boolean);
@@ -858,7 +858,7 @@ class AccountFlowManager:
                   const stateOf=el=>!!(el?.checked||el?.getAttribute?.('aria-checked')==='true'||['checked','on','true','selected'].includes(norm(el?.getAttribute?.('data-state')||'')));
                   const textFor=el=>{
                     const bits=[]; const id=el.id||'';
-                    if(id){const l=document.querySelector(`label[for="${CSS.escape(id)}"]`);if(l)bits.push(l.innerText||l.textContent||'');}
+                    if(id){const l=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(id)}"]`);if(l)bits.push(l.innerText||l.textContent||'');}
                     const ids=clean(el.getAttribute?.('aria-labelledby')).split(' ').filter(Boolean);
                     for(const x of ids){const n=document.getElementById(x);if(n)bits.push(n.innerText||n.textContent||'');}
                     bits.push(el.getAttribute?.('aria-label')||'',el.closest?.('label')?.innerText||'');
@@ -889,7 +889,7 @@ class AccountFlowManager:
                       await new Promise(r=>setTimeout(r,20));
                     }else{
                       const id=box.id||'';
-                      const label=id?document.querySelector(`label[for="${CSS.escape(id)}"]`):box.closest?.('label');
+                      const label=id?document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(id)}"]`):box.closest?.('label');
                       try{label?.click();}catch(_){}
                       await new Promise(r=>setTimeout(r,30));
                     }
@@ -924,7 +924,7 @@ class AccountFlowManager:
                   radios.forEach((el,i)=>{const k=groupKey(el,i);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(el);});
                   const textFor=el=>{
                     const bits=[];
-                    if(el.id){const l=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);if(l)bits.push(l.innerText||l.textContent||'');}
+                    if(el.id){const l=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);if(l)bits.push(l.innerText||l.textContent||'');}
                     bits.push(el.getAttribute('aria-label')||'',el.closest('label')?.innerText||'');
                     return clean(bits.filter(Boolean).join(' '));
                   };

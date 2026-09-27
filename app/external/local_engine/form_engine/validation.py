@@ -296,7 +296,7 @@ class ValidationMixin(FormEngineConstants):
                 const type=String(control.type||'').toLowerCase();
                 if(type==='checkbox'||type==='radio'){
                   const name=control.name;
-                  const peers=name?[...document.querySelectorAll(`input[name="${CSS.escape(name)}"]`)]:[control];
+                  const peers=name?[...document.querySelectorAll(`input[name="${(window.__eaaEsc||CSS.escape)(name)}"]`)]:[control];
                   return peers.some(x=>x.checked);
                 }
                 if(control.getAttribute?.('aria-checked')==='true') return true;
@@ -516,7 +516,7 @@ class ValidationMixin(FormEngineConstants):
                         if(aria) return aria;
                         const id=el.id;
                         if(id){
-                          const lab=document.querySelector(`label[for="${CSS.escape(id)}"]`);
+                          const lab=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(id)}"]`);
                           const t=clean(lab?.innerText||lab?.textContent||'');
                           if(t) return t;
                         }
@@ -694,7 +694,7 @@ class ValidationMixin(FormEngineConstants):
                             if(seenRadioGroups.has(name)) continue;
                             seenRadioGroups.add(name);
                             group=[...document.querySelectorAll(
-                              `input[type="radio"][name="${CSS.escape(name)}"]`
+                              `input[type="radio"][name="${(window.__eaaEsc||CSS.escape)(name)}"]`
                             )].filter(visible);
                           }else{
                             const wrapper=el.closest?.(
@@ -719,7 +719,7 @@ class ValidationMixin(FormEngineConstants):
                           // gate listed the seven unticked boxes as missing.
                           const gk=el.getAttribute?.('data-eaa-checkbox-group');
                           const base=String(el.name||'').replace(/\[[^\]]*\]$/,'');
-                          let peers=gk?[...document.querySelectorAll(`[data-eaa-checkbox-group="${CSS.escape(gk)}"]`)]:[];
+                          let peers=gk?[...document.querySelectorAll(`[data-eaa-checkbox-group="${(window.__eaaEsc||CSS.escape)(gk)}"]`)]:[];
                           if(peers.length<2 && base && base!==String(el.name||'')){
                             peers=[...document.querySelectorAll('input[type="checkbox"]')]
                               .filter(x=>String(x.name||'').replace(/\[[^\]]*\]$/,'')===base);

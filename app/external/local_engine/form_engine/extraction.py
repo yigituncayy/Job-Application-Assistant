@@ -178,7 +178,7 @@ class FieldExtractionMixin(FormEngineConstants):
                   const labels=[];
                   if(el.id && root.querySelector){
                     try{
-                      const lab=root.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                      const lab=root.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);
                       if(lab) labels.push(lab.innerText||lab.textContent||'');
                     }catch(_){}
                   }
@@ -358,7 +358,7 @@ class FieldExtractionMixin(FormEngineConstants):
                   const NS=window.__EAA;
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   return keys.map(key => {
-                    const nodes=NS.deepQueryAll(`[data-eaa-field="${CSS.escape(key)}"]`);
+                    const nodes=NS.deepQueryAll(`[data-eaa-field="${(window.__eaaEsc||CSS.escape)(key)}"]`);
                     // A key the page now carries twice names no single control.
                     if(nodes.length!==1) return null;
                     const el=nodes[0];

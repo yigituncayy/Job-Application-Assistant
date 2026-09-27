@@ -139,7 +139,7 @@ class FileUploadMixin(FormEngineConstants):
                 if bool(self._scope.evaluate(r"""
                     ({key}) => {
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
-                      const node=document.querySelector(`[data-eaa-field="${CSS.escape(key)}"]`);
+                      const node=document.querySelector(`[data-eaa-field="${(window.__eaaEsc||CSS.escape)(key)}"]`);
                       if(!node) return false;
                       let cur=node;
                       for(let d=0;cur&&d<5;d++,cur=cur.parentElement){
@@ -957,7 +957,7 @@ class FileUploadMixin(FormEngineConstants):
                   for(const el of inputs){
                     const parts=[el.name,el.id,el.getAttribute('aria-label'),el.getAttribute('title'),el.getAttribute('accept'),labelled(el)];
                     if(el.id){
-                      const lab=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                      const lab=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);
                       if(lab) parts.push(lab.innerText||lab.textContent||'');
                     }
                     let cur=el.parentElement;
@@ -1352,7 +1352,7 @@ class FileUploadMixin(FormEngineConstants):
                   bits.push(words(node.id), words(node.getAttribute('name')));
                   bits.push(clean(node.getAttribute('title')));
                   if(node.id){
-                    const l=document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+                    const l=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`);
                     if(l) bits.push(clean(l.innerText||l.textContent));
                   }
                   clean(node.getAttribute('aria-labelledby')).split(' ')
@@ -1716,7 +1716,7 @@ class FileUploadMixin(FormEngineConstants):
                     const NS=window.__EAA;
                     const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
                     const wanted=clean(filename);
-                    const node=NS.deepQueryAll(`[data-eaa-field="${CSS.escape(key)}"]`)[0] || null;
+                    const node=NS.deepQueryAll(`[data-eaa-field="${(window.__eaaEsc||CSS.escape)(key)}"]`)[0] || null;
                     if(node?.files?.length){
                         return [...node.files].some(file=>clean(file.name)===wanted);
                     }

@@ -30,9 +30,13 @@ def prelude() -> str:
     """
     global _PRELUDE
     if _PRELUDE is None:
+        from .css_escape import INSTALL_JS
+
         source = _JS_PATH.read_text(encoding="utf-8")
         build = hashlib.sha1(source.encode("utf-8")).hexdigest()[:12]
-        _PRELUDE = source.replace("__EAA_BUILD__", build)
+        # The engine's own escape first: deep_dom.js and every probe body use
+        # __eaaEsc, never the page's CSS global (probe/css_escape.py).
+        _PRELUDE = INSTALL_JS + "\n" + source.replace("__EAA_BUILD__", build)
     return _PRELUDE
 
 

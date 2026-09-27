@@ -357,7 +357,7 @@ class ConsentMixin(FormEngineConstants):
                       const textFor=(el,wrapper)=>{
                         const id=el?.id||'';
                         const explicit=id
-                          ? document.querySelector(`label[for="${CSS.escape(id)}"]`)
+                          ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(id)}"]`)
                           : null;
                         // Prefer the control's OWN label. Broad wrapper text may
                         // contain two neighbouring checkboxes (legal + future
@@ -560,7 +560,7 @@ class ConsentMixin(FormEngineConstants):
                         const clickable=el.closest('label') || el;
                         if(!visible(clickable)) continue;
                         const id=el.id || '';
-                        const explicit=id ? document.querySelector(`label[for="${CSS.escape(id)}"]`) : null;
+                        const explicit=id ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(id)}"]`) : null;
                         const wrapper=el.closest('label,fieldset,[role="group"],[class*="field" i],[class*="form" i],div') || el.parentElement;
                         const text=clean([
                           explicit?.innerText,
@@ -596,7 +596,7 @@ class ConsentMixin(FormEngineConstants):
                       const rx = /(newsletter|marketing|campaigns?|stay up to date|follow company|job alerts|job notifications|email updates|email notifications|receive emails|send me emails|email me|email communications|update messages|(?:updates?|messages|news) by e-?mail|promotional|promotional emails|sms updates|text messages)/i;
                       let changed = 0;
                       for (const checkbox of document.querySelectorAll('input[type="checkbox"]')) {
-                        const label = (checkbox.id ? document.querySelector(`label[for="${CSS.escape(checkbox.id)}"]`) : null) || checkbox.closest('label');
+                        const label = (checkbox.id ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(checkbox.id)}"]`) : null) || checkbox.closest('label');
                         const text = String(label?.innerText || checkbox.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
                         if (checkbox.checked && rx.test(text)) {
                           checkbox.click();
