@@ -129,6 +129,8 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
     )),
     # -- money & timing -------------------------------------------------------
     ("SALARY_EXPECTATION", (
+        "gross income", "expected income", "income expectation",
+        "desired income", "gross salary",
         "palkkatoive", "fizetesi igeny", "asteptari salariale",
         "asteptarile salariale", "μισθολογικες", "brutto jahresgehalt",
         "gehaltsvorstellung", "gehaltswunsch", "pretentions salariales",

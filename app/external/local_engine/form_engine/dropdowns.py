@@ -1283,6 +1283,15 @@ class DropdownMixin(FormEngineConstants):
                     except Exception:
                         continue
 
+                # THE LIST FILTERS AFTER THE KEYSTROKE, NOT WITH IT. Vuetify's
+                # autocomplete (Skeeled Country) still showed its 54 unfiltered
+                # rows 55 ms after "Turkey" and the filtered one ~0.3 s later;
+                # read at once, the row was "missing" and the next strategies
+                # piled "TurkeyTurkey" into the box.
+                if str(state.get("type") or "") not in {"number", "tel"}:
+                    rows = self._wait_for_real_dropdown_options(1500, target, candidate)
+                    if self._list_ignored_term(rows, candidate):
+                        self._refocus_and_retype(target, candidate)
                 if self._click_visible_dropdown_choice(target, answer, terms):
                     # A CLICKED ROW IS READ WHEN THE WIDGET HAS ANSWERED.
                     # 70ms was not enough on Lucca's picker: the check said no,
@@ -1333,6 +1342,11 @@ class DropdownMixin(FormEngineConstants):
             self._check_cancelled()
             try:
                 target.click(force=True, timeout=700)
+                if editable:
+                    # Typeahead into a box that still holds the last term
+                    # concatenates ("TurkeyTurkey"): the widget's own search
+                    # then answers nothing, for every strategy after this one.
+                    target.fill("", timeout=650)
                 self.page.keyboard.type(term, delay=0)
                 self.page.wait_for_timeout(55)
             except Exception:

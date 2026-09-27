@@ -330,6 +330,36 @@ class AutocompleteMixin(FormEngineConstants):
         self._restore_search_text(target, term)
         return False
 
+    @staticmethod
+    def _list_ignored_term(options: list[str], term: str) -> bool:
+        """A long list whose top rows do not carry the typed term."""
+        stem = normalize_text(term)[:3]
+        return bool(
+            options and stem and len(options) > 12
+            and not any(stem in normalize_text(o) for o in options[:3])
+        )
+
+    def _refocus_and_retype(self, target: Locator, term: str) -> list[str]:
+        """Leave the control, come back, type again; return the rows it gives.
+
+        Vuetify's autocomplete (Skeeled Country) can sit focused with its
+        search switched off: the box read "Turkey", the list stayed on its 54
+        unfiltered rows for 8 s, and Escape + click + retype changed nothing.
+        Only losing focus resets it -- measured: Escape+click 54 rows, Tab or
+        a click outside 1 row. A person does the same: clicks away, clicks
+        back, types.
+        """
+        try:
+            target.evaluate("el => el.blur()")
+            self.page.wait_for_timeout(250)
+            target.click(timeout=1200)
+            self.page.wait_for_timeout(120)
+            target.fill(term, timeout=900)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_refocus_and_retype")
+            return []
+        return self._wait_for_real_dropdown_options(1500, target, term)
+
     def _submit_search_term(self, target: Locator) -> bool:
         """Press Enter to make a silent prompt run its query.
 
@@ -462,6 +492,8 @@ class AutocompleteMixin(FormEngineConstants):
                 and not any(stem in normalize_text(o) for o in options[:3])
             ):
                 options = self._wait_for_real_dropdown_options(3000, target, term) or options
+                if self._list_ignored_term(options, term):
+                    options = self._refocus_and_retype(target, term) or options
             # Still nothing: some prompts only query on Enter. Workday's Skills
             # box is one, and without this the engine reads the previous
             # search's rows -- or none at all -- and gives the field up.

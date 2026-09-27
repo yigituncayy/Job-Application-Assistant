@@ -177,6 +177,24 @@ def resolve(
                     "value": str(classes), "confidence": 0.95,
                     "grounding_keys": ["driving_license_classes"],
                     "short_reason": "driver-license classes profile fact"}
+        # THE ROWS SAY WHAT IS ASKED. Skeeled opens a second "Driving License"
+        # list after Yes whose rows are A, A1, A2, AM, B, BE...: the label never
+        # says "category", and "Yes" was typed into it three times. A list of
+        # licence classes takes the recorded classes; with none recorded it is
+        # a record the policy cannot fill.
+        class_rows = [
+            o for o in (options or [])
+            if re.fullmatch(r"(?:A|A1|A2|AM|B|B1|BE|C|C1|C1E|CE|D|D1|D1E|DE|T|F|G|M)", str(o).strip(), re.I)
+        ]
+        if len(class_rows) >= 3:
+            held = [c.strip().upper() for c in re.split(r"[,;/|\s]+", str(classes or "")) if c.strip()]
+            picked = [o for o in class_rows if str(o).strip().upper() in held]
+            if not picked:
+                return UNHANDLED
+            return {"status": "planned", "intent": intent, "action": "select_option",
+                    "value": "||".join(picked), "confidence": 0.97,
+                    "grounding_keys": ["driving_license_classes"],
+                    "short_reason": "driver-license classes profile fact"}
         value = _fact(facts, applicant, "driving_license")
         if value is not None:
             enabled = bool(value) if not isinstance(value, str) else normalize_text(value) in {"yes","true","1","evet","var"}

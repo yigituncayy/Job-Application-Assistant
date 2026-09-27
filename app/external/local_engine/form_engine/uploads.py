@@ -1679,18 +1679,26 @@ class FileUploadMixin(FormEngineConstants):
             # Broad containers can contain Photo + Resume + Cover controls at
             # once. Multiple semantic hits are ambiguity evidence, not a reason
             # to pick whichever keyword happens to be checked first.
-            hits = {
-                slot for slot, tokens in (
-                    ("resume", resume_tokens), ("cover", cover_tokens),
-                    ("attachment", attachment_tokens), ("photo", photo_tokens),
-                    ("blocked", blocked_tokens),
-                ) if contains(context, tokens)
-            }
-            if references(context):
-                hits.add("reference")
-                hits.discard("blocked")
-            if len(hits) == 1:
-                return next(iter(hits))
+            # THE NEAREST BLOCK FIRST. Context joins the blocks above the
+            # control with " | ", nearest last. Skeeled's three "Add File"
+            # buttons sit under Photo, CV and Cover letter; the CV's context
+            # still held "Photo", two slots matched, and neither the CV nor
+            # the letter was ever uploaded.
+            blocks = [b for b in str(field.context_text or "").split(" | ") if b.strip()]
+            readings = ([normalize_text(blocks[-1])] if len(blocks) > 1 else []) + [context]
+            for text in readings:
+                hits = {
+                    slot for slot, tokens in (
+                        ("resume", resume_tokens), ("cover", cover_tokens),
+                        ("attachment", attachment_tokens), ("photo", photo_tokens),
+                        ("blocked", blocked_tokens),
+                    ) if contains(text, tokens)
+                }
+                if references(text):
+                    hits.add("reference")
+                    hits.discard("blocked")
+                if len(hits) == 1:
+                    return next(iter(hits))
         return "generic"
 
     #: One browser trip for every upload slot on the page. Asked one slot at
