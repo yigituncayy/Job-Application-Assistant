@@ -501,6 +501,14 @@ class FieldAgentMixin(FormEngineConstants):
             return prepared
         try:
             options = self._discover_live_options(prepared)
+            if not options and prepared.kind == "combobox":
+                # A LIST THAT HAS JUST APPEARED OPENS EMPTY. Skeeled mounts
+                # its licence-class list when "Yes" is clicked; read at once
+                # it gave no rows, and "Yes" -- the only answer a list-less
+                # control could get -- was typed into it three times. The
+                # same read ~1 s later returned all 16 classes.
+                self.page.wait_for_timeout(900)
+                options = self._discover_live_options(prepared)
         except Exception:
             options = list(prepared.options or [])
         if options and options != list(prepared.options or []):

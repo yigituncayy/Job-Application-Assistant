@@ -305,8 +305,8 @@ class ValidationMixin(FormEngineConstants):
                   return !!(clean(control.value) && clean(opt?.text));
                 }
                 if(clean(control.value||'')) return true;
-                const chosen=control.closest?.('[class*="value-container" i],[class*="valueContainer" i]')
-                  ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i]');
+                const chosen=control.closest?.('[class*="value-container" i],[class*="valueContainer" i],.v-field__input')
+                  ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection');
                 return !!(chosen && clean(chosen.innerText||chosen.textContent||''));
               };
               const ownerOf=el=>{
@@ -763,7 +763,7 @@ class ValidationMixin(FormEngineConstants):
                                 +'[data-testid*="single-value" i],[class*="multi-value" i],'
                                 +'[class*="multiValue" i],[data-testid*="multi-value" i],'
                                 +'[data-selected="true"],[data-state="selected"],'
-                                +'[data-state="checked"]'
+                                +'[data-state="checked"],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection'
                               );
                               const text=clean(selected?.innerText||selected?.textContent||'');
                               if(text){value=text;break;}
@@ -865,8 +865,8 @@ class ValidationMixin(FormEngineConstants):
                           // react-select holds its answer beside the input
                           // (Greenhouse keeps "This field is required." under a
                           // chosen "No" until the submit re-validates).
-                          const chosen=owner?.closest?.('[class*="value-container" i],[class*="valueContainer" i]')
-                            ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i]');
+                          const chosen=owner?.closest?.('[class*="value-container" i],[class*="valueContainer" i],.v-field__input')
+                            ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection');
                           if(chosen && clean(chosen.innerText||chosen.textContent||'')) continue;
                           // A saved row the ATS itself marks broken (Oracle
                           // "Fields to fix: 1") has no control to own the text.

@@ -1649,6 +1649,20 @@ class PhoneNumberMixin(FormEngineConstants):
                       ].filter(Boolean).join(' '));
                       if(/selected[-_ ]?flag|flag[-_ ]?container|selected[-_ ]?country|country[-_ ]?selector|dial[-_ ]?code|\biti\b/i.test(evidence)) return true;
                       if(/\+\s*\d{1,4}\b/.test(evidence)) return true;
+                      // A PICKER NAMED ONLY "CODE". Skeeled (Vuetify) draws the
+                      // "+" as an icon and labels the box "Code*": nothing
+                      // above matched, the number went in as "+905301234566"
+                      // beside its own +90 box. The control's own name says it.
+                      if(el.matches('[role="combobox"],[aria-haspopup]')){
+                        const inner=el.matches('input')?el:el.querySelector('input');
+                        const ids=[el.getAttribute('aria-labelledby'),inner?.getAttribute('aria-labelledby')].filter(Boolean).join(' ').split(/\s+/).filter(Boolean);
+                        const name=clean([
+                          el.getAttribute('aria-label'),inner?.getAttribute('aria-label'),
+                          ...ids.map(id=>document.getElementById(id)?.innerText),
+                          inner?.id?document.querySelector('label[for="'+inner.id+'"]')?.innerText:''
+                        ].filter(Boolean)[0]);
+                        if(/^\+?\s*(country[\s-]*|dial(l?ing)?[\s-]*)?(code|prefix|vorwahl|landesvorwahl|indicatif|prefijo|prefisso|kod|[üu]lke kodu|landcode|landnummer|kengetal|kierunkowy)\s*\*?$/i.test(name)) return true;
+                      }
                     }
                   }
                   return false;

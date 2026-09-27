@@ -590,6 +590,14 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
 
 
     raw = str(answer or "")
+    # THE ROW THAT SAYS THE ANSWER IS THE ANSWER. "A2" read as a CEFR level
+    # matched the first row on that rung, and a driving-licence list
+    # (A, A1, A2, AM, B...) got class A1 for the applicant's A2.
+    exact = normalize_text(raw)
+    if exact:
+        for option in options:
+            if normalize_text(option) == exact:
+                return option
     canonical = canonicalize_answer(raw, options)
 
     if canonical.startswith("bool:"):

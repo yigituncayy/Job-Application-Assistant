@@ -86,7 +86,9 @@ node => {
     + '[class*="MultiValueLabel" i],[data-automation-id="selectedItem"],'
     + '.MuiChip-label,.ant-select-selection-item-content,.select2-selection__choice__display,'
     + '.search-choice > span,.choices__list--multiple .choices__item,.ts-control > .item,'
-    + '.selectize-input > .item,.v-chip__content';
+    + '.selectize-input > .item,.v-chip__content,'
+    // Vuetify v-select multiple without chips: "A1, A2" as plain spans.
+    + '.v-select__selection-text,.v-autocomplete__selection-text,.v-combobox__selection-text';
   const CHIPS = '[class*="multi-value" i],[class*="multiValue" i],.select2-selection__choice,'
     + '[class*="chip" i],[class*="pill" i],[class*="token" i],[class*="tag" i]';
   const REMOVE = 'button,[role="button"],[aria-label*="remove" i],[aria-label*="delete" i],'
@@ -94,7 +96,7 @@ node => {
   const chipText = el => {
     const copy = el.cloneNode(true);
     copy.querySelectorAll(REMOVE).forEach(x => x.remove());
-    return clean(copy.innerText || copy.textContent || '');
+    return clean(copy.innerText || copy.textContent || '').replace(/\s*,\s*$/, '');
   };
   const others = owner => [...owner.querySelectorAll('input:not([type="hidden"]),select,textarea')]
     .filter(el => el !== node).length;
