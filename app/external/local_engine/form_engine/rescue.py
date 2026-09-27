@@ -120,7 +120,7 @@ class FieldRescueMixin(FormEngineConstants):
                 ({beforeTop, beforeKey, profile, signin}) => {
                   profile = profile || {};
                   const cursorNode = beforeKey
-                    ? document.querySelector(`[data-eaa-field="${CSS.escape(beforeKey)}"]`)
+                    ? document.querySelector(`[data-eaa-field="${(window.__eaaEsc||CSS.escape)(beforeKey)}"]`)
                     : null;
                   // Prefer the live element; fall back to the supplied number
                   // translated into the current frame when the node is gone.
@@ -208,7 +208,7 @@ class FieldRescueMixin(FormEngineConstants):
                   };
                   const nearbyText=el=>{
                     if(el.id){
-                      const lab=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                      const lab=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);
                       const text=clean(lab?.innerText||lab?.textContent||'');
                       if(text) return text;
                     }
@@ -461,7 +461,7 @@ class FieldRescueMixin(FormEngineConstants):
                 r"""
                 ({beforeTop, beforeKey, signin}) => {
                   const cursorNode = beforeKey
-                    ? document.querySelector(`[data-eaa-field="${CSS.escape(beforeKey)}"]`)
+                    ? document.querySelector(`[data-eaa-field="${(window.__eaaEsc||CSS.escape)(beforeKey)}"]`)
                     : null;
                   // Prefer the live element; fall back to the supplied number
                   // translated into the current frame when the node is gone.
@@ -550,7 +550,7 @@ class FieldRescueMixin(FormEngineConstants):
                   };
                   const nearbyText=el=>{
                     if(el.id){
-                      const lab=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                      const lab=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);
                       const text=clean(lab?.innerText||lab?.textContent||'');
                       if(text) return text;
                     }
@@ -927,7 +927,7 @@ class FieldRescueMixin(FormEngineConstants):
                   const explicitLabel=el=>{
                     const parts=[];
                     if(el.id){
-                      const lab=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                      const lab=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);
                       if(lab) parts.push(clean(lab.innerText||lab.textContent||''));
                     }
                     const labelled=clean(el.getAttribute('aria-labelledby'));

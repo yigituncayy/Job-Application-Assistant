@@ -8,6 +8,7 @@ from ..config import AppConfig
 from ..database import Database
 from ..debug_capture import DebugCapture
 from ..models import JobContext
+from ..probe.css_escape import ensure_css_escape
 from ..profile import ProfileStore
 from .base import ATSAdapter
 from .generic import GenericAdapter
@@ -30,6 +31,9 @@ def build_adapter(
     config: AppConfig,
     debug: DebugCapture,
 ) -> ATSAdapter:
+    # Before any probe runs on it: the engine escapes selectors with its own
+    # helper, never the page's CSS global (PeopleHR overwrites it).
+    ensure_css_escape(page)
     adapter_type = adapter_type_for(page.url)
     job.ats_name = adapter_type.name
     db.upsert_job(job)

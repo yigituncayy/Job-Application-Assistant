@@ -248,7 +248,7 @@ class WriteRecoveryMixin(FormEngineConstants):
                     const value=String(el.value||'').trim();
                     if(!value) continue;
                     const parts=[];
-                    if(el.id){const l=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);if(l)parts.push(l.innerText||'');}
+                    if(el.id){const l=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);if(l)parts.push(l.innerText||'');}
                     parts.push(el.getAttribute('aria-label')||'',el.getAttribute('placeholder')||'',el.name||'',el.id||'');
                     const wrap=el.closest('label,fieldset,[role=group],[class*=field i],[class*=form-group i],div');
                     if(wrap&&controlCount(wrap)<=1){const l=wrap.querySelector('label,legend,[class*=label i]');if(l)parts.push(l.innerText||'');}
@@ -700,7 +700,7 @@ class WriteRecoveryMixin(FormEngineConstants):
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   let labelled='';
                   if(el.id){
-                    const l=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                    const l=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);
                     if(l) labelled=clean(l.innerText);
                   }
                   if(!labelled && el.closest && el.closest('label'))

@@ -1054,7 +1054,7 @@ class PhoneNumberMixin(FormEngineConstants):
                   const ownLabel=el=>{
                     const parts=[el.getAttribute?.('aria-label')||'',el.name||'',el.id||'',el.placeholder||''];
                     if(el.id){
-                      const lab=document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                      const lab=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);
                       if(lab)parts.unshift(lab.innerText||lab.textContent||'');
                     }
                     const owner=el.closest?.('label,fieldset,[role="group"],[class*="field" i],[class*="form-group" i]');

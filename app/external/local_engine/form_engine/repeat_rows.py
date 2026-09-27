@@ -37,7 +37,7 @@ _REPEAT_ROWS_JS = r"""
     let text = '';
     if (el.id) {
       const root = el.getRootNode?.() || document;
-      text = root.querySelector?.(`label[for="${CSS.escape(el.id)}"]`)?.innerText || '';
+      text = root.querySelector?.(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`)?.innerText || '';
     }
     if (!text) {
       text = el.getAttribute('aria-label') || el.closest('label')?.innerText
@@ -477,7 +477,7 @@ el => {
     let text = '';
     if (c.id) {
       const root = c.getRootNode?.() || document;
-      text = root.querySelector?.(`label[for="${CSS.escape(c.id)}"]`)?.innerText || '';
+      text = root.querySelector?.(`label[for="${(window.__eaaEsc||CSS.escape)(c.id)}"]`)?.innerText || '';
     }
     if (!text) text = c.getAttribute('aria-label') || c.closest('label')?.innerText
       || c.getAttribute('placeholder') || c.getAttribute('name') || '';

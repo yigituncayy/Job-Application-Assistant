@@ -293,7 +293,7 @@
                 if (ownLabel) candidates.push(ownLabel);
                 if (node.id) {
                   try {
-                    const linked = document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+                    const linked = document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`);
                     if (linked) candidates.push(linked);
                   } catch (err) { /* unusable id */ }
                 }
@@ -602,7 +602,7 @@
                   }
                 }
                 if (node.id) {
-                  const direct = document.querySelector(`label[for="${CSS.escape(node.id)}"]`);
+                  const direct = document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`);
                   const directOwn = Boolean(direct) && ownedControlCount(direct) === 0;
                   if (direct && usableLabelText(labelOwnText(direct), directOwn)) return usableLabelText(labelOwnText(direct), directOwn);
                 }
@@ -1029,7 +1029,7 @@
 
               const optionText = control => {
                 if (control.id) {
-                  const label = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
+                  const label = document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(control.id)}"]`);
                   if (label && clean(label.innerText)) return clean(label.innerText);
                 }
                 const own = clean(
@@ -2157,7 +2157,7 @@
                   const carrier = [...(node.parentElement?.parentElement?.children || [])]
                     .find(el => el.tagName === 'INPUT' && norm(el.getAttribute('type')) === 'hidden' && el.name);
                   const owned = carrier
-                    ? document.querySelector(`label[for="${CSS.escape(carrier.name)}"]`) : null;
+                    ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(carrier.name)}"]`) : null;
                   return owned ? clean(owned.textContent) : '';
                 })() : '';
                 const label = labelCarrier

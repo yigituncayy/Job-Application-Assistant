@@ -65,7 +65,7 @@ class ChoiceWriterMixin(FormEngineConstants):
             box = target.bounding_box()
             label_for = target.evaluate(
                 "el => { const l = el.id && document.querySelector("
-                "`label[for=\"${CSS.escape(el.id)}\"]`); if (!l) return null;"
+                "`label[for=\"${(window.__eaaEsc||CSS.escape)(el.id)}\"]`); if (!l) return null;"
                 " const r = l.getBoundingClientRect(); return r.width > 8 && r.height > 4"
                 " ? {h: r.height} : null; }"
             )
@@ -104,7 +104,7 @@ class ChoiceWriterMixin(FormEngineConstants):
                     .normalize('NFKD').replace(/[̀-ͯ]/g, '');
                   const YES = ['yes','evet','ja','oui','si','sim','true','tak','ano','da'];
                   const NO  = ['no','hayir','nein','nee','non','nao','false','nie','nej'];
-                  const node = document.querySelector(`[data-eaa-field="${CSS.escape(key)}"]`);
+                  const node = document.querySelector(`[data-eaa-field="${(window.__eaaEsc||CSS.escape)(key)}"]`);
                   const wrap = node?.parentElement;
                   if (!wrap) return '';
                   const words = el => [el.getAttribute('data-option'), el.getAttribute('aria-label'),
@@ -157,7 +157,7 @@ class ChoiceWriterMixin(FormEngineConstants):
                     () => requestAnimationFrame(() => done()), 70
                   ));
                   const node = document.querySelector(
-                    `[data-eaa-field="${CSS.escape(key)}"]`
+                    `[data-eaa-field="${(window.__eaaEsc||CSS.escape)(key)}"]`
                   );
                   if (!node) return {ok:false, why:'no-node'};
                   const state = () => node.matches('input')
@@ -179,7 +179,7 @@ class ChoiceWriterMixin(FormEngineConstants):
 
                   // 1. The control's own label.
                   const own = (node.id
-                    ? document.querySelector(`label[for="${CSS.escape(node.id)}"]`)
+                    ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`)
                     : null) || node.closest('label');
                   if (tryClick(own)) {
                     await settle();
@@ -308,7 +308,7 @@ class ChoiceWriterMixin(FormEngineConstants):
               // renders <spl-radio value="1"> that READS "Yes".
               const NS = window.__EAA;
               const controls = NS.deepQueryAll(
-                `[data-eaa-radio-group="${CSS.escape(key)}"],[data-eaa-choice-group="${CSS.escape(key)}"]`
+                `[data-eaa-radio-group="${(window.__eaaEsc||CSS.escape)(key)}"],[data-eaa-choice-group="${(window.__eaaEsc||CSS.escape)(key)}"]`
               );
               // Radix/shadcn: the answer is a <button role=radio> and the
               // unlabeled hidden native radio beside it only posts the value
@@ -324,7 +324,7 @@ class ChoiceWriterMixin(FormEngineConstants):
               const optionText = control => {
                 if (control.id) {
                   const root = control.getRootNode?.() || document;
-                  const label = root.querySelector?.(`label[for="${CSS.escape(control.id)}"]`);
+                  const label = root.querySelector?.(`label[for="${(window.__eaaEsc||CSS.escape)(control.id)}"]`);
                   if (label) return clean(label.innerText);
                 }
                 const own = clean(control.getAttribute('aria-label'))
@@ -353,7 +353,7 @@ class ChoiceWriterMixin(FormEngineConstants):
               const customChoice = chosen.hasAttribute('data-eaa-choice-group');
               const chosenRoot = chosen.getRootNode?.() || document;
               const clickable = (chosen.id
-                ? chosenRoot.querySelector?.(`label[for="${CSS.escape(chosen.id)}"]`)
+                ? chosenRoot.querySelector?.(`label[for="${(window.__eaaEsc||CSS.escape)(chosen.id)}"]`)
                 : null) || NS.closestDeep(chosen, 'label') || chosen;
               clickable.click();
               if (chosen.matches('input[type="radio"]') && !chosen.checked) {
@@ -411,7 +411,7 @@ class ChoiceWriterMixin(FormEngineConstants):
               const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
               const wantedSet = new Set(wanted.map(norm));
-              const stamped = [...document.querySelectorAll(`[data-eaa-checkbox-group="${CSS.escape(key)}"]`)];
+              const stamped = [...document.querySelectorAll(`[data-eaa-checkbox-group="${(window.__eaaEsc||CSS.escape)(key)}"]`)];
               // Radix/shadcn bubble input: the <button role=checkbox> beside
               // the unlabeled hidden input is the option (see _fill_radio).
               const twinOf = control => {
@@ -424,7 +424,7 @@ class ChoiceWriterMixin(FormEngineConstants):
               };
               const optionText = control => {
                 if (control.id) {
-                  const label = document.querySelector(`label[for="${CSS.escape(control.id)}"]`);
+                  const label = document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(control.id)}"]`);
                   if (label) return clean(label.innerText);
                 }
                 const own = clean(control.getAttribute('aria-label') || control.closest('label')?.innerText);
@@ -468,7 +468,7 @@ class ChoiceWriterMixin(FormEngineConstants):
                   continue;
                 }
                 if (checked !== want) {
-                  const clickable = (control.id ? document.querySelector(`label[for="${CSS.escape(control.id)}"]`) : null)
+                  const clickable = (control.id ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(control.id)}"]`) : null)
                     || control.closest('label') || control;
                   clickable.click();
                   const after = control.matches('input') ? Boolean(control.checked) : control.getAttribute('aria-checked') === 'true';

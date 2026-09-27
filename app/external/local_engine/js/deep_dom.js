@@ -176,7 +176,7 @@
     const root = el.getRootNode ? el.getRootNode() : document;
     if (el.id && root && root.querySelector) {
       try {
-        const lab = root.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+        const lab = root.querySelector('label[for="' + (window.__eaaEsc||CSS.escape)(el.id) + '"]');
         if (lab) parts.push(lab.innerText || lab.textContent);
       } catch (_) { /* CSS.escape rejects some exotic ids */ }
     }
