@@ -402,6 +402,12 @@ class ConsentMixin(FormEngineConstants):
                         const node=stateNode||target;
                         const native=(node?.matches?.('input[type="checkbox"]') ? node : null)
                           || wrapper?.querySelector?.('input[type="checkbox"]');
+                        // The box's own state decides. SQUAD's label holds
+                        // span.checkboxMark / span.checkboxText: each read as
+                        // an unticked "checkbox" by class, its click on the
+                        // label UNticked the real input, the setter re-ticked
+                        // it behind React's back -- two clicks every step.
+                        if(native && native.checked) return false;
                         const stateful=!!native
                           || node?.getAttribute?.('role')==='checkbox'
                           || node?.hasAttribute?.('aria-checked')
