@@ -831,6 +831,18 @@ def suggest_answer(
                 else ", 4-8 sentences. A bare 'Yes' is not an answer here."
             )
         )
+        if any(marker in _fold(label) for marker in YEARS_QUESTION_MARKERS):
+            # LinkedIn asks "How many years of commercial experience do you
+            # have with Linux?" in a paragraph box. Rule 3 alone made the
+            # model reply "3", which a paragraph box rejects, and the run
+            # stopped to ask the applicant. The box wants both.
+            parts.append(
+                "This asks HOW MANY YEARS in a paragraph box: open with the "
+                "number in a full sentence (\"I have 3 years of commercial "
+                "experience with ...\"), the figure from the FACTS per rule 3, "
+                "then 3-5 sentences on where and how - the systems, the "
+                "tasks, the outcomes."
+            )
     user_prompt = "\n".join(parts)
 
     providers = _ordered_providers(open_ended)
@@ -897,7 +909,9 @@ def suggest_answer(
         marker in _fold(label)
         for marker in YEARS_QUESTION_MARKERS
     )
-    if numeric_question:
+    # A paragraph box keeps its paragraph: reducing "I have 3 years ..."
+    # to "3" would undo exactly what the box asked for.
+    if numeric_question and not open_ended:
         found = re.findall(r"\d+(?:[.,]\d+)?", answer)
         if not found:
             return ""
