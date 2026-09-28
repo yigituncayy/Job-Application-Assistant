@@ -28,21 +28,43 @@ from .common import _format_history_date_for_field
 from .constants import FormEngineConstants
 
 
-_REPEAT_ROWS_JS = r"""
-() => {
-  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
-  const all = sel => (window.__EAA && window.__EAA.deepQueryAll)
-    ? window.__EAA.deepQueryAll(sel) : [...document.querySelectorAll(sel)];
-  const labelOf = el => {
+#: What a control in a history row calls itself. One copy for both the
+#: sibling-row map and the single-editor reader: the editor's own copy still
+#: read Breezy's date placeholder "Company", filed the education editor as
+#: employment, and wrote NORTHWIND's dates and duties into it.
+_CONTROL_NAME_JS = r"""
+  const controlName = el => {
+    const tidy = v => String(v || '').replace(/\s+/g, ' ').trim();
     let text = '';
     if (el.id) {
       const root = el.getRootNode?.() || document;
       text = root.querySelector?.(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`)?.innerText || '';
     }
+    // A date input never paints its placeholder (Breezy: "Company" on both
+    // dates of an EDUCATION row). Its name is the caption right before it.
+    const dateLike = /^(date|datetime-local|month|week|time)$/i.test(el.getAttribute('type') || '');
+    if (!text && dateLike) {
+      const prev = el.previousElementSibling;
+      const said = tidy(prev?.innerText);
+      if (said && said.length <= 40 && !prev.querySelector?.('input,select,textarea')) text = said;
+    }
     if (!text) {
       text = el.getAttribute('aria-label') || el.closest('label')?.innerText
-        || el.getAttribute('placeholder') || el.getAttribute('name') || '';
+        || (dateLike ? '' : el.getAttribute('placeholder')) || el.getAttribute('name') || '';
     }
+    return tidy(text);
+  };
+"""
+
+
+_REPEAT_ROWS_JS = r"""
+() => {
+  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+""" + _CONTROL_NAME_JS + r"""
+  const all = sel => (window.__EAA && window.__EAA.deepQueryAll)
+    ? window.__EAA.deepQueryAll(sel) : [...document.querySelectorAll(sel)];
+  const labelOf = el => {
+    const text = controlName(el);
     return clean(text).toLowerCase().replace(/[0-9#*:_\[\]().-]+/g, ' ').replace(/\s+/g, ' ').trim();
   };
   const controlsIn = box => [...box.querySelectorAll('[data-eaa-field]')];
@@ -374,8 +396,59 @@ class RepeatRowsMixin(FormEngineConstants):
                 return choice
         return None
 
-    def _repeat_row_answer(self, field: DetectedField) -> tuple[str, str] | None:
-        """("answer", value), ("blank", "") for a row past the record, or None."""
+    def _drop_surplus_history_row(self, field: DetectedField) -> bool:
+        """Delete a FILLED row the profile has no record for, with its own Delete.
+
+        A CV parser builds rows from whatever it misread: Breezy made a second
+        Education row out of the NORTHWIND job ("Research Office CRM -- gradu...").
+        No record answers it, so it was either left as the parser's junk or,
+        being required, handed to the model. The applicant deletes it; so do
+        we. An empty surplus row is left alone, and a row without exactly one
+        Delete control of its own is never guessed at.
+        """
+        if not field.key:
+            return False
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return False
+            verdict = str(target.evaluate(_SURPLUS_ROW_JS) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_drop_surplus_history_row.mark")
+            return False
+        if verdict != "marked":
+            return False
+        button = self._scope.locator('[data-eaa-row-delete="1"]').first
+
+        def accept(dialog) -> None:
+            try:
+                dialog.accept()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_drop_surplus_history_row.dialog")
+
+        # "Are you sure?" confirm(): Playwright dismisses dialogs by default,
+        # which would answer Cancel.
+        self.page.once("dialog", accept)
+        try:
+            button.click(timeout=1500)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_drop_surplus_history_row.click")
+            try:
+                self.page.remove_listener("dialog", accept)
+            except Exception:  # noqa: BLE001
+                pass
+            return False
+        self.page.wait_for_timeout(450)
+        print(f"      [ROW] {field.label[:60]}: profilde karşılığı olmayan dolu satır silindi")
+        obs.event("history.surplus_row_deleted", label=str(field.label or "")[:120])
+        self._invalidate_dom_generation("surplus history row deleted")
+        self._repeat_row_cache = None
+        return True
+
+    def _repeat_row_answer(
+        self, field: DetectedField, observe_only: bool = False,
+    ) -> tuple[str, str] | None:
+        """("answer", v), ("blank", "") when the record is silent, ("surplus", "") past the last record, or None."""
         info = self._repeat_row_map().get(str(field.key or ""))
         editor = False
         # Sibling boxes that name no record (Oracle's Start Date / End Date
@@ -406,8 +479,13 @@ class RepeatRowsMixin(FormEngineConstants):
         else:
             row = int(info.get("row") or 0)
         if row >= len(records):
-            return ("blank", "")
+            # Past the last record: a sibling row is surplus (the caller may
+            # delete it); an open editor simply has nothing left to enter.
+            return ("blank" if editor else "surplus", "")
         if kind == "language":
+            if observe_only:
+                # Reading a language row may open or type into its list.
+                return None
             language, level, cefr = records[row]
             if role == "language":
                 options = list(field.options or [])
@@ -470,19 +548,42 @@ class RepeatRowsMixin(FormEngineConstants):
         return ("answer", value)
 
 
+_SURPLUS_ROW_JS = r"""
+el => {
+  const DELETE = /^(delete|remove|delete (entry|row|item)|remove (entry|row|item)|sil|kaldir|kaldır|loschen|löschen|entfernen|verwijderen|supprimer|eliminar|borrar|rimuovi|elimina|excluir|remover|usun|usuń|odstranit|poista|slett|ta bort|fjern)$/i;
+  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+  document.querySelectorAll('[data-eaa-row-delete]').forEach(n => n.removeAttribute('data-eaa-row-delete'));
+  let node = el;
+  for (let depth = 0; depth < 10 && node && node.parentElement; depth += 1) {
+    const parent = node.parentElement;
+    const peers = [...parent.children].filter(c => c.tagName === node.tagName && c.querySelector('[data-eaa-field]'));
+    if (peers.length >= 2 && peers.includes(node)) {
+      const filled = [...node.querySelectorAll(
+        'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]),textarea'
+      )].some(i => clean(i.value));
+      if (!filled) return 'empty';
+      const controls = [...node.querySelectorAll('a,button,[role=button]')].filter(b => {
+        const said = clean(b.innerText || b.getAttribute('aria-label') || b.getAttribute('title'));
+        if (said) return DELETE.test(said);
+        const look = `${b.className || ''} ${b.querySelector('i,svg,span')?.getAttribute('class') || ''}`;
+        return /trash|delete|remove/i.test(look);
+      });
+      if (controls.length !== 1) return 'no-delete';
+      controls[0].setAttribute('data-eaa-row-delete', '1');
+      return 'marked';
+    }
+    node = parent;
+  }
+  return 'no-row';
+}
+"""
+
+
 _EDITOR_JS = r"""
 el => {
   const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
-  const labelOf = c => {
-    let text = '';
-    if (c.id) {
-      const root = c.getRootNode?.() || document;
-      text = root.querySelector?.(`label[for="${(window.__eaaEsc||CSS.escape)(c.id)}"]`)?.innerText || '';
-    }
-    if (!text) text = c.getAttribute('aria-label') || c.closest('label')?.innerText
-      || c.getAttribute('placeholder') || c.getAttribute('name') || '';
-    return clean(text).toLowerCase();
-  };
+""" + _CONTROL_NAME_JS + r"""
+  const labelOf = c => controlName(c).toLowerCase();
   let box = el.parentElement;
   for (let depth = 0; box && depth < 14; depth += 1, box = box.parentElement) {
     const controls = [...box.querySelectorAll('[data-eaa-field]')];

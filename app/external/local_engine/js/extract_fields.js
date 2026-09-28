@@ -665,8 +665,17 @@
                   if (peers.length === 1 && peers[0] === node && question) return question;
                 }
                 if (explicitName) return explicitName;
-                const placeholderName = usableLabelText(node.getAttribute('placeholder'));
-                if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities)$/i.test(placeholderName)) {
+                // A date input never paints its placeholder: Breezy's Start/End
+                // date boxes carry placeholder="Company", and read as a name it
+                // made both dates "Company" -- the row turned into employment
+                // and NORTHWIND was typed into a school's calendar. The visible
+                // caption above names it. Education atoms name their box the
+                // same way the history atoms do; the section caption
+                // ("Education *") otherwise named School, Field of Study and
+                // Summary alike.
+                const paintsPlaceholder = !/^(date|datetime-local|month|week|time)$/i.test(String(node.getAttribute('type') || ''));
+                const placeholderName = paintsPlaceholder ? usableLabelText(node.getAttribute('placeholder')) : '';
+                if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities|school(?: name)?|institution|university|college|field of study|major|degree|discipline|summary)$/i.test(placeholderName)) {
                   return placeholderName;
                 }
 
