@@ -67,6 +67,21 @@ def classify_intent(
     return intent
 
 
+_READ_ACK_RX = re.compile(
+    r"^(?:yes,?\s+)?(?:i\s+(?:have\s+)?(?:read\s+and\s+(?:understood|understand|accept(?:ed)?|agree)"
+    r"|read\s*(?:&|and)\s*understood|acknowledge(?:\s+(?:this|the\s+above))?|understand(?:\s+(?:this|the\s+above))?)"
+    r"|read\s+and\s+understood|gelesen\s+und\s+verstanden|ich\s+habe\s+(?:es\s+)?gelesen\s+und\s+verstanden"
+    r"|gelezen\s+en\s+begrepen|lu\s+et\s+compris|j\s*ai\s+lu\s+et\s+compris|leido\s+y\s+entendido"
+    r"|letto\s+e\s+compreso|lido\s+e\s+compreendido|okudum(?:\s+ve)?\s+anladim|okudum\s+anladim)"
+    r"\s*[.!]?$"
+)
+
+
+def _is_read_acknowledgement(own: str) -> bool:
+    """The label is only "I read and understood" (any language), nothing else."""
+    return bool(_READ_ACK_RX.match(normalize_text(own).replace("*", "").strip()))
+
+
 @lru_cache(maxsize=8192)
 def _consent_intent(text: str) -> str:
     """Which consent a sentence asks for, or ""."""
@@ -429,6 +444,8 @@ def _classify_intent(
     # not an explicit label: it says nothing that could be borrowed FROM, and
     # the guard was keeping the UKG disability dropdown at UNKNOWN.
     if len(own) >= 24 and not label_is_chooser_furniture:
+        if _is_read_acknowledgement(own):
+            return "APPLICATION_PRIVACY_CONSENT"
         # A consent notice is long by nature, and its own words say which
         # consent it is. Read from the label only, like the lexicon below --
         # which otherwise found "email" in Fielmann's notice ("by post or
@@ -470,6 +487,17 @@ def _classify_intent(
         "country of residence below", "please specify your country", "other country",
     )):
         return "RESIDENCE_COUNTRY_DETAIL"
+
+    # "I READ AND UNDERSTOOD" IS THE QUESTION, NOT THE NOTICE ABOVE IT.
+    #
+    # Telespazio (Breezy) prints its screening rules -- "All applicants must be
+    # legally authorized to work in the Netherlands", degree check, good
+    # conduct -- and asks only "I read and understood * Yes / No". Read with
+    # that context the legal reader made it a right-to-work claim and ticked
+    # No: the applicant declared he had NOT read the rules. The label is an
+    # acknowledgement; its answer is the affirmative, which claims no status.
+    if _is_read_acknowledgement(own):
+        return "APPLICATION_PRIVACY_CONSENT"
 
     # Same order as the own-label pass: a sentence that names a citizenship
     # requirement is answered from the applicant's passport, never from the

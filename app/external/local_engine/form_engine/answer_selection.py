@@ -430,6 +430,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         row_answer = engine._repeat_row_answer(field)
         if row_answer is not None:
             verdict, row_value = row_answer
+            if verdict == "surplus":
+                if engine._drop_surplus_history_row(field):
+                    return None
+                verdict = "blank"
             if verdict == "blank" and not field.required:
                 ignored_optional.add(field.fingerprint)
                 engine._mark_deliberate_blank(field)

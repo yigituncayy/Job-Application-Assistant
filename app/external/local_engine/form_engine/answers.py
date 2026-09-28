@@ -163,6 +163,27 @@ class AnswerSelectionMixin(FormEngineConstants):
             wanted = str(self._deterministic_profile_answer(field) or "")
             shown = re.sub(r"\s+", " ", str(field.value or "")).strip()
             return bool(wanted) and shown != re.sub(r"\s+", " ", wanted).strip()
+        # A HISTORY ROW IS THE RECORD'S, WHOEVER FILLED IT. A CV parser (or a
+        # draft the site restored) leaves "Anadolu University | 2020 - 2025"
+        # in School, a date in Field of Study, a job in an education row.
+        # Filled read as answered, so nothing was ever corrected. The row's
+        # record decides: a differing box is rewritten, a surplus row goes
+        # back to the writer (which deletes it).
+        if field.kind not in {"select", "combobox", "radio", "checkbox"}:
+            try:
+                row_answer = self._repeat_row_answer(field, observe_only=True)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_should_correct_prefilled.row")
+                row_answer = None
+            if row_answer is not None:
+                verdict, wanted_row = row_answer
+                if verdict == "surplus":
+                    return True
+                if verdict == "answer" and wanted_row:
+                    return not self._value_matches_expected(
+                        field, str(field.value or ""), str(wanted_row)
+                    )
+                return False
         # A LEVEL THE WIDGET MOUNTED WITH IS NOT A LEVEL ANYONE CHOSE.
         # PeopleForce's language row arrives on its first rung, "Beginner
         # (A1)"; read as answered, a C1 English went in as A1.
