@@ -424,6 +424,12 @@ class GenericAdapter(ATSAdapter):
                       const rx = k => new RegExp('^(?:' + words[k] + ')$', 'i');
                       document.querySelectorAll('[data-eaa-fast-post-action]')
                         .forEach(el=>el.removeAttribute('data-eaa-fast-post-action'));
+                      // The caption stamp belongs to ONE step. Workday reuses
+                      // the same footer element for "Save and Continue" and
+                      // then for "Submit"; a stamp that outlives the caption
+                      // renames the final send.
+                      document.querySelectorAll('[data-eaa-action-label]')
+                        .forEach(el=>el.removeAttribute('data-eaa-action-label'));
                       const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                       const visible=el=>{
                         if(!el) return false;
@@ -739,9 +745,19 @@ class GenericAdapter(ATSAdapter):
         # the FINAL submit: every intermediate "Weiter" ran the post-submit
         # validation loop and the 24 s confirmation wait. aria-label speaks
         # only for a control that has no caption (icon buttons).
+        # A STAMP FROM AN EARLIER STEP IS NOT THIS BUTTON'S NAME.
+        #
+        # Workday is one page: the footer button ELEMENT survives every step
+        # and only its caption changes. The stamp left on it by step 3
+        # ("Save and Continue") was still there on the Review step, so the
+        # final "Submit" was read as an ordinary Next: `submit_like` stayed
+        # false, the pre-flight gate and the --watch stop never ran, and a
+        # live application was sent during a test.
+        #
+        # The stamp exists for the opposite case (a shadow-DOM button whose
+        # caption no reader downstream can see), so it answers only when the
+        # control has no caption of its own.
         stamped = read(lambda: locator.get_attribute("data-eaa-action-label"))
-        if stamped:
-            return unecho(stamped)
         caption = read(lambda: locator.inner_text(timeout=1_000)) or read(
             lambda: locator.get_attribute("value")
         ) or read(
@@ -751,4 +767,6 @@ class GenericAdapter(ATSAdapter):
             )
         )
         # "NEXT Next" -- a caption and its screen-reader copy -- is one word.
-        return unecho(caption or read(lambda: locator.get_attribute("aria-label")))
+        return unecho(
+            caption or stamped or read(lambda: locator.get_attribute("aria-label"))
+        )
