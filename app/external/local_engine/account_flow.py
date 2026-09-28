@@ -153,6 +153,22 @@ class AccountFlowManager:
         r"^\s*mit e-?mail (?:fortfahren|registrieren)\s*$",
     )
 
+    #: THE E-MAIL BOX IS BEHIND A BUTTON on a provider wall: Workday's first
+    #: screen offers Google, LinkedIn and "Sign in with email", and nothing to
+    #: type into until the third one is pressed. Only the anchored
+    #: "<verb> with e-mail" shapes belong here -- a bare "Continue" is a
+    #: different button and pressing one at random is how a form gets sent.
+    EMAIL_REVEAL_PATTERNS = (
+        r"^\s*(?:continue|proceed|sign ?up|sign ?in|log ?in|register)\s+with\s+e-?mail\s*$",
+        r"^\s*(?:mit|per)\s+e-?mail\s+(?:fortfahren|anmelden|registrieren|weiter)\s*$",
+        r"^\s*e-?mail\s+ile\s+(?:devam|kay[iı]t|giri[sş])\s*$",
+        r"^\s*continuer\s+avec\s+(?:un\s+)?e-?mail\s*$",
+        r"^\s*continuar\s+con\s+(?:el\s+)?(?:correo|e-?mail)\b.*$",
+        r"^\s*doorgaan\s+met\s+e-?mail\s*$",
+        r"^\s*continua\s+con\s+(?:l\x27)?e-?mail\s*$",
+        r"^\s*e-?posta\s+ile\s+(?:devam|giri[sş]|kay[iı]t)\b.*$",
+    )
+
     LOGIN_PATTERNS = (
         r"^sign in$", r"^log in$", r"^login$", r"anmelden", r"einloggen",
         r"se connecter", r"accedi", r"iniciar sesion", r"iniciar sesión", r"inloggen",
@@ -328,8 +344,35 @@ class AccountFlowManager:
             "already a registered user", "anmelden",
         ))
 
+    def _page_is_auth_wall(self) -> bool:
+        """Ask the shared owner of the rule what this surface is.
+
+        `ats.flow.state.is_account_wall` already knows the modern shape:
+        provider buttons, account words and no application on the page. It is
+        imported here rather than copied -- the flow state and the supervisor
+        veto read the same function.
+        """
+        from .ats.flow.state import is_account_wall
+        from .probe.surface import mixed_application_surface
+
+        try:
+            census = control_census(self.page)
+            mixed = mixed_application_surface(self.page)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_page_is_auth_wall")
+            return False
+        return is_account_wall(census, str(self.page.url or ""), bool(mixed))
+
     def _looks_like_account_gate(self) -> bool:
         if self._registration_form_visible() or self._login_form_visible():
+            return True
+        # A WALL CAN OFFER NEITHER GUEST NOR REGISTER AND STILL BE A WALL.
+        # Workday's first screen is three buttons -- Sign in with Google,
+        # with LinkedIn, with email -- and "Create Account" only exists one
+        # step behind the third one. With no password box and no create link
+        # to find, this returned False, the gate declined the page, and the
+        # run died at "giriş aksiyonu bulunamadı" with the way in on screen.
+        if self._page_is_auth_wall():
             return True
         guest = find_clickable(self.page, self.GUEST_PATTERNS)
         create = find_clickable(self.page, self.CREATE_PATTERNS)
@@ -388,6 +431,23 @@ class AccountFlowManager:
     #: the mailed one-time code in <input type="password" name="passcode">, and
     #: the stored password went into it ("Sansisalvo", cut at maxlength=10):
     #: the code was never read and the run stopped for a human.
+    #: THE E-MAIL BOX, WHATEVER THE PAGE CALLS IT. Workday writes it as
+    #: `<input type="text" data-automation-id="email" autocomplete="email">`:
+    #: no name, no id with "email" in it, not type=email -- so every selector
+    #: here missed it, Sign In was pressed with an empty box and the run read
+    #: the refusal as "this applicant has no account".
+    EMAIL_INPUTS = (
+        'input[type="email"]',
+        'input[autocomplete="email"]',
+        'input[autocomplete="username"]',
+        'input[name*="email" i]',
+        'input[id*="email" i]',
+        'input[data-automation-id*="email" i]',
+        'input[aria-label*="email" i]',
+        'input[aria-label*="e-mail" i]',
+        'input[placeholder*="email" i]',
+    )
+
     ACCOUNT_PASSWORD_INPUT = (
         'input[type="password"]:not([autocomplete="one-time-code"])'
         ':not([name*="passcode" i]):not([id*="passcode" i])'
@@ -396,6 +456,21 @@ class AccountFlowManager:
         ':not([name*="verification" i]):not([id*="verification" i])'
     )
 
+    @staticmethod
+    def _is_real_box(loc) -> bool:
+        """A control a human could actually type in.
+
+        Workday hides a honeypot on both account forms -- `name="website"`,
+        1px by 0.01px, labelled "This input is for robots only" -- and
+        Playwright calls it visible because it has a box at all. Anything a
+        person cannot hit is not a field here.
+        """
+        try:
+            box = loc.bounding_box(timeout=1_500)
+        except Exception:
+            return False
+        return bool(box) and float(box.get("width") or 0) >= 8 and float(box.get("height") or 0) >= 8
+
     def _fill_first(self, selectors: tuple[str, ...], value: str) -> bool:
         if not value:
             return False
@@ -403,6 +478,8 @@ class AccountFlowManager:
             try:
                 loc = self.page.locator(selector).first
                 if not loc.count() or not loc.is_visible() or not loc.is_enabled():
+                    continue
+                if not self._is_real_box(loc):
                     continue
                 current = ""
                 try:
@@ -426,6 +503,8 @@ class AccountFlowManager:
                 loc = locs.nth(index)
                 try:
                     if not loc.is_visible() or not loc.is_enabled():
+                        continue
+                    if not self._is_real_box(loc):
                         continue
                     current = ""
                     try:
@@ -1163,11 +1242,7 @@ class AccountFlowManager:
         personal = self.profile.personal
         email = str(credentials.get("email") or "").strip()
         password = str(credentials.get("password") or "")
-        self._fill_all(
-            'input[type="email"], input[name*="email" i], input[id*="email" i], '
-            'input[autocomplete="username"]',
-            email, max_items=6,
-        )
+        self._fill_all(", ".join(self.EMAIL_INPUTS), email, max_items=6)
         self._fill_all(self.ACCOUNT_PASSWORD_INPUT, password, max_items=4)
         self._fill_first((
             'input[name*="first" i]', 'input[id*="first" i]', 'input[autocomplete="given-name"]'
@@ -1578,11 +1653,16 @@ class AccountFlowManager:
         email = str(email or "").strip()
         if not email:
             return False
-        if not self._fill_first((
-            'input[type="email"]', 'input[name*="email" i]',
-            'input[id*="email" i]', 'input[autocomplete="username"]',
-        ), email):
-            return False
+        if not self._fill_first(self.EMAIL_INPUTS, email):
+            if not self._reveal_email_step():
+                return False
+            if not self._fill_first(self.EMAIL_INPUTS, email):
+                return False
+        # The step behind the button can BE the password form (Workday shows
+        # e-mail + password + Sign In at once). There is nothing to press
+        # here then: the caller answers the form that is now on screen.
+        if self._login_form_visible() or self._registration_form_visible():
+            return True
         proceed = find_clickable(self.page, self.EMAIL_CONTINUE_PATTERNS)
         if proceed is None:
             return False
@@ -1602,6 +1682,25 @@ class AccountFlowManager:
         if self._verification_step_visible():
             self._clear_verification_step(pressed_at)
         return True
+
+    def _reveal_email_step(self) -> bool:
+        """Press the wall's own "... with e-mail" and wait for the box."""
+        button = find_clickable(self.page, self.EMAIL_REVEAL_PATTERNS)
+        if button is None:
+            return False
+        print("      -> hesap kapısı: e-posta ile devam düğmesi açılıyor")
+        obs.event("account.email_step_revealed", url=str(self.page.url)[:200])
+        safe_click(button, timeout=5_000)
+        for _ in range(12):
+            self.page.wait_for_timeout(250)
+            for selector in self.EMAIL_INPUTS:
+                try:
+                    loc = self.page.locator(selector).first
+                    if loc.count() and loc.is_visible() and self._is_real_box(loc):
+                        return True
+                except Exception:
+                    continue
+        return False
 
     def _open_registration_form(
         self, credentials: dict[str, str], click_and_wait: Callable | None = None
@@ -1653,13 +1752,7 @@ class AccountFlowManager:
         if not email or not password:
             return False
 
-        self._fill_first(
-            (
-                'input[type="email"]', 'input[name*="email" i]',
-                'input[autocomplete="username"]',
-            ),
-            email,
-        )
+        self._fill_first(self.EMAIL_INPUTS, email)
         self._fill_first((self.ACCOUNT_PASSWORD_INPUT,), password)
         login = find_clickable(self.page, self.LOGIN_PATTERNS)
         if login is None:
