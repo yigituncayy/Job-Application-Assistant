@@ -43,6 +43,8 @@ from .evidence import evidence, normalized
 # Text folding
 # --------------------------------------------------------------------------
 
+_APOSTROPHE = re.compile(r"['‘’ʼ`]")
+
 _I_MAP = str.maketrans({"ı": "i", "İ": "i", "I": "i", "i": "i"})
 
 
@@ -53,6 +55,12 @@ def fold(text: str) -> str:
     lowered = str(text).translate(_I_MAP).casefold()
     decomposed = unicodedata.normalize("NFKD", lowered)
     stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    # Contractions are written four ways -- don't, don’t, don`t, dont -- and a
+    # vocabulary can only spell one of them. A rejection reading "we don't see
+    # a strong match" went uncaught against the needle "dont see a strong
+    # match", so the apostrophe is removed on both sides instead of being
+    # guessed. Every needle in this module is therefore written without one.
+    stripped = _APOSTROPHE.sub("", stripped)
     return re.sub(r"\s+", " ", stripped)
 
 
@@ -168,6 +176,28 @@ REJECTION_HINTS = (
     "maalesef", "leider", "helaas",
 )
 
+#: Regret, in the languages this mailbox receives. On its own each of these
+#: is only a tone; paired with "nothing is asked of you" it is the whole of a
+#: polite rejection, which is how nearly every firm writes one.
+REGRET_WORDS = (
+    "unfortunately", "we regret", "regretfully", "sorry to inform",
+    "sorry to tell you", "do not have good news", "no good news",
+    "not able to offer", "unable to offer", "unable to move forward",
+    "unable to proceed", "will not be progressing", "not progressing",
+    "not a strong match", "not a match", "no strong match", "not the right fit",
+    # Negated forms, spelled out: "strong match" alone is also how a firm
+    # says yes, so only the explicit negative belongs in a regret list.
+    "dont see a strong match", "do not see a strong match",
+    "dont see a match", "do not see a match", "not seeing a match",
+    "dont have a match", "do not have a suitable",
+    "not a fit for", "other applicants", "more suitable candidates",
+    "selection process has revealed", "decided to move forward with",
+    "leider", "bedauern", "bedauerlicherweise", "keine guten nachrichten",
+    "nicht beruck", "muessen wir ihnen", "mussen wir ihnen",
+    "helaas", "spijt", "geen goed nieuws",
+    "maalesef", "ne yazik ki", "uzgunuz", "teessufle",
+)
+
 REJECTION_SUBJECT_WORDS = (
     "application update", "update on your application", "regarding your application",
     "thank you for your interest",
@@ -182,7 +212,7 @@ ACKNOWLEDGE_WORDS = (
     "we hebben je sollicitatie ontvangen", "bedankt voor je sollicitatie",
     "basvurunuz alinmistir", "basvurunuz alindi", "basvurunuz icin tesekkur",
     "acknowledge receipt of your application", "eingangsbestatigung ihrer bewerbung",
-    "degerlendirme asamasinda", "we received your application", "we've received your application",
+    "degerlendirme asamasinda", "we received your application", "weve received your application",
     "deine bewerbung ist bei uns eingegangen", "dank fur deine bewerbung",
     "submit your application", "wir melden uns", "we will be in touch",
     "basvurunuz kabul edildi", "we will contact you",
@@ -270,6 +300,10 @@ JOB_WORDS = (
     "recruiter", "recruitment", "resume", "cv", "curriculum vitae",
     "interview", "career", "employment", "hiring manager", "talent",
     "shortlist", "onboarding", "offer of employment", "job description",
+    # Later stages of a hiring process name the stage, not the application:
+    # a background-check request never says "application".
+    "background check", "reference check", "work history", "references",
+    "assessment", "screening", "probation", "start date", "notice period",
     "bewerbung", "bewerber", "stelle", "stellenangebot", "lebenslauf",
     "vorstellungsgesprach", "personalabteilung", "karriere", "einstellung",
     "sollicitatie", "sollicitant", "vacature", "kandidaat", "werving",
@@ -438,6 +472,64 @@ def _company_guess(mail: MailMessage) -> str:
     return (parts[0] if parts else "").replace("-", " ").title()[:60]
 
 
+#: Words that name a credential rather than describe a task. Kept separate
+#: from ACTION_WORDS on purpose: "verify" alone also appears in "please verify
+#: your work history", which IS a task.
+_CREDENTIAL_WORDS = (
+    "verification code", "confirmation code", "registration code",
+    "security code", "access code", "one-time code", "one time code",
+    "one-time password", "otp", "verify your account", "verify your email",
+    "confirm your identity", "identity verification", "verify your identity",
+    "confirm your account", "account verification", "email verification",
+    "verify your candidate account", "confirm your email address",
+    "activate your account", "account activation", "reset your password",
+    "password reset", "forgot your password", "set your password",
+    "bestatigungscode", "verifizierungscode", "sicherheitscode",
+    "passwort zurucksetzen", "konto bestatigen", "e-mail bestatigen",
+    "verificatiecode", "bevestigingscode", "wachtwoord herstellen",
+    "dogrulama kodu", "onay kodu", "guvenlik kodu", "tek kullanimlik",
+    "sifre sifirlama", "sifrenizi sifirlayin", "hesabinizi dogrulayin",
+    "e-posta adresinizi dogrulayin", "kimliginizi dogrulayin",
+    "identitat bestatigen", "identiteit bevestigen",
+)
+
+#: A bare code on its own line: 4-8 digits, or 6-8 alphanumerics in caps.
+_CODE_SHAPE = re.compile(r"(?:^|\s)(\d{4,8}|[A-Z0-9]{6,8})(?:\s|$)")
+
+#: Senders that exist only to deliver one-time codes.
+_OTP_HOSTS = ("otp.workday.com", "otp.", "verify.", "verification.",
+              "noreply-otp.", "accounts.")
+
+
+def automated_credential(mail: MailMessage, subject: str, haystack: str) -> str:
+    """Why this mail is a machine credential, or "" when it is real work.
+
+    Two independent routes, because either alone is wrong:
+
+    * the sender exists only for codes (``otp.workday.com``) -- conclusive on
+      its own, whatever the body says;
+    * a credential phrase in the SUBJECT. The subject is where a transactional
+      mail states its purpose; the same phrase buried in a body footer
+      ("if you need to reset your password, click here") is boilerplate under
+      a real message, so the body alone never decides this.
+
+    A visible code makes the subject route certain but is not required: some
+    portals send only a button.
+    """
+    host = mail.sender_domain
+    if any(token in host for token in _OTP_HOSTS):
+        return f"credential_sender:{host}"
+    hit = _hit(subject, _CREDENTIAL_WORDS)
+    if not hit:
+        return ""
+    if _CODE_SHAPE.search(mail.body or "") or len(fold(mail.body or "")) < 1200:
+        # Either a code is visible, or the message is short enough to be
+        # nothing but the credential. A long mail with this subject is
+        # something else that mentions it.
+        return f"credential_subject:{hit}"
+    return ""
+
+
 def is_job_related(mail: MailMessage, haystack: str, *, ats: bool, bulk: bool) -> str:
     """Why this mail concerns a job, or "" when it does not concern one at all.
 
@@ -477,6 +569,26 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     bulk = any(mail.sender_domain.endswith(domain) for domain in BULK_DOMAINS)
     ats = any(mail.sender_domain.endswith(domain) for domain in ATS_DOMAINS)
 
+    # A one-time code is not a task. Workday's "Verify your candidate account"
+    # and BVI's "Candidate registration code" both scored 86 as ISLEM
+    # GEREKIYOR -- above real interview requests -- when the applicant has
+    # nothing to do with either: the ATS engine reads these itself
+    # (local_engine/email_code.py) and consumes the code without asking. A
+    # mail whose entire payload is a credential belongs to the machine.
+    #
+    # Checked BEFORE the job gate: a code is a code whether or not it mentions
+    # a job, and five Oracle "Confirm your identity" mails reached ACTION 86
+    # only because their bodies happened to carry job vocabulary.
+    automated = automated_credential(mail, subject, haystack)
+    if automated:
+        triage.category = "AUTOMATED"
+        triage.score = _AUTOMATED_SCORE
+        signals.append(automated)
+        triage.summary = "Otomatik kod/dogrulama - islem gerekmiyor"
+        triage.action = ""
+        triage.outcome = ""
+        return triage
+
     # Nothing below this line runs for mail that is not about a job. It is not
     # scored low, it is not categorised and it never reaches the report -- it
     # is simply not this tool's business. Shopping receipts, bank campaigns
@@ -492,6 +604,7 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         triage.outcome = ""
         return triage
     signals.append(evidence_of_job)
+
 
     meeting_link = _first_link(mail, MEETING_HOSTS)
     scheduling_link = _first_link(mail, SCHEDULING_HOSTS)
@@ -567,6 +680,7 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
 
     rejection_hit = _hit(haystack, REJECTION_WORDS)
     rejection_hint = "" if rejection_hit else _hit(haystack, REJECTION_HINTS)
+    regret_hit = "" if rejection_hit else _hit(haystack, REGRET_WORDS)
     meeting_hit = _hit(haystack, MEETING_WORDS)
     invite_hit = _hit(haystack, INVITE_WORDS)
     offer_hit = _hit(haystack, OFFER_WORDS)
@@ -577,6 +691,12 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     alert_hit = _hit(haystack, ALERT_WORDS)
     deadline_hit = _hit(" ".join(requests), DEADLINE_WORDS)
     question_hit = _hit(haystack, QUESTION_WORDS)
+    # Does the message want anything back? ``requests`` is sentence-level and
+    # already filtered to imperatives aimed at the reader, which is why regret
+    # can lean on it: a rescheduled interview asks, a rejection does not.
+    asks_for_anything = bool(
+        requests or invite_hit or meeting_link or scheduling_link or mail.events
+    )
 
     marketing = bool(mail.list_unsubscribe and _hit(fold(mail.body), (
         "this is a marketing email", "marketing communication", "promotional email",
@@ -594,6 +714,22 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         # confirm your details are up to date" is a rejection with an
         # instruction in it, and it scored 86 as ISLEM GEREKIYOR.
         vote("REJECTION", 78, f"rejection:{rejection_hit}")
+    elif regret_hit and not asks_for_anything:
+        # The structural rule, and the one that actually catches this mailbox.
+        #
+        # A phrase list will always lag: eighteen consecutive rejections were
+        # missed because each firm writes its own -- "we do not have good
+        # news", "we don't see a strong match right now", "the selection
+        # process has revealed that we were...", "sorry to inform you that we
+        # have decided to". What they share is not wording but shape: a note
+        # of regret, and nothing asked of the reader.
+        #
+        # The second half is what makes the first half safe. "Unfortunately we
+        # need to reschedule your interview" regrets something too, and it is
+        # the opposite of a rejection -- but it asks. So regret ALONE is a
+        # rejection; regret WITH a request is not, and falls through to the
+        # request's own category below.
+        vote("REJECTION", 76, f"regret:{regret_hit}")
     elif rejection_hint:
         # "We will keep your CV on file" is boilerplate at the end of half the
         # acknowledgements this mailbox receives. When the same message also
@@ -841,6 +977,10 @@ _NO_CLOCK_CEILING = 94
 #: "Nothing matched" is ignorance, not evidence, so it must land BELOW
 #: models.WORTH_LOOKING_AT rather than on it.
 _UNCLASSIFIED_SCORE = 40
+
+#: A credential is not work. Far below the threshold, but not zero: if one
+#: never arrives the applicant may still want to find it.
+_AUTOMATED_SCORE = 5
 
 
 _DEFAULT_ACTION = {

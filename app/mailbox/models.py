@@ -25,6 +25,7 @@ CATEGORY_ORDER = (
     "RECRUITER",    # a human wrote and expects an answer
     "UPDATE",       # received / in review / moved on, nothing to do
     "REJECTION",    # closed, negative
+    "AUTOMATED",    # a code or a link the machine consumes; no human work
     "ALERT",        # job alerts, newsletters, marketing
     "OTHER",
 )
@@ -38,6 +39,7 @@ CATEGORY_LABEL_TR = {
     "RECRUITER": "ISE ALIMCI YAZMIS",
     "UPDATE": "DURUM BILGISI",
     "REJECTION": "RED",
+    "AUTOMATED": "OTOMATIK",
     "ALERT": "IS ILANI / BULTEN",
     "OTHER": "DIGER",
 }
