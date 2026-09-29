@@ -58,6 +58,9 @@ _BULK_REVIEW_FLOOR = 30
 #: tier limits per model and per minute, and a mailbox this size will spend a
 #: whole run re-hitting the same wall otherwise.
 _RATE_LIMIT_GIVE_UP = 1
+
+#: A clock, in the forms mail writes one: 14:00, 2pm, 9.30 am.
+_CLOCK_IN_TEXT = re.compile(r"\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s*(?:am|pm)\b", re.I)
 #: There is no upper cut-off, and the first version's 94 was a mistake: it
 #: withheld the model from exactly the mail the user most needs summarised.
 #: An interview request the rules scored 100 was shown as a raw German snippet
@@ -143,6 +146,11 @@ def should_review(mail: MailMessage, triage: Triage) -> bool:
         s.startswith(("action:", "invite:", "question:", "deadline:", "rejection"))
         or s in ("meeting_link", "scheduling_link") for s in triage.signals
     ):
+        return False
+    if triage.category == "AUTOMATED":
+        # Settled by shape, and the model is actively harmful here: it read
+        # "One-time Pass Code for Calgary Co-op Job Application" as work and
+        # moved it from REVIEW 46 to ACTION 76, to the top of the report.
         return False
     if "ics_invite" in triage.signals:
         return False
@@ -377,7 +385,7 @@ class MailReviewer:
         cached = self._cache(key)
         if isinstance(cached, dict):
             self.last_cache_hit = True
-            return self.merge(triage, cached)
+            return self.merge(triage, {**cached, "_source_text": f"{mail.subject} {mail.body}"})
         try:
             with obs.timed("mail.ai_review", subject=mail.subject[:80]):
                 result = self._client().complete(
@@ -405,7 +413,7 @@ class MailReviewer:
             # An omitted paragraph may contain the actual request.
             payload["confidence"] = 0.0
         self._cache(key, payload)
-        return self.merge(triage, payload)
+        return self.merge(triage, {**payload, "_source_text": f"{mail.subject} {mail.body}"})
 
     def _note_failure(self, exc: BaseException) -> None:
         """Rate limits are a wall, not a hiccup -- stop walking into it.
@@ -504,6 +512,20 @@ class MailReviewer:
                 setattr(triage, field_name, value[:80])
 
         meeting_at = _parse_stamp(payload.get("meeting_at"))
+        # Midnight is what a model returns when it read a DATE and no clock --
+        # and a meeting time is the one field that must never be inferred. A
+        # recruiter writing "wanted to have a 10 minute teams call with you"
+        # came back as MEETING at 2026-09-29T00:00, whereupon the
+        # missed-meeting pass reported a meeting that had never been arranged
+        # as KACIRILDI. A proposal is not an appointment.
+        if (
+            meeting_at is not None
+            and meeting_at.hour == 0
+            and meeting_at.minute == 0
+            and not _CLOCK_IN_TEXT.search(payload.get("_source_text", ""))
+        ):
+            triage.signals.append("ai_meeting_at_no_clock")
+            meeting_at = None
         if meeting_at and triage.meeting_at is None:
             triage.meeting_at = meeting_at
             triage.signals.append("ai_meeting_at")

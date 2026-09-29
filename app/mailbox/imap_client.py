@@ -231,7 +231,9 @@ def parse_message(
         # Content-Type over the actual bytes is what produced that.
         body = html_to_text(body)
     mail.body = body[:body_limit]
-    mail.snippet = " ".join(mail.body.split())[:280]
+    # Long enough to decide whether a verdict is right without opening
+    # Gmail; the window quotes this.
+    mail.snippet = " ".join(mail.body.split())[:1500]
 
     seen_links: set[str] = set()
     for source in (mail.body, *html_parts):

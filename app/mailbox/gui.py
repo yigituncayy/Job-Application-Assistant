@@ -280,12 +280,13 @@ class MailWindow(tk.Toplevel):
         ttk.Label(actions, text="(satira cift tiklamak da Gmail'de acar)",
                   style="Dim.TLabel").pack(side="left", padx=10)
 
-        text = tk.Text(holder, height=9, bg=PANEL, fg=TEXT, bd=0,
+        text = tk.Text(holder, height=14, bg=PANEL, fg=TEXT, bd=0,
                        insertbackground=TEXT, font=("Segoe UI", 9),
                        wrap="word", padx=12, pady=10, state="disabled")
         text.pack(fill="x")
         text.tag_configure("h", foreground=ACCENT, font=("Segoe UI", 9, "bold"))
         text.tag_configure("dim", foreground=DIM)
+        text.tag_configure("body", foreground=TEXT, lmargin1=10, lmargin2=10)
         text.tag_configure("hot", foreground=BAD, font=("Segoe UI", 9, "bold"))
         return text
 
@@ -459,6 +460,15 @@ class MailWindow(tk.Toplevel):
             text.insert("end", f"{triage.company} {triage.role}\n".strip() + "\n")
         if triage.meeting_link:
             text.insert("end", f"{triage.meeting_link}\n", "dim")
+
+        # The mail's own words. Without them the panel explained the verdict
+        # but not the message, so checking whether a verdict was right meant
+        # opening Gmail every single time -- which is the trip this window
+        # exists to save.
+        body = " ".join((mail.snippet or "").split())
+        if body:
+            text.insert("end", "\nMESAJ: ", "h")
+            text.insert("end", body + "\n", "body")
 
         # The evidence. A ranking nobody can interrogate is a ranking nobody
         # can correct, and these names map straight onto the rules.
