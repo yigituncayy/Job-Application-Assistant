@@ -10,7 +10,7 @@ import unicodedata
 # v4: job-relatedness gate + outcome. Every stored verdict predates both,
 # so bumping this re-triages the mailbox instead of leaving half of it on
 # rules that no longer exist.
-RULES_VERSION = "job-gate-outcome-v5"
+RULES_VERSION = "credentials-first-v7"
 
 
 def normalized(text: str) -> str:
