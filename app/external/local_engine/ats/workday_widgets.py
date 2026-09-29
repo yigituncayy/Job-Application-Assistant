@@ -34,6 +34,10 @@ from .... import obs
 #: rows were absent at 55ms and present at ~600ms.
 _POPUP_TIMEOUT_MS = 2_500
 
+#: How far a virtualised list is walked before it is given up on. The
+#: Degree list of a live tenant is 225 rows deep.
+_MAX_POPUP_SCROLLS = 40
+
 #: How long to wait for the control itself. Workday paints My Information
 #: in pieces and the step hook can fire before the phone block exists.
 _CONTROL_TIMEOUT_MS = 4_000
@@ -70,6 +74,35 @@ _CHIP_JS = """(sel) => {
   }
   return '';
 }"""
+
+
+_SCROLL_POPUP_JS = r"""() => {
+  const row = document.querySelector('[role="option"],[data-automation-id*="promptOption" i]');
+  if (!row) return false;
+  let box = row.parentElement;
+  for (let i = 0; i < 6 && box; i++, box = box.parentElement) {
+    if (box.scrollHeight > box.clientHeight + 20) {
+      const before = box.scrollTop;
+      box.scrollTop += Math.max(80, box.clientHeight * 0.8);
+      return box.scrollTop > before;
+    }
+  }
+  return false;
+}"""
+
+
+def _scroll_popup(page: Page) -> bool:
+    """Bring the next screenful of a long list into the DOM.
+
+    Measured on a live Education step: the Degree list holds 225 rows and
+    renders about thirty at a time, so "BSc" was in no read and the required
+    field stayed "Select One" with "The field Degree is required".
+    """
+    try:
+        return bool(page.evaluate(_SCROLL_POPUP_JS))
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_widgets.scroll_popup")
+        return False
 
 
 def _rows(page: Page) -> list[str]:
@@ -176,7 +209,7 @@ def listbox_text(page: Page, selector: str) -> str:
         return ""
 
 
-def select_listbox_button(page: Page, selector: str, wanted, *, containing=()) -> bool:
+def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), choose=None) -> bool:
     """Answer a `<button aria-haspopup="listbox">` chooser.
 
     Open it with a real click, wait for Workday to paint the rows, then click
@@ -186,6 +219,12 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=()) -
     writes "Türkei" and "Mobil" where en-US writes "Türkiye" and "Mobile", and
     the English word alone left Debeka's Country and Phone Device Type
     unanswered although both already showed the right German row.
+
+    ``choose`` is for a question whose answer is a POSITION rather than a
+    word: the language scale is drawn differently by every tenant (this one
+    offers Beginner / Classroom Study / Intermediate / Fluent and no
+    "Advanced" at all), so the caller is handed the rows on screen and names
+    the one that fits.
     """
     choices = _choices(wanted)
     targets = {_norm(choice) for choice in choices}
@@ -203,6 +242,7 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=()) -
 
     row = ""
     deadline = _POPUP_TIMEOUT_MS
+    scrolls = 0
     words = [_norm(word) for word in _choices(containing)]
     while deadline > 0 and not row:
         shown_rows = [_norm(item).split(":")[-1].strip() for item in _rows(page)]
@@ -212,9 +252,23 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=()) -
             row = next((item for item in shown_rows if any(word in item for word in words)), "")
             if row:
                 targets.add(row)
-        if not row:
-            page.wait_for_timeout(150)
-            deadline -= 150
+        if row:
+            break
+        # A long list is walked before it is given up on; the rows below the
+        # fold do not exist until it is scrolled.
+        if scrolls < _MAX_POPUP_SCROLLS and _scroll_popup(page):
+            scrolls += 1
+            page.wait_for_timeout(120)
+            continue
+        # The whole list is on screen now, so a caller that picks by POSITION
+        # (the language scale) is looking at all of it.
+        if choose is not None and shown_rows:
+            row = _norm(choose([item for item in shown_rows if item]))
+            if row:
+                targets.add(row)
+                break
+        page.wait_for_timeout(150)
+        deadline -= 150
     if not row:
         obs.event(
             "workday.listbox_rows_missing",

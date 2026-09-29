@@ -81,6 +81,31 @@ _DEGREE_ROW_WORDS = {
     "High School": ("high school", "abitur", "baccalaur", "lise"),
 }
 
+#: WHEN THE LIST NAMES NO "BACHELORS" AT ALL. A live tenant's Degree list is
+#: 225 rows of abbreviations -- BSc, BEng, MSc, LLM, "Advanced Diploma /
+#: Associate Degree" -- and the record's word for the applicant's diploma is
+#: on none of them. The LEVEL is what the record states, so the row is chosen
+#: at that level: the tenant's own generic first, then the abbreviation for
+#: it. Nothing here climbs a level.
+_DEGREE_ALTERNATIVES = {
+    "Doctorate": ("Doctorate", "Doctoral Degree", "PhD", "Ph.D.", "DPhil", "Doctor of Philosophy"),
+    "Masters": (
+        "Masters", "Master", "Master's Degree", "Masters Degree", "Master Degree",
+        "MSc", "M.Sc.", "MEng", "MS", "MA",
+    ),
+    "Bachelors": (
+        "Bachelors", "Bachelor", "Bachelor's Degree", "Bachelors Degree", "Bachelor Degree",
+        "BSc", "B.Sc.", "BEng", "BS", "BA",
+    ),
+    "Associates": (
+        "Associates", "Associate", "Associate Degree", "Associate's Degree",
+        "Advanced Diploma / Associate Degree",
+    ),
+    "High School": (
+        "High School", "High School Diploma", "Secondary School", "Secondary Education",
+    ),
+}
+
 #: A section's own title, in the languages tenants write it. Matched on the
 #: section group's label (`aria-labelledby="Berufserfahrung-section"`) or the
 #: heading above its Add button. English alone left Debeka's (de-DE) Work
@@ -112,6 +137,28 @@ _FIELD_ALTERNATIVES = {
         "Information Technology", "Computer Systems", "Engineering",
     ),
 }
+
+#: WHERE A LEVEL SITS, ON WHATEVER SCALE THE TENANT DREW. Measured on a live
+#: tenant whose language scale is Beginner / Classroom Study / Intermediate /
+#: Fluent: "Advanced" is on no row of it, so every proficiency stayed
+#: "Select One" and the required step could not be left. A rung is placed on
+#: the offered scale and NEVER rounded up -- C1 English is Intermediate here,
+#: and only the applicant's own language, the one marked fluent, is Fluent.
+_SCALE_LEVELS = {
+    "native": 6, "native or bilingual": 6, "bilingual": 6, "mother tongue": 6,
+    "muttersprache": 6, "anadil": 6, "ana dil": 6,
+    "fluent": 5, "full professional": 5, "fliessend": 5, "fließend": 5, "c2": 5,
+    "advanced": 4, "proficient": 4, "professional": 4, "professional working": 4,
+    "expert": 4, "fortgeschritten": 4, "c1": 4,
+    "intermediate": 3, "conversational": 3, "working": 3, "mittelstufe": 3,
+    "b1": 3, "b2": 3,
+    "classroom study": 2, "classroom": 2, "limited working": 2, "limited": 2,
+    "elementary": 2, "grundkenntnisse": 2, "a2": 2,
+    "beginner": 1, "basic": 1, "novice": 1, "anfanger": 1, "anfänger": 1, "a1": 1,
+}
+
+#: What the engine's own rung names weigh on that scale.
+_RUNG_LEVELS = {"advanced": 4, "intermediate": 3, "beginner": 1}
 
 _MONTHS = {
     "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
@@ -562,6 +609,65 @@ def fill_school(page: Page, row: str, name: str) -> bool:
     return False
 
 
+def _scale_level(row: str) -> int:
+    """What this row claims, 1..6, or 0 when it is not a level at all."""
+    text = _norm(row)
+    if not text:
+        return 0
+    level = _SCALE_LEVELS.get(text, 0)
+    if level:
+        return level
+    for phrase in sorted(_SCALE_LEVELS, key=len, reverse=True):
+        if phrase in text:
+            return _SCALE_LEVELS[phrase]
+    return 0
+
+
+def _scale_choice(rows, wanted_level: int) -> str:
+    """The highest offered row the applicant can honestly claim.
+
+    Rows this scale does not name (a stale list left open elsewhere on the
+    page paints its own rows into the same query) carry no level and are not
+    candidates. If every row on the scale is ABOVE what is held, nothing is
+    answered -- overstating a language is a false statement about the
+    applicant, and a blank is the honest outcome.
+    """
+    ranked = [(level, row) for row in rows if (level := _scale_level(row))]
+    fitting = [item for item in ranked if item[0] <= wanted_level]
+    if not fitting:
+        return ""
+    return max(fitting, key=lambda item: item[0])[1]
+
+
+_ROW_LISTBOXES_JS = r"""(row) => {
+  const out = [];
+  for (const el of document.querySelectorAll('button[id]')) {
+    const id = el.id || '';
+    // The row's own controls, minus the language picker itself. The
+    // proficiency ids are GUIDs; their aria-label is the only name they have
+    // ("Comprehension Select One Required"), and how MANY of them a tenant
+    // draws is its own decision: three here, five there.
+    if (!id.startsWith(row + '--') || id.endsWith('--language')) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 20 || r.height < 12) continue;
+    const s = getComputedStyle(el);
+    if (s.display === 'none' || s.visibility === 'hidden') continue;
+    const aria = String(el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    out.push({id: id, label: aria.split(' Select One')[0].split(' Required')[0]});
+  }
+  return out;
+}"""
+
+
+def _row_listboxes(page: Page, row: str) -> list[tuple[str, str]]:
+    try:
+        found = page.evaluate(_ROW_LISTBOXES_JS, row) or []
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_my_experience.row_listboxes")
+        return []
+    return [(str(item.get("id") or ""), str(item.get("label") or "")) for item in found]
+
+
 def _rows(page: Page, prefix: str) -> list[str]:
     try:
         return [str(x) for x in (page.evaluate(_SECTION_ROWS_JS, prefix) or [])]
@@ -644,10 +750,12 @@ def fill_education(page: Page, education: list[dict]) -> int:
 
         option = _degree_option(str(school.get("degree") or ""))
         if option:
-            widgets.select_listbox_button(
-                page, f"#{row}--degree", (option,),
+            chosen = widgets.select_listbox_button(
+                page, f"#{row}--degree", _DEGREE_ALTERNATIVES.get(option, (option,)),
                 containing=_DEGREE_ROW_WORDS.get(option, ()),
             )
+            if not chosen:
+                print(f"      ! [WORKDAY] Degree: {option} listede bulunamadı")
 
         # Field of Study is a PROMPT: typed, then chosen, and the chip is the
         # only proof. Typing alone leaves it empty on the submitted form.
@@ -715,18 +823,34 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
                     page.wait_for_timeout(200)
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "workday_my_experience.fluent")
-        for skill in ("Reading", "Speaking", "Writing"):
-            # The proficiency ids are GUIDs; the aria-label is the only handle.
-            selector = f'[id^="{row}--"][aria-label^="{skill}"]'
+        # EVERY SCALE THIS ROW DRAWS, NOT THE THREE ONE TENANT HAD. A live
+        # tenant asks Comprehension / Overall / Reading / Speaking / Writing,
+        # all required; only three were answered and the step could not be
+        # left.
+        wanted_level = 6 if fluent else _RUNG_LEVELS.get(_norm(rung), 3)
+        placed: list[str] = []
+        missed: list[str] = []
+        for dom_id, skill in _row_listboxes(page, row):
             try:
-                if page.locator(selector).first.count():
-                    widgets.select_listbox_button(page, selector, rung)
+                ok = widgets.select_listbox_button(
+                    page, f"#{dom_id}", rung,
+                    choose=lambda shown, level=wanted_level: _scale_choice(shown, level),
+                )
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "workday_my_experience.proficiency")
+                ok = False
+            (placed if ok else missed).append(skill or dom_id.split("--")[-1][:8])
         done += 1
         print(
             f"      [WORKDAY] Language {done}: {name} — {rung}"
             + (" (akıcı)" if fluent else "")
+            + (f" — {', '.join(placed)}" if placed else "")
+        )
+        if missed:
+            print(f"      ! [WORKDAY] Language {done}: cevaplanamayan ölçek: {', '.join(missed)}")
+        obs.event(
+            "workday.language_scale", level=int(wanted_level),
+            language=str(name)[:30], placed=placed[:8], missed=missed[:8],
         )
     obs.event("workday.language_rows", filled=done, wanted=len(languages))
     return done
@@ -742,7 +866,7 @@ def languages_from_profile(preferences: dict, personal: dict) -> list[tuple[str,
     out: list[tuple[str, str, bool]] = []
     english = _language_rung(
         str(preferences.get("english_level") or ""),
-        str(preferences.get("english_cefr") or ""),
+        str(preferences.get("english_cefr") or preferences.get("english_cefr_level") or ""),
     )
     if english:
         out.append(("English", english, False))
@@ -754,7 +878,7 @@ def languages_from_profile(preferences: dict, personal: dict) -> list[tuple[str,
     ):
         rung = _language_rung(
             str(preferences.get(f"{key}_level") or ""),
-            str(preferences.get(f"{key}_cefr") or ""),
+            str(preferences.get(f"{key}_cefr") or preferences.get(f"{key}_cefr_level") or ""),
         )
         if rung:
             out.append((name, rung, False))
