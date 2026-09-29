@@ -206,9 +206,14 @@ REJECTION_SUBJECT_WORDS = (
 ACKNOWLEDGE_WORDS = (
     "we have received your application", "received your application",
     "thank you for applying", "thanks for applying", "application received",
+    "thank you for expressing an interest", "thank you for your interest in the position",
+    "that you have applied", "thank you for submitting your application",
+    "successfully submitted", "we have your application",
     "your application has been received", "we got your application",
     "currently reviewing", "under review", "being reviewed", "in review",
-    "eingang ihrer bewerbung", "bewerbung erhalten", "vielen dank fur ihre bewerbung",
+    "eingang ihrer bewerbung", "eingangsbestatigung", "eingang deiner bewerbung",
+    "zusendung deiner bewerbungsunterlagen", "zusendung ihrer bewerbungsunterlagen",
+    "ihre bewerbung ist eingegangen", "deine bewerbung ist eingegangen", "bewerbung erhalten", "vielen dank fur ihre bewerbung",
     "we hebben je sollicitatie ontvangen", "bedankt voor je sollicitatie",
     "basvurunuz alinmistir", "basvurunuz alindi", "basvurunuz icin tesekkur",
     "acknowledge receipt of your application", "eingangsbestatigung ihrer bewerbung",
@@ -478,12 +483,17 @@ def _company_guess(mail: MailMessage) -> str:
 _CREDENTIAL_WORDS = (
     "verification code", "confirmation code", "registration code",
     "security code", "access code", "one-time code", "one time code",
-    "one-time password", "otp", "verify your account", "verify your email",
+    "one-time password", "one-time pass code", "one time pass code",
+    "pass code", "passcode", "otp", "verify your account", "verify your email",
+    "verify your email to complete", "confirm your email to complete",
     "confirm your identity", "identity verification", "verify your identity",
     "confirm your account", "account verification", "email verification",
     "verify your candidate account", "confirm your email address",
     "activate your account", "account activation", "reset your password",
     "password reset", "forgot your password", "set your password",
+    "password setup", "set up your password", "create your password",
+    "passwort erstellen", "passwort festlegen", "wachtwoord instellen",
+    "sifre olusturun", "sifrenizi belirleyin",
     "bestatigungscode", "verifizierungscode", "sicherheitscode",
     "passwort zurucksetzen", "konto bestatigen", "e-mail bestatigen",
     "verificatiecode", "bevestigingscode", "wachtwoord herstellen",
@@ -520,6 +530,20 @@ def automated_credential(mail: MailMessage, subject: str, haystack: str) -> str:
     if any(token in host for token in _OTP_HOSTS):
         return f"credential_sender:{host}"
     hit = _hit(subject, _CREDENTIAL_WORDS)
+    if hit:
+        opening = ""
+    else:
+        # Not in the subject, so look at the OPENING of the body only. A
+        # transactional mail states its purpose in its first breath --
+        # Teamtailor's "Verify your email to complete the application" is the
+        # first line under a subject that says only "Complete the application
+        # for Systems Engineer". The same phrase 2000 characters down is the
+        # footer every mail carries ("if you need to reset your password..."),
+        # which is why the whole body is never searched.
+        opening = fold(mail.body or "")[:240]
+        hit = _hit(opening, _CREDENTIAL_WORDS)
+        if hit:
+            return f"credential_opening:{hit}"
     if not hit:
         return ""
     if _CODE_SHAPE.search(mail.body or "") or len(fold(mail.body or "")) < 1200:
@@ -895,6 +919,42 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         triage.score -= 12
         signals.append("already_answered")
 
+    # A person asked something and nobody has replied for days.
+    #
+    # This is the real shape of "I missed one". The first attempt at it went
+    # through the model, which turned a recruiter's "wanted to have a 10
+    # minute teams call with you" into a MEETING at midnight and reported a
+    # KACIRILDI for an appointment that had never been arranged. The mail did
+    # matter -- the applicant confirms he missed it -- but not because a
+    # meeting was scheduled: because a question sat unanswered.
+    #
+    # So the signal is the silence, measured directly, with no time invented:
+    # a person wrote, they asked, it is unread and unanswered, and it has been
+    # sitting long enough that "I will get to it" is no longer true.
+    if (
+        written_by_a_person
+        and not mail.seen
+        and not mail.answered
+        and mail.date is not None
+        # Narrow on purpose. The first version accepted REVIEW and any
+        # invite/meeting WORD, which lifted every "Thanks for applying" in the
+        # mailbox to 88 -- fourteen of the top fifteen rows were receipts.
+        # Silence only means something when something was actually asked, and
+        # an acknowledgement asks nothing however politely it is worded.
+        and triage.category in ("RECRUITER", "INTERVIEW", "ACTION", "OFFER")
+        and (requests or question_hit)
+        and not ack_hit
+    ):
+        try:
+            waiting = (now - mail.date.replace(tzinfo=None)).days
+        except (TypeError, ValueError, OverflowError):
+            waiting = 0
+        if _STALE_AFTER_DAYS <= waiting <= _STALE_UNTIL_DAYS:
+            triage.score = max(triage.score, _STALE_SCORE)
+            signals.append(f"unanswered_days:{waiting}")
+            if not triage.action:
+                triage.action = f"{waiting} gundur cevapsiz - geri don"
+
     triage.score = min(triage.score, ceiling)
 
     # A date in prose only counts when the mail is about meeting or a deadline.
@@ -981,6 +1041,14 @@ _UNCLASSIFIED_SCORE = 40
 #: A credential is not work. Far below the threshold, but not zero: if one
 #: never arrives the applicant may still want to find it.
 _AUTOMATED_SCORE = 5
+
+#: An unanswered personal request. Two days is long enough that it was not
+#: simply "later today"; after three weeks the moment has passed and saying so
+#: is only noise.
+_STALE_AFTER_DAYS = 2
+_STALE_UNTIL_DAYS = 21
+#: High enough to sit with the interview requests, below a confirmed meeting.
+_STALE_SCORE = 88
 
 
 _DEFAULT_ACTION = {
