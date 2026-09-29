@@ -37,7 +37,9 @@ class ExternalDatabase:
         "SHORTLIST_APPLIED",
         "LOCAL_PENDING",
         "LOCAL_SUBMITTED",
-        "LOCAL_SKIPPED",
+        # LOCAL_SKIPPED is deliberately NOT terminal: a job passed over in an
+        # earlier run (Ctrl+C, a closed tab, a checkpoint) is offered again.
+        # The applicant asked for it; skipping it silently lost real jobs.
         # Coğrafi ret konum değişmeden kalkmaz; ilan bir daha kuyruğa girmez.
         "LOCAL_LOCATION_BLOCKED",
         "MANUAL_REVIEW",
