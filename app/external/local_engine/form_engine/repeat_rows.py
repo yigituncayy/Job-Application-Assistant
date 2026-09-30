@@ -79,7 +79,10 @@ _REPEAT_ROWS_JS = r"""
       .replace(/\b(required|optional|mandatory|pflichtfeld|pflicht|obligatoire|obligatorio|obbligatorio|verplicht|zorunlu|opsiyonel|optionnel|facultatif|freiwillig)\b/g, ' ')
       .replace(/\s+/g, ' ').trim();
   };
-  const controlsIn = box => [...box.querySelectorAll('[data-eaa-field]')];
+  // An open date widget adds transient year/month controls to only one row.
+  // Those controls are not employment fields and must not change its signature.
+  const controlsIn = box => [...box.querySelectorAll('[data-eaa-field]')]
+    .filter(el => !el.closest('.react-datepicker, [role="dialog"][aria-label*="calendar" i]'));
   const sigCache = new Map();
   const sig = box => {
     if (!sigCache.has(box)) {
@@ -108,7 +111,7 @@ _REPEAT_ROWS_JS = r"""
   for (const el of all('[data-eaa-field]')) {
     const key = el.getAttribute('data-eaa-field');
     let node = el;
-    for (let depth = 0; depth < 10 && node && node.parentElement; depth += 1) {
+    for (let depth = 0; depth < 24 && node && node.parentElement; depth += 1) {
       const parent = node.parentElement;
       const mine = sig(node);
       if (mine) {
@@ -309,6 +312,10 @@ class RepeatRowsMixin(FormEngineConstants):
         for role in ("start_date", "end_date", "is_current"):
             if _has_word(label, _ROLE_WORDS["common"][role]):
                 return role
+        # "Role description" describes duties, not the role's title. Match
+        # this compound before the broad title/role/position vocabulary.
+        if _has_word(label, _ROLE_WORDS["common"]["description"]):
+            return "description"
         # "Company Website" / "Company Phone Number" are the employer's
         # contact details, not its name: both were given "NORTHWIND IT and
         # Software A.Ş." (Paylocity), which the site refused.

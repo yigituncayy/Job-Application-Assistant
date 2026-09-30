@@ -171,3 +171,16 @@ def test_batch_leaves_context_restricted_questions_for_isolated_field_fallback()
         "Describe a project outside your job", "Describe your university project",
         "Describe your Contoso experience")]
     assert FieldAnswerMixin.resolve_form_answers(engine, fields, applicant_context=applicant()) == {}
+
+
+def test_history_context_keeps_relevant_original_descriptions_and_education():
+    from app.external.local_engine.ai.form_context import compact_applicant_context
+    raw = applicant()
+    work = compact_applicant_context(raw, question="Work experience")
+    assert len(work["work_experience"]) == len(raw["work_experience"])
+    assert work["work_experience"][0].get("description")
+    academic = compact_applicant_context(raw, question="University education")
+    assert academic.get("education")
+    employer = compact_applicant_context(raw, question="Contoso experience")
+    assert len(employer["work_experience"]) == 1
+    assert employer["work_experience"][0]["company"] == "Contoso"
