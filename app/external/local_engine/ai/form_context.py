@@ -147,8 +147,17 @@ def compact_applicant_context(
         raw.pop("career_knowledge", None)
     if scope["contexts"]:
         # Do not leak the unfiltered CV back alongside correctly scoped records.
-        raw = {key: value for key, value in raw.items()
-               if key in {"personal", "preferences", "languages", "certifications"}}
+        allowed = {"personal", "preferences", "languages", "certifications"}
+        if scope["contexts"] == ["professional"]:
+            allowed.add("work_experience")
+            if scope["employers"]:
+                from .career_evidence import _words
+                raw["work_experience"] = [row for row in raw.get("work_experience", [])
+                    if isinstance(row, dict) and any(
+                        employer in _words(row.get("company")) for employer in scope["employers"])]
+        elif scope["contexts"] == ["academic"]:
+            allowed.add("education")
+        raw = {key: value for key, value in raw.items() if key in allowed}
     compact = _compact_named_context(raw, (
         "personal", "preferences", "skills_years", "skills", "languages",
         "work_experience", "education", "certifications", "career_knowledge",
