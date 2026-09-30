@@ -24,6 +24,16 @@ def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    if intent == "OTHER_PARTY_CONTACT":
+        # An employer's / referee's phone, email or site is not in the record;
+        # the applicant's own details are never a stand-in. Optional -> blank,
+        # required -> a human.
+        return {
+            "status": "planned", "intent": intent,
+            "action": "manual_required" if required else "skip_optional",
+            "value": "", "confidence": 0.99, "grounding_keys": [],
+            "short_reason": "another party's contact detail; not the applicant's",
+        }
     if intent == "REGIONAL_RESIDENTIAL_EXPERIENCE":
         # This is a history fact.  The runtime supplies a bounded location
         # summary from work/education. Absence of Ireland/UK evidence means No;

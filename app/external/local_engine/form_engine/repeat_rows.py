@@ -35,6 +35,12 @@ from .constants import FormEngineConstants
 _CONTROL_NAME_JS = r"""
   const controlName = el => {
     const tidy = v => String(v || '').replace(/\s+/g, ' ').trim();
+    // The extractor already named every control; its name wins. The
+    // guesses below read Paylocity's "MM/YYYY" placeholders as the names of
+    // Start Date and End Date, made them two rows of one group and answered
+    // them from the EDUCATION record.
+    const known = (typeof NAMES === 'object' && NAMES) ? NAMES[el.getAttribute('data-eaa-field')] : '';
+    if (known) return tidy(known);
     let text = '';
     if (el.id) {
       const root = el.getRootNode?.() || document;
@@ -58,14 +64,20 @@ _CONTROL_NAME_JS = r"""
 
 
 _REPEAT_ROWS_JS = r"""
-() => {
+(NAMES) => {
   const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
 """ + _CONTROL_NAME_JS + r"""
   const all = sel => (window.__EAA && window.__EAA.deepQueryAll)
     ? window.__EAA.deepQueryAll(sel) : [...document.querySelectorAll(sel)];
   const labelOf = el => {
     const text = controlName(el);
-    return clean(text).toLowerCase().replace(/[0-9#*:_\[\]().-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    // "Company Name (required)" in row 1 and "Company Name" in rows 2-3 are
+    // the same box: Paylocity's three Work History rows never matched, no
+    // record answered them, and the model wrote the HIRING company into the
+    // applicant's first employer.
+    return clean(text).toLowerCase().replace(/[0-9#*:_\[\]().-]+/g, ' ')
+      .replace(/\b(required|optional|mandatory|pflichtfeld|pflicht|obligatoire|obligatorio|obbligatorio|verplicht|zorunlu|opsiyonel|optionnel|facultatif|freiwillig)\b/g, ' ')
+      .replace(/\s+/g, ' ').trim();
   };
   const controlsIn = box => [...box.querySelectorAll('[data-eaa-field]')];
   const sigCache = new Map();
@@ -236,6 +248,12 @@ def _has_word(text: str, words: tuple[str, ...]) -> bool:
 
 
 class RepeatRowsMixin(FormEngineConstants):
+    def _extracted_names(self) -> dict[str, str]:
+        """{data-eaa-field key: the extractor's label} for the current DOM."""
+        cached = getattr(self, "_extract_cache", None)
+        fields = cached[1] if cached else []
+        return {str(f.key): str(f.label or "") for f in fields if f.key}
+
     def _repeat_row_map(self) -> dict[str, dict[str, Any]]:
         """{field key: its row} for every control inside a repeated sibling box."""
         signature = getattr(self, "_last_dom_signature", None)
@@ -243,7 +261,7 @@ class RepeatRowsMixin(FormEngineConstants):
         if cached and cached[0] == signature and signature is not None:
             return cached[1]
         try:
-            rows = dict(self._scope.evaluate(_REPEAT_ROWS_JS) or {})
+            rows = dict(self._scope.evaluate(_REPEAT_ROWS_JS, self._extracted_names()) or {})
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_repeat_row_map")
             rows = {}
@@ -273,6 +291,15 @@ class RepeatRowsMixin(FormEngineConstants):
         label = normalize_text(field.label)
         if not label:
             return ""
+        # A QUESTION IS NOT A ROW'S BOX. "What interests you about this
+        # position?" (Paylocity) read "position" as Job Title and was answered
+        # "System & Network Assistant Specialist".
+        raw = str(field.label or "").strip()
+        if "?" in raw or re.match(
+            r"(?i)^(what|why|how|when|where|which|who|do|does|did|are|is|have|has|can|could|would|will|please|tell|describe|explain)\b",
+            raw,
+        ):
+            return ""
         specific = _ROLE_WORDS.get(kind, {})
         if kind == "language":
             for role in ("level", "language"):
@@ -282,7 +309,16 @@ class RepeatRowsMixin(FormEngineConstants):
         for role in ("start_date", "end_date", "is_current"):
             if _has_word(label, _ROLE_WORDS["common"][role]):
                 return role
+        # "Company Website" / "Company Phone Number" are the employer's
+        # contact details, not its name: both were given "NORTHWIND IT and
+        # Software A.Ş." (Paylocity), which the site refused.
+        contact_attribute = _has_word(label, _words(
+            "website", "web site", "url", "homepage", "phone", "telephone", "fax",
+            "email", "e mail", "address", "zip", "postal", "postcode",
+        ))
         for role, words in specific.items():
+            if contact_attribute and role in {"company", "school"}:
+                continue
             if _has_word(label, words):
                 return role
         for role in ("country", "location", "description"):
@@ -303,7 +339,7 @@ class RepeatRowsMixin(FormEngineConstants):
             target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
             if not target.count():
                 return None
-            return target.evaluate(_EDITOR_JS) or None
+            return target.evaluate(_EDITOR_JS, self._extracted_names()) or None
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_editor_info")
             return None
@@ -530,6 +566,24 @@ class RepeatRowsMixin(FormEngineConstants):
             value = str(record.get("field") or "").strip()
         if role == "country" and value:
             value = value.split(",")[-1].strip()
+            # The record says "Türkiye", the list says "Turkey": typed as-is the
+            # picker kept the text, committed nothing, and the row's address
+            # stayed in US shape (County / State / Zip). Read the list first.
+            if field.kind in {"select", "combobox"} and not field.options and not observe_only:
+                try:
+                    listed = list(self._agent_prepare_field(field).options or [])
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_repeat_row_answer.country_options")
+                    listed = []
+                choice = find_option(value, listed) if listed else None
+                if choice:
+                    return ("answer", choice)
+        # A City box takes the city of "Istanbul, Türkiye", not the whole place.
+        if role == "location" and value and "," in value and _has_word(
+            normalize_text(field.label),
+            _words("city", "town", "stadt", "ort", "ville", "ciudad", "citta", "plaats", "sehir", "locality"),
+        ):
+            value = value.split(",")[0].strip()
         if not value:
             # The record says nothing here (no end date on a current job):
             # an empty box is the true answer, not a model's guess.
@@ -580,7 +634,7 @@ el => {
 
 
 _EDITOR_JS = r"""
-el => {
+(el, NAMES) => {
   const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
 """ + _CONTROL_NAME_JS + r"""
   const labelOf = c => controlName(c).toLowerCase();
@@ -591,11 +645,29 @@ el => {
     if (box === document.body || box.matches('form,main')) return null;
     // A personal-details block is not a history editor.
     const said = controls.map(labelOf).join(' | ');
-    if (/(first|last|given|family|full)\s*name|e-?mail|phone|mobile|password|vorname|nachname/.test(said)) return null;
-    if (controls.length > 14) return null;
+    // History words count only in a control's NAME. A question's text is
+    // not one: "How did you hear about us? ... Company Website" made
+    // Paylocity's whole preferences block an employment editor.
+    const named = controls.map(labelOf)
+      .filter(t => t && t.length <= 40 && !/\?/.test(t)
+        && !/^(what|why|how|when|where|which|who|do|does|did|are|is|have|has|can|could|would|will|please|tell|describe|explain)\b/.test(t))
+      .join(' | ');
+    if (controls.map(labelOf).some(t => /^((first|last|given|family|full|middle|preferred)( first)?\s*name|e-?mail|(mobile|cell|home|work)?\s*phone|mobile|password|vorname|nachname)\b/.test(t))) return null;
+    // Paylocity's single Work History row alone holds 17 controls.
+    if (controls.length > 24) return null;
     // A date widget alone ("Month | Year | Month | Year") names no record;
     // keep climbing until the box says whose row it is.
-    if (!/employer|company|arbeitgeber|firma|unternehmen|organi[sz]ation|werkgever|empresa|entreprise|job title|position|institution|school|university|college|degree|abschluss|hochschule|language|sprache|idioma|langue|taal/.test(said)) continue;
+    if (!/employer|company|arbeitgeber|firma|unternehmen|organi[sz]ation|werkgever|empresa|entreprise|job title|position|institution|school|university|college|degree|abschluss|hochschule|language|sprache|idioma|langue|taal/.test(named)) {
+      // Climbing is only for a box of date PARTS (Oracle "Month | Year");
+      // a box of ordinary questions is not a history editor. Paylocity's
+      // "Available to Start" and salary "to" climbed into the block that
+      // holds the former-employee Position, and got NORTHWIND's dates.
+      // An address or date sub-block of a row climbs on to its row; a block
+      // holding the application's own questions stops here.
+      const ownQuestion = /salary|compensation|availab|hear about|referred|skill|notice period|relocat|sponsor|authori[sz]|gehalt|verf(u|ü)gbar/;
+      if (controls.map(labelOf).some(t => ownQuestion.test(t))) return null;
+      continue;
+    }
     let heading = '';
     for (let n = box, d = 0; n && d < 5 && !heading; d += 1, n = n.parentElement) {
       let prev = n.previousElementSibling;

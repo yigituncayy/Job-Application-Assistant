@@ -105,7 +105,7 @@ class FieldAgentMixin(FormEngineConstants):
                     r"""
                     el => {
                       const r=el.getBoundingClientRect();
-                      const ids=[el.getAttribute('aria-controls'),el.getAttribute('aria-owns')]
+                      const ids=(()=>{let own=[el.getAttribute('aria-controls'),el.getAttribute('aria-owns')];if(!own.some(Boolean)){for(let a=el.parentElement,d=0;a&&d<5;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==el&&x.type!=='hidden'))break;if(a.getAttribute('aria-haspopup')==='listbox'&&(a.getAttribute('aria-owns')||a.getAttribute('aria-controls'))){own=[a.getAttribute('aria-controls'),a.getAttribute('aria-owns')];break;}}}return own;})()
                         .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean);
                       return {ids,expanded:el.getAttribute('aria-expanded'),x:r.x,y:r.y,right:r.right,bottom:r.bottom,width:r.width,height:r.height};
                     }
@@ -135,7 +135,7 @@ class FieldAgentMixin(FormEngineConstants):
                     # Ownership often appears only AFTER opening (Workday).
                     # Read the current popup, not a neighbour's nearby list.
                     popup_meta = target.evaluate(r"""el => {
-                      const ids=[el.getAttribute('aria-controls'),el.getAttribute('aria-owns')]
+                      const ids=(()=>{let own=[el.getAttribute('aria-controls'),el.getAttribute('aria-owns')];if(!own.some(Boolean)){for(let a=el.parentElement,d=0;a&&d<5;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==el&&x.type!=='hidden'))break;if(a.getAttribute('aria-haspopup')==='listbox'&&(a.getAttribute('aria-owns')||a.getAttribute('aria-controls'))){own=[a.getAttribute('aria-controls'),a.getAttribute('aria-owns')];break;}}}return own;})()
                         .filter(Boolean).flatMap(v=>v.split(/\s+/)).filter(Boolean);
                       const root=ids.length===1 ? el.getRootNode().getElementById?.(ids[0]) : null;
                       return {ids, fixed:el.tagName==='BUTTON' && el.getAttribute('aria-haspopup')==='listbox'
@@ -214,7 +214,7 @@ class FieldAgentMixin(FormEngineConstants):
                           for(const root of roots.slice(0,1)){
                             const nodes=[...root.querySelectorAll(
                               '[role="option"],[role="menuitemradio"],[role="menuitem"],[role="gridcell"],'
-                              +'[data-value],li,[class*="option" i]'
+                              +'[data-value],li,[class*="option" i],' + '[id*="-select-row-" i],[class*="ListItem"]'
                             )].filter(visible);
                             for(const node of nodes){
                               if(alreadyChosen(node)) continue;

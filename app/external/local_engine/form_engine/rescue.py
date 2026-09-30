@@ -324,6 +324,9 @@ class FieldRescueMixin(FormEngineConstants):
                     else if(ac==='address-level2' || /\b(city|town|miasto|stadt|ville|citta|ciudad)\b/.test(hint)) semantic='city';
                     else if(/^name$|\byour name\b/.test(hint)) semantic='generic_name';
                     if(historyOwner(el) && (semantic==='phone' || semantic==='city')) continue;
+                    // The employer's phone is not the applicant's (Paylocity
+                    // workHistory.companyPhone got the profile number).
+                    if(semantic && /\b(company|employer|organi[sz]ation|firm|school|university|institution|college|reference|referee|supervisor|manager|emergency|recruiter|arbeitgeber|firma|unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren)/.test(hint)) continue;
                     if(stepperOwner(el) && semantic==='phone') continue;
                     // THE DIAL PICKER IS NOT THE NUMBER BOX. Oracle labels its
                     // country-code combobox "Phone Number" and shows "+90";
@@ -661,6 +664,8 @@ class FieldRescueMixin(FormEngineConstants):
                     else if(/\b(personal website|website url|portfolio url|portfolio|homepage|website)\b/.test(hint)
                        && !/\blinkedin\b/.test(hint)) semantic='website';
                     if(historyOwner(el) && ['street_address','postal_code','state','city'].includes(semantic)) continue;
+                    // "Company Website" is the employer's site, not the applicant's GitHub.
+                    if(semantic && /\b(company|employer|organi[sz]ation|firm|school|university|institution|college|reference|referee|supervisor|manager|emergency|recruiter|arbeitgeber|firma|unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren)/.test(hint)) continue;
                     if(!semantic || used.has(semantic)) continue;
                     el.setAttribute('data-eaa-profile-rescue',semantic);
                     used.add(semantic);

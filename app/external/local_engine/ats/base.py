@@ -526,6 +526,10 @@ class ATSAdapter(ABC):
             '#didomi-notice-disagree-button',
             '[data-testid="uc-deny-all-button"]',
             '[data-action="reject-all"]',
+            # OneTrust without a reject button (Paylocity: Cookies Settings /
+            # Accept All / Close): Close dismisses the banner without consent.
+            # Left open it sat over the form and every click waited on it.
+            '#onetrust-banner-sdk .onetrust-close-btn-handler',
         )
         accept_selectors = (
             '#onetrust-accept-btn-handler',

@@ -75,6 +75,8 @@ class DetectedField:
     #: reading ``field.input_type`` for exactly that decision -- and it never
     #: existed, so every native date input was handed "01/15/2000" and refused.
     input_type: str = ""
+    #: The control's own placeholder, e.g. a date's "MM/YYYY" format.
+    placeholder: str = ""
     #: A native ``<select>`` still on its first option -- the state the page
     #: loads in, which is indistinguishable from "nothing chosen". Kept apart
     #: from ``value`` so a write receipt can still be compared against the live

@@ -306,7 +306,8 @@ class ValidationMixin(FormEngineConstants):
                 }
                 if(clean(control.value||'')) return true;
                 const chosen=control.closest?.('[class*="value-container" i],[class*="valueContainer" i],.v-field__input')
-                  ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection');
+                  ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection')
+                  || (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i]');if(s)return s;}return null;})(control);
                 return !!(chosen && clean(chosen.innerText||chosen.textContent||''));
               };
               const ownerOf=el=>{
@@ -736,7 +737,11 @@ class ValidationMixin(FormEngineConstants):
                           const mirror=(el=>{const hidden=s=>{const cs=getComputedStyle(s),r=s.getBoundingClientRect();return cs.display==='none'||cs.visibility==='hidden'||r.width<3||r.height<3||/select2-hidden-accessible|bs-select-hidden/.test(s.className||'');};const known=el?.closest?.('.select2-container,.chosen-container,.dselect-wrapper,.bootstrap-select,.nice-select,.ts-wrapper,.selectize-control,.choices');const host=known||el?.parentElement;if(!host)return null;const r=host.querySelector?.('[id^="select2-"][id$="-container"]');const byId=r?document.getElementById(r.id.replace(/^select2-/,'').replace(/-container$/,'')):null;if(byId?.tagName==='SELECT')return byId;if(/_chosen$/.test(host.id||'')){const c=document.getElementById(host.id.replace(/_chosen$/,''));if(c?.tagName==='SELECT')return c;}const inner=host.querySelector?.('select');if(inner&&inner!==el&&hidden(inner))return inner;let p=host.previousElementSibling;for(let i=0;p&&i<3;i++,p=p.previousElementSibling){if(p.tagName==='SELECT'&&(known||hidden(p)))return p;}const cell=host.parentElement;const marked=cell?[...cell.querySelectorAll('select[data-eaa-aux-select="surrogate-backed"]')]:[];return marked.length===1?marked[0]:null;})(el);
                           const opt=mirror.options?.[mirror.selectedIndex];
                           missing=!clean(mirror.value) || placeholder.test(clean(opt?.text||''));
-                        }else if(role==='combobox'){
+                        }else if(role==='combobox'
+                          // Paylocity's picker input has no role; the list
+                          // is declared on its wrapper.
+                          || el.getAttribute?.('aria-autocomplete')==='list'
+                          || el.closest?.('[aria-haspopup="listbox"]')){
                           let value=clean(
                             el.value
                             || el.getAttribute?.('aria-valuetext')
@@ -866,7 +871,8 @@ class ValidationMixin(FormEngineConstants):
                           // (Greenhouse keeps "This field is required." under a
                           // chosen "No" until the submit re-validates).
                           const chosen=owner?.closest?.('[class*="value-container" i],[class*="valueContainer" i],.v-field__input')
-                            ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection');
+                            ?.querySelector?.('[class*="single-value" i],[class*="singleValue" i],[class*="multi-value" i],[class*="multiValue" i],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection')
+                            || (owner ? (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i]');if(s)return s;}return null;})(owner) : null);
                           if(chosen && clean(chosen.innerText||chosen.textContent||'')) continue;
                           // A saved row the ATS itself marks broken (Oracle
                           // "Fields to fix: 1") has no control to own the text.

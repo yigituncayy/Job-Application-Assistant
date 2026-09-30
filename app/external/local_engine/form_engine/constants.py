@@ -16,6 +16,17 @@ from .common import (
 class FormEngineConstants:
     """The vocabularies and injected scripts the mixins share."""
 
+    #: A box whose label names ANOTHER owner (the employer, a school, a
+    #: referee) is that owner's, never the applicant's contact field.
+    #: Paylocity's work-history "Company Phone Number" / "Company Website" got
+    #: the applicant's own phone and GitHub. Prefix match: ids like
+    #: ``workHistory.companyPhone`` normalise to "companyphone".
+    _OTHER_OWNER_RX = re.compile(
+        r"\b(company|employer|organi[sz]ation|firm|school|university|institution|college|"
+        r"reference|referee|supervisor|manager|emergency|recruiter|arbeitgeber|firma|"
+        r"unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren)"
+    )
+
     #: Captions a control writes on its own answer buttons. They travel in the
     #: same context text as the question and must never become the label.
     _ANSWER_CAPTION_WORDS = {
@@ -400,7 +411,7 @@ class FormEngineConstants:
     _OPTION_ROW_SELECTORS = (
         '[role="option"],[role="menuitem"],[role="listbox"] li,[role="grid"] [role="gridcell"],'
         '[data-automation-id*="option"],[data-value],'
-        '[class*="option" i],[class*="dropdown" i] li,[class*="menu" i] li,'
+        '[class*="option" i],[id*="-select-row-" i],[class*="ListItem"],[class*="dropdown" i] li,[class*="menu" i] li,'
         '[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'
         '[class*="dropdown-location" i],[class*="suggestion" i] li,'
         '[class*="typeahead" i] li,[class*="autocomplete" i] li'

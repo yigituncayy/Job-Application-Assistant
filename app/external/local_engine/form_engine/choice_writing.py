@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import re
 
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
@@ -753,6 +754,27 @@ class ChoiceWriterMixin(FormEngineConstants):
             ):
                 print(f"      [FORM-AGENT] country not listed -> selected Other for {field.label[:90]}")
                 return
+        # AN ADDRESS SEARCH BOX TAKES TYPED TEXT. Paylocity's "Address Line 1"
+        # suggests US streets only; none named "Istanbul", and the required
+        # row stopped the application. Its own words say it is a search the
+        # applicant may ignore: a free-typing input, not a closed list.
+        if re.search(r"(?i)\b(address|street|strasse|straße|adres|adresse|direccion|indirizzo)\b", str(field.label or "")):
+            try:
+                free_text = bool(target.evaluate(
+                    "el => el.tagName === 'INPUT' && !el.readOnly && !el.disabled"
+                ))
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_fill_combobox.address_free_text")
+                free_text = False
+            if free_text:
+                try:
+                    target.fill(str(answer), timeout=1500)
+                    if self._popup_expanded_state(target) == "true":
+                        self.page.keyboard.press("Escape")
+                    print(f"      [AUTOCOMPLETE] {field.label[:60]}: öneri yok; adres yazıldığı gibi bırakıldı")
+                    return
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_fill_combobox.address_fill")
         raise RuntimeError(
             f"Dropdown eşleşmedi/seçilemedi: {answer}; "
             f"seçenekler={list(field.options or [])[:12]}"

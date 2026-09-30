@@ -650,6 +650,28 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
             if canonical_country_option(option) == wanted_country:
                 return option
 
+    # A CITY IS THE ROW THAT NAMES IT, NOT ONE THAT CONTAINS ITS NAME.
+    # "Istanbul" scored above threshold against "5030 Istanbul Pl Washington,
+    # DC 20521-5030"; Paylocity's address box committed it and filled a DC
+    # county, zip and state for an applicant in Türkiye.
+    wanted_city = canonical_city_option(raw)
+    if wanted_city:
+        for option in options:
+            if canonical_city_option(str(option).split(",")[0]) == wanted_city:
+                return option
+        for option in options:
+            if canonical_city_option(option) == wanted_city:
+                return option
+        # "Istanbul (Europe)" still starts with the city; a street row carries
+        # a house number or leads with another word.
+        city_head = normalize_text(raw.split(",")[0])
+        options = [
+            option for option in options
+            if normalize_text(option).startswith(city_head) and not re.search(r"\d", str(option))
+        ]
+        if not options:
+            return None
+
     normalized = normalize_text(raw)
     exact = {normalize_text(option): option for option in options}
     if normalized in exact:

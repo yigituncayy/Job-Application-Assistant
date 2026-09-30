@@ -65,6 +65,21 @@ def _is_generic_upload_label(label: str) -> bool:
     )
 
 
+#: The text of the smallest box around a file input that holds no other
+#: file input: the input's own card ("Upload Cover Letter", "Apply with resume").
+_FILE_CARD_TEXT_JS = r"""
+el => {
+  let text = '';
+  for (let a = el.parentElement, d = 0; a && d < 6; d += 1, a = a.parentElement) {
+    if (a.querySelectorAll('input[type="file"]').length > 1) break;
+    text = String(a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+    if (text.length > 400) break;
+  }
+  return text.slice(0, 400);
+}
+"""
+
+
 class FileUploadMixin(FormEngineConstants):
     """Document slots, accepted formats and upload receipts."""
 
@@ -517,6 +532,10 @@ class FileUploadMixin(FormEngineConstants):
                   const out=[]; let seq=0;
                   for(const el of [...document.querySelectorAll(
                       'button,[role="button"],[onclick],[tabindex]')].filter(visible)){
+                    // A DISABLED button opens nothing of its own: Paylocity's
+                    // "Select Cover Letter" is disabled until a CV exists, and
+                    // the chooser that did open belonged to the CV.
+                    if(el.disabled || el.getAttribute('aria-disabled')==='true') continue;
                     // A link that navigates away opens a document, not an
                     // upload dialog (SmartRecruiters' footer "Privacy Notice").
                     const href=clean(el.closest('a[href]')?.getAttribute('href'));
@@ -606,7 +625,7 @@ class FileUploadMixin(FormEngineConstants):
             # The click mounts the real input; some cards want the "Upload from
             # Device" item of the popup it opened before they do.
             for attempt in range(2):
-                if self._set_files_on_mounted_input(path):
+                if self._set_files_on_mounted_input(path, slot):
                     for _ in range(8):
                         self.page.wait_for_timeout(250)
                         if self._resume_upload_persisted_anywhere(path.name):
@@ -622,8 +641,14 @@ class FileUploadMixin(FormEngineConstants):
                 self.page.wait_for_timeout(400)
         return False
 
-    def _set_files_on_mounted_input(self, path: Path) -> bool:
-        """Put ``path`` into whatever file input the page just created."""
+    def _set_files_on_mounted_input(self, path: Path, slot: str = "") -> bool:
+        """Put ``path`` into the file input the page just created for this slot.
+
+        "Whatever input accepts a PDF" was the CV's: Paylocity's "Apply with
+        resume" input took the cover letter, parsed it as a CV and rewrote
+        the work history with the advert's title. An input whose own card
+        names another document is never used.
+        """
         try:
             inputs = self._scope.locator('input[type="file"]')
             count = min(inputs.count(), 12)
@@ -632,6 +657,15 @@ class FileUploadMixin(FormEngineConstants):
             return False
         for index in range(count):
             control = inputs.nth(index)
+            if slot:
+                try:
+                    card = str(control.evaluate(_FILE_CARD_TEXT_JS) or "")
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_set_files_on_mounted_input.card")
+                    card = ""
+                owner = self._document_slot_in(card) if card else ""
+                if owner and owner != slot and "resume" in {owner, slot}:
+                    continue
             try:
                 accept = str(control.get_attribute("accept") or "")
                 if accept and not self._file_allowed_by_accept(path, accept):
@@ -925,6 +959,16 @@ class FileUploadMixin(FormEngineConstants):
         resume = Path(str(self.files.resume))
         if not resume.exists() or not resume.is_file():
             return 0
+        # ONE CV PER PAGE. Paylocity empties its input after an upload, and its
+        # "Apply with resume" input re-parses the CV into the form: a second
+        # rescue at the end of the pass wiped the address the pass had just
+        # written, and the gate stopped on Address / Postal Code.
+        try:
+            here = str(self.page.url or "")
+        except Exception:  # noqa: BLE001
+            here = ""
+        if here and getattr(self, "_resume_rescued_url", None) == here:
+            return 0
         self._scope = self._select_scope()
         # ``inputs.length===1 && required`` below accepts an unlabelled input as
         # the CV slot. That inference only holds on a page that is not itself
@@ -1005,6 +1049,7 @@ class FileUploadMixin(FormEngineConstants):
                     self.page.wait_for_timeout(220)
                     if self._resume_upload_persisted_anywhere(resume_name):
                         self._file_upload_receipts["resume"] = resume_name
+                        self._resume_rescued_url = str(self.page.url or "")
                         print("      [PROFILE-RESCUE] resume: native upload verified")
                         return 1
             except Exception:
@@ -1966,8 +2011,17 @@ class FileUploadMixin(FormEngineConstants):
         elif slot == "blocked":
             chosen = None
         elif slot == "attachment":
-            if self.files.cover_letter_file:
-                chosen = Path(str(self.files.cover_letter_file))
+            letter = Path(str(self.files.cover_letter_file)) if self.files.cover_letter_file else None
+            # The letter already sits in its own slot (Paylocity: "Upload
+            # Cover Letter" above "Upload Additional Files"): a second copy in
+            # the optional extras slot is noise to the recruiter.
+            if letter and not field.required and (
+                self._resume_upload_persisted_anywhere(letter.name)
+                or self._resume_upload_persisted_anywhere(letter.with_suffix(".pdf").name)
+            ):
+                letter = None
+            if letter:
+                chosen = letter
             elif field.required:
                 chosen = Path(str(self.files.resume))
         elif field.required or self._only_upload_on_page():
