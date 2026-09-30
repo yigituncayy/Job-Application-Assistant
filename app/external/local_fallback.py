@@ -130,6 +130,11 @@ class LocalFallbackProcessor:
         self._pause_snapshot: dict[str, str] | None = None
         #: The next adapter built for this job locks the operator's answers.
         self._operator_lock_pending = False
+        #: Every operator lock of this job, carried into each rebuilt adapter.
+        #: Locks lived on the form object, and every re-analysis round and
+        #: every resume builds a new one: the lock from the previous round
+        #: was gone and the engine wrote its answer back over the operator's.
+        self._operator_locks: dict[str, str] = {}
         #: A tab that replaced the job page during a pause, not yet adopted.
         self._resumed_page: Any = None
         self._pause_shot_dir = project_root / "data" / "manual_pause"
@@ -517,12 +522,18 @@ class LocalFallbackProcessor:
             adapter.form._manual_pause_generation = generation
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_adopt_pause_state.generation")
+        try:
+            adapter.form._manual_locked_operations.update(self._operator_locks)
+            adapter.form._completed_operations.update(self._operator_locks)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_adopt_pause_state.carry")
         if not self._operator_lock_pending:
             return
         self._operator_lock_pending = False
         try:
             adapter.form._manual_pause_snapshot = self._pause_snapshot
             adapter.form._lock_operator_answers()
+            self._operator_locks.update(adapter.form._manual_locked_operations)
         except Exception as _obs_exc:  # noqa: BLE001 - never block a resume
             obs.swallowed(_obs_exc, "_adopt_pause_state.lock")
 
@@ -759,6 +770,7 @@ class LocalFallbackProcessor:
             # Nothing on the new page is comparable with the old one: a
             # prefilled profile field there is the site's, not the operator's.
             self._pause_snapshot = None
+            self._operator_locks = {}
         elif human == 0:
             # NOBODY TOUCHED THE PAGE. Whatever changed was the site: Lever's
             # CV parser filled six fields during a pause, and the resume
@@ -2306,6 +2318,7 @@ class LocalFallbackProcessor:
         self._manual_resume_pending = False
         self._operator_lock_pending = False
         self._pause_snapshot = None
+        self._operator_locks = {}
         self._resumed_page = None
         # Track the page before the first navigation so the watchdog can close
         # it: page.goto is the single longest blocking call in the whole job.
@@ -3159,6 +3172,20 @@ class LocalFallbackProcessor:
                         manual_before_fields = list(adapter.form.extract_fields())
                     except Exception:
                         manual_before_fields = []
+                    # THE PROMPT IS A TAKEOVER TOO. What the operator fixes in
+                    # these seconds was only learned, never locked: on a live
+                    # extensis form the salary typed here (70000-85000) became
+                    # the "before" of the next P pause and the re-analysis
+                    # rewrote the engine's 28000 over it. Same lock as a pause.
+                    self._arm_human_probe(page)
+                    try:
+                        manual_snapshot = {
+                            adapter.form._operation_key(f): str(getattr(f, "value", "") or "").strip()
+                            for f in manual_before_fields
+                        }
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_run_one.manual_snapshot")
+                        manual_snapshot = None
                     page_before = self._page_identity(page, adapter)
                     recheck_seconds = max(10, min(60, int(self.local_cfg.get("manual_auto_recheck_seconds", 20))))
                     with self._manual_pause.console_prompt():
@@ -3172,10 +3199,16 @@ class LocalFallbackProcessor:
                         print("[MANUAL-ASSIST] explicit :skip received; current job skipped.")
                         return False
                     advanced = self._manual_page_advanced(page, adapter, page_before)
+                    if not advanced and manual_snapshot is not None and self._human_activity(page) != 0:
+                        # A person worked on this page: the next adapter locks
+                        # what they left (_adopt_pause_state), exactly as after P.
+                        self._pause_snapshot = manual_snapshot
+                        self._operator_lock_pending = True
                     if advanced:
                         # Answers belonged to the page that is gone; a same-
                         # named question on the new step is a new question.
                         carried_receipts.clear()
+                        self._operator_locks = {}
                         carried_submission_attempted = carried_submission_attempted or carried_form_started
                         manual_before_fields = []
                         idle_manual_rounds = 0
