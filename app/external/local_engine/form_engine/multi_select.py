@@ -88,7 +88,10 @@ node => {
     + '.search-choice > span,.choices__list--multiple .choices__item,.ts-control > .item,'
     + '.selectize-input > .item,.v-chip__content,'
     // Vuetify v-select multiple without chips: "A1, A2" as plain spans.
-    + '.v-select__selection-text,.v-autocomplete__selection-text,.v-combobox__selection-text';
+    + '.v-select__selection-text,.v-autocomplete__selection-text,.v-combobox__selection-text,'
+    // react-tagsinput / bootstrap-tagsinput / tagify: the box itself matches
+    // [class*=tag] below and would read as ONE chip holding every tag.
+    + '.react-tagsinput-tag,.bootstrap-tagsinput .tag,tag.tagify__tag';
   const CHIPS = '[class*="multi-value" i],[class*="multiValue" i],.select2-selection__choice,'
     + '[class*="chip" i],[class*="pill" i],[class*="token" i],[class*="tag" i]';
   const REMOVE = 'button,[role="button"],[aria-label*="remove" i],[aria-label*="delete" i],'
@@ -119,6 +122,17 @@ node => {
     if (texts.length) { found = texts; break; }
   }
   return found;
+}
+"""
+
+
+_TAG_INPUT_JS = r"""
+el => {
+  if (!el || el.tagName !== 'INPUT') return false;
+  const sel = '.react-tagsinput,[class*="tagsinput" i],[class*="tags-input" i],'
+    + '[class*="tag-input" i],[class*="taginput" i],.bootstrap-tagsinput,.tagify';
+  try { if (el.closest(sel)) return true; } catch (_) {}
+  return /\b(press|hit|and)\s+enter\b|enter to add/i.test(String(el.getAttribute('placeholder') || ''));
 }
 """
 
@@ -340,7 +354,27 @@ class MultiSelectMixin(FormEngineConstants):
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_leave_multi_select_box_empty")
 
+    def _is_tag_input(self, target: Locator) -> bool:
+        try:
+            return bool(target.evaluate(_TAG_INPUT_JS))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_is_tag_input")
+            return False
+
+    def _add_tag_item(self, target: Locator, item: str) -> bool:
+        """A tag box has no list: the tag is typed and committed with Enter."""
+        try:
+            target.click(timeout=1200)
+            target.fill(item, timeout=900)
+            target.press("Enter", timeout=900)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_add_tag_item")
+            return False
+        return self._await_multi_chip(target, item, 800)
+
     def _add_multi_select_item(self, target: Locator, field: DetectedField, item: str) -> bool:
+        if self._is_tag_input(target):
+            return self._add_tag_item(target, item)
         # 1. The row is on screen: click it.
         self._open_multi_select_fresh(target)
         visible = self._visible_dropdown_option_texts(target)
@@ -375,6 +409,12 @@ class MultiSelectMixin(FormEngineConstants):
 
     def _fill_multi_select(self, target: Locator, field: DetectedField, answer: str) -> None:
         wanted = split_multi_answer(answer)
+        if (
+            len(wanted) == 1 and not field.options and re.search(r"[,;\n]", wanted[0])
+            and self._is_tag_input(target)
+        ):
+            # "Windows Server, Active Directory, Linux" is three tags, not one.
+            wanted = [part.strip() for part in re.split(r"[,;\n]+", wanted[0]) if part.strip()]
         if not wanted:
             raise RuntimeError(f"Çoklu seçim cevabı boş: {field.label}")
         try:

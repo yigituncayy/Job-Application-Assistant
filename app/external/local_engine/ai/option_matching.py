@@ -1109,7 +1109,15 @@ def _role_country_hint(job: dict[str, Any] | None, question: str = "") -> str:
         token = normalize_text(alias)
         return bool(token and re.search(rf"(?:^|\s){re.escape(token)}(?:$|\s)", probe))
 
-    for probe in probes:
+    for index, probe in enumerate(probes):
+        # THE ADVERT'S OWN STATE CODE OUTRANKS ANY TEXT. "Madison, WI" names no
+        # country word, so the description was read next -- and a page that
+        # already shows the applicant's own address ("Istanbul ... TUR")
+        # priced a Wisconsin job at 1,200,000 TRY.
+        if index == 1:
+            code_country = _region_code_country(str(job.get("location") or ""))
+            if code_country:
+                return code_country
         if not probe:
             continue
         matches = [

@@ -452,12 +452,17 @@
               // long to be a label at all, so the select took its neighbour's "City"
               // and kept the preselected decline. The name is the label minus the
               // controls inside it.
+              // A label wrapping its widget also holds what the widget SHOWS.
+              // Paylocity's <label for=country> read "Country United States";
+              // "states" then renamed the country list Province / State.
+              const WIDGET_TEXT = 'select, textarea, [role="listbox"], [role="option"],'
+                + '[class*="single-value" i],[class*="singleValue" i],[class*="placeholder" i]';
               const labelOwnText = label => {
-                if (!label?.querySelector?.('select, textarea, [role="listbox"]')) return label?.innerText;
+                if (!label?.querySelector?.(WIDGET_TEXT)) return label?.innerText;
                 const parts = [];
                 const walk = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
                 for (let t = walk.nextNode(); t; t = walk.nextNode()) {
-                  if (t.parentElement?.closest?.('select, textarea, [role="listbox"]')) continue;
+                  if (t.parentElement?.closest?.(WIDGET_TEXT)) continue;
                   parts.push(t.nodeValue);
                 }
                 return parts.join(' ');
@@ -605,6 +610,23 @@
                   const direct = document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`);
                   const directOwn = Boolean(direct) && ownedControlCount(direct) === 0;
                   if (direct && usableLabelText(labelOwnText(direct), directOwn)) return usableLabelText(labelOwnText(direct), directOwn);
+                }
+                // AN UPLOAD CARD NAMES ITS OWN HIDDEN INPUT. Paylocity: <label>Upload
+                // Additional Files</label> + a display:none file input in one card,
+                // the cover-letter card just above. With no label[for] the slot was
+                // read from context, found "Cover Letter" and got the letter twice.
+                if (node.matches?.('input[type="file"]')) {
+                  for (let card = node.parentElement, d = 0; card && d < 2; d += 1, card = card.parentElement) {
+                    if (card.querySelectorAll('input[type="file"]').length > 1) break;
+                    // A card's own caption: before the input, holding no control
+                    // (a radio's label is an answer, not the slot) and no file name.
+                    const own = [...card.querySelectorAll('label,legend,h2,h3,h4,h5')]
+                      .find(el => !el.getAttribute('for') && usableLabelText(el.innerText)
+                        && !el.querySelector('input,select,textarea,button')
+                        && !/\.(pdf|docx?|odt|rtf|txt|png|jpe?g)\b/i.test(el.innerText || '')
+                        && (el.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
+                    if (own) return usableLabelText(own.innerText);
+                  }
                 }
                 const wrappingLabel = node.closest?.('label');
                 // A <label> wrapping only this control is its name however long:
@@ -1150,7 +1172,8 @@
               // (selection-item) render the same way.
               const CHOSEN_SEL = '[data-automation-id*="selectedItem" i],'
                 + '[class*="selectedItem" i],[class*="selected-item" i],'
-                + '[class*="multiValue" i],[class*="selection-item" i]';
+                + '[class*="multiValue" i],[class*="selection-item" i],'
+                + '.react-tagsinput-tag,.bootstrap-tagsinput .tag,tag.tagify__tag';
               // A CONTROL THAT TAKES SEVERAL ANSWERS SAYS SO IN ITS SHAPE.
               // Greenhouse "Please select all of your tools and competencies"
               // is react-select `value-container--is-multi` (id ends in `[]`);
@@ -1175,6 +1198,51 @@
                     + '.MuiAutocomplete-root:has(.MuiAutocomplete-tag),.v-select--chips,.v-select--multiple'
                   ));
                 } catch (_) { return false; }
+              };
+
+              // A TAG BOX IS A LIST WITH NO ROWS. Paylocity "Skills"
+              // (react-tagsinput, "Type a skill and press enter") takes one
+              // tag per Enter; read as text the whole comma list went in as
+              // one tag, twice, beside the tags the CV parser had made.
+              const TAG_BOX_SEL = '.react-tagsinput,[class*="tagsinput" i],[class*="tags-input" i],'
+                + '[class*="tag-input" i],[class*="taginput" i],.bootstrap-tagsinput,.tagify';
+              const tagInputFor = (node) => {
+                if (!node || node.tagName !== 'INPUT') return false;
+                const type = String(node.getAttribute('type') || 'text').toLowerCase();
+                if (!['text', 'search', ''].includes(type)) return false;
+                try { if (node.closest(TAG_BOX_SEL)) return true; } catch (_) {}
+                return /\b(press|hit|and)\s+enter\b|enter to add/i.test(String(node.getAttribute('placeholder') || ''));
+              };
+
+              // A LIST WHOSE ARIA SITS ON THE WRAPPER. Paylocity's country
+              // picker (pcty input-select) is a bare <input aria-autocomplete=
+              // list>; aria-haspopup=listbox + aria-owns live on the div around
+              // it, and "Turkey" is drawn in a sibling single-value div. Read as
+              // text the country was always '' and was re-typed three times.
+              const listboxWrapperFor = (node) => {
+                if (!node || node.tagName !== 'INPUT') return null;
+                let a = node.parentElement;
+                for (let d = 0; a && d < 5; d += 1, a = a.parentElement) {
+                  if ([...a.querySelectorAll('input,select,textarea')]
+                    .some(x => x !== node && String(x.type || '').toLowerCase() !== 'hidden')) return null;
+                  // Only a wrapper drawn as a SELECT (pcty "input-select"): Zoho's
+                  // lyte-autocomplete City/Zip boxes also sit under a listbox
+                  // popup but take free text.
+                  if (clean(a.getAttribute('aria-haspopup')).toLowerCase() === 'listbox'
+                      && (a.getAttribute('aria-owns') || a.getAttribute('aria-controls'))
+                      && /select/i.test(String(a.className || ''))) return a;
+                }
+                return null;
+              };
+              // The chosen value drawn beside an input inside its own wrapper.
+              const singleValueBeside = (node) => {
+                for (let a = node?.parentElement, d = 0; a && d < 4; d += 1, a = a.parentElement) {
+                  if ([...a.querySelectorAll('input,select,textarea')]
+                    .some(x => x !== node && String(x.type || '').toLowerCase() !== 'hidden')) break;
+                  const s = a.querySelector('[class*="single-value" i],[class*="singleValue" i]');
+                  if (s) return clean(s.innerText || s.textContent || '');
+                }
+                return '';
               };
 
               const committedChipsFor = (node) => {
@@ -1257,7 +1325,8 @@
                 // Greenhouse's Location read '' after every commit, the damage
                 // guard re-read it on every field and once re-answered it.
                 const valueBox = node?.closest?.('[class*="value-container" i],[class*="valueContainer" i]');
-                const single = valueBox?.querySelector?.('[class*="single-value" i],[class*="singleValue" i]');
+                const single = valueBox?.querySelector?.('[class*="single-value" i],[class*="singleValue" i]')
+                  || (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i]');if(s)return s;}return null;})(node);
                 if (single) {
                   const text = clean(single.innerText || single.textContent || '');
                   if (text && !isPlaceholder(text)) return text;
@@ -2283,6 +2352,7 @@
                 else if (type === 'file') kind = 'file';
                 else if (node.tagName === 'TEXTAREA' || norm(node.getAttribute('contenteditable')) === 'true' || role === 'textbox') kind = 'textarea';
                 else if (node.tagName === 'SELECT') kind = 'select';
+                else if (tagInputFor(node) || listboxWrapperFor(node)) kind = 'combobox';
                 else if (role === 'combobox' || hasListbox || listRows.length || siblingSelect || widgetSelect || comboWidget) kind = 'combobox';
                 else if (type === 'checkbox' || role === 'checkbox') kind = 'checkbox';
 
@@ -2439,12 +2509,15 @@
                   }
                 } else {
                   value = clean(node.value || node.innerText);
-                  if (!value) value = committedChipsFor(node);
+                  if (!value) value = committedChipsFor(node) || singleValueBeside(node);
                 }
 
                 const ariaInvalid = node.getAttribute('aria-invalid') === 'true';
                 let nativeValid = true;
                 try { nativeValid = node.checkValidity(); } catch (_) {}
+                // A picker's search box is required and empty once a row is
+                // chosen (pcty input-select shows "Turkey" beside it).
+                if (!nativeValid && kind === 'combobox' && node.validity?.valueMissing && value) nativeValid = true;
                 let valid = !ariaInvalid && nativeValid;
                 let error = preliminaryError;
                 // Some custom ATS controls expose a shared aria-describedby
@@ -2492,11 +2565,15 @@
                   // the browser's native date picker?", which is the one
                   // control that must be handed an ISO value.
                   input_type: clean(node.getAttribute?.('type') || ''),
+                  // The box's own format example ("MM/YYYY"): the only place a
+                  // Paylocity history date says which shape it takes.
+                  placeholder: clean(node.getAttribute?.('placeholder') || '').slice(0, 80),
                   // A native select still sitting on its first option: the
                   // page's own loading state, not a choice anyone made.
                   default_selection: defaultSelection,
                   multiple: (kind === 'combobox' || kind === 'select')
-                    && (multiSelectFor(node) || multiSelectFor(backingNative) || multiSelectFor(widgetSelect)),
+                    && (multiSelectFor(node) || multiSelectFor(backingNative) || multiSelectFor(widgetSelect)
+                      || tagInputFor(node)),
                   // What the control will actually take. A cover letter ships
                   // as .docx and join.com's dropzone declares accept=".pdf";
                   // without this the engine only learns that after the upload

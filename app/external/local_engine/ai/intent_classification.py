@@ -64,7 +64,34 @@ def classify_intent(
     # language the form asks it ("¿Cuál es tu nivel de inglés?").
     if intent == "UNKNOWN" and options and language_key(label) and options_form_level_scale(options):
         return "LANGUAGE_PROFICIENCY"
+    # ANOTHER PARTY'S CONTACT DETAIL IS NOT THE APPLICANT'S. "Company Phone
+    # Number" / "Company Website" in a Paylocity work-history row were
+    # PROFILE_PHONE / PROFILE_WEBSITE, and the applicant's own number and
+    # GitHub went into the employer's boxes.
+    own_label = normalize_text(label)
+    # Only a box the applicant TYPES into holds a contact detail; a choice
+    # list naming "Company website" is a referral-source question.
+    typed_box = str(kind or "").casefold() in {"", "text", "email", "tel", "url", "textarea"}
+    if typed_box and not options and _OTHER_PARTY_RX.search(own_label) and (
+        intent in _OWN_CONTACT_INTENTS
+        or (intent == "UNKNOWN" and re.search(
+            r"\b(website|web site|url|homepage|phone|telephone|fax|e ?mail|address)\b", own_label
+        ))
+    ):
+        return "OTHER_PARTY_CONTACT"
     return intent
+
+
+_OWN_CONTACT_INTENTS = {
+    "PROFILE_PHONE", "PROFILE_EMAIL", "PROFILE_WEBSITE", "PROFILE_LINKEDIN", "PROFILE_LINKEDIN_URL",
+    "PROFILE_ADDRESS", "PROFILE_STREET_ADDRESS", "PROFILE_POSTAL_CODE",
+    "PROFILE_FULL_NAME", "PROFILE_FIRST_NAME", "PROFILE_LAST_NAME",
+}
+_OTHER_PARTY_RX = re.compile(
+    r"\b(company|employer|organi[sz]ation|firm|school|university|institution|college|"
+    r"reference|referee|supervisor|manager|emergency|recruiter|arbeitgeber|firma|"
+    r"unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren)"
+)
 
 
 _READ_ACK_RX = re.compile(

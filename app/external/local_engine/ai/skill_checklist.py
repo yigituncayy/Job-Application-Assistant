@@ -71,7 +71,10 @@ _RECORD_WORDS = re.compile(
     r"\b(certif\w*|licen[cs]\w*|degree|diploma|bachelor|master|phd|clearance|"
     r"citizen\w*|visa|sponsor\w*|authori[sz]\w*|permit|convict\w*|criminal|"
     r"relative|related to|employed by|worked (for|at)|previously (worked|applied)|"
-    r"applied|years?|driv\w*|vehicle|security check|background check|reference)\b"
+    r"applied|years?|driv\w*|vehicle|security check|background check|reference|"
+    # "Have you worked WITH US before?" asks about this employer, not a tool:
+    # Paylocity's answered Yes and opened a former-employee block.
+    r"with us|for us|here before|worked here|(this|our) (company|organi[sz]ation|firm|team))\b"
 )
 _YES_ROW = re.compile(r"^(yes|evet|ja|oui|si|sim|tak|da)\b")
 

@@ -231,6 +231,16 @@ class DropdownMixin(FormEngineConstants):
             or (searched and searched in normalize_text(item))
             or (city and canonical_city_option(item) == city)
         ]
+        if city:
+            # A ROW THAT MERELY CONTAINS THE CITY'S NAME IS ANOTHER PLACE.
+            # Paylocity's address box offered "5030 Istanbul Pl, Washington, DC";
+            # picked for "Istanbul", it filled County "District of Columbia",
+            # Zip 20521-5030 and State DC for an applicant in Türkiye. The
+            # row's first part must BE the city.
+            contained = [
+                item for item in contained
+                if canonical_city_option(str(item).split(",")[0]) == city
+            ]
         if contained:
             choice = min(contained, key=len)
             if self._click_visible_dropdown_choice(target, choice, [choice]):
@@ -516,7 +526,7 @@ class DropdownMixin(FormEngineConstants):
                   const matched=NS.deepQueryAll(
                     '[role="option"],[role="menuitem"],[role="listbox"] li,[role="grid"] [role="gridcell"],'
                     +'[data-automation-id*="option"],[data-value],'
-                    +'[class*="option" i],[class*="dropdown" i] li,'
+                    +'[class*="option" i],[id*="-select-row-" i],[class*="ListItem"],[class*="dropdown" i] li,'
                     +'[class*="menu" i] li,'
                     // Lever renders each city as <div class="dropdown-location">
                     // inside <div class="dropdown-results">; no li, no role,
@@ -623,7 +633,7 @@ class DropdownMixin(FormEngineConstants):
                   const roots=owned&&visible(owned) ? [owned] : containers.slice(0,3);
                   const selectors='[role="option"],[role="menuitem"],[role="listbox"] li,[role="grid"] [role="gridcell"],'
                     +'[data-automation-id*="option"],[data-value],'
-                    +'[class*="option" i],[class*="dropdown" i] li,[class*="menu" i] li,'
+                    +'[class*="option" i],[id*="-select-row-" i],[class*="ListItem"],[class*="dropdown" i] li,[class*="menu" i] li,'
                     +'[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'
                     +'[class*="dropdown-location" i],[class*="suggestion" i] li,'
                     +'[class*="typeahead" i] li,[class*="autocomplete" i] li';
@@ -990,7 +1000,7 @@ class DropdownMixin(FormEngineConstants):
                   for(let i=0;i<4&&parent;i++,parent=parent.parentElement){
                     const local=parent.querySelector?.(
                       '[aria-selected="true"],[data-state="checked"],[data-selected="true"],'
-                      +'[class*="singleValue" i],[class*="selected-value" i]'
+                      +'[class*="singleValue" i],[class*="single-value" i],[class*="selected-value" i]'
                     );
                     const raw=clean(local?.innerText||local?.textContent||local?.getAttribute?.('aria-label'));
                     const text=norm(raw);

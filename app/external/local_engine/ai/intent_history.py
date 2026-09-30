@@ -41,6 +41,13 @@ _FORMER_EMPLOYEE_MARKERS: tuple[str, ...] = (
     "have you previously worked", "have you ever worked at",
     "have you ever worked for", "have you worked at",
     "did you work for", "worked for us previously", "worked here before",
+    # Paylocity: "Have you worked with us before?" matched none of the above,
+    # the model answered Yes, and a former-employee block (dates, position)
+    # opened and was filled with invented history.
+    "have you worked with us", "have you ever worked with us",
+    "have you worked for us", "have you ever worked for us",
+    "have you worked here", "have you ever worked here",
+    "have you been employed with us", "have you been employed by us",
     "are you a former", "are you a rehire", "rehire", "boomerang",
     "have you been employed by", "past employment with",
     "waren sie bereits", "schon einmal bei uns", "frueher bei uns",

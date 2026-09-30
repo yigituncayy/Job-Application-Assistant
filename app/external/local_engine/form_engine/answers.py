@@ -169,7 +169,9 @@ class AnswerSelectionMixin(FormEngineConstants):
         # Filled read as answered, so nothing was ever corrected. The row's
         # record decides: a differing box is rewritten, a surplus row goes
         # back to the writer (which deletes it).
-        if field.kind not in {"select", "combobox", "radio", "checkbox"}:
+        # Lists too (a parsed row's "United States" under a Türkiye record):
+        # the observe-only read never opens or types into a list.
+        if field.kind not in {"radio", "checkbox"}:
             try:
                 row_answer = self._repeat_row_answer(field, observe_only=True)
             except Exception as _obs_exc:  # noqa: BLE001
@@ -843,6 +845,12 @@ class AnswerSelectionMixin(FormEngineConstants):
         """Profile firewall, with the control's own shape as the last word."""
         semantic = AnswerSelectionMixin._semantic_profile_kind_by_label(field)
         if not semantic:
+            return ""
+        # The employer's phone is not the applicant's phone.
+        if semantic in {
+            "phone", "email", "website", "linkedin_url", "street_address", "city",
+            "state", "postal_code", "full_name", "first_name", "last_name",
+        } and FormEngineConstants._OTHER_OWNER_RX.search(normalize_text(str(field.label or ""))):
             return ""
         kind = str(getattr(field, "kind", "") or "").casefold()
         # A paragraph over a pick-list is a question too: Fielmann's consent

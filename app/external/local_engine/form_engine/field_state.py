@@ -340,6 +340,7 @@ class FieldStateMixin(FormEngineConstants):
                         // react-select: the chosen value is the input's uncle
                         // (value-container), not inside its nearest div.
                         const wrap=node.closest?.('[class*="value-container" i],[class*="valueContainer" i]')
+                          || (n=>{for(let a=n?.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){if([...a.querySelectorAll('input,select,textarea')].some(x=>x!==n&&x.type!=='hidden'))break;const s=a.querySelector('[class*="single-value" i],[class*="singleValue" i]');if(s)return s;}return null;})(node)?.parentElement
                           || node.closest?.(
                           '[data-automation-id],[role=group],[class*=field i],div'
                         );
@@ -502,7 +503,12 @@ class FieldStateMixin(FormEngineConstants):
                         +'[class*="multiValue" i],[data-testid*="multi-value" i]'
                       ).forEach(el=>{
                         if(el.closest?.('[role="option"]') && el.getAttribute?.('aria-selected')!=='true') return;
-                        push(optionText(el));
+                        // A value display says its own text. optionText climbs to
+                        // the enclosing <label>: Paylocity's country read
+                        // "Country Turkey" and never matched "Turkey".
+                        const display=el.matches?.('[class*="single-value" i],[class*="singleValue" i],'
+                          +'[data-testid*="single-value" i],[class*="multi-value" i],[class*="multiValue" i]');
+                        push(display ? clean(el.innerText||el.textContent||'') : optionText(el));
                       });
                     }
                   }
@@ -552,6 +558,12 @@ class FieldStateMixin(FormEngineConstants):
 
                   let nativeValid=true;
                   try { nativeValid=node.checkValidity(); } catch (_) {}
+                  // A picker's SEARCH box is required and empty by design once a
+                  // row is chosen (pcty input-select draws "Turkey" beside it).
+                  // The browser's valueMissing is about the search text, not
+                  // the answer the widget shows.
+                  if(!nativeValid && node.validity?.valueMissing && selectedValues.length
+                     && (kind==='combobox' || role==='combobox')) nativeValid=true;
                   const ariaInvalid=node.getAttribute?.('aria-invalid')==='true';
                   const validationMessage=clean(node.validationMessage||'');
 

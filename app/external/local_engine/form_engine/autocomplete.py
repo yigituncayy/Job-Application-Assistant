@@ -494,6 +494,20 @@ class AutocompleteMixin(FormEngineConstants):
                 options = self._wait_for_real_dropdown_options(3000, target, term) or options
                 if self._list_ignored_term(options, term):
                     options = self._refocus_and_retype(target, term) or options
+            # A LIST THAT NEVER OPENED WILL NOT OPEN FOR ANOTHER SPELLING.
+            # Paylocity's address box searches US addresses only: "Istanbul"
+            # drew nothing, and the ladder spent 11 s on a nudge, an Enter and
+            # "İstanbul" before leaving the typed text -- which it then kept.
+            # Workday prompts search on Enter and still get their turn below.
+            if (
+                index == 0 and not options and not said_empty and not submitted
+                and not enter_search and self._popup_expanded_state(target) == "false"
+            ):
+                print(
+                    f"      [AUTOCOMPLETE] {field.label[:60]}: öneri listesi hiç açılmadı; "
+                    "yazılan değer kabul edildi"
+                )
+                return False
             # Still nothing: some prompts only query on Enter. Workday's Skills
             # box is one, and without this the engine reads the previous
             # search's rows -- or none at all -- and gives the field up.

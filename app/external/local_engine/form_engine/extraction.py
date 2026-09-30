@@ -867,6 +867,27 @@ class FieldExtractionMixin(FormEngineConstants):
         return tuple(value)
 
     @staticmethod
+    def _repair_range_second_half(fields: list[DetectedField]) -> list[DetectedField]:
+        """A box named only by a range word takes its partner's name.
+
+        Paylocity: "Salary Range [76000] to [ ]". The second box was called
+        "to", no rule knew it, and the model put 65000 under a 76000 floor.
+        Named "Salary Range (max)" it is the salary question again.
+        """
+        connectors = {"to", "bis", "max", "maximum", "a", "hasta", "ate", "tot", "-"}
+        out = list(fields)
+        for index in range(1, len(out)):
+            field, prev = out[index], out[index - 1]
+            if normalize_text(field.label) not in connectors and str(field.label).strip() not in {"-", "–"}:
+                continue
+            if field.kind != prev.kind or abs(float(field.top or 0) - float(prev.top or 0)) > 30:
+                continue
+            base = re.sub(r"\s*\((?:min|minimum)\)\s*$", "", str(prev.label or "")).strip()
+            if base and normalize_text(base) not in connectors:
+                out[index] = replace(field, label=f"{base} (max)")
+        return out
+
+    @staticmethod
     def _copy_field(field: DetectedField) -> DetectedField:
         """Independent copy so a caller's writes never reach the cache."""
         clone = copy.copy(field)
@@ -1017,6 +1038,7 @@ class FieldExtractionMixin(FormEngineConstants):
                     dom_id=str(row.get("dom_id", "") or "")[:160],
                     accept=str(row.get("accept", "") or "")[:400],
                     input_type=str(row.get("input_type", "") or "")[:40],
+                    placeholder=str(row.get("placeholder", "") or "")[:80],
                     default_selection=bool(row.get("default_selection")),
                     multiple=bool(row.get("multiple")),
                 )
@@ -1036,6 +1058,7 @@ class FieldExtractionMixin(FormEngineConstants):
             result = self._repair_name_pair_semantics(result)
             result = self._repair_option_semantics(result)
             result = self._repair_split_date_semantics(result)
+            result = self._repair_range_second_half(result)
             final = self._apply_persisted_file_evidence(result)
         if signature is not None:
             # Re-read the signature AFTER extraction: tagging nodes is itself a
@@ -1408,6 +1431,20 @@ class FieldExtractionMixin(FormEngineConstants):
             )
             if any(token in error_n for token in known):
                 return repaired_error
+
+        # A BOX THAT NAMES ANOTHER OWNER IS THAT OWNER'S. Paylocity's work
+        # history reads "Company Phone Number" / "Company Website" over ids
+        # workHistory.companyPhone / companyUrl; the identity rule made them
+        # Phone Number and Website / Portfolio, and the applicant's own phone
+        # and GitHub went into the employer's boxes.
+        if hinted and FormEngineConstants._OTHER_OWNER_RX.search(
+            f"{raw_n} {hint_n}",
+        ) and hinted in {"Phone Number", "Email", "Website / Portfolio", "Address", "City",
+                         "Province / State", "Postal Code", "Full Name", "First Name", "Last Name"}:
+            # Also past the type fallbacks below (tel -> "Phone Number").
+            if raw:
+                return raw
+            hinted = ""
 
         # DOM identity (name/id/autocomplete/data-* attributes) beats a generic
         # or contradictory visual label.
