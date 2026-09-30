@@ -55,7 +55,7 @@ def main():
         model = replace(model, response_mode="json_object")
         provider = OpenAICompatibleProvider(model, max_retries=0)
         response = provider.complete([
-            {"role": "system", "content": COMPACT_FORM_SYSTEM_PROMPT + prose_box_brief(job, applicant, {}, question=args.question)},
+            {"role": "system", "content": COMPACT_FORM_SYSTEM_PROMPT + prose_box_brief({}, applicant, job, question=args.question)},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
         ], difficult=True, max_tokens=max(1100, model.max_completion_tokens), has_image=False)
         result.update(model=model.model, config=source, response=response.json())

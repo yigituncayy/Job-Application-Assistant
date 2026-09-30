@@ -199,6 +199,8 @@ def prose_box_brief(
     company = str(job.get("company") or "").strip()
     role = " at ".join(part for part in (title, company) if part)
     asked = " ".join(str(question or "").split())
+    from .career_evidence import question_scope
+    scope = question_scope(asked)
     brief = (
         (" THIS PARAGRAPH BOX" if paragraph else " THIS BOX")
         + " ANSWERS ITS OWN QUESTION"
@@ -273,6 +275,9 @@ def prose_box_brief(
         )
     )
 
+    if scope["contexts"]:
+        brief += " CONTEXT RESTRICTION: " + scope["instruction"]
+        brief += " Allowed contexts: " + ", ".join(scope["contexts"]) + "."
     location = str(job.get("location") or "").strip()
     remote_only = bool(re.search(r"\bremote\b", location, re.I)) and not re.search(
         r"hybrid|on.?site|office|vor ort", location, re.I
