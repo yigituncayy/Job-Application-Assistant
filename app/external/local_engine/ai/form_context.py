@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .semantic_base import _COUNTRY_INTENTS, _PROFILE_INTENTS
-from .career_evidence import select_career_evidence
+from .career_evidence import select_career_evidence, question_scope
 
 
 def _clean(value: Any, limit: int) -> str:
@@ -140,10 +140,15 @@ def compact_applicant_context(
     raw: dict[str, Any] | None, *, question: str = "", job: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     raw = dict(raw or {})
+    scope = question_scope(question)
     evidence = select_career_evidence(raw.get("career_knowledge"), question, job) if question else []
     if question:
         # Select from the FULL store before any positional list truncation.
         raw.pop("career_knowledge", None)
+    if scope["contexts"]:
+        # Do not leak the unfiltered CV back alongside correctly scoped records.
+        raw = {key: value for key, value in raw.items()
+               if key in {"personal", "preferences", "languages", "certifications"}}
     compact = _compact_named_context(raw, (
         "personal", "preferences", "skills_years", "skills", "languages",
         "work_experience", "education", "certifications", "career_knowledge",
@@ -152,6 +157,8 @@ def compact_applicant_context(
         # Atomic records bypass generic depth/string limits (which otherwise
         # stringify and cut nested facts to 240 characters).
         compact = {"career_evidence": evidence, **compact}
+    if scope["contexts"]:
+        compact["career_scope"] = scope
     return compact
 
 

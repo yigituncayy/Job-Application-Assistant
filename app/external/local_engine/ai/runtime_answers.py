@@ -28,7 +28,7 @@ from .types import ModelUsage
 from .form_agent_v2 import classify_intent, semantic_compatible
 from .intent_classification import asks_for_detail
 from .form_context import compact_applicant_context, compact_job_context, field_evidence
-from .career_evidence import select_career_evidence
+from .career_evidence import select_career_evidence, question_scope
 from .... import obs
 from .runtime_payload import (
     completion_budget,
@@ -626,6 +626,10 @@ class FieldAnswerMixin:
             if kind in {"file", "password"}:
                 continue
             question = str(getattr(item, "label", "") or "")[:300]
+            if question_scope(question)["contexts"]:
+                # Shared batch history exposes other fields' employment stories.
+                # Let the normal per-field fallback answer with isolated evidence.
+                continue
             context = str(getattr(item, "context_text", "") or "")[:400]
             blank_instruction = re.sub(r"\s+", " ", f"{question} {context}".casefold()).strip()
             if any(phrase in blank_instruction for phrase in (
@@ -699,7 +703,7 @@ class FieldAnswerMixin:
             "For select/radio/combobox fields the answer MUST be exactly one of the supplied options. "
             "LANGUAGE BOUNDARY: job country/location and applicant country do not choose the answer language. Use only the live field label/question, form UI and visible options; English fields stay English even for jobs in Türkiye. "
             "For free-text fields write a concise, specific, first-person answer in the question's language. "
-            "For behavioral/scenario free text, choose the closest REAL example from work_experience/career_knowledge and write a compact Situation-Action-Outcome answer. If there is no named incident, use a grounded example from the applicant's documented responsibilities without inventing metrics or achievements. "
+            "For behavioral/scenario free text, use that field's career_evidence first. Never borrow another field's project. If no matching example exists, state the gap briefly; never relabel employment as a personal project. "
             "Match each answer to its own question. Motivation/why-this-company questions "
             "need reasons grounded in the role and known company facts, linked to career "
             "interests; no commands, technical repair story or STAR example unless also "

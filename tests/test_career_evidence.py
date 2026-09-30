@@ -110,3 +110,64 @@ def test_all_dataset_records_are_attributed_and_bounded():
         assert row["facts"] and row["source"] and row["claim_limits"]
         for source in row["source"].split(" + "):
             assert source in knowledge["sources"]
+
+
+def test_every_record_has_context_activity_and_domains_without_changing_facts():
+    knowledge = applicant()["career_knowledge"]
+    for row in knowledge["evidence"]:
+        c = row["classification"]
+        assert c["context"] in knowledge["classification_schema"]["contexts"]
+        assert c["activity"] and c["domains"] == row["topics"]
+        if row["id"].startswith(("Fabrikam_", "contoso_")):
+            assert c["context"] == "professional"
+
+
+def test_outside_work_question_cannot_select_office_rollout_even_for_network_job():
+    job = {"title": "Office rollout Linux network engineer", "description": "NORTHWIND offices switches firewall"}
+    for q in ("What is the most impressive project you've worked on outside of your job, past or present?",
+              "İş dışında yaptığın en etkileyici proje hangisi?", "Describe a personal project."):
+        records = select_career_evidence(applicant()["career_knowledge"], q, job)
+        assert records[0]["id"] == "personal_application_automation"
+        assert all(r["context"] in {"personal", "academic"} for r in records)
+
+
+def test_scoped_payloads_do_not_leak_full_work_history():
+    q = "Describe a project outside of your job."
+    for manifest in (None, {}):
+        p = packet(q, manifest)
+        a = p["applicant_evidence"]
+        assert "work_experience" not in a and "skills_years" not in a
+        assert a["career_scope"]["contexts"] == ["personal", "academic"]
+        compact = compact_form_payload_for_provider(p, "compound", budget=2400)
+        assert compact["career_scope"] == a["career_scope"]
+        assert "northwind_office_rollout" not in json.dumps(compact)
+    a, _ = field_evidence("UNKNOWN", "textarea", applicant(), {}, question=q)
+    assert "work_experience" not in a
+
+
+def test_missing_scoped_records_do_not_fall_back_to_employment():
+    k = copy.deepcopy(applicant()["career_knowledge"])
+    k["evidence"] = [r for r in k["evidence"] if r["classification"]["context"] == "professional"]
+    assert select_career_evidence(k, "Describe your personal project") == []
+
+
+def test_academic_and_employer_restrictions_and_planning():
+    k = applicant()["career_knowledge"]
+    assert all(r["context"] == "academic" for r in select_career_evidence(k, "Describe your university project"))
+    records = select_career_evidence(k, "Contoso staj deneyimlerini anlat")
+    assert records and all(r["context"] == "professional" and "Contoso" in r["company"] for r in records)
+    records = select_career_evidence(k, "Describe your most impressive Azure project")
+    assert "northwind_azure_devops_planning" not in {r["id"] for r in records}
+    records = select_career_evidence(k, "Describe your Azure DevOps planning project")
+    assert "northwind_azure_devops_planning" in {r["id"] for r in records}
+
+
+def test_batch_leaves_context_restricted_questions_for_isolated_field_fallback():
+    from types import SimpleNamespace
+    from app.external.local_engine.ai.runtime_answers import FieldAnswerMixin
+    # With only scoped fields, batch must return before any model is constructed.
+    engine = SimpleNamespace(enabled=True)
+    fields = [SimpleNamespace(kind="textarea", label=q) for q in (
+        "Describe a project outside your job", "Describe your university project",
+        "Describe your Contoso experience")]
+    assert FieldAnswerMixin.resolve_form_answers(engine, fields, applicant_context=applicant()) == {}

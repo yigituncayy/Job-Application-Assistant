@@ -147,6 +147,7 @@ def compact_form_payload_for_provider(
     # limits used to erase the actual actions while keeping the skills list.
     applicant_source = dict(payload.get("applicant_evidence") or {})
     career_evidence = applicant_source.pop("career_evidence", [])
+    career_scope = applicant_source.pop("career_scope", None)
 
     current_index = payload.get("current_index", 0)
     nearby: list[dict[str, Any]] = []
@@ -199,6 +200,8 @@ def compact_form_payload_for_provider(
     }
     if career_evidence:
         compact["career_evidence"] = list(career_evidence)
+    if career_scope:
+        compact["career_scope"] = career_scope
     if nearby:
         compact["nearby_fields"] = nearby
     if relevant_manifest:

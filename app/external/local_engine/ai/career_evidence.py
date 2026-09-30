@@ -20,6 +20,35 @@ def _words(value: Any) -> str:
     )))
 
 
+def question_scope(question: str) -> dict[str, Any]:
+    """Context restrictions precede topical similarity and advert relevance."""
+    q = _words(question)
+    outside = bool(re.search(r"\b(outside (?:of )?(?:your |my |the )?(?:job|work|employment)|non work|side projects?|personal projects?|spare time|hobby|is dis\w*|kisisel|bos zaman|hobi|nebenprojekt\w*|ausserhalb.*(?:arbeit|beruf))\b", q))
+    academic = bool(re.search(r"\b(university|academic|school|thesis|graduation|universite\w*|akademik|okul\w*|bitirme|hochschule|studium)\b", q))
+    professional = bool(re.search(r"\b(professional (?:experience|projects?|work)|work experience|at work|in your job|internship\w*|staj\w*|is hayat\w*|profesyonel)\b", q))
+    employers = [name for name in ("northwind", "contoso", "Fabrikam") if re.search(r"\b" + name + r"\b", q)]
+    contexts = (["personal", "academic"] if outside else ["academic"] if academic else ["professional"] if professional or employers else [])
+    if outside and re.search(r"\b(personal|kisisel|hobby|hobi|spare time|bos zaman)\b", q):
+        contexts = ["personal"]
+    return {"contexts": contexts, "employers": employers if not outside else [],
+            "prefer_personal": outside, "instruction":
+            "Use only this question's career_evidence for project claims. Preserve context, employer and claim_limits. "
+            "Never present professional work (including internships) as an outside-work project. "
+            "Planning/training is not a delivered project. If no matching evidence exists, say so briefly; do not substitute a different context."}
+
+
+def _eligible(row: dict[str, Any], scope: dict[str, Any], question: str) -> bool:
+    classification = row.get("classification") or {}
+    if scope["contexts"] and classification.get("context") not in scope["contexts"]:
+        return False
+    if scope["employers"] and not any(name in _words(row.get("company")) for name in scope["employers"]):
+        return False
+    if re.search(r"\b(project\w*|proje\w*|achievement\w*|accomplishment\w*)\b", _words(question)):
+        if classification.get("activity") in {"planning", "training", "qualification", "listed_skill", "documentation"}:
+            return bool(re.search(r"\b(plan\w*|design\w*|tasar\w*|egitim\w*|training)\b", _words(question)))
+    return True
+
+
 def _score(row: dict[str, Any], query: str) -> int:
     padded = f" {_words(query)} "
     # Full phrases, never substrings: AD must not match 'administration'.
@@ -63,13 +92,17 @@ def select_career_evidence(
         return []
     if not asks_for_career_example(question):
         return []
+    scope = question_scope(question)
     rows = [row for row in knowledge.get("evidence", [])
             if isinstance(row, dict)
+            and _eligible(row, scope, question)
             and row.get("status", "documented") in {"documented", "user_confirmed"}]
     job = dict(job or {})
     role = " ".join(str(job.get(key) or "") for key in ("title", "description"))
     ranked = sorted(enumerate(rows), key=lambda pair: (
-        -_score(pair[1], question), -_score(pair[1], role), pair[0],
+        -_score(pair[1], question),
+        -(scope["prefer_personal"] and pair[1].get("classification", {}).get("context") == "personal"),
+        -_score(pair[1], role), pair[0],
     ))
     has_question_match = any(_score(row, question) for row in rows)
     # No unrelated first record fallback for availability, salary or a generic
@@ -91,6 +124,10 @@ def select_career_evidence(
             "id", "company", "role", "type", "source", "claim_limits",
         ) if row.get(key)}
         record.setdefault("source", "legacy career_knowledge; not independently reverified")
+        classification = row.get("classification") or {}
+        if classification:
+            record["context"] = classification["context"]
+            record["activity"] = classification["activity"]
         record["facts"] = facts
         # Do not slice facts mid-sentence or discard a claim limit to fit.
         if len(json.dumps(result + [record], ensure_ascii=False)) > max_chars:
