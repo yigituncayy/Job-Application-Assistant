@@ -622,6 +622,7 @@
                     // (a radio's label is an answer, not the slot) and no file name.
                     const own = [...card.querySelectorAll('label,legend,h2,h3,h4,h5')]
                       .find(el => !el.getAttribute('for') && usableLabelText(el.innerText)
+                        && clean(el.innerText).length <= 60
                         && !el.querySelector('input,select,textarea,button')
                         && !/\.(pdf|docx?|odt|rtf|txt|png|jpe?g)\b/i.test(el.innerText || '')
                         && (el.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
