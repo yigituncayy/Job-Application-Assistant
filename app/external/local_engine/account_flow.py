@@ -420,6 +420,17 @@ class AccountFlowManager:
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_credentials")
 
+        # NEVER AN ACCOUNT AT AN IDENTITY PROVIDER. A third-party login chain
+        # (Oracle -> Indeed -> "Continue with Apple") reached appleid.apple.com
+        # and a password was generated to register there. No credentials here
+        # means the gate cannot proceed, which is the right outcome.
+        idp_host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        if any(idp_host == idp or idp_host.endswith("." + idp) for idp in (
+            "google.com", "linkedin.com", "microsoftonline.com", "live.com", "apple.com",
+            "indeed.com", "facebook.com", "xing.com", "github.com",
+        )):
+            return {}
+
         existing = self.vault.get(self.page.url)
         if existing.get("email") and existing.get("password"):
             return existing
