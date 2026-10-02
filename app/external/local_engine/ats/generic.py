@@ -273,6 +273,18 @@ class GenericAdapter(ATSAdapter):
         # "English Sign In", and the operator saw the run bounce back to the
         # job posting and start over. The decoy veto above never covered it
         # because a search link is furniture, not a decoy.
+        # A COOKIE BANNER'S BUTTON IS NOT THE WAY IN. On q.beyond the
+        # supervisor answered target='Allow' (the consent banner) as the
+        # apply action; the banner is the browser's business, not the form's.
+        if len(wanted) <= 40 and re.fullmatch(
+            r"(?:allow|accept|agree|decline|reject|deny|customi[sz]e|manage|ok|got it)"
+            r"(?:\s+(?:all|selection|necessary|only necessary|essential))?(?:\s+cookies?)?"
+            r"|(?:cookie|privacy)\s+(?:settings|preferences)",
+            wanted.strip(), re.I,
+        ):
+            print(f"      [SUPERVISOR] hedef reddedildi (çerez banner'ı): {wanted[:60]}")
+            obs.event("supervisor.target_refused", reason="cookie_banner", target=wanted[:120])
+            return None
         if is_non_application(wanted):
             print(f"      [SUPERVISOR] hedef reddedildi (site menüsü): {wanted[:60]}")
             obs.event(
@@ -544,7 +556,7 @@ class GenericAdapter(ATSAdapter):
                         score += Math.min(30, Math.max(0, Math.floor(r.top / Math.max(1, innerHeight) * 30)));
                         if(r.width>120) score+=4;
                         // The form's own submit outranks a look-alike outside it.
-                        if(typedSubmit) score+=35;
+                        if(typedSubmit && score>=200) score+=35;
                         if(score>bestScore){ best=el; bestScore=score; bestText=t; }
                       }
                       if(!best) return {found:false};

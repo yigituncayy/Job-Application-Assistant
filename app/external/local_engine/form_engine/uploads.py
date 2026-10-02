@@ -90,7 +90,7 @@ _SLOT_FILES_JS = r"""
     const by = input.getAttribute('aria-labelledby');
     if (by) name = by.split(/\s+/).map(id => (document.getElementById(id) || {}).textContent || '').join(' ');
     if (!name && input.id) {
-      const l = document.querySelector(`label[for="${CSS.escape(input.id)}"]`);
+      const l = document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(input.id)}"]`);
       if (l) name = l.textContent || '';
     }
     let box = input;
