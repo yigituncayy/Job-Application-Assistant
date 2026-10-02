@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+import socket
 import time
 from pathlib import Path
 from typing import Any
@@ -80,6 +82,19 @@ class ExternalRunner:
                   except KeyboardInterrupt:
                     raise
                   except Exception as exc:
+                    # A DROPPED CONNECTION IS NOT THE END OF THE RUN EITHER. The
+                    # LinkedIn results page failed with ERR_INTERNET_DISCONNECTED
+                    # and the whole program exited. Wait for the network, then
+                    # return to the same results page.
+                    if (
+                        re.search(r"ERR_(?:INTERNET_DISCONNECTED|NETWORK_CHANGED|NAME_NOT_RESOLVED|CONNECTION_\w+|ADDRESS_UNREACHABLE)", str(exc))
+                        and recoveries < 6
+                        and self._wait_for_network()
+                    ):
+                        recoveries += 1
+                        obs.event("network.recovered", level="WARNING", attempt=recoveries)
+                        print(f"\n[RECOVERY] İnternet geri geldi; tarama kaldığı yerden sürüyor ({recoveries}/6).")
+                        continue
                     # A BROWSER THAT DIED IS NOT THE END OF THE RUN. Brave went
                     # away mid-application (talemetry, step 3) and took the
                     # LinkedIn tab with it; the whole program exited on
@@ -117,6 +132,22 @@ class ExternalRunner:
                 bridge.close()
             if session is not None: session.close()
             db.close()
+
+    @staticmethod
+    def _wait_for_network(limit_seconds: int = 900) -> bool:
+        """Block until linkedin.com resolves and accepts a connection again."""
+        deadline = time.monotonic() + limit_seconds
+        told = False
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(("www.linkedin.com", 443), timeout=5):
+                    return True
+            except OSError:
+                if not told:
+                    told = True
+                    print("\n[NETWORK] İnternet bağlantısı yok; geri gelmesi bekleniyor (en fazla 15 dk)...")
+                time.sleep(10)
+        return False
 
     @staticmethod
     def _browser_alive(session) -> bool:
