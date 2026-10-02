@@ -795,7 +795,58 @@ def remove_query_key(url: str, key_name: str) -> str:
     )
 
 
+#: A prompt is not only for the keyboard. A run started without a console
+#: (a scheduler, a GUI, an operator watching from elsewhere) answers by
+#: writing one line here; each line answers one prompt.
+CONSOLE_CONTROL_FILE = Path("data/external_runtime/console_input.txt")
+
+
+class _ControlAnswer(Exception):
+    def __init__(self, line: str) -> None:
+        super().__init__(line)
+        self.line = line
+
+
+def _take_control_line() -> str | None:
+    try:
+        text = CONSOLE_CONTROL_FILE.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    if not text:
+        return None
+    first, _, rest = text.partition(chr(10))
+    try:
+        CONSOLE_CONTROL_FILE.write_text(rest, encoding="utf-8")
+    except OSError:
+        return None
+    return first.strip()
+
+
 def timed_console_input(
+    prompt: str,
+    timeout_seconds: int,
+    cancel_check: Callable[[], None] | None = None,
+) -> str | None:
+    last_look = [0.0]
+
+    def check() -> None:
+        if cancel_check is not None:
+            cancel_check()
+        now = time.monotonic()
+        if now - last_look[0] >= 0.5:
+            last_look[0] = now
+            line = _take_control_line()
+            if line is not None:
+                raise _ControlAnswer(line)
+
+    try:
+        return _timed_console_input(prompt, timeout_seconds, check)
+    except _ControlAnswer as answer:
+        print(f"{answer.line}  [kontrol dosyası]")
+        return answer.line
+
+
+def _timed_console_input(
     prompt: str,
     timeout_seconds: int,
     cancel_check: Callable[[], None] | None = None,
