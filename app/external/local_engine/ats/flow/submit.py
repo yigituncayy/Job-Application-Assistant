@@ -33,7 +33,7 @@ from ..... import obs
 from ...exceptions import ManualCheckpoint
 from ...models import SubmissionResult
 from ...utils import normalize_text
-from .outcome import PhaseResult, carry_on, restart
+from .outcome import PhaseResult, carry_on, repeated_click, restart
 
 NAME = "submit"
 
@@ -161,6 +161,11 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         raise ManualCheckpoint(
             f"Üçüncü taraf girişi ileri düğmesi değildir: {run.action_label}",
             code="third_party_login", recoverable=False,
+        )
+    if repeated_click(adapter, str(run.action_label or "")):
+        raise ManualCheckpoint(
+            f"Aynı düğme aynı sayfada üçüncü kez: {run.action_label}; ilerleme yok",
+            code="action_loop", recoverable=False,
         )
     adapter._capture_before_transition(run.action_label, step, final=run.submit_like)
     decision = _operator_review(adapter, run)
