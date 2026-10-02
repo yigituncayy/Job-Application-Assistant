@@ -171,6 +171,11 @@ class AnswerSelectionMixin(FormEngineConstants):
         # back to the writer (which deletes it).
         # Lists too (a parsed row's "United States" under a Türkiye record):
         # the observe-only read never opens or types into a list.
+        # A box over the page's written limit is wrong as it stands.
+        if field.kind in {"text", "textarea"} and str(field.value or ""):
+            limit = self._written_length_limit(field)
+            if limit and len(str(field.value or "")) > limit:
+                return True
         if field.kind not in {"radio", "checkbox"}:
             try:
                 row_answer = self._repeat_row_answer(field, observe_only=True)

@@ -33,6 +33,9 @@ class FieldWriterMixin(FormEngineConstants):
             limit = int(target.evaluate("n => n.maxLength") or 0) if target.count() else 0
         except Exception:
             return answer
+        written = self._written_length_limit(field)
+        if written and (limit <= 0 or written < limit):
+            limit = written
         if limit <= 0 or len(answer) <= limit:
             return answer
         head = answer[:limit]
@@ -44,6 +47,30 @@ class FieldWriterMixin(FormEngineConstants):
         fitted = head.rstrip()
         print(f"      [MAXLENGTH] {str(field.label)[:44]}: {len(answer)} -> {len(fitted)} karakter (sınır {limit})")
         return fitted
+
+    _WRITTEN_LIMIT_JS = r"""
+    (el) => {
+      // The limit the page only SAYS: Kuehne+Nagel (Phenom) prints "should NOT
+      // be longer than 199 characters" under a textarea with no maxlength, and
+      // Submit was pressed three times against it.
+      let box = el.parentElement, text = '';
+      for (let d = 0; box && d < 3; d += 1, box = box.parentElement) {
+        if (box.querySelectorAll('input,textarea,select').length > 1) break;
+        text = box.innerText || '';
+      }
+      const m = [...text.matchAll(/(?:longer than|more than|maximum(?: of)?|max\.?|at most|up to|no more than|höchstens|maximal|en fazla)\s*(\d{2,5})\s*(?:characters|chars|zeichen|karakter|caractères|caracteres|tekens)/gi)];
+      return m.length ? Math.min(...m.map(x => Number(x[1]))) : 0;
+    }
+    """
+
+    def _written_length_limit(self, field: DetectedField) -> int:
+        if field.kind not in {"text", "textarea"}:
+            return 0
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            return int(target.evaluate(self._WRITTEN_LIMIT_JS) or 0) if target.count() else 0
+        except Exception:  # noqa: BLE001
+            return 0
 
     def fill_field(self, field: DetectedField, answer: str) -> None:
         # OUR OWN STATUS WORDS ARE NEVER AN ANSWER. A model replied
