@@ -271,6 +271,19 @@ class RepeatRowsMixin(FormEngineConstants):
         self._repeat_row_cache = (signature, rows)
         return rows
 
+    def _repeat_rows_shown(self, kind: str) -> int:
+        """How many sibling rows of this section the page already draws."""
+        try:
+            groups: dict[str, int] = {}
+            for info in self._repeat_row_map().values():
+                if self._repeat_section_kind(info) == kind:
+                    group = str(info.get("group") or "")
+                    groups[group] = max(groups.get(group, 0), int(info.get("rows") or 0))
+            return max(groups.values(), default=0)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_repeat_rows_shown")
+            return 0
+
     @staticmethod
     def _repeat_section_kind(info: dict[str, Any]) -> str:
         labels = normalize_text(" ".join(info.get("row_labels") or []))

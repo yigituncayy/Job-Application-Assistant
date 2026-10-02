@@ -307,6 +307,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # structurally impossible for Visa Sponsorship=Yes to leak into
     # First Name / Last Name / Email / Phone / Address / LinkedIn.
     protected_semantic = engine._semantic_profile_kind(field)
+    # A BOX THE ROW MAP OWNS IS THE RECORD'S. Breezy's work-history "Title"
+    # lost its employer context once Company was filled (the placeholder was
+    # the only "Company" text), so the firewall read it as the honorific and
+    # wrote "Mr" as the job title of two jobs. The page structure decides
+    # before any label word does.
+    if protected_semantic and field.kind not in {"radio", "checkbox"}:
+        try:
+            if engine._repeat_row_answer(field, observe_only=True) is not None:
+                protected_semantic = ""
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "fill_visible_form.row_owned")
     if protected_semantic and field.kind in STRUCTURED_KINDS:
         # V68 PROFILE OPTION LOCK. Before writing an authoritative
         # profile fact into a structured widget, observe its REAL
