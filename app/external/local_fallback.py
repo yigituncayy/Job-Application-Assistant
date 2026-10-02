@@ -277,6 +277,26 @@ class LocalFallbackProcessor:
         if page is not None:
             self._current_page = page
 
+    @staticmethod
+    def _landing_reports_existing_application(page) -> bool:
+        """An "already applied" page with no form on it ends the job at once."""
+        try:
+            from .local_engine.submission_state import SubmissionSuccessDetector as _SE
+        except ImportError:
+            return False
+        try:
+            text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 20000)") or "")
+            if not _SE.reports_existing_application(text):
+                return False
+            fillable = int(page.evaluate(
+                """() => [...document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]), textarea, select')]
+                    .filter(el => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && r.right > 0 && getComputedStyle(el).visibility !== 'hidden'; }).length"""
+            ) or 0)
+            return fillable == 0
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_landing_reports_existing_application")
+            return False
+
     def _goto_live(self, page, url: str) -> None:
         """Navigate, and call a page that has ARRIVED a page.
 
@@ -2388,6 +2408,13 @@ class LocalFallbackProcessor:
             # ("Sorry, this job is not available in your location"). Sayfa daha
             # açılırken görülür; adapter kurup iki tur recovery yakmanın anlamı
             # yok. Kanıt sayfanın kendi cümlesidir, tahmin değil.
+            if self._landing_reports_existing_application(page):
+                memory_db.set_job_status(job_id, "ALREADY_APPLIED", "site: application exists")
+                self.tracking_db.set_status(str(job_id), "ALREADY_APPLIED", "site: application exists")
+                obs.event("job.already_applied", url=str(page.url)[:200], stage="landing")
+                print("      ! Site bu ilana zaten başvuru olduğunu söylüyor; ilan geçiliyor.")
+                return False
+
             landing_block = detect_location_block(page)
             if landing_block is not None:
                 memory_db.set_job_status(job_id, LOCATION_BLOCK_STATUS, landing_block.reason)
