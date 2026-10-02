@@ -12,6 +12,9 @@ import re
 from .common import _DOTTED_DATE_COUNTRIES, _MONTH_FIRST_COUNTRIES, _parse_history_date, _same_calendar_date, date_mask
 from .constants import FormEngineConstants
 
+#: The engine's own decision words; never typed into a page.
+STATUS_SENTINEL_RX = re.compile(r"(?:manual[_ ]?required|skip[_ ]?optional|undefined|null)", re.I)
+
 
 class FieldWriterMixin(FormEngineConstants):
     def _fit_to_max_length(self, field: DetectedField, answer: str) -> str:
@@ -43,6 +46,11 @@ class FieldWriterMixin(FormEngineConstants):
         return fitted
 
     def fill_field(self, field: DetectedField, answer: str) -> None:
+        # OUR OWN STATUS WORDS ARE NEVER AN ANSWER. A model replied
+        # "manual_required" as the VALUE of SafeAD's "Average grade of masters
+        # studies" and it was typed into the box, one click from Submit.
+        if STATUS_SENTINEL_RX.fullmatch(str(answer or "").strip()):
+            raise RuntimeError(f"Durum kelimesi cevap değildir; yazılmadı: {answer!r}")
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
         if target.count() and not self._write_target_identity_ok(target, field):
             relocated = self._relocate_field(field)
