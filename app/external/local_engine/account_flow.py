@@ -665,7 +665,9 @@ class AccountFlowManager:
             "full name", "fullname", "complete name", "nom complet",
             "nome completo", "nombre completo", "vollstandiger name",
             "vollständiger name", "ad soyad", "adiniz soyadiniz", "isim soyisim",
-        )):
+            # wherewework.bg's registration: placeholder "Your name", name="name".
+            "your name", "dein name", "ihr name", "votre nom", "su nombre", "uw naam",
+        )) or re.fullmatch(r"(?:your |the )?name(?: name)?", text.strip()):
             return "full_name"
         if any(token in text for token in (
             "first name", "given name", "vorname", "prenom", "prénom",
