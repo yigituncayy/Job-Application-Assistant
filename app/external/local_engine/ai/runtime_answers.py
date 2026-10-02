@@ -494,6 +494,22 @@ class FieldAnswerMixin:
                             )
                             continue
                         answer = matched
+                    if re.fullmatch(
+                        r"(?:manual[_ ]?required|skip[_ ]?optional|unknown|null|undefined)",
+                        answer.strip(), re.I,
+                    ) and not options:
+                        self.log(
+                            f"[AI-FIELD] {payload['question']}: {role} answered with a status word "
+                            f"{answer!r}; escalating"
+                        )
+                        continue
+                    # A REPLY IS NOT A HEADING. "Most relevant project you worked
+                    # on: At my job at NORTHWIND..." -- the box already says it.
+                    question_text = str(payload.get("question") or "").strip().rstrip("?:*").strip()
+                    if question_text and not options and answer.casefold().startswith(question_text.casefold()):
+                        rest = answer[len(question_text):].lstrip(" ?:*-–—").lstrip()
+                        if len(rest) >= 2:
+                            answer = rest
                     leaked = leaked_evidence_key(answer)
                     if leaked and not options:
                         self.log(

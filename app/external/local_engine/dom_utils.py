@@ -658,7 +658,13 @@ def _active_captcha_dom(page: Page) -> bool:
         '[class*="geetest" i], [id*="geetest" i], '
         '[class*="slider-captcha" i], [class*="sliderCaptcha" i], '
         '[class*="captcha-slider" i], '
-        '.h-captcha iframe, .cf-turnstile iframe'
+        '.h-captcha iframe, .cf-turnstile iframe, '
+        # A typed image CAPTCHA has no vendor: SafeAD draws "8 73 45" as a
+        # data: image beside <input id="captcha" name="captcha"> labelled
+        # "Enter the number", and the model typed "3" into it.
+        'input[name*="captcha" i]:not([type="hidden"]), '
+        'input[id*="captcha" i]:not([type="hidden"]), '
+        'img[src*="captcha" i], img[alt*="captcha" i], img[id*="captcha" i]'
     )
     # Challenge vendors frequently mount the interactive control inside a
     # child iframe.  Inspect every Playwright scope instead of only the top
@@ -690,7 +696,10 @@ def _active_captcha_dom(page: Page) -> bool:
                     ):
                         continue
                     box = item.bounding_box()
-                    if box and float(box.get("width", 0)) >= 40 and float(box.get("height", 0)) >= 35:
+                    # A typing box is shorter than a widget; 12 px still
+                    # excludes a 1x1 autofill trap.
+                    min_height = 12 if item.evaluate("el => el.tagName === 'INPUT'") else 35
+                    if box and float(box.get("width", 0)) >= 40 and float(box.get("height", 0)) >= min_height:
                         return True
                 except Exception:
                     continue
