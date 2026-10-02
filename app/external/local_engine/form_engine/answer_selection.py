@@ -254,6 +254,40 @@ def _has_survey_consent_box(fields: list[DetectedField]) -> bool:
     return False
 
 
+#: "I have no German postcode" -- a box that says the applicant's address is
+#: not in the site's country.
+_NO_LOCAL_POSTCODE_RX = re.compile(
+    r"\b(?:keine?|kein|no|not|don'?t|do not|without|pas de|geen|sin|nessun)\b.{0,40}?"
+    r"\b(?:postleitzahl|plz|post ?code|zip(?: code)?|postal code|code postal|c[oó]digo postal|cap)\b",
+    re.I,
+)
+_TURKISH_RX = re.compile(r"\b(?:t[uü]rk\w*|turkey|turkish)\b", re.I)
+#: An opt-in to more mail is not part of an application: job alerts,
+#: newsletters, "similar offers by e-mail". The future-roles/talent-pool
+#: retention box has its own policy and is not matched here.
+_MAIL_OPT_IN_RX = re.compile(
+    r"newsletter|marketing|job ?alerts?|(?:similar|ähnliche|vergleichbare)\s+(?:jobs?|job ?offers|jobangebote|stellen\w*|positions|vacatures)"
+    r"|(?:jobangebote|stellenangebote|job offers|vacatures|offres)\s+(?:per|by|via|par)\s+e-?mail"
+    r"|keep me (?:informed|updated)|receive (?:e-?mails|updates|news)",
+    re.I,
+)
+
+
+def _checkbox_policy(engine: FormEngine, field: DetectedField) -> tuple[str, str] | None:
+    """Two boxes the record answers without a model.
+
+    Michael Page: "Ich habe keine deutsche Postleitzahl" stayed unticked under
+    a Turkish 34000 (a real German PLZ, Bad Arolsen), and "Ich möchte ähnliche
+    Jobangebote per E-Mail erhalten" was ticked by the model.
+    """
+    label = str(field.label or "")
+    if _NO_LOCAL_POSTCODE_RX.search(label):
+        return ("No" if _TURKISH_RX.search(label) else "Yes"), "NO_LOCAL_POSTCODE"
+    if not field.required and _MAIL_OPT_IN_RX.search(label):
+        return "No", "MAIL_OPT_IN_DECLINED"
+    return None
+
+
 def choose_answer(engine: FormEngine, field: DetectedField,
                   fields: list[DetectedField], ignored_optional: set[str]) -> AnswerDecision | None:
     """None means re-observe; deliberate skips update the pass's ignored set.
@@ -287,6 +321,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             code="two_factor" if texted and not mailed else "email_verification",
             recoverable=False,
         )
+
+    if field.kind == "checkbox":
+        rule = _checkbox_policy(engine, field)
+        if rule is not None:
+            answer, intent = rule
+            print(f"      [PROFILE-FIRST] {intent}: {answer} ({field.label[:70]})")
+            return AnswerDecision(field, answer, {"source": "POLICY", "intent": intent}, False)
 
     # A PASSWORD BOX TAKES THE STORED PASSWORD. It is a credential, not a
     # sensitive fact: Lenovo's application form asked "Password" / "Confirm
