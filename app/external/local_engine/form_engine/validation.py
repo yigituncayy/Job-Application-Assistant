@@ -673,7 +673,7 @@ class ValidationMixin(FormEngineConstants):
                       const controls=[...document.querySelectorAll(
                         'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),'
                         +'textarea,select,[role="combobox"],[role="radio"],[role="checkbox"]'
-                      )].filter(el=>visible(el)&&inApplication(el)&&!isTrap(el));
+                      )].filter(el=>visible(el)&&inApplication(el)&&!isTrap(el)&&!el.disabled&&el.getAttribute?.('aria-disabled')!=='true');  // a disabled box is not a question (Thales fitScoreNo)
 
                       // Native/custom controls.
                       const seenRadioGroups=new Set();
