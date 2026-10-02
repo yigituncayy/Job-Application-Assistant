@@ -1983,6 +1983,11 @@ class AccountFlowManager:
 
             if not self._registration_form_visible():
                 self.vault.mark_status(self.page.url, "created")
+                # The account exists now: the earlier failed sign-in no longer
+                # counts (Workday returns to Sign In after Create Account).
+                getattr(self, "_login_attempted_hosts", set()).discard(
+                    (urlsplit(str(self.page.url or "")).hostname or "").casefold())
+                print("      -> hesap oluşturuldu; aynı parola ile giriş yapılıyor")
                 # Some SuccessFactors tenants return to Sign In after creation.
                 if self._login_form_visible():
                     if self._login_with_stored(credentials):
