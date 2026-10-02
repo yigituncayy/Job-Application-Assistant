@@ -475,6 +475,11 @@ ACCOUNT_ACTION_WORDS: tuple[str, ...] = (
     "accedi", "registrati", "iniciar sesion", "iniciar sesión", "registrarse",
     "crear cuenta", "kayit ol", "kayıt ol", "uye ol", "üye ol",
     "hesap olustur", "hesap oluştur", "giris yap", "giriş yap",
+    # Portuguese / Nordic / Polish: itjobs.pt's "ENTRAR" login page was read
+    # as the application and its button pressed nine times.
+    "entrar", "iniciar sessao", "iniciar sessão", "criar conta", "registar",
+    "cadastrar", "logga in", "log ind", "logg inn", "kirjaudu", "zaloguj",
+    "skapa konto", "opret konto", "zarejestruj", "rekisteröidy",
 )
 
 
@@ -487,6 +492,8 @@ SIGN_IN_WORDS: tuple[str, ...] = (
     "sign in", "signin", "log in", "login", "anmelden", "einloggen",
     "se connecter", "connexion", "inloggen", "accedi", "iniciar sesion",
     "iniciar sesión", "giris yap", "giriş yap", "oturum ac", "oturum aç",
+    "entrar", "iniciar sessao", "iniciar sessão", "logga in", "log ind", "logg inn",
+    "kirjaudu", "zaloguj",
 )
 
 

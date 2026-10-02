@@ -26,7 +26,7 @@ from typing import Any
 
 from ..... import obs
 from ...exceptions import ManualCheckpoint
-from .outcome import PhaseResult, carry_on, restart
+from .outcome import PhaseResult, carry_on, repeated_click, restart
 
 NAME = "entry"
 
@@ -243,6 +243,11 @@ def require_entry(run: Any) -> PhaseResult:
             "form.entry_transition",
             step=run.step, label=label, url=str(adapter.page.url),
         )
+        if repeated_click(adapter, label):
+            raise ManualCheckpoint(
+                f"Aynı giriş düğmesi sayfayı değiştirmiyor: {label}",
+                code="action_loop", recoverable=False,
+            )
         print(f"      [ENTRY] başvuru formuna geçiliyor: {label}")
         adapter.click_application_starter_fast(
             starter, f"{adapter.name} entry {run.step}"

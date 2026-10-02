@@ -18,6 +18,28 @@ nor an error: it hands the tab to the applicant.
 
 from __future__ import annotations
 
+
+def repeated_click(adapter, label: str, limit: int = 2) -> bool:
+    """Has this button already been pressed `limit` times on this very page?
+
+    A press that changes nothing is not progress. itjobs.pt's login "ENTRAR"
+    was pressed nine times on one URL (each one a login attempt against the
+    applicant's account), Pauwels' in-page "Apply now" six times. The page is
+    the URL without its fragment plus the label; any other press resets it.
+    """
+    url = str(getattr(getattr(adapter, "page", None), "url", "") or "").split("#", 1)[0]
+    # The questions on screen are part of the page: Workday keeps one URL for
+    # every step and presses "Save and Continue" on each.
+    cached = getattr(getattr(adapter, "form", None), "_extract_cache", None)
+    labels = tuple(sorted(str(f.label or "") for f in (cached[1] if cached else [])))
+    key = (url, labels, " ".join(str(label or "").split()).casefold())
+    last = getattr(adapter, "_last_click_key", None)
+    count = int(getattr(adapter, "_last_click_count", 0) or 0)
+    count = count + 1 if last == key else 1
+    adapter._last_click_key = key
+    adapter._last_click_count = count
+    return count > limit
+
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any
