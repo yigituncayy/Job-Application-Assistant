@@ -804,6 +804,7 @@ class FileUploadMixin(FormEngineConstants):
         if not cards_first:
             uploaded += self._upload_documents_through_cards()
         uploaded += self._free_cover_slot_holding_resume()
+        uploaded += self._letter_through_category_input(self.extract_fields())
         return uploaded
 
     def _upload_documents_through_cards(self) -> int:
@@ -2017,6 +2018,73 @@ class FileUploadMixin(FormEngineConstants):
             return int(count or 0) == 1
         except (TypeError, ValueError):
             return False
+
+    def _letter_through_category_input(self, fields: list[DetectedField]) -> int:
+        """One file box, a "document type" list: the letter goes in second.
+
+        hr-manager (Weibel) takes every document through one input whose
+        category <select> says what the file is. The CV went in as "CV"; the
+        page listed "Cover letter" as required, nothing ever uploaded it, and
+        "Send application" answered "Please upload all required documents"
+        three times.
+        """
+        letter_path = getattr(self.files, "cover_letter_file", None)
+        if not letter_path:
+            return 0
+        letter = self._pdf_twin(Path(str(letter_path)))
+        names = {letter.name.casefold(), Path(str(letter_path)).name.casefold()}
+        for field in fields:
+            if field.kind != "file":
+                continue
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            try:
+                state = target.evaluate(
+                    r"""(el) => {
+                      let box = el.parentElement, select = null;
+                      for (let d = 0; box && d < 3 && !select; d += 1, box = box.parentElement) {
+                        const lists = [...box.querySelectorAll('select')];
+                        if (lists.length === 1) select = lists[0];
+                      }
+                      if (!select) return null;
+                      const norm = v => String(v || '').toLowerCase().trim();
+                      const row = [...select.options].find(o => /cover|motivation|anschreiben|application letter|s.knadsbrev|ans.gning/.test(norm(o.text)));
+                      const cv = [...select.options].some(o => /\b(cv|resume|curriculum)\b/.test(norm(o.text)));
+                      return row && cv ? {value: row.value, text: row.text, page: document.body.innerText.toLowerCase()} : null;
+                    }"""
+                )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_letter_through_category_input.probe")
+                continue
+            if not state or any(name in str(state.get("page") or "") for name in names):
+                continue
+            try:
+                target.evaluate(
+                    r"""(el, value) => {
+                      let box = el.parentElement, select = null;
+                      for (let d = 0; box && d < 3 && !select; d += 1, box = box.parentElement) {
+                        const lists = [...box.querySelectorAll('select')];
+                        if (lists.length === 1) select = lists[0];
+                      }
+                      select.value = value;
+                      select.dispatchEvent(new Event('input', {bubbles: true}));
+                      select.dispatchEvent(new Event('change', {bubbles: true}));
+                    }""",
+                    state.get("value"),
+                )
+                target.set_input_files(str(letter), timeout=5_000)
+                for _ in range(40):
+                    self.page.wait_for_timeout(250)
+                    shown = str(self._scope.evaluate("() => document.body.innerText.toLowerCase()") or "")
+                    if any(name in shown for name in names):
+                        break
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_letter_through_category_input.upload")
+                continue
+            self._invalidate_dom_generation("letter uploaded through category input")
+            print(f"      [DOCUMENTS-FIRST] {state.get('text')}: {letter.name}")
+            obs.event("file.letter_through_category", category=str(state.get("text") or "")[:60])
+            return 1
+        return 0
 
     def _free_cover_slot_holding_resume(self) -> int:
         """The cover-letter slot shows the CV: delete it there, attach the letter.

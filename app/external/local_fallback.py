@@ -309,7 +309,16 @@ class LocalFallbackProcessor:
         that committed but never finished parsing is still read as it is.
         """
         budget_ms = max(7_000, int(self.local_cfg.get("navigation_timeout_ms", 15_000)))
-        page.goto(url, wait_until="commit", timeout=budget_ms)
+        try:
+            page.goto(url, wait_until="commit", timeout=budget_ms)
+        except Exception as exc:  # noqa: BLE001
+            # A socket that dropped for a second is not a dead site: SCYTALYS
+            # failed on ERR_SOCKET_NOT_CONNECTED and the job was lost. One retry.
+            if not re.search(r"ERR_(?:SOCKET_NOT_CONNECTED|CONNECTION_RESET|NETWORK_CHANGED|INTERNET_DISCONNECTED|CONNECTION_CLOSED|TIMED_OUT)", str(exc)):
+                raise
+            print(f"[NAV] geçici ağ hatası; 5 sn sonra bir kez daha: {str(exc)[:80]}")
+            page.wait_for_timeout(5_000)
+            page.goto(url, wait_until="commit", timeout=budget_ms)
         deadline = time.monotonic() + budget_ms / 1000.0
         while time.monotonic() < deadline:
             self._check_hot_skip()

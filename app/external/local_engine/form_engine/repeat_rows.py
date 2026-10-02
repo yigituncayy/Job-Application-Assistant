@@ -324,6 +324,12 @@ class RepeatRowsMixin(FormEngineConstants):
             return ""
         for role in ("start_date", "end_date", "is_current"):
             if _has_word(label, _ROLE_WORDS["common"][role]):
+                # A TYPING BOX IS NOT THE "I WORK HERE" FLAG. hr-manager's
+                # "Current position" / "Current employer" are text boxes; read
+                # as is_current they got "No", and the employment guard wiped
+                # it again every round. Such a box is not a row field at all.
+                if role == "is_current" and str(field.kind or "") in {"text", "textarea"}:
+                    return ""
                 return role
         # "Role description" describes duties, not the role's title. Match
         # this compound before the broad title/role/position vocabulary.
