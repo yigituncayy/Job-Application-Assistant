@@ -1760,8 +1760,14 @@
                 if (widgetFurniture(control)) continue;
                 const text = optionText(control);
                 if (!text || text.length > 160 || actionButtonRx.test(text)) continue;
-                const parent = control.parentElement;
+                let parent = control.parentElement;
                 if (!parent) continue;
+                // ONE BUTTON PER LIST ITEM IS STILL ONE GROUP. Oracle's
+                // cx-select-pills draws "Pay Frequency" as ul > li > button
+                // [aria-pressed]; grouped by <li>, every group had one button,
+                // the required question was never seen and Next stayed disabled.
+                if (parent.matches('li,[role="listitem"]')
+                    && parent.parentElement?.matches('ul,ol,[role="list"]')) parent = parent.parentElement;
                 if (!customChoiceGroups.has(parent)) customChoiceGroups.set(parent, []);
                 customChoiceGroups.get(parent).push(control);
               }
