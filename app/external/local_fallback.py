@@ -2951,6 +2951,17 @@ class LocalFallbackProcessor:
                             mailed = False
                         if mailed:
                             print("[MAILBOX] e-posta doğrulaması mailden tamamlandı; ilan yeniden analiz ediliyor.")
+                            # THE LINK LANDS WHERE THE SITE WANTS, NOT ON THE JOB.
+                            # wherewework.bg's verification opened its home page;
+                            # the run looked for an Apply button there. Back to
+                            # the advert when the landing page holds no form.
+                            try:
+                                landed = str(page.url or "").split("#", 1)[0]
+                                if landed != str(final_url or "").split("#", 1)[0] and len(adapter.form.extract_fields()) < 2:
+                                    print("[MAILBOX] doğrulama ana sayfaya düştü; ilana dönülüyor.")
+                                    self._goto_live(page, final_url)
+                            except Exception as _obs_exc:  # noqa: BLE001
+                                obs.swallowed(_obs_exc, "_run_one.return_to_advert")
                             technical_attempt = 0
                             continue
 
