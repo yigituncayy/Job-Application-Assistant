@@ -436,6 +436,12 @@ class ChoiceWriterMixin(FormEngineConstants):
                   const label = document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(control.id)}"]`);
                   if (label) return clean(label.innerText);
                 }
+                // Named elsewhere: Recruitee's agreement box points at its rich-text
+                // terms with aria-labelledby; read as its value it became 'true'.
+                const byIds = (control.getAttribute('aria-labelledby') || '').split(' ').filter(Boolean)
+                  .map(id => document.getElementById(id)).filter(Boolean)
+                  .map(n => clean(n.innerText || n.textContent)).join(' ');
+                if (byIds) return byIds;
                 const own = clean(control.getAttribute('aria-label') || control.closest('label')?.innerText);
                 if (own) return own;
                 const twin = twinOf(control);
