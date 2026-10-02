@@ -294,6 +294,24 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 )
             return restart('gönderim sonrası sayfa yeniden okunacak')
 
+        # THE BUTTON THAT NOW SAYS IT IS DONE. wherewework.bg answers "Apply"
+        # by turning it into "Applied" on the same advert -- no message, no
+        # new URL -- and the run reported UNCONFIRMED on a sent application.
+        from ...action_words import is_completed_state
+        try:
+            said_now = action.inner_text(timeout=800) if action.count() else ""
+        except Exception:  # noqa: BLE001
+            said_now = ""
+        if (
+            said_now and is_completed_state(said_now)
+            and not is_completed_state(str(run.action_label or ""))
+        ):
+            obs.event("apply.button_reports_done", before=str(run.action_label or "")[:60], after=said_now[:60])
+            return SubmissionResult(
+                "SUBMITTED",
+                f"Gönderim düğmesi '{run.action_label}' -> '{said_now.strip()[:40]}' oldu.",
+                metadata={"success_reasons": ["action_reports_completed"]},
+            )
         evidence = adapter.wait_for_submission_outcome(
             submit_before,
             timeout_seconds=float(
