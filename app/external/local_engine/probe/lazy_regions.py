@@ -20,6 +20,7 @@ to wait.
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -132,11 +133,23 @@ def load_pending_frames(page: Any, *, timeout_seconds: float = 8.0) -> int:
     except Exception:
         return 0
 
+    # A FRAME NOBODY CAN SEE IS NOT THE FORM. Recruitee mounts hCaptcha's
+    # enclave as a 1910x954 iframe with visibility:hidden whose document never
+    # reports a URL; it was waited for 8 s on every read of the step (15 s of
+    # a 42 s Effectory run). And a frame that did not arrive once is not
+    # waited for again on the same page.
+    given_up: set[str] = getattr(page, "_eaa_frames_given_up", None) or set()
     pending: list[Any] = []
     for index in range(total):
         handle = frames.nth(index)
         try:
-            if not handle.get_attribute("src"):
+            src = str(handle.get_attribute("src") or "")
+            if not src or src in given_up or re.search(r"captcha|recaptcha|turnstile|challenge", src, re.I):
+                continue
+            if not handle.evaluate(
+                "el => { const s = getComputedStyle(el); return s.visibility !== 'hidden' "
+                "&& s.display !== 'none' && Number(s.opacity) > 0.05; }"
+            ):
                 continue
             box = handle.bounding_box()
             if not box:
@@ -174,6 +187,15 @@ def load_pending_frames(page: Any, *, timeout_seconds: float = 8.0) -> int:
         waiting = still
         if waiting:
             page.wait_for_timeout(250)
+    for handle in waiting:
+        try:
+            given_up.add(str(handle.get_attribute("src") or ""))
+        except Exception:  # noqa: BLE001
+            continue
+    try:
+        setattr(page, "_eaa_frames_given_up", given_up)
+    except Exception:  # noqa: BLE001
+        pass
     return loaded
 
 

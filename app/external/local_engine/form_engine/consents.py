@@ -362,7 +362,10 @@ class ConsentMixin(FormEngineConstants):
                         // Prefer the control's OWN label. Broad wrapper text may
                         // contain two neighbouring checkboxes (legal + future
                         // roles) and would contaminate policy classification.
+                        const named=(el?.getAttribute?.('aria-labelledby')||'').split(/\s+/)
+                          .map(ref=>ref && document.getElementById(ref)?.innerText).filter(Boolean).join(' ');
                         const local=clean([
+                          named,
                           explicit?.innerText,
                           el?.closest?.('label')?.innerText,
                           el?.getAttribute?.('aria-label'),
@@ -496,6 +499,13 @@ class ConsentMixin(FormEngineConstants):
                           +'[class*="check" i],div,li'
                         ) || textNode.parentElement;
                         if(!wrapper || !visible(wrapper)) continue;
+                        // ONE CONSENT TEXT, ONE BOX. Effectory's questions div
+                        // holds the gender checkboxes AND "I agree to
+                        // Effectory's Privacy Policy"; its first box, "Woman",
+                        // was ticked as the consent beside the applicant's
+                        // "Man", and the group failed coverage three rounds
+                        // running. A box among several is not this text's box.
+                        if((wrapper.querySelectorAll?.('input[type="checkbox"],[role="checkbox"]')||[]).length>1) continue;
 
                         const native=wrapper.querySelector?.(
                           'input[type="checkbox"],[role="checkbox"]'
