@@ -889,7 +889,7 @@ def _classify_intent(
         # "What is your desired RATE OF PAY?" (Workday, Detroit) matched
         # nothing here, so a US pay question reached the model and came
         # back as a paragraph in Turkish Lira.
-        "rate of pay", "desired rate", "expected rate", "wage", "wages",
+        "rate of pay", "desired rate", "expected rate", "wage", "wages", "minimum pay",
         "remuneration", "how much do you expect", "how much would you like to earn",
         "gehaltsvorstellung", "gehaltswunsch", "wunschgehalt",
     )):
