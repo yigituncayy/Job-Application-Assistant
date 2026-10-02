@@ -2957,7 +2957,8 @@ class LocalFallbackProcessor:
                             # the advert when the landing page holds no form.
                             try:
                                 landed = str(page.url or "").split("#", 1)[0]
-                                if landed != str(final_url or "").split("#", 1)[0] and len(adapter.form.extract_fields()) < 2:
+                                from urllib.parse import urlsplit as _split
+                                if _split(landed).path.rstrip("/") != _split(str(final_url or "")).path.rstrip("/"):
                                     print("[MAILBOX] doğrulama ana sayfaya düştü; ilana dönülüyor.")
                                     self._goto_live(page, final_url)
                             except Exception as _obs_exc:  # noqa: BLE001
