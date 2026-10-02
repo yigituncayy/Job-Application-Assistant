@@ -19,7 +19,9 @@ CONTROL_SELECTOR = (
 
 #: Anything that can be pressed.
 ACTION_SELECTOR = (
-    'button,a[href],[role="button"],[onclick],'
+    # An href-less <a class="btn"> is a button wired by script: wherewework.bg's
+    # "Apply" (data-get-apply-form) was invisible to every scan.
+    'button,a[href],a[class*="btn" i],[role="button"],[onclick],'
     'input[type="button"],input[type="submit"]'
 )
 
