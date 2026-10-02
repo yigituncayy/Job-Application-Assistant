@@ -2432,6 +2432,7 @@ class LocalFallbackProcessor:
                 return False
 
             self._ai.start_job(job_id)
+            job_pause_generation = self._manual_pause.generation
             max_technical = int(self.local_cfg.get("technical_retry_attempts", 2))
             manual_attempt = 0
             technical_attempt = 0
@@ -3269,6 +3270,13 @@ class LocalFallbackProcessor:
                         else:
                             idle_manual_rounds = 1
                             idle_manual_signature = signature
+                        # A PAUSE IS THE OPERATOR AT WORK. After P / resume the run
+                        # left the job on the very next quiet round ("1 tur boyunca
+                        # ne sayfa ne de kullanıcı değişti"); the person who just
+                        # paused it was looking at it. A new pause starts the count over.
+                        if self._manual_pause.generation != job_pause_generation:
+                            job_pause_generation = self._manual_pause.generation
+                            idle_manual_rounds = 0
                         if idle_manual_rounds >= max_idle_manual_rounds:
                             reason = (
                                 f"{exc} — sayfa {idle_manual_rounds} turdur "
