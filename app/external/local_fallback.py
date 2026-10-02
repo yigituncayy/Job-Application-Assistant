@@ -2304,6 +2304,12 @@ class LocalFallbackProcessor:
             external_url=final_url,
             ats_name=str(row["ats"] or "generic"),
         )
+        provider = getattr(self, "search_location_provider", None)
+        if callable(provider):
+            try:
+                job.search_location = str(provider() or "")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "search_location_provider")
         memory_db.upsert_job(job)
         self.tracking_db.set_status(job_id, "LOCAL_IN_PROGRESS")
 

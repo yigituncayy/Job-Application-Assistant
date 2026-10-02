@@ -142,6 +142,36 @@ class ExternalLinkedInScanner:
         value = str(url or "").casefold()
         return any(value.startswith(prefix) for prefix in SEARCH_PREFIXES)
 
+    def search_location(self) -> str:
+        """The location the applicant's search filters on, e.g. "Canada".
+
+        A card names a province more often than a country ("London, ON"),
+        and sometimes nothing but "Remote"; the search itself names the
+        country -- in the URL when LinkedIn kept the text, else in the
+        location box. The pay country's last resort.
+        """
+        page = self.search_page or self.page
+        found = ""
+        try:
+            query = dict(parse_qsl(urlsplit(str(page.url)).query))
+            for key in ("location", "geoName", "locationFallback"):
+                if query.get(key):
+                    found = str(query[key]).replace("+", " ").strip()
+                    break
+            if not found and "linkedin.com" in str(page.url):
+                box = page.locator(
+                    'input[aria-label*="location" i],input[id*="location" i],'
+                    'input[name*="location" i]'
+                ).first
+                if box.count():
+                    found = str(box.input_value(timeout=800) or "").strip()
+        except Exception as _obs_exc:  # noqa: BLE001 - the card still decides
+            obs.swallowed(_obs_exc, "search_location")
+            found = ""
+        if found:
+            self._last_search_location = found
+        return found or str(getattr(self, "_last_search_location", "") or "")
+
     @staticmethod
     def without_current_job(url: str) -> str:
         parts = urlsplit(str(url))

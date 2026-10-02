@@ -37,6 +37,9 @@ class JobContext:
     #: Set only when the advert page lists several hiring countries
     #: (country_pay.advert_pay_country); salary is priced there.
     pay_country: str = ""
+    #: The location the applicant's LinkedIn search filtered on ("Canada").
+    #: Last resort for the pay country, after the advert's own location.
+    search_location: str = ""
 
     @property
     def host(self) -> str:

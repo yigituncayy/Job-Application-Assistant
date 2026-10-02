@@ -214,6 +214,18 @@ def country_of(location: str) -> str:
     probe = _normalize(location)
     if not probe:
         return ""
+    # A PROVINCE/STATE CODE OUTRANKS A CITY NAME. "London, ON" is Ontario, not
+    # England; "Paris, TX" is Texas. The city alias won and a Canadian advert
+    # was priced in pounds (39000). Only the country's own name, written out
+    # ("London, England, United Kingdom"), beats the code.
+    code_country = region_code_country(location)
+    if code_country:
+        named = {
+            canonical for canonical in COUNTRY_ALIASES
+            if re.search(rf"(?:^|\s){re.escape(_normalize(canonical))}(?:$|\s)", probe)
+        }
+        if not named or code_country in named:
+            return code_country
     matches = [
         (len(_normalize(alias)), canonical)
         for canonical, alias_list in COUNTRY_ALIASES.items()

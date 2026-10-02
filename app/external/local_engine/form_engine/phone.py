@@ -1378,6 +1378,15 @@ class PhoneNumberMixin(FormEngineConstants):
                           + '[class*="mobile" i], .form-group, .field, '
                           + '[class*="input-container" i], section, fieldset'
                         ) || tel.parentElement;
+                        // AN ADDRESS BLOCK'S COUNTRY IS NOT THE PHONE'S. BambooHR's
+                        // Phone sits in the same section as Address/City/Province/
+                        // Country; "Country" was taken for the dial picker, re-picked
+                        // after every field, and each re-pick wiped Province. Where
+                        // the wrapper also holds address inputs, only a list or
+                        // button that SHOWS dial codes (+NN) is the phone's.
+                        const addressBlock=[...wrapper.querySelectorAll('input,select,textarea')].some(x=>
+                          x!==tel && /(street|address|city|zip|postal|state|province|region)/i.test(
+                            [x.name,x.id,x.getAttribute('aria-label'),x.getAttribute('autocomplete')].filter(Boolean).join(' ')));
 
                         // Hidden styled native SELECTs are common.  Visibility is
                         // intentionally NOT required here.
@@ -1395,6 +1404,7 @@ class PhoneNumberMixin(FormEngineConstants):
                           ).length;
                           const isoList=opts.length>=30 && isoRows>=opts.length*0.8;
                           if(dialCount < 8 && !namedPhoneCountry && !isoList) continue;
+                          if(addressBlock && dialCount < 8) continue;
                           const wanted=opts.find(o=>
                             dialRx.test(clean(o.text)) && isTurkiye(o.text,'')
                           ) || opts.find(o=>dialRx.test(clean(o.text)))
@@ -1456,6 +1466,7 @@ class PhoneNumberMixin(FormEngineConstants):
                             +(node.getAttribute('aria-label')||'')+' '
                             +(node.getAttribute('title')||'')
                           );
+                          if(addressBlock && !/\+\s*\d{1,4}\b/.test(txt)) continue;
                           if(
                             /\+\s*\d{1,4}\b/.test(txt)
                             || /country|dial|calling|flag|phone/i.test(txt)

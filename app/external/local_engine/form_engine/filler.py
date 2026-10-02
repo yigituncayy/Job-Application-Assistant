@@ -22,6 +22,32 @@ from .fill_lifecycle import CompletionState, prepare_fill_pass, reveal_or_rescue
 
 
 class FormFillMixin(FormEngineConstants):
+    @staticmethod
+    def _country_before_its_region(pending: list[DetectedField]) -> list[DetectedField]:
+        """Answer an address block's Country before its Province/State.
+
+        BambooHR (itps, Canada advert) draws Province above Country, with the
+        Canadian provinces because Country defaults to Canada. In DOM order
+        "Istanbul" was searched among Alberta..Yukon, never committed, and the
+        run stopped for a human; set to Turkey first, the Province control
+        simply goes away. The region list depends on the country, so the
+        country comes first.
+        """
+        if len(pending) < 2:
+            return pending
+        first = pending[0]
+        if not re.search(r"(?i)\b(province|state|region|county|prefecture)\b", str(first.label or "")):
+            return pending
+        for index, other in enumerate(pending[1:], 1):
+            label = str(other.label or "")
+            if (
+                re.search(r"(?i)\bcountry\b", label)
+                and not re.search(r"(?i)(citizen|nationality|phone|dial|code|birth)", label)
+                and abs(float(other.top or 0) - float(first.top or 0)) < 600
+            ):
+                return [other, *pending[:index], *pending[index + 1:]]
+        return pending
+
     """The ordered pass over one page of an application."""
 
     def fill_visible_form(
@@ -98,6 +124,7 @@ class FormFillMixin(FormEngineConstants):
                     and self._operation_key(field) not in self._deferred_operations
                 )
             ]
+            pending = self._country_before_its_region(pending)
             # PROFILE INTEGRITY BARRIER.  A malformed ATS wrapper can hide or
             # mislabel a required Email/Phone/LinkedIn control, causing the
             # extractor to defer it as optional and place a lower free-text
