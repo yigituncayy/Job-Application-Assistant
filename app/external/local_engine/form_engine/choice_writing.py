@@ -483,8 +483,12 @@ class ChoiceWriterMixin(FormEngineConstants):
                   continue;
                 }
                 if (checked !== want) {
+                  // The node that NAMES a 1px box is the one the site listens on:
+                  // Recruitee's agreement toggles through its aria-labelledby
+                  // div; the box set by hand stayed unticked for React.
+                  const namedBy = document.getElementById((control.getAttribute('aria-labelledby') || '').split(' ')[0] || '');
                   const clickable = (control.id ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(control.id)}"]`) : null)
-                    || control.closest('label') || control;
+                    || control.closest('label') || namedBy || control;
                   clickable.click();
                   const after = control.matches('input') ? Boolean(control.checked) : control.getAttribute('aria-checked') === 'true';
                   if (after !== want && control.matches('input')) {

@@ -866,7 +866,13 @@ class ValidationMixin(FormEngineConstants):
                           const owner=decorated?.querySelector?.(
                             'input:not([type="hidden"]),textarea,select'
                           );
-                          if(owner && clean(owner.value||'')) continue;
+                          // A box's value is its constant ("true"/"on"); ticked is the
+                          // answer. Recruitee keeps "This field is required" under a
+                          // ticked agreement until the next submit re-validates.
+                          if(owner && /^(checkbox|radio)$/i.test(owner.type||'')){
+                            const boxes=[...decorated.querySelectorAll('input[type="checkbox"],input[type="radio"]')];
+                            if(boxes.some(x=>x.checked)) continue;
+                          }else if(owner && clean(owner.value||'')) continue;
                           // react-select holds its answer beside the input
                           // (Greenhouse keeps "This field is required." under a
                           // chosen "No" until the submit re-validates).
