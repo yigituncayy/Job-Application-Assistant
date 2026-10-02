@@ -949,14 +949,14 @@ class AccountFlowManager:
                     return norm(bits.filter(Boolean).join(' ')).slice(0,1800);
                   };
                   let changed=0;
-                  const boxes=[...document.querySelectorAll('input[type=checkbox],[role=checkbox]')].filter(visible);
+                  const boxes=[...document.querySelectorAll('input[type=checkbox],[role=checkbox]')].filter(b=>visible(b)||visible(b.closest?.('label')));  // a 0x0 box drawn by its <label> (wherewework.bg terms)
                   for(const box of boxes){
                     const text=textFor(box);
                     const required=!!box.required||box.getAttribute?.('aria-required')==='true'||/\*/.test(text)||strongLegal.test(text);
                     let want=null;
                     if(marketing.test(text)&&!future.test(text)) want=false;
                     if(future.test(text)) want=true;
-                    if(required&&legal.test(text)) want=true;
+                    if(required&&legal.test(text)&&!(want===false&&!box.required)) want=true;  // a newsletter that mentions personal data is still a newsletter
                     if(want===null||stateOf(box)===want) continue;
                     const before=stateOf(box);
                     try{box.click();}catch(_){}
