@@ -25,6 +25,7 @@ import re
 from typing import Any
 
 from ...probe import mixed_application_surface, eval_deep
+from ...exceptions import ManualCheckpoint
 from .outcome import PhaseResult, carry_on, restart
 
 NAME = "account_gate"
@@ -125,6 +126,18 @@ def execute(run: Any) -> PhaseResult:
     elif not should_probe_account and not run.supervisor_says_form:
         should_probe_account = False
     if should_probe_account and adapter.account_flow.handle_if_needed(adapter.click_and_wait):
+        # "Handled" three times on one page is a loop, not progress (Swift:
+        # 28 rounds of Sign In on the same URL).
+        page_key = str(getattr(adapter.page, "url", "") or "").split("#", 1)[0]
+        seen = getattr(adapter, "_account_gate_rounds", None)
+        if not isinstance(seen, dict):
+            seen = adapter._account_gate_rounds = {}
+        seen[page_key] = seen.get(page_key, 0) + 1
+        if seen[page_key] > 3:
+            raise ManualCheckpoint(
+                "Hesap kapısı aynı sayfada ilerlemiyor; giriş/kayıt döngüsü durduruldu.",
+                code="account_gate_loop", recoverable=False,
+            )
         adapter.stage = "account_gate"
         print("      -> account/login gate handled")
         adapter.mark_progress()
