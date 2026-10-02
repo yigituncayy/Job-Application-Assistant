@@ -3,6 +3,7 @@ from __future__ import annotations
 from .session_health import rate_limited_for_run
 
 import json
+import re
 import hashlib
 import time
 from dataclasses import field, replace
@@ -639,6 +640,20 @@ class FieldActionMixin:
                 leaked = leaked_evidence_key(value) if action == "fill_text" and not options else ""
                 if leaked:
                     self.log(f"[FORM-AGENT] {role} answer exposes {leaked!r}; escalating")
+                    continue
+                # A BARE "NO" IS THE WRONG ANSWER TO A TOOL QUESTION (doctrine).
+                # Dustin's "Have you worked with Intune and Entra ID in your
+                # work?" is a text box; "No" went in, with Microsoft 365 and
+                # Endpoint Central in the record. Say the nearest real work.
+                if (
+                    action == "fill_text" and not options
+                    and re.fullmatch(r"(?:no|nope|none|nein|nee|nej|non|hayir|hayır|not really)\.?", value.strip(), re.I)
+                    and re.search(
+                        r"\b(?:worked with|experience (?:with|in|using)|used|familiar with|knowledge of|hands.on)\b",
+                        str(getattr(field, "label", "") or ""), re.I,
+                    )
+                ):
+                    self.log(f"[FORM-AGENT] {role} bare negative to a tool question; escalating")
                     continue
                 if prose_brief and action == "fill_text":
                     value = strip_stock_lines(value)

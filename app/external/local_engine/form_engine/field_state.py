@@ -447,8 +447,13 @@ class FieldStateMixin(FormEngineConstants):
                       +`[data-eaa-radio-group="${esc}"]`
                     )];
                   };
+                  const menuTwin=control=>{
+                const q = control.closest?.('fieldset,.question,[role="group"]');
+                  const v = control.getAttribute?.('value');
+                  return (q && v) ? q.querySelector(`[role="menuitemcheckbox"][data-value="${(window.__eaaEsc||CSS.escape)(v)}"],[role="menuitemradio"][data-value="${(window.__eaaEsc||CSS.escape)(v)}"]`) : null;
+                  };
                   const memberOn=el=>el.matches?.('input')
-                    ? Boolean(el.checked)
+                    ? (menuTwin(el) ? menuTwin(el).getAttribute('aria-checked')==='true' : Boolean(el.checked))
                     : el.getAttribute?.('aria-checked')==='true'
                       ||el.getAttribute?.('aria-pressed')==='true'
                       ||el.getAttribute?.('data-state')==='checked';

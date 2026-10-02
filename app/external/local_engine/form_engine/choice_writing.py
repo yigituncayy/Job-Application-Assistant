@@ -421,7 +421,15 @@ class ChoiceWriterMixin(FormEngineConstants):
                 const prev = control.previousElementSibling;
                 if (prev?.matches?.(rx)) return prev;
                 const siblings = [...(control.parentElement?.querySelectorAll(rx) || [])];
-                return siblings.length === 1 ? siblings[0] : null;
+                if (siblings.length === 1) return siblings[0];
+                // A HIDDEN BOX IN A DROPDOWN IS DRAWN AS ITS MENU ROW.
+                // Teamtailor's multi-choice keeps native checkboxes and paints
+                // role=menuitemcheckbox rows with the same data-value; setting
+                // the box left the picker empty and "You must select an
+                // option" waiting behind Submit (Dustin, languages).
+                const q = control.closest?.('fieldset,.question,[role="group"]');
+                const v = control.getAttribute?.('value');
+                return (q && v) ? q.querySelector(`[role="menuitemcheckbox"][data-value="${(window.__eaaEsc||CSS.escape)(v)}"],[role="menuitemradio"][data-value="${(window.__eaaEsc||CSS.escape)(v)}"]`) : null;
               };
               const optionText = control => {
                 if (control.id) {
