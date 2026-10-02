@@ -890,7 +890,9 @@ class RepeatableSectionMixin(FormEngineConstants):
         education_limit = min(len(education_rows), 3)
         if education_rows and education_attempt < education_limit:
             known_schools = [normalize_text(str(row.get("school") or "")) for row in education_rows]
-            if known_schools and all(name and name in body for name in known_schools):
+            if (
+                known_schools and all(name and name in body for name in known_schools)
+            ) or self._repeat_rows_shown("education") >= len(education_rows):
                 self._repeatable_expand_attempts["education"] = education_limit
             else:
                 try:
@@ -969,6 +971,12 @@ class RepeatableSectionMixin(FormEngineConstants):
             for name in known_companies
         )
         if all_present:
+            return False
+        # ROWS ON THE PAGE ARE ROWS, WHATEVER THEIR LABELS SAY. Breezy's
+        # parser drew three work rows whose "Company" the classifier did not
+        # call an employer; "Add Position" was pressed three more times, each
+        # new row deleted as surplus, five steps spent, one blank row sent.
+        if profile_rows and self._repeat_rows_shown("work_experience") >= len(profile_rows):
             return False
         if not profile_rows or work_attempt >= len(profile_rows):
             return False

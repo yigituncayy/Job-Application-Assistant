@@ -182,6 +182,26 @@ class AnswerSelectionMixin(FormEngineConstants):
                 if verdict == "surplus":
                     return True
                 if verdict == "answer" and wanted_row:
+                    # THE CV'S OWN WORDS ARE THE RECORD'S DESCRIPTION. Breezy's
+                    # parser fills each row's Summary with the CV bullets; it
+                    # was erased and replaced by the profile's one-line
+                    # summary -- slower, and a shorter account of the job.
+                    # Names and dates are still corrected; prose is kept.
+                    shown = str(field.value or "").strip()
+                    if (
+                        self._repeat_field_role("work_experience", field) == "description"
+                        and len(shown) >= 40
+                        and len(re.findall(r"[^\W\d_]", shown)) >= 30
+                    ):
+                        return False
+                    # A NAME BOX HOLDS THE NAME. "Anadolu University | 2020 -
+                    # 2025" contains the school, so it read as matching and the
+                    # parser's dates went to the employer inside School.
+                    if field.kind in {"text", "textarea"} and self._repeat_field_role(
+                        "work_experience" if self._repeat_field_role("work_experience", field)
+                        in {"company", "job_title"} else "education", field,
+                    ) in {"company", "job_title", "school", "major"}:
+                        return normalize_text(shown) != normalize_text(str(wanted_row))
                     return not self._value_matches_expected(
                         field, str(field.value or ""), str(wanted_row)
                     )

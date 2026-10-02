@@ -24,6 +24,9 @@ application.
 
 from __future__ import annotations
 
+import sys
+import time
+from pathlib import Path
 from typing import Any
 
 from ..... import obs
@@ -71,6 +74,60 @@ def _new_questions(adapter: Any, before: set[tuple[str, str]] | None) -> list[st
     ]
 
 
+REVIEW_FILE = Path("data/external_runtime/submit_review.txt")
+
+
+def _operator_review(adapter: Any, run: Any) -> str:
+    """Hold a final Submit until the operator has looked at the form.
+
+    Off unless ``review_before_submit`` is set. The full-page shot was just
+    written; the operator answers on the console (ENTER = send) or by writing
+    send / :skip / :refill into REVIEW_FILE. Silence past the timeout skips:
+    an unreviewed form is never sent by default in this mode.
+    """
+    if not run.submit_like or not adapter.config.get("runtime", "review_before_submit", False):
+        return "send"
+    timeout = int(adapter.config.get("runtime", "review_timeout_seconds", 1800) or 1800)
+    try:
+        REVIEW_FILE.parent.mkdir(parents=True, exist_ok=True)
+        REVIEW_FILE.write_text("", encoding="utf-8")
+    except OSError as _obs_exc:
+        obs.swallowed(_obs_exc, "_operator_review.clear")
+    print(
+        f"[REVIEW] Gönderim öncesi inceleme bekleniyor ({run.action_label}). "
+        f"ENTER=gönder | {REVIEW_FILE}: send / :skip / :refill",
+        flush=True,
+    )
+    obs.event("submit.review_wait", label=str(run.action_label or "")[:80])
+    msvcrt = None
+    if sys.platform.startswith("win"):
+        try:
+            import msvcrt  # type: ignore[no-redef]
+        except ImportError:
+            msvcrt = None
+    deadline = time.monotonic() + max(30, timeout)
+    while time.monotonic() < deadline:
+        try:
+            said = REVIEW_FILE.read_text(encoding="utf-8").strip().casefold()
+        except OSError:
+            said = ""
+        if said:
+            REVIEW_FILE.write_text("", encoding="utf-8")
+            print(f"[REVIEW] karar: {said}", flush=True)
+            return said
+        try:
+            if msvcrt is not None and msvcrt.kbhit() and msvcrt.getwch() in (chr(13), chr(10)):
+                print("[REVIEW] karar: send (ENTER)", flush=True)
+                return "send"
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_operator_review.console")
+            msvcrt = None
+        # Keep Playwright's event loop pumping while we wait.
+        adapter.page.wait_for_timeout(500)
+    print("[REVIEW] süre doldu; gönderilmedi", flush=True)
+    return ":skip"
+
+
 def applies(run: Any) -> bool:
     """A control was chosen and classified; press it."""
     return run.action is not None
@@ -97,6 +154,14 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     # is how three wrong answers were found that the log reported as
     # ✓ (see "The log is not the page").
     adapter._capture_before_transition(run.action_label, step, final=run.submit_like)
+    decision = _operator_review(adapter, run)
+    if decision.startswith(":refill"):
+        return restart("operatör yeniden doldurma istedi")
+    if decision.startswith(":skip"):
+        raise ManualCheckpoint(
+            "Gönderim öncesi incelemede operatör gönderimi durdurdu.",
+            code="operator_review_skip", recoverable=False,
+        )
     # THE PAGE CAN MOVE ON WITHOUT US. A button no longer in the DOM was
     # re-rendered or already pressed -- by the applicant, while the engine was
     # busy -- and clicking the stale locator waited out every timeout it had.

@@ -3446,6 +3446,8 @@ class LocalFallbackProcessor:
                 "technical_retry_attempts": int(self.local_cfg.get("technical_retry_attempts", 2)),
                 "auto_submit_supported_sites": bool(self.local_cfg.get("auto_submit_known_ats", True)),
                 "auto_submit_unknown_sites": bool(self.local_cfg.get("auto_submit_unknown_sites", False)),
+                "review_before_submit": bool(self.local_cfg.get("review_before_submit", False)),
+                "review_timeout_seconds": int(self.local_cfg.get("review_timeout_seconds", 1800)),
                 "auto_accept_required_consents": True,
                 "close_external_tab_after_job": True,
                 "linkedin_discovery_timeout_ms": 15_000,
