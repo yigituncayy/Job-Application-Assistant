@@ -208,6 +208,11 @@ class AccountFlowManager:
         "account not found", "user not found", "no account found",
         "wrong password", "credentials are invalid", "authentication failed",
         "ungultige anmeldedaten", "ungültige anmeldedaten",
+        # Workday: "You may have entered the wrong email address or password or
+        # your account might be locked." -- read as success, Sign In pressed 28x.
+        "wrong email address or password", "wrong email or password",
+        "account might be locked", "incorrect email address or password",
+        "falsche e mail adresse oder", "e mail adresse oder passwort",
     )
 
     ACCOUNT_EXISTS_MARKERS = (
@@ -952,7 +957,7 @@ class AccountFlowManager:
                   const boxes=[...document.querySelectorAll('input[type=checkbox],[role=checkbox]')].filter(b=>visible(b)||visible(b.closest?.('label')));  // a 0x0 box drawn by its <label> (wherewework.bg terms)
                   for(const box of boxes){
                     const text=textFor(box);
-                    const required=!!box.required||box.getAttribute?.('aria-required')==='true'||/\*/.test(text)||strongLegal.test(text);
+                    const required=!!box.required||box.getAttribute?.('aria-required')==='true'||/\*/.test(text)||strongLegal.test(text)||/\b(agree|consent|accept|einverstanden|zustimm|akkoord|acepto)\w*/.test(text);  // Workday: "I hereby provide my consent and agree to proceeding..."
                     let want=null;
                     if(marketing.test(text)&&!future.test(text)) want=false;
                     if(future.test(text)) want=true;
@@ -1754,6 +1759,15 @@ class AccountFlowManager:
         if not email or not password:
             return False
 
+        # ONE SIGN-IN PER SITE PER JOB. Each press is a login attempt against
+        # a real account; a wrong one repeated locks it.
+        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        tried = getattr(self, "_login_attempted_hosts", None)
+        if not isinstance(tried, set):
+            tried = self._login_attempted_hosts = set()
+        if host in tried:
+            return False
+        tried.add(host)
         self._fill_first(self.EMAIL_INPUTS, email)
         self._fill_first((self.ACCOUNT_PASSWORD_INPUT,), password)
         login = find_clickable(self.page, self.LOGIN_PATTERNS)
@@ -1766,6 +1780,14 @@ class AccountFlowManager:
 
         post = self._text()
         if any(marker in post for marker in self.AUTH_FAILURE_MARKERS):
+            print("      -> kayıtlı parola bu sitede geçmedi; hesap oluşturmaya geçiliyor")
+            return False
+        # A password box still on screen is a login that did not happen.
+        try:
+            still_asking = self.page.locator('input[type="password"]:visible').count() > 0
+        except Exception:  # noqa: BLE001
+            still_asking = False
+        if still_asking and str(self.page.url or "") == before_url:
             return False
         if not self._login_form_visible():
             return True
