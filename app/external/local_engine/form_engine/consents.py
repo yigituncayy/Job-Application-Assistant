@@ -467,7 +467,15 @@ class ConsentMixin(FormEngineConstants):
                         );
                         if(!clickable || !visible(clickable)) continue;
                         const text=textFor(el,wrapper);
-                        if(!legalRx.test(text)) continue;
+                        // A REQUIRED BOX UNDER AN AGREEMENTS HEADING IS AN
+                        // ACKNOWLEDGEMENT, whatever its note says. Recruitee's
+                        // "Legal Agreements" held a second required box whose
+                        // label was a notice ("Due to the high amount of
+                        // applications..."); no legal word, never ticked, Send
+                        // rejected three times.
+                        const section=clean(el.closest?.('fieldset')?.querySelector?.('legend')?.innerText||'');
+                        const agreementSection=/\b(agreements?|terms|declaration|acknowledg\w*|consents?|einwillig\w*|datenschutz|privacy|voorwaarden|toestemming)\b/i.test(section);
+                        if(!legalRx.test(text) && !(el.required && agreementSection)) continue;
                         if(declineRx.test(text)) continue;
                         if(marketingRx.test(text)) continue;
                         if(futureRx.test(text)) continue; // separate policy

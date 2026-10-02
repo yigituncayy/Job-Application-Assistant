@@ -242,6 +242,19 @@ def resolve(
         # means leaving it empty.
         if not options and _DECLINED_CONSENT.search(normalize_text(question or "")):
             consent = not bool(consent)
+        # A LIST OF AGREEMENTS IS NOT A YES/NO. Recruitee's "Legal Agreements"
+        # offered "I agree with the privacy policy" and a required notice
+        # ("Due to the high amount of applications..."); picking the one "yes"
+        # left the notice unticked and Send was refused. Every statement that
+        # is not a refusal, an opt-in to mail or a talent-pool retention.
+        statements = [o for o in options if len(normalize_text(o)) > 25]
+        if bool(consent) and len(options) > 1 and len(statements) == len(options):
+            keep = [o for o in options if not _DECLINED_CONSENT.search(normalize_text(o))
+                    and not re.search(r"newsletter|marketing|job alerts?|talent pool|future (?:positions|job|roles|opportunit)|retain my", o, re.I)]
+            if keep:
+                return {"status":"planned","intent":intent,"action":"select_option","value":"||".join(keep),
+                        "confidence":0.99,"grounding_keys":["application_privacy_consent"],
+                        "short_reason":"every required agreement in the list is accepted"}
         if options:
             choice = yes_option(options) if bool(consent) else no_option(options)
             if choice:
