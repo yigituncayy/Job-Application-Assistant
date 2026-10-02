@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
 
 from .utils import timed_console_input
@@ -69,6 +70,10 @@ class _AutoCleared(Exception):
     """Raised through the console wait when ``auto_clear`` cleared the page."""
 
 
+class _ChallengeGone(Exception):
+    """Raised through the console wait when the live probe finds no challenge."""
+
+
 def wait_for_security_clearance(
     challenge_probe: Callable[[], str | None],
     *,
@@ -92,11 +97,29 @@ def wait_for_security_clearance(
     """
     wait_seconds = max(300, min(86_400, int(timeout_seconds or 3600)))
 
+    # A HOLD ENDS WHEN THE CHALLENGE DOES. The probe used to run only after
+    # the console wait (an hour) returned: SiGMA's BambooHR form was promoted
+    # to "captcha", no challenge was on the page a second later, and the run
+    # sat there with nothing to solve. Look again every few seconds; two empty
+    # looks in a row release the page.
+    looks = {"at": time.monotonic(), "empty": 0}
+
     def check() -> None:
         if cancel_check is not None:
             cancel_check()
         if auto_clear is not None and auto_clear():
             raise _AutoCleared
+        now = time.monotonic()
+        if now - looks["at"] < 4.0:
+            return
+        looks["at"] = now
+        try:
+            still = str(challenge_probe() or "").strip()
+        except Exception:  # noqa: BLE001 - fail closed, keep holding
+            still = "probe_unavailable"
+        looks["empty"] = 0 if still else looks["empty"] + 1
+        if looks["empty"] >= 2:
+            raise _ChallengeGone
 
     while True:
         try:
@@ -108,6 +131,9 @@ def wait_for_security_clearance(
             )
         except _AutoCleared:
             log("[SECURITY-HOLD] e-postadaki kod/link uygulandı; aynı sayfa devam edecek.")
+            raw = ""
+        except _ChallengeGone:
+            log("[SECURITY-HOLD] sayfada doğrulama yok; aynı sayfa devam edecek.")
             raw = ""
         if raw is not None and raw.strip().casefold() == ":skip":
             log("[SECURITY-HOLD] explicit :skip received.")

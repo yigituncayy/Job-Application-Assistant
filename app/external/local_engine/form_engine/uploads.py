@@ -80,6 +80,43 @@ el => {
 """
 
 
+_SLOT_FILES_JS = r"""
+() => {
+  const DOC = /[^\s\/]+\.(pdf|docx?|odt|rtf|txt|png|jpe?g)\b/ig;
+  const DEL = /(delete|remove|entfernen|l(o|ö)schen|verwijder|supprimer|eliminar|rimuovi|sil\b|kald(ı|i)r)/i;
+  const out = [];
+  [...document.querySelectorAll('input[type="file"]')].forEach((input, i) => {
+    let name = '';
+    const by = input.getAttribute('aria-labelledby');
+    if (by) name = by.split(/\s+/).map(id => (document.getElementById(id) || {}).textContent || '').join(' ');
+    if (!name && input.id) {
+      const l = document.querySelector(`label[for="${CSS.escape(input.id)}"]`);
+      if (l) name = l.textContent || '';
+    }
+    let box = input;
+    for (let d = 0; d < 8 && box.parentElement; d += 1) {
+      const up = box.parentElement;
+      if (up.querySelectorAll('input[type="file"]').length > 1) break;
+      box = up;
+    }
+    const shown = new Set();
+    for (const el of box.querySelectorAll('span,a,div,li,p')) {
+      if (el.children.length) continue;
+      for (const m of (el.textContent || '').matchAll(DOC)) shown.add(m[0]);
+    }
+    const del = [...box.querySelectorAll('a,button,[role="button"]')].find(el => {
+      const said = [el.getAttribute('title'), el.getAttribute('aria-label'), el.textContent, el.className, el.id]
+        .filter(Boolean).join(' ');
+      return DEL.test(said);
+    });
+    input.setAttribute('data-eaa-slot-input', String(i));
+    if (del) del.setAttribute('data-eaa-slot-delete', String(i));
+    out.push({index: i, name: name.replace(/\s+/g, ' ').trim(), files: [...shown], del: !!del});
+  });
+  return out;
+}
+"""
+
 class FileUploadMixin(FormEngineConstants):
     """Document slots, accepted formats and upload receipts."""
 
@@ -766,6 +803,7 @@ class FileUploadMixin(FormEngineConstants):
 
         if not cards_first:
             uploaded += self._upload_documents_through_cards()
+        uploaded += self._free_cover_slot_holding_resume()
         return uploaded
 
     def _upload_documents_through_cards(self) -> int:
@@ -1979,6 +2017,74 @@ class FileUploadMixin(FormEngineConstants):
             return int(count or 0) == 1
         except (TypeError, ValueError):
             return False
+
+    def _free_cover_slot_holding_resume(self) -> int:
+        """The cover-letter slot shows the CV: delete it there, attach the letter.
+
+        A CV parser writes the CV into the first attachment slot it finds
+        (rexx: "Covering Letter or Complete File" got Candidate_CV.pdf, the
+        letter went to "Other attachments", and the employer received the CV
+        twice and no letter where it was asked for). Once a file sits in a
+        slot its input is hidden, so no field pass ever reaches it again. The
+        slot's own delete control frees it; nothing outside the slot is
+        touched.
+        """
+        letter_path = getattr(self.files, "cover_letter_file", None)
+        resume_path = getattr(self.files, "resume", None)
+        if not letter_path or not resume_path:
+            return 0
+        letter, resume = Path(str(letter_path)), Path(str(resume_path))
+        resume_names = {resume.name.casefold(), resume.with_suffix(".pdf").name.casefold()}
+        letter_names = {letter.name.casefold(), letter.with_suffix(".pdf").name.casefold()}
+        try:
+            slots = list(self._scope.evaluate(_SLOT_FILES_JS) or [])
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_free_cover_slot_holding_resume.scan")
+            return 0
+        freed = 0
+        for slot in slots:
+            shown = {str(name).casefold() for name in slot.get("files") or []}
+            if (
+                not slot.get("del")
+                or self._document_slot_in(str(slot.get("name") or "")) != "cover"
+                or not shown & resume_names
+                or shown & letter_names
+            ):
+                continue
+            index = str(slot.get("index"))
+            try:
+                self.page.once("dialog", lambda dialog: dialog.accept())
+                self._scope.locator(f'[data-eaa-slot-delete="{index}"]').first.click(timeout=3_000)
+                control = self._scope.locator(f'[data-eaa-slot-input="{index}"]').first
+                for _ in range(20):
+                    self.page.wait_for_timeout(250)
+                    now = [s for s in (self._scope.evaluate(_SLOT_FILES_JS) or [])
+                           if str(s.get("name") or "") == str(slot.get("name") or "")]
+                    if now and not {str(n).casefold() for n in now[0].get("files") or []} & resume_names:
+                        index = str(now[0].get("index"))
+                        control = self._scope.locator(f'[data-eaa-slot-input="{index}"]').first
+                        break
+                accept = str(control.get_attribute("accept") or "")
+                # The PDF when there is one: the same letter went into the
+                # other slot as PDF, and a recruiter opens a PDF anywhere.
+                twin = self._pdf_twin(letter)
+                document = twin if twin.exists() else letter
+                if accept and not self._file_allowed_by_accept(document, accept):
+                    document = twin
+                control.set_input_files(str(document), timeout=3_000)
+                for _ in range(40):
+                    self.page.wait_for_timeout(250)
+                    now = [s for s in (self._scope.evaluate(_SLOT_FILES_JS) or [])
+                           if str(s.get("name") or "") == str(slot.get("name") or "")]
+                    if now and {str(n).casefold() for n in now[0].get("files") or []} & letter_names:
+                        break
+                freed += 1
+                self._invalidate_dom_generation("cover slot freed from CV")
+                print(f"      [DOCUMENTS-FIRST] {str(slot.get('name'))[:50]}: CV kaldırıldı, {document.name} yüklendi")
+                obs.event("file.cover_slot_freed", label=str(slot.get("name") or "")[:120])
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_free_cover_slot_holding_resume")
+        return freed
 
     def _file_answer(self, field: DetectedField) -> str | None:
         """Choose the correct artifact for one upload control.

@@ -16,6 +16,15 @@
                 if (!(tag === 'textarea' || (tag === 'input'
                   && ['', 'text', 'email', 'tel', 'number', 'url', 'search'].includes(type)))) return false;
                 if (node.getAttribute('aria-hidden') === 'true' && node.getAttribute('tabindex') === '-1') return true;
+                // A BOT TRAP IS NOT A QUESTION. rexx (q.beyond) puts
+                // <input name="website"> in an aria-hidden div at left:-9999px;
+                // "Website / Portfolio" got the GitHub URL and the server
+                // answered every Send with "unable to process your enquiry".
+                // A box outside the document (nobody can scroll to it) or under
+                // an aria-hidden wrapper is for robots only.
+                const own = node.getBoundingClientRect();
+                if (own.right + window.scrollX <= 0 || own.bottom + window.scrollY <= 0) return true;
+                if (node.closest('[aria-hidden="true"]')) return true;
                 for (let cur = node.parentElement, depth = 0; cur && depth < 6; cur = cur.parentElement, depth++) {
                   const box = cur.getBoundingClientRect();
                   if ((box.width <= 2 || box.height <= 2)
