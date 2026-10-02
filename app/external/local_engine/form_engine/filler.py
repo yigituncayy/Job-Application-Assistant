@@ -341,6 +341,19 @@ class FormFillMixin(FormEngineConstants):
             if self._is_phone_dial_field_runtime(field):
                 phone_dial_attempts[field.fingerprint] = phone_dial_attempts.get(field.fingerprint, 0) + 1
                 dial_choice = self._turkey_dial_option(field.options)
+                # A LIST WITHOUT +90 CANNOT BE ANSWERED WITH IT. ICT Solutions'
+                # optional code list holds 54 codes and no Türkiye; the number
+                # box already carries +90..., and asking the list again was a
+                # loop. Leave it, the number speaks for itself.
+                listed = [str(o or "") for o in (field.options or []) if str(o or "").strip()]
+                if (
+                    len(listed) >= 10 and dial_choice is None
+                    and not any(re.search(r"t[uü]rk|turquie|turquia|\btr\b", o, re.I) for o in listed)
+                ):
+                    print(f"      [PHONE-DIAL] listede +90 yok ({len(listed)} kod); numara kutusu +90 taşıyor, liste bırakıldı")
+                    ignored_optional.add(field.fingerprint)
+                    self._mark_deliberate_blank(field)
+                    continue
                 handled = False
                 # TYPE INTO IT, THE WAY A PERSON DOES.
                 #
