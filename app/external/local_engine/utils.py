@@ -150,6 +150,15 @@ def canonical_gender(value: str) -> str | None:
         normalized_aliases = {normalize_text(x) for x in aliases}
         if normalized == canonical or normalized in normalized_aliases:
             return canonical
+    # A BILINGUAL ROW IS STILL ONE ANSWER. Jobylon (3 Sverige) lists
+    # "Man/Man", "Kvinna/Woman": no row read as a gender, the profile's answer
+    # was refused and the run stopped on "Kön / Gender". Every part must agree.
+    parts = [part for part in re.split(r"\s*[/|]\s*", str(value or "")) if part.strip()]
+    if len(parts) > 1:
+        found = {canonical_gender(part) for part in parts}
+        found.discard(None)
+        if len(found) == 1:
+            return found.pop()
     return None
 
 
