@@ -83,6 +83,19 @@ class ChoiceWriterMixin(FormEngineConstants):
                     return
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_fill_checkbox.label_edge")
+        # Named elsewhere and painted there: Recruitee's 1px agreement box is
+        # toggled by its aria-labelledby node (Nearfield, Bally's Intralot).
+        try:
+            named_by = str(target.get_attribute("aria-labelledby") or "").split()
+            if named_by and box and box["width"] <= 4 and box["height"] <= 4:
+                node = self._scope.locator(f'[id="{named_by[0]}"]').first
+                if node.count():
+                    node.click(position={"x": 10, "y": 10}, timeout=4_000)
+                    self.page.wait_for_timeout(150)
+                    if target.is_checked() == yes:
+                        return
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_fill_checkbox.labelledby")
         try:
             target.click(force=True)
             return
