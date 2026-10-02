@@ -287,7 +287,16 @@ class LocalFallbackProcessor:
         try:
             text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 20000)") or "")
             if not _SE.reports_existing_application(text):
-                return False
+                # THE ADVERT'S OWN BUTTON SAYS IT IS DONE: wherewework.bg turns
+                # "Apply" into "Applied" once an application exists.
+                from .local_engine.action_words import is_completed_state
+                labels = page.evaluate(
+                    "() => [...document.querySelectorAll('a,button,[role=button]')]"
+                    ".filter(e => { const r = e.getBoundingClientRect(); return r.width > 30 && r.height > 15; })"
+                    ".map(e => (e.innerText || '').trim()).filter(t => t && t.length < 30)"
+                ) or []
+                if not any(is_completed_state(str(label)) and re.search(r"appl|bewerb|postul|solicit|sollicit|ba[sş]vur", str(label), re.I) for label in labels):
+                    return False
             fillable = int(page.evaluate(
                 """() => [...document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]), textarea, select')]
                     .filter(el => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && r.right > 0 && getComputedStyle(el).visibility !== 'hidden'; }).length"""
