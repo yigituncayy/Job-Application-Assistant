@@ -527,6 +527,13 @@ class GenericAdapter(ATSAdapter):
                         // the actual Submit action exists anywhere on the rendered
                         // form, that starter can never be a post-form transition.
                         if(/^apply(?: now)?$/i.test(actionText) && hasExplicitFinal) continue;
+                        // A LINK TO A PLACE ON THIS PAGE SENDS NOTHING.
+                        // jobposting.pro's sticky footer "Apply" is
+                        // <a href="#postuler">; it sat lower on screen than the
+                        // form's own input[type=submit] "Apply", won on position,
+                        // and the filled form was "sent" by scrolling to itself.
+                        const href=el.tagName==='A' ? String(el.getAttribute('href')||'') : '';
+                        if(href.startsWith('#') && !el.closest('form')) continue;
                         let score=-1;
                         if(finalRx.test(actionText) || sends(actionText)) score=200;
                         else if(nextRx.test(actionText)) score=120;
@@ -536,6 +543,8 @@ class GenericAdapter(ATSAdapter):
                         const r=el.getBoundingClientRect();
                         score += Math.min(30, Math.max(0, Math.floor(r.top / Math.max(1, innerHeight) * 30)));
                         if(r.width>120) score+=4;
+                        // The form's own submit outranks a look-alike outside it.
+                        if(typedSubmit) score+=35;
                         if(score>bestScore){ best=el; bestScore=score; bestText=t; }
                       }
                       if(!best) return {found:false};

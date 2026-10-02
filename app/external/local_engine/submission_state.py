@@ -349,6 +349,7 @@ class SubmissionSuccessDetector:
         r"\b(?:sie haben sich|du hast dich|ihr habt euch) bereits\s+"
         r"(?:(?:auf|fur|um) (?:diese|die|dieses|das|eine) (?:\w+ ){0,2})?beworben\b"
         r"|\byou (?:have|ve) already (?:applied|submitted (?:an|your) application)\b"
+        r"|\bwe (?:already )?(?:have|received) (?:already )?(?:an|your) application from you\b"
         r"|\bvous avez deja postule\b"
         r"|\b(?:u heeft|je hebt|jij hebt) al gesolliciteerd\b"
         r"|\bya (?:has|te has) (?:aplicado|postulado|enviado tu candidatura)\b"
