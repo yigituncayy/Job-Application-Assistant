@@ -3089,6 +3089,19 @@ class LocalFallbackProcessor:
                     # on THIS tab until the live challenge clears or the user
                     # explicitly types :skip. Other manual fields retain their
                     # bounded re-analysis loop below.
+                    # A CAPTCHA IS THE OPERATOR'S CALL: wait on it, or move on.
+                    # captcha_policy="skip" leaves the job LOCAL_MANUAL_REQUIRED
+                    # (a later run, or the operator, can finish it) and keeps
+                    # the queue moving. A mailed code is not a CAPTCHA: the
+                    # engine reads it itself, so it is still waited for.
+                    if (
+                        checkpoint_code in SECURITY_CHECKPOINT_CODES
+                        and checkpoint_code not in EMAIL_VERIFICATION_CODES
+                        and str(self.local_cfg.get("captcha_policy", "wait")).casefold() == "skip"
+                    ):
+                        obs.event("job.captcha_skipped", code=checkpoint_code, url=str(page.url)[:200])
+                        print("[SECURITY-HOLD] CAPTCHA: captcha_policy=skip; ilan bırakıldı, sıradakine geçiliyor.")
+                        return False
                     play_soft_alert()
                     if checkpoint_code in SECURITY_CHECKPOINT_CODES:
                         # The mail may land after the blocking read gave up;
