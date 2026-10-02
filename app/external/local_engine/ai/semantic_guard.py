@@ -192,6 +192,7 @@ def plan_from_profile_object(
         # Salary reads the posted band, which usually sits at the bottom.
         "advert": str(getattr(job, "description", "") or ""),
         "pay_country": str(getattr(job, "pay_country", "") or ""),
+        "search_location": str(getattr(job, "search_location", "") or ""),
     }
     return policy_action(
         intent, options=options, facts=facts, applicant=applicant, job=job_dict,

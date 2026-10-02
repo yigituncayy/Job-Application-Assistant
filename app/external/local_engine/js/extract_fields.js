@@ -578,7 +578,15 @@
                 }
               };
 
+              const selectToggleCarrier = new Map();
               const labelFor = (node, container) => {
+                if (node.getAttribute?.('data-eaa-select-toggle') === '1') {
+                  const carrier = selectToggleCarrier.get(node);
+                  const own = carrier?.id
+                    ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(carrier.id)}"]`) : null;
+                  const said = usableLabelText(own ? labelOwnText(own) : carrier?.getAttribute('aria-label'));
+                  if (said) return said;
+                }
                 // A DROPZONE INPUT LIVES AT THE END OF <body>. Dropzone.js
                 // appends its hidden <input type=file> outside the form, so
                 // nothing around it names the slot: ALPLA's cover-letter and
@@ -2011,9 +2019,34 @@
                 listboxTriggerRows.set(trigger, rows);
               }
 
+              // A BUTTON THAT PAINTS A HIDDEN SELECT IS THAT SELECT. BambooHR's
+              // Fabric select: a zero-width <select> carrying the value (one
+              // option) and a button[aria-haspopup=true] "Country Canada" that
+              // opens the real list. Neither was a field, so Country stayed
+              // Canada and Province offered Alberta..Yukon to an applicant in
+              // Istanbul. The toggle is the control; the select names it.
+              for (const btn of document.querySelectorAll('button[aria-haspopup]:not([aria-haspopup="listbox"]):not([role="combobox"])')) {
+                if (!visible(btn)) continue;
+                for (let box = btn.parentElement, d = 0; box && d < 4; d += 1, box = box.parentElement) {
+                  const selects = [...box.querySelectorAll('select')];
+                  const typed = [...box.querySelectorAll('input:not([type="hidden"]),textarea')].filter(visible);
+                  const buttons = [...box.querySelectorAll('button[aria-haspopup]')].filter(visible);
+                  if (typed.length || buttons.length > 1 || selects.length > 1) break;
+                  if (selects.length === 1) {
+                    const r = selects[0].getBoundingClientRect();
+                    if (r.width < 3 || r.height < 3 || !visible(selects[0])) {
+                      btn.setAttribute('data-eaa-select-toggle', '1');
+                      selectToggleCarrier.set(btn, selects[0]);
+                    }
+                    break;
+                  }
+                }
+              }
+
               for (const node of document.querySelectorAll(
-                'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], [contenteditable="true"], [role="textbox"], [data-eaa-listbox-trigger="1"]'
+                'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], [contenteditable="true"], [role="textbox"], [data-eaa-listbox-trigger="1"], [data-eaa-select-toggle="1"]'
               )) {
+                if (node.tagName === 'SELECT' && [...selectToggleCarrier.values()].includes(node)) continue;
                 if (handledControls.has(node)) continue;
                 if (!inSurface(node)) continue;
                 // A disabled dependent control is not an unanswered question.
@@ -2070,7 +2103,8 @@
                   }
                 }
                 const role = norm(node.getAttribute('role'));
-                const hasListbox = norm(node.getAttribute('aria-haspopup')) === 'listbox';
+                const hasListbox = norm(node.getAttribute('aria-haspopup')) === 'listbox'
+                  || node.getAttribute('data-eaa-select-toggle') === '1';
                 if (['hidden','submit','button','radio','image','reset'].includes(type) && role !== 'combobox' && !hasListbox) continue;
                 // THE SITE'S JOB SEARCH IS NOT A QUESTION.
                 // SuccessFactors career sites keep "Search by Keyword" /

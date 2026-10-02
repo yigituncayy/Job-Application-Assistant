@@ -67,6 +67,10 @@ class ExternalRunner:
                     ),
                 )
                 scanner.open_start_page(); scanner.wait_for_user_setup()
+                if processor is not None:
+                    # The search's own location prices a job whose card
+                    # names no country ("Remote").
+                    processor.search_location_provider = scanner.search_location
                 total=ScanStats()
                 recoveries=0
                 while True:

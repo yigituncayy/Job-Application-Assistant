@@ -1096,6 +1096,18 @@ def _role_country_hint(job: dict[str, Any] | None, question: str = "") -> str:
     boilerplate often mentions offices unrelated to the advertised role.
     """
     job = dict(job or {})
+    # The advert's own location, read by the ONE shared reader (both engines):
+    # province/state code before city alias, so "London, ON" is Canada.
+    from app.country_pay import country_of as _pay_country_of
+
+    located = _pay_country_of(str(job.get("location") or ""))
+    if located:
+        return located
+    # The applicant's own search ("Canada") before free text: an advert body
+    # or a form page mentions HQs and the applicant's own address.
+    searched = _pay_country_of(str(job.get("search_location") or ""))
+    if searched:
+        return searched
     probes = [
         _text(job.get("location")),
         _text(question),
