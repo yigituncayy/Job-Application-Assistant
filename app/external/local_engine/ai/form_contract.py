@@ -286,7 +286,11 @@ def prose_box_brief(
     country = str(fact("country_residence") or "").strip()
     if remote_only or not (city or country) or _role_scope_covers_turkiye(job):
         return brief
-    if asked and not _asks_about_the_move(asked, location):
+    # THE APPLICANT WANTS THE MOVE SAID IN EVERY MOTIVATION ANSWER (user,
+    # 2026-10-02): why-this-role / motivation boxes on a job abroad also say how
+    # keen he is to move abroad and that he is ready to relocate.
+    motivation = bool(asked and _MOTIVATION_QUESTION_RX.search(asked))
+    if asked and not motivation and not _asks_about_the_move(asked, location):
         return brief
     relocate = fact("willing_to_relocate")
     sponsorship = fact("requires_visa_sponsorship")
@@ -298,6 +302,13 @@ def prose_box_brief(
     if sponsorship is not False:
         plan.append("will need visa sponsorship")
     said = f"he lives in {home}" + (", " + " and ".join(plan) if plan else "")
+    if motivation:
+        return brief + (
+            " This is a motivation question for a job abroad: besides what draws him to "
+            "the work, add one or two short sentences, in his own words, that he is genuinely "
+            "eager to build his career abroad and fully ready to move: " + said + ". "
+            "Never claim a permit he does not hold."
+        )
     return brief + (
         " This question touches location, relocation or permits, so add ONE short sentence "
         "in his own words saying that " + said + ". Never claim a permit he does not hold."
@@ -315,6 +326,15 @@ _MOVE_QUESTION_RX = re.compile(
     # An open "anything else?" box is where a recruiter abroad expects it.
     r"anything else|additional information|further information|weitere informationen|"
     r"genauere informationen|zus\S*tzliche",
+    re.I,
+)
+
+
+#: A motivation / why-this-role question.
+_MOTIVATION_QUESTION_RX = re.compile(
+    r"motivat|why (?:do|are|would|did) you|why (?:this|our|the) (?:role|position|job|company)|"
+    r"interest(?:s|ed)? you|attract(?:s|ed)? you|why (?:us|join)|"
+    r"warum|weshalb|pourquoi|por qu[eé]|perch[eé]|waarom|neden|niçin",
     re.I,
 )
 
