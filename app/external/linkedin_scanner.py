@@ -1260,7 +1260,7 @@ class ExternalLinkedInScanner:
                     const text=variants.join(' ');
                     // Yeni kartin X'i "Dismiss <baslik> job": baslik 'Apply/Save' tasiyabilir.
                     const label=clean(el.getAttribute('aria-label')||'');
-                    if(blocked.test(text) && !/^dismiss.*job$/i.test(label)) continue;
+                    if(blocked.test(text) && !/^dismiss\b.*\bjob$/i.test(label)) continue;
                     let score=-1;
                     if(explicit.test(text)) score=200;
                     else {

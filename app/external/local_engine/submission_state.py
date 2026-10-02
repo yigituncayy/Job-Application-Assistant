@@ -356,6 +356,27 @@ class SubmissionSuccessDetector:
         re.I,
     )
 
+    #: A rule that shows up IN PLACE OF the form. rexx (q.beyond) answers a
+    #: second visit with "Please note! Only one application per vacancy is
+    #: possible." and no form; the run looked for an Apply button twice and
+    #: asked the model. Only evidence where the page holds no form.
+    ONE_APPLICATION_RULE_RE = re.compile(
+        r"\bonly one application per (?:vacancy|position|job|posting|role)\b"
+        r"|\byou can only apply once\b"
+        r"|\bnur eine bewerbung (?:pro|je) (?:stelle|stellenangebot|ausschreibung)\b",
+        re.I,
+    )
+
+    @classmethod
+    def reports_existing_application(cls, text: str) -> bool:
+        """The page says this applicant already has an application here."""
+        normalized = normalize_text(text)
+        for regex in (cls.ALREADY_APPLIED_RE, cls.ONE_APPLICATION_RULE_RE):
+            for match in regex.finditer(normalized):
+                if not cls.CONDITIONAL_PREFIX_RE.search(normalized[: match.start()]):
+                    return True
+        return False
+
     #: The same words describe what WILL happen. "Once your application has
     #: been submitted you will receive an email" is instructions, and it sits
     #: on plenty of forms that have not been sent yet.
