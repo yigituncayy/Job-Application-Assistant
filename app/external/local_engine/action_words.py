@@ -623,7 +623,19 @@ def is_third_party_apply(label: str) -> bool:
     probe = re.sub(r"\s+", " ", str(label or "")).strip()
     if not probe or len(probe) > 120:
         return False
+    # THE VENDOR IS THE LOGO. Oracle's "Apply with [Indeed logo]" reads as
+    # "Apply with": nothing after the preposition, so no vendor word to see,
+    # and the run went to Indeed's login and on to Apple ID.
+    if _VENDOR_IS_LOGO_RE.fullmatch(probe):
+        return True
     return bool(_THIRD_PARTY_APPLY_RE.search(probe))
+
+
+_VENDOR_IS_LOGO_RE = re.compile(
+    r"(?:" + _THIRD_PARTY_APPLY_VERBS + r")[^a-z0-9]{0,4}"
+    r"(?:with|using|via|through|mit|avec|con|com|met|med|ile)\W*",
+    re.I,
+)
 
 
 def completed_state_alternation() -> str:

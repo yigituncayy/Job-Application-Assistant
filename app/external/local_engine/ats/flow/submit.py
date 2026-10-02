@@ -153,6 +153,15 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     # was actually on screen at the moment it left -- and reading it
     # is how three wrong answers were found that the log reported as
     # ✓ (see "The log is not the page").
+    # SOMEBODY ELSE'S LOGIN IS NEVER THE NEXT STEP. Indeed's auth page offered
+    # "Continue with Apple" and it was pressed as Next (Digital Realty).
+    from ...action_words import is_third_party_apply
+    if is_third_party_apply(str(run.action_label or "")):
+        obs.event("action.third_party_refused", label=str(run.action_label or "")[:120])
+        raise ManualCheckpoint(
+            f"Üçüncü taraf girişi ileri düğmesi değildir: {run.action_label}",
+            code="third_party_login", recoverable=False,
+        )
     adapter._capture_before_transition(run.action_label, step, final=run.submit_like)
     decision = _operator_review(adapter, run)
     if decision.startswith(":refill"):
