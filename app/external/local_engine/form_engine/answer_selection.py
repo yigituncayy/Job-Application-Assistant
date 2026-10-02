@@ -261,6 +261,14 @@ _NO_LOCAL_POSTCODE_RX = re.compile(
     r"\b(?:postleitzahl|plz|post ?code|zip(?: code)?|postal code|code postal|c[oó]digo postal|cap)\b",
     re.I,
 )
+_CONSENT_STATEMENT_RX = re.compile(
+    r"\b(?:i\s+)?(?:agree|accept|consent|acknowledge|ga akkoord|akkoord|stimme|einverstanden|acepto|accetto|j'accepte|kabul)",
+    re.I,
+)
+_CONSENT_OBJECT_RX = re.compile(
+    r"privacy|terms|conditions|voorwaarden|datenschutz|privacidad|confidentialit|gizlilik|personal data|persoonsgegevens|data protection",
+    re.I,
+)
 _TURKISH_RX = re.compile(r"\b(?:t[uü]rk\w*|turkey|turkish)\b", re.I)
 #: An opt-in to more mail is not part of an application: job alerts,
 #: newsletters, "similar offers by e-mail". The future-roles/talent-pool
@@ -281,6 +289,22 @@ def _checkbox_policy(engine: FormEngine, field: DetectedField) -> tuple[str, str
     Jobangebote per E-Mail erhalten" was ticked by the model.
     """
     label = str(field.label or "")
+    # A BOX THAT SAYS "I AGREE TO THE PRIVACY TERMS" IS A CONSENT, in any
+    # language. VanRoey's "Privacy" / "Ik ga akkoord met de privacyvoorwaarden"
+    # was classified WORK_AUTHORIZATION from the advert around it and answered
+    # "No"; the box stayed empty and the job stopped three times.
+    said = " ".join([label, *[str(o) for o in (field.options or [])]])
+    if (
+        _CONSENT_STATEMENT_RX.search(said) and _CONSENT_OBJECT_RX.search(said)
+        and not _MAIL_OPT_IN_RX.search(said)
+        and not re.search(r"\b(?:do not|don'?t|niet|nicht|no)\s+(?:agree|accept|akkoord|einverstanden|acepto)", said, re.I)
+    ):
+        if field.options:
+            keep = [str(o) for o in field.options if not _MAIL_OPT_IN_RX.search(str(o))]
+            return "||".join(keep), "APPLICATION_PRIVACY_CONSENT"
+        return "Yes", "APPLICATION_PRIVACY_CONSENT"
+    if field.options:
+        return None
     if _NO_LOCAL_POSTCODE_RX.search(label):
         return ("No" if _TURKISH_RX.search(label) else "Yes"), "NO_LOCAL_POSTCODE"
     if not field.required and _MAIL_OPT_IN_RX.search(label):
@@ -322,7 +346,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             recoverable=False,
         )
 
-    if field.kind == "checkbox":
+    if field.kind in {"checkbox", "checkbox_group"}:
         rule = _checkbox_policy(engine, field)
         if rule is not None:
             answer, intent = rule
