@@ -58,6 +58,18 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             print(f"[PERF] action find fallback: {action_ms}ms")
     if action is not None and is_non_application(adapter._action_label(action)):
         action = None
+    # AFTER A SUBMIT, ONLY A SUBMIT OR NEXT MOVES ON. ICT Solutions showed no
+    # confirmation text after "SUBMIT APPLICATION"; the next step took the
+    # site's "TALK TO OUR TEAM" as the form's button, filled the contact page
+    # and sent the company a message. A sent application never leads into
+    # another form through a button that is not a known step.
+    if action is not None and getattr(adapter, "_submission_attempted", False):
+        from ...action_words import is_next, is_submit
+        said = str(adapter._action_label(action) or "")
+        if not (is_next(said) or is_submit(said)):
+            obs.event("action.post_submit_refused", label=said[:80])
+            print(f"      [ACTION] gönderim sonrası yabancı düğme reddedildi: {said[:60]!r}")
+            action = None
     if action is None:
         if adapter.success_evidence(submitted=run.submitted_once).confirmed:
             return SubmissionResult("SUBMITTED", "Başarı ekranı doğrulandı.")

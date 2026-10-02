@@ -313,7 +313,31 @@ class ATSAdapter(ABC):
             )
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "click_application_starter_fast")
+        # A STARTER THAT OPENS A MENU IS HALF A CLICK. SuccessFactors (ADB
+        # SAFEGATE) "Apply now ▾" opens a menu whose "Apply Now" row is the
+        # way in; pressing the toggle again only closed it. Note the menu now,
+        # press its apply row right after the toggle.
+        try:
+            menu_id = str(locator.evaluate(
+                "el => (el.getAttribute('data-toggle') === 'dropdown' || el.getAttribute('aria-haspopup') === 'true'"
+                " || el.getAttribute('aria-haspopup') === 'menu') ? (el.getAttribute('aria-controls') || '') : ''"
+            ) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "click_application_starter_fast.menu")
+            menu_id = ""
         self.click_and_wait(locator, stage, scroll_answers=True)
+        if menu_id:
+            try:
+                # The toggle's own container: ids repeat on this page (two
+                # "Apply now" buttons, two menus with the same id).
+                row = locator.locator("xpath=..").locator('[role="menuitem"], a').filter(
+                    has_text=re.compile(r"\b(apply|bewerb|postul|solicit|sollicit|candidat|ba[sş]vur)", re.I)
+                ).first
+                if row.count() and row.is_visible():
+                    print(f"      [ENTRY] açılır menüden seçildi: {row.inner_text().strip()[:40]}")
+                    self.click_and_wait(row, f"{stage} menu", scroll_answers=True)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "click_application_starter_fast.menu_row")
 
     def _dialog_application_choice(self):
         """The right button inside an open "start your application" dialog.
