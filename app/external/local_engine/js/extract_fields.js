@@ -2014,6 +2014,12 @@
               for (const list of document.querySelectorAll('[role="listbox"]')) {
                 const wrap = list.parentElement;
                 if (!wrap || handledControls.has(wrap)) continue;
+                // AN OPEN CALENDAR'S MONTH IS NOT A QUESTION. react-datepicker
+                // draws the month as role=listbox of day cells; its header became
+                // a second "earliest start date" field whose options were 27..8,
+                // got "Immediately", and Ashby (Arago) stopped as unrecoverable.
+                // The date input beside the popup is the field.
+                if (list.closest('.react-datepicker,.react-datepicker-popper,.flatpickr-calendar,.ui-datepicker,.air-datepicker,[class*="datepicker" i],[class*="date-picker" i]')) continue;
                 const rows = [...list.querySelectorAll('[role="option"]')].filter(row => rowText(row));
                 if (rows.length < 2) continue;
                 // Its own widget only: a real control beside the list already

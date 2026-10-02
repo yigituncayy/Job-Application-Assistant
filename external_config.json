@@ -67,6 +67,7 @@
     "review_before_submit": true,
     "review_timeout_seconds": 1800,
     "captcha_policy": "skip",
+    "manual_idle_rounds_before_skip": 1,
     "resume_search_paths": [
       "C:\\Users\\me\\Desktop"
     ],
