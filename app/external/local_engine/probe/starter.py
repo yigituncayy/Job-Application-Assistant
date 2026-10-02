@@ -66,6 +66,13 @@ _SCAN_JS = (
       for (const el of E.deepQueryAll(ACTIONS)) {
         if (out.length >= 120) break;
         if (!E.live(el, 40, 18, S) || !E.enabled(el)) continue;
+        // A TOGGLE WHOSE MENU IS OPEN IS NOT THE WAY IN; ITS MENU ROW IS.
+        // SuccessFactors (ADB SAFEGATE) draws "Apply now ▾" over a menu
+        // holding "Apply Now"; the toggle was pressed again and again.
+        const open = el.getAttribute('aria-expanded') === 'true'
+          || (/dropdown-toggle/.test(String(el.className || ''))
+              && el.parentElement && /\b(open|show)\b/.test(String(el.parentElement.className || '')));
+        if (open) continue;
         const text = E.actionText(el);
         if (!text || text.length > 90) continue;
         const href = E.clean(el.getAttribute && el.getAttribute('href'));
