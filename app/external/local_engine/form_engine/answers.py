@@ -394,6 +394,26 @@ class AnswerSelectionMixin(FormEngineConstants):
         stem = normalize_text(os.path.splitext(os.path.basename(str(expected)))[0])
         if len(stem) < 5:
             return False
+        # Asked 150 times in one Effectory fill (1.7 s): every answered-check
+        # of every file field re-read the same unchanged block. One answer per
+        # DOM generation.
+        signature = getattr(self, "_last_dom_signature", None)
+        memo = getattr(self, "_upload_shows_memo", None)
+        if not isinstance(memo, dict) or memo.get("_sig") != signature or signature is None:
+            memo = {"_sig": signature}
+            self._upload_shows_memo = memo
+        memo_key = (str(field.key or ""), stem)
+        # A shown file stays shown for the generation; "not shown" is kept for
+        # two seconds only -- an upload in between must be seen at once.
+        cached = memo.get(memo_key) if signature is not None else None
+        if cached is not None and (cached[0] or __import__("time").monotonic() - cached[1] < 2.0):
+            return cached[0]
+        result = self._upload_widget_shows_file_uncached(field, stem)
+        if signature is not None:
+            memo[memo_key] = (result, __import__("time").monotonic())
+        return result
+
+    def _upload_widget_shows_file_uncached(self, field: DetectedField, stem: str) -> bool:
         try:
             shown = self._scope.locator(
                 f'[data-eaa-field="{field.key}"]'
