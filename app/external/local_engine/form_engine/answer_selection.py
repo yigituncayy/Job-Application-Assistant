@@ -361,6 +361,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     chosen_from_ai = False
     chosen_meta: dict[str, Any] = {"source": "UNKNOWN", "intent": ""}
 
+    # A CAPTCHA BOX IS NEVER ANSWERED. Manpower (HU) labelled it "CAPTCHA";
+    # the policy typed "No" into it twice before the security hold noticed.
+    # Left empty, the security gate owns it (captcha_policy).
+    if field.kind in {"text", "number", "textarea"} and re.search(
+        r"\bcaptcha\b|security code|code from the image|kod z obrazka|g[uü]venlik kodu|sicherheitscode",
+        f"{field.label} {getattr(field, 'name', '') or ''}", re.I,
+    ):
+        print(f"      [SECURITY] CAPTCHA kutusu cevaplanmaz: {field.label[:60]}")
+        ignored_optional.add(field.fingerprint)
+        return None
+
     # THE DOCUMENT-TYPE LIST OF AN UPLOAD IS NOT A QUESTION. The upload writer
     # sets it before the file (_choose_document_category); answered again here
     # hr-manager's list was switched to "Other documents" after the CV.
