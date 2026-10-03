@@ -312,6 +312,43 @@ def _checkbox_policy(engine: FormEngine, field: DetectedField) -> tuple[str, str
     return None
 
 
+_CHECKLIST_QUESTION_RX = re.compile(
+    r"\b(which|what)\b.*\b(have you|do you|did you|are you)\b|select all|all that apply|check all|tick all",
+    re.I,
+)
+_CHECKLIST_NONE_RX = re.compile(r"^\s*(none|no(ne)? of (the|these) above|other|n/?a|not applicable|hi[cç]biri)\b", re.I)
+
+
+def _profile_checklist(engine: FormEngine, field: DetectedField) -> tuple[str, str] | None:
+    """A "which of these have you used" list ticks every row the profile names.
+
+    Playson (Ashby): "Which operating systems have you supported in a work
+    environment?" macOS / Windows / Linux / None -- the model ticked only
+    Windows for an applicant who ran Windows AND Linux servers. A tick list is
+    many answers; each row the record names is one of them.
+    """
+    if field.kind != "checkbox_group" or len(field.options or []) < 2:
+        return None
+    if not _CHECKLIST_QUESTION_RX.search(str(field.label or "")):
+        return None
+    import json as _json
+
+    record = normalize_text(_json.dumps(getattr(engine, "profile_data", {}) or {}, ensure_ascii=False))
+    if not record:
+        return None
+    picked = []
+    for option in field.options:
+        text = str(option or "").strip()
+        if not text or _CHECKLIST_NONE_RX.search(text):
+            continue
+        probe = normalize_text(text)
+        if probe and re.search(rf"(?<![a-z0-9]){re.escape(probe)}(?![a-z0-9])", record):
+            picked.append(text)
+    if not picked:
+        return None
+    return "||".join(picked), "PROFILE_CHECKLIST"
+
+
 def choose_answer(engine: FormEngine, field: DetectedField,
                   fields: list[DetectedField], ignored_optional: set[str]) -> AnswerDecision | None:
     """None means re-observe; deliberate skips update the pass's ignored set.
@@ -347,7 +384,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         )
 
     if field.kind in {"checkbox", "checkbox_group"}:
-        rule = _checkbox_policy(engine, field)
+        rule = _checkbox_policy(engine, field) or _profile_checklist(engine, field)
         if rule is not None:
             answer, intent = rule
             print(f"      [PROFILE-FIRST] {intent}: {answer} ({field.label[:70]})")
