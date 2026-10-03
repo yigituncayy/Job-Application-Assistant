@@ -30,6 +30,8 @@ class DropdownMixin(FormEngineConstants):
         meta = target.evaluate("e=>({tag:e.tagName,popup:e.getAttribute('aria-haspopup'),expanded:e.getAttribute('aria-expanded')})")
         if meta.get("tag") != "BUTTON" or meta.get("popup") != "listbox":
             return None
+        if self._button_flag_shows_turkiye(target, answer):
+            return True
         if self._dropdown_choice_committed(target, answer):
             if meta.get("expanded") == "true":
                 target.press("Escape", timeout=700)
@@ -59,6 +61,37 @@ class DropdownMixin(FormEngineConstants):
             return False
         matching.click(timeout=1500)
         return self._await_dropdown_commit(target, choice)
+
+    def _button_flag_shows_turkiye(self, target: Locator, answer: str) -> bool:
+        """A country button drawn as a flag alone already says Türkiye.
+
+        Tally's phone country button holds only <img alt="TR flag"
+        src="/images/flags/tr.svg">: no text, so the committed +90 read as
+        "not accepted" and the run went to a human three times.
+        """
+        from ..country_names import is_turkiye_option, turkiye_js
+
+        if not is_turkiye_option(str(answer or "")):
+            return False
+        try:
+            return bool(target.evaluate(
+                "node => {" + turkiye_js() + r"""
+                  const said = [node.innerText || ''];
+                  for (const el of node.querySelectorAll('img,svg,[title],[aria-label]')) {
+                    said.push(el.getAttribute('alt') || el.getAttribute('title') || el.getAttribute('aria-label') || '');
+                    const src = el.getAttribute('src') || '';
+                    const code = src.match(/(?:^|\/)([a-z]{2})\.(?:svg|png|webp)(?:$|\?)/i);
+                    if (code) said.push(code[1]);
+                  }
+                  return said.some(s => {
+                    const t = String(s).replace(/\bflag\b/ig, '').trim();
+                    return t && isTurkiye(t, t);
+                  });
+                }"""
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_button_flag_shows_turkiye")
+            return False
 
     def _control_advertises_popup(self, target: Locator) -> bool:
         """Does this control itself say it opens a suggestion list?
