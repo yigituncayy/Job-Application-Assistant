@@ -124,7 +124,13 @@ def date_mask(hint: str) -> tuple[str, str] | None:
     found = _date_mask_tokens(hint)
     if found:
         return found
-    for example in _DATE_EXAMPLE_RX.finditer(str(hint or "")):
+    # A PLACEHOLDER THAT IS A DATE IS ITS OWN EXAMPLE. Heyflow's start-date box
+    # shows "31.05.2022" with no "e.g."; the ISO answer went into its digit
+    # mask as "20.02.6100".
+    bare = re.match(r"\s*(\d{1,4})([./-])(\d{1,2})\2(\d{1,4})\b", str(hint or ""))
+    examples = [bare] if bare else []
+    examples += list(_DATE_EXAMPLE_RX.finditer(str(hint or "")))
+    for example in examples:
         first, separator, middle, last = example.groups()
         if len(first) == 4:
             return "ymd", separator
