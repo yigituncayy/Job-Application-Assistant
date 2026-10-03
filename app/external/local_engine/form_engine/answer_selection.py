@@ -331,9 +331,22 @@ def _profile_checklist(engine: FormEngine, field: DetectedField) -> tuple[str, s
         return None
     if not _CHECKLIST_QUESTION_RX.search(str(field.label or "")):
         return None
+    # LANGUAGES ARE NOT A SKILLS LIST. bridge351 "What languages do you
+    # speak?" ticked Portuguese/French/Dutch/Spanish: the whole profile names
+    # languages in other roles (job locales, preferences). Language lists have
+    # their own owner (_language_list_answer) with levels.
+    if re.search(r"\blanguage|\bsprache|\bidioma|\blangue|\btaal\b|\bdil\b", str(field.label or ""), re.I):
+        return None
     import json as _json
 
-    record = normalize_text(_json.dumps(getattr(engine, "profile_data", {}) or {}, ensure_ascii=False))
+    data = dict(getattr(engine, "profile_data", {}) or {})
+    evidence = {
+        key: data.get(key) for key in (
+            "work_experience", "education", "certifications", "skills", "skills_years",
+            "technical_skills", "tools", "summary",
+        ) if data.get(key)
+    }
+    record = normalize_text(_json.dumps(evidence, ensure_ascii=False))
     if not record:
         return None
     picked = []

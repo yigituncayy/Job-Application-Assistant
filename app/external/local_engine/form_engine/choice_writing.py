@@ -357,7 +357,14 @@ class ChoiceWriterMixin(FormEngineConstants):
                 const prev = control.previousElementSibling;
                 if (prev?.matches?.(rx)) return prev;
                 const siblings = [...(control.parentElement?.querySelectorAll(rx) || [])];
-                return siblings.length === 1 ? siblings[0] : null;
+                if (siblings.length === 1) return siblings[0];
+                // Teamtailor's single choice: a hidden radio per option and a
+                // role=menuitemradio row with the same data-value in the
+                // dropdown (bridge351 "availability": the radio was set, the
+                // picker stayed "Select an option").
+                const q = control.closest?.('fieldset,.question,[role="group"]');
+                const v = control.getAttribute?.('value');
+                return (q && v) ? q.querySelector(`[role="menuitemradio"][data-value="${(window.__eaaEsc||CSS.escape)(v)}"]`) : null;
               };
               const optionText = control => {
                 if (control.id) {
