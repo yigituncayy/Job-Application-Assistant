@@ -1298,7 +1298,9 @@ class FileUploadMixin(FormEngineConstants):
         tokens = [token.strip().casefold() for token in accept.split(",") if token.strip()]
         if not tokens:
             return True
-        if any(token in {"*/*", "application/*"} for token in tokens):
+        # A bare "*" or "*.*" means any file (InnoTech key.work: accept="*"
+        # was read as "not PDF" and the CV was never sent).
+        if any(token in {"*", "*.*", "*/*", "application/*"} for token in tokens):
             return True
         ext_map = {
             ".pdf": {".pdf", "application/pdf"},
