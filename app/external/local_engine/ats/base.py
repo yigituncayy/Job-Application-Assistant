@@ -318,26 +318,48 @@ class ATSAdapter(ABC):
         # way in; pressing the toggle again only closed it. Note the menu now,
         # press its apply row right after the toggle.
         try:
-            menu_id = str(locator.evaluate(
-                "el => (el.getAttribute('data-toggle') === 'dropdown' || el.getAttribute('aria-haspopup') === 'true'"
-                " || el.getAttribute('aria-haspopup') === 'menu') ? (el.getAttribute('aria-controls') || '') : ''"
-            ) or "")
+            is_toggle = bool(locator.evaluate(
+                "el => el.getAttribute('data-toggle') === 'dropdown' || el.getAttribute('aria-haspopup') === 'true'"
+                " || el.getAttribute('aria-haspopup') === 'menu' || /dropdown-toggle/.test(String(el.className || ''))"
+            ))
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "click_application_starter_fast.menu")
-            menu_id = ""
+            is_toggle = False
         self.click_and_wait(locator, stage, scroll_answers=True)
-        if menu_id:
-            try:
-                # The toggle's own container: ids repeat on this page (two
-                # "Apply now" buttons, two menus with the same id).
-                row = locator.locator("xpath=..").locator('[role="menuitem"], a').filter(
-                    has_text=re.compile(r"\b(apply|bewerb|postul|solicit|sollicit|candidat|ba[sş]vur)", re.I)
-                ).first
-                if row.count() and row.is_visible():
-                    print(f"      [ENTRY] açılır menüden seçildi: {row.inner_text().strip()[:40]}")
-                    self.click_and_wait(row, f"{stage} menu", scroll_answers=True)
-            except Exception as _obs_exc:  # noqa: BLE001
-                obs.swallowed(_obs_exc, "click_application_starter_fast.menu_row")
+        if is_toggle:
+            self._press_starter_menu_row(locator, stage)
+
+    def _press_starter_menu_row(self, toggle, stage: str) -> bool:
+        """The apply row of the menu a starter toggle just opened.
+
+        Read from the toggle's own container (ids repeat: two "Apply now"
+        buttons, two menus). The row may carry its name only in aria-label
+        (Wiser Technology: <a role=menuitem aria-label="Apply Now">), and a
+        "Start applying with LinkedIn" row is a third-party channel.
+        """
+        from ..action_words import is_third_party_apply
+
+        try:
+            rows = toggle.locator("xpath=..").locator('[role="menuitem"], a')
+            for index in range(min(rows.count(), 12)):
+                row = rows.nth(index)
+                if not row.is_visible():
+                    continue
+                said = " ".join(
+                    part for part in (
+                        (row.inner_text() or "").strip(), row.get_attribute("aria-label") or "",
+                    ) if part
+                )
+                if not re.search(r"\b(apply|bewerb|postul|solicit|sollicit|candidat|ba[sş]vur)", said, re.I):
+                    continue
+                if is_third_party_apply(said) or re.search(r"linkedin|indeed|xing|facebook|google|help|faq|hilfe", said, re.I):
+                    continue
+                print(f"      [ENTRY] açılır menüden seçildi: {said[:40]}")
+                self.click_and_wait(row, f"{stage} menu", scroll_answers=True)
+                return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "click_application_starter_fast.menu_row")
+        return False
 
     def _dialog_application_choice(self):
         """The right button inside an open "start your application" dialog.
