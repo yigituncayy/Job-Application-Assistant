@@ -151,7 +151,7 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "etteteatamistahtaeg", "ihbar suresi", "χρονος προειδοποιησης"
     )),
     ("START_AVAILABILITY", (
-        "fruhestens", "wann konnen sie", "verfugbar ab",
+        "fruhestens", "wann konnen sie", "wann konntest du", "wann kannst du", "wann konnten sie", "verfugbar ab", "eintrittsdatum", "starttermin", "ab wann",
         "fruhestens anfangen", "date de disponibilite", "disponibilite",
         "fecha de incorporacion", "disponibilidad", "data di inizio",
         "disponibilita", "data de inicio", "beschikbaar vanaf", "startdatum",

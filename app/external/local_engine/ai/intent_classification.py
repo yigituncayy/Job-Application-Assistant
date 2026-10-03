@@ -713,7 +713,7 @@ def _classify_intent(
         "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin",
         # ComAp (jobs.cz) "Start day" went to the model and got a past date.
         "start day", "starting date", "starting day", "joining date", "date of joining",
-        "start of employment", "nastup", "datum nastupu", "ise baslama", "baslangic tarihi",
+        "start of employment", "nastup", "datum nastupu", "ise baslama", "baslangic tarihi", "wann konntest du", "wann konnen sie", "wann kannst du", "fruhester eintritt", "eintrittsdatum", "starttermin", "verfugbar ab", "ab wann",
     )):
         return "START_AVAILABILITY"
 

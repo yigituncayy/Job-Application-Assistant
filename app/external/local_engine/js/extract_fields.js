@@ -2356,9 +2356,12 @@
                     ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(carrier.name)}"]`) : null;
                   return owned ? clean(owned.textContent) : '';
                 })() : '';
+                // Heyflow names each input by data-label ("Wann könntest du
+                // deinen neuen Job starten?"); the page draws no <label>.
+                const dataLabel = clean(node.getAttribute?.('data-label') || '');
                 const label = labelCarrier
                   ? (labelFor(labelCarrier, labelScope) || labelFor(node, container))
-                  : (carrierLabel || labelFor(node, container));
+                  : (carrierLabel || labelFor(node, container) || (dataLabel.length <= 300 ? dataLabel : ''));
                 const containerText = clean(container?.innerText);
                 const preliminaryError = errorFor(node, container);
                 const numericErrorRx = /(number|numeric|decimal|digit|greater than|more than|numero|nombre|zahl|getal|cijfer|maggiore di|superior a|meer dan|groesser als)/i;
@@ -2475,6 +2478,12 @@
                 // <input type=tel role=combobox value="+"> lists countries only
                 // when letters are typed; read as a dropdown, the number was
                 // "selected" from an empty list and the field stayed "+".
+                // A TEL BOX WHOSE EXAMPLE IS A DATE IS A DATE. Heyflow asks the
+                // start date in <input type=tel placeholder="31.05.2022"> for
+                // the numeric keypad; read as a phone, the number went in as
+                // "05.03.7098" and the step looped.
+                else if (node.tagName === 'INPUT' && type === 'tel'
+                  && /^\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|(dd|tt|jj)[./-](mm)[./-](yy|jj|aa)+)\s*$/i.test(node.getAttribute('placeholder') || '')) kind = 'date';
                 else if (node.tagName === 'INPUT' && type === 'tel') kind = 'tel';
                 else if (role === 'combobox' || hasListbox || listRows.length || siblingSelect || widgetSelect || comboWidget) kind = 'combobox';
                 else if (type === 'checkbox' || role === 'checkbox') kind = 'checkbox';
@@ -2641,6 +2650,12 @@
                 // A picker's search box is required and empty once a row is
                 // chosen (pcty input-select shows "Turkey" beside it).
                 if (!nativeValid && kind === 'combobox' && node.validity?.valueMissing && value) nativeValid = true;
+                // AN EMPTY pattern="" MATCHES ONLY THE EMPTY STRING. Heyflow
+                // ships it on every input; the site validated "03.10.2026"
+                // while checkValidity() said patternMismatch, and the engine
+                // rewrote a correct start date until the step looped.
+                if (!nativeValid && node.validity?.patternMismatch && node.getAttribute('pattern') === ''
+                  && !node.validity.valueMissing && !node.validity.typeMismatch) nativeValid = true;
                 let valid = !ariaInvalid && nativeValid;
                 let error = preliminaryError;
                 // Some custom ATS controls expose a shared aria-describedby
