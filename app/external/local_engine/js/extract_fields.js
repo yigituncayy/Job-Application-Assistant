@@ -1893,6 +1893,15 @@
                     s => !visible(s) && [...s.options].some(o => clean(o.text) === text)
                   );
                   if (select) return select;
+                  // THE CLIMB ENDS AT THIS QUESTION'S OWN LABEL. Bizneo's
+                  // "send your CV to our clients?" Yes/No boxes climbed into
+                  // the next question's hidden Yes/No <select> (Law 4/2019)
+                  // and took its label: the consent was answered "No".
+                  const ownQuestion = [...node.children].some(child =>
+                    child.matches('label:not([for]),legend,[class*="control-label"]')
+                    && !child.querySelector('input,select,textarea')
+                    && clean(child.innerText) && clean(child.innerText) !== text);
+                  if (ownQuestion) break;
                 }
                 return null;
               };
@@ -1967,8 +1976,18 @@
                 checkboxGroups.get(identity).controls.push(checkbox);
               }
 
-              for (const {container, controls, question} of checkboxGroups.values()) {
+              for (let {container, controls, question} of checkboxGroups.values()) {
                 if (controls.length < 2) continue;
+                // A GROUP BY NAME IS HELD BY ITS COMMON ANCESTOR, not by the
+                // first box's own wrapper. Bizneo wraps every box in its own
+                // .form-group; from the first one the label search reached the
+                // NEXT question, and "Do you allow us to send your CV to our
+                // clients?" was answered as the disability-quota question: No.
+                if (container && !controls.every(control => container.contains(control))) {
+                  let shared = controls[0].parentElement;
+                  while (shared && !controls.every(control => shared.contains(control))) shared = shared.parentElement;
+                  if (shared) container = shared;
+                }
                 const options = controls.map(optionText).filter(Boolean);
                 const groupRequired = controls.some(control => requiredFor(control, optionText(control), container));
                 if (options.length < 2 || (options.some(option => marketingRx.test(option)) && !groupRequired)) continue;
@@ -1976,7 +1995,12 @@
                 const checked = controls.filter(control => control.matches('input')
                   ? Boolean(control.checked)
                   : control.getAttribute('aria-checked') === 'true');
-                const label = question || groupLabelFor(container)
+                // An option's own wrapper is not the question: Bizneo's
+                // .input_checkbox_label row matched [class*=label] and named
+                // the group "Yes".
+                const ownLabel = groupLabelFor(container);
+                const label = question
+                  || (ownLabel && !options.some(option => clean(option) === clean(ownLabel)) ? ownLabel : '')
                   // The list's heading sits before it (Oracle's "Location
                   // Preference"), the way a radio group's question does.
                   || groupQuestionLabelFor(controls, container)

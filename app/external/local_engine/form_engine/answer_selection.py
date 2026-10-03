@@ -560,8 +560,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             print(f"      [PROFILE-FIRST] optional opaque location control skipped: {field.label[:100]}")
             return None
         if profile_answer and engine._answer_shape_safe(field, profile_answer):
-            if field.kind in STRUCTURED_KINDS and field.options:
-                visible_profile_choice = find_option(str(profile_answer), list(field.options or []))
+            # A LIST THAT ONLY ASKS FOR TYPING HAS NO ROWS YET. Bizneo's
+            # select2 City showed "Please enter 3 or more characters"; read
+            # as the only option, Istanbul "was not in the list" and the run
+            # stopped. The writer types and picks the row.
+            real_rows = [
+                option for option in list(field.options or [])
+                if not engine._DROPDOWN_PLACEHOLDER_RX.search(normalize_text(str(option)))
+            ]
+            if field.kind in STRUCTURED_KINDS and real_rows:
+                visible_profile_choice = find_option(str(profile_answer), real_rows)
                 if visible_profile_choice is None and protected_semantic in {"city", "state"}:
                     # A JURISDICTION LIST THE APPLICANT IS NOT IN.
                     #

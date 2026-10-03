@@ -816,9 +816,19 @@ class FieldWriterMixin(FormEngineConstants):
         el.datepicker.setDate(when);
         return done('vanillajs-datepicker');
       }
-      if (el.airDatepicker && typeof el.airDatepicker.selectDate === 'function') {
-        el.airDatepicker.selectDate(when);
-        return done('air-datepicker');
+      // AIR DATEPICKER keeps its instance on the REAL input (`_datepicker`)
+      // while a readonly twin shows "Apr 2026" (Bizneo): the twin is the
+      // control the page labels, the instance sits beside it.
+      const airReal = el.closest?.('.air-datepicker-component-wrapper,.air-datepicker-inputs-wrapper')
+        ?.querySelector?.('[data-component-datepicker],.air-real-input');
+      const air = el.airDatepicker || el._datepicker || airReal?._datepicker || airReal?.airDatepicker;
+      if (air && typeof air.selectDate === 'function') {
+        air.selectDate(when);
+        try { air.hide(); } catch (e) {}
+        const real = airReal || el;
+        real.dispatchEvent(new Event('input', {bubbles: true}));
+        real.dispatchEvent(new Event('change', {bubbles: true}));
+        return {api: 'air-datepicker', value: String(real.value || el.value || '')};
       }
       const $ = window.jQuery;
       if ($ && $.fn) {

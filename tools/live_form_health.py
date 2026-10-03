@@ -271,6 +271,8 @@ def main() -> None:
                           f"info={json.dumps(info, ensure_ascii=False)[:300] if info else None}", flush=True)
                 print("[ROWS-SHOWN] work", form._repeat_rows_shown("work_experience"),
                       "edu", form._repeat_rows_shown("education"), flush=True)
+                print("[ADD-BUTTON] work", form._mark_section_add_button("work_history"),
+                      "edu", form._mark_section_add_button("education"), flush=True)
             if args.gate:
                 form.extract_fields()
                 print("[GATE]", form.hard_required_dom_issues(), flush=True)
