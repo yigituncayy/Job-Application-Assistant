@@ -326,7 +326,7 @@
                 const proxy = choiceProxy(node);
                 return Boolean(proxy) && visible(proxy);
               };
-              const placeholderRx = /^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|no answer|no response|not answered|no selection made|nothing selected|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz|seleziona|scegli|seleccionar|seleccione|selecionar|selecione|selectionner|choisir|auswahlen|wahlen|selecteer|kies|wybierz|valj|velg)\s*[-–—_:]*\s*$/i;
+              const placeholderRx = /^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|please choose an option|please select an option|select one option|bitte wahle eine option|wahle eine option|bitte wahlen sie eine option|bitte eine option wahlen|lutfen bir secenek secin|no answer|no response|not answered|no selection made|nothing selected|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz|seleziona|scegli|seleccionar|seleccione|selecionar|selecione|selectionner|choisir|auswahlen|wahlen|selecteer|kies|wybierz|valj|velg)\s*[-–—_:]*\s*$/i;
               // Accents are not part of the meaning. A German tenant's
               // "- Bitte auswählen -" is the same empty selection as
               // "auswahlen", and testing the raw text let that placeholder
@@ -416,7 +416,7 @@
                 // covers every path, and the caller simply moves on to the next
                 // strategy, which finds the real label above the row.
                 if (/^\(\s*\+?\s*\d{1,4}\s*\)$|^\+\s*\d{1,4}$/.test(text)) return '';
-                if (/^[-–—\s]*(none|null|n\/a|select|choose|select one|select an option|please select|choose one|seciniz|seçiniz|lütfen seçiniz|selecteer|auswählen|bitte wählen|choisir|sélectionner|seleccionar|selezionar[ae])[-–—\s]*$/i.test(text)) return '';
+                if (/^[-–—\s]*(none|null|n\/a|select|choose|select one|select an option|please select|choose one|please choose an option|please select an option|(?:bitte )?w(?:ä|a)hle eine option|bitte w(?:ä|a)hlen sie eine option|seciniz|seçiniz|lütfen seçiniz|selecteer|auswählen|bitte wählen|choisir|sélectionner|seleccionar|selezionar[ae])[-–—\s]*$/i.test(text)) return '';
 
                 // A few legacy forms wrap the entire application in one label-ish
                 // container. Never use a concatenation of Name/Email/Phone/CV/etc

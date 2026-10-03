@@ -13,6 +13,7 @@ _LEGAL_AGE_RX = re.compile(
 )
 from .intent_history import (
     _FORMER_EMPLOYEE_MARKERS,
+    asks_current_pay,
     asks_former_employee,
     _education_history_intent,
     _work_history_intent,
@@ -893,6 +894,9 @@ def _classify_intent(
     if _contains_any(text, ("frequency salary expectation", "salary expectation frequency", "salary frequency", "pay frequency")):
         return "SALARY_FREQUENCY"
 
+    if asks_current_pay(own):
+        return "CURRENT_SALARY"
+
     if _contains_any(text, (
         "salary", "compensation", "financial expectations", "expected pay",
         "desired pay", "pay expectation", "expected annual", "expected monthly",
@@ -1015,6 +1019,18 @@ def dependency_hint(label: str, context: str = "") -> dict[str, str]:
         r"\b(?:falls|wenn|bei|sofern) (?:sonstiges|sonstige|andere|anderes)\b", text,
     ):
         return {"condition": "OTHER_SELECTED", "effect": "FOLLOWUP_REQUIRED"}
+    # Nadara: "If the previous answer is 'Yes', please provide: 1) Full name
+    # of employee..." got the applicant's own name under a No.
+    previous = re.search(
+        r"\bif\s+(?:the\s+|your\s+)?(?:previous|above|prior|preceding|last)\s+"
+        r"(?:answer|response|question)\s+(?:is|was)\W+(yes|no)\b",
+        text,
+    )
+    if previous:
+        return {
+            "condition": "PARENT_YES" if previous.group(1) == "yes" else "PARENT_NO",
+            "effect": "FOLLOWUP_REQUIRED",
+        }
     if re.search(r"\bif\s+yes\b|\b(?:falls|wenn|sofern|bei) ja\b|\bzo ja\b|\bsi oui\b", text):
         return {"condition": "PARENT_YES", "effect": "FOLLOWUP_REQUIRED"}
     if re.search(r"\bif\s+no\b|\b(?:falls|wenn|sofern|bei) nein\b|\bzo nee\b|\bsi non\b", text):

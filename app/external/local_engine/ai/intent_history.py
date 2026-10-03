@@ -379,3 +379,21 @@ def _education_history_intent(label: str, context: str = "") -> str:
     }:
         return "EDUCATION_HISTORY_CURRENT"
     return ""
+
+
+_PAID_RECORD_RX = re.compile(
+    r"\b(?:current|last|latest|previous|present|actual|existing|variable)\b"
+    r"[\w\s/()-]{0,25}\b(?:salary|remuneration|compensation|package|pay|wage|bonus)"
+)
+_ASKED_PAY_RX = re.compile(r"\b(?:desired|expect\w*|wish\w*|request\w*|target)\b")
+
+
+def asks_current_pay(text: str) -> bool:
+    """What he IS paid (a record), not what he asks for (a policy).
+
+    Nadara's "Last remuneration package" and "Latest variable remuneration
+    package (Bonus)" took the expectation figure, 34000 -- a past salary he
+    never earned, stated as fact.
+    """
+    probe = str(text or "").casefold()
+    return bool(_PAID_RECORD_RX.search(probe)) and not _ASKED_PAY_RX.search(probe)

@@ -877,8 +877,16 @@ def advert_pay_country(location: str, page_text: str, *, role: str = "") -> str:
     When the employer hires from several countries the applicant is one of
     those hires, so the ask is the highest of them, compared in EUR.
     """
-    probe = _normalize(page_text)
-    if not probe or not _MULTI_SITE_RE.search(probe):
+    # THE HIRING LINE, NOT THE COMPANY PROFILE. MDS (Lisboa/Porto) said "an
+    # active presence in 11 countries - Portugal, Brazil, Spain, ...
+    # Switzerland" under "Who we are"; read page-wide it asked 82000 EUR, a
+    # Swiss figure, for a Portuguese role. Only a line that names locations
+    # or remote work lists where the hire may sit.
+    probe = " ".join(
+        _normalize(line) for line in str(page_text or "").splitlines()
+        if _MULTI_SITE_RE.search(_normalize(line))
+    )
+    if not probe:
         return ""
     listed = {
         canonical
