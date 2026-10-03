@@ -950,6 +950,14 @@ class FieldAgentMixin(FormEngineConstants):
             value="Yes"
         elif action == "uncheck" and not value:
             value="No"
+        # Quento: the model echoed the question in front of its choice
+        # ("Are you eligible ...? YES"); the radio write failed and the legal
+        # gate did not see a Yes. The option is what follows the echo.
+        label=str(field.label or "").strip()
+        if label and len(value) > len(label) and value.casefold().startswith(label.casefold()):
+            tail=value[len(label):].strip(" :-–—?")
+            if tail:
+                value=tail
         intent=str(plan.get("intent") or classify_intent(field.label, field.context_text, kind=field.kind, options=list(field.options or [])))
         # V74 CUSTOM AUTOCOMPLETE BRIDGE. Some ATSs expose searchable dropdowns
         # as plain text inputs with no ARIA metadata until they are focused.
