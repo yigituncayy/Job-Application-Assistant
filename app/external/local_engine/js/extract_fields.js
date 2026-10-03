@@ -1717,7 +1717,12 @@
                 const selected = controls.find(control => control.matches('input')
                   ? Boolean(control.checked)
                   : control.getAttribute('aria-checked') === 'true');
-                const label = groupQuestionLabelFor(spread ? controls.slice(0, 1) : controls, entry.container)
+                // THE OPTION CAN CARRY ITS QUESTION. Heyflow's picture cards
+                // put "Hast du ein abgeschlossenes Studium?" in each radio's
+                // data-label; read from the page the group was "Ja Nein".
+                const ownQuestion = clean(controls[0]?.getAttribute?.('data-label') || '');
+                const label = (ownQuestion && !options.includes(ownQuestion) && ownQuestion.length <= 300 ? ownQuestion : '')
+                  || groupQuestionLabelFor(spread ? controls.slice(0, 1) : controls, entry.container)
                   // usableLabelText, not the raw container text. clean()
                   // collapses every whitespace run into a single space, so
                   // the .split() that followed never split anything and this

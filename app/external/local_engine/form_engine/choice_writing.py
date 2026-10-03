@@ -323,12 +323,53 @@ class ChoiceWriterMixin(FormEngineConstants):
         )
         return True
 
+    #: Mark the wanted native radio's label (only when it has one and no
+    #: Radix twin) for a trusted click; report whether it is already checked.
+    _RADIO_PICK_JS = r"""
+    ({key, wanted}) => {
+      const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+      const norm = value => clean(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+      const NS = window.__EAA;
+      NS.deepQueryAll('[data-eaa-radio-pick]').forEach(el => el.removeAttribute('data-eaa-radio-pick'));
+      const esc = window.__eaaEsc || CSS.escape;
+      const radios = NS.deepQueryAll(`input[type="radio"][data-eaa-radio-group="${esc(key)}"]`);
+      const textOf = r => {
+        const root = r.getRootNode?.() || document;
+        const byFor = r.id ? root.querySelector?.(`label[for="${esc(r.id)}"]`) : null;
+        return clean(byFor?.innerText || r.getAttribute('aria-label') || NS.closestDeep(r, 'label')?.innerText || r.getAttribute('data-answer') || '');
+      };
+      const chosen = radios.find(r => norm(textOf(r)) === norm(wanted));
+      if (!chosen) return {marked: false};
+      if (chosen.checked) return {marked: true, checked: true};
+      const root = chosen.getRootNode?.() || document;
+      const label = (chosen.id ? root.querySelector?.(`label[for="${esc(chosen.id)}"]`) : null)
+        || NS.closestDeep(chosen, 'label');
+      if (!label) return {marked: false};
+      const r = label.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return {marked: false};
+      label.setAttribute('data-eaa-radio-pick', '1');
+      return {marked: true, checked: false};
+    }
+    """
+
     def _fill_radio(self, field: DetectedField, answer: str) -> None:
         choice = find_option(answer, field.options)
         if choice is None:
             raise RuntimeError(
                 f"Radio eşleşmedi: {answer}; seçenekler={field.options}"
             )
+        # A REAL CLICK FIRST. Heyflow's picture cards ignore a synthetic
+        # label.click(): the radio stayed unchecked, the value "reverted"
+        # every pass and "Fortfahren" never advanced (ECD, 8 loops). The
+        # script below marks the option's own label; the trusted click goes
+        # there, and the scripted path only runs if that did not take.
+        try:
+            marked = eval_deep(self._scope, self._RADIO_PICK_JS, {"key": field.key, "wanted": choice}, default={})
+            if (marked or {}).get("marked") and not (marked or {}).get("checked"):
+                self._scope.locator('[data-eaa-radio-pick="1"]').first.click(timeout=2_500)
+                self.page.wait_for_timeout(350)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_fill_radio.trusted_click")
         result = eval_deep(
             self._scope,
             r"""
