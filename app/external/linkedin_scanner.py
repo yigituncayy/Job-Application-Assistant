@@ -1256,7 +1256,14 @@ class ExternalLinkedInScanner:
                   let best=null,bestScore=-1;
                   const blocked=/\b(undo|restore|save|apply|more|options|menu|share|yes|no)\b/i;
                   const explicit=/(dismiss|not interested|remove (?:this )?job|hide (?:this )?job|close (?:this )?job|discard)/i;
-                  const candidates=[...card.querySelectorAll('button,[role="button"]')].filter(visible);
+                  // The X can sit beside the card rather than inside it; climb
+                  // while the wrapper still holds only this one job card.
+                  const pool=new Set(card.querySelectorAll('button,[role="button"]'));
+                  for(let n=card.parentElement,d=0;n&&d<3;n=n.parentElement,d++){
+                    if(n.querySelectorAll('[componentkey^="job-card-component-ref-"],[data-occludable-job-id],[data-job-id]').length>1) break;
+                    n.querySelectorAll('button[aria-label^="Dismiss" i],button[aria-label*="not interested" i]').forEach(b=>pool.add(b));
+                  }
+                  const candidates=[...pool].filter(visible);
                   for(const el of candidates){
                     const r=el.getBoundingClientRect();
                     const variants=[el.getAttribute('aria-label'),el.getAttribute('title'),
@@ -1373,6 +1380,12 @@ class ExternalLinkedInScanner:
                         f"[SKIP-ONCEKI] {row['status']} "
                         f"({str(row['updated_at'] or '')[:10]}) — {card.get('title') or job_id}"
                     )
+                    # AN APPLIED JOB STILL ON THE LIST GETS ITS X NOW. A dismiss
+                    # that failed after the submit (Client Server, Limrun) or an
+                    # application from an earlier session left the card coming
+                    # back on every scan.
+                    if str(row["status"] or "") in {"LOCAL_SUBMITTED", "ALREADY_APPLIED", "SHORTLIST_APPLIED"}:
+                        self._dismiss_linkedin_card(job_id, reason="verified_success")
                     continue
                 # The left LinkedIn card already exposes Easy Apply.  External
                 # mode should discard it HERE without selecting/opening the job.
