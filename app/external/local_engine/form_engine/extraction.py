@@ -610,9 +610,34 @@ class FieldExtractionMixin(FormEngineConstants):
                     const root = el.getRootNode?.();
                     if (!(root && root.nodeType === 11 && root.host)) return null;
                     const rect = el.getBoundingClientRect();
-                    if (!(rect.width > 0 && rect.height > 0)) return null;
-                    if (getComputedStyle(el).visibility === 'hidden') return null;
+                    // A HIDDEN FILE INPUT IN A FORM IS THE UPLOADER'S SHELL.
+                    // Manatal draws "Resume *" as a readonly "Select the
+                    // attachment" box + Browse over a display:none file input;
+                    // the size rule dropped the input, the CV slot was never
+                    // seen and the required box was handed to the model.
+                    const isFile = el.matches?.('input[type="file"]');
+                    if (!(rect.width > 0 && rect.height > 0)) {
+                      if (!(isFile && el.closest('form'))) return null;
+                    } else if (getComputedStyle(el).visibility === 'hidden') return null;
                     if (S && E.inert(el, S)) return null;
+                    // A RADIX TWIN IS NOT A SECOND QUESTION. Radix draws a
+                    // button[role=combobox|checkbox] and a hidden native
+                    // select/input beside it; read alone, Currency's select
+                    // became "Salary" and the consent box was counted twice.
+                    if (el.matches?.('select,input') && el.getAttribute('aria-hidden') === 'true') {
+                      const twin = el.previousElementSibling;
+                      if (twin && twin.matches('button[role="combobox"],button[role="checkbox"],button[role="radio"],button[role="switch"]')) return null;
+                    }
+                    // ...and the readonly box beside it only displays the file name.
+                    if (!isFile && el.matches?.('input') && el.readOnly) {
+                      let n = el.parentElement;
+                      for (let d = 0; n && d < 7; d++, n = n.parentElement) {
+                        const own = n.querySelectorAll(
+                          'input:not([type="hidden"]):not([type="file"]),textarea,select,[role="combobox"]').length;
+                        if (own > 1) break;
+                        if (n.querySelector('input[type="file"]')) return null;
+                      }
+                    }
                     return String(el.getAttribute('data-eaa-field') || '');
                   });
                 }
@@ -691,6 +716,8 @@ class FieldExtractionMixin(FormEngineConstants):
                       else if(role==='checkbox'||type==='checkbox') kind='checkbox';
                       else if(editable==='true'||role==='textbox') kind='textarea';
                       else if(['email','tel','url','password','number','date','file'].includes(type)) kind=type;
+                      // type="phone" is not HTML, but a browser renders it and Manatal uses it.
+                      else if(type==='phone'||el.getAttribute?.('autocomplete')==='tel') kind='tel';
                       const options=tag==='select'
                         ? [...el.options].map(o=>clean(o.text||o.label||o.value)).filter(Boolean)
                         : [];

@@ -297,6 +297,15 @@
               const choiceProxy = node => {
                 if (!node) return null;
                 if (rawVisible(node)) return node;
+                // A CSS-ONLY MENU SWITCH IS NOT A QUESTION. Manatal (Right
+                // Fit): a hidden input#menu-toggle beside the header <nav>;
+                // its wrapper is painted, so it was read as a checkbox named
+                // by the whole header, and the form's owner became the page.
+                if (node.matches?.('input[type="checkbox"]')) {
+                  const next = node.nextElementSibling;
+                  if ((next && next.matches('nav,[role="navigation"]'))
+                      || /(menu|nav)[-_]?(toggle|trigger|switch)|hamburger/i.test(`${node.id} ${node.className}`)) return null;
+                }
                 const candidates = [];
                 const ownLabel = node.closest?.('label');
                 if (ownLabel) candidates.push(ownLabel);
@@ -2423,7 +2432,7 @@
                 // from being routed into float conversion merely because a
                 // pattern, min/max, or validation message contains digits.
                 else if (type === 'email' || emailHintRx.test(semanticHint)) kind = 'email';
-                else if (type === 'tel' || telHintRx.test(semanticHint)) kind = 'tel';
+                else if (type === 'tel' || type === 'phone' || telHintRx.test(semanticHint)) kind = 'tel';
                 else if (type === 'url' || urlHintRx.test(semanticHint)) kind = 'url';
                 else if (dateHintRx.test(semanticHint)) kind = 'date';
                 else if (type === 'date' || type === 'month') kind = 'date';

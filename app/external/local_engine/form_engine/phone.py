@@ -400,6 +400,11 @@ class PhoneNumberMixin(FormEngineConstants):
             want = want[2:]
 
         if have == want:
+            # A bare 10-digit number says nothing about its country: Manatal
+            # showed "(530) 123-4567" under the US flag and this returned True,
+            # so the +90 never went in. Same rule as the local branch below.
+            if len(have) == 10 and not current_is_international and not allow_local:
+                return False
             return True
 
         # Any explicit international value ('+90...' or '0090...') is a country
@@ -1792,6 +1797,12 @@ class PhoneNumberMixin(FormEngineConstants):
                 if zero_hint
                 else [local, local_zero, international_digits]
             )
+            # A PICKER THAT DOES NOT SHOW TURKEY TAKES "+90" IN THE BOX.
+            # Manatal's flag-only button cannot be read or typed into; the bare
+            # number sat under the US flag. Typing +90 switches the flag
+            # itself (react-phone-number-input, intl-tel-input do the same).
+            if not self._phone_country_verified_near_target(target):
+                ordered.insert(1, international)
         else:
             ordered = [international, international_digits, local_zero]
 
