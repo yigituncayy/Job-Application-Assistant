@@ -433,6 +433,10 @@ class ATSAdapter(ABC):
         if inside is not None and not self._starter_is_inside_active_form(inside):
             return inside
 
+        listed = self._listing_card_starter()
+        if listed is not None:
+            return listed
+
         candidate = find_clickable(
             self.page,
             (
@@ -490,6 +494,18 @@ class ATSAdapter(ABC):
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "find_application_starter")
         return candidate
+
+    def _listing_card_starter(self):
+        """On a page listing several jobs, this job's own card's Apply."""
+        from ..probe.starter import find_listing_card_starter
+
+        title = str(getattr(getattr(self, "job", None), "title", "") or "")
+        locator, label = find_listing_card_starter(self.page, title)
+        if locator is None or self._starter_is_inside_active_form(locator):
+            return None
+        print(f"      [ENTRY] ilan listesi: '{title[:50]}' kartı seçildi ({label[:30]})")
+        obs.event("entry.listing_card", title=title[:120], label=label[:60])
+        return locator
 
     def find_revealed_application_choice(self):
         """Find a second-stage Apply dropdown/menu item after the first CTA."""

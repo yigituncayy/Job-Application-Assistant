@@ -212,3 +212,65 @@ def find_application_starter(page: Any) -> tuple[Any, str, list[dict[str, Any]]]
         except Exception:  # noqa: BLE001 - the node may have re-rendered
             continue
     return None, "", scan
+
+
+#: A listing page: several cards, each with its own Apply. The card that
+#: carries THIS job's title owns the way in.
+_LISTING_JS = r"""
+(title) => {
+  const E = window.__EAA;
+  const norm = s => String(s || '').toLowerCase().normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  for (const el of E.deepQueryAll('[data-eaa-listing-starter]')) el.removeAttribute('data-eaa-listing-starter');
+  const want = norm(title);
+  if (want.length < 4) return null;
+  const S = E.surface();
+  const actions = E.deepQueryAll(ACTIONS).filter(el => E.live(el, 20, 12, S) && E.enabled(el));
+  const applies = actions.filter(el => APPLY_RX.test(String(E.actionText(el) || '').trim()));
+  if (applies.length < 2) return null;
+  const titles = E.deepQueryAll('h1,h2,h3,h4,h5,h6,a,[class*="title" i],[role="heading"]')
+    .filter(el => E.live(el, 10, 8, S) && norm(el.innerText || el.textContent) === want);
+  for (const t of titles) {
+    for (let n = t.parentElement, d = 0; n && d < 8; n = n.parentElement, d++) {
+      const inside = applies.filter(a => E.containsDeep(n, a));
+      if (inside.length === 1) {
+        inside[0].setAttribute('data-eaa-listing-starter', '1');
+        return String(E.actionText(inside[0]) || 'Apply');
+      }
+      if (inside.length > 1) break;
+    }
+  }
+  const link = titles.find(t => t.tagName === 'A' && t.getAttribute('href'));
+  if (link) {
+    link.setAttribute('data-eaa-listing-starter', '1');
+    return String(link.innerText || title);
+  }
+  return null;
+}
+""".replace("ACTIONS", repr(ACTION_SELECTOR)).replace(
+    "APPLY_RX",
+    r"/^(apply|apply now|apply here|apply for this (?:job|position)|bewerben|jetzt bewerben"
+    r"|postuler|solicitar|candidatar|candidati|solliciteer|solliciteren|aplikuj|ans[oö]k|ba[sş]vur)$/i",
+)
+
+
+def find_listing_card_starter(page: Any, title: str) -> tuple[Any, str]:
+    """On a page listing several jobs, the Apply of the card titled ``title``.
+
+    Right Fit's home page lists 17 jobs, each card with "Learn more" and
+    "Apply now"; the first apply-shaped control on the page belongs to
+    whichever job happens to be listed first.
+    """
+    if not str(title or "").strip():
+        return None, ""
+    for scope in live_scopes(page):
+        label = eval_deep(scope, _LISTING_JS, str(title), default=None)
+        if not label:
+            continue
+        locator = scope.locator('[data-eaa-listing-starter="1"]').first
+        try:
+            if locator.count() and locator.is_visible():
+                return locator, str(label)
+        except Exception:  # noqa: BLE001 - the node may have re-rendered
+            continue
+    return None, ""
