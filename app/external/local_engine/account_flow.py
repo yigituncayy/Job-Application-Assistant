@@ -1730,17 +1730,46 @@ class AccountFlowManager:
         is taken once more before this reports failure.
         """
         create_button = find_clickable(self.page, self.CREATE_PATTERNS)
-        if create_button is None:
-            return False
-        if click_and_wait is not None:
-            click_and_wait(create_button, "create account")
-        else:
-            safe_click(create_button, timeout=5_000)
-        if self._wait_for_registration_form(5.0):
-            return True
-        if self._advance_email_step(str(credentials.get("email") or "")):
+        if create_button is not None:
+            try:
+                said = (create_button.inner_text(timeout=1_000) or "").strip()
+            except Exception:  # noqa: BLE001
+                said = ""
+            print(f"      -> hesap oluşturma bağlantısı: {said[:60] or '?'}")
+            if click_and_wait is not None:
+                click_and_wait(create_button, "create account")
+            else:
+                safe_click(create_button, timeout=5_000)
             if self._wait_for_registration_form(5.0):
                 return True
+            if self._advance_email_step(str(credentials.get("email") or "")):
+                if self._wait_for_registration_form(5.0):
+                    return True
+            if self._registration_form_visible():
+                return True
+        # THE LINK THAT SAYS WHERE IT GOES. Vetropack (SuccessFactors) showed
+        # "Create an account" twice after a failed sign-in and the run still
+        # reported no registration form; the href naming the registration
+        # namespace is the same way in, read from the address instead.
+        try:
+            by_href = self.page.locator(
+                'a[href*="login_ns=register" i], a[href*="register" i], a[href*="signup" i], '
+                'a[href*="sign-up" i], a[href*="create-account" i], a[href*="createaccount" i]'
+            )
+            for index in range(min(by_href.count(), 6)):
+                link = by_href.nth(index)
+                if not link.is_visible():
+                    continue
+                print("      -> hesap oluşturma: kayıt adresine giden bağlantı açılıyor")
+                if click_and_wait is not None:
+                    click_and_wait(link, "create account (href)")
+                else:
+                    safe_click(link, timeout=5_000)
+                if self._wait_for_registration_form(6.0):
+                    return True
+                break
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "account._open_registration_form.href")
         return self._registration_form_visible()
 
     def _continue_with_email(self, credentials: dict[str, str]) -> bool:
