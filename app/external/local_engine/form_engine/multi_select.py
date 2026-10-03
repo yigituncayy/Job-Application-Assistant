@@ -411,6 +411,53 @@ class MultiSelectMixin(FormEngineConstants):
         self._leave_multi_select_box_empty(target)
         return False
 
+    def _remove_multi_chip(self, target: Locator, chip: str) -> bool:
+        """Take one chip off: its own remove control, else its row again.
+
+        GameArt (Tally): a resumed form kept ten earlier choices on a
+        "Choose 3" list; the three answers were added beside them and the form
+        said "Maximum 3". Tally pills have no x -- the open list un-ticks a
+        row clicked a second time.
+        """
+        try:
+            marked = bool(target.evaluate(
+                r"""(node, text) => {
+                  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+                  const REMOVE = 'button,[role="button"],[aria-label*="remove" i],[aria-label*="delete" i],[class*="remove" i],[class*="delete" i]';
+                  document.querySelectorAll('[data-eaa-chip-remove]').forEach(x => x.removeAttribute('data-eaa-chip-remove'));
+                  let owner = node.parentElement;
+                  for (let depth = 0; owner && depth < 7; depth++, owner = owner.parentElement) {
+                    const hit = [...owner.querySelectorAll(REMOVE)].find(x =>
+                      x !== node && !x.closest('[role="option"],[role="listbox"]')
+                      && clean(x.parentElement?.innerText || '').replace(/\s*[x×]\s*$/i, '') === clean(text));
+                    if (hit) { hit.setAttribute('data-eaa-chip-remove', '1'); return true; }
+                    if (owner.querySelector('input:not([type="hidden"]),select,textarea') && depth > 1) break;
+                  }
+                  return false;
+                }""",
+                chip,
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_remove_multi_chip.mark")
+            marked = False
+        if marked:
+            try:
+                self._scope.locator('[data-eaa-chip-remove="1"]').first.click(timeout=1200)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_remove_multi_chip.click")
+        else:
+            self._open_multi_select_fresh(target)
+            visible = self._visible_dropdown_option_texts(target)
+            if not (visible and find_option(chip, visible, threshold=0.9)):
+                return False
+            self._click_visible_dropdown_choice(target, chip, [chip])
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline:
+            self.page.wait_for_timeout(150)
+            if not self._chip_holds(self._multi_select_chips(target), chip):
+                return True
+        return False
+
     def _fill_multi_select(self, target: Locator, field: DetectedField, answer: str) -> None:
         wanted = split_multi_answer(answer)
         if (
@@ -452,6 +499,15 @@ class MultiSelectMixin(FormEngineConstants):
                 if not self._add_multi_select_item(target, field, row or item):
                     print(f"      [MULTI-SELECT] {field.label[:50]}: eklenemedi: {(row or item)[:40]}")
                 chips = self._multi_select_chips(target)
+            # THE ANSWER IS THE WHOLE LIST. A chip no answer names (a resumed
+            # draft, a CV parser) comes off; the rows are the record.
+            rows = [find_option(item, options) or item for item in wanted] if options else list(wanted)
+            for chip in list(chips):
+                if any(self._chip_holds([chip], row) for row in rows):
+                    continue
+                self._check_cancelled()
+                if not self._remove_multi_chip(target, chip):
+                    print(f"      [MULTI-SELECT] {field.label[:50]}: fazla seçim kaldırılamadı: {chip[:40]}")
             self._close_multi_select_menu(target)
 
         chips = self._multi_select_chips(target)

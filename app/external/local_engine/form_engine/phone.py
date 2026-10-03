@@ -808,7 +808,23 @@ class PhoneNumberMixin(FormEngineConstants):
                     target = self.field_locator(relocated.key)
                     if not target.count():
                         return False
-            return bool(eval_deep(target, self._DIAL_SHOWS_TURKEY, default=False))
+            if eval_deep(target, self._DIAL_SHOWS_TURKEY, default=False):
+                return True
+            # THE NUMBER CAN CARRY ITS OWN COUNTRY. Tally's picker button says
+            # "Country" while the tel box beside it holds "+90 537 ..."; read
+            # as an empty prefix, Turkey was picked again and the widget
+            # appended "90" to the number ("+90 530 123 45 6790").
+            return bool(target.evaluate(
+                r"""node => {
+                  let cur = node.parentElement;
+                  for (let d = 0; cur && d < 5; d++, cur = cur.parentElement) {
+                    const tels = [...cur.querySelectorAll('input[type="tel"]')];
+                    if (tels.length > 1) return false;
+                    if (tels.length === 1) return /^\s*\+\s*90[\s\d]{9,}$/.test(tels[0].value || '');
+                  }
+                  return false;
+                }"""
+            ))
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_dial_control_shows_turkey")
             return False
