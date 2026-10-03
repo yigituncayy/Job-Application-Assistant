@@ -71,6 +71,22 @@ Kind regards,
 """
 
 
+
+_PERMANENT_SITE_ERROR_RX = re.compile(r"net::ERR_(?:CERT_[A-Z_]+|SSL_[A-Z_]+|BAD_SSL_CLIENT_AUTH_CERT)")
+
+
+def _failure_status(exc: BaseException) -> str:
+    """LOCAL_UNREACHABLE for a site whose certificate is broken, else LOCAL_FAILED.
+
+    Platin Gaming's ERR_CERT_AUTHORITY_INVALID was LOCAL_FAILED, not terminal, so
+    every scan opened it again and met the same wall.
+    """
+    if _PERMANENT_SITE_ERROR_RX.search(str(exc)):
+        print("[LOCAL] sitenin sertifikası geçersiz; ilan bir daha denenmeyecek (LOCAL_UNREACHABLE).")
+        return "LOCAL_UNREACHABLE"
+    return "LOCAL_FAILED"
+
+
 class LocalFallbackProcessor:
     """Isolated local ATS fallback for jobs Shortlist cannot handle.
 
@@ -1723,7 +1739,7 @@ class LocalFallbackProcessor:
         except Exception as exc:  # noqa: BLE001
             capture_path = self._last_capture_path
             self._last_capture_path = ""
-            self.tracking_db.set_status(str(linkedin_job_id), "LOCAL_FAILED", str(exc))
+            self.tracking_db.set_status(str(linkedin_job_id), _failure_status(exc), str(exc))
             self.tracking_db.log_event(
                 "local_unhandled_error",
                 f"{type(exc).__name__}: {exc}"
@@ -2154,7 +2170,7 @@ class LocalFallbackProcessor:
                 # closing the page; here we only persist/report that artifact.
                 capture_path = self._last_capture_path
                 self._last_capture_path = ""
-                self.tracking_db.set_status(job_id, "LOCAL_FAILED", str(exc))
+                self.tracking_db.set_status(job_id, _failure_status(exc), str(exc))
                 self.tracking_db.log_event(
                     "local_unhandled_error",
                     f"{type(exc).__name__}: {exc}" + (f" | debug={capture_path}" if capture_path else ""),
