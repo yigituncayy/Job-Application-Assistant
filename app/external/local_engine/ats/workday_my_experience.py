@@ -81,6 +81,13 @@ _DEGREE_ROW_WORDS = {
     "High School": ("high school", "abitur", "baccalaur", "lise"),
 }
 
+_SCIENCE_DEGREE_RX = re.compile(r"b\.?\s?sc|\bbs\b|b\.?eng|science|engineer|mühendis", re.I)
+_SCIENCE_BACHELOR = (
+    "Bachelor of Science", "Bachelor of Science (BS)", "Bachelor of Science (BSc)",
+    "Bachelor of Science (B.Sc.)", "Bachelor of Engineering", "Bachelor of Engineering (BEng)",
+    "BSc", "B.Sc.", "BEng", "BS",
+)
+
 #: WHEN THE LIST NAMES NO "BACHELORS" AT ALL. A live tenant's Degree list is
 #: 225 rows of abbreviations -- BSc, BEng, MSc, LLM, "Advanced Diploma /
 #: Associate Degree" -- and the record's word for the applicant's diploma is
@@ -729,6 +736,15 @@ def fill_work_experience(page: Page, history: list[dict]) -> int:
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "workday_my_experience.current")
         else:
+            # A PAST JOB IS UNTICKED, not only left alone: the shared pass had
+            # ticked Nadara's Fabrikam internship "I currently work here".
+            try:
+                box = page.locator(f"#{row}--currentlyWorkHere").first
+                if box.count() and box.is_checked(timeout=600):
+                    box.uncheck(timeout=2_000)
+                    page.wait_for_timeout(300)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.not_current")
             end_month, end_year = _month_year(str(job.get("end_date") or ""))
             _fill_spinbutton(page, f"{row}--endDate-dateSectionMonth-input", end_month)
             _fill_spinbutton(page, f"{row}--endDate-dateSectionYear-input", end_year)
@@ -749,7 +765,25 @@ def fill_education(page: Page, education: list[dict]) -> int:
         fill_school(page, row, name)
 
         option = _degree_option(str(school.get("degree") or ""))
-        if option:
+        science = _SCIENCE_DEGREE_RX.search(
+            f"{school.get('degree') or ''} {school.get('major') or ''} {school.get('field') or ''}"
+        )
+        if option == "Bachelors" and science:
+            # A B.Sc. IS NOT A B.A. Nadara's list holds "Bachelor of Arts (BA)"
+            # above the science row and the word "bachelor" took the first
+            # one: a Computer Engineering degree was filed as Arts.
+            chosen = widgets.select_listbox_button(
+                page, f"#{row}--degree", _SCIENCE_BACHELOR,
+                containing=("bachelor of science", "bachelor of engineering", "bsc", "beng"),
+            ) or widgets.select_listbox_button(
+                page, f"#{row}--degree", ("Bachelors", "Bachelor", "Bachelor's Degree"),
+                choose=lambda rows: next(
+                    (r for r in rows if "bachelor" in r and not re.search(r"\barts?\b|\(ba\)|\bfine\b", r)), ""
+                ),
+            )
+            if not chosen:
+                print("      ! [WORKDAY] Degree: lisans (bilim/mühendislik) listede bulunamadı")
+        elif option:
             chosen = widgets.select_listbox_button(
                 page, f"#{row}--degree", _DEGREE_ALTERNATIVES.get(option, (option,)),
                 containing=_DEGREE_ROW_WORDS.get(option, ()),

@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from .intent_history import (
     _FORMER_EMPLOYEE_MARKERS,
+    asks_current_pay,
     asks_former_employee,
     refers_to_prior_employment,
 )
@@ -822,6 +823,8 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "SALARY_CURRENCY"
     if has("frequency salary expectation", "salary expectation frequency", "salary frequency", "pay frequency"):
         return "SALARY_FREQUENCY"
+    if asks_current_pay(own):
+        return "CURRENT_SALARY"
     if has(
         "salary", "compensation", "financial expectations", "expected pay",
         "desired pay", "pay expectation", "expected annual", "expected monthly",
