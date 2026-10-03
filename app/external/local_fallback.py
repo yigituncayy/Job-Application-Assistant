@@ -3146,6 +3146,35 @@ class LocalFallbackProcessor:
                         and checkpoint_code not in EMAIL_VERIFICATION_CODES
                         and str(self.local_cfg.get("captcha_policy", "wait")).casefold() == "skip"
                     ):
+                        # NOT THE SAME SECOND IT IS SEEN. The operator may be at
+                        # the screen: the alert sounds and the challenge gets a
+                        # short window; solved, the same job carries on, and
+                        # only an untouched challenge moves the queue on.
+                        wait_s = int(self.local_cfg.get("captcha_wait_seconds", 120) or 0)
+                        if wait_s > 0:
+                            from .local_engine.dom_utils import _captcha_solution_present
+
+                            play_soft_alert()
+                            print(
+                                f"[SECURITY-HOLD] CAPTCHA: {wait_s} sn çözmen bekleniyor; "
+                                "çözülürse aynı ilana devam, çözülmezse ilan atlanır."
+                            )
+                            deadline = time.monotonic() + wait_s
+                            solved = False
+                            while time.monotonic() < deadline:
+                                try:
+                                    page.wait_for_timeout(2_000)
+                                    if _captcha_solution_present(page) or not has_security_challenge(page):
+                                        solved = True
+                                        break
+                                except Exception as _obs_exc:  # noqa: BLE001 - a closed tab ends the wait
+                                    obs.swallowed(_obs_exc, "captcha_wait")
+                                    break
+                            if solved:
+                                print("[SECURITY-HOLD] CAPTCHA çözüldü; aynı ilan devam ediyor.")
+                                obs.event("job.captcha_solved_in_window", url=str(page.url)[:200])
+                                technical_attempt = 0
+                                continue
                         obs.event("job.captcha_skipped", code=checkpoint_code, url=str(page.url)[:200])
                         print("[SECURITY-HOLD] CAPTCHA: captcha_policy=skip; ilan bırakıldı, sıradakine geçiliyor.")
                         return False
