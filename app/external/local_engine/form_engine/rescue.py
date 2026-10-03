@@ -1385,7 +1385,7 @@ class FieldRescueMixin(FormEngineConstants):
         own label must explicitly describe a cover/motivation letter.
         """
         text = self.answer_engine.profile.cover_letter_text(
-            company=self.job.company, title=self.job.title, description=self.job.description
+            company=self.job.company, title=self.job.title, description=self.job.description, location=getattr(self.job, "location", "")
         )
         changed = 0
         for field in self.extract_fields():
