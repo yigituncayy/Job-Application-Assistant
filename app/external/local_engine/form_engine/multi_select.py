@@ -47,6 +47,7 @@ node => {
   const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
   if (node.tagName === 'SELECT') return Boolean(node.multiple);
   if (node.getAttribute('aria-multiselectable') === 'true') return true;
+  if (/\bmulti-?select\b/i.test(node.getAttribute('aria-label') || '')) return true;
   const owned = clean(`${node.getAttribute('aria-controls') || ''} ${node.getAttribute('aria-owns') || ''}`)
     .split(' ').filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
   if (owned.some(el => el.getAttribute('aria-multiselectable') === 'true')) return true;
@@ -57,6 +58,7 @@ node => {
       + '.select2-selection--multiple,.select2-container--multiple,.chosen-container-multi,'
       + '.selectize-control.multi,.ts-wrapper.multi,[data-type="select-multiple"],'
       + '.MuiAutocomplete-root:has(.MuiAutocomplete-tag),.v-select--chips,.v-select--multiple'
+      + ',[class*="multi-select-selected-options" i]'
     ));
   } catch (_) { return false; }
 }
@@ -91,7 +93,9 @@ node => {
     + '.v-select__selection-text,.v-autocomplete__selection-text,.v-combobox__selection-text,'
     // react-tagsinput / bootstrap-tagsinput / tagify: the box itself matches
     // [class*=tag] below and would read as ONE chip holding every tag.
-    + '.react-tagsinput-tag,.bootstrap-tagsinput .tag,tag.tagify__tag';
+    + '.react-tagsinput-tag,.bootstrap-tagsinput .tag,tag.tagify__tag,'
+    // Tally: pills without a remove button.
+    + '[class*="selected-option-pill" i]';
   const CHIPS = '[class*="multi-value" i],[class*="multiValue" i],.select2-selection__choice,'
     + '[class*="chip" i],[class*="pill" i],[class*="token" i],[class*="tag" i]';
   const REMOVE = 'button,[role="button"],[aria-label*="remove" i],[aria-label*="delete" i],'

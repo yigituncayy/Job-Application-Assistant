@@ -362,6 +362,61 @@ def _profile_checklist(engine: FormEngine, field: DetectedField) -> tuple[str, s
     return "||".join(picked), "PROFILE_CHECKLIST"
 
 
+#: Words that name the kind of thing a rating row is about, not the thing.
+_RATING_GENERIC = frozenset(
+    "and or of the with for in on to based systems system tools tool similar platforms platform "
+    "understanding fundamentals knowledge experience skills skill microsoft management "
+    "administration services service".split()
+)
+_STARS_RX = re.compile(r"^[\s⭐★☆️*]+$")
+
+
+def _rating_ladder(engine: FormEngine, field: DetectedField) -> tuple[str, str] | None:
+    """A star scale ("DevOps, ⭐" ... five stars) rated from the record.
+
+    Tally's skills matrix: the model picked the first column -- one star --
+    for DevOps, Linux, Ansible and monitoring, the applicant's daily work.
+    A row the record names gets the second-highest step; a row it does not
+    name gets the second-lowest (some exposure, not none).
+    """
+    options = [str(o or "") for o in list(field.options or [])]
+    if field.kind != "radio" or len(options) < 3:
+        return None
+    label = str(field.label or "").strip()
+    steps = []
+    for option in options:
+        text = option[len(label):] if label and option.startswith(label) else option
+        text = text.strip(" ,:;-")
+        if not text or not _STARS_RX.match(text):
+            return None
+        steps.append(len(re.findall(r"[⭐★]", text)))
+    if steps != sorted(steps) or len(set(steps)) != len(steps):
+        return None
+    import json as _json
+
+    data = dict(getattr(engine, "profile_data", {}) or {})
+    record = normalize_text(_json.dumps({
+        key: data.get(key) for key in (
+            "work_experience", "education", "certifications", "skills", "skills_years",
+            "technical_skills", "tools", "summary",
+        ) if data.get(key)
+    }, ensure_ascii=False))
+    every = re.findall(r"[a-z0-9+#.]{3,}", normalize_text(label))
+    # "System Administration" is all kind-words: then the kind IS the thing.
+    words = [w for w in every if w not in _RATING_GENERIC] or [w for w in every if len(w) > 3]
+    if not words or not record:
+        return None
+    # A practice is named by its tools: the record says Terraform/Ansible,
+    # not "DevOps".
+    aliases = {"devops": ("terraform", "ansible", "ci/cd", "cloud-init")}
+    named = any(
+        re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", record)
+        for w in words for term in (w, *aliases.get(w, ()))
+    )
+    index = len(options) - 2 if named else 1
+    return options[index], "PROFILE_RATING"
+
+
 def choose_answer(engine: FormEngine, field: DetectedField,
                   fields: list[DetectedField], ignored_optional: set[str]) -> AnswerDecision | None:
     """None means re-observe; deliberate skips update the pass's ignored set.
@@ -407,8 +462,11 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             recoverable=False,
         )
 
-    if field.kind in {"checkbox", "checkbox_group"}:
-        rule = _checkbox_policy(engine, field) or _profile_checklist(engine, field)
+    if field.kind in {"checkbox", "checkbox_group", "radio"}:
+        rule = (
+            _rating_ladder(engine, field) if field.kind == "radio"
+            else _checkbox_policy(engine, field) or _profile_checklist(engine, field)
+        )
         if rule is not None:
             answer, intent = rule
             print(f"      [PROFILE-FIRST] {intent}: {answer} ({field.label[:70]})")

@@ -955,7 +955,7 @@ class FieldAgentMixin(FormEngineConstants):
         # gate did not see a Yes. The option is what follows the echo.
         label=str(field.label or "").strip()
         if label and len(value) > len(label) and value.casefold().startswith(label.casefold()):
-            tail=value[len(label):].strip(" :-–—?")
+            tail=value[len(label):].strip(" :,;-–—?")
             if tail:
                 value=tail
         intent=str(plan.get("intent") or classify_intent(field.label, field.context_text, kind=field.kind, options=list(field.options or [])))

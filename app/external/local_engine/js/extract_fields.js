@@ -1235,6 +1235,7 @@
                 if (!node) return false;
                 if (node.tagName === 'SELECT') return Boolean(node.multiple);
                 if (node.getAttribute('aria-multiselectable') === 'true') return true;
+                if (/\bmulti-?select\b/i.test(node.getAttribute('aria-label') || '')) return true;
                 const owned = clean(`${node.getAttribute('aria-controls') || ''} ${node.getAttribute('aria-owns') || ''}`)
                   .split(' ').filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
                 if (owned.some(el => el.getAttribute('aria-multiselectable') === 'true')) return true;
@@ -1245,6 +1246,7 @@
                     + '.select2-selection--multiple,.select2-container--multiple,.chosen-container-multi,'
                     + '.selectize-control.multi,.ts-wrapper.multi,[data-type="select-multiple"],'
                     + '.MuiAutocomplete-root:has(.MuiAutocomplete-tag),.v-select--chips,.v-select--multiple'
+                    + ',[class*="multi-select-selected-options" i]'
                   ));
                 } catch (_) { return false; }
               };
@@ -2440,6 +2442,11 @@
                 else if (node.tagName === 'TEXTAREA' || norm(node.getAttribute('contenteditable')) === 'true' || role === 'textbox') kind = 'textarea';
                 else if (node.tagName === 'SELECT') kind = 'select';
                 else if (tagInputFor(node) || listboxWrapperFor(node)) kind = 'combobox';
+                // A TEL BOX THAT SEARCHES COUNTRIES IS STILL THE PHONE. Tally's
+                // <input type=tel role=combobox value="+"> lists countries only
+                // when letters are typed; read as a dropdown, the number was
+                // "selected" from an empty list and the field stayed "+".
+                else if (node.tagName === 'INPUT' && type === 'tel') kind = 'tel';
                 else if (role === 'combobox' || hasListbox || listRows.length || siblingSelect || widgetSelect || comboWidget) kind = 'combobox';
                 else if (type === 'checkbox' || role === 'checkbox') kind = 'checkbox';
 
