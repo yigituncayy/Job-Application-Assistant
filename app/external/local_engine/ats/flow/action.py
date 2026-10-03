@@ -70,6 +70,18 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             obs.event("action.post_submit_refused", label=said[:80])
             print(f"      [ACTION] gönderim sonrası yabancı düğme reddedildi: {said[:60]!r}")
             action = None
+    # A DISABLED FORM BUTTON MEANS "NOT DONE", NOT "LOOK ELSEWHERE". Manatal
+    # (Right Fit) keeps "Apply now" disabled until the required fields are
+    # valid; the vocabulary then took the footer link "Submit your
+    # application" (/open-application) and the run filled the company's
+    # general application instead of this job's.
+    if action is not None and _link_away_while_form_locked(adapter, action):
+        print(
+            f"      [ACTION] formun gönderim düğmesi kapalı; form dışı bağlantı basılmadı: "
+            f"{str(adapter._action_label(action))[:60]!r}"
+        )
+        obs.event("action.link_while_form_locked", label=str(adapter._action_label(action))[:120])
+        action = None
     if action is None:
         if adapter.success_evidence(submitted=run.submitted_once).confirmed:
             return SubmissionResult("SUBMITTED", "Başarı ekranı doğrulandı.")
@@ -184,6 +196,37 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     run.action = action
 
     return carry_on()
+
+
+_LOCKED_FORM_LINK_JS = r"""
+el => {
+  const E = window.__EAA;
+  const deepAll = sel => (E && E.deepQueryAll) ? E.deepQueryAll(sel) : [...document.querySelectorAll(sel)];
+  const href = String(el.getAttribute('href') || '').trim();
+  if (el.tagName !== 'A' || !href || /^(#|javascript:)/i.test(href)) return false;
+  let target;
+  try { target = new URL(href, location.href); } catch (_) { return false; }
+  if (target.pathname === location.pathname) return false;
+  // A form we filled whose own submit button is disabled.
+  return deepAll('form').some(form =>
+    form.querySelector('[data-eaa-field]')
+    && !form.contains(el)
+    && [...form.querySelectorAll('button,input[type="submit"]')].some(b =>
+      (b.disabled || b.getAttribute('aria-disabled') === 'true')
+      && (b.type === 'submit' || b.getAttribute('type') === null || /submit|apply|send|bewerb|postul|candidat/i.test(b.innerText || b.value || ''))
+    )
+  );
+}
+"""
+
+
+def _link_away_while_form_locked(adapter: Any, action: Any) -> bool:
+    try:
+        from ...probe.deep_dom import deep_script
+        return bool(action.evaluate(deep_script(_LOCKED_FORM_LINK_JS)))
+    except Exception as exc:  # noqa: BLE001 - a probe never ends a step
+        obs.swallowed(exc, "action.link_away_while_form_locked")
+        return False
 
 
 def _form_owner_action(adapter: Any) -> tuple[Any, str, list[dict[str, Any]]]:
