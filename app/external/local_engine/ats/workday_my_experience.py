@@ -885,6 +885,95 @@ def languages_from_profile(preferences: dict, personal: dict) -> list[tuple[str,
     return out
 
 
+#: The record's skill keys as a person names them in a skills lookup.
+_SKILL_NAMES = {
+    "microsoft_365": "Microsoft 365", "active_directory": "Active Directory",
+    "windows_server": "Windows Server", "linux": "Linux", "vmware": "VMware",
+    "proxmox": "Proxmox", "networking": "Networking", "firewalls": "Firewalls",
+    "azure": "Azure", "help_desk": "Help Desk", "monitoring": "Monitoring",
+    "backup_recovery": "Backup", "powershell": "PowerShell", "python": "Python",
+    "terraform": "Terraform",
+}
+SKILLS_INPUT = '[data-automation-id="formField-skills"] input:not([type="hidden"])'
+_SKILL_CHIPS_JS = r"""() => [...document.querySelectorAll(
+  '[data-automation-id="formField-skills"] [data-automation-id="selectedItem"]'
+)].map(el => String(el.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean)"""
+
+
+def skills_from_profile(profile: dict) -> list[str]:
+    years = dict(profile.get("skills_years") or {})
+    ranked = sorted(years, key=lambda key: -float(years.get(key) or 0))
+    return [_SKILL_NAMES.get(key, key.replace("_", " ").title()) for key in ranked][:10]
+
+
+def fill_skills(page: Page, skills: list[str]) -> int:
+    """"Type to Add Skills": search each skill, click its row, keep the chip.
+
+    The box was never written: My Experience filled work, education and
+    languages and left Skills empty on every tenant that shows it. It is the
+    same search prompt as School -- type, Enter, click the row that says the
+    word -- but it keeps MANY chips, so each skill is checked among all of
+    them. A skill the lookup does not offer is left out, never invented.
+    """
+    box = page.locator(SKILLS_INPUT).first
+    try:
+        if not box.count() or not box.is_visible(timeout=600):
+            return 0
+    except Exception:  # noqa: BLE001
+        return 0
+
+    def chips() -> list[str]:
+        try:
+            return [_norm(x) for x in (page.evaluate(_SKILL_CHIPS_JS) or [])]
+        except Exception:  # noqa: BLE001
+            return []
+
+    added = 0
+    for skill in skills:
+        wanted = _norm(skill)
+        if any(wanted in chip for chip in chips()):
+            added += 1
+            continue
+        try:
+            box.click(timeout=3_000)
+            page.wait_for_timeout(200)
+            box.fill("", timeout=1_000)
+            box.press_sequentially(skill, delay=35, timeout=4_000)
+            box.press("Enter", timeout=1_000)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.skill_type")
+            continue
+        before = len(chips())
+        ok = False
+        for _ in range(14):
+            page.wait_for_timeout(200)
+            if len(chips()) > before:
+                ok = True
+                break
+            rows = [_norm(row).split(":")[-1].strip() for row in widgets._rows(page)]
+            exact = [row for row in rows if row == wanted]
+            words = [row for row in rows if re.search(rf"(?<![a-z0-9]){re.escape(wanted)}(?![a-z0-9])", row)]
+            pick = exact[0] if exact else (min(words, key=len) if words else "")
+            if pick and widgets._click_row(page, pick):
+                page.wait_for_timeout(400)
+                ok = len(chips()) > before
+                break
+        if ok:
+            added += 1
+        else:
+            print(f"      [WORKDAY] Skills: listede yok, atlandı: {skill}")
+        try:
+            box.fill("", timeout=800)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(150)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.skill_close")
+    if added:
+        print(f"      [WORKDAY] Skills: {added}/{len(skills)} -> {' | '.join(chips())[:160]}")
+    obs.event("workday.skills", added=added, wanted=len(skills))
+    return added
+
+
 #: HOW TO RECOGNISE AN EMPTY MY EXPERIENCE PAGE.
 #:
 #: Work Experience is a repeatable section and it is EMPTY until its "Add" is
@@ -955,6 +1044,7 @@ def fill_my_experience(page: Page, profile: dict) -> dict[str, int]:
     counts = {
         "work": fill_work_experience(page, list(profile.get("work_experience") or [])),
         "education": fill_education(page, list(profile.get("education") or [])),
+        "skills": fill_skills(page, skills_from_profile(profile)),
         "languages": fill_languages(
             page,
             languages_from_profile(

@@ -3176,6 +3176,15 @@ class LocalFallbackProcessor:
                                 obs.event("job.captcha_solved_in_window", url=str(page.url)[:200])
                                 technical_attempt = 0
                                 continue
+                        # THE FORM IS STILL LOOKED AT. The operator reviews the
+                        # filled form of a skipped CAPTCHA job like any other.
+                        try:
+                            shot = Path("data/captcha_review") / f"{time.strftime('%Y%m%d_%H%M%S')}_{job_id}.png"
+                            shot.parent.mkdir(parents=True, exist_ok=True)
+                            page.screenshot(path=str(shot), full_page=True, timeout=15_000)
+                            print(f"[SECURITY-HOLD] form görüntüsü: {shot}")
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "captcha_review_shot")
                         obs.event("job.captcha_skipped", code=checkpoint_code, url=str(page.url)[:200])
                         print("[SECURITY-HOLD] CAPTCHA: captcha_policy=skip; ilan bırakıldı, sıradakine geçiliyor.")
                         return False
