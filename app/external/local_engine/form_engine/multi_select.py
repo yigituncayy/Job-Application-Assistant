@@ -484,7 +484,22 @@ class MultiSelectMixin(FormEngineConstants):
                 row = find_option(item, options) if options else item
                 if row and not self._chip_holds(labels, row):
                     labels.append(row)
-            target.select_option(label=labels)
+            # A hidden <select multiple> (OTYS "Availability") cannot take
+            # select_option: it waits for visibility and times out.
+            try:
+                hidden = not target.is_visible(timeout=200)
+            except Exception:  # noqa: BLE001
+                hidden = False
+            if hidden:
+                target.evaluate(r'''(el, labels) => {
+              const want = labels.map(v => String(v).replace(/\s+/g, ' ').trim().toLowerCase());
+              for (const o of el.options) o.selected = want.includes(String(o.text).replace(/\s+/g, ' ').trim().toLowerCase());
+              el.dispatchEvent(new Event('input', {bubbles: true}));
+              el.dispatchEvent(new Event('change', {bubbles: true}));
+              return [...el.selectedOptions].map(o => o.text);
+            }''', labels)
+            else:
+                target.select_option(label=labels)
         else:
             for item in wanted:
                 self._check_cancelled()

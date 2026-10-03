@@ -2274,10 +2274,15 @@
                 }
 
                 const container = fieldContainer(node);
+                // OTYS hides the <select> inside its own hidden .select_hider;
+                // the visible widget is the box two levels up. Any visible
+                // ancestor within three levels is the select's painted face.
+                const paintedFace = node.tagName === 'SELECT' && !(container && visible(container))
+                  ? [node.parentElement, node.parentElement?.parentElement, node.parentElement?.parentElement?.parentElement]
+                      .find(el => el && !el.matches('form,body') && visible(el)) : null;
                 const hiddenNativeSelect = node.tagName === 'SELECT'
                   && node.options?.length > 1
-                  && container
-                  && visible(container);
+                  && ((container && visible(container)) || Boolean(paintedFace));
                 // A lone consent checkbox is styled the same way as a radio
                 // group member (opacity:0 native input + painted label), so it
                 // needs the same surrogate before it can be dropped.
@@ -2358,10 +2363,36 @@
                 })() : '';
                 // Heyflow names each input by data-label ("Wann könntest du
                 // deinen neuen Job starten?"); the page draws no <label>.
-                const dataLabel = clean(node.getAttribute?.('data-label') || '');
-                const label = labelCarrier
+                // OTYS (In4Matic) draws a floating label from data-placeholder
+                // ("First name*"); without it the box was named by its machine
+                // name "Q_1246891" and nothing filled it.
+                const dataLabel = clean(node.getAttribute?.('data-label') || node.getAttribute?.('data-placeholder') || '');
+                const found = labelCarrier
                   ? (labelFor(labelCarrier, labelScope) || labelFor(node, container))
-                  : (carrierLabel || labelFor(node, container) || (dataLabel.length <= 300 ? dataLabel : ''));
+                  : (carrierLabel || labelFor(node, container));
+                const machineName = found && (found === node.getAttribute?.('name') || found === node.id
+                  || /^[A-Za-z]{0,4}[_-]?\d{3,}[A-Za-z]{0,6}$/.test(found) || /^\d+$/.test(found));
+                // OTYS paints a hidden <select> as div.select: its caption is
+                // the widget's .select_label, or the block's own <label> (Date
+                // of birth) with the part the select's name ends in.
+                let faceLabel = '';
+                if (node.tagName === 'SELECT' && (machineName || !found)) {
+                  const face = node.closest('.select');
+                  const shown = clean(face?.querySelector('.select_label')?.innerText || '');
+                  const caption = clean(node.closest('.formInput,.form-group,fieldset')?.querySelector('label,legend')?.innerText || '');
+                  const part = (String(node.getAttribute('name') || '').match(/(Day|Month|Year)$/i) || [])[1];
+                  if (caption && part) faceLabel = `${caption} (${part})`;
+                  else if (shown && !isPlaceholder(shown)) faceLabel = shown;
+                  else if (caption) faceLabel = caption;
+                }
+                // The control's own attribute outranks a label found by looking
+                // around it: In4Matic's E-mail and Postal code boxes took the
+                // "Date of birth" caption above them and were typed as dates.
+                const explicitOwn = Boolean(
+                  (node.id && document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`))
+                  || node.getAttribute?.('aria-label') || node.getAttribute?.('aria-labelledby'));
+                const label = faceLabel
+                  || ((dataLabel && dataLabel.length <= 300 && (!found || machineName || !explicitOwn)) ? dataLabel : found);
                 const containerText = clean(container?.innerText);
                 const preliminaryError = errorFor(node, container);
                 const numericErrorRx = /(number|numeric|decimal|digit|greater than|more than|numero|nombre|zahl|getal|cijfer|maggiore di|superior a|meer dan|groesser als)/i;
