@@ -59,6 +59,30 @@ class ChoiceWriterMixin(FormEngineConstants):
             if field is not None and not yes:
                 self._press_boolean_button(field, False)
             return
+        # A LABEL INSIDE A LINK OPENS A DOCUMENT, NOT THE BOX. Aygaz
+        # (Peoplise): <a data-toggle="modal"><label for=chk>Bu metni
+        # onaylayarak...</label></a>. Every click on the label opened the KVKK
+        # dialog, "Kapat" closed it, the box stayed empty and Submit looped.
+        # The input's own click() toggles it without the link.
+        try:
+            toggled = target.evaluate(
+                """(el, want) => {
+                  if (!el.matches?.('input[type="checkbox"]')) return null;
+                  const label = (el.id && document.querySelector(
+                    `label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`)) || el.closest('label');
+                  const trigger = label?.closest?.('a[href],[data-toggle],[data-bs-toggle]');
+                  if (!trigger || trigger.contains(el)) return null;
+                  if (el.checked !== want) el.click();
+                  return el.checked === want;
+                }""",
+                yes,
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_fill_checkbox.link_label")
+            toggled = None
+        if toggled:
+            self.page.wait_for_timeout(120)
+            return
         # A 1px box is painted by its label (rexx: <i> icon at the label's
         # left edge). A forced click on the pixel landed on <body>; the
         # label's middle is its "Privacy policy" link. Click the painted edge.
@@ -410,6 +434,24 @@ class ChoiceWriterMixin(FormEngineConstants):
 
     def _fill_checkbox_group(self, field: DetectedField, answer: str) -> None:
         requested = [part.strip() for part in answer.split("||") if part.strip()]
+        # A BARE "YES" TO A LIST OF CONSENTS TICKS EVERY CONSENT. Aygaz asks
+        # for two required boxes (KVKK + "Kabul ediyorum."); the policy said
+        # "Yes", nothing matched it, and the model ticked only the first.
+        # Marketing opt-ins are never implied by it.
+        yes_no_rows = {"yes", "no", "evet", "hayir", "ja", "nein", "oui", "non", "si", "true", "false"}
+        if (
+            len(requested) == 1
+            and checkbox_intent(requested[0]) is True
+            and len(field.options or []) >= 2
+            and not any(normalize_text(str(o)) in yes_no_rows for o in field.options)
+        ):
+            marketing = re.compile(
+                r"newsletter|marketing|promotion|job alert|talent (?:pool|community)|"
+                r"future (?:job|opportunit|vacanc)|kampanya|b[uü]lten|ticari elektronik|"
+                r"werbung|nieuwsbrief|publicit",
+                re.I,
+            )
+            requested = [opt for opt in field.options if opt and not marketing.search(str(opt))]
         matched: list[str] = []
         for part in requested:
             choice = find_option(part, field.options)
@@ -500,8 +542,13 @@ class ChoiceWriterMixin(FormEngineConstants):
                   // Recruitee's agreement toggles through its aria-labelledby
                   // div; the box set by hand stayed unticked for React.
                   const namedBy = document.getElementById((control.getAttribute('aria-labelledby') || '').split(' ')[0] || '');
-                  const clickable = (control.id ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(control.id)}"]`) : null)
+                  let clickable = (control.id ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(control.id)}"]`) : null)
                     || control.closest('label') || namedBy || control;
+                  // A label inside a link opens the linked document (Aygaz
+                  // KVKK modal); the box's own click() toggles it.
+                  const trigger = clickable !== control
+                    && clickable.closest?.('a[href],[data-toggle],[data-bs-toggle]');
+                  if (trigger && !trigger.contains(control) && control.matches('input')) clickable = control;
                   clickable.click();
                   const after = control.matches('input') ? Boolean(control.checked) : control.getAttribute('aria-checked') === 'true';
                   if (after !== want && control.matches('input')) {

@@ -64,9 +64,16 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     # and sent the company a message. A sent application never leads into
     # another form through a button that is not a known step.
     if action is not None and getattr(adapter, "_submission_attempted", False):
-        from ...action_words import is_next, is_submit
+        from ...action_words import is_apply_entry, is_next, is_submit
         said = str(adapter._action_label(action) or "")
-        if not (is_next(said) or is_submit(said)):
+        # The form's own "Şimdi Başvur" / "Apply now" sends it again after a
+        # validation error (Aygaz: refused, the run looped on its own form).
+        in_form = False
+        try:
+            in_form = action.get_attribute("data-eaa-form-action") is not None
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "action.post_submit_in_form")
+        if not (is_next(said) or is_submit(said) or (in_form and is_apply_entry(said))):
             obs.event("action.post_submit_refused", label=said[:80])
             print(f"      [ACTION] gönderim sonrası yabancı düğme reddedildi: {said[:60]!r}")
             action = None

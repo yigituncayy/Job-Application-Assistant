@@ -247,7 +247,15 @@ def resolve(
         # ("Due to the high amount of applications..."); picking the one "yes"
         # left the notice unticked and Send was refused. Every statement that
         # is not a refusal, an opt-in to mail or a talent-pool retention.
-        statements = [o for o in options if len(normalize_text(o)) > 25]
+        # A short "Kabul ediyorum." / "I agree" is a statement too (Aygaz: KVKK
+        # text + "Kabul ediyorum.", both required; the short one was skipped).
+        statements = [
+            o for o in options
+            if len(normalize_text(o)) > 25 or re.search(
+                r"\b(agree|accept|consent|kabul|onay|einverstanden|akzeptier|akkoord|acepto|accetto|zgadzam)",
+                normalize_text(o),
+            )
+        ]
         if bool(consent) and len(options) > 1 and len(statements) == len(options):
             keep = [o for o in options if not _DECLINED_CONSENT.search(normalize_text(o))
                     and not re.search(r"newsletter|marketing|job alerts?|talent pool|future (?:positions|job|roles|opportunit)|retain my", o, re.I)]
