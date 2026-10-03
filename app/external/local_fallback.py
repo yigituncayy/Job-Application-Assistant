@@ -26,6 +26,7 @@ from .manual_tabs import (
 from .manual_pause import ManualPauseController
 from .ats_router import detect_ats
 from .local_engine.answer_engine import play_soft_alert
+from ..job_cover_letter import role_title
 from .local_engine.ats.router import build_adapter
 from .local_engine.config import AppConfig
 from .local_engine.database import Database as LocalMemoryDatabase
@@ -1411,7 +1412,7 @@ class LocalFallbackProcessor:
                 known_facts=self._ai_known_facts(),
                 applicant_context=self._ai_applicant_context(),
                 job_context={
-                    "title": str(getattr(job, "title", "") or ""),
+                    "title": role_title(str(getattr(job, "title", "") or "")),
                     "company": str(getattr(job, "company", "") or ""),
                     "location": str(getattr(job, "location", "") or ""),
                     "description": str(getattr(job, "description", "") or "")[:6000],
@@ -1614,7 +1615,7 @@ class LocalFallbackProcessor:
                 known_facts=self._ai_known_facts(),
                 applicant_context=self._ai_applicant_context(),
                 job_context={
-                    "title": str(getattr(job, "title", "") or ""),
+                    "title": role_title(str(getattr(job, "title", "") or "")),
                     "company": str(getattr(job, "company", "") or ""),
                     "location": str(getattr(job, "location", "") or ""),
                     "description": str(getattr(job, "description", "") or "")[:6000],
@@ -1640,7 +1641,7 @@ class LocalFallbackProcessor:
                 known_facts=self._ai_known_facts(),
                 applicant_context=self._ai_applicant_context(),
                 job_context={
-                    "title": str(getattr(job, "title", "") or ""),
+                    "title": role_title(str(getattr(job, "title", "") or "")),
                     "company": str(getattr(job, "company", "") or ""),
                     "location": str(getattr(job, "location", "") or ""),
                     "description": str(getattr(job, "description", "") or "")[:6000],

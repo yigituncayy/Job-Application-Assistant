@@ -3,7 +3,8 @@ from __future__ import annotations
 import difflib
 import io
 import math
-import re
+import re
+from .job_cover_letter import role_title
 import struct
 import sys
 import threading
@@ -1591,7 +1592,7 @@ class AnswerEngine:
                 options=None,
                 profile=dict(self.profile or {}),
                 company=str(job.company or ""),
-                title=str(job.title or ""),
+                title=role_title(str(job.title or "")),
                 location=str(job.location or ""),
             )
         except Exception:  # noqa: BLE001 - AI is optional, the prompt still works
@@ -2126,7 +2127,7 @@ class AnswerEngine:
                 options=list(question.options or []),
                 profile=dict(self.profile or {}),
                 company=str(job.company or ""),
-                title=str(job.title or ""),
+                title=role_title(str(job.title or "")),
                 location=str(job.location or ""),
             )
         except Exception as exc:  # noqa: BLE001 - AI must never break the flow
