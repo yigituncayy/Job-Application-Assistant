@@ -22,6 +22,15 @@ from .semantic_base import (
 )
 from .policy_support import UNHANDLED
 
+#: Names a currency picker paints when it hides the code.
+_CURRENCY_NAMES = {
+    "EUR": "Euro", "USD": "US Dollar", "GBP": "British Pound", "CHF": "Swiss Franc",
+    "CAD": "Canadian Dollar", "AUD": "Australian Dollar", "SEK": "Swedish Krona",
+    "NOK": "Norwegian Krone", "DKK": "Danish Krone", "PLN": "Polish Zloty",
+    "CZK": "Czech Koruna", "HUF": "Hungarian Forint", "RON": "Romanian Leu",
+    "BGN": "Bulgarian Lev", "TRY": "Turkish Lira", "AED": "UAE Dirham",
+}
+
 _CONTRACTOR_RX = re.compile(
     r"(?<!\w)(b2b|contractor|contract rate|freelanc\w*|self employed|zzp|"
     r"freiberuf\w*|autonomo|serbest calisan|day rate)"
@@ -123,6 +132,17 @@ def resolve(
             choice = _match_any(options, (currency,))
             if not choice and currency == "EUR":
                 choice = _match_any(options, ("Euro", "EUR - Euro"))
+            if not choice:
+                # The row's own code, however it is glued to the name
+                # (Manatal "EUREuro", "TRYTurkish Lira").
+                import re as _re
+                choice = next((
+                    str(option) for option in options
+                    if currency in _re.findall(r"(?<![A-Za-z])[A-Z]{3}(?![a-z])", str(option or ""))
+                ), None)
+            if not choice and currency in _CURRENCY_NAMES:
+                # A painted list that shows only names ("US Dollar").
+                choice = _match_any(options, (_CURRENCY_NAMES[currency],))
             if not choice:
                 return None
             return {

@@ -217,6 +217,13 @@ def _classify_intent(
         "salary basis", "gehaltsart", "lohnart", "zeitraum",
     }:
         return "SALARY_FREQUENCY"
+    # A BARE "Frequency" WHOSE ROWS ARE PAY PERIODS IS THE SALARY'S PERIOD
+    # (Manatal: Salary / Currency / Frequency under "What is your expected
+    # salary?"). A model picked "Monthly" beside an annual figure.
+    if own.strip(" :*.-") in {"frequency", "period", "per"} and options and sum(
+        1 for option in options if _PAY_PERIOD_RX.search(str(option or ""))
+    ) >= 2:
+        return "SALARY_FREQUENCY"
 
     # A LABEL THAT SAYS NOTHING LETS ITS ROWS SPEAK.
     #
@@ -1106,6 +1113,25 @@ def _currency_code_list(options) -> bool:
         1 for row in rows
         # "EUR 40,000 - 50,000" is a salary band, not a currency row.
         if not _re.search(r"\d", row) and len(row) <= 40
-        and any(code in _ISO_CURRENCIES for code in _re.findall(r"\b[A-Z]{3}\b", row))
+        # Manatal's rows read "TRYTurkish Lira": the code span touches the name.
+        and (
+            any(code in _ISO_CURRENCIES for code in _re.findall(r"(?<![A-Za-z])[A-Z]{3}(?![a-z])", row))
+            # ...and its painted list shows only the name ("Euro", "US Dollar").
+            or _CURRENCY_NAME_RX.search(row)
+        )
     )
     return hits >= 4 and hits >= 0.6 * len(rows)
+
+
+_CURRENCY_NAME_RX = re.compile(
+    r"\b(dollars?|euros?|pounds?|lira|lire|francs?|krona|kronor|krone|kroner|yen|yuan|renminbi"
+    r"|rupees?|rupiah|pesos?|real|reais|rand|zloty|forint|dirhams?|riyals?|rials?|dinars?|won"
+    r"|baht|ringgit|shekels?|koruna|leu|lei|lev|kuna|hryvnia|rubles?|roubles?|naira|birr|shilling)\b",
+    re.I,
+)
+
+
+_PAY_PERIOD_RX = re.compile(
+    r"\b(hourly|daily|weekly|bi-?weekly|monthly|yearly|annual(?:ly)?|per (?:hour|day|week|month|year|annum))\b",
+    re.I,
+)

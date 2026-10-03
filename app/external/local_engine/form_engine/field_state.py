@@ -475,6 +475,10 @@ class FieldStateMixin(FormEngineConstants):
                     const sibs=[...(node.parentElement?.querySelectorAll(rx)||[])];
                     const twin=prev?.matches?.(rx)?prev:(sibs.length===1?sibs[0]:null);
                     if(twin ? twin.getAttribute('aria-checked')==='true' : node.checked) push('Yes');
+                  }else if(role==='checkbox'||role==='switch'){
+                    // Radix draws the box as button[role=checkbox]; its state is
+                    // aria-checked/data-state, its value attribute is always "on".
+                    if(node.getAttribute('aria-checked')==='true'||node.getAttribute('data-state')==='checked') push('Yes');
                   }else if(kind==='combobox' || role==='combobox' || node.getAttribute?.('aria-haspopup')==='listbox'){
                     const ownedIds=clean(`${node.getAttribute?.('aria-controls')||''} ${node.getAttribute?.('aria-owns')||''}`).split(' ').filter(Boolean);
                     const roots=ownedIds.map(id=>document.getElementById(id)).filter(Boolean);
@@ -487,7 +491,9 @@ class FieldStateMixin(FormEngineConstants):
                         +'[aria-selected="true"],[data-selected="true"],'
                         +'[data-state="selected"],[data-state="checked"]'
                       );
-                      if(explicit){ roots.push(owner); break; }
+                      // A ticked consent box beside the picker is not its value
+                      // (Manatal: Currency read back as ['EUREuro', 'on']).
+                      if(explicit && !explicit.matches('[role="checkbox"],[role="switch"],input')){ roots.push(owner); break; }
                     }
                     // SELECT2/CHOSEN MIRROR A HIDDEN NATIVE <select>, AND THAT
                     // SELECT IS THE ANSWER. Michael Page's Anrede showed "Herr"
@@ -735,9 +741,11 @@ class FieldStateMixin(FormEngineConstants):
                         if not selected_values and current:
                             return self._value_matches_expected(field, current, expected)
                         return False
+                    # The carrier select may glue its code to the name the
+                    # widget paints (Manatal: option "EUREuro", button "Euro").
                     return self._value_matches_expected(
                         field, selected_values[0], expected
-                    )
+                    ) or bool(current) and self._value_matches_expected(field, current, expected)
                 evidence = selected_values or [current]
                 return any(
                     self._value_matches_expected(field, item, expected)
