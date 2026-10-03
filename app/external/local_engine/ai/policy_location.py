@@ -229,6 +229,9 @@ def resolve(
             return None
         if options:
             candidates = [value, city, role_location]
+            # A country list answers with the role's country ("Lisbon, Portugal" -> "Portugal").
+            if intent == "PREFERRED_LOCATION" and role_location and "," in role_location:
+                candidates.insert(1, role_location.split(",")[-1].strip())
             if city:
                 candidates.extend((f"{city}, Turkey", f"{city}, Türkiye"))
             direct = _match_any(options, tuple(x for x in candidates if x))

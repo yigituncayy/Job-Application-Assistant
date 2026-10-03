@@ -28,7 +28,9 @@ class DropdownMixin(FormEngineConstants):
         the typeahead spelling ladder; it has no editable query to type into.
         """
         meta = target.evaluate("e=>({tag:e.tagName,popup:e.getAttribute('aria-haspopup'),expanded:e.getAttribute('aria-expanded')})")
-        if meta.get("tag") != "BUTTON" or meta.get("popup") != "listbox":
+        # Teamtailor draws a single choice as aria-haspopup="menu" over
+        # role=menuitemradio rows (bridge351: "Immediately" never committed).
+        if meta.get("tag") != "BUTTON" or meta.get("popup") not in {"listbox", "menu"}:
             return None
         if self._button_flag_shows_turkiye(target, answer):
             return True
@@ -50,7 +52,7 @@ class DropdownMixin(FormEngineConstants):
         # query/virtualization path, including Workday's hierarchical prompts.
         if popup.locator('input:not([type="hidden"]):not([readonly]),[contenteditable="true"]').count():
             return None
-        options = popup.locator('[role="option"]:not([aria-disabled="true"])')
+        options = popup.locator('[role="option"]:not([aria-disabled="true"]),[role="menuitemradio"]:not([aria-disabled="true"])')
         rows = options.all_text_contents()
         choice = find_option(answer, rows)
         if choice is None:

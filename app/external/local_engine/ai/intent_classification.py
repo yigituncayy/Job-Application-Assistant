@@ -907,6 +907,12 @@ def _classify_intent(
         return "SALARY_EXPECTATION"
 
     if _contains_any(text, ("relocat", "relocation", "umzug")):
+        # "WHICH COUNTRY would you relocate to?" names a place, not a yes/no
+        # (bridge351: every model said "Portugal" and the yes/no firewall
+        # refused it five times).
+        if _contains_any(own, ("which country", "which countries", "which city", "which cities",
+                               "which location", "where would you", "what country", "what city")):
+            return "PREFERRED_LOCATION"
         return "WILLING_TO_RELOCATE"
 
     if _contains_any(text, (
