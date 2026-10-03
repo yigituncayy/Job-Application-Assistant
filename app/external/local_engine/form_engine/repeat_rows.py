@@ -162,6 +162,7 @@ _SECTION_WORDS: dict[str, tuple[str, ...]] = {
         "college", "degree", "abschluss", "grad", "ausbildung", "bildung", "education",
         "opleiding", "onderwijs", "educacion", "formation", "egitim", "universite",
         "field of study", "studienfach", "studiengang",
+        "training", "education center", "education centre", "formacao", "formacion",
     ),
     "language": _words(
         "language", "languages", "sprache", "sprachen", "taal", "talen", "idioma",
@@ -222,7 +223,8 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "school": _words(
             "institution", "school", "university", "universitat", "hochschule",
             "schule", "college", "einrichtung", "instelling", "universidad", "ecole",
-            "universite", "okul", "institute",
+            "universite", "okul", "institute", "center", "centre", "education center",
+            "centro", "centro de ensino",
         ),
         # The PROGRAMME a school taught: Dstny's "Name education" beside
         # "Name educational institution" got the school's name twice.
@@ -323,6 +325,10 @@ class RepeatRowsMixin(FormEngineConstants):
         ):
             return ""
         specific = _ROLE_WORDS.get(kind, {})
+        # A BARE "Name" IN AN EDUCATION ROW NAMES THE PROGRAMME. Bizneo's
+        # Training row ("Name", "Center") got the applicant's full name.
+        if kind == "education" and label in {"name", "nombre", "nome", "nom", "full name", "title"}:
+            return "programme"
         if kind == "language":
             for role in ("level", "language"):
                 if _has_word(label, specific[role]):
@@ -334,7 +340,11 @@ class RepeatRowsMixin(FormEngineConstants):
                 # "Current position" / "Current employer" are text boxes; read
                 # as is_current they got "No", and the employment guard wiped
                 # it again every round. Such a box is not a row field at all.
+                # Bizneo's "Current/Last role" names the job title: read
+                # on, the row's own vocabulary decides.
                 if role == "is_current" and str(field.kind or "") in {"text", "textarea"}:
+                    if kind == "work_experience" and _has_word(label, specific.get("job_title", ())):
+                        return "job_title"
                     return ""
                 return role
         # "Role description" describes duties, not the role's title. Match
@@ -688,12 +698,15 @@ _EDITOR_JS = r"""
       .filter(t => t && t.length <= 40 && !/\?/.test(t)
         && !/^(what|why|how|when|where|which|who|do|does|did|are|is|have|has|can|could|would|will|please|tell|describe|explain)\b/.test(t))
       .join(' | ');
-    if (controls.map(labelOf).some(t => /^((first|last|given|family|full|middle|preferred)( first)?\s*name|e-?mail|(mobile|cell|home|work)?\s*phone|mobile|password|vorname|nachname)\b/.test(t))) return null;
+    // TWO identity boxes make a personal block; one bare "Name" does not.
+    // Bizneo's Training row is "Name | Center | Date from | Date to" and the
+    // extractor calls its "Name" Full Name.
+    if (controls.map(labelOf).filter(t => /^((first|last|given|family|full|middle|preferred)( first)?\s*name|e-?mail|(mobile|cell|home|work)?\s*phone|mobile|password|vorname|nachname)\b/.test(t)).length >= 2) return null;
     // Paylocity's single Work History row alone holds 17 controls.
     if (controls.length > 24) return null;
     // A date widget alone ("Month | Year | Month | Year") names no record;
     // keep climbing until the box says whose row it is.
-    if (!/employer|company|arbeitgeber|firma|unternehmen|organi[sz]ation|werkgever|empresa|entreprise|job ?title|jobtitel|position|institution|school|university|college|degree|abschluss|hochschule|language|sprache|idioma|langue|taal/.test(named)) {
+    if (!/employer|company|arbeitgeber|firma|unternehmen|organi[sz]ation|werkgever|empresa|entreprise|job ?title|jobtitel|position|institution|school|university|college|degree|abschluss|hochschule|center|centre|centro|language|sprache|idioma|langue|taal/.test(named)) {
       // Climbing is only for a box of date PARTS (Oracle "Month | Year");
       // a box of ordinary questions is not a history editor. Paylocity's
       // "Available to Start" and salary "to" climbed into the block that
@@ -708,8 +721,9 @@ _EDITOR_JS = r"""
     for (let n = box, d = 0; n && d < 5 && !heading; d += 1, n = n.parentElement) {
       let prev = n.previousElementSibling;
       for (let hops = 0; prev && hops < 3 && !heading; hops += 1, prev = prev.previousElementSibling) {
-        const h = prev.matches?.('h1,h2,h3,h4,h5,legend,[role="heading"]')
-          ? prev : prev.querySelector?.('h1,h2,h3,h4,h5,[role="heading"]');
+        // Bizneo's heading is <div class="h1">Training</div>.
+        const H = 'h1,h2,h3,h4,h5,legend,[role="heading"],[class~="h1"],[class~="h2"],[class~="h3"]';
+        const h = prev.matches?.(H) ? prev : prev.querySelector?.(H);
         heading = clean(h?.innerText).slice(0, 120);
       }
     }

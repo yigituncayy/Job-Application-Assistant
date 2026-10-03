@@ -226,10 +226,10 @@ class FormEngineConstants:
             r"|career history|berufserfahrung|werkervaring|experiencia laboral"
             r"|experiencia profesional|experience professionnelle|esperienza lavorativa"
             r"|deneyim|is deneyimi|iş deneyimi",
-            r"education|school|degree|university|language|skill|certification|referen",
+            r"education|training|school|degree|university|language|skill|certification|referen",
         ),
         "education": (
-            r"education|school|university|degree|academic|ausbildung|bildung"
+            r"education|training|school|university|degree|academic|ausbildung|bildung"
             r"|opleiding|formacion|formacao|educacao|scolarite|istruzione|formazione",
             r"work experience|employment|work history|language|skill|certification|referen",
         ),
@@ -278,6 +278,21 @@ class FormEngineConstants:
             }
             let node=button.parentElement;
             for(let depth=0;node&&depth<8;depth++,node=node.parentElement){
+              // THE HEADING CAN BE THE BOX'S PREVIOUS SIBLING. Bizneo draws
+              // <div class="h1">Work experience</div><div class="mb-6">
+              // <template/>...<button>Add</button></div>: nothing inside the
+              // box names it, and the climb reached the whole form.
+              const prev=node.previousElementSibling;
+              if(prev && !prev.querySelector?.('input,select,textarea,button')){
+                const prevText=norm(clean(prev.innerText||prev.textContent||'').slice(0,80));
+                if(prevText && prevText.length<=80){
+                  if(wantedRx.test(prevText) && !forbiddenRx.test(prevText)){
+                    button.setAttribute('data-eaa-repeat-add',section);
+                    return true;
+                  }
+                  if(forbiddenRx.test(prevText)) break;
+                }
+              }
               const headings=clean([...(node.querySelectorAll?.(
                 'h1,h2,h3,h4,h5,h6,legend,[class*="heading" i],[class*="section-title" i],[class*="title" i]'
               )||[])].slice(0,6).map(el=>el.innerText||el.textContent||'').join(' '));
@@ -449,7 +464,8 @@ class FormEngineConstants:
     #: rows -- "No options", "Keine Ergebnisse" -- are the answer).
     _DROPDOWN_PENDING_ROW_RX = re.compile(
         r"^(loading|searching|please wait|working|type to search|start typing|"
-        r"aranyor|araniyor|yukleniyor|laden|suche|chargement|cargando|caricamento)\b",
+        r"aranyor|araniyor|yukleniyor|laden|suche|chargement|cargando|caricamento|"
+        r"please enter \d+|enter \d+ or more|type \d+ or more|(?:enter|type) at least \d+)\b",
         re.I,
     )
     #: How long an own-popup "no results" must hold before the wait ends.
@@ -471,7 +487,10 @@ class FormEngineConstants:
         r"no items?|no data|keine (?:eintrage|einträge|ergebnisse)|"
         r"no matches?|nothing found|type to search|start typing|"
         r"aranyor|araniyor|yukleniyor|sonuc yok|sonuclar yok|"
-        r"laden|suche|chargement|cargando|caricamento)\b",
+        r"laden|suche|chargement|cargando|caricamento|"
+        # select2's own prompt: "Please enter 3 or more characters".
+        r"please enter \d+|enter \d+ or more|type \d+ or more|"
+        r"(?:enter|type) at least \d+|input too short)\b",
         re.I,
     )
 
