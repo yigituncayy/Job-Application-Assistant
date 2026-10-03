@@ -693,6 +693,15 @@ class FieldStateMixin(FormEngineConstants):
             return self._file_evidence_present(field, expected)
         if field.kind in {"select", "combobox"} and getattr(field, "multiple", False):
             return self._multi_select_matches(field, expected)
+        # A country button drawn as a flag alone has no value to read (Tally:
+        # <img alt="TR flag">); the flag is the committed state.
+        if field.kind in {"select", "combobox"} and hasattr(self, "_button_flag_shows_turkiye"):
+            try:
+                flag_target = self.field_locator(field.key)
+                if flag_target.count() and self._button_flag_shows_turkiye(flag_target, expected):
+                    return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_live_field_matches.flag")
 
         def state_matches(state: dict) -> bool:
             if not state:
