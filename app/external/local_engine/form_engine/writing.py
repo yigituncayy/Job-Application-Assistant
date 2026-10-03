@@ -521,7 +521,24 @@ class FieldWriterMixin(FormEngineConstants):
             if field.kind == "combobox":
                 self._fill_combobox(target, field, answer)
             else:
-                target.select_option(label=find_option(answer, list(field.options or [])) or answer)
+                row = find_option(answer, list(field.options or [])) or answer
+                # A HIDDEN <select> IS WRITTEN BY VALUE. OTYS paints Date of
+                # birth as div.select over a hidden select; select_option waited
+                # 8 s for visibility on Month and Year and gave up.
+                try:
+                    hidden = not target.is_visible(timeout=200)
+                except Exception:  # noqa: BLE001
+                    hidden = False
+                if hidden:
+                    target.evaluate(r'''(el, labels) => {
+              const want = labels.map(v => String(v).replace(/\s+/g, ' ').trim().toLowerCase());
+              for (const o of el.options) o.selected = want.includes(String(o.text).replace(/\s+/g, ' ').trim().toLowerCase());
+              el.dispatchEvent(new Event('input', {bubbles: true}));
+              el.dispatchEvent(new Event('change', {bubbles: true}));
+              return [...el.selectedOptions].map(o => o.text);
+            }''', [row])
+                else:
+                    target.select_option(label=row)
             self.page.wait_for_timeout(150)
             # Changing the month redraws the calendar: jQuery UI replaces the
             # very select it was changed through.
