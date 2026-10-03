@@ -25,9 +25,54 @@ def _clean(value: str) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
+# Advert furniture a person never writes in a letter: gender markers, work
+# mode, LinkedIn badges, locations tacked on after a separator.
+_GENDER_TAG = re.compile(
+    r"\(\s*(?:all\s+genders?|[mwfdxnh](?:\s*/\s*[mwfdxnh*]){1,3}|[mwfdxnh]\s*\*\s*[mwfdxnh]?|gn|w/m/d|m/w/d)\s*\)"
+    r"|\b(?:[mwfdx]\s*/\s*){2}[mwfdx]\b|\ball\s+genders?\b",
+    re.I,
+)
+_MODE_TAG = re.compile(
+    r"\(\s*(?:verified job|hybrid|remote|on-?site|onsite|full[- ]?time|part[- ]?time|permanent|contract)\s*\)",
+    re.I,
+)
+_TAIL = re.compile(
+    r"\s*(?:[|–—]|\s-\s)\s*(?:remote|hybrid|on-?site|onsite|[A-ZÀ-Ý][\w .'-]{1,40}(?:\(hybrid\)|\(remote\))?)\s*$"
+)
+
+
+def role_title(title: str) -> str:
+    """The job's name as a person would write it in a letter.
+
+    AIXTRON's letter opened "...the Junior IT Infrastructure Engineer (all
+    genders) – Delivery and Projects position"; an advert's gender marker and
+    location suffix are the board's, not the applicant's words.
+    """
+    text = _clean(title)
+    text = _GENDER_TAG.sub(" ", text)
+    text = _MODE_TAG.sub(" ", text)
+    # Brackets in an advert title hold a place, a stack or a code -- "(Oeiras)",
+    # "(Windows, Active Directory & VMware)", "(SRE)" -- never the job's name.
+    text = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", " ", text)
+    text = re.sub(r"(?i)\s*/\s*(?:hybrid|remote|on-?site)\b", " ", text)
+    text = _clean(text)
+    # "| Lisboa" is always the board's suffix (place or company).
+    text = text.split(" | ")[0].split("|")[0]
+    # "- Remote" / "– Munich": a work mode or ONE place word after a dash.
+    # "– Delivery and Projects" and "– Security Focus" are the job itself.
+    tail = re.search(r"\s[–—-]\s([^–—]+)$", text)
+    if tail:
+        part = tail.group(1).strip()
+        if re.fullmatch(r"(?i)remote|hybrid|on-?site|onsite|home ?office", part) or re.fullmatch(
+            r"[A-ZÀ-Ý][\wÀ-ÿ'.]+", part
+        ) and not re.search(r"(?i)engineer|admin|support|operations|security|infrastructure|cloud|network", part):
+            text = text[: tail.start()]
+    return _clean(text.strip(" -–—|,/"))
+
+
 def compose_letter(*, company: str, title: str, template: str) -> str:
     """Keep the selected category's prose, personalise its opening only."""
-    company, title = _clean(company), _clean(title)
+    company, title = _clean(company), role_title(title)
     if not title or not template.strip():
         return ""
     paragraphs = template.split("\n\n")
