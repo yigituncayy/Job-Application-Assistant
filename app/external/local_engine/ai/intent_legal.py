@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from .intent_history import (
     _FORMER_EMPLOYEE_MARKERS,
+    asks_former_employee,
     refers_to_prior_employment,
 )
 from .intent_profile import (
@@ -778,7 +779,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "CURRENT_TARGET_EMPLOYEE"
     if refers_to_prior_employment(own):
         return "FORMER_EMPLOYEE_DETAIL"
-    if has(*_FORMER_EMPLOYEE_MARKERS):
+    if asks_former_employee(own):
         return "FORMER_EMPLOYEE"
     if has("country where you currently reside", "country do you currently reside", "country of residence", "residence country", "currently based in which country", "current country", "woonland", "land van verblijf"):
         return "RESIDENCE_COUNTRY"

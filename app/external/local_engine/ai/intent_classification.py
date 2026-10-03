@@ -13,6 +13,7 @@ _LEGAL_AGE_RX = re.compile(
 )
 from .intent_history import (
     _FORMER_EMPLOYEE_MARKERS,
+    asks_former_employee,
     _education_history_intent,
     _work_history_intent,
 )
@@ -827,7 +828,7 @@ def _classify_intent(
     )):
         return "CURRENT_TARGET_EMPLOYEE"
 
-    if _contains_any(text, _FORMER_EMPLOYEE_MARKERS):
+    if asks_former_employee(text):
         return "FORMER_EMPLOYEE"
 
     if _contains_any(text, (
