@@ -55,6 +55,26 @@ _FORMER_EMPLOYEE_MARKERS: tuple[str, ...] = (
 )
 
 
+def asks_former_employee(text: str) -> bool:
+    """A former-employee question names THIS employer, not a kind of work.
+
+    "Have you previously worked in a similar industry or role?" (Jobvite,
+    iSoftStone) matched "have you previously worked" and was answered No:
+    an experience question read as a rehire question.
+    """
+    from .semantic_base import _contains_any
+
+    if not _contains_any(text, _FORMER_EMPLOYEE_MARKERS):
+        return False
+    names_employer = re.search(
+        r"\b(us|our|here|this (?:company|organi[sz]ation|employer|firm)|the company|rehire|boomerang)\b", text
+    )
+    names_kind = re.search(
+        r"\b(similar|same|comparable|related|such|industry|sector|field|environment|role|position|capacity|type of)\b", text
+    )
+    return bool(names_employer or not names_kind)
+
+
 _COMPANY_SUFFIXES: tuple[str, ...] = (
     "inc", "incorporated", "llc", "ltd", "limited", "plc", "corp",
     "corporation", "co", "company", "gmbh", "ag", "kg", "mbh", "bv", "nv",
