@@ -2321,7 +2321,7 @@ class LocalFallbackProcessor:
             "lehrstelle",
         )
         location_norm = " ".join(str(row["location"] or "").casefold().split())
-        if any(marker in location_norm for marker in ("greece", "yunanistan", "ελλάδα", "bulgaria", "bulgaristan", "българия")):
+        if any(marker in location_norm for marker in ("greece", "yunanistan", "ελλάδα", "athens", "athina", "attica", "attiki", "marousi", "maroussi", "piraeus", "thessaloniki", "patras", "heraklion", "chalandri", "kifisia", "glyfada", "bulgaria", "bulgaristan", "българия", "sofia", "plovdiv", "varna", "burgas")):
             self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"skipped location: {row['location']}")
             print(f"Local ilan atlandı: {row['location']} başvuruları kullanıcı tercihiyle kapalı.")
             return False

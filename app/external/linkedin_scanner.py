@@ -904,13 +904,18 @@ class ExternalLinkedInScanner:
             return False
         configured = self.external_cfg.get("skip_locations", ["Greece", "Bulgaria"])
         aliases = {
-            "greece": ("greece", "greek", "yunanistan", "ellada", "ελλάδα"),
-            "bulgaria": ("bulgaria", "bulgarian", "bulgaristan", "българия"),
+            # The card often names only the city ("Marousi (Hybrid)", IKnowHealth).
+            "greece": ("greece", "greek", "yunanistan", "ellada", "ελλάδα", "athens", "athina", "attica",
+                       "attiki", "marousi", "maroussi", "piraeus", "thessaloniki", "patras", "heraklion",
+                       "iraklio", "larissa", "chalandri", "halandri", "kifisia", "glyfada", "kallithea",
+                       "peristeri", "nea smyrni", "volos", "ioannina", "αθήνα", "θεσσαλονίκη"),
+            "bulgaria": ("bulgaria", "bulgarian", "bulgaristan", "българия", "sofia", "plovdiv", "varna",
+                         "burgas", "ruse", "stara zagora", "софия"),
         }
         for item in configured or []:
             key = str(item or "").casefold().strip()
             tokens = aliases.get(key, (key,))
-            if any(token and token in value for token in tokens):
+            if any(token and re.search(rf"(?<![^\W\d_]){re.escape(token)}(?![^\W\d_])", value) for token in tokens):
                 return True
         return False
 
