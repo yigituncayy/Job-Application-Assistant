@@ -632,8 +632,24 @@
                     if (named && named.length <= 80) return named;
                   }
                 }
-                if (node.id) {
-                  const direct = document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`);
+                // A DATE PICKER'S PAINTED BOX HAS NO ID. flatpickr turns the
+                // original <input id> into type=hidden and inserts the visible
+                // altInput after it; label[for] names the hidden twin. Dstny's
+                // "To" box was read as "From (max)".
+                const labelledId = node.id
+                  || (!node.id && node.previousElementSibling?.matches?.('input[type="hidden"][id]')
+                      ? node.previousElementSibling.id : '');
+                if (labelledId) {
+                  // TWO LABELS MAY NAME ONE ID: Dstny heads each experience card
+                  // with <label for=company>Experience #1</label> above the real
+                  // "Company" label. The one nearest the control names it.
+                  const all = [...document.querySelectorAll(`label[for="${(window.__eaaEsc||CSS.escape)(labelledId)}"]`)];
+                  const reach = lab => {
+                    let d = 0;
+                    for (let n = node.parentElement; n; n = n.parentElement, d++) if (n.contains(lab)) return d;
+                    return 99;
+                  };
+                  const direct = all.length > 1 ? all.sort((a, b) => reach(a) - reach(b))[0] : all[0];
                   const directOwn = Boolean(direct) && ownedControlCount(direct) === 0;
                   if (direct && usableLabelText(labelOwnText(direct), directOwn)) return usableLabelText(labelOwnText(direct), directOwn);
                 }
