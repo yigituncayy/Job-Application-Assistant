@@ -50,7 +50,7 @@ class ATSAdapter(ABC):
         r"thank you for applying|application submitted|application received|"
         r"successfully applied|your application has been sent|we have received your application|"
         r"vielen dank (?:fur|für) ihre bewerbung|bewerbung (?:wurde )?(?:erfolgreich )?(?:gesendet|eingereicht)|"
-        r"ihre bewerbung ist eingegangen|candidatura (?:inviata|ricevuta)|grazie per (?:la )?candidatura|"
+        r"ihre bewerbung ist eingegangen|(?:deine|ihre) (?:kurz)?bewerbung erhalten|wir haben (?:deine|ihre) (?:kurz)?bewerbung|candidatura (?:inviata|ricevuta)|grazie per (?:la )?candidatura|"
         r"candidature (?:envoyee|envoyée|recue|reçue)|merci pour votre candidature|"
         r"sollicitatie (?:verzonden|ontvangen)|bedankt voor (?:uw|je) sollicitatie|"
         r"solicitud (?:enviada|recibida)|gracias por (?:tu|su) solicitud|"

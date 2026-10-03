@@ -101,6 +101,8 @@ SUBMIT_WORDS: tuple[str, ...] = (
     "submit my cv", "submit my resume", "submit application form",
     # German
     "absenden", "einreichen", "bewerbung absenden", "bewerbung einreichen",
+    "anfrage senden", "anfrage absenden", "jetzt senden", "daten senden",
+    "kurzbewerbung senden", "kurzbewerbung absenden",
     "bewerbung senden", "bewerbung abschicken", "abschicken", "fertigstellen",
     "jetzt absenden", "bestätigen & bewerben", "bestätigen und bewerben",
     # HeyJobs ends its last step in "Abschließen"; unknown, the run reported
