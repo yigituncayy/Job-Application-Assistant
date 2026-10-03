@@ -864,4 +864,14 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "CURRENT_LOCATION"
     if own in {"location", "office location"}:
         return "LOCATION"
+    # A LONG START QUESTION IS STILL A START QUESTION. AIXTRON (softgarden):
+    # "When is your earliest possible starting date?" never reached the
+    # availability rule (labels over 24 chars are read from the label alone)
+    # and the model wrote 01/06/2024, a date already past.
+    if has("when can you start", "start date", "starting date", "start day", "earliest start",
+           "earliest possible", "available to start", "availability to start", "date available",
+           "joining date", "date of joining", "eintrittstermin", "fruhestmoglich",
+           "beginndatum", "date de debut", "fecha de inicio", "data di inizio") and not has(
+           "employment", "employer", "company", "previous", "worked", "position held", "degree", "study"):
+        return "START_AVAILABILITY"
     return "UNKNOWN"

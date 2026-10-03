@@ -101,6 +101,12 @@ _EXPLICIT_RULES = tuple(
         + r"(?:tuo\s+paese|tua\s+regione|tua\s+zona|tua\s+posizione)",
         # Felemenkçe
         r"niet\s+beschikbaar" + _GAP + r"(?:jouw|uw)\s+(?:land|regio|locatie)",
+        # A KNOCKOUT QUESTION CLOSES THE FORM. Teamtailor (bridge351): "Are
+        # you currently located in Portugal?" -> No, then "You have to meet
+        # these requirements to be able to apply"; the consent box went dead
+        # and the run looped on it. The truthful answer ends the application.
+        r"\byou\s+(?:have|need)\s+to\s+meet\s+(?:these|the|all\s+(?:the\s+)?)?\s*requirements?\s+to\s+(?:be\s+able\s+to\s+)?apply\b",
+        r"\byou\s+do\s+not\s+meet\s+(?:the|these|our)\s+(?:minimum\s+|basic\s+)?requirements?\b",
     )
 )
 

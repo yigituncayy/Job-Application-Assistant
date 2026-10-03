@@ -260,6 +260,17 @@ class GenericAdapter(ATSAdapter):
                 reason="session_exit", target=wanted[:120], level="WARNING",
             )
             return None
+        # A WAY BACK IS NOT THE WAY IN. Cellusys: target='Back to Careers' left
+        # the posting for the careers page, whose newsletter box ("Join the
+        # conversation") then looked like the form to send.
+        from ..action_words import back_alternation
+
+        if re.match(rf"^\s*(?:{back_alternation()})\b", wanted, re.I) and not re.search(
+            r"\b(application|applying|form|bewerbung|formulario|candidatura)\b", wanted, re.I
+        ):
+            print(f"      [SUPERVISOR] hedef reddedildi (geri dönüş): {wanted[:60]}")
+            obs.event("supervisor.target_refused", reason="back_navigation", target=wanted[:120])
+            return None
         account_wall = is_account_action(wanted) and self._page_is_account_wall()
         if is_decoy(wanted) and not account_wall:
             print(f"      [SUPERVISOR] hedef reddedildi (çıkmaz yol): {wanted[:60]}")

@@ -35,6 +35,10 @@ def execute(run: Any) -> PhaseResult:
     fill_ms = int((time.perf_counter()-_fill_t0)*1000)
     if fill_ms >= 250 or run.starter_clicked:
         print(f"[PERF] ordered field fill: {fill_ms}ms filled={filled}")
+    # A truthful answer can close the form ("You have to meet these
+    # requirements to be able to apply"); stop here instead of fighting the
+    # disabled controls it leaves behind.
+    adapter.check_location_blocked()
 
     # V92: fill_visible_form() is the sole ordered writer.  The former
     # broad deterministic preflight repeated six independent rescue
