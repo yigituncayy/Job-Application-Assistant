@@ -153,7 +153,7 @@ _SECTION_WORDS: dict[str, tuple[str, ...]] = {
     "work_experience": _words(
         "employer", "company", "arbeitgeber", "firma", "unternehmen", "organisation",
         "organization", "werkgever", "bedrijf", "empresa", "entreprise", "employeur",
-        "azienda", "isveren", "sirket", "job title", "position", "work experience",
+        "azienda", "isveren", "sirket", "job title", "jobtitle", "position", "work experience",
         "employment", "work history", "berufserfahrung", "anstellung", "beschaftigung",
         "werkervaring", "experiencia laboral", "experience professionnelle", "is deneyimi",
     ),
@@ -206,7 +206,7 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "job_title": _words(
             "position", "job title", "title", "role", "rolle", "funktion", "titel",
             "stelle", "berufsbezeichnung", "functie", "puesto", "cargo", "poste",
-            "pozisyon", "unvan", "jobtitel",
+            "pozisyon", "unvan", "jobtitel", "jobtitle", "job name",
         ),
     },
     "education": {
@@ -223,6 +223,12 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
             "institution", "school", "university", "universitat", "hochschule",
             "schule", "college", "einrichtung", "instelling", "universidad", "ecole",
             "universite", "okul", "institute",
+        ),
+        # The PROGRAMME a school taught: Dstny's "Name education" beside
+        # "Name educational institution" got the school's name twice.
+        "programme": _words(
+            "name education", "education name", "name of education", "programme",
+            "program", "course of study", "course", "opleiding", "studie", "studies",
         ),
     },
     "language": {
@@ -590,6 +596,10 @@ class RepeatRowsMixin(FormEngineConstants):
         value = str(record.get(source) or "").strip()
         if role == "major" and not value:
             value = str(record.get("field") or "").strip()
+        if role == "programme" and not value:
+            degree = str(record.get("degree") or "").strip()
+            subject = str(record.get("major") or record.get("field") or "").strip()
+            value = f"{degree} in {subject}" if degree and subject else (subject or degree)
         if role == "country" and value:
             value = value.split(",")[-1].strip()
             # The record says "Türkiye", the list says "Turkey": typed as-is the
@@ -683,7 +693,7 @@ _EDITOR_JS = r"""
     if (controls.length > 24) return null;
     // A date widget alone ("Month | Year | Month | Year") names no record;
     // keep climbing until the box says whose row it is.
-    if (!/employer|company|arbeitgeber|firma|unternehmen|organi[sz]ation|werkgever|empresa|entreprise|job title|position|institution|school|university|college|degree|abschluss|hochschule|language|sprache|idioma|langue|taal/.test(named)) {
+    if (!/employer|company|arbeitgeber|firma|unternehmen|organi[sz]ation|werkgever|empresa|entreprise|job ?title|jobtitel|position|institution|school|university|college|degree|abschluss|hochschule|language|sprache|idioma|langue|taal/.test(named)) {
       // Climbing is only for a box of date PARTS (Oracle "Month | Year");
       // a box of ordinary questions is not a history editor. Paylocity's
       // "Available to Start" and salary "to" climbed into the block that

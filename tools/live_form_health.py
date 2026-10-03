@@ -50,6 +50,10 @@ def main() -> None:
     )
     parser.add_argument("--docs", action="store_true",
                         help="Only run the documents-first pass (CV, cover letter, photo).")
+    parser.add_argument("--history", action="store_true",
+                        help="After --fill, open history rows (Add work experience/education) and fill them, like the fill phase does.")
+    parser.add_argument("--rows", action="store_true",
+                        help="Print how each field maps to experience/education/language rows.")
     parser.add_argument("--gate", action="store_true",
                         help="Only run the read-only submit gate on the page as it is.")
     parser.add_argument("--profile", action="store_true",
@@ -255,6 +259,18 @@ def main() -> None:
                     _t = time.perf_counter()
                     print("[RESUME-PROBE]", form.try_resume_upload_via_button(), f"{time.perf_counter() - _t:.2f}s", flush=True)
                 print("[DOCS]", form.documents_first_pass(), flush=True)
+            if args.rows:
+                fields = form.extract_fields()
+                row_map = form._repeat_row_map()
+                print("[ROWS-MAP]", json.dumps(row_map, ensure_ascii=False)[:3000], flush=True)
+                for f in fields:
+                    info = row_map.get(str(f.key)) or form._editor_info(f)
+                    kind = form._repeat_section_kind(info) if info else ""
+                    role = form._repeat_field_role(kind, f) if kind else ""
+                    print(f"[ROW] {f.key} {f.kind} {str(f.label)[:50]!r} kind={kind!r} role={role!r} "
+                          f"info={json.dumps(info, ensure_ascii=False)[:300] if info else None}", flush=True)
+                print("[ROWS-SHOWN] work", form._repeat_rows_shown("work_experience"),
+                      "edu", form._repeat_rows_shown("education"), flush=True)
             if args.gate:
                 form.extract_fields()
                 print("[GATE]", form.hard_required_dom_issues(), flush=True)
@@ -272,6 +288,15 @@ def main() -> None:
                 print("[FILL]", filled_count, flush=True)
                 capture("after")
                 print("[LIVE-REQUIRED]", form.hard_required_dom_issues(), flush=True)
+                if args.history:
+                    for round_no in range(10):
+                        if not form.handle_structured_history():
+                            print(f"[HISTORY] done after {round_no} rows", flush=True)
+                            break
+                        print(f"[HISTORY] row opened ({round_no + 1}); filling", flush=True)
+                        print("[FILL]", form.fill_visible_form(), flush=True)
+                    capture("after_history")
+                    print("[LIVE-REQUIRED]", form.hard_required_dom_issues(), flush=True)
             if args.run or args.watch:
                 result = adapter.run()
                 print(f"[RESULT] {result.status}: {result.message}", flush=True)

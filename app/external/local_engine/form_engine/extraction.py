@@ -909,6 +909,10 @@ class FieldExtractionMixin(FormEngineConstants):
                 continue
             if field.kind != prev.kind or abs(float(field.top or 0) - float(prev.top or 0)) > 30:
                 continue
+            # A date "To" beside "From" is the END date, its own role in a
+            # history row: Dstny's became "From (max)" and got the start date.
+            if field.kind == "date":
+                continue
             base = re.sub(r"\s*\((?:min|minimum)\)\s*$", "", str(prev.label or "")).strip()
             if base and normalize_text(base) not in connectors:
                 out[index] = replace(field, label=f"{base} (max)")
@@ -1559,6 +1563,13 @@ class FieldExtractionMixin(FormEngineConstants):
     @staticmethod
     def _clean_label(value: str) -> str:
         value = re.sub(r"\s+", " ", value or "").strip()
+        # "(not required)" is a whole marker; the rule below took only
+        # "required)" and left Dstny's "Motivation (not".
+        value = re.sub(
+            r"\s*[(\[]\s*(?:not required|not mandatory|optional|optionnel|facultatif|"
+            r"freiwillig|optioneel|opcional|opzionale)\s*[)\]]\s*$",
+            "", value, flags=re.I,
+        )
         value = re.sub(
             r"\s*(?:\(|\[)?(?:required|pflichtfeld|erforderlich|obligatoire|"
             r"obbligatorio|obligatorio|verplicht|obligatorisk|pakollinen|"

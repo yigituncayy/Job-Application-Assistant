@@ -899,7 +899,7 @@ def _classify_intent(
         "rate of pay", "desired rate", "expected rate", "wage", "wages", "minimum pay",
         "remuneration", "how much do you expect", "how much would you like to earn",
         "gehaltsvorstellung", "gehaltswunsch", "wunschgehalt",
-    )):
+    )) and _salary_owns_label(own):
         return "SALARY_EXPECTATION"
 
     if _contains_any(text, ("relocat", "relocation", "umzug")):
@@ -1100,6 +1100,32 @@ _ISO_CURRENCIES = frozenset({
     "PHP", "PLN", "RON", "RSD", "RUB", "SAR", "SEK", "SGD", "THB", "TRY", "TWD",
     "UAH", "USD", "VND", "ZAR",
 })
+
+
+_LABEL_FILLER = {
+    "", "amount", "value", "expected", "expectation", "expectations", "gross", "net",
+    "annual", "annually", "yearly", "monthly", "per", "year", "month", "hour", "eur",
+    "usd", "gbp", "chf", "number", "answer", "your", "minimum", "maximum", "min", "max",
+    "from", "to", "in", "the", "a", "required", "optional", "please", "specify", "enter",
+}
+
+
+def _salary_owns_label(own: str) -> bool:
+    """Salary words in the CONTEXT decide only for a label that names nothing.
+
+    Dstny's "Motivation (not required)" textarea shared a fieldset with "What
+    are your salary expectations"; read with its context it became a salary
+    question and got 25000. A label that names its own topic keeps it.
+    """
+    words = [w for w in __import__("re").split(r"[^a-z0-9]+", str(own or "").lower()) if w]
+    if not words:
+        return True
+    salary_rx = __import__("re").compile(
+        r"salar|compens|pay|wage|remunerat|gehalt|lohn|earn|rate|loon|salaire|sueldo|stipend|ucret|maas"
+    )
+    if any(salary_rx.search(w) for w in words):
+        return True
+    return all(w in _LABEL_FILLER or w.isdigit() for w in words)
 
 
 def _currency_code_list(options) -> bool:

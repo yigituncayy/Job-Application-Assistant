@@ -571,6 +571,8 @@ class ValidationMixin(FormEngineConstants):
                           || wrapper?.innerText
                           || ''
                         );
+                        // "(not required)" says the opposite of "required" (Dstny).
+                        if(/\b(not required|not mandatory|optional|nicht erforderlich|niet verplicht|facultatif|opcional|facoltativo)\b/i.test(localLabel || text)) return false;
                         if(/\*/.test(localLabel) || /\brequired\b/i.test(localLabel)) return true;
                         // Keep this gate consistent with extract_fields.requiredFor:
                         // a visual red star/Required marker in a SINGLE-control
