@@ -184,6 +184,9 @@ class GenericAdapter(ATSAdapter):
         the only useful question is what the page DID offer, and this is the
         record of it.
         """
+        listed = self._listing_card_starter()
+        if listed is not None:
+            return listed
         locator, label, scan = probe_application_starter(self.page)
         refused = [row for row in scan if row["refused"]][:4]
         for row in refused:
