@@ -70,11 +70,80 @@ def role_title(title: str) -> str:
     return _clean(text.strip(" -–—|,/"))
 
 
-def compose_letter(*, company: str, title: str, template: str) -> str:
-    """Keep the selected category's prose, personalise its opening only."""
+#: Tools the applicant has really used; named back to the employer only when
+#: the advert asks for them too.
+_STACK = (
+    "Active Directory", "Microsoft 365", "Azure", "AWS", "Google Cloud", "VMware", "Proxmox",
+    "Terraform", "Ansible", "Linux", "Windows Server", "PowerShell", "Zabbix", "ELK",
+    "OpenSearch", "SharePoint", "Cloud-Init", "firewalls", "VPN", "backups",
+)
+_STACK_RX = {
+    "Google Cloud": r"\b(?:google cloud|gcp)\b", "ELK": r"\b(?:elk|elastic(?:search)?|kibana)\b",
+    "firewalls": r"\bfirewall", "backups": r"\bbackup", "VPN": r"\bvpns?\b",
+    "Windows Server": r"\bwindows server", "Microsoft 365": r"\b(?:microsoft|office) 365\b|\bm365\b",
+}
+_COUNTRY_NAMES = {
+    "netherlands": "the Netherlands", "united kingdom": "the UK", "united states": "the US",
+    "czechia": "Czechia", "united arab emirates": "the UAE",
+}
+
+
+def _stack_sentence(description: str) -> str:
+    """One sentence naming the advert's tools that the applicant also used."""
+    text = str(description or "")
+    found: list[tuple[int, str]] = []
+    for name in _STACK:
+        match = re.search(_STACK_RX.get(name, rf"\b{re.escape(name)}\b"), text, re.I)
+        if match:
+            found.append((match.start(), name))
+    names = [name for _at, name in sorted(found)][:3]
+    if len(names) < 2:
+        return ""
+    joined = ", ".join(names[:-1]) + " and " + names[-1]
+    return f" The work you describe with {joined} is close to what I have done day to day."
+
+
+def _relocation_sentence(location: str) -> str:
+    from .country_pay import country_of
+
+    country = country_of(str(location or ""))
+    if country in {"turkiye", "turkey"}:
+        return "I am based in İstanbul and can start immediately."
+    if country:
+        shown = _COUNTRY_NAMES.get(country, country.title())
+        return (
+            f"I am ready to relocate to {shown} and can start immediately; "
+            "I would need employer support for the work permit."
+        )
+    return (
+        "I am ready to relocate and can start immediately; "
+        "I would need employer support for the work permit."
+    )
+
+
+def _opening(company: str, role: str) -> str:
+    article = "an" if re.match(r"(?i)[aeiou]|it\b|sre\b|ict\b", role) else "a"
+    if company:
+        return f"I would like to join {company} as {article} {role}."
+    return f"I would like to apply for the {role} role."
+
+
+def compose_letter(*, company: str, title: str, template: str, description: str = "", location: str = "") -> str:
+    """Fill the selected category's letter for this job.
+
+    Templates carrying {{OPENING}} / {{STACK}} / {{RELOCATION}} are filled in
+    full (role, company, the advert's tools the applicant also used, the job's
+    country). An older template keeps its prose and gets its opening swapped.
+    """
     company, title = _clean(company), role_title(title)
     if not title or not template.strip():
         return ""
+    if "{{OPENING}}" in template:
+        return (
+            template.replace("{{OPENING}}", _opening(company, title))
+            .replace("{{STACK}}", _stack_sentence(description))
+            .replace("{{RELOCATION}}", _relocation_sentence(location))
+        )
     paragraphs = template.split("\n\n")
     target = f"the {title} position" + (f" at {company}" if company else "")
     opening = f"I am interested in {target}."
@@ -113,7 +182,7 @@ def _write_docx(text: str, path: Path) -> None:
         archive.writestr('word/document.xml', document)
 
 
-def prepare_letter(*, root: Path, company: str, title: str, description: str, template_path: Path | None = None) -> JobLetter | None:
+def prepare_letter(*, root: Path, company: str, title: str, description: str, template_path: Path | None = None, location: str = "") -> JobLetter | None:
     from .external.local_engine.cover_letter import CoverLetterSelector, extract_docx_text
 
     if template_path is None:
@@ -121,7 +190,7 @@ def prepare_letter(*, root: Path, company: str, title: str, description: str, te
             search_paths=[root / "assets" / "cover_letters"], files=FILES,
         ).choose(title=title, description=description).path
     template = extract_docx_text(template_path) if template_path else ""
-    text = compose_letter(company=company, title=title, template=template)
+    text = compose_letter(company=company, title=title, template=template, description=description, location=location)
     if not text:
         return None
     digest = hashlib.sha256(json.dumps([company, title, description, text], ensure_ascii=False).encode()).hexdigest()[:20]
@@ -133,7 +202,7 @@ def prepare_letter(*, root: Path, company: str, title: str, description: str, te
         _write_docx(text, result.docx)
     if not result.pdf.exists():
         from .external.local_engine.pdf_writer import text_to_pdf
-        text_to_pdf(text, result.pdf, title=f"{title} - {company}")
+        text_to_pdf(text, result.pdf, title=f"{role_title(title)} - {company}".strip(" -"))
     if not result.text_path.exists():
         result.text_path.write_text(text, encoding='utf-8')
     return result

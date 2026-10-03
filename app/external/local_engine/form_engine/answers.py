@@ -90,6 +90,7 @@ class AnswerSelectionMixin(FormEngineConstants):
                 company=self.job.company,
                 title=self.job.title,
                 description=self.job.description,
+                location=getattr(self.job, "location", ""),
             )
 
         # V63 semantic firewall: boring profile facts never go through learned

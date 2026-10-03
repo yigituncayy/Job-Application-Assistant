@@ -3447,6 +3447,7 @@ class LinkedInApplyBot:
             root=Path(__file__).resolve().parents[1],
             company=job.company, title=job.title,
             description=self._job_description(job.job_id),
+            location=str(getattr(job, "location", "") or ""),
         )
         return letter.docx if letter else None
 

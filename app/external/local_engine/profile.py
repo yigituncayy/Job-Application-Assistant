@@ -132,7 +132,7 @@ class ProfileStore:
                     rule = "turkish_description"
             except Exception as _obs_exc:  # noqa: BLE001 - never block on the detector
                 obs.swallowed(_obs_exc, "files_for_job")
-        letter = self.job_cover_letter(company=company, title=title, description=description)
+        letter = self.job_cover_letter(company=company, title=title, description=description, location=location)
         return FileBundle(
             resume=resume,
             cover_letter_text=letter.text_path if letter else self.config.file_path("cover_letter_text"),
@@ -206,15 +206,16 @@ class ProfileStore:
 
         return {}
 
-    def job_cover_letter(self, *, company: str = "", title: str = "", description: str = ""):
+    def job_cover_letter(self, *, company: str = "", title: str = "", description: str = "", location: str = ""):
         from ...job_cover_letter import prepare_letter
 
         return prepare_letter(
             root=self.config.project_root, company=company, title=title,
             description=description,
             template_path=self.cover_letter_choice(title=title, description=description).path,
+            location=location,
         )
 
-    def cover_letter_text(self, *, company: str = "", title: str = "", description: str = "") -> str:
-        letter = self.job_cover_letter(company=company, title=title, description=description)
+    def cover_letter_text(self, *, company: str = "", title: str = "", description: str = "", location: str = "") -> str:
+        letter = self.job_cover_letter(company=company, title=title, description=description, location=location)
         return letter.text if letter else ""
