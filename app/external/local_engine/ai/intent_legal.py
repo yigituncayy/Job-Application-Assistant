@@ -834,6 +834,10 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "gehaltsvorstellung", "gehaltswunsch", "wunschgehalt",
     ):
         return "SALARY_EXPECTATION"
+    if has("relocat", "relocation", "umzug") and has("which country", "which countries", "which city",
+                                                   "which cities", "which location", "where would you",
+                                                   "what country", "what city"):
+        return "PREFERRED_LOCATION"
     if has("relocat", "relocation", "umzug"):
         return "WILLING_TO_RELOCATE"
     if has("during weekends", "work weekends", "weekend work", "on weekends",
