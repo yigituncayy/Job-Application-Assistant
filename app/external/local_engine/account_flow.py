@@ -112,6 +112,8 @@ class AccountFlowManager:
     CREATE_PATTERNS = (
         r"create\b.{0,24}\baccount", r"account\b.{0,24}\bcreate",
         r"create\b.{0,24}\bprofile", r"\bregister\b", r"\bsign ?up\b",
+        # ISG's tab says "Registration" (the noun) beside "Login".
+        r"^\s*registration\s*$", r"^\s*registrierung\s*$",
         r"\bnew user\b", r"\bjoin now\b", r"\bget started\b",
         # German
         r"konto\b.{0,24}\berstellen", r"erstellen\b.{0,24}\bkonto",
@@ -285,7 +287,19 @@ class AccountFlowManager:
                   const retype=controls.some(el=>/retype|repeat|confirm|again|verify/.test(hintOf(el)));
                   // autocomplete="new-password" is the page saying "choose a
                   // password": a sign-up, whatever else it shows.
-                  const newPasswords=passwords.filter(el=>String(el.getAttribute('autocomplete')||'').toLowerCase()==='new-password');
+                  // ...and so does a password box CAPTIONED "New Password" (ISG's
+                  // registration tab: e-mail + "New Password:" + Send, no
+                  // autocomplete, no names -- read as neither form).
+                  const captionOf=el=>{
+                    let row=el.parentElement;
+                    for(let d=0;row&&d<4;d++,row=row.parentElement){
+                      if(row.querySelectorAll('input:not([type=hidden])').length>1) break;
+                    }
+                    return clean([...(el.labels||[])].map(x=>x.innerText).join(' ')+' '+(row?.innerText||''));
+                  };
+                  const newCaption=/\bnew password\b|choose (?:a )?password|create (?:a )?password|neues passwort|nouveau mot de passe|nueva contrase|yeni (?:sifre|şifre|parola)/;
+                  const newPasswords=passwords.filter(el=>String(el.getAttribute('autocomplete')||'').toLowerCase()==='new-password'
+                    || newCaption.test(captionOf(el)));
                   const currentPasswords=passwords.filter(el=>String(el.getAttribute('autocomplete')||'').toLowerCase()==='current-password');
                   return {
                     visible_controls:controls.length,
@@ -1729,7 +1743,13 @@ class AccountFlowManager:
         e-mail-first: the fields appear one step later, so the same e-mail walk
         is taken once more before this reports failure.
         """
-        create_button = find_clickable(self.page, self.CREATE_PATTERNS)
+        # A CONTROL THAT ONLY REGISTERS BEATS ONE THAT ALSO LOGS IN. ISG's
+        # header link "Login/Register" reloads the login page it sits on; the
+        # "Registration" tab is the way in. The combined link stays a fallback.
+        create_button = find_clickable(
+            self.page, self.CREATE_PATTERNS,
+            exclude=(r"log ?in", r"sign ?in", r"anmelden", r"connexion", r"iniciar", r"accedi", r"giri[sş]"),
+        ) or find_clickable(self.page, self.CREATE_PATTERNS)
         if create_button is not None:
             try:
                 said = (create_button.inner_text(timeout=1_000) or "").strip()
