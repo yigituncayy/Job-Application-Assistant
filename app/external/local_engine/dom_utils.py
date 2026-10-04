@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .probe.vendor_frames import app_frames
 
 import base64
 import re
@@ -31,7 +32,7 @@ class ClickableMatch:
 
 def iter_scopes(page: Page) -> list[Page | Frame]:
     scopes: list[Page | Frame] = [page]
-    scopes.extend(frame for frame in page.frames if frame is not page.main_frame)
+    scopes.extend(frame for frame in app_frames(page) if frame is not page.main_frame)
     return scopes
 
 

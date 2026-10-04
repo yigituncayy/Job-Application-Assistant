@@ -23,6 +23,7 @@ script can run before it exists:
 """
 
 from __future__ import annotations
+from .vendor_frames import app_frames
 
 from typing import Any
 
@@ -81,7 +82,7 @@ def ensure_css_escape(page: Any) -> None:
     except Exception as exc:  # noqa: BLE001 - a closed context is not ours to fix
         obs.swallowed(exc, "css_escape.init_script")
     try:
-        frames = list(page.frames)
+        frames = app_frames(page)
     except Exception as exc:  # noqa: BLE001
         obs.swallowed(exc, "css_escape.frames")
         frames = []

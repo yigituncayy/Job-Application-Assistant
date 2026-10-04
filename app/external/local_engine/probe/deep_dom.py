@@ -10,6 +10,7 @@ page: that is the defect this package was created to end.
 """
 
 from __future__ import annotations
+from .vendor_frames import app_frames
 
 import hashlib
 from pathlib import Path
@@ -81,7 +82,7 @@ def iter_scopes(page: Any) -> list[Any]:
     scopes = [page]
     try:
         scopes.extend(
-            frame for frame in page.frames if frame is not page.main_frame
+            frame for frame in app_frames(page) if frame is not page.main_frame
         )
     except Exception as exc:  # noqa: BLE001
         obs.swallowed(exc, "probe.iter_scopes")

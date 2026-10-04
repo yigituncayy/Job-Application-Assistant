@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .probe.vendor_frames import app_frames
 
 import json
 import re
@@ -94,7 +95,7 @@ class DebugCapture:
             # different reason. Each frame is written beside the main HTML and
             # the count says which one actually held the form.
             frames_meta: list[dict[str, Any]] = []
-            for index, frame in enumerate(page.frames):
+            for index, frame in enumerate(app_frames(page)):
                 entry: dict[str, Any] = {"index": index, "url": str(frame.url or "")[:400]}
                 try:
                     entry["controls"] = int(frame.evaluate(
