@@ -1085,6 +1085,15 @@ class AnswerSelectionMixin(FormEngineConstants):
         ):
             return "date_of_birth"
 
+        # ONE BOX THAT ASKS FOR BOTH IS THE FULL NAME. Ashby's "First and Last
+        # name." matched "last name" and got "Tuncay" alone.
+        if re.search(
+            r"(^|\b)(first (?:and|&|/) last name|first name (?:and|&|/) (?:last name|surname)"
+            r"|name (?:and|&|/) surname|first (?:and|&) family name|vor ?und nachname"
+            r"|nome e cognome|nom et prenom|prenom et nom|nombre y apellidos?)(\b|$)",
+            label,
+        ):
+            return "full_name"
         if re.search(r"(^|\b)(first name|given name|firstname|givenname|forename)(\b|$)", label):
             return "first_name"
         if re.search(r"(^|\b)(last name|surname|family name|lastname|familyname)(\b|$)", label):

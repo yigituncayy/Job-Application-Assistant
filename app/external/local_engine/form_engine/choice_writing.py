@@ -437,6 +437,12 @@ class ChoiceWriterMixin(FormEngineConstants):
                 return {ok:true, selected:optionText(chosen), options:controls.map(optionText)};
               }
               const customChoice = chosen.hasAttribute('data-eaa-choice-group');
+              // A CHOSEN RADIO IS NOT CLICKED AGAIN. Ashby un-selects a radio
+              // clicked a second time: the trusted click above chose "LinkedIn
+              // job listing" and this script's click took it back, every pass.
+              if (chosen.matches('input[type="radio"]') && chosen.checked) {
+                return {ok:true, selected:optionText(chosen), options:controls.map(optionText)};
+              }
               const chosenRoot = chosen.getRootNode?.() || document;
               const clickable = (chosen.id
                 ? chosenRoot.querySelector?.(`label[for="${(window.__eaaEsc||CSS.escape)(chosen.id)}"]`)

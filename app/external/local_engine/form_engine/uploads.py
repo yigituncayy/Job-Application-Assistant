@@ -17,6 +17,7 @@ from pathlib import Path
 from playwright.sync_api import Locator
 from urllib.parse import urlsplit
 import re
+import time
 from .common import (
     Scope,
 )
@@ -806,7 +807,37 @@ class FileUploadMixin(FormEngineConstants):
             uploaded += self._upload_documents_through_cards()
         uploaded += self._free_cover_slot_holding_resume()
         uploaded += self._letter_through_category_input(self.extract_fields())
+        if uploaded:
+            self._await_resume_parse_settle()
         return uploaded
+
+    def _await_resume_parse_settle(self, budget_s: float = 12.0) -> None:
+        """Let a CV parser finish writing the form before the engine does.
+
+        Ashby's "Autofill from resume" answers seconds after the upload and
+        writes ITS reading of the CV over the boxes -- "Tuncay" over the
+        engine's "Yigit Tuncay", twice, until the engine gave the name up.
+        Wait for the network to go quiet, then for the boxes' values to stop
+        changing, before the ordered pass writes anything.
+        """
+        try:
+            self.page.wait_for_load_state("networkidle", timeout=int(budget_s * 1000 * 0.6))
+        except Exception as _obs_exc:  # noqa: BLE001 - long-polling pages never idle
+            obs.swallowed(_obs_exc, "_await_resume_parse_settle.idle")
+        snapshot_js = (
+            "() => [...document.querySelectorAll('input:not([type=hidden]):not([type=file]),textarea,select')]"
+            ".map(e => e.value).join('\\u0001')"
+        )
+        deadline = time.monotonic() + budget_s * 0.4
+        last, stable = None, 0
+        while time.monotonic() < deadline and stable < 2:
+            try:
+                now = str(self.page.evaluate(snapshot_js))
+            except Exception:  # noqa: BLE001
+                now = None
+            stable = stable + 1 if now is not None and now == last else 0
+            last = now
+            self.page.wait_for_timeout(500)
 
     def _upload_documents_through_cards(self) -> int:
         """CV and cover letter into input-less upload cards (SuccessFactors "+")."""
