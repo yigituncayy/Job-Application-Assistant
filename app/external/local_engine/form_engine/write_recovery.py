@@ -248,11 +248,19 @@ class WriteRecoveryMixin(FormEngineConstants):
                     const value=String(el.value||'').trim();
                     if(!value) continue;
                     const parts=[];
-                    if(el.id){const l=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);if(l)parts.push(l.innerText||'');}
-                    parts.push(el.getAttribute('aria-label')||'',el.getAttribute('placeholder')||'',el.name||'',el.id||'');
-                    const wrap=el.closest('label,fieldset,[role=group],[class*=field i],[class*=form-group i],div');
-                    if(wrap&&controlCount(wrap)<=1){const l=wrap.querySelector('label,legend,[class*=label i]');if(l)parts.push(l.innerText||'');}
-                    const geometric=geometricLabel(el);if(geometric)parts.push(geometric);
+                    let ownName='';
+                    if(el.id){const l=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);if(l)ownName=l.innerText||'';}
+                    ownName=ownName||el.getAttribute('aria-label')||el.getAttribute('placeholder')||'';
+                    parts.push(ownName,el.name||'',el.id||'');
+                    // A CONTROL THAT NAMES ITSELF IS NOT NAMED BY ITS NEIGHBOUR.
+                    // SuccessFactors' City (label[for] "City") took the Email
+                    // caption beside it by geometry; the e-mail rule then wiped
+                    // "Istanbul" at the start of every pass and it was typed again.
+                    if(!clean(ownName)){
+                      const wrap=el.closest('label,fieldset,[role=group],[class*=field i],[class*=form-group i],div');
+                      if(wrap&&controlCount(wrap)<=1){const l=wrap.querySelector('label,legend,[class*=label i]');if(l)parts.push(l.innerText||'');}
+                      const geometric=geometricLabel(el);if(geometric)parts.push(geometric);
+                    }
                     const hint=norm(parts.join(' '));
                     const low=norm(value);
                     let bad=false;
