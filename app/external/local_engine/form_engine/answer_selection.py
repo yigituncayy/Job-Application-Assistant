@@ -417,6 +417,16 @@ def _rating_ladder(engine: FormEngine, field: DetectedField) -> tuple[str, str] 
     return options[index], "PROFILE_RATING"
 
 
+#: "Did you answer without AI?" -- a statement about how the answers were made.
+_AI_ATTESTATION_RX = re.compile(
+    r"without (?:the )?(?:use of |using )?(?:any )?(?:ai|a\.i\.|chatgpt|generative|gpt)\b"
+    r"|(?:not|never) (?:use[ds]?|using) (?:any )?(?:ai|chatgpt|generative ai|gpt)\b"
+    r"|ai[- ]generated (?:responses?|answers?|content)"
+    r"|(?:yourself|your own words).{0,60}\b(?:ai|chatgpt)\b",
+    re.I,
+)
+
+
 def choose_answer(engine: FormEngine, field: DetectedField,
                   fields: list[DetectedField], ignored_optional: set[str]) -> AnswerDecision | None:
     """None means re-observe; deliberate skips update the pass's ignored set.
@@ -438,6 +448,30 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     ):
         print(f"      [SECURITY] CAPTCHA kutusu cevaplanmaz: {field.label[:60]}")
         ignored_optional.add(field.fingerprint)
+        return None
+
+    # AN ATTESTATION ABOUT AI IS THE APPLICANT'S TO MAKE. Arago (Ashby) asks
+    # "Have you answered all required questions yourself, without using
+    # AI-generated responses?" -- the engine's answers ARE generated, so "Yes"
+    # would be a false statement signed in the applicant's name. It is never
+    # answered automatically; the person decides.
+    if _AI_ATTESTATION_RX.search(str(field.label or "")):
+        # Everything else first: the stop comes on a finished form.
+        others_pending = any(
+            other is not field and other.required and other.kind != "file"
+            and not engine._field_effectively_answered(other)
+            for other in fields
+        )
+        if field.required and others_pending:
+            ignored_optional.add(field.fingerprint)
+            return None
+        if field.required:
+            raise ManualCheckpoint(
+                f"Yapay zekâ beyanı (cevabı başvuran verir): {field.label}",
+                code="ai_attestation", recoverable=True,
+            )
+        ignored_optional.add(field.fingerprint)
+        engine._mark_deliberate_blank(field)
         return None
 
     # THE DOCUMENT-TYPE LIST OF AN UPLOAD IS NOT A QUESTION. The upload writer

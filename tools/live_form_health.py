@@ -58,6 +58,8 @@ def main() -> None:
                         help="Only run the read-only submit gate on the page as it is.")
     parser.add_argument("--profile", action="store_true",
                         help="Charge every Playwright call and sleep to its app/ call site.")
+    parser.add_argument("--write", action="append", default=[],
+                        help="KEY=ANSWER: write one field through the engine (fill_field + recovery) and print the live state.")
     parser.add_argument("--title", default="")
     parser.add_argument("--company", default="")
     parser.add_argument("--location", default="")
@@ -259,6 +261,20 @@ def main() -> None:
                     _t = time.perf_counter()
                     print("[RESUME-PROBE]", form.try_resume_upload_via_button(), f"{time.perf_counter() - _t:.2f}s", flush=True)
                 print("[DOCS]", form.documents_first_pass(), flush=True)
+            for spec in args.write:
+                key, _, answer = spec.partition("=")
+                fields = form.extract_fields()
+                target = next((f for f in fields if f.key == key), None)
+                if target is None:
+                    print(f"[WRITE] {key}: alan yok", flush=True)
+                    continue
+                print(f"[WRITE] {key} {target.kind} {target.label[:60]!r} <- {answer!r}", flush=True)
+                try:
+                    form._fill_field_with_recovery(target, answer)
+                    print("[WRITE] ok", flush=True)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[WRITE] FAILED {type(exc).__name__}: {exc}", flush=True)
+                print("[WRITE] live state:", form._live_control_state(target), flush=True)
             if args.rows:
                 fields = form.extract_fields()
                 row_map = form._repeat_row_map()

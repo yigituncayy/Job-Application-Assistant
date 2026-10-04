@@ -319,6 +319,10 @@ class FieldRescueMixin(FormEngineConstants):
                     let semantic='';
                     if(type==='email' || ac==='email' || /\b(e-?mail|email address|emailadresse|adres e-?mail)\b/.test(hint)) semantic='email';
                     else if(type==='tel' || ac.startsWith('tel') || (!explicitNonPhone && /\b(phone|phone number|telephone|mobile|telefon|numer telefonu|gsm)\b/.test(hint))) semantic='phone';
+                    // ONE BOX FOR BOTH IS THE FULL NAME. Ashby's "First and Last
+                    // name." matched "last name" here and this rescue wrote
+                    // "Tuncay" over the full name after every field.
+                    else if(/\b(first (and|&|\/) last name|first name (and|&|\/) (last name|surname)|name (and|&|\/) surname|vor ?und nachname|nome e cognome|nombre y apellidos?)\b/.test(hint)) semantic='full_name';
                     else if(ac==='given-name' || /\b(first name|given name|firstname|givenname|imie|imię|vorname|prenom)\b/.test(hint)) semantic='first_name';
                     else if(ac==='family-name' || /\b(last name|surname|family name|lastname|familyname|nazwisko|nachname|achternaam|cognome|apellido)\b/.test(hint)) semantic='last_name';
                     else if(ac==='name' || /\b(full name|fullname|applicant name|candidate name|imie i nazwisko|imię i nazwisko)\b/.test(hint)) semantic='full_name';
@@ -783,6 +787,12 @@ class FieldRescueMixin(FormEngineConstants):
                     semantic = "email"
                 elif input_type == "tel" or autocomplete.startswith("tel") or re.search(r"\b(phone|telephone|mobile|telefon|gsm)\b", hint):
                     semantic = "phone"
+                elif re.search(
+                    r"\b(first (and|&|/) last name|first name (and|&|/) (last name|surname)"
+                    r"|name (and|&|/) surname|vor ?und nachname|nome e cognome|nombre y apellidos?)\b",
+                    hint,
+                ):
+                    semantic = "full_name"
                 elif autocomplete == "given-name" or re.search(r"\b(first name|given name|firstname|vorname|prenom)\b", hint):
                     semantic = "first_name"
                 elif autocomplete == "family-name" or re.search(r"\b(last name|surname|family name|lastname|nachname|cognome)\b", hint):
