@@ -867,6 +867,13 @@ _MULTI_SITE_RE = re.compile(
 )
 
 
+#: Words of a company description, not of a hiring line.
+_COMPANY_PROFILE_RE = re.compile(
+    r"\b(headquarter\w*|employees|offices?|presence|subsidiar\w*|founded|"
+    r"group|sites in|countries)\b"
+)
+
+
 def advert_pay_country(location: str, page_text: str, *, role: str = "") -> str:
     """The best-paid country a multi-country remote advert lists, else "".
 
@@ -880,20 +887,26 @@ def advert_pay_country(location: str, page_text: str, *, role: str = "") -> str:
     # THE HIRING LINE, NOT THE COMPANY PROFILE. MDS (Lisboa/Porto) said "an
     # active presence in 11 countries - Portugal, Brazil, Spain, ...
     # Switzerland" under "Who we are"; read page-wide it asked 82000 EUR, a
-    # Swiss figure, for a Portuguese role. Only a line that names locations
-    # or remote work lists where the hire may sit.
-    probe = " ".join(
-        _normalize(line) for line in str(page_text or "").splitlines()
-        if _MULTI_SITE_RE.search(_normalize(line))
-    )
-    if not probe:
-        return ""
-    listed = {
-        canonical
-        for canonical, alias_list in COUNTRY_ALIASES.items()
-        if canonical in COUNTRY_ANNUAL_SALARY
-        and re.search(rf"(?:^|\s){re.escape(_normalize(canonical))}(?:$|\s)", probe)
-    }
+    # Swiss figure, for a Portuguese role. Beyond Gravity (Lisbon) did the
+    # same through "headquartered in Zurich, Switzerland ... sites in six
+    # countries": 78000 EUR for an IT workplace role in Portugal. One short
+    # line that itself lists where the hire may sit decides; a sentence about
+    # the company never does.
+    listed: set[str] = set()
+    for line in str(page_text or "").splitlines():
+        probe = _normalize(line)
+        if not probe or len(probe) > 300 or not _MULTI_SITE_RE.search(probe):
+            continue
+        if _COMPANY_PROFILE_RE.search(probe):
+            continue
+        found = {
+            canonical
+            for canonical in COUNTRY_ALIASES
+            if canonical in COUNTRY_ANNUAL_SALARY
+            and re.search(rf"(?:^|\s){re.escape(_normalize(canonical))}(?:$|\s)", probe)
+        }
+        if len(found) > len(listed):
+            listed = found
     home = country_of(location)
     if len(listed) < 2 or (home and home not in listed):
         return ""
