@@ -17,7 +17,9 @@ from typing import Any
 _VENDOR_RX = re.compile(
     r"(?:google\.com|recaptcha\.net|gstatic\.com)/recaptcha"
     r"|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com"
-    r"|geetest\.com|captcha-delivery\.com|friendlycaptcha",
+    r"|geetest\.com|captcha-delivery\.com|friendlycaptcha"
+    # Recruitee (Fasttrack) serves its own: captcha-assets.recruiteecdn.com/captcha/...
+    r"|captcha",
     re.I,
 )
 
