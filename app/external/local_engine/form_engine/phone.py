@@ -518,6 +518,21 @@ class PhoneNumberMixin(FormEngineConstants):
                       if(selectedEvidence(el)) return true;
                     }
                   }
+                  // THE DIAL BOX IN THE SAME ROW. Adecco's Visualforce form is
+                  // flat: the "+90" <select> sits left of the number on one
+                  // line but in another branch, so the climb above stopped at
+                  // a wrapper holding the whole form. A visible select ending
+                  // just left of the number, on its line, is its prefix.
+                  const nr=node.getBoundingClientRect();
+                  for(const sel of document.querySelectorAll('select')){
+                    const sr=sel.getBoundingClientRect();
+                    if(sr.width<2||sr.height<2) continue;
+                    const sameLine=Math.min(sr.bottom,nr.bottom)-Math.max(sr.top,nr.top) > Math.min(sr.height,nr.height)*0.5;
+                    const gap=nr.left-sr.right;
+                    if(!sameLine||gap<-4||gap>60) continue;
+                    const opt=sel.options?.[sel.selectedIndex];
+                    if(opt && selectedEvidence(opt)) return true;
+                  }
                   return false;
                 }
                 """

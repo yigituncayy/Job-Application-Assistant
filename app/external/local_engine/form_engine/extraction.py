@@ -179,7 +179,7 @@ class FieldExtractionMixin(FormEngineConstants):
                   if(el.id && root.querySelector){
                     try{
                       const lab=root.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);
-                      if(lab) labels.push(lab.innerText||lab.textContent||'');
+                      if(lab && clean(lab.innerText||lab.textContent||'')) labels.push(lab.innerText||lab.textContent||'');
                     }catch(_){}
                   }
                   const owner=el.closest?.('label');
@@ -204,6 +204,24 @@ class FieldExtractionMixin(FormEngineConstants):
                       }).filter(item=>item.valid).sort((a,b)=>a.score-b.score);
                       if(nearby[0]) labels.push(nearby[0].text);
                     }catch(_){}
+                  }
+                  // A LIGHTNING CHECKBOX'S WORDS LIVE OUTSIDE ITS SHADOW ROOT.
+                  // Adecco's consents are <lightning-input> boxes with an empty
+                  // label; the sentence sits beside the component in the light
+                  // DOM. Named "checkbox checkbox-11", the marketing opt-in was
+                  // ticked as if it were the required privacy consent. The
+                  // nearest composed ancestor that holds this one box and some
+                  // text is its label.
+                  if(!labels.some(t=>clean(t)) && /checkbox|radio/i.test(String(el.getAttribute('type')||el.getAttribute('role')||''))){
+                    let node=el;
+                    for(let depth=0;node && depth<10;depth++){
+                      const r2=node.getRootNode?.();
+                      node=node.parentElement || ((r2 && r2.nodeType===11) ? r2.host : null);
+                      if(!node) break;
+                      const text=clean(window.__EAA.deepTextOf(node,600));
+                      if(text.length>500) break;
+                      if(text.length>=10){ labels.push(text); break; }
+                    }
                   }
                   let context='';
                   let cur=el.parentElement;

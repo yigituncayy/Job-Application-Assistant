@@ -108,6 +108,12 @@ def execute(run: Any) -> PhaseResult:
                 if resume_after != resume_before:
                     print("      -> resume upload widget handled (proactive)")
                     adapter.mark_progress()
+                    # AN UPLOAD CAN BE A PAGE CHANGE. Adecco's Salesforce board
+                    # posts the CV and loads the details form; read at once,
+                    # the fill saw the half-gone upload page (0 fields) and the
+                    # gate then found six empty required boxes. Wait until the
+                    # page has loaded and its controls stop changing.
+                    _settle_after_upload(adapter)
                 try:
                     _reextract_t0 = time.perf_counter()
                     fields = adapter.form.extract_fields()
@@ -162,3 +168,24 @@ def execute(run: Any) -> PhaseResult:
         run.form_started = adapter._application_form_started = True
 
     return carry_on()
+
+
+def _settle_after_upload(adapter, budget_s: float = 8.0) -> None:
+    """Wait for load + a stable control count after an upload that may navigate."""
+    page = adapter.page
+    try:
+        page.wait_for_load_state("domcontentloaded", timeout=int(budget_s * 1000))
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_settle_after_upload.load")
+    deadline = time.monotonic() + budget_s
+    last, stable = -1, 0
+    while time.monotonic() < deadline and stable < 2:
+        try:
+            count = int(page.evaluate(
+                "() => document.querySelectorAll('input:not([type=hidden]),select,textarea').length"
+            ) or 0)
+        except Exception:  # noqa: BLE001 - mid-navigation
+            count = -1
+        stable = stable + 1 if count == last and count >= 0 else 0
+        last = count
+        page.wait_for_timeout(400)

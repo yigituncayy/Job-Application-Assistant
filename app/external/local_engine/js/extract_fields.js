@@ -2391,7 +2391,21 @@
                 const explicitOwn = Boolean(
                   (node.id && document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`))
                   || node.getAttribute?.('aria-label') || node.getAttribute?.('aria-labelledby'));
-                const label = faceLabel
+                // A SALESFORCE FIELD NAMES ITSELF IN ITS WRAPPER'S id. Adecco's
+                // number box has no label and no id; its <div id=
+                // "CORE_Local_Phone__c"> says what it is, while geometry handed
+                // it the "Last Name" caption above and the surname was typed
+                // into the phone number.
+                let apiLabel = '';
+                if (!explicitOwn && !dataLabel && !faceLabel) {
+                  for (let up = node.parentElement, d = 0; up && d < 2 && !apiLabel; d++, up = up.parentElement) {
+                    const id = String(up.id || '');
+                    if (/__c$/i.test(id) && /(phone|mobile|email|zip|postal|city|country|street|first|last|name)/i.test(id)) {
+                      apiLabel = id.replace(/__c$/i, '').replace(/^[A-Z]+_(?=[A-Z])/, '').replace(/_+/g, ' ').trim();
+                    }
+                  }
+                }
+                const label = faceLabel || apiLabel
                   || ((dataLabel && dataLabel.length <= 300 && (!found || machineName || !explicitOwn)) ? dataLabel : found);
                 const containerText = clean(container?.innerText);
                 const preliminaryError = errorFor(node, container);
