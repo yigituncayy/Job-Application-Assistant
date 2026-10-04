@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..probe.vendor_frames import app_frames
 
 import hashlib
 import re
@@ -602,7 +603,7 @@ class ATSAdapter(ABC):
         )
 
         def click_selector(selectors: tuple[str, ...]) -> bool:
-            for scope in [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]:
+            for scope in [self.page, *[f for f in app_frames(self.page) if f is not self.page.main_frame]]:
                 for selector in selectors:
                     try:
                         loc = scope.locator(selector).first
@@ -720,7 +721,7 @@ class ATSAdapter(ABC):
                     scopes = [self.page]
                     try:
                         scopes.extend(
-                            frame for frame in self.page.frames
+                            frame for frame in app_frames(self.page)
                             if frame is not self.page.main_frame
                         )
                     except Exception as _obs_exc:

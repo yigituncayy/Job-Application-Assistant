@@ -5,6 +5,7 @@ unchanged; only their address is new.
 """
 
 from __future__ import annotations
+from ..probe.vendor_frames import app_frames
 
 from .... import obs
 from ..country_names import turkiye_js
@@ -847,7 +848,7 @@ class PhoneNumberMixin(FormEngineConstants):
     def _any_verified_turkey_phone_country(self) -> bool:
         """Return True only when a live phone widget visibly stores Türkiye/+90."""
         scopes = [self.page, *[
-            frame for frame in self.page.frames
+            frame for frame in app_frames(self.page)
             if frame is not self.page.main_frame
         ]]
         for scope in scopes:
@@ -1141,7 +1142,7 @@ class PhoneNumberMixin(FormEngineConstants):
         discovered the country-code trigger.
         """
         scopes = [self.page, *[
-            frame for frame in self.page.frames
+            frame for frame in app_frames(self.page)
             if frame is not self.page.main_frame
         ]]
         for scope in scopes:
@@ -1376,7 +1377,7 @@ class PhoneNumberMixin(FormEngineConstants):
 
         self._check_cancelled()
         scopes = [self.page, *[
-            frame for frame in self.page.frames
+            frame for frame in app_frames(self.page)
             if frame is not self.page.main_frame
         ]]
 

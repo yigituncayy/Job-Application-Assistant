@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..probe.vendor_frames import app_frames
 
 import re
 import time
@@ -442,7 +443,7 @@ class GenericAdapter(ATSAdapter):
         application action.  The old generic crawler could spend ~4 seconds
         probing hundreds of nodes before finding the obvious bottom button.
         """
-        for scope in [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]:
+        for scope in [self.page, *[f for f in app_frames(self.page) if f is not self.page.main_frame]]:
             try:
                 meta = scope.evaluate(deep_script(
                     r"""
@@ -629,7 +630,7 @@ class GenericAdapter(ATSAdapter):
     def _raw_form_control_count(self) -> int:
         """Cheap Playwright locator probe across top page and child frames."""
         total = 0
-        scopes = [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]
+        scopes = [self.page, *[f for f in app_frames(self.page) if f is not self.page.main_frame]]
         for scope in scopes:
             try:
                 loc = scope.locator(

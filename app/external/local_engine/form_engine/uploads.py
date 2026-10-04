@@ -5,6 +5,7 @@ unchanged; only their address is new.
 """
 
 from __future__ import annotations
+from ..probe.vendor_frames import app_frames
 
 from .... import obs
 from ..probe import eval_deep
@@ -219,7 +220,7 @@ class FileUploadMixin(FormEngineConstants):
         # verification below for ordinary DOMs, but inspect native inputs this
         # way first so web-component ATSs are verified from their real FileList.
         scopes: list[Scope] = [self.page]
-        scopes.extend(frame for frame in self.page.frames if frame is not self.page.main_frame)
+        scopes.extend(frame for frame in app_frames(self.page) if frame is not self.page.main_frame)
         seen_scope_ids: set[int] = set()
         for scope in scopes:
             if id(scope) in seen_scope_ids:
@@ -284,7 +285,7 @@ class FileUploadMixin(FormEngineConstants):
         wanted = Path(str(filename)).name.strip()
         scopes: list[Scope] = [self.page]
         scopes.extend(
-            frame for frame in self.page.frames
+            frame for frame in app_frames(self.page)
             if frame is not self.page.main_frame
         )
         seen_scope_ids: set[int] = set()
@@ -379,7 +380,7 @@ class FileUploadMixin(FormEngineConstants):
             self._file_upload_receipts["resume"] = resume.name
             return 0
         scopes: list[Scope] = [self.page]
-        scopes.extend(frame for frame in self.page.frames if frame is not self.page.main_frame)
+        scopes.extend(frame for frame in app_frames(self.page) if frame is not self.page.main_frame)
 
         def native_upload() -> bool:
             candidates: list[tuple[int, Locator]] = []
@@ -932,7 +933,7 @@ class FileUploadMixin(FormEngineConstants):
 
     def _frame_upload_pass(self, documents: dict) -> int:
         uploaded = 0
-        for frame in list(self.page.frames):
+        for frame in list(app_frames(self.page)):
             if frame is self.page.main_frame:
                 continue
             try:
@@ -2332,7 +2333,7 @@ class FileUploadMixin(FormEngineConstants):
                 self._file_upload_receipts["resume"] = resume.name
                 return True
 
-        scopes = [self.page, *[f for f in self.page.frames if f is not self.page.main_frame]]
+        scopes = [self.page, *[f for f in app_frames(self.page) if f is not self.page.main_frame]]
         for scope_index, scope in enumerate(scopes):
             self._check_cancelled()
             marker = f"data-eaa-resume-upload-v65-{scope_index}"

@@ -1,0 +1,37 @@
+"""Frames the engine never scripts into: a challenge vendor's own widget.
+
+A reCAPTCHA / hCaptcha / Turnstile widget is a cross-origin iframe the
+applicant solves by hand. Every frame walk in the engine used to evaluate
+JavaScript inside it as well -- the security hold polled it every four seconds
+for the green tick, the extractor and the CSS-escape helper injected into it on
+every pass. Fasttrack's reCAPTCHA then refused the applicant's own correct
+solution while the program was attached, even paused. The widget's state is
+read from the host page (the ``g-recaptcha-response`` token), never from
+inside the vendor's frame.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+_VENDOR_RX = re.compile(
+    r"(?:google\.com|recaptcha\.net|gstatic\.com)/recaptcha"
+    r"|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com"
+    r"|geetest\.com|captcha-delivery\.com|friendlycaptcha",
+    re.I,
+)
+
+
+def is_vendor_challenge_frame(frame: Any) -> bool:
+    try:
+        return bool(_VENDOR_RX.search(str(getattr(frame, "url", "") or "")))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def app_frames(page: Any) -> list[Any]:
+    """``page.frames`` without challenge-vendor frames (main frame included)."""
+    try:
+        return [frame for frame in page.frames if not is_vendor_challenge_frame(frame)]
+    except Exception:  # noqa: BLE001
+        return []

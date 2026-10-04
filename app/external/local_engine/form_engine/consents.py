@@ -5,6 +5,7 @@ unchanged; only their address is new.
 """
 
 from __future__ import annotations
+from ..probe.vendor_frames import app_frames
 
 from .... import obs
 from ..utils import normalize_text
@@ -21,7 +22,7 @@ class ConsentMixin(FormEngineConstants):
     def _rescue_shadow_required_consent(self) -> int:
         """Check only explicit required Terms/Privacy consent in Shadow DOM."""
         scopes: list[Scope] = [self.page]
-        scopes.extend(frame for frame in self.page.frames if frame is not self.page.main_frame)
+        scopes.extend(frame for frame in app_frames(self.page) if frame is not self.page.main_frame)
         for scope in scopes:
             try:
                 boxes = scope.locator('input[type="checkbox"], [role="checkbox"]')

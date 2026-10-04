@@ -5,6 +5,7 @@ unchanged; only their address is new.
 """
 
 from __future__ import annotations
+from ..probe.vendor_frames import app_frames
 
 from .... import obs
 from ..models import DetectedField
@@ -361,7 +362,7 @@ class ValidationMixin(FormEngineConstants):
         values: list[str] = []
         scopes: list[Scope] = [self.page]
         try:
-            scopes.extend([f for f in self.page.frames if f is not self.page.main_frame])
+            scopes.extend([f for f in app_frames(self.page) if f is not self.page.main_frame])
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "validation_required_issues_all_scopes")
         for scope in scopes:
@@ -445,7 +446,7 @@ class ValidationMixin(FormEngineConstants):
         total = 0
         scopes: list[Scope] = [self.page]
         try:
-            scopes.extend([f for f in self.page.frames if f is not self.page.main_frame])
+            scopes.extend([f for f in app_frames(self.page) if f is not self.page.main_frame])
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "activate_validation_targets")
         for scope in scopes:

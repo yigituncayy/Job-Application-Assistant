@@ -5,6 +5,7 @@ unchanged; only their address is new.
 """
 
 from __future__ import annotations
+from ..probe.vendor_frames import app_frames
 
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
@@ -692,7 +693,7 @@ class FormEngineCore(FormEngineConstants):
         # frames, a confident choice is kept until the frame list, the URL or
         # the modal state changes (or a rerender invalidates it).
         try:
-            frames = [f for f in self.page.frames if f is not self.page.main_frame]
+            frames = [f for f in app_frames(self.page) if f is not self.page.main_frame]
         except Exception:  # noqa: BLE001
             frames = []
         if not frames:

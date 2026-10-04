@@ -5,6 +5,7 @@ unchanged; only their address is new.
 """
 
 from __future__ import annotations
+from ..probe.vendor_frames import app_frames
 
 from .... import obs
 from ..action_words import sign_in_alternation
@@ -757,7 +758,7 @@ class FieldRescueMixin(FormEngineConstants):
             'not([type="button"]),textarea'
         )
         scopes: list[Scope] = [self.page]
-        scopes.extend(frame for frame in self.page.frames if frame is not self.page.main_frame)
+        scopes.extend(frame for frame in app_frames(self.page) if frame is not self.page.main_frame)
         for scope in scopes:
             try:
                 controls = scope.locator(selector)

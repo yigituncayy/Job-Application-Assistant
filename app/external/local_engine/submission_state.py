@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .probe.vendor_frames import app_frames
 
 import re
 from dataclasses import dataclass, field
@@ -537,7 +538,7 @@ class SubmissionSuccessDetector:
         # frame text so a thank-you page inside the embedded application does not
         # look like an endless main-page form.
         try:
-            for frame in page.frames[1:8]:
+            for frame in app_frames(page)[1:8]:
                 try:
                     value = frame.locator("body").inner_text(timeout=1_000)
                 except Exception:
