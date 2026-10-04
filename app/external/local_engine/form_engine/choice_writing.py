@@ -462,7 +462,15 @@ class ChoiceWriterMixin(FormEngineConstants):
               const state = value => semanticState.includes(norm(value));
               const classState = [...(chosen.classList || [])].some(token =>
                 token === 'active' || /(^|[-_])(selected|checked|chosen|pressed)([-_]|$)/i.test(token)
-              );
+              ) || (() => {
+                // GoHire: the state token sits on an indicator inside the option.
+                const rx = /(checkbox|radio)[-_]?(un)?(checked|selected)$/i;
+                for (const el of chosen.querySelectorAll?.('[class]') || []) {
+                  const t = [...el.classList].find(x => rx.test(x));
+                  if (t) return !rx.exec(t)[2];
+                }
+                return false;
+              })();
               const checked = chosen.matches('input')
                 ? Boolean(chosen.checked)
                 : state(chosen.getAttribute('aria-checked'))
@@ -558,10 +566,24 @@ class ChoiceWriterMixin(FormEngineConstants):
                 if (spoken && spoken !== clean(twin.getAttribute('value'))) return spoken;
                 return clean(control.value || control.innerText);
               };
+              // GoHire's options carry their state only as a class token on an
+              // indicator inside them ("...-checkbox-checked" / "-unchecked").
+              const CLASS_STATE_RX = /(checkbox|radio)[-_]?(un)?(checked|selected)$/i;
+              const classState = control => {
+                const nodes = [control, ...(control.querySelectorAll?.('[class]') || [])];
+                for (const el of nodes) {
+                  const token = [...(el.classList || [])].find(t => CLASS_STATE_RX.test(t));
+                  if (token) return !CLASS_STATE_RX.exec(token)[2];
+                }
+                return null;
+              };
               const isChecked = control => {
                 const twin = twinOf(control);
                 if (twin) return twin.getAttribute('aria-checked') === 'true';
-                return control.matches('input') ? Boolean(control.checked) : control.getAttribute('aria-checked') === 'true';
+                if (control.matches('input')) return Boolean(control.checked);
+                const byClass = classState(control);
+                if (byClass !== null && !control.hasAttribute('aria-checked')) return byClass;
+                return control.getAttribute('aria-checked') === 'true';
               };
               let twinClicked = false;
               // ONE OPTION IS ONE ANSWER, NOT ONE NODE.
@@ -604,7 +626,7 @@ class ChoiceWriterMixin(FormEngineConstants):
                     && clickable.closest?.('a[href],[data-toggle],[data-bs-toggle]');
                   if (trigger && !trigger.contains(control) && control.matches('input')) clickable = control;
                   clickable.click();
-                  const after = control.matches('input') ? Boolean(control.checked) : control.getAttribute('aria-checked') === 'true';
+                  const after = isChecked(control);
                   if (after !== want && control.matches('input')) {
                     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
                     setter?.call(control, want);

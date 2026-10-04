@@ -1833,8 +1833,11 @@ class PhoneNumberMixin(FormEngineConstants):
             # Manatal's flag-only button cannot be read or typed into; the bare
             # number sat under the US flag. Typing +90 switches the flag
             # itself (react-phone-number-input, intl-tel-input do the same).
+            # FIRST, not second: GoHire's ngx-intl-tel-input opens on the
+            # Greek flag; the bare number stayed under it, failed the check
+            # three times and was abandoned there.
             if not self._phone_country_verified_near_target(target):
-                ordered.insert(1, international)
+                ordered.insert(0, international)
         else:
             ordered = [international, international_digits, local_zero]
 

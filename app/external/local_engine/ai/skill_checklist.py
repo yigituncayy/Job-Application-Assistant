@@ -23,6 +23,10 @@ _SKILL_WORDS = re.compile(
     r"\b(experience[sd]?|experienced|familiar|familiarity|worked with|work with|"
     r"used|use|proficien\w*|knowledge|skills?|expertise|tools?|technolog\w*|"
     r"comfortable|hands on|erfahrung\w*|kenntnis\w*|experiencia|conocimientos?|"
+    # GoHire: "Which web servers have you configured and maintained?",
+    # "Which databases have you administered?", "...do you use regularly?".
+    r"configured|administer\w*|maintained|performed|implemented|deployed|operated|"
+    r"managed|regularly|worked|supported|"
     r"esperienz\w*|ervaring|experiences?|competences?|deneyim\w*|bilgi\w*)\b"
 )
 _OWNED_ELSEWHERE = re.compile(
@@ -45,7 +49,10 @@ def skill_checklist_value(question: str, options: list[str], kind: str) -> str |
     if str(kind or "").casefold() not in {"checkbox_group", "multiselect"}:
         return None
     text = normalize_text(question)
-    if not _SKILL_WORDS.search(text) or _OWNED_ELSEWHERE.search(text):
+    # "Programming/scripting languages" are tools, not the spoken languages
+    # the language owner answers.
+    owned_probe = re.sub(r"(programming|scripting|coding|query) languages?", " ", text)
+    if not _SKILL_WORDS.search(text) or _OWNED_ELSEWHERE.search(owned_probe):
         return None
     if read_legal_claim(question) is not None:
         return None
