@@ -43,7 +43,7 @@ class ExternalDatabase:
         # Coğrafi ret konum değişmeden kalkmaz; ilan bir daha kuyruğa girmez.
         "LOCAL_LOCATION_BLOCKED",
         # The site's own certificate is broken: retrying tomorrow meets the same wall.
-        "LOCAL_UNREACHABLE",
+        "LOCAL_UNREACHABLE", "CAPTCHA_PENDING",
         "MANUAL_REVIEW",
         "SKIPPED",
     }
