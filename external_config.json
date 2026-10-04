@@ -66,7 +66,7 @@
     "auto_submit_unknown_sites": true,
     "review_before_submit": false,
     "review_timeout_seconds": 1800,
-    "captcha_policy": "wait",
+    "captcha_policy": "leave_open",
     "captcha_wait_seconds": 0,
     "resume_search_paths": [
       "C:\\Users\\me\\Desktop"

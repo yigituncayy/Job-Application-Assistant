@@ -2273,6 +2273,7 @@ class LocalFallbackProcessor:
             return ""
 
     def _run_one(self, row: Any, page: Any = None) -> bool:
+        self._captcha_prefilled = False
         # Install Ctrl+C only after cheap pre-job skip checks. Older builds
         # installed it before Haystack/location/title early returns, leaking a
         # stale SIGINT handler into later jobs.
@@ -3142,10 +3143,55 @@ class LocalFallbackProcessor:
                     # (a later run, or the operator, can finish it) and keeps
                     # the queue moving. A mailed code is not a CAPTCHA: the
                     # engine reads it itself, so it is still waited for.
+                    captcha_policy = str(self.local_cfg.get("captcha_policy", "wait")).casefold()
+                    # THE FORM BEFORE THE CHALLENGE. Adecco's board loaded its
+                    # details form after the CV upload; the fill had already run
+                    # on the half-gone page (filled=0) and the person was handed
+                    # a CAPTCHA over an empty form. One more pass first.
                     if (
                         checkpoint_code in SECURITY_CHECKPOINT_CODES
                         and checkpoint_code not in EMAIL_VERIFICATION_CODES
-                        and str(self.local_cfg.get("captcha_policy", "wait")).casefold() == "skip"
+                        and not getattr(self, "_captcha_prefilled", False)
+                    ):
+                        self._captcha_prefilled = True
+                        try:
+                            filled_now = int(adapter.form.fill_visible_form() or 0)
+                            if filled_now:
+                                print(f"[SECURITY-HOLD] CAPTCHA öncesi form tamamlandı: {filled_now} alan")
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "captcha_prefill")
+                    # "leave_open" (user, 2026-10-05: "captcha için bekleme,
+                    # sayfa tamamsa tamam say bitir"): never wait on a CAPTCHA.
+                    # The form is finished first, the tab is left open for the
+                    # person to tick and send, the job is recorded, the queue
+                    # moves on.
+                    if (
+                        checkpoint_code in SECURITY_CHECKPOINT_CODES
+                        and checkpoint_code not in EMAIL_VERIFICATION_CODES
+                        and captcha_policy == "leave_open"
+                    ):
+                        missing: list[str] = []
+                        try:
+                            adapter.form.fill_visible_form()
+                        except Exception as _obs_exc:  # noqa: BLE001 - a half-filled form is still left open
+                            obs.swallowed(_obs_exc, "captcha_leave_open.fill")
+                        try:
+                            missing = [str(x) for x in (adapter.form.hard_required_dom_issues() or [])]
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "captcha_leave_open.gate")
+                        status = "CAPTCHA_PENDING" if not missing else "LOCAL_MANUAL_REQUIRED"
+                        note = "form tamam; CAPTCHA + gönder sende" if not missing else (
+                            "eksik: " + ", ".join(missing[:6]))
+                        self.tracking_db.set_status(job_id, status, note)
+                        self._keep_job_tab_open = True
+                        play_soft_alert()
+                        print(f"[SECURITY-HOLD] CAPTCHA beklenmiyor: {note}; sekme açık bırakıldı, sıradakine geçiliyor.")
+                        obs.event("job.captcha_left_open", complete=not missing, url=str(page.url)[:200])
+                        return False
+                    if (
+                        checkpoint_code in SECURITY_CHECKPOINT_CODES
+                        and checkpoint_code not in EMAIL_VERIFICATION_CODES
+                        and captcha_policy == "skip"
                     ):
                         # NOT THE SAME SECOND IT IS SEEN. The operator may be at
                         # the screen: the alert sounds and the challenge gets a
@@ -3532,11 +3578,14 @@ class LocalFallbackProcessor:
             # nedenle LinkedIn'e dönüş de yapılmaz; LinkedIn taraması o modda
             # zaten çalışmıyor.
             if not supplied_page:
-                try:
-                    if not page.is_closed():
-                        page.close()
-                except Exception as _obs_exc:
-                    obs.swallowed(_obs_exc, "_run_one")
+                # A CAPTCHA job left for the person keeps its tab.
+                if not getattr(self, "_keep_job_tab_open", False):
+                    try:
+                        if not page.is_closed():
+                            page.close()
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_run_one")
+                self._keep_job_tab_open = False
                 self._return_to_linkedin_search()
             self._restore_hot_skip_handler(hot_skip_previous)
 
