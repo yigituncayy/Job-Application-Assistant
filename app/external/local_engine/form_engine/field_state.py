@@ -452,11 +452,22 @@ class FieldStateMixin(FormEngineConstants):
                   const v = control.getAttribute?.('value');
                   return (q && v) ? q.querySelector(`[role="menuitemcheckbox"][data-value="${(window.__eaaEsc||CSS.escape)(v)}"],[role="menuitemradio"][data-value="${(window.__eaaEsc||CSS.escape)(v)}"]`) : null;
                   };
+                  // GoHire: the state is a class token on an indicator inside
+                  // the option ("...-checkbox-checked" / "-unchecked").
+                  const CLASS_STATE_RX=/(checkbox|radio)[-_]?(un)?(checked|selected)$/i;
+                  const classOn=el=>{
+                    for(const n of [el,...(el.querySelectorAll?.('[class]')||[])]){
+                      const t=[...(n.classList||[])].find(x=>CLASS_STATE_RX.test(x));
+                      if(t) return !CLASS_STATE_RX.exec(t)[2];
+                    }
+                    return false;
+                  };
                   const memberOn=el=>el.matches?.('input')
                     ? (menuTwin(el) ? menuTwin(el).getAttribute('aria-checked')==='true' : Boolean(el.checked))
                     : el.getAttribute?.('aria-checked')==='true'
                       ||el.getAttribute?.('aria-pressed')==='true'
-                      ||el.getAttribute?.('data-state')==='checked';
+                      ||el.getAttribute?.('data-state')==='checked'
+                      ||classOn(el);
                   if((kind==='checkbox_group'||kind==='radio') && groupKey
                      && groupMembers(groupKey).length){
                     groupMembers(groupKey).forEach(el=>{

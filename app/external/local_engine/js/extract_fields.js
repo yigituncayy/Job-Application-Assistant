@@ -1136,8 +1136,31 @@
                 return clean(control.value || control.innerText);
               };
 
+              // A CHOICE DRAWN ONLY WITH CLASSES. GoHire paints each option as
+              // <div class="...-checkbox ...-checkbox-unchecked"> + text, no
+              // input and no ARIA; the class token is the whole state.
+              const CLASS_STATE_RX = /(checkbox|radio)[-_]?(un)?(checked|selected)$/i;
+              const classIndicatorOf = control => {
+                if (!control) return null;
+                const own = [...(control.classList || [])].some(t => CLASS_STATE_RX.test(t));
+                if (own) return control;
+                return [...(control.querySelectorAll?.('[class]') || [])].find(
+                  el => [...el.classList].some(t => CLASS_STATE_RX.test(t))) || null;
+              };
+              const classIndicatorState = control => {
+                const ind = classIndicatorOf(control);
+                if (!ind) return null;
+                const token = [...ind.classList].find(t => CLASS_STATE_RX.test(t));
+                const m = CLASS_STATE_RX.exec(token || '');
+                return m ? !m[2] : null;
+              };
+
               const semanticChoiceSelected = control => {
                 if (!control) return false;
+                {
+                  const byClass = classIndicatorState(control);
+                  if (byClass !== null && !control.matches?.('input')) return byClass;
+                }
                 if (control.matches?.('input[type="radio"],input[type="checkbox"]')) {
                   return Boolean(control.checked);
                 }
@@ -1876,6 +1899,71 @@
                   top: rect.top,
                   dom_order: domOrderFor(controls[0] || parent)
                 });
+              }
+
+              // CLASS-ONLY CHOICE GROUPS (GoHire). Every option is a text
+              // wrapper around a state-classed indicator; the wrappers of one
+              // question share a parent whose header names it. Fifteen
+              // "Which ... have you used?" lists were invisible to the engine
+              // and the form went to Submit with all of them empty.
+              {
+                const groups = new Map();
+                for (const ind of document.querySelectorAll('[class*="checkbox" i],[class*="radio" i]')) {
+                  const token = [...(ind.classList || [])].find(t => CLASS_STATE_RX.test(t));
+                  if (!token) continue;
+                  if (ind.matches('input') || ind.closest('label,[role="radio"],[role="checkbox"]') || ind.querySelector('input')) continue;
+                  let opt = ind.parentElement;
+                  for (let d = 0; opt && d < 3 && !clean(opt.innerText); d++) opt = opt.parentElement;
+                  if (!opt || !visible(opt) || handledControls.has(opt)) continue;
+                  if (opt.querySelector('input,select,textarea,button')) continue;
+                  const text = clean(opt.innerText);
+                  if (!text || text.length > 160) continue;
+                  const parent = opt.parentElement;
+                  if (!parent) continue;
+                  const kindHint = CLASS_STATE_RX.exec(token)[1].toLowerCase();
+                  if (!groups.has(parent)) groups.set(parent, {kindHint, controls: []});
+                  const g = groups.get(parent);
+                  if (!g.controls.includes(opt)) g.controls.push(opt);
+                }
+                for (const [parent, g] of groups.entries()) {
+                  const controls = g.controls.filter(c => !handledControls.has(c));
+                  if (!controls.length || controls.length > 30) continue;
+                  const options = controls.map(c => clean(c.innerText));
+                  if (new Set(options.map(norm)).size !== options.length) continue;
+                  const label = groupQuestionLabelFor(controls, parent);
+                  if (!label || options.map(norm).includes(norm(label)) || label.length > 400) continue;
+                  // GoHire paints single answers with the same checkbox: "How
+                  // many years...", "How would you rate...", Yes/No. Only a
+                  // question that asks for several ("Which ... have you used?",
+                  // "select all") is a tick list; one lone box is a consent.
+                  const asksForSeveral = /\bwhich\b|select all|all that apply|check all|multiple|tick all|choose all/i.test(label)
+                    && !/\bhow (many|much|long|would you rate)\b/i.test(label);
+                  const multi = g.kindHint === 'checkbox' && (asksForSeveral || controls.length === 1);
+                  const selected = controls.filter(c => classIndicatorState(c) === true);
+                  const context = contextFor(parent);
+                  const rect = parent.getBoundingClientRect();
+                  const key = keyFor(parent);
+                  controls.forEach(c => {
+                    handledControls.add(c);
+                    c.setAttribute(multi ? 'data-eaa-checkbox-group' : 'data-eaa-choice-group', key);
+                  });
+                  const required = /\*/.test(clean(parent.innerText).slice(0, label.length + 40))
+                    || controls.some(c => requiredFor(c, label, parent));
+                  rows.push({
+                    key,
+                    kind: multi ? 'checkbox_group' : 'radio',
+                    label,
+                    options,
+                    required,
+                    value: multi ? selected.map(c => clean(c.innerText)).join('||') : (selected[0] ? clean(selected[0].innerText) : ''),
+                    valid: selected.length > 0,
+                    error: errorFor(null, parent),
+                    context_text: context,
+                    identity: identityFor(controls[0], label, multi ? 'checkbox_group' : 'radio', context, options.join(',')),
+                    top: rect.top,
+                    dom_order: domOrderFor(controls[0] || parent)
+                  });
+                }
               }
 
               // Checkbox groups: only group checkboxes that share a real fieldset/group
