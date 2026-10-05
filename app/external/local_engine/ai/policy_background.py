@@ -134,6 +134,16 @@ def resolve(
             if choice:
                 return {"status":"planned","intent":intent,"action":"select_option","value":choice,
                         "confidence":0.995,"grounding_keys":[grounding],"short_reason":"documented education profile fact"}
+            # A short list without his school offers its own escape: the name
+            # goes into the "If other, enter ..." box under it (SuccessFactors
+            # lists only "Other (Provide Name in Next Field)" for Türkiye).
+            if len(options) <= 10:
+                other = next((o for o in options if re.match(
+                    r"\s*(other|not listed|andere|sonstige|autre|otro|altro|diger|diğer)\b", str(o), re.I)), None)
+                if other:
+                    return {"status":"planned","intent":intent,"action":"select_option","value":other,
+                            "confidence":0.95,"grounding_keys":[grounding],
+                            "short_reason":"school not in the list; its name goes in the follow-up box"}
         # Searchable virtual lists often expose only their first rows. Keep the
         # authoritative profile value so the executor can type and commit it.
         return {"status":"planned","intent":intent,"action":"fill_text","value":value,

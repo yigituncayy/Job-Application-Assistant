@@ -1094,6 +1094,13 @@ class AnswerSelectionMixin(FormEngineConstants):
             label,
         ):
             return "full_name"
+        # A SIGNATURE BOX IS SIGNED WITH THE NAME (intent_profile): SuccessFactors'
+        # "* Electronic Signature" borrowed the sponsorship question above it
+        # and was signed "Yes"; as a profile fact a stale "Yes" is corrected.
+        if own_intent == "PROFILE_FULL_NAME" and field.kind in {"text", "textarea", ""} and re.search(
+            r"(^|\b)(signature|sign here|imza|unterschrift|firma electronica)(\b|$)", label,
+        ):
+            return "full_name"
         if re.search(r"(^|\b)(first name|given name|firstname|givenname|forename)(\b|$)", label):
             return "first_name"
         if re.search(r"(^|\b)(last name|surname|family name|lastname|familyname)(\b|$)", label):

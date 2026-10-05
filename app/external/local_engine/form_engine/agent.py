@@ -598,8 +598,23 @@ class FieldAgentMixin(FormEngineConstants):
         except StopIteration:
             return "unknown", None
         parent = None
-        for item in reversed(fields[:idx]):
-            if item.kind in {"select", "combobox", "radio", "checkbox", "checkbox_group"}:
+        # THE PARENT THE CHILD NAMES. SuccessFactors draws "* School/Institution
+        # Name" only after the education Country is chosen, so the nearest
+        # list above "If other, enter School/Institution Name:" was Province /
+        # State = Istanbul; the box was skipped and the school left "Other".
+        structured = {"select", "combobox", "radio", "checkbox", "checkbox_group"}
+        child = normalize_text(own)
+        named = [
+            item for item in fields
+            if item.fingerprint != current.fingerprint and item.kind in structured
+            and len(normalize_text(str(item.label or "")).strip(" *")) >= 4
+            and normalize_text(str(item.label or "")).strip(" *") in child
+        ]
+        if named:
+            before = [item for item in named if fields.index(item) < idx]
+            parent = (before or named)[-1 if before else 0]
+        for item in ([] if parent is not None else reversed(fields[:idx])):
+            if item.kind in structured:
                 parent = item
                 break
         if parent is None:

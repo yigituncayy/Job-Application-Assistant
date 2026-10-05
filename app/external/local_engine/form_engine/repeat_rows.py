@@ -199,6 +199,12 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
     "work_experience": {
+        # Before company/title: "Employment Type" names neither.
+        "employment_type": _words(
+            "employment type", "type of employment", "job type", "work type", "contract type",
+            "employment status", "beschaftigungsart", "anstellungsart", "vertragsart",
+            "type de contrat", "tipo de contrato", "tipo de empleo", "calisma sekli", "istihdam turu",
+        ),
         "company": _words(
             "employer", "company", "arbeitgeber", "firma", "unternehmen", "organisation",
             "organization", "werkgever", "bedrijf", "empresa", "entreprise", "employeur",
@@ -646,6 +652,26 @@ class RepeatRowsMixin(FormEngineConstants):
             return ("answer", candidates[0] if candidates else level)
 
         record = records[row]
+        if role == "employment_type":
+            # SuccessFactors' work rows ask it (optional) and every row stayed
+            # empty. The record's title says intern or employee; full time
+            # unless the record says otherwise.
+            options = list(field.options or [])
+            if not options and not observe_only:
+                try:
+                    options = list(self._agent_prepare_field(field).options or [])
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_repeat_row_answer.employment_type")
+            title = normalize_text(f"{record.get('job_title') or record.get('title') or ''} {record.get('employment_type') or ''}")
+            part = bool(re.search(r"\b(part time|teilzeit|yari zamanli)\b", title))
+            intern = bool(re.search(r"\b(intern|internship|trainee|praktikant|stagiaire|stajyer|co op|werkstudent)", title))
+            kind_rx = r"intern|co-?op|trainee|praktik|stage|staj" if intern else r"employee|permanent|regular|full[- ]?time|festanstell|vollzeit|cdi"
+            time_rx = r"part[- ]?time|teilzeit" if part else r"full[- ]?time|vollzeit"
+            ranked = sorted(
+                (o for o in options if re.search(kind_rx, str(o), re.I)),
+                key=lambda o: (not re.search(time_rx, str(o), re.I), len(str(o))),
+            )
+            return ("answer", ranked[0]) if ranked else None
         if role == "is_current":
             current = bool(record.get("is_current"))
             if field.kind == "checkbox":

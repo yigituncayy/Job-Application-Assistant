@@ -88,6 +88,16 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         return "PROFILE_FULL_NAME"
     if re.search(r"(^|\b)(full name|applicant name|candidate name)(\b|$)", own) or own in {"name", "your name"}:
         return "PROFILE_FULL_NAME"
+    # A SIGNATURE BOX IS SIGNED WITH THE NAME. SuccessFactors (Lincoln
+    # Electric) "* Electronic Signature" sat under the sponsorship question,
+    # borrowed it from context and was signed "Yes".
+    if (
+        str(kind or "").casefold() in {"", "text", "textarea"}
+        and re.search(r"(^|\b)(electronic signature|e signature|digital signature|signature|sign here|"
+                      r"type your (full )?name|imza|unterschrift|firma electronica|signature electronique)(\b|$)", own)
+        and not re.search(r"\b(date|datum|tarih|fecha)\b", own)
+    ):
+        return "PROFILE_FULL_NAME"
     # "Cap residenza" is the Italian postal code, and it is written exactly
     # that way -- no "postal", no "zip". Without it the box went to the whole
     # AI cascade for a fact the profile already holds.

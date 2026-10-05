@@ -1286,8 +1286,15 @@ class FieldRescueMixin(FormEngineConstants):
                     'button,a[href],[role="button"],summary,[aria-expanded]')]
                     .filter(el => vis(el) && !inChrome(el));
 
-                  // 1. an explicit expand-all control
-                  for (const el of clickable) {
+                  // 1. an explicit expand-all control -- only while a section
+                  // header still reports itself shut. SuccessFactors keeps
+                  // "Expand all sections" on screen with every section open;
+                  // it was clicked four times per pass and the page jumped.
+                  const headers = clickable.filter(el =>
+                    el.matches('button,[role="button"],summary,a') && el.hasAttribute('aria-expanded'));
+                  const anyShut = !headers.length
+                    || headers.some(el => el.getAttribute('aria-expanded') === 'false');
+                  for (const el of (anyShut && !arg.expandAllDone ? clickable : [])) {
                     const t = label(el).replace(/\s+/g, ' ');
                     if (t.length <= 40 && EXPAND_ALL.test(t) && !NEVER.test(t)) {
                       el.click();
@@ -1321,9 +1328,13 @@ class FieldRescueMixin(FormEngineConstants):
                   return {clicked, strategy: 'headers', text: texts.join(' | ')};
                 }
                 """,
-                {"never": never},
+                {"never": never, "expandAllDone": getattr(self, "_expand_all_url", None) == self.page.url},
             ) or {}
             result = dict(result)
+            if result.get("strategy") == "expand_all" and int(result.get("clicked") or 0):
+                # Once per page: a control that stays on screen after opening
+                # everything is not evidence that anything is still shut.
+                self._expand_all_url = self.page.url
             if int(result.get("clicked") or 0):
                 obs.event(
                     "form.sections_expanded",

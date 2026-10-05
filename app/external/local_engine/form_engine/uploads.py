@@ -738,6 +738,18 @@ class FileUploadMixin(FormEngineConstants):
             return 0
         self._documents_first_done = True
         uploaded = 0
+        # A SHUT SECTION HIDES ITS UPLOAD CARD. SuccessFactors (Lincoln
+        # Electric) showed "My Documents" closed: this pass found no slot, the
+        # ordered pass answered 16 questions, "Expand all" then revealed the
+        # card, the CV went in mid-form and its parse emptied every answer --
+        # each was written again (250 s). Open the sections first.
+        try:
+            if int(self._expand_collapsed_sections().get("clicked") or 0):
+                self.page.wait_for_timeout(320)
+                self._invalidate_dom_generation("collapsed section expanded")
+                fields = None
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "documents_first_pass.expand")
         try:
             uploaded += int(self._upload_through_frame_inputs() or 0)
         except Exception as _obs_exc:  # noqa: BLE001
