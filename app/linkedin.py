@@ -2097,12 +2097,32 @@ class LinkedInApplyBot:
         try:
             hit = self.page.evaluate(
                 r"""() => [...document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"]')]
-                    .some(d => /easy apply limit|reached today.s .*limit|başvuru limit/i.test(d.innerText || ''))"""
+                    .some(d => /easy apply limit|reached today.s .*limit|başvuru limit|easy apply is temporarily paused|applying at a fast pace|automation tools may put your account/i.test(d.innerText || ''))"""
             )
         except Exception:  # noqa: BLE001
             return
         if not hit:
             return
+        # "EASY APPLY IS TEMPORARILY PAUSED" (2026-10-05): LinkedIn says the
+        # account is applying too fast and automation risks a restriction.
+        # The run stops for good; it does not wait and retry.
+        try:
+            paused = self.page.evaluate(
+                r"""() => [...document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"]')]
+                    .some(d => /temporarily paused|fast pace|automation tools/i.test(d.innerText || ''))"""
+            )
+        except Exception:  # noqa: BLE001
+            paused = False
+        if paused:
+            try:
+                self.page.get_by_role("button", name=re.compile(r"^(got it|tamam|ok)$", re.I)).first.click(timeout=2_000)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_stop_on_daily_limit.paused")
+            obs.event("apply.paused_by_linkedin", level="WARNING")
+            raise StopAutomation(
+                "LinkedIn Easy Apply'ı geçici olarak durdurdu (hızlı başvuru / otomasyon uyarısı); "
+                "hesap kısıtlanmasın diye çalışma durduruldu"
+            )
         try:
             self.page.get_by_role("button", name=re.compile(r"^(got it|tamam|ok)$", re.I)).first.click(timeout=2_000)
         except Exception as _obs_exc:  # noqa: BLE001
@@ -4327,6 +4347,7 @@ class LinkedInApplyBot:
         markers = (
             "security verification", "verify your identity", "captcha", "unusual activity",
             "application limit", "daily limit", "temporarily restricted", "account restricted",
+            "easy apply is temporarily paused", "applying at a fast pace",
         )
         if any(marker in text for marker in markers):
             raise StopAutomation("LinkedIn güvenlik/limit ekranı tespit edildi")
