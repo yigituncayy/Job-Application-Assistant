@@ -410,6 +410,18 @@ def _classify_intent(
     # A box that invites anything at all has no policy answer by definition,
     # so UNKNOWN is the honest classification: the model writes something
     # appropriate, or an optional field is skipped.
+    # A box named only "Note" ("Note / Megjegyzés") is the same invitation.
+    # Under Randstad's language rows the context made it LANGUAGE_FLUENCY and
+    # the model wrote a paragraph about his German into it.
+    if _norm_kind(kind) not in {"checkbox", "radio", "checkbox_group"} and all(
+        re.fullmatch(
+            r"(?:notes?|comments?|remarks?|megjegyzes(?:ek)?|bemerkung(?:en)?|anmerkung(?:en)?|notiz(?:en)?"
+            r"|opmerking(?:en)?|remarques?|commentaires?|notas?|comentarios?|uwagi|poznamka|not(?:lar)?|aciklama)",
+            word,
+        )
+        for word in re.findall(r"[a-z]+", own)
+    ) and re.search(r"[a-z]", own):
+        return "ADDITIONAL_INFORMATION"
     if _contains_any(own, (
         "additional information", "aditional information", "anything else",
         "additional comments", "additional details", "additional notes",

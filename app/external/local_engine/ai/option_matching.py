@@ -92,6 +92,9 @@ _LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Fluido", "Fluente", "Courant", "Vloeiend", "Akıcı",
         "Advanced", "Advance", "Avanzado", "Avancé", "Avanzato",
         "Avançado", "Gevorderd",
+        # "Verhandlungssicher" in English and Hungarian (Randstad traffit):
+        # the business rung, above "Conversational level".
+        "Negotiation level", "Negotiation", "Tárgyalási szint", "Tárgyalóképes",
     )),
     ("advanced", (
         "Advanced", "Advance", "Upper intermediate", "B2", "Very good",

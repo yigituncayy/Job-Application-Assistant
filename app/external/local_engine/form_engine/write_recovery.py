@@ -94,6 +94,20 @@ class WriteRecoveryMixin(FormEngineConstants):
             ) and self._dial_control_shows_turkey(field):
                 continue
             kind = str(field.kind or "").casefold()
+            # A LIST THAT HOLDS ONLY WHAT WE CHOSE IS NOT DAMAGED. Randstad's
+            # selectize took "Devops Engineer" and "Application Support" of
+            # the three positions asked for (the third was not offered); the
+            # guard compared the page to the full answer every round, dropped
+            # the receipt and re-ran the whole list -- 116 s and a lost chip.
+            if "||" in str(expected) or getattr(field, "multiple", False):
+                try:
+                    target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+                    chips = self._multi_select_chips(target) if target.count() else []
+                    wanted = [part for part in str(expected).split("||") if part.strip()]
+                    if chips and all(any(self._chip_holds([chip], part) for part in wanted) for chip in chips):
+                        continue
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_reassert_damaged_answers.multi")
             # A full-question-list re-render (SmartRecruiters' screening step
             # remounts every select the moment ANY one of them is answered)
             # blanks a neighbour's reported value for one tick. `fields` was

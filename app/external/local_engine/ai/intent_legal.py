@@ -818,8 +818,12 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "COMMUTABLE_DISTANCE"
     if has("residential experience", "residence experience", "lived in ireland", "lived in the uk", "lived in united kingdom", "have you lived in ireland", "have you lived in the uk"):
         return "REGIONAL_RESIDENTIAL_EXPERIENCE"
-    if has("current job title", "current title", "present job title", "present title", "current position title"):
+    if has("current job title", "current title", "present job title", "present title", "current position title",
+           "current position", "current role", "jelenlegi munkak", "position actuelle", "puesto actual"):
         return "CURRENT_JOB_TITLE"
+    if has("preferred position", "desired position", "preferred role", "desired role", "preferred job",
+           "elonyben reszesitett pozic", "gewunschte position", "posicion deseada"):
+        return "PREFERRED_POSITION"
     if has("current company", "current employer", "present employer", "employer name"):
         return "CURRENT_COMPANY"
     if has("notice period", "notice days", "kundigungsfrist", "kündigungsfrist"):

@@ -1,5 +1,6 @@
 """Deterministic location answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
+import re
 
 from .option_matching import (
     _country_aliases,
@@ -84,6 +85,31 @@ def resolve(
     ):
         if not options:
             return None
+        # THE JOB'S OWN CITY FIRST. Randstad (traffit) offers Hungary's 20
+        # counties plus ".Budapest" and "Willing to relocate in Hungary" for
+        # a Budapest role; the old rule took one county (Szabolcs) and could
+        # have ticked all twenty. The site of this job, and a willingness to
+        # move, is what the applicant prefers.
+        job_location = job.get("location", "") if isinstance(job, dict) else getattr(job, "location", "")
+        job_city = normalize_text(str(job_location or "").split(",")[0])
+        job_city = job_city.split("(")[0].strip()
+        if job_city and len(options) > 6:
+            at_job = [o for o in options if job_city and job_city in normalize_text(o)]
+            if at_job:
+                movers = [
+                    o for o in options
+                    if re.search(r"relocat|k(?:o|ö)lt(?:o|ö)z|umzug|willing to move|open to work abroad", normalize_text(o))
+                ]
+                # Moving within the country before working abroad.
+                movers.sort(key=lambda o: 0 if re.search(r"relocat|k(?:o|ö)lt(?:o|ö)z", normalize_text(o)) else 1)
+                plural = plural_location_value(question, options, kind)
+                picked = at_job[:1] + ([m for m in movers if m not in at_job][:1] if plural else [])
+                return {
+                    "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
+                    "action": "select_option", "value": "||".join(picked),
+                    "confidence": 0.98, "grounding_keys": ["job.location"],
+                    "short_reason": "the job's own site (and relocation) from a long site list",
+                }
         every_site = plural_location_value(question, options, kind)
         if every_site:
             return {
