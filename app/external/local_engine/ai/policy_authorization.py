@@ -24,6 +24,30 @@ from .legal_claim import PERMIT_NEEDED, legal_truth, read_legal_claim
 from .policy_support import UNHANDLED
 
 
+def _row_denying_citizenship_and_right(options) -> str | None:
+    """The one row that says: not a citizen, and no permit either."""
+    import re as _re
+
+    best, best_score = None, 0
+    for option in options or []:
+        text = normalize_text(str(option))
+        score = 0
+        if _re.search(r"\b(not|non)\b.{0,40}\b(citizen|national|passport)", text) or "non eu" in text:
+            score += 2
+        if _re.search(
+            r"\b(do not|don t|does not|no)\b.{0,25}\b(have|hold)?.{0,15}\b(right|permit|authori[sz]ation|visa)"
+            r"|\b(need|require)s?\b.{0,20}\b(visa|permit|sponsor)", text,
+        ):
+            score += 2
+        # Holding a visa/permit/right is a claim he cannot make.
+        if _re.search(r"\b(i hold|i have|holding|with (a|the) )\b.{0,25}\b(visa|permit|right|authori)", text) \
+                and not _re.search(r"\b(do not|don t|no)\b.{0,25}\b(hold|have|right)", text):
+            score -= 5
+        if score > best_score:
+            best, best_score = option, score
+    return best if best_score >= 4 else None
+
+
 def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
@@ -51,6 +75,13 @@ def resolve(
                     "Work permit required", "I require a work permit",
                     "I will need sponsorship", "Need sponsorship",
                 ))
+                # A STATUS SENTENCE THAT DENIES BOTH. Amadeus (Workday): "I am
+                # not an EU/EEA or Swiss citizen and do not have the right to
+                # work in the EEA" beside "...but I hold a VISA or work permit"
+                # -- no keyword above names it, the model took the visa row and
+                # the truth guard stopped the run.
+                if not choice:
+                    choice = _row_denying_citizenship_and_right(options)
                 if choice and _claims_free_movement(choice):
                     obs.event(
                         "answer.false_status_rejected",

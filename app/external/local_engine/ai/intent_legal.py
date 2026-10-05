@@ -70,9 +70,24 @@ _NEGATORS: frozenset[str] = frozenset({
 
 
 def _negated_before(tokens: list[str], position: int, reach: int = 3) -> bool:
-    """True when a negation stands close enough in front to cancel the claim."""
+    """True when a negation stands close enough in front to cancel the claim.
+
+    A negation covers its whole clause: in "I am NOT an EU/EEA or Swiss
+    citizen" the "not" sits five words before "Swiss" and still denies it;
+    read with a three-word reach, Amadeus's truthful row looked like a Swiss
+    passport claim and the only honest answer was vetoed. The scope stops at
+    a word that opens a new clause ("but I hold a visa").
+    """
     start = max(0, position - reach)
-    return any(token in _NEGATORS for token in tokens[start:position])
+    if any(token in _NEGATORS for token in tokens[start:position]):
+        return True
+    for index in range(position - 1, max(-1, position - 9), -1):
+        token = tokens[index]
+        if token in {"but", "however", "although", "yet", "while", "whereas"}:
+            return False
+        if token in _NEGATORS:
+            return True
+    return False
 
 
 def _claims_free_movement(option: str) -> bool:
