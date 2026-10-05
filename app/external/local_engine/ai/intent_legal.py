@@ -55,6 +55,14 @@ _FREE_MOVEMENT_CLAIMS: tuple[str, ...] = (
 )
 
 
+# "If other, enter School/Institution Name" names its own object: not a country.
+_OTHER_OBJECT_RX = re.compile(
+    r"\b(?:school|institution|university|college|study|studies|degree|major|discipline|field|language|position|title|"
+    r"role|job|source|reason|employer|company|city|state|province|region|skill|certificat\w*|qualification|"
+    r"education|gender|race|ethnicity|pronoun\w*)\b"
+)
+
+
 #: A NEGATED CLAIM IS NOT A CLAIM.
 #:
 #: "If you are NOT an EU citizen, do you require sponsorship?" is answered Yes,
@@ -576,7 +584,9 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
 
     if has("country of citizenship below", "specify your country of citizenship", "citizenship country below", "other citizenship country"):
         return "CITIZENSHIP_COUNTRY_DETAIL"
-    if has("if you selected other", "if selected other", "if other", "specify your country", "country of residence below", "please specify your country", "other country"):
+    if has("specify your country", "country of residence below", "please specify your country", "other country") or (
+        has("if you selected other", "if selected other", "if other") and not _OTHER_OBJECT_RX.search(own)
+    ):
         return "RESIDENCE_COUNTRY_DETAIL"
     # A NAMED CITIZENSHIP IS NOT THE SPONSORSHIP QUESTION.
     #
@@ -641,9 +651,20 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     # Education editors frequently use one-word labels. These are explicit
     # profile facts and must not be sent to an LLM merely because the ATS
     # mounted them as a custom combobox.
+    # "If other, enter School/Institution Name:" is the same fact typed in:
+    # SuccessFactors' school list for Türkiye holds only "Other (Provide Name
+    # in Next Field)", and the name box under it went unanswered.
+    core = re.sub(
+        r"^(?:if (?:you selected |you chose )?other,?\s*)?(?:please\s+)?(?:enter|specify|provide|type|write)?\s*(?:the\s+|your\s+)?",
+        "", own,
+    ).replace("/", " ").strip(" :*")
+    core = re.sub(r"\s+", " ", core)
     if own in {
         "school", "school university", "university", "college",
         "educational institution", "institution name", "school name",
+    } or core in {
+        "school institution name", "school institution", "institution name", "school name",
+        "name of school", "name of institution", "university name", "school university name",
     } or has("university or school", "school or university"):
         return "EDUCATION_SCHOOL"
     if has("degree name", "name of degree", "degree programme", "degree program"):
@@ -656,7 +677,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     if own in {
         "discipline", "major", "field of study", "study field",
         "education field", "subject", "specialization", "specialisation",
-    }:
+    } or core in {"area of study", "field of study", "major", "discipline", "study field"}:
         return "EDUCATION_DISCIPLINE"
     if has("highest education obtained", "highest level of education", "highest education", "education level", "highest degree", "highest qualification", "highest completed education", "highest education completed", "completed education", "hochster abschluss", "höchster abschluss", "en yuksek egitim", "en yüksek eğitim"):
         return "HIGHEST_EDUCATION"

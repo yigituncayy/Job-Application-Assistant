@@ -21,6 +21,7 @@ from .intent_history import (
 from .intent_legal import (
     _asks_whether_a_permit_is_needed,
     _legal_claim_intent,
+    _OTHER_OBJECT_RX,
     asks_citizenship_requirement,
     _asks_work_authorization,
     _own_high_confidence_intent,
@@ -530,10 +531,18 @@ def _classify_intent(
         "citizenship country below", "other citizenship country",
     )):
         return "CITIZENSHIP_COUNTRY_DETAIL"
+    # A bare "if other" is a country follow-up only when the box itself asks
+    # for a country. SuccessFactors (Lincoln Electric): "* Education Type"
+    # sits above "If other, enter School/Institution Name:" and "Country";
+    # read through context it became RESIDENCE_COUNTRY_DETAIL and "Turkey"
+    # was searched in the degree list.
     if _contains_any(text, (
-        "if you selected other", "if selected other", "if other", "specify your country",
-        "country of residence below", "please specify your country", "other country",
-    )):
+        "specify your country", "country of residence below", "please specify your country", "other country",
+    )) or (
+        _contains_any(text, ("if you selected other", "if selected other", "if other"))
+        and _contains_any(own, ("if you selected other", "if selected other", "if other"))
+        and not _OTHER_OBJECT_RX.search(own)
+    ):
         return "RESIDENCE_COUNTRY_DETAIL"
 
     # "I READ AND UNDERSTOOD" IS THE QUESTION, NOT THE NOTICE ABOVE IT.
