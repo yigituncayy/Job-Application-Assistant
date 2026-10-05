@@ -258,12 +258,22 @@ def _has_word(text: str, words: tuple[str, ...]) -> bool:
     return False
 
 
+_NATIVE_LANGUAGE_RX = re.compile(
+    r"native language|mother tongue|anyanyelv|muttersprache|moedertaal|lengua materna|"
+    r"langue maternelle|lingua madre|ana ?dil", re.I)
+
+
 class RepeatRowsMixin(FormEngineConstants):
     def _extracted_names(self) -> dict[str, str]:
         """{data-eaa-field key: the extractor's label} for the current DOM."""
         cached = getattr(self, "_extract_cache", None)
         fields = cached[1] if cached else []
-        return {str(f.key): str(f.label or "") for f in fields if f.key}
+        names = {str(f.key): str(f.label or "") for f in fields if f.key}
+        # An answered box leaves the extractor's list; remember per page that a
+        # "Native language" box was there (the numbered rows depend on it).
+        if any(_NATIVE_LANGUAGE_RX.search(label) for label in names.values()):
+            self._native_language_box_url = str(getattr(self.page, "url", "") or "")
+        return names
 
     def _repeat_row_map(self) -> dict[str, dict[str, Any]]:
         """{field key: its row} for every control inside a repeated sibling box."""
@@ -277,7 +287,32 @@ class RepeatRowsMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_repeat_row_map")
             rows = {}
         self._repeat_row_cache = (signature, rows)
+        url = str(getattr(self.page, "url", "") or "")
+        seen = getattr(self, "_row_groups_seen", None)
+        if not seen or seen[0] != url:
+            seen = (url, {})
+            self._row_groups_seen = seen
+        for info in rows.values():
+            if info.get("signature"):
+                seen[1][str(info["signature"])] = dict(info)
         return rows
+
+    def _numbered_row_info(self, field: DetectedField) -> dict[str, Any] | None:
+        """A numbered row whose siblings are already answered keeps its group.
+
+        Answered boxes leave the extractor's list. Randstad (traffit): once
+        "Language 1/2" were filled, "Language 3" had no sibling left, stopped
+        being row 3 of 3 and the collection rule wrote German into it again.
+        """
+        numbered = re.search(r"(?<!\d)([1-9])\s*\*?\s*$", str(field.label or ""))
+        seen = getattr(self, "_row_groups_seen", None)
+        if not numbered or not seen or seen[0] != str(getattr(self.page, "url", "") or ""):
+            return None
+        stem = normalize_text(str(field.label or "")[: numbered.start()])
+        for signature, info in seen[1].items():
+            if normalize_text(signature) == stem:
+                return {**info, "row": int(numbered.group(1)) - 1}
+        return None
 
     def _repeat_rows_shown(self, kind: str) -> int:
         """How many sibling rows of this section the page already draws."""
@@ -527,7 +562,7 @@ class RepeatRowsMixin(FormEngineConstants):
         self, field: DetectedField, observe_only: bool = False,
     ) -> tuple[str, str] | None:
         """("answer", v), ("blank", "") when the record is silent, ("surplus", "") past the last record, or None."""
-        info = self._repeat_row_map().get(str(field.key or ""))
+        info = self._repeat_row_map().get(str(field.key or "")) or self._numbered_row_info(field)
         editor = False
         # Sibling boxes that name no record (Oracle's Start Date / End Date
         # widgets are two boxes of "Month | Year") are not history rows; the
@@ -564,6 +599,20 @@ class RepeatRowsMixin(FormEngineConstants):
             if observe_only:
                 # Reading a language row may open or type into its list.
                 return None
+            # A SEPARATE "NATIVE LANGUAGE" BOX OWNS THE MOTHER TONGUE, and a
+            # numbered row says which row it is. Randstad (traffit) asks
+            # "Native language" and then "Language 1/2/3": each numbered row was
+            # its own one-row group, so every one read as row 0 -> Turkish twice
+            # and English never.
+            self._extracted_names()
+            native_box = getattr(self, "_native_language_box_url", None) == str(getattr(self.page, "url", "") or "")
+            if native_box and not _NATIVE_LANGUAGE_RX.search(str(field.label or "")):
+                records = [r for r in records if not str(r[1] or "").casefold().startswith("native")] or records
+            numbered = re.search(r"(?<!\d)([1-9])\s*\*?\s*$", str(field.label or ""))
+            if numbered:
+                row = int(numbered.group(1)) - 1
+            if row >= len(records):
+                return ("blank" if editor else "surplus", "")
             language, level, cefr = records[row]
             if role == "language":
                 options = list(field.options or [])

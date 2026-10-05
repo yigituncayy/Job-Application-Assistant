@@ -148,6 +148,39 @@ def resolve(
                     "confidence":0.96,"grounding_keys":["currently_employed","current_company"],
                     "short_reason":"explicit current-employment profile fact"}
 
+    # THE ROLES HE IS APPLYING FOR. Randstad's "Preferred position" is a
+    # 347-title catalogue; the model ticked Cloud Engineer / DevOps /
+    # Application Support for an IT System Administrator advert. Rank the
+    # titles by the words they share with this advert's title and the
+    # applicant's own roles; up to three, the advert's own first.
+    if intent == "PREFERRED_POSITION" and options:
+        import re as _re
+
+        def words(text: str) -> set[str]:
+            return {w for w in _re.findall(r"[a-z]{3,}", normalize_text(text))
+                    if w not in {"and", "the", "for", "with", "senior", "junior", "medior", "specialist", "assistant"}}
+
+        job_title = job.get("title", "") if isinstance(job, dict) else getattr(job, "title", "")
+        own_titles = " ".join(str(w.get("job_title") or w.get("title") or "")
+                              for w in list((applicant or {}).get("work_experience") or []) if isinstance(w, dict))
+        target, mine = words(job_title), words(own_titles)
+        ranked = []
+        for option in options:
+            ow = words(option)
+            score = 3 * len(ow & target) + len(ow & mine)
+            if score:
+                ranked.append((score, option))
+        ranked.sort(key=lambda item: -item[0])
+        picked = [option for _score, option in ranked[:3]]
+        if picked:
+            many = str(kind or "").casefold() in {"checkbox_group", "multiselect"} or bool(
+                _re.search(r"several|multiple|t(?:o|ö)bbet|all that apply", normalize_text(question)))
+            value = "||".join(picked) if many else picked[0]
+            return {"status": "planned", "intent": intent, "action": "select_option", "value": value,
+                    "confidence": 0.9, "grounding_keys": ["job.title", "work_experience"],
+                    "short_reason": "positions closest to this advert and own roles"}
+        return None
+
     if intent in {"CURRENT_COMPANY", "CURRENT_JOB_TITLE"}:
         employed = _fact(facts, applicant, "currently_employed")
         key = "current_company" if intent == "CURRENT_COMPANY" else "current_position_title"
@@ -162,6 +195,11 @@ def resolve(
                 neutral = _match_any(options, ("Not currently employed", "Not employed", "Unemployed", "N/A", "Not applicable", "None"))
                 if neutral:
                     return {"status":"planned","intent":intent,"action":"select_option","value":neutral,"confidence":0.995,"grounding_keys":["currently_employed"],"short_reason":"no current employment record"}
+                # A role catalogue with no "not employed" row (Randstad's 347
+                # titles): an optional box stays empty -- the model picked
+                # "Cloud Engineer" for an applicant who holds no current role.
+                if not required:
+                    return {"status":"planned","intent":intent,"action":"skip_optional","value":"","confidence":0.97,"grounding_keys":["currently_employed"],"short_reason":"no current employment; optional"}
                 return None
             return {"status":"planned","intent":intent,"action":"fill_text","value":"Not currently employed",
                     "confidence":0.995,"grounding_keys":["currently_employed"],"short_reason":"no current employment record"}

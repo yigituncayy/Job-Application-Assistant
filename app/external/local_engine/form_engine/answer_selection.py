@@ -281,6 +281,14 @@ _MAIL_OPT_IN_RX = re.compile(
 )
 
 
+_NOT_EU_CITIZEN_RX = re.compile(
+    r"\b(?:i am|i'm|i\s+am)\s+not\s+(?:an?\s+)?(?:eu|eea|european union|european)\s+(?:citizen|national)"
+    r"|nem vagyok eu|kein(?:e)? eu[- ]?b(?:u|ü)rger|ich bin kein(?:e)? eu|je ne suis pas citoyen (?:de l')?ue"
+    r"|no soy ciudadano (?:de la )?ue|non sono cittadino (?:dell')?ue|ab vatanda(?:s|ş)[iı] de(?:g|ğ)ilim",
+    re.I,
+)
+
+
 def _checkbox_policy(engine: FormEngine, field: DetectedField) -> tuple[str, str] | None:
     """Two boxes the record answers without a model.
 
@@ -305,6 +313,17 @@ def _checkbox_policy(engine: FormEngine, field: DetectedField) -> tuple[str, str
         return "Yes", "APPLICATION_PRIVACY_CONSENT"
     if field.options:
         return None
+    # A BOX THAT DENIES EU CITIZENSHIP IS TRUE FOR HIM. Randstad (traffit):
+    # "I am not an EU citizen / Nem vagyok EU állampolgár" stayed unticked; a
+    # model answered it with a sentence the box cannot take.
+    if _NOT_EU_CITIZEN_RX.search(label):
+        citizenship = normalize_text(str(_applicant_citizenship(engine) or ""))
+        eu = {"austria", "belgium", "bulgaria", "croatia", "cyprus", "czechia", "czech republic",
+              "denmark", "estonia", "finland", "france", "germany", "greece", "hungary", "ireland",
+              "italy", "latvia", "lithuania", "luxembourg", "malta", "netherlands", "poland",
+              "portugal", "romania", "slovakia", "slovenia", "spain", "sweden"}
+        if citizenship:
+            return ("No" if citizenship in eu else "Yes"), "NOT_EU_CITIZEN_STATEMENT"
     if _NO_LOCAL_POSTCODE_RX.search(label):
         return ("No" if _TURKISH_RX.search(label) else "Yes"), "NO_LOCAL_POSTCODE"
     if not field.required and _MAIL_OPT_IN_RX.search(label):
@@ -470,6 +489,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 f"Yapay zekâ beyanı (cevabı başvuran verir): {field.label}",
                 code="ai_attestation", recoverable=True,
             )
+        ignored_optional.add(field.fingerprint)
+        engine._mark_deliberate_blank(field)
+        return None
+
+    # AN OPTIONAL "WHO WOULD YOU NOT WORK FOR" BOX STAYS EMPTY. Randstad's
+    # "Undesirable clients / Nemkívánatos ügyfelek" got a model's invented
+    # complaint about clients; the applicant named none.
+    if not field.required and re.search(
+        r"undesirable (?:client|employer|compan)|unwanted (?:client|employer)|nemk(?:i|í)v(?:a|á)natos"
+        r"|companies (?:you|to) (?:do not|don't) want|blacklist|black list", str(field.label or ""), re.I,
+    ):
         ignored_optional.add(field.fingerprint)
         engine._mark_deliberate_blank(field)
         return None

@@ -798,6 +798,17 @@ class ValidationMixin(FormEngineConstants):
                             || ''
                           );
                           missing=!value || placeholder.test(value);
+                          // selectize/select2/chosen: the typing box stays empty,
+                          // the answer is the chip row beside it and the hidden
+                          // <select> behind it (Randstad traffit "Preferred location").
+                          if(missing){
+                            const chips=el.closest?.('.selectize-input,.select2-selection,.chosen-choices')
+                              ?.querySelector?.('.item,.select2-selection__choice,.search-choice');
+                            const backing=el.id && /-selectized$/.test(el.id)
+                              ? document.getElementById(el.id.replace(/-selectized$/,'')) : null;
+                            if((chips && clean(chips.innerText||chips.textContent||''))
+                               || (backing && backing.selectedOptions && [...backing.selectedOptions].some(o=>clean(o.value)))) missing=false;
+                          }
                         }
 
                         // Tekrarlanabilir koleksiyon editörleri (Workday

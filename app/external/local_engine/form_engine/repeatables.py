@@ -245,6 +245,32 @@ class RepeatableSectionMixin(FormEngineConstants):
             return None
         if self._is_language_list_field(field):
             return self._language_list_answer(field)
+        native_rx = re.compile(
+            r"native language|mother tongue|anyanyelv|muttersprache|moedertaal|lengua materna|"
+            r"langue maternelle|lingua madre|l[ií]ngua materna|ana ?dil",
+            re.I,
+        )
+        # THE NATIVE-LANGUAGE BOX OWNS THE MOTHER TONGUE. Randstad (traffit)
+        # asks "Native language" and then "Language 1/2/3": the numbered rows
+        # are the OTHER languages. Read together, Turkish went into both.
+        if native_rx.search(str(field.label or "")):
+            native = [row for row in desired if str(row[1] or "").casefold().startswith("native")]
+            if native and self._is_language_name_field(field):
+                language = native[0][0]
+                if field.options:
+                    return self._pick_language_option(language, list(field.options)) or next(
+                        (find_option(c, field.options) for c in self._language_option_aliases(language)
+                         if find_option(c, field.options)), None)
+                return language
+            return None
+        if any(native_rx.search(str(label)) for label in (
+            [item.label for item in fields] + list((self._extracted_names() or {}).values())
+        )):
+            desired = [row for row in desired if not str(row[1] or "").casefold().startswith("native")] or desired
+        # THE ROW SAYS ITS NUMBER. "Nyelvismeret 2" is the second row whatever
+        # the pass has already answered; counting only the pending boxes made
+        # every row the first one.
+        numbered = re.search(r"(?<!\d)([1-9])\s*\*?\s*$", str(field.label or ""))
         try:
             field_index = next(i for i, item in enumerate(fields) if item.fingerprint == field.fingerprint)
         except StopIteration:
@@ -260,6 +286,8 @@ class RepeatableSectionMixin(FormEngineConstants):
                 row_index = language_positions.index(field_index)
             except ValueError:
                 row_index = sum(1 for pos in language_positions if pos < field_index)
+            if numbered:
+                row_index = int(numbered.group(1)) - 1
             if row_index >= len(desired):
                 return None
             language = desired[row_index][0]
@@ -281,12 +309,14 @@ class RepeatableSectionMixin(FormEngineConstants):
 
         if self._is_language_proficiency_field(field) or self._is_language_fluent_flag_field(field):
             preceding = [pos for pos in language_positions if pos < field_index]
-            if not preceding:
+            if not preceding and not numbered:
                 # A bare "Overall" or "Reading" with no Language control above
                 # it is not a language column. Do not answer it from the
                 # language record just because the word matched.
                 return None
             row_index = len(preceding) - 1
+            if numbered:
+                row_index = int(numbered.group(1)) - 1
             if row_index >= len(desired):
                 return None
             language, level, cefr = desired[row_index]
