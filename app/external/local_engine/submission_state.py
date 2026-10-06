@@ -90,6 +90,14 @@ class SubmissionSuccessDetector:
             # submitted application was captured as submit_unconfirmed.
             "acknowledge receipt of your application",
             "receipt of your application",
+            # Noesis (2026-10-06): "Registration completed! ... You will
+            # receive a confirmation email with the details of your
+            # candidacy" under an optional "Create your password" dialog, and
+            # "You are already applied for this job" beside it. Its password
+            # fields were read as the next step and the run stopped manual.
+            "details of your candidacy",
+            "already applied for this job",
+            "you are already applied",
             "accusons reception de votre candidature",
             "accuse de reception de votre candidature",
             "eingang ihrer bewerbung",
