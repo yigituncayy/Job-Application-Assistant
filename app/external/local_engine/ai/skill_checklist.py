@@ -34,6 +34,11 @@ _OWNED_ELSEWHERE = re.compile(
     r"offices?|cities|identify|identity|gender|race|ethnic\w*|veteran|disabilit\w*|"
     r"pronouns?|sexual|citizen\w*|visa|sponsor\w*|authori[sz]\w*|clearance)\b"
 )
+_LEVEL_ROW = re.compile(
+    r"\b(native|mother tongue|bilingual|fluent|advanced|intermediate|basic|beginner|elementary|"
+    r"expert|proficient|novice|[abc][12]|muttersprach\w*|fortgeschritten|grundkenntnis\w*|"
+    r"anadil|ileri|orta|baslangic)\b"
+)
 _EXCLUSIVE_ROW = re.compile(
     r"^(none\b.*|others?\b.*|n a|na|not applicable|neither|no experience|"
     r"prefer not.*|i (do not|don t|have not|haven t).*|keine.*|ninguno.*|"
@@ -55,6 +60,11 @@ def skill_checklist_value(question: str, options: list[str], kind: str) -> str |
     if not _SKILL_WORDS.search(text) or _OWNED_ELSEWHERE.search(owned_probe):
         return None
     if read_legal_claim(question) is not None:
+        return None
+    # A LEVEL LADDER IS ONE ANSWER, whatever the control. Rippling drew
+    # "what is your proficiency level in English?" as tick boxes (Native /
+    # Advanced / Intermediate / Basic) and every rung was ticked.
+    if sum(1 for row in rows if _LEVEL_ROW.search(normalize_text(row))) >= 2:
         return None
     keep = [row for row in rows if not _EXCLUSIVE_ROW.match(normalize_text(row))]
     return "||".join(keep) if keep else None

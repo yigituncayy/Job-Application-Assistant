@@ -1040,6 +1040,18 @@ def dependency_hint(label: str, context: str = "") -> dict[str, str]:
         r"\b(?:falls|wenn|bei|sofern) (?:sonstiges|sonstige|andere|anderes)\b", text,
     ):
         return {"condition": "OTHER_SELECTED", "effect": "FOLLOWUP_REQUIRED"}
+    # A NAMED ROW OF THE LIST ABOVE. Rippling: 'If "Czech" is selected what is
+    # your proficiency level in Czech?' under "Which language(s) do you
+    # speak? English" was answered although Czech was never chosen.
+    named = re.match(
+        r"""\W*if\s+["'“”‘’]?([^"'“”‘’?]{2,40}?)["'“”‘’]?\s+(?:is|was|are|were)\s+(?:selected|chosen|checked|ticked)\b""",
+        str(label or ""), re.I,
+    ) or re.match(
+        r"""\W*if\s+you\s+(?:selected|chose|checked|ticked)\s+["'“”‘’]([^"'“”‘’]{2,40})["'“”‘’]""",
+        str(label or ""), re.I,
+    )
+    if named and normalize_text(named.group(1)) not in {"yes", "no", "other", "this", "it", "that"}:
+        return {"condition": "NAMED_SELECTED", "effect": "FOLLOWUP_REQUIRED", "option": named.group(1).strip()}
     # Nadara: "If the previous answer is 'Yes', please provide: 1) Full name
     # of employee..." got the applicant's own name under a No.
     previous = re.search(

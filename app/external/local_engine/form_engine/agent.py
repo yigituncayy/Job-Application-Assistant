@@ -598,6 +598,24 @@ class FieldAgentMixin(FormEngineConstants):
         except StopIteration:
             return "unknown", None
         parent = None
+        if dep.get("condition") == "NAMED_SELECTED":
+            # The list that offers the named row; active only while that row
+            # is chosen (Rippling: "If "Czech" is selected ..." under English).
+            wanted = normalize_text(str(dep.get("option") or ""))
+            for item in reversed(fields[:idx]):
+                if item.kind not in {"select", "combobox", "radio", "checkbox", "checkbox_group", "multiselect"}:
+                    continue
+                listed = [normalize_text(str(o)) for o in (item.options or [])]
+                if wanted and (wanted in listed or any(o.startswith(wanted) for o in listed)
+                               or wanted in normalize_text(str(item.value or ""))):
+                    parent = item
+                    break
+            if parent is None:
+                return "unknown", None
+            chosen = [normalize_text(x) for x in re.split(r"\|\||,", str(parent.value or "")) if x.strip()]
+            if not chosen:
+                return "unknown", parent
+            return ("active" if any(c == wanted or c.startswith(wanted) for c in chosen) else "inactive"), parent
         # THE PARENT THE CHILD NAMES. SuccessFactors draws "* School/Institution
         # Name" only after the education Country is chosen, so the nearest
         # list above "If other, enter School/Institution Name:" was Province /

@@ -977,6 +977,12 @@ class FieldRescueMixin(FormEngineConstants):
                   const recoverPrompt=el=>{
                     const explicit=explicitLabel(el);
                     if(questionLike(explicit)) return explicit;
+                    // A BOX WITH ITS OWN SENTENCE IS NOT THE QUESTION ABOVE IT.
+                    // Workday (Jabil): "If you are currently a contingent worker,
+                    // enter your Jabil Contingent Worker ID" is not question-shaped,
+                    // so the walk took "Gross salary expectations?" above it and a
+                    // salary sentence went into the worker-ID box.
+                    if(explicit.split(' ').length>=4) return explicit;
 
                     // Walk from the editor outward.  The nearest ancestor whose
                     // text remains question-sized after removing form controls

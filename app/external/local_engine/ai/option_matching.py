@@ -1106,6 +1106,18 @@ def _role_country_hint(job: dict[str, Any] | None, question: str = "") -> str:
     located = _pay_country_of(str(job.get("location") or ""))
     if located:
         return located
+    # A BARE CITY IS NAMED AGAIN IN THE ADVERT WITH ITS COUNTRY. Jabil's queue
+    # row said only "Osijek"; the Workday page body mentions the US head
+    # office, so the salary was priced in USD (55000) for a Croatian role.
+    # The advert's own line that repeats the city ("Osijek, Croatia") decides.
+    city = re.split(r"[,(]", str(job.get("location") or ""))[0].strip()
+    if len(city) >= 3:
+        city_rx = re.compile(rf"(?<!\w){re.escape(city)}(?!\w)", re.I)
+        for line in str(job.get("description") or "")[:8000].splitlines():
+            if len(line) <= 160 and city_rx.search(line):
+                near = _pay_country_of(line)
+                if near:
+                    return near
     # The applicant's own search ("Canada") before free text: an advert body
     # or a form page mentions HQs and the applicant's own address.
     searched = _pay_country_of(str(job.get("search_location") or ""))
