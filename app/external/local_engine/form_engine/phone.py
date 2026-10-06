@@ -490,6 +490,11 @@ class PhoneNumberMixin(FormEngineConstants):
                     'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=search]):not([type=button]):not([type=submit]),textarea'
                   )||[])].some(other=>other!==node
                     && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]')
+                    // Rippling's dial picker is a search combobox labelled
+                    // "Search" showing "+90 TR": a picker whose own value is
+                    // a dial code is this number's prefix, not another entry.
+                    && !(/^(combobox|searchbox)$/i.test(other.getAttribute('role')||'')
+                         && /^\s*\+\s?\d{1,4}\b/.test(String(other.value||other.getAttribute('value')||'')))
                     // A part of the same number (area code, extension) is not foreign.
                     && !/phone|tel|mobil|handy|extension|\bext\b|vorwahl|durchwahl|area|prefix|dial|country|nummer|number/i.test(
                       [other.name,other.id,other.getAttribute('autocomplete'),other.getAttribute('aria-label'),other.getAttribute('placeholder')].filter(Boolean).join(' ')));
@@ -1676,6 +1681,11 @@ class PhoneNumberMixin(FormEngineConstants):
                     'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=search]):not([type=button]):not([type=submit]),textarea'
                   )||[])].some(other=>other!==node
                     && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]')
+                    // Rippling's dial picker is a search combobox labelled
+                    // "Search" showing "+90 TR": a picker whose own value is
+                    // a dial code is this number's prefix, not another entry.
+                    && !(/^(combobox|searchbox)$/i.test(other.getAttribute('role')||'')
+                         && /^\s*\+\s?\d{1,4}\b/.test(String(other.value||other.getAttribute('value')||'')))
                     // A part of the same number (area code, extension) is not foreign.
                     && !/phone|tel|mobil|handy|extension|\bext\b|vorwahl|durchwahl|area|prefix|dial|country|nummer|number/i.test(
                       [other.name,other.id,other.getAttribute('autocomplete'),other.getAttribute('aria-label'),other.getAttribute('placeholder')].filter(Boolean).join(' ')));

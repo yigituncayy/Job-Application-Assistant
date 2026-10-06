@@ -164,6 +164,16 @@ class ValidationMixin(FormEngineConstants):
             ):
                 unresolved_ops.discard(op_key)
                 continue
+            # A FOLLOW-UP WHOSE CONDITION IS OFF IS NOT A QUESTION. Rippling's
+            # 'If "Czech" is selected ...' under "English" was skipped by the
+            # filler and then blocked Submit here as unanswered.
+            if not field.required and not str(field.error or "").strip():
+                try:
+                    if self._agent_dependency_state(fields, field)[0] == "inactive":
+                        unresolved_ops.discard(op_key)
+                        continue
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "application_coverage_issues.dependency")
             unresolved_question = (
                 op_key in unresolved_ops
                 or (
@@ -751,6 +761,13 @@ class ValidationMixin(FormEngineConstants):
                             || el.getAttribute?.('data-value')
                             || ''
                           );
+                          // A painted <div role="combobox"> shows its choice as
+                          // its own text (Rippling: aria-label "Select", text
+                          // "English"); it has no .value to read.
+                          if((!value || placeholder.test(value)) && !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)){
+                            const own=clean(el.innerText||el.textContent||'');
+                            if(own && own.length<=120) value=own;
+                          }
                           if(!value || placeholder.test(value)){
                             const ids=clean(`${el.getAttribute?.('aria-controls')||''} ${el.getAttribute?.('aria-owns')||''}`)
                               .split(' ').filter(Boolean);
