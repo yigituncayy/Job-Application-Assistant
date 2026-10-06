@@ -164,6 +164,23 @@ class AnswerSelectionMixin(FormEngineConstants):
             wanted = str(self._deterministic_profile_answer(field) or "")
             shown = re.sub(r"\s+", " ", str(field.value or "")).strip()
             return bool(wanted) and shown != re.sub(r"\s+", " ", wanted).strip()
+        # A NUMBER THAT REPEATS ITS DIAL CODE IS WRONG. Rippling's CV parser
+        # wrote "905301234566" beside a picker already showing "+90 TR"
+        # (+90 90 537...); read as answered, it would have been sent.
+        if field.kind == "tel" and str(field.value or "").strip():
+            try:
+                target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+                if target.count() and self._phone_country_verified_near_target(target):
+                    wanted = str(self._deterministic_profile_answer(field) or "")
+                    if wanted and not self._phone_value_matches_expected(
+                        str(field.value or ""), wanted, allow_local=True,
+                    ):
+                        return True
+                    digits = re.sub(r"\D", "", str(field.value or ""))
+                    if len(digits) == 12 and digits.startswith("90") and not str(field.value).lstrip().startswith("+"):
+                        return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_should_correct_prefilled.tel")
         # A HISTORY ROW IS THE RECORD'S, WHOEVER FILLED IT. A CV parser (or a
         # draft the site restored) leaves "Anadolu University | 2020 - 2025"
         # in School, a date in Field of Study, a job in an education row.

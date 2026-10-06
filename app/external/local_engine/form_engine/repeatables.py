@@ -676,6 +676,18 @@ class RepeatableSectionMixin(FormEngineConstants):
         # anchor-based pass below returns nothing and the applicant's
         # languages are never entered. Open the first row by its heading.
         if not current:
+            # A FORM THAT ASKS ITS OWN LANGUAGE QUESTION HAS NO EMPTY SECTION.
+            # Rippling: "Which language(s) do you speak?" (one pick list) plus
+            # per-language level boxes. Taken for an empty Languages section,
+            # the "Add" search clicked the pick list itself, again and again,
+            # and left "Czech" chosen over the answered "English".
+            if any(
+                re.search(r"\b(languages?|sprachen?|idiomas?|langues?|lingue|talen|diller?)\b",
+                          normalize_text(str(f.label or "")))
+                for f in fields
+            ):
+                self._repeatable_completed.add("languages")
+                return False
             self._scope = self._select_scope()
             if not self._mark_section_add_button("languages"):
                 return False

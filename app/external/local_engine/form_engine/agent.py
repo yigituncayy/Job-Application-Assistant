@@ -605,7 +605,13 @@ class FieldAgentMixin(FormEngineConstants):
             for item in reversed(fields[:idx]):
                 if item.kind not in {"select", "combobox", "radio", "checkbox", "checkbox_group", "multiselect"}:
                     continue
-                listed = [normalize_text(str(o)) for o in (item.options or [])]
+                cached = []
+                try:
+                    cached = list(getattr(self, "_agent_live_option_cache", {}).get(
+                        self._agent_option_semantic_key(item)) or [])
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_agent_dependency_state.cache")
+                listed = [normalize_text(str(o)) for o in (item.options or cached or [])]
                 if wanted and (wanted in listed or any(o.startswith(wanted) for o in listed)
                                or wanted in normalize_text(str(item.value or ""))):
                     parent = item
