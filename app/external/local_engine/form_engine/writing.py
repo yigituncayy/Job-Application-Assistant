@@ -66,11 +66,23 @@ class FieldWriterMixin(FormEngineConstants):
     def _written_length_limit(self, field: DetectedField) -> int:
         if field.kind not in {"text", "textarea"}:
             return 0
+        # THE LIMIT IS REMEMBERED. Kuehne+Nagel prints "should NOT be longer
+        # than 199 characters" only while the box is too long; once fitted the
+        # message vanished, the guard forgot the limit and wrote the 809
+        # character answer back.
+        memory = getattr(self, "_length_limits", None)
+        if not isinstance(memory, dict):
+            memory = self._length_limits = {}
+        name = normalize_text(str(field.label or ""))[:160]
         try:
             target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
-            return int(target.evaluate(self._WRITTEN_LIMIT_JS) or 0) if target.count() else 0
+            limit = int(target.evaluate(self._WRITTEN_LIMIT_JS) or 0) if target.count() else 0
         except Exception:  # noqa: BLE001
-            return 0
+            limit = 0
+        if limit:
+            memory[name] = limit
+            return limit
+        return int(memory.get(name, 0) or 0)
 
     def fill_field(self, field: DetectedField, answer: str) -> None:
         # OUR OWN STATUS WORDS ARE NEVER AN ANSWER. A model replied

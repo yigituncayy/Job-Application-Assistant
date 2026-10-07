@@ -775,6 +775,15 @@ class PhoneNumberMixin(FormEngineConstants):
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_open_dial_and_type.locate")
             return False
+        # A NATIVE <select> IS CHOSEN BY VALUE, NEVER TYPED INTO. Kuehne+Nagel's
+        # "Country Code" select took the "T" of "Türkiye" as a type-ahead jump,
+        # the page re-rendered, focus fell to Postal Code and the rest of the
+        # word went there ("34000ürkiye").
+        try:
+            if str(target.evaluate("el => el.tagName") or "").upper() == "SELECT":
+                return False
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_open_dial_and_type.tag")
         for term in terms:
             try:
                 target.click(timeout=4_000, force=True)
@@ -784,6 +793,8 @@ class PhoneNumberMixin(FormEngineConstants):
                     self.page.wait_for_function(self._DIAL_READY_JS, timeout=350, polling="raf")
                 except Exception as _obs_exc:  # noqa: BLE001 - late picker: type anyway
                     obs.swallowed(_obs_exc, "_open_dial_and_type.ready")
+                if not self._keys_reach(target):
+                    continue
                 self.page.keyboard.type(term, delay=60)
                 # The term makes the wait end on the FILTERED list (<=12 rows
                 # or the term on top), which is what the fixed 700 ms
