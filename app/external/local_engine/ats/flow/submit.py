@@ -177,7 +177,10 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             code="action_loop", recoverable=False,
         )
     adapter._capture_before_transition(run.action_label, step, final=run.submit_like)
+    waited_from = time.monotonic()
     decision = _operator_review(adapter, run)
+    # The operator's reading time is not the engine's: [STEP-TIME] shows it apart.
+    run.review_wait_s = float(getattr(run, "review_wait_s", 0.0) or 0.0) + (time.monotonic() - waited_from)
     if decision.startswith(":refill"):
         return restart("operatör yeniden doldurma istedi")
     if decision.startswith(":skip"):

@@ -115,6 +115,12 @@ def _report_step(run: Any, timeline: list[tuple[str, float]], total: float) -> N
     PART of the step was: an entry click that sat 23 s, an account gate, the
     fill, the transition wait.
     """
+    review = float(getattr(run, "review_wait_s", 0.0) or 0.0)
+    run.review_wait_s = 0.0
+    if review:
+        timeline = [(name, sec - review if name == "submit" else sec) for name, sec in timeline]
+        timeline.append(("review(operatör)", review))
+        total -= review
     parts = " | ".join(f"{name} {sec:.1f}" for name, sec in timeline if sec >= 0.1)
     print(f"      [STEP-TIME] adım {int(run.step)}: {total:.1f}s" + (f" | {parts}" if parts else ""))
     try:
