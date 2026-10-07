@@ -318,7 +318,7 @@ class ConsentMixin(FormEngineConstants):
                       };
 
                       const legalRx=/(consent|agree|accept|terms|privacy|privacy policy|data processing|personal data|processing your data|processing of.*data|candidate privacy|recruitment privacy|datenschutz|einwillig|zustimm|bedingungen|acepto|aceptar|consentimiento|privacidad|j'accepte|accepte|consenso|politica de privacidad|política de privacidad|informativa privacy|tratamiento de datos|proteccion de datos|protección de datos|akkoord|privacy\s*beleid|voorwaarden|toestemming|persoonsgegevens|gegevensverwerking)/i;
-                      const strongLegalRx=/(i\s+(?:have\s+)?(?:read|understand|agree|accept|consent)|i\s+confirm|i\s+acknowledge|i\s+hereby\s+consent|agree\s+to\s+(?:the\s+)?(?:privacy|terms)|accept\s+(?:the\s+)?(?:privacy|terms)|consent\s+to\s+(?:the\s+)?processing|process(?:ing)?\s+of\s+my\s+personal\s+data|ik\s+ga\s+akkoord|ik\s+heb.*(?:gelezen|begrepen)|akkoord\s+met.*privacy|toestemming.*persoonsgegevens|verwerking.*persoonsgegevens)/i;
+                      const strongLegalRx=/(i\s+(?:have\s+)?(?:read|understand|agree|accept|consent)|i\s+confirm|i\s+acknowledge|i\s+hereby\s+consent|agree\s+to\s+(?:the\s+)?(?:privacy|terms)|accept(?:ed)?\s+(?:the\s+|our\s+)?(?:privacy|terms)|(?:read|reviewed)\s+and\s+(?:accept|agree)|consent\s+to\s+(?:the\s+)?processing|process(?:ing)?\s+of\s+my\s+personal\s+data|ik\s+ga\s+akkoord|ik\s+heb.*(?:gelezen|begrepen)|akkoord\s+met.*privacy|toestemming.*persoonsgegevens|verwerking.*persoonsgegevens)/i;
                       const requiredRx=/(must be accepted|must accept|please accept|required field|required|is required|please agree|accept.*required|consent.*required|mandatory|muss akzeptiert|erforderlich|pflichtfeld|obligatoire|requerido|debe aceptar|debe ser aceptado|obbligatorio|verplicht|vereist|moet.*akkoord|akkoord.*verplicht)/i;
                       const marketingRx=/(newsletter|marketing|campaigns?|promotional|advertis|offers|job alerts|job notifications|email updates|receive emails|send me emails|email me|email communications|update messages|(?:updates?|messages|news) by e-?mail|sms updates|text messages|commercial communications|product updates)/i;
                       // Consent the applicant WITHHOLDS is a choice, not a
@@ -389,10 +389,10 @@ class ConsentMixin(FormEngineConstants):
                         const nearest=wrapper?.querySelector?.(
                           'label,[class*="label" i],[class*="text" i],p,span'
                         );
-                        const contextual=clean(
-                          nearest?.innerText || nearest?.textContent
-                          || wrapper?.innerText || wrapper?.textContent || ''
-                        );
+                        // A blank first span (Recruiterflow's "&nbsp;") is no
+                        // caption: the policy text after it named nothing.
+                        const contextual=clean(nearest?.innerText || nearest?.textContent)
+                          || clean(wrapper?.innerText || wrapper?.textContent || '');
                         return contextual.slice(0,2600);
                       };
 
