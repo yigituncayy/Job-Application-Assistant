@@ -114,6 +114,9 @@ def _operator_review(adapter: Any, run: Any) -> str:
         if said:
             REVIEW_FILE.write_text("", encoding="utf-8")
             print(f"[REVIEW] karar: {said}", flush=True)
+            decided = getattr(adapter, "on_review_decided", None)
+            if callable(decided):
+                decided()
             return said
         try:
             if msvcrt is not None and msvcrt.kbhit() and msvcrt.getwch() in (chr(13), chr(10)):
