@@ -373,6 +373,22 @@ class LocalFallbackProcessor:
         """
         if self._hot_skip_event.is_set():
             raise HotSkip()
+        # ONE JOB, ONE TIME BUDGET. Volkswagen's SuccessFactors account form
+        # kept the run busy -- country typed but not chosen, Terms dialog open,
+        # a 90 s mailbox wait -- for many minutes while every log line looked
+        # like progress. Past the budget the job is left and the next begins;
+        # a pause (the operator working) restarts the clock.
+        started = float(getattr(self, "_job_budget_started", 0.0) or 0.0)
+        generation = int(getattr(self._manual_pause, "generation", 0) or 0)
+        if generation != getattr(self, "_job_budget_generation", generation):
+            started = self._job_budget_started = time.time()
+        self._job_budget_generation = generation
+        budget = float(self.local_cfg.get("job_time_budget_seconds", 480) or 0)
+        if started and budget > 0 and not self._manual_pause.paused and time.time() - started > budget:
+            self._job_budget_started = 0.0
+            print(f"[JOB-BUDGET] ilan {int(budget)} sn'yi aştı; bırakılıyor, sıradakine geçiliyor.")
+            obs.event("job.time_budget_exceeded", level="WARNING", budget_s=int(budget))
+            raise HotSkip()
         if self._in_pause_boundary:
             # Re-entered through a Playwright call the boundary made itself.
             # The entry generation: the old form must not start a resume of
@@ -2284,6 +2300,7 @@ class LocalFallbackProcessor:
         # is still attributable in `tools/logs.py job <id>`.
         obs.set_current(job_id=job_id, ats=str(row["ats"] or "") or "unknown")
         job_started_at = time.time()
+        self._job_budget_started = job_started_at
         obs.event(
             "job.start",
             title=str(row["title"] or ""),
@@ -2533,6 +2550,9 @@ class LocalFallbackProcessor:
                     print(f"[PERF] adapter build: {_adapter_ms}ms")
                 try:
                     adapter.cancel_check = self._check_hot_skip
+                    # The operator's review time is not the job's: the clock
+                    # restarts after the decision so a send is never cut short.
+                    adapter.on_review_decided = lambda: setattr(self, "_job_budget_started", time.time())
                     # The pause boundary photographs and re-reads the live
                     # form; it needs the adapter that owns this page.
                     self._current_adapter = adapter
