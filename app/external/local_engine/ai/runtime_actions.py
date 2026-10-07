@@ -24,6 +24,7 @@ from .types import ModelUsage
 from .form_agent_v2 import action_compatible, classify_intent, policy_action, semantic_compatible
 from .form_context import normalize_manifest, prepare_payload
 from .... import obs
+from .tenure_check import overstates_tenure
 from .runtime_payload import (
     _COMPACT_FORM_PROVIDER_ROLES,
     _FORM_PAYLOAD_COMPACT_THRESHOLD_CHARS,
@@ -666,6 +667,11 @@ class FieldActionMixin:
                     continue
                 if prose_brief and action == "fill_text":
                     value = strip_stock_lines(value)
+                if action == "fill_text" and overstates_tenure(value, applicant):
+                    # "I managed Slack ... at NORTHWIND IT for three years": NORTHWIND
+                    # lasted about a year. A record is copied, never stretched.
+                    self.log(f"[FORM-AGENT] {role} overstated time at an employer; escalating")
+                    continue
                 if action == "select_option":
                     from ..utils import find_option, find_options
                     # A multi-select answers with every applicable row, "A||B".
