@@ -425,7 +425,7 @@ class MultiSelectMixin(FormEngineConstants):
     @staticmethod
     def _options_are_partial(options: list[str]) -> bool:
         return any(
-            re.search(r"loading more|load more|searching|daha fazla|mehr laden|weitere laden", str(o), re.I)
+            re.search(r"loading more|load more|searching|daha fazla|mehr laden|weitere laden|lade mehr|mehr ergebnisse|wird gesucht|chargement|cargando|caricamento|meer laden|carregando|wczytywanie", str(o), re.I)
             for o in options
         )
 

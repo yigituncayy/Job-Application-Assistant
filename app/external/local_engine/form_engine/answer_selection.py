@@ -861,6 +861,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         _skip(ignored_optional, field, "telefon dahili numara (opsiyonel)")
         engine._mark_deliberate_blank(field)
         return None
+    # A TITLE BEFORE THE NAME is a prenominal academic title (Ing., Dr.,
+    # Mag.). The record holds a B.Sc., which is written after the name; there
+    # is nothing to put here, and asking a model cost 10 s and produced "Mr".
+    elif chosen is None and not field.required and re.search(
+        r"titel vor dem namen|title before (?:the )?name|prefix title|vorangestellt|titre avant",
+        normalize_text(field.label),
+    ):
+        _skip(ignored_optional, field, "on-unvan yok (kayitta yalniz B.Sc., isimden sonra)")
+        engine._mark_deliberate_blank(field)
+        return None
     # A FOREIGN COUNTRY SOMEONE ELSE CHOSE IS A FALSE CLAIM. Talentsoft's
     # optional "Bosättningsland" lists EU countries only and arrived on
     # "Frankrike" from an earlier draft. Türkiye is not offered, so the true
