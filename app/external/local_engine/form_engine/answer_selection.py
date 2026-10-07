@@ -796,6 +796,19 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             )
 
     multi_fallback = None
+    # THE PARTS OF A PHONE ARE NAMED BY THEIR IDS. Workday labels the dial
+    # box and the extension "Phone Number" too; the remembered phone number
+    # was written into phoneNumber--countryPhoneCode (already "Türkiye (+90)")
+    # three times and the run stopped.
+    part_id = str(getattr(field, "dom_id", "") or "")
+    if chosen is None and re.search(r"countryphonecode|phonecountrycode|dialcode", part_id, re.I):
+        shown = str(field.value or "")
+        chosen = (field, shown if re.search(r"\+\s?90|t[uü]rk", shown, re.I) else "Türkiye (+90)")
+        chosen_meta = {"source": "PHONE_PART", "intent": "PHONE_COUNTRY_CODE"}
+    elif chosen is None and not field.required and re.search(r"extension|durchwahl|dahili", part_id, re.I):
+        ignored_optional.add(field.fingerprint)
+        engine._mark_deliberate_blank(field)
+        return None
     # Deterministic/profile/learned DB answer wins when semantically
     # compatible with the CURRENT live option set.  A profile country
     # must not be forced into a dropdown that visibly offers only Other.
