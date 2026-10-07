@@ -900,7 +900,7 @@ class ExternalLinkedInScanner:
         return ""
 
     def _location_is_skipped(self, location: str) -> bool:
-        value = " ".join(unicodedata.normalize("NFKD", str(location or "").casefold().replace("ı", "i")).encode("ascii", "ignore").decode().split())
+        value = " ".join("".join(ch for ch in unicodedata.normalize("NFKD", str(location or "").casefold().replace("ı", "i")) if not unicodedata.combining(ch)).split())
         if not value:
             return False
         configured = self.external_cfg.get("skip_locations", ["Greece", "Bulgaria"])
