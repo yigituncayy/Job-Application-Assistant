@@ -100,34 +100,69 @@ PHASES: tuple[Phase, ...] = (
 
 def run_step(run: Any) -> Any:
     """Work one step. Returns a SubmissionResult, or a PhaseResult to continue."""
+    timeline: list[tuple[str, float]] = []
+    began = time.perf_counter()
+    try:
+        return _run_step(run, timeline)
+    finally:
+        _report_step(run, timeline, time.perf_counter() - began)
+
+
+def _report_step(run: Any, timeline: list[tuple[str, float]], total: float) -> None:
+    """One line per step: where its seconds went, phase by phase.
+
+    The fill loop says which FIELD was slow ([FIELD-TIME]); this says which
+    PART of the step was: an entry click that sat 23 s, an account gate, the
+    fill, the transition wait.
+    """
+    parts = " | ".join(f"{name} {sec:.1f}" for name, sec in timeline if sec >= 0.1)
+    print(f"      [STEP-TIME] adım {int(run.step)}: {total:.1f}s" + (f" | {parts}" if parts else ""))
+    try:
+        host = str(run.adapter.page.url or "").split("/")[2]
+    except Exception:  # noqa: BLE001
+        host = ""
+    obs.event(
+        "step.timing", step=int(run.step), ms=int(total * 1000), host=host,
+        phases={name: int(sec * 1000) for name, sec in timeline},
+    )
+
+
+def _run_step(run: Any, timeline: list[tuple[str, float]]) -> Any:
+    def timed(name: str, fn: Callable[[], Any]) -> Any:
+        t0 = time.perf_counter()
+        try:
+            return fn()
+        finally:
+            timeline.append((name, time.perf_counter() - t0))
+
     # A step boundary is the one place every application passes through, so a
     # pause pressed anywhere -- including inside a network call no phase can
     # interrupt -- is honored here at the latest, before anything is pressed.
     run.adapter.check_cancelled()
-    guard = surface_guard.execute(run)
+    guard = timed("guard", lambda: surface_guard.execute(run))
     if guard.stops_step:
         return guard
 
     # The entry click happens BEFORE the observation on purpose: on the common
     # landing page it is the fastest useful thing that can be done, and the
     # page worth observing is the one it opens.
-    entry.open_from_landing(run)
+    timed("entry", lambda: entry.open_from_landing(run))
 
     # A frame that loads only when scrolled to is part of THIS page. Read
     # before it arrives, Teamtailor's page was an employee-login box and a
     # Submit button (probe/lazy_regions.py).
-    lazy = load_deferred_regions(run.adapter.page)
+    lazy = timed("lazy", lambda: load_deferred_regions(run.adapter.page))
     if lazy:
         print(f"      [HYDRATION] {lazy} geç yüklenen bölge kaydırılıp yüklendi")
         obs.event("form.lazy_region_loaded", regions=lazy, step=int(run.step))
 
     started = time.perf_counter()
-    run.reobserve()
+    timed("observe", run.reobserve)
     # React paints the application shell before its fields hydrate, so a click
     # that DID open the form can still be observed as an empty page. Give the
     # DOM a bounded local window before paying for a network classification.
     if run.starter_clicked and not run.state.form_is_ready:
-        hydration.wait_for_form_shell(run)
+        timed("hydrate", lambda: hydration.wait_for_form_shell(run))
     if run.starter_clicked:
         print(
             f"[PERF] post-starter structural probe: "
@@ -138,7 +173,7 @@ def run_step(run: Any) -> Any:
     for phase in PHASES:
         if not phase.applies(run):
             continue
-        outcome = phase.execute(run)
+        outcome = timed(phase.name, lambda phase=phase: phase.execute(run))
         if is_terminal(outcome):
             return outcome
         if outcome.stops_step:
