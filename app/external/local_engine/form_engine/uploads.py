@@ -1973,10 +1973,50 @@ class FileUploadMixin(FormEngineConstants):
             return
         if kept:
             self._end_upload_watch()
+            self._press_upload_commit(target)
             return
         identity = self._upload_control_identity(target)
         if identity:
             self._consumed_upload_controls[identity] = path.name
+
+    def _press_upload_commit(self, target: Locator) -> None:
+        """Press the file control's own "Add" when choosing a file is not enough.
+
+        Talentsoft (ASP.NET): file input + "Lägg till" submit in one block;
+        the file is attached only by that postback. "Fortsätt" was pressed
+        with the file merely chosen, the postback dropped it, three times.
+        Only a button inside the block that holds this one file input.
+        """
+        try:
+            marked = target.evaluate(r"""el => {
+              const add = /^(add|attach|upload|add file|attach file|upload file|lägg till|ladda upp|bifoga|hinzufügen|hochladen|anhängen|ajouter|joindre|télécharger|toevoegen|uploaden|aggiungi|allega|carica|añadir|adjuntar|subir|adicionar|anexar|dodaj|załącz|ekle|yükle|tilføj|vedhæft|legg til|last opp|lisää)$/i;
+              document.querySelectorAll('[data-eaa-upload-commit]').forEach(n => n.removeAttribute('data-eaa-upload-commit'));
+              let box = el.parentElement;
+              for (let d = 0; box && d < 5; d++, box = box.parentElement) {
+                if (box.querySelectorAll('input[type=file]').length > 1) return false;
+                const hits = [...box.querySelectorAll('button,input[type=submit],input[type=button]')].filter(b => {
+                  const r = b.getBoundingClientRect();
+                  const t = String(b.innerText || b.value || '').replace(/\s+/g, ' ').trim();
+                  return !b.disabled && r.width > 2 && r.height > 2 && add.test(t);
+                });
+                if (hits.length === 1) { hits[0].setAttribute('data-eaa-upload-commit', '1'); return true; }
+                if (hits.length > 1) return false;
+              }
+              return false;
+            }""", timeout=1_500)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_press_upload_commit.scan")
+            return
+        if not marked:
+            return
+        print("      [UPLOAD] dosya kontrolünün kendi 'ekle' düğmesine basılıyor")
+        try:
+            self.page.locator('[data-eaa-upload-commit="1"]').first.click(timeout=5_000)
+            self.page.wait_for_load_state("domcontentloaded", timeout=15_000)
+            self.page.wait_for_timeout(1_200)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_press_upload_commit.click")
+        self._invalidate_dom_generation("upload commit")
 
     def _begin_upload_watch(self) -> None:
         """Count the page's XHR/fetch from the moment a file is handed over."""
