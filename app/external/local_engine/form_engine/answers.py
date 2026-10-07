@@ -1029,6 +1029,15 @@ class AnswerSelectionMixin(FormEngineConstants):
             r"|e[- ]?posta(?: adresi)?|elektronik posta)(\b|$)", label
         ):
             return "email"
+        # THE EXTENSION AND THE DIAL BOX ARE PARTS, NOT THE NUMBER. Workday
+        # (Nadara) labels device type, country code, number and extension all
+        # "Phone Number"; the number was written into "phoneNumber--extension",
+        # refused, and the run looped. The control's own id says which part.
+        own_id = str(getattr(field, "dom_id", "") or "").casefold()
+        if re.search(r"extension|\bext\b|durchwahl|dahili", own_id) or (
+            field.kind == "tel" and re.search(r"countryphonecode|phonecode|dialcode|country_code|countrycode", own_id)
+        ):
+            return ""
         if field.kind == "tel" or re.search(
             r"(^|\b)(phone|phone number|telephone|mobile|gsm"
             r"|telefon\w*|cep telefonu|cep no|cep numarasi)(\b|$)", label
