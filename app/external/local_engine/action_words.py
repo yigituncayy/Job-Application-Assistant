@@ -243,7 +243,17 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "refer a friend", "contact us", "apply later", "später bewerben",
     "spater bewerben", "apply with linkedin", "continue with linkedin",
     "anmelden", "einloggen", "konto erstellen",
+    # Applying WITHOUT the CV drops the one document every application
+    # carries (Frequentis: the model chose "Ohne Lebenslauf" over "Von Gerät
+    # aus" and the form had no CV slot left).
+    "ohne lebenslauf", "without cv", "without resume", "without a cv",
+    "without a resume", "apply without cv", "apply without resume", "no cv",
+    "sans cv", "sin cv", "sin curriculum", "senza cv", "zonder cv", "bez cv",
+    "cv'siz", "ozgecmissiz",
 )
+
+#: The same, as one pattern for a label read off the page.
+WITHOUT_CV_RX = r"\b(ohne lebenslauf|without (?:a )?(?:cv|resume)|sans cv|sin (?:cv|curriculum)|senza cv|zonder cv|bez cv|no cv)\b"
 
 
 #: A SITE'S OWN FURNITURE IS NEVER THE APPLICATION'S BUTTON.

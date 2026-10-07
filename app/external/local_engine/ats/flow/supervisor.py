@@ -109,6 +109,13 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         and str(run.supervisor.get("target_text") or "").strip()
     ):
         ai_target = adapter.find_supervisor_target_fast(str(run.supervisor.get("target_text") or ""))
+        if ai_target is not None:
+            import re as _re
+            from ...action_words import WITHOUT_CV_RX
+            _said = f"{run.supervisor.get('target_text') or ''} {adapter._action_label(ai_target) or ''}"
+            if _re.search(WITHOUT_CV_RX, _said, _re.I):
+                print(f"      ! AI hedefi reddedildi (CV'siz başvuru): {_said.strip()[:60]}")
+                ai_target = None
         if ai_target is not None and not adapter._starter_is_inside_active_form(ai_target):
             ai_label = adapter._action_label(ai_target)
             ai_t0 = time.perf_counter()
