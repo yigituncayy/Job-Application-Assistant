@@ -868,7 +868,14 @@ class FieldWriterMixin(FormEngineConstants):
         real.dispatchEvent(new Event('change', {bubbles: true}));
         return {api: 'air-datepicker', value: String(real.value || el.value || '')};
       }
-      const $ = window.jQuery;
+      // The jQuery that OWNS this picker: Frequentis loads jQuery 3.3.1 as
+      // window.jQuery and the datepicker on a second copy (avajQuery), so the
+      // global one had no $.datepicker and "15/01/2000" was typed into a
+      // "dd/mm/y" picker that kept today's date.
+      const jqs = [window.jQuery, ...Object.keys(window).map(k => { try { return window[k]; } catch (e) { return null; } })
+        .filter(v => v && v.fn && v.fn.jquery)];
+      const $ = jqs.find(J => J && J.datepicker && J.datepicker._getInst && J.datepicker._getInst(el))
+        || jqs.find(J => J && J.fn && J(el).data && J(el).data('datepicker')) || window.jQuery;
       if ($ && $.fn) {
         const $el = $(el);
         if ($el.hasClass('hasDatepicker') && $.datepicker) {
