@@ -233,6 +233,9 @@ class AccountFlowManager:
         self.profile = profile
         self.config = config
         self.vault = vault
+        #: The adapter's pause/skip check (ats.base sets it). Called between
+        #: mailbox polls: a pause blocks there, a resume or skip raises.
+        self.cancel_check = None
         #: When this run pressed Create Account, so the activation mail is only
         #: ever read from after that moment.
         self._account_created_at = 0.0
@@ -1456,6 +1459,15 @@ class AccountFlowManager:
     #: this run's own Create Account click.
     VERIFICATION_LOOKBACK = 1_800.0
 
+    def _mail_wait_stop(self) -> bool:
+        """Stop callback for a blocking mailbox wait: P pauses it, resume/skip end it."""
+        check = getattr(self, "cancel_check", None)
+        if callable(check):
+            check()
+        # The page left the code step (the operator typed the code): nothing
+        # to wait for any more.
+        return bool(getattr(self, "_waiting_for_code", False)) and not self._verification_step_visible()
+
     def resolve_email_verification(self, *, timeout_seconds: float = 90.0) -> bool:
         """Answer a "check your e-mail" page from the applicant's own mailbox.
 
@@ -1472,18 +1484,31 @@ class AccountFlowManager:
                 return False
             self._verification_attempts.add(attempt_key)
             print(f"      -> e-posta doğrulama kodu gelen kutusunda aranıyor (≤{int(timeout_seconds)}s)")
-            code = fetch_verification_code(
-                self._code_senders(), since=self._code_since(since), timeout_seconds=timeout_seconds,
-            )
-            if not code and self._resend_code_once():
+            self._waiting_for_code = True
+            try:
                 code = fetch_verification_code(
-                    self._code_senders(), since=time.time() - 30, timeout_seconds=timeout_seconds,
+                    self._code_senders(), since=self._code_since(since), timeout_seconds=timeout_seconds,
+                    stop=self._mail_wait_stop,
                 )
+                if not code and self._verification_step_visible() and self._resend_code_once():
+                    code = fetch_verification_code(
+                        self._code_senders(), since=time.time() - 30, timeout_seconds=timeout_seconds,
+                        stop=self._mail_wait_stop,
+                    )
+            finally:
+                self._waiting_for_code = False
+            if code:
+                self._code_found_at = time.time()
             resolved = bool(code) and self._clear_verification_step(since, code=code)
             if resolved:
                 self._last_code_accepted_at = time.time()
                 self._verification_attempts.discard(attempt_key)
             return resolved
+        # A CODE PORTAL DOES NOT ALSO MAIL A LINK. The code was found (and maybe
+        # typed by the operator during a pause); waiting 90 s for a link that
+        # never comes held the run on "doğrulama linki aranıyor".
+        if time.time() - float(getattr(self, "_code_found_at", 0.0) or 0.0) < 600:
+            return False
         return self._open_mailed_verification_link(since, timeout_seconds=timeout_seconds)
 
     def _resend_code_once(self) -> bool:
@@ -1579,6 +1604,7 @@ class AccountFlowManager:
         print(f"      -> e-posta doğrulama linki gelen kutusunda aranıyor (≤{int(timeout_seconds)}s)")
         link = fetch_verification_link(
             hosts, since=since, timeout_seconds=timeout_seconds, fresh_after=time.time(),
+            stop=self._mail_wait_stop,
         )
         if not link:
             return False

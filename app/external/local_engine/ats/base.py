@@ -127,6 +127,9 @@ class ATSAdapter(ABC):
             page, profile, config, self.credential_vault
         )
         self.account_flow.question_filler = lambda: self.form.fill_visible_form()
+        # The mailbox wait honours P and Ctrl+C: it used to sit out its 90 s
+        # inside IMAP while the operator had paused and typed the code.
+        self.account_flow.cancel_check = self.check_cancelled
         self.success_detector = SubmissionSuccessDetector()
         self._last_success_evidence = SuccessEvidence()
         self._submission_attempted = False
