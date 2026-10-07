@@ -1429,6 +1429,32 @@ class AccountFlowManager:
                         submit = controls.nth(forward[0])
             except Exception as exc:
                 obs.swallowed(exc, "verification.submit_scope")
+        if submit is None:
+            # THE BUTTON BESIDE THE CODE BOX. SuccessFactors puts "Passcode"
+            # and a "Continue" button in the account form (with the e-mail and
+            # consent text around it): the code was typed and never sent, and
+            # the run reported "kod kabul edilmedi" (Lincoln Electric, VW).
+            # Only a forward button on the code's own line or just below it.
+            try:
+                marked = boxes[-1].evaluate(r"""box => {
+                  const r = box.getBoundingClientRect();
+                  const fwd = /^(?:continue|next|submit|send|verify|confirm|weiter|fortfahren|devam|ileri|g[oö]nder|doorgaan|volgende|continuer|suivant|continuar|siguiente|avanti)$/i;
+                  const resend = /resend|again|new (?:code|passcode)|erneut|tekrar/i;
+                  const hits = [...document.querySelectorAll('button,input[type=submit],input[type=button],[role=button],a')]
+                    .filter(el => {
+                      const b = el.getBoundingClientRect();
+                      const t = String(el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+                      return b.width > 2 && b.height > 2 && !el.disabled && fwd.test(t) && !resend.test(t)
+                        && b.top >= r.top - 30 && b.top <= r.bottom + 140 && Math.abs(b.left - r.left) < 700;
+                    });
+                  if (hits.length !== 1) return false;
+                  hits[0].setAttribute('data-eaa-code-submit', '1');
+                  return true;
+                }""")
+                if marked:
+                    submit = self.page.locator('[data-eaa-code-submit="1"]').first
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "verification.submit_near")
         if submit is not None:
             safe_click(submit, timeout=5_000)
         for _ in range(15):
