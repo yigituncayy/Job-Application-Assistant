@@ -258,6 +258,17 @@ def safe_click(locator: Locator, *, timeout: int = 8_000) -> None:
     # click() already scrolls when needed. A separate unbounded scroll wait
     # doubled the cost of stale/hidden targets before any click was attempted.
     _refuse_click_behind_dialog(locator)
+    # A LINK THAT LEAVES THE BROWSER IS NOT AN APPLY STEP. AXSWISE's page has
+    # "jobs@approach-cyber.com"; the supervisor picked it and Brave asked to
+    # open a mail app ("Open Pick an app?"), a system dialog the run cannot
+    # answer. mailto:/tel:/custom schemes are never clicked.
+    try:
+        href = str(locator.evaluate("el => (el.closest('a[href]') || el).getAttribute('href') || ''") or "")
+    except Exception:  # noqa: BLE001
+        href = ""
+    scheme = href.split(":", 1)[0].strip().casefold() if ":" in href else ""
+    if scheme and scheme not in {"http", "https", "javascript", "about", "blob", "data"}:
+        raise RuntimeError(f"Tarayıcı dışı bağlantıya tıklanmaz: {href[:80]}")
     # A CLICK THAT LANDED IS DONE. Playwright's click() waits for the
     # navigation it starts. Michael Page's "Jetzt bewerben" POSTs for longer than
     # 8 s: the log read "click action done / waiting for scheduled navigations
