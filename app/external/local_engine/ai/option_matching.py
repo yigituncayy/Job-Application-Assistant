@@ -990,14 +990,24 @@ def _option_degree_level(option: str) -> int | None:
     tokens = _degree_tokens(option)
     if not tokens:
         return None
+    # "B.Sc." splits into b + sc; the abbreviation is the letters together.
+    joined = _DEGREE_TOKEN_LEVELS.get("".join(tokens))
+    if joined is not None and len(tokens) > 1 and all(len(t) <= 3 for t in tokens):
+        return joined
     # Oracle's degree list names levels in words: "University Degree" is the
     # completed first degree, "Master's Degree" the master's.
     phrase = " ".join(tokens)
     if phrase in {"university degree", "undergraduate degree", "first degree"}:
         return 2
+    # Below any degree: named so a US level list ("High School Diploma",
+    # "GED") still reads as the degree list it is.
+    if phrase in {"high school diploma", "high school", "ged", "secondary school"}:
+        return 0
     levels = []
     for token in tokens:
         level = _DEGREE_TOKEN_LEVELS.get(token)
+        if level is None and len(token) > 5 and token.endswith("s"):
+            level = _DEGREE_TOKEN_LEVELS.get(token[:-1])  # "Bachelors", "Masters"
         if level is None:
             # Ignore pure qualifiers that decorate a real token: "(FH)",
             # "(TU)", "hons". Anything else makes the option unreadable.
