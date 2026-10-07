@@ -175,6 +175,19 @@ class ExternalDatabase:
             (linkedin_job_id,),
         ).fetchone()
 
+    def submitted_elsewhere(self, linkedin_job_id: str) -> str:
+        """Another queue row already SUBMITTED to this same application URL."""
+        row = self.get_job(linkedin_job_id)
+        url = str((row["external_url"] if row else "") or "").split("?")[0].rstrip("/")
+        if not url:
+            return ""
+        hit = self.conn.execute(
+            "SELECT linkedin_job_id FROM external_jobs WHERE linkedin_job_id<>? AND status IN ('LOCAL_SUBMITTED','SHORTLIST_APPLIED')"
+            " AND (external_url=? OR external_url LIKE ? OR final_url=? OR final_url LIKE ?) LIMIT 1",
+            (linkedin_job_id, url, url + "?%", url, url + "?%"),
+        ).fetchone()
+        return str(hit[0]) if hit else ""
+
     def should_skip(self, linkedin_job_id: str) -> bool:
         row = self.get_job(linkedin_job_id)
         return bool(row and str(row["status"]) in self.TERMINAL_STATUSES)
