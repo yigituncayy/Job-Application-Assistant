@@ -21,6 +21,7 @@ application: see ``probe/starter.py``.
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -95,6 +96,54 @@ def open_from_landing(run: Any) -> None:
         f"      -> application starter FAST: {label or 'Apply'} "
         f"({int((time.perf_counter() - clicked_at) * 1000)}ms)"
     )
+
+
+def _feed_hidden_resume_input(run: Any) -> bool:
+    """Give the CV to the method page's own upload choice, once per URL.
+
+    The input is display:none; the page reacts only to its trigger ("Von
+    Gerät aus" / "From device"), which opens the OS file chooser. The click
+    is made inside expect_file_chooser so no OS window is ever left open.
+    """
+    adapter = run.adapter
+    url = str(getattr(adapter.page, "url", "") or "").split("#")[0]
+    fed = getattr(run, "resume_input_fed", None)
+    if not isinstance(fed, set):
+        fed = run.resume_input_fed = set()
+    if url in fed:
+        return False
+    try:
+        resume = str(getattr(getattr(adapter.form, "files", None), "resume", "") or "")
+        hidden = adapter.page.locator(
+            'form input[type=file][name*="resume" i], form input[type=file][id*="resume" i], '
+            'form input[type=file][name*="lebenslauf" i], form input[type=file][name="cv" i], '
+            'form input[type=file][id="cv" i]'
+        )
+        if not resume or hidden.count() != 1:
+            return False
+        if int(hidden.first.evaluate("el => el.files ? el.files.length : 0") or 0):
+            return False
+        trigger = adapter.page.locator("a, button, [role=button], label").filter(
+            has_text=re.compile(
+                r"^\s*(von ger(ä|a)t aus|from (?:your )?(?:device|computer)|vom (?:computer|ger(ä|a)t)"
+                r"|depuis (?:votre )?(?:appareil|ordinateur)|desde (?:tu |su )?(?:dispositivo|ordenador)"
+                r"|dal (?:dispositivo|computer)|van (?:apparaat|computer))\s*\*?\s*$",
+                re.I,
+            )
+        )
+        if not trigger.count():
+            return False
+        fed.add(url)
+        print(f"      [ENTRY] başvuru yöntemi: CV cihazdan yükleniyor ({resume.split(chr(92))[-1]})")
+        with adapter.page.expect_file_chooser(timeout=6_000) as chooser:
+            trigger.first.click(timeout=5_000)
+        chooser.value.set_files(resume)
+        adapter.page.wait_for_timeout(2_000)
+        adapter.mark_progress()
+        return True
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.feed_hidden_resume_input")
+        return False
 
 
 def _follow_dead_anchor(adapter: Any, starter: Any, before_url: str) -> None:
@@ -287,6 +336,12 @@ def require_entry(run: Any) -> PhaseResult:
             starter, f"{adapter.name} entry {run.step}"
         )
         return restart(f"giriş aksiyonu: {label}")
+
+    # A METHOD PAGE WHOSE WAY IN IS THE CV ITSELF. Frequentis / R&S offer
+    # "Von Gerät aus" over a display:none input#resumeFile: no field, no Apply
+    # button, and "Ohne Lebenslauf" is refused. Feeding that input is the step.
+    if _feed_hidden_resume_input(run):
+        return restart("CV başvuru yöntemi girişine verildi")
 
     # A FORM STILL LOADING IS NOT A PAGE WITHOUT ONE.
     #
