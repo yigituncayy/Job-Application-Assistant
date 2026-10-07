@@ -553,6 +553,16 @@ class PhoneNumberMixin(FormEngineConstants):
                     const opt=sel.options?.[sel.selectedIndex];
                     if(opt && dial90(opt.text || '') ) return true;
                   }
+                  // The same, drawn as a prompt with a chosen pill: Workday's
+                  // "Country Phone Code*  [x Türkiye (+90)]" (Nadara). Unseen,
+                  // the number went in as +905301234566 and Workday refused it.
+                  for(const lab of form.querySelectorAll('label,legend')){
+                    if(!/country ?phone ?code|country ?code|dial|phone ?code|calling code|vorwahl|landesvorwahl|indicatif|prefijo|prefisso|[uü]lke kodu/i.test(clean(lab.innerText||''))) continue;
+                    let box=lab.parentElement;
+                    for(let d=0; box && d<3 && !box.querySelector('input,[role="combobox"],[data-automation-id="selectedItem"]'); d++) box=box.parentElement;
+                    const picked=box?.querySelector?.('[data-automation-id="selectedItem"],[class*="selected" i],[class*="single-value" i],[class*="chip" i],[class*="pill" i]');
+                    if(picked && dial90(picked.innerText||picked.textContent||'')) return true;
+                  }
                   return false;
                 }
                 """
@@ -1868,7 +1878,14 @@ class PhoneNumberMixin(FormEngineConstants):
             str(state.get("placeholder") or "").strip().startswith("+")
             or pattern.lstrip("^").startswith(r"\+")
             or pattern.lstrip("^").startswith("+")
-            or str(state.get("value") or "").strip().startswith("+")
+            # The box's own CURRENT value counts only while no separate dial
+            # control shows +90: Workday kept our earlier "+905301234566"
+            # beside "Country Phone Code: Türkiye (+90)" and that stale value
+            # chose the international format again, which it rejects.
+            or (
+                str(state.get("value") or "").strip().startswith("+")
+                and not (split and self._phone_country_verified_near_target(target))
+            )
         )
         if wants_international:
             ordered = [international, international_digits, local_zero]
