@@ -150,7 +150,16 @@ class WriteRecoveryMixin(FormEngineConstants):
             self._answer_guard_repairs[key] = self._answer_guard_repairs.get(key, 0) + 1
             if kind in self._TEXT_LIKE_KINDS:
                 # A text box can be written back deterministically.
-                if self._force_text_value(field, str(expected)):
+                # The box's limit applies to a write-back too: Kuehne+Nagel's
+                # 199-character motivation box was fitted on the first write
+                # and then restored here to the full 450 characters.
+                try:
+                    fitted = self._fit_to_max_length(field, str(expected))
+                except Exception:  # noqa: BLE001
+                    fitted = str(expected)
+                if fitted != str(expected) and self._value_matches_expected(field, live, fitted):
+                    continue
+                if self._force_text_value(field, fitted):
                     restored += 1
                     print(
                         f"      [ANSWER-GUARD] {field.label[:46]}: değer bozulmuştu "

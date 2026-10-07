@@ -22,6 +22,7 @@ from .intent_legal import (
     _asks_whether_a_permit_is_needed,
     _legal_claim_intent,
     _OTHER_OBJECT_RX,
+    _START_WHEN_RX,
     asks_citizenship_requirement,
     _asks_work_authorization,
     _own_high_confidence_intent,
@@ -735,7 +736,7 @@ def _classify_intent(
         # ComAp (jobs.cz) "Start day" went to the model and got a past date.
         "start day", "starting date", "starting day", "joining date", "date of joining",
         "start of employment", "nastup", "datum nastupu", "ise baslama", "baslangic tarihi", "wann konntest du", "wann konnen sie", "wann kannst du", "fruhester eintritt", "eintrittsdatum", "starttermin", "verfugbar ab", "ab wann",
-    )):
+    )) or _START_WHEN_RX.search(own):
         return "START_AVAILABILITY"
 
     if _contains_any(text, (
