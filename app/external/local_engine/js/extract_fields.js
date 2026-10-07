@@ -740,10 +740,11 @@
                 // Summary alike.
                 // Split name boxes too: Recruiterflow paints one caption
                 // "Full Name *" over First name + Last name boxes; read as the
-                // caption, Yigit Tuncay went into First name and bounced.
+                // caption, Yigit Tuncay went into First name and bounced. Same for the
+                // address parts under one "Location *" (Zip code got "Turkey").
                 const paintsPlaceholder = !/^(date|datetime-local|month|week|time)$/i.test(String(node.getAttribute('type') || ''));
                 const placeholderName = paintsPlaceholder ? usableLabelText(node.getAttribute('placeholder')) : '';
-                if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities|school(?: name)?|institution|university|college|field of study|major|degree|discipline|summary|first name|last name|given name|family name|middle name|surname|vorname|nachname|prénom|prenom|nom)$/i.test(placeholderName)) {
+                if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities|school(?: name)?|institution|university|college|field of study|major|degree|discipline|summary|first name|last name|given name|family name|middle name|surname|vorname|nachname|prénom|prenom|nom|zip(?: code)?|postal code|post ?code|postleitzahl|plz|code postal|city|town|state|province|street(?: address)?)$/i.test(placeholderName)) {
                   return placeholderName;
                 }
 
