@@ -807,6 +807,38 @@ class OpenAICompatibleProvider:
         temperature: float | None = None,
     ) -> ProviderResult:
         """One completion, with bounded retry. Raises only ProviderError."""
+        # Every model call is timed: which route, how long, how it ended.
+        began = time.monotonic()
+        outcome = "ok"
+        try:
+            return self._complete_timed(
+                messages, difficult=difficult, json_schema=json_schema,
+                max_tokens=max_tokens, has_image=has_image,
+                time_budget_seconds=time_budget_seconds,
+                cancel_event=cancel_event, temperature=temperature,
+            )
+        except BaseException as exc:
+            outcome = type(exc).__name__
+            raise
+        finally:
+            elapsed = time.monotonic() - began
+            model = str(getattr(self.config, "model", "") or "")[:60]
+            obs.event("ai.call", model=model, ms=int(elapsed * 1000), outcome=outcome)
+            if elapsed >= 3.0 or outcome != "ok":
+                print(f"      [AI-CALL] {model}: {elapsed:.1f}s {outcome}")
+
+    def _complete_timed(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        difficult: bool = False,
+        json_schema: dict[str, Any] | None = None,
+        max_tokens: int | None = None,
+        has_image: bool = False,
+        time_budget_seconds: float | None = None,
+        cancel_event: threading.Event | None = None,
+        temperature: float | None = None,
+    ) -> ProviderResult:
         if cancel_event is None:
             cancel_event = getattr(self, "cancel_event", None)
         def check_cancelled() -> None:
