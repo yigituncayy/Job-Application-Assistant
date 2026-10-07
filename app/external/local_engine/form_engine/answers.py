@@ -245,6 +245,17 @@ class AnswerSelectionMixin(FormEngineConstants):
         from .answer_selection import foreign_country_prefill
         if foreign_country_prefill(field):
             return True
+        # THE SITE'S TEMPLATE IS NOT THE APPLICANT'S ANSWER. jobposting.pro
+        # ships "Describe your motivations" holding "Madam, Sir, I propose my
+        # application for the job ..." as the box's own default text.
+        if field.kind == "textarea" and len(str(field.value or "").strip()) >= 40:
+            try:
+                if self.field_locator(field.key).evaluate(
+                    "el => el.value === el.defaultValue && !!el.defaultValue.trim()"
+                ):
+                    return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_should_correct_prefilled.template")
         # A LEVEL THE WIDGET MOUNTED WITH IS NOT A LEVEL ANYONE CHOSE.
         # PeopleForce's language row arrives on its first rung, "Beginner
         # (A1)"; read as answered, a C1 English went in as A1.
@@ -782,7 +793,8 @@ class AnswerSelectionMixin(FormEngineConstants):
         # Never infer optional identity/honorific facts.  This is the root cause
         # of fields such as Oracle Title being guessed as "Doctor".
         if any(token in label for token in (
-            "title", "honorific", "salutation", "middle name", "preferred name",
+            "title", "titel", "titre", "titolo", "titulo",
+            "honorific", "salutation", "middle name", "preferred name",
             "maiden name", "former name"
         )):
             return False
