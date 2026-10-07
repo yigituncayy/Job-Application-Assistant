@@ -738,9 +738,12 @@
                 // same way the history atoms do; the section caption
                 // ("Education *") otherwise named School, Field of Study and
                 // Summary alike.
+                // Split name boxes too: Recruiterflow paints one caption
+                // "Full Name *" over First name + Last name boxes; read as the
+                // caption, Yigit Tuncay went into First name and bounced.
                 const paintsPlaceholder = !/^(date|datetime-local|month|week|time)$/i.test(String(node.getAttribute('type') || ''));
                 const placeholderName = paintsPlaceholder ? usableLabelText(node.getAttribute('placeholder')) : '';
-                if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities|school(?: name)?|institution|university|college|field of study|major|degree|discipline|summary)$/i.test(placeholderName)) {
+                if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities|school(?: name)?|institution|university|college|field of study|major|degree|discipline|summary|first name|last name|given name|family name|middle name|surname|vorname|nachname|prénom|prenom|nom)$/i.test(placeholderName)) {
                   return placeholderName;
                 }
 
