@@ -699,7 +699,7 @@ class PhoneNumberMixin(FormEngineConstants):
         except Exception as _obs_exc:  # noqa: BLE001 - not a focus-owning list
             obs.swallowed(_obs_exc, "_typeahead_dial_row.focus")
             try:
-                self.page.keyboard.press("Escape")
+                self._safe_escape()
             except Exception as _obs_exc2:  # noqa: BLE001
                 obs.swallowed(_obs_exc2, "_typeahead_dial_row.escape")
             return False
@@ -713,7 +713,7 @@ class PhoneNumberMixin(FormEngineConstants):
                   return a ? a.innerText : ''; }"""
             ) or "")
             if normalize_text(highlighted) != normalize_text(row):
-                self.page.keyboard.press("Escape")
+                self._safe_escape()
                 return False
             self.page.keyboard.press("Enter")
         except Exception as _obs_exc:  # noqa: BLE001
@@ -1217,7 +1217,17 @@ class PhoneNumberMixin(FormEngineConstants):
                         +'[class*="selected-flag" i],[class*="flag-container" i],'
                         +'[class*="selected-country" i],[class*="country-selector" i],'
                         +'[class*="dial-code" i],[data-country-code],[data-dial-code]'
-                      )].filter(visible);
+                      )].filter(visible)
+                        // AN OPEN MODAL OWNS THE PAGE. askblue's application
+                        // dialog closed when this scan clicked a control behind
+                        // it, and every field "vanished from the DOM".
+                        .filter(el=>{
+                          const NS=window.__EAA;
+                          if(NS && typeof NS.inert==='function'){ try{ if(NS.inert(el)) return false; }catch(_){} }
+                          const modal=[...document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog[open]')]
+                            .filter(visible).pop();
+                          return !modal || modal.contains(el);
+                        });
                       // A control that names itself for the dial code wins over
                       // one that only sits near that text: DOM order put Oracle's
                       // "Edit email address" (same card as "Country code") first
@@ -1237,7 +1247,11 @@ class PhoneNumberMixin(FormEngineConstants):
                           el.className, el.getAttribute?.('data-country-code'),
                           el.getAttribute?.('data-dial-code')
                         ].filter(Boolean).join(' '));
-                        const structuralDial=/selected flag|flag container|selected country|country selector|dial code|iti/.test(structuralHint);
+                        // "iti" is intl-tel-input's class PREFIX (iti, iti__flag),
+                        // never a substring: askblue's submit/close buttons carry
+                        // "transition-all", matched "iti" and were clicked as the
+                        // dial trigger -- the application dialog closed.
+                        const structuralDial=/selected flag|flag container|selected country|country selector|dial code|(?:^|\s)iti(?:__|\s|$)/.test(structuralHint);
                         const tag=String(el.tagName||'').toLowerCase();
                         const role=norm(el.getAttribute?.('role'));
                         const popup=norm(el.getAttribute?.('aria-haspopup'));
@@ -1376,14 +1390,14 @@ class PhoneNumberMixin(FormEngineConstants):
                         return True
 
                 try:
-                    self.page.keyboard.press("Escape")
+                    self._safe_escape()
                     trigger.click(force=True, timeout=600)
                     self.page.wait_for_timeout(60)
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_try_global_phone_country_selector")
 
             try:
-                self.page.keyboard.press("Escape")
+                self._safe_escape()
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_try_global_phone_country_selector")
         return False
@@ -1657,7 +1671,7 @@ class PhoneNumberMixin(FormEngineConstants):
                 self.page.wait_for_timeout(60)
 
             try:
-                self.page.keyboard.press("Escape")
+                self._safe_escape()
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_ensure_phone_country_selector")
 

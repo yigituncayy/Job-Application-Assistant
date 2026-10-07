@@ -897,7 +897,7 @@ class FieldWriterMixin(FormEngineConstants):
             return False
         # The calendar the API closed may still own the keyboard focus.
         try:
-            self.page.keyboard.press("Escape")
+            self._safe_escape()
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_set_date_via_widget_api.escape")
         print(f"      [DATE-API] {result.get('api')}: {result.get('value')}")

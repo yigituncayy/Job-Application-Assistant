@@ -56,7 +56,7 @@ class DropdownMixin(FormEngineConstants):
         rows = options.all_text_contents()
         choice = find_option(answer, rows)
         if choice is None:
-            self.page.keyboard.press("Escape")
+            self._safe_escape()
             return False
         matching = options.filter(has_text=re.compile(r'^\s*' + re.escape(choice) + r'\s*$'))
         if matching.count() != 1:
@@ -605,6 +605,32 @@ class DropdownMixin(FormEngineConstants):
             return [str(x) for x in values if str(x).strip()]
         except Exception:
             return []
+
+    def _safe_escape(self) -> None:
+        """Press Escape only to close an OPEN list, never a modal form.
+
+        askblue opens its application in a dialog; the dial and date paths
+        pressed Escape "just in case", the dialog closed, every control
+        "vanished from the DOM" and the run looped on Phone Number.
+        """
+        try:
+            open_list = bool(self.page.evaluate(r"""() => {
+              const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                return r.width > 2 && r.height > 2 && s.display !== 'none' && s.visibility !== 'hidden'; };
+              const lists = [...document.querySelectorAll('[role="listbox"],[role="menu"],.select2-dropdown,.chosen-drop,.selectize-dropdown,.iti__country-list,.flatpickr-calendar.open,.air-datepicker.-active-,[class*="dropdown-menu" i],[class*="__menu" i],[class*="popover" i]')].filter(vis);
+              if (lists.length) return true;
+              const exp = [...document.querySelectorAll('[aria-expanded="true"]')].filter(vis);
+              return exp.some(el => !el.closest('[role="dialog"],[aria-modal="true"],dialog') || el.matches('[role="combobox"],[aria-haspopup]'));
+            }"""))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_safe_escape.probe")
+            open_list = False
+        if not open_list:
+            return
+        try:
+            self.page.keyboard.press("Escape")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_safe_escape")
 
     def _keys_reach(self, target) -> bool:
         """Will keystrokes land in this control (or the picker it opened)?
@@ -1436,7 +1462,7 @@ class DropdownMixin(FormEngineConstants):
                 if self._await_dropdown_commit(target, answer):
                     return True
             try:
-                self.page.keyboard.press("Escape")
+                self._safe_escape()
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_select_virtualized_dropdown")
 
@@ -1524,7 +1550,7 @@ class DropdownMixin(FormEngineConstants):
                     return True
 
         try:
-            self.page.keyboard.press("Escape")
+            self._safe_escape()
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_select_virtualized_dropdown")
         return False

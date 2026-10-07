@@ -651,7 +651,7 @@ class ChoiceWriterMixin(FormEngineConstants):
     def _close_open_menu(self) -> None:
         """Dismiss an open option list so the control shows its own state."""
         try:
-            self.page.keyboard.press("Escape")
+            self._safe_escape()
             self.page.wait_for_timeout(220)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_close_open_menu")
@@ -924,7 +924,7 @@ class ChoiceWriterMixin(FormEngineConstants):
                 try:
                     target.fill(str(answer), timeout=1500)
                     if self._popup_expanded_state(target) == "true":
-                        self.page.keyboard.press("Escape")
+                        self._safe_escape()
                     print(f"      [AUTOCOMPLETE] {field.label[:60]}: öneri yok; adres yazıldığı gibi bırakıldı")
                     return
                 except Exception as _obs_exc:  # noqa: BLE001
