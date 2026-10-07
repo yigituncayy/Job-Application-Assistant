@@ -914,6 +914,10 @@ class FileUploadMixin(FormEngineConstants):
                       const r=box.getBoundingClientRect();
                       if(r.width<40 || r.height<20) continue;
                       if(getComputedStyle(box).visibility==='hidden') break;
+                      // A box holding another question is past the slot: Keywork's
+                      // "Cover letter" TEXTAREA above "CV / Resume*" made the CV
+                      // box read as shared, and the letter replaced the CV.
+                      if(box.querySelector('textarea,select,input:not([type="file"]):not([type="hidden"])')){ text=''; break; }
                       text=clean(box.innerText||'');
                       if(text.length>900){ text=''; break; }
                       if(resume.test(text) && cover.test(text)) break;
@@ -942,6 +946,16 @@ class FileUploadMixin(FormEngineConstants):
         for _ in range(16):
             self.page.wait_for_timeout(250)
             if self._resume_upload_persisted_anywhere(document.name):
+                # A box that takes one file at a time swaps the CV out.
+                if not self._resume_upload_persisted_anywhere(resume.name):
+                    print("      [DOCUMENTS-FIRST] ortak alan CV'yi değiştirdi; CV geri yükleniyor")
+                    try:
+                        self._scope.locator('[data-eaa-shared-dropzone="1"]').first.set_input_files(
+                            str(resume), timeout=4_000
+                        )
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_upload_into_shared_dropzone.restore")
+                    return False
                 print(f"      [DOCUMENTS-FIRST] ortak belge alanı: {document.name}")
                 obs.event("file.shared_dropzone_upload", slot="cover", name=document.name)
                 self._invalidate_dom_generation("shared dropzone upload")
