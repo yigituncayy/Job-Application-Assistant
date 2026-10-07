@@ -446,6 +446,20 @@ _AI_ATTESTATION_RX = re.compile(
 )
 
 
+def _skip(ignored_optional: set, field: DetectedField, reason: str) -> None:
+    """Every field the pass leaves alone says why, once (no silent skips)."""
+    ignored_optional.add(field.fingerprint)
+    seen = _SKIP_SAID.setdefault(field.fingerprint, set())
+    if reason not in seen:
+        seen.add(reason)
+        print(f"      [ALAN-ATLANDI] {str(field.label or '')[:60]}: {reason}")
+        obs.event("field.skipped", label=str(field.label or "")[:120], reason=reason,
+                  required=bool(field.required), kind=str(field.kind or ""))
+
+
+_SKIP_SAID: dict[str, set] = {}
+
+
 _COUNTRY_FACT_INTENTS = {"RESIDENCE_COUNTRY", "NATIONALITY", "CITIZENSHIP_COUNTRY"}
 
 
@@ -504,7 +518,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         f"{field.label} {getattr(field, 'name', '') or ''}", re.I,
     ):
         print(f"      [SECURITY] CAPTCHA kutusu cevaplanmaz: {field.label[:60]}")
-        ignored_optional.add(field.fingerprint)
+        _skip(ignored_optional, field, "captcha kutusu")
         return None
 
     # AN ATTESTATION ABOUT AI IS THE APPLICANT'S TO MAKE. Arago (Ashby) asks
@@ -520,14 +534,14 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             for other in fields
         )
         if field.required and others_pending:
-            ignored_optional.add(field.fingerprint)
+            _skip(ignored_optional, field, "zorunlu ama baska zorunlu alanlar bekliyor (sonra)")
             return None
         if field.required:
             raise ManualCheckpoint(
                 f"Yapay zekâ beyanı (cevabı başvuran verir): {field.label}",
                 code="ai_attestation", recoverable=True,
             )
-        ignored_optional.add(field.fingerprint)
+        _skip(ignored_optional, field, "AI beyani opsiyonel")
         engine._mark_deliberate_blank(field)
         return None
 
@@ -538,7 +552,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         r"undesirable (?:client|employer|compan)|unwanted (?:client|employer)|nemk(?:i|í)v(?:a|á)natos"
         r"|companies (?:you|to) (?:do not|don't) want|blacklist|black list", str(field.label or ""), re.I,
     ):
-        ignored_optional.add(field.fingerprint)
+        _skip(ignored_optional, field, "istenmeyen isveren listesi")
         engine._mark_deliberate_blank(field)
         return None
 
@@ -546,7 +560,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # sets it before the file (_choose_document_category); answered again here
     # hr-manager's list was switched to "Other documents" after the CV.
     if field.kind in {"select", "combobox"} and engine._is_document_category_select(field):
-        ignored_optional.add(field.fingerprint)
+        _skip(ignored_optional, field, "belge kategori secimi")
         engine._mark_deliberate_blank(field)
         return None
 
@@ -646,7 +660,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             )
             and _has_survey_consent_box(fields)
         ):
-            ignored_optional.add(field.fingerprint)
+            _skip(ignored_optional, field, "opsiyonel demografik anket (onay kutusu var)")
             engine._mark_deliberate_blank(field)
             print(f"      [PROFILE-FIRST] optional demographic survey left blank: {field.label[:100]}")
             return None
@@ -657,7 +671,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             and not field.required
             and protected_semantic in {"city", "state"}
         ):
-            ignored_optional.add(field.fingerprint)
+            _skip(ignored_optional, field, "opsiyonel sehir/eyalet kutusu listesiz")
             engine._deferred_operations.add(engine._operation_key(field))
             print(f"      [PROFILE-FIRST] optional opaque location control skipped: {field.label[:100]}")
             return None
@@ -702,7 +716,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                             f"seçenekler={list(field.options or [])[:12]}",
                             code="profile_option_unavailable", recoverable=False,
                         )
-                    ignored_optional.add(field.fingerprint)
+                    _skip(ignored_optional, field, "profil degeri seceneklerde yok (opsiyonel)")
                     engine._deferred_operations.add(engine._operation_key(field))
                     print(f"      [PROFILE-FIRST] optional option unavailable -> skipped: {field.label[:100]}")
                     return None
@@ -719,7 +733,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 code="profile_fact_missing", recoverable=False,
             )
         else:
-            ignored_optional.add(field.fingerprint)
+            _skip(ignored_optional, field, "profilde kimlik/iletisim bilgisi yok (opsiyonel)")
             engine._deferred_operations.add(engine._operation_key(field))
             print(f"      [PROFILE-FIRST] optional missing -> skipped: {field.label[:100]}")
             return None
@@ -740,7 +754,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     return None
                 verdict = "blank"
             if verdict == "blank" and not field.required:
-                ignored_optional.add(field.fingerprint)
+                _skip(ignored_optional, field, "kayit satiri bos (opsiyonel)")
                 engine._mark_deliberate_blank(field)
                 print(f"      [ROW] {field.label[:60]}: kayıtta karşılığı yok, boş bırakıldı")
                 return None
@@ -808,7 +822,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             # Greenhouse the unticked "I consent to ... processing my
             # responses to the demographic data surveys" stopped a finished
             # form for a box nobody has to tick.
-            ignored_optional.add(field.fingerprint)
+            _skip(ignored_optional, field, "politika manual_required (opsiyonel)")
             engine._mark_deliberate_blank(field)
             print(f"      [FORM-AGENT] optional sensitive field left blank: {field.label[:100]}")
             return None
@@ -818,7 +832,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 code="sensitive_fact_manual", recoverable=True,
             )
         if policy_action_name == "skip_optional" and not field.required:
-            ignored_optional.add(field.fingerprint)
+            _skip(ignored_optional, field, "politika skip_optional")
             engine._mark_deliberate_blank(field)
             print(f"      [FORM-AGENT] policy skip optional: {field.label[:100]}")
             return None
@@ -844,7 +858,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         chosen = (field, shown if re.search(r"\+\s?90|t[uü]rk", shown, re.I) else "Türkiye (+90)")
         chosen_meta = {"source": "PHONE_PART", "intent": "PHONE_COUNTRY_CODE"}
     elif chosen is None and not field.required and re.search(r"extension|durchwahl|dahili", part_id, re.I):
-        ignored_optional.add(field.fingerprint)
+        _skip(ignored_optional, field, "telefon dahili numara (opsiyonel)")
         engine._mark_deliberate_blank(field)
         return None
     # A FOREIGN COUNTRY SOMEONE ELSE CHOSE IS A FALSE CLAIM. Talentsoft's
@@ -854,7 +868,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     elif chosen is None and foreign_country_prefill(field):
         if not field.required and reset_select_to_placeholder(engine, field):
             print(f"      [PREFILL] {field.label[:50]}: '{field.value}' profilde değil; boşaltıldı")
-            ignored_optional.add(field.fingerprint)
+            _skip(ignored_optional, field, "yabanci ulke onceden doluydu, bosaltildi")
             engine._mark_deliberate_blank(field)
             return None
     # Deterministic/profile/learned DB answer wins when semantically
@@ -962,7 +976,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     f"conf={float((plan or {}).get('confidence') or 0):.2f}"
                 )
             elif isinstance(plan, dict) and str(plan.get("action") or "").casefold() == "skip_optional" and not field.required:
-                ignored_optional.add(field.fingerprint)
+                _skip(ignored_optional, field, "model skip_optional dedi")
                 engine._mark_deliberate_blank(field)
                 return None
             elif isinstance(plan, dict) and str(plan.get("action") or "").casefold() == "manual_required":
@@ -985,7 +999,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                         f"soruda: alan modeline devrediliyor: {field.label[:70]}"
                     )
                 else:
-                    ignored_optional.add(field.fingerprint)
+                    _skip(ignored_optional, field, "model manual_required (opsiyonel)")
                     engine._deferred_operations.add(engine._operation_key(field))
                     return None
             elif isinstance(plan, dict) and str(plan.get("action") or "").casefold() == "provider_unavailable":
@@ -1081,7 +1095,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     unresolved = set()
                     engine._unresolved_question_operations = unresolved
                 unresolved.add(engine._operation_key(field))
-            ignored_optional.add(field.fingerprint)
+            _skip(ignored_optional, field, "cevaplanamayan soru (opsiyonel)")
             engine._deferred_operations.add(engine._operation_key(field))
             return None
         if field.kind == "file":
@@ -1097,7 +1111,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             unresolved = getattr(engine, "_unresolved_question_operations", None)
             if isinstance(unresolved, set):
                 unresolved.add(key)
-            ignored_optional.add(field.fingerprint)
+            _skip(ignored_optional, field, "cevaplanamayan soru")
             print(f"      [UPLOAD] zorunlu belge profilde yok, sona bırakıldı: {field.label[:80]}")
             obs.event("file.required_document_missing", label=str(field.label or "")[:120])
             return None
