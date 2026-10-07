@@ -21,6 +21,7 @@ from typing import Any
 
 from .... import obs
 from ..ai.form_agent_v2 import language_level_option
+from ..ai.option_matching import degree_option
 from ..models import DetectedField
 from ..utils import find_option
 from ..utils import normalize_text
@@ -715,10 +716,15 @@ class RepeatRowsMixin(FormEngineConstants):
                 return ("answer", part) if part else None
             section = self._date_section_value(value, field)
             value = section if section is not None else _format_history_date_for_field(value, field)
-        if field.options and field.kind in {"select", "combobox", "radio"}:
+        if field.options and (field.kind in {"select", "combobox", "radio"} or role == "degree"):
             # A list that does not offer the record's own words is left to the
             # owners that map records onto lists (degree levels, countries).
             choice = find_option(value, list(field.options))
+            # A degree list names levels ("Bachelors"), the record its
+            # abbreviation ("B.Sc."): SuccessFactors' searchable DEGREE box
+            # got "B.Sc." typed and committed nothing. Never above the record.
+            if not choice and role == "degree":
+                choice = degree_option(list(field.options), {"education": [record]}, {}) or None
             return ("answer", choice) if choice else None
         return ("answer", value)
 
