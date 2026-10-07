@@ -19,6 +19,7 @@ from .answer_selection import AnswerDecision, choose_answer
 from .answer_writing import write_answer
 from .answer_recording import record_answer
 from .fill_lifecycle import CompletionState, prepare_fill_pass, reveal_or_rescue
+from .field_timing import FieldClock
 
 
 class FormFillMixin(FormEngineConstants):
@@ -71,7 +72,23 @@ class FormFillMixin(FormEngineConstants):
         repeat_counts: dict[str, int] = {}
         completion = CompletionState()
         first_snapshot = list(initial_fields) if initial_fields is not None else None
+        clock = FieldClock()
+        try:
+            return self._fill_visible_loop(
+                max_fields, clock, filled, first_snapshot, ignored_optional,
+                phone_prepass_done, phone_dial_attempts, successful_answers,
+                repeat_counts, completion,
+            )
+        finally:
+            clock.finish()
+
+    def _fill_visible_loop(
+        self, max_fields, clock, filled, first_snapshot, ignored_optional,
+        phone_prepass_done, phone_dial_attempts, successful_answers,
+        repeat_counts, completion,
+    ) -> int:
         for iteration in range(max_fields):
+            clock.next_turn()
             self._check_cancelled()
             if iteration == 0 and first_snapshot is not None:
                 fields = first_snapshot
@@ -225,6 +242,7 @@ class FormFillMixin(FormEngineConstants):
 
             field = pending[0]
             field = self._agent_prepare_field(field)
+            clock.bind(field)
             # Preserve the enriched current field in the full-form observation.
             # React rerenders may change the volatile fingerprint/key while the
             # label and control semantics stay the same; the semantic option
@@ -516,6 +534,7 @@ class FormFillMixin(FormEngineConstants):
 
             self.scroll_to_field(field.key)
             decision = choose_answer(self, field, fields, ignored_optional)
+            clock.mark("decide", ai=bool(decision is not None and decision.from_ai))
             if decision is None:
                 continue
             chosen_meta = decision.metadata
@@ -547,6 +566,7 @@ class FormFillMixin(FormEngineConstants):
                 self, AnswerDecision(field, str(answer), chosen_meta, chosen_from_ai),
                 ignored_optional,
             )
+            clock.mark("write")
             if written is None:
                 continue
             field, answer = written.field, written.answer

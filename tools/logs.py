@@ -423,6 +423,70 @@ def cmd_form(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_fields(args: argparse.Namespace) -> int:
+    """Which questions eat the time, and in which phase (field.timing)."""
+    files = run_files(args.engine, args.runs)
+    by_label: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_job: dict[str, float] = defaultdict(float)
+    for record in read_many(files):
+        if record.get("event") != "field.timing":
+            continue
+        if args.job_id and str(record.get("job_id", "")) != str(args.job_id):
+            continue
+        by_label[str(record.get("label") or "?")[:60]].append(record)
+        by_job[str(record.get("job_id") or "?")] += float(record.get("ms") or 0)
+    if not by_label:
+        print("field.timing kaydi yok (FieldClock'tan sonraki calismalarda olusur).")
+        return 0
+    rows = []
+    for label, recs in by_label.items():
+        total = sum(float(r.get("ms") or 0) for r in recs)
+        phases = {p: sum(float(r.get(f"{p}_ms") or 0) for r in recs) for p in ("observe", "decide", "write", "other")}
+        top = max(phases, key=phases.get)
+        ai = sum(1 for r in recs if r.get("ai"))
+        visits = sum(int(r.get("visits") or 1) for r in recs)
+        rows.append((round(total / 1000, 1), len(recs), visits, round(total / len(recs) / 1000, 1),
+                     f"{top} {round(phases[top] / 1000, 1)}", ai, label))
+    rows.sort(reverse=True)
+    print(f"\nAlan basina harcanan sure  ({len(files)} calisma)\n")
+    _table(rows[: args.top], ("toplam_s", "form", "ziyaret", "ort_s", "baskin_faz", "AI", "alan"))
+    print("\nEn uzun doldurulan ilanlar (alanlarin toplami)\n")
+    _table([(round(ms / 1000, 1), job) for job, ms in sorted(by_job.items(), key=lambda x: -x[1])[:10]],
+           ("toplam_s", "job_id"))
+    print()
+    return 0
+
+
+def cmd_steps(args: argparse.Namespace) -> int:
+    """Where each step's seconds went, by phase and by site (step.timing)."""
+    files = run_files(args.engine, args.runs)
+    phases: dict[str, list[float]] = defaultdict(list)
+    hosts: dict[str, list[float]] = defaultdict(list)
+    for record in read_many(files):
+        if record.get("event") != "step.timing":
+            continue
+        hosts[str(record.get("host") or "?")].append(float(record.get("ms") or 0))
+        for name, ms in dict(record.get("phases") or {}).items():
+            phases[name].append(float(ms))
+    if not phases:
+        print("step.timing kaydi yok.")
+        return 0
+    def rows_of(stats):
+        out = []
+        for name, values in stats.items():
+            values.sort()
+            total = sum(values)
+            out.append((round(total / 1000, 1), len(values), round(total / len(values) / 1000, 2),
+                        round(values[min(len(values) - 1, int(len(values) * 0.95))] / 1000, 1), name))
+        return sorted(out, reverse=True)
+    print(f"\nAdim fazlari  ({len(files)} calisma)\n")
+    _table(rows_of(phases)[: args.top], ("toplam_s", "adet", "ort_s", "p95_s", "faz"))
+    print("\nSiteye gore adim suresi\n")
+    _table(rows_of(hosts)[: args.top], ("toplam_s", "adim", "ort_s", "p95_s", "site"))
+    print()
+    return 0
+
+
 def cmd_questions(args: argparse.Namespace) -> int:
     """Which questions cost the most, and where each answer came from."""
     files = run_files(args.engine, args.runs)
@@ -633,6 +697,17 @@ def main() -> int:
     p.add_argument("--top", type=int, default=5)
     p.add_argument("--runs", type=int, default=50)
     p.set_defaults(func=cmd_form)
+
+    p = sub.add_parser("fields", help="soru basina sure: hangi alan, hangi fazda zaman yedi")
+    p.add_argument("--top", type=int, default=30)
+    p.add_argument("--runs", type=int, default=50)
+    p.add_argument("--job-id", dest="job_id", default="")
+    p.set_defaults(func=cmd_fields)
+
+    p = sub.add_parser("steps", help="adim basina sure: faz ve site kirilimi")
+    p.add_argument("--top", type=int, default=25)
+    p.add_argument("--runs", type=int, default=50)
+    p.set_defaults(func=cmd_steps)
 
     p = sub.add_parser("questions", help="cevap kaynaklari ve seni bloklayan sorular")
     p.add_argument("--top", type=int, default=25)
