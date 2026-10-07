@@ -83,6 +83,14 @@ node => {
     if (backing && backing.multiple) {
       return [...backing.selectedOptions].map(o => clean(o.text)).filter(Boolean);
     }
+    // select2: the search box sits in a container drawn right after its
+    // <select>, and its chips are li[role=option] (R&S Nationality: a chosen
+    // "TR - Turkish" read as no selection).
+    const s2 = node.closest('.select2-container');
+    const s2back = s2 && s2.previousElementSibling;
+    if (s2back && s2back.tagName === 'SELECT' && s2back.multiple) {
+      return [...s2back.selectedOptions].map(o => clean(o.text)).filter(Boolean);
+    }
   }
   const LABELS = '[class*="multi-value__label" i],[class*="multiValue__label" i],'
     + '[class*="MultiValueLabel" i],[data-automation-id="selectedItem"],'
@@ -376,7 +384,10 @@ class MultiSelectMixin(FormEngineConstants):
             return False
         return self._await_multi_chip(target, item, 800)
 
-    def _add_multi_select_item(self, target: Locator, field: DetectedField, item: str) -> bool:
+    def _add_multi_select_item(
+        self, target: Locator, field: DetectedField, item: str,
+        term: str | None = None, wait_ms: int = 2400,
+    ) -> bool:
         if self._is_tag_input(target):
             return self._add_tag_item(target, item)
         # 1. The row is on screen: click it.
@@ -396,12 +407,12 @@ class MultiSelectMixin(FormEngineConstants):
             enter_search = False
         if self._popup_expanded_state(target) != "true":
             self._open_multi_select_fresh(target)
-        if not self._type_multi_select_term(target, item):
+        if not self._type_multi_select_term(target, term or item):
             self._leave_multi_select_box_empty(target)
             return False
         if enter_search:
             self._submit_search_term(target)
-        rows = self._wait_for_real_dropdown_options(2400, target)
+        rows = self._wait_for_real_dropdown_options(wait_ms, target)
         if rows and self._click_visible_dropdown_choice(target, item, [item]):
             if self._await_multi_chip(target, item):
                 return True
@@ -409,6 +420,24 @@ class MultiSelectMixin(FormEngineConstants):
         if self._await_multi_chip(target, item, 500):
             return True
         self._leave_multi_select_box_empty(target)
+        return False
+
+    @staticmethod
+    def _options_are_partial(options: list[str]) -> bool:
+        return any(
+            re.search(r"loading more|load more|searching|daha fazla|mehr laden|weitere laden", str(o), re.I)
+            for o in options
+        )
+
+    def _search_missing_item(self, target: Locator, field: DetectedField, item: str) -> bool:
+        """Search a paged list by the item, then by the stem of its main word."""
+        words = [w for w in re.findall(r"[^\W\d_]{4,}", item)]
+        terms = [item] + ([words[-1][:3]] if words else [])
+        for term in terms:
+            self._check_cancelled()
+            if self._add_multi_select_item(target, field, item, term=term, wait_ms=6000):
+                print(f"      [MULTI-SELECT] {field.label[:50]}: arandı ({term}) ve eklendi: {item[:40]}")
+                return True
         return False
 
     def _remove_multi_chip(self, target: Locator, chip: str) -> bool:
@@ -509,6 +538,12 @@ class MultiSelectMixin(FormEngineConstants):
                 # is missing now may already be a chip under its own spelling.
                 row = find_option(item, options) if options else None
                 if options and row is None:
+                    # A list the server pages ("Loading more results...")
+                    # shows its first rows only: R&S Nationality held
+                    # 11 of ~250 and "TR - Turkish" came only from a search.
+                    if self._options_are_partial(options) and self._search_missing_item(target, field, item):
+                        chips = self._multi_select_chips(target)
+                        continue
                     print(f"      [MULTI-SELECT] {field.label[:50]}: listede yok, atlandı: {item[:40]}")
                     continue
                 if not self._add_multi_select_item(target, field, row or item):

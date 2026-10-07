@@ -1740,6 +1740,9 @@ class FileUploadMixin(FormEngineConstants):
         resume_tokens = (
             "resume", "curriculum vitae", "lebenslauf", "upload cv", "upload your cv",
             "upload resume", "upload your resume", "resume/cv", "cv upload", "cv",
+            # The dossier slot (Rohde & Schwarz "Application folder" beside
+            # "Other documents"): the CV is what goes in it.
+            "application folder", "bewerbungsmappe",
         )
         cover_tokens = (
             "cover letter", "motivation letter", "anschreiben", "motivationsschreiben", "bewerbungsschreiben", "sollicitatiebrief", "covering letter",
