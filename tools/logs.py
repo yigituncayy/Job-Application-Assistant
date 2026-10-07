@@ -457,6 +457,34 @@ def cmd_fields(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ai(args: argparse.Namespace) -> int:
+    """Model calls: how long each route takes and how often it fails (ai.call)."""
+    files = run_files(args.engine, args.runs)
+    stats: dict[str, list[float]] = defaultdict(list)
+    fails: Counter[str] = Counter()
+    for record in read_many(files):
+        if record.get("event") != "ai.call":
+            continue
+        model = str(record.get("model") or "?")
+        stats[model].append(float(record.get("ms") or 0))
+        if record.get("outcome") != "ok":
+            fails[model] += 1
+    if not stats:
+        print("ai.call kaydi yok.")
+        return 0
+    rows = []
+    for model, values in stats.items():
+        values.sort()
+        total = sum(values)
+        rows.append((round(total / 1000, 1), len(values), fails[model], round(total / len(values) / 1000, 1),
+                     round(values[min(len(values) - 1, int(len(values) * 0.95))] / 1000, 1), model))
+    rows.sort(reverse=True)
+    print(f"\nAI cagrilari  ({len(files)} calisma)\n")
+    _table(rows[: args.top], ("toplam_s", "cagri", "hata", "ort_s", "p95_s", "model"))
+    print()
+    return 0
+
+
 def cmd_steps(args: argparse.Namespace) -> int:
     """Where each step's seconds went, by phase and by site (step.timing)."""
     files = run_files(args.engine, args.runs)
@@ -703,6 +731,11 @@ def main() -> int:
     p.add_argument("--runs", type=int, default=50)
     p.add_argument("--job-id", dest="job_id", default="")
     p.set_defaults(func=cmd_fields)
+
+    p = sub.add_parser("ai", help="AI cagrilari: model basina sure ve hata")
+    p.add_argument("--top", type=int, default=25)
+    p.add_argument("--runs", type=int, default=50)
+    p.set_defaults(func=cmd_ai)
 
     p = sub.add_parser("steps", help="adim basina sure: faz ve site kirilimi")
     p.add_argument("--top", type=int, default=25)
