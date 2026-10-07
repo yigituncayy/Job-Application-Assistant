@@ -114,6 +114,18 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         field for field in run.substantive_before
         if field.kind != "file" and not adapter._is_page_language_selector(field)
     ]
+    # WHAT THE ENGINE WROTE ON THIS PAGE COUNTS TOO. SuccessFactors (Beyond
+    # Gravity, 2026-10-07) opened with its sections shut: the step started on
+    # a CV card and a language picker, 15 questions were answered after the
+    # sections opened, and the final "Apply" was read as a route chooser --
+    # the application went out without the review stop.
+    if not answer_bearing_before:
+        written = [
+            key for key, value in dict(getattr(adapter.form, "_completed_operations", {}) or {}).items()
+            if str(value or "").strip() and not str(value).lower().endswith((".pdf", ".docx", ".doc"))
+        ]
+        if written:
+            answer_bearing_before = list(run.substantive_before) or [None]
     submit_like = run.form_started and (
         hard_submit or (apply_like and run.qualified_form and bool(answer_bearing_before))
     )

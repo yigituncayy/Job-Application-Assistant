@@ -869,8 +869,23 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         if attempts < 1:
             engine._agent_plan_attempts[attempt_key] = attempts + 1
             observation = engine._agent_form_observation(fields, field)
+            # THE BOX'S OWN LIMIT IS PART OF ITS QUESTION. Beyond Gravity's
+            # 200-character boxes got 450-520 character answers that were cut
+            # back to their first sentence or two; told the limit, the model
+            # writes an answer that fits.
+            asked_field = field
+            if field.kind in {"text", "textarea"}:
+                try:
+                    target = engine._scope.locator(f'[data-eaa-field="{field.key}"]').first
+                    limit = int(target.evaluate("n => n.maxLength") or 0) if target.count() else 0
+                except Exception:  # noqa: BLE001
+                    limit = 0
+                if 0 < limit <= 1500 and "characters" not in str(field.label or "").casefold():
+                    asked_field = replace(
+                        field, label=f"{field.label} (answer in at most {limit - 10} characters)",
+                    )
             try:
-                plan = engine.ai_field_action_resolver(field, observation)
+                plan = engine.ai_field_action_resolver(asked_field, observation)
             except Exception as exc:  # noqa: BLE001
                 print(f"      [FORM-AGENT] planner error: {type(exc).__name__}: {exc}")
                 plan = None
