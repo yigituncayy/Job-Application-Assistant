@@ -55,6 +55,14 @@ _FREE_MOVEMENT_CLAIMS: tuple[str, ...] = (
 )
 
 
+# "When is the earliest date that you can start working with us?" (Kuehne+Nagel)
+# reached the model as UNKNOWN and came back "1 June 2026" -- a past date.
+_START_WHEN_RX = re.compile(
+    r"\b(?:when|earliest|soonest|how soon)\b.{0,50}\b(?:can|could|would|will|are you able to|are able to)\b.{0,25}\b(?:start|begin|join|commence)\b"
+    r"|\bearliest (?:possible )?(?:date|day)\b"
+)
+
+
 # "If other, enter School/Institution Name" names its own object: not a country.
 _OTHER_OBJECT_RX = re.compile(
     r"\b(?:school|institution|university|college|study|studies|degree|major|discipline|field|language|position|title|"
@@ -712,7 +720,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "GOOGLE_SLIDES_USAGE"
     if "google docs" in own and has("daily work", "specifically use", "what do you use"):
         return "GOOGLE_DOCS_USAGE"
-    if has("when can you start", "start date", "date available", "available date", "available to start", "available from", "availability", "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin"):
+    if has("when can you start", "start date", "date available", "available date", "available to start", "available from", "availability", "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin") or _START_WHEN_RX.search(own):
         return "START_AVAILABILITY"
     # A "TITLE" IS FOUR DIFFERENT QUESTIONS AND THE OPTIONS SAY WHICH.
     #
