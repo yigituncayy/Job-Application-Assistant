@@ -1184,6 +1184,11 @@ class AnswerSelectionMixin(FormEngineConstants):
             r"building number)(\b|$)",
             label,
         ):
+            # ONE BOX FOR BOTH is the street line: R&S "Street, House number"
+            # / "Straße, Hausnummer" read as house_number contradicted its own
+            # "Address" field eight times per pass.
+            if re.search(r"(^|\b)(street|strasse|straße|straat|rue|calle|via|sokak|cadde)(\b|$)", label):
+                return "street_address"
             return "house_number"
         # "No" IS THE ANSWER WORD BEFORE IT IS AN ABBREVIATION. The bare
         # tokens used to sit in the pattern above, so every label containing

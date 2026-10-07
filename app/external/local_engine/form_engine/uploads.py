@@ -734,9 +734,16 @@ class FileUploadMixin(FormEngineConstants):
         that will not take the file here is still tried by the ordered pass and
         by the upload rescue below.
         """
-        if getattr(self, "_documents_first_done", False):
+        # ONCE PER PAGE, not once per job. Rohde & Schwarz asks for the CV on
+        # its second page ("Application folder"); the pass had already run on
+        # the method chooser before it, and the CV was never attached.
+        page_key = str(getattr(self.page, "url", "") or "").split("#")[0]
+        done = getattr(self, "_documents_first_done", None)
+        if not isinstance(done, set):
+            done = self._documents_first_done = set()
+        if page_key in done:
             return 0
-        self._documents_first_done = True
+        done.add(page_key)
         uploaded = 0
         # A SHUT SECTION HIDES ITS UPLOAD CARD. SuccessFactors (Lincoln
         # Electric) showed "My Documents" closed: this pass found no slot, the
