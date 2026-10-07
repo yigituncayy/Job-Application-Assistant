@@ -13,7 +13,7 @@ from .country_names import turkiye_js
 from .credential_vault import CredentialVault
 from .email_code import fetch_verification_code, fetch_verification_link, remember_opened
 from .dom_utils import find_clickable, has_security_challenge, page_text, safe_click
-from .probe import control_census
+from .probe import control_census, deep_script
 from .exceptions import ManualCheckpoint
 from .utils import find_option, normalize_text
 from ... import obs
@@ -258,7 +258,7 @@ class AccountFlowManager:
         """Cheap structural auth-state probe; labels/text are only secondary."""
         try:
             return dict(self.page.evaluate(
-                r"""
+                deep_script(r"""
                 () => {
                   const visible=el=>{
                     if(!el) return false;
@@ -267,7 +267,7 @@ class AccountFlowManager:
                       && s.display!=='none' && s.visibility!=='hidden';
                   };
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
-                  const controls=[...document.querySelectorAll('input,select,textarea')].filter(visible);
+                  const controls=[...__EAA.deepQueryAll('input,select,textarea')].filter(visible);
                   // A mailed one-time code typed into a password box is not a login.
                   const passwords=controls.filter(el=>String(el.type||'').toLowerCase()==='password'
                     && el.getAttribute('autocomplete')!=='one-time-code'
@@ -315,7 +315,7 @@ class AccountFlowManager:
                     has_retype:retype,
                   };
                 }
-                """
+                """)
             ) or {})
         except Exception:
             return {
@@ -557,7 +557,7 @@ class AccountFlowManager:
         """Set registration country/dial/residence selects to Türkiye in one DOM pass."""
         try:
             return int(self.page.evaluate(
-                "() => {" + turkiye_js() + r"""
+                deep_script("() => {" + turkiye_js() + r"""
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -568,7 +568,7 @@ class AccountFlowManager:
                       && s.display!=='none' && s.visibility!=='hidden';
                   };
                   let changed=0;
-                  for(const sel of [...document.querySelectorAll('select')].filter(visible)){
+                  for(const sel of [...__EAA.deepQueryAll('select')].filter(visible)){
                     const id=sel.id||'';
                     const explicit=id ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(id)}"]`) : null;
                     const wrapper=sel.closest('tr,fieldset,[class*="field" i],[class*="form" i],div');
@@ -597,7 +597,7 @@ class AccountFlowManager:
                   }
                   return changed;
                 }
-                """
+                """)
             ) or 0)
         except Exception:
             return 0
@@ -730,7 +730,7 @@ class AccountFlowManager:
         """
         try:
             rows = self.page.evaluate(
-                r"""
+                deep_script(r"""
                 () => {
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const placeholderRx=/^\s*[-–—_:]*\s*(required|select|select one|choose one|please choose|select an option|choose an option|please select|selecteer een optie|kies een optie|selecionar opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|seleccione una opcion|bir secenek sec|seciniz)\s*[-–—_:]*\s*$/i;
@@ -792,7 +792,7 @@ class AccountFlowManager:
                       && clean(el.innerText||el.textContent||''));
                     return clean(err?.innerText||err?.textContent||'');
                   };
-                  const nodes=[...document.querySelectorAll(
+                  const nodes=[...__EAA.deepQueryAll(
                     'input:not([type=hidden]):not([type=submit]):not([type=button]),textarea,select,'+
                     '[role=checkbox],[role=combobox],[aria-haspopup=listbox]'
                   )].filter(visible);
@@ -832,7 +832,7 @@ class AccountFlowManager:
                       error};
                   });
                 }
-                """
+                """)
             ) or []
             return [dict(row) for row in rows]
         except Exception:
@@ -960,7 +960,7 @@ class AccountFlowManager:
         """
         try:
             return int(self.page.evaluate(
-                r"""
+                deep_script(r"""
                 async () => {
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -982,7 +982,7 @@ class AccountFlowManager:
                     return norm(bits.filter(Boolean).join(' ')).slice(0,1800);
                   };
                   let changed=0;
-                  const boxes=[...document.querySelectorAll('input[type=checkbox],[role=checkbox]')].filter(b=>visible(b)||visible(b.closest?.('label')));  // a 0x0 box drawn by its <label> (wherewework.bg terms)
+                  const boxes=[...__EAA.deepQueryAll('input[type=checkbox],[role=checkbox]')].filter(b=>visible(b)||visible(b.closest?.('label')));  // a 0x0 box drawn by its <label> (wherewework.bg terms)
                   for(const box of boxes){
                     const text=textFor(box);
                     const required=!!box.required||box.getAttribute?.('aria-required')==='true'||/\*/.test(text)||strongLegal.test(text)||/\b(agree|consent|accept|einverstanden|zustimm|akkoord|acepto)\w*/.test(text);  // Workday: "I hereby provide my consent and agree to proceeding..."
@@ -1011,7 +1011,7 @@ class AccountFlowManager:
                   }
                   return changed;
                 }
-                """
+                """)
             ) or 0)
         except Exception:
             return 0
@@ -1027,12 +1027,12 @@ class AccountFlowManager:
         """
         try:
             result = self.page.evaluate(
-                r"""
+                deep_script(r"""
                 () => {
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
                   const visible=el=>{if(!el)return false;const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
-                  const radios=[...document.querySelectorAll('input[type=radio],[role=radio]')].filter(visible);
+                  const radios=[...__EAA.deepQueryAll('input[type=radio],[role=radio]')].filter(visible);
                   const groups=new Map();
                   const groupKey=(el,i)=>el.getAttribute('name')||el.getAttribute('data-automation-id')||`anon-${i}`;
                   radios.forEach((el,i)=>{const k=groupKey(el,i);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(el);});
@@ -1075,7 +1075,7 @@ class AccountFlowManager:
                   }
                   return changed;
                 }
-                """
+                """)
             ) or 0
             if result:
                 self.page.wait_for_timeout(60)
@@ -1087,11 +1087,11 @@ class AccountFlowManager:
         """Return required account radio groups that still have no selection."""
         try:
             rows = self.page.evaluate(
-                r"""
+                deep_script(r"""
                 () => {
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const visible=el=>{if(!el)return false;const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
-                  const radios=[...document.querySelectorAll('input[type=radio],[role=radio]')].filter(visible);
+                  const radios=[...__EAA.deepQueryAll('input[type=radio],[role=radio]')].filter(visible);
                   const groups=new Map();
                   radios.forEach((el,i)=>{const k=el.getAttribute('name')||`anon-${i}`;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(el);});
                   const out=[];
@@ -1113,7 +1113,7 @@ class AccountFlowManager:
                   }
                   return out;
                 }
-                """
+                """)
             ) or []
             return [str(x) for x in rows if str(x).strip()][:8]
         except Exception:
@@ -1222,11 +1222,11 @@ class AccountFlowManager:
         # Confirmation values must match, independent of native validity timing.
         try:
             vals = self.page.evaluate(
-                r"""
-                () => [...document.querySelectorAll('input:not([type=hidden])')]
+                deep_script(r"""
+                () => [...__EAA.deepQueryAll('input:not([type=hidden])')]
                   .filter(el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';})
                   .map(el=>({type:String(el.type||'').toLowerCase(),value:String(el.value||''),hint:[el.name,el.id,el.getAttribute('data-automation-id'),el.getAttribute('aria-label'),el.placeholder].filter(Boolean).join(' ')}))
-                """
+                """)
             ) or []
             emails=[]; passwords=[]
             # An address only ever lives in a typed field. SuccessFactors'
@@ -1436,11 +1436,11 @@ class AccountFlowManager:
             # the run reported "kod kabul edilmedi" (Lincoln Electric, VW).
             # Only a forward button on the code's own line or just below it.
             try:
-                marked = boxes[-1].evaluate(r"""box => {
+                marked = boxes[-1].evaluate(deep_script(r"""box => {
                   const r = box.getBoundingClientRect();
                   const fwd = /^(?:continue|next|submit|send|verify|confirm|weiter|fortfahren|devam|ileri|g[oö]nder|doorgaan|volgende|continuer|suivant|continuar|siguiente|avanti)$/i;
                   const resend = /resend|again|new (?:code|passcode)|erneut|tekrar/i;
-                  const hits = [...document.querySelectorAll('button,input[type=submit],input[type=button],[role=button],a')]
+                  const hits = [...__EAA.deepQueryAll('button,input[type=submit],input[type=button],[role=button],a')]
                     .filter(el => {
                       const b = el.getBoundingClientRect();
                       const t = String(el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
@@ -1450,7 +1450,7 @@ class AccountFlowManager:
                   if (hits.length !== 1) return false;
                   hits[0].setAttribute('data-eaa-code-submit', '1');
                   return true;
-                }""")
+                }"""))
                 if marked:
                     submit = self.page.locator('[data-eaa-code-submit="1"]').first
             except Exception as exc:  # noqa: BLE001
@@ -2123,14 +2123,14 @@ class AccountFlowManager:
         errors = ""
         try:
             errors = normalize_text(self.page.evaluate(
-                r"""
-                () => [...document.querySelectorAll(
+                deep_script(r"""
+                () => [...__EAA.deepQueryAll(
                   '[role="alert"],[class*="error" i],[class*="invalid" i],.errorMessage'
                 )].filter(el=>{
                   const r=el.getBoundingClientRect(),s=getComputedStyle(el);
                   return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';
                 }).map(el=>el.innerText||el.textContent||'').join(' | ').slice(0,1800)
-                """
+                """)
             ) or "")
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "handle_if_needed")
