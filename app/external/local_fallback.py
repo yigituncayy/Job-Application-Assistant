@@ -2983,6 +2983,31 @@ class LocalFallbackProcessor:
                         checkpoint_code = live_security
                         print(f"[SECURITY-HOLD] live challenge promoted: {live_security}")
 
+                    # A LATE COOKIE WALL BLOCKS EVERY WRITE. Jobylon (Sectra) put
+                    # "We use cookies" over the form after the CV upload; First
+                    # Name never took and the run stopped. Once per job, a
+                    # stuck field gets the banner dismissed and the page re-read.
+                    if checkpoint_code not in SECURITY_CHECKPOINT_CODES and getattr(self, "_cookie_retry_done", "") != job_id:
+                        try:
+                            covered = bool(page.evaluate(r"""() => [...document.querySelectorAll('div,section,aside,dialog')].some(el => {
+                              const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                              if (r.width < 200 || r.height < 60 || s.display === 'none' || s.visibility === 'hidden') return false;
+                              if (!/fixed|sticky/.test(s.position) && !el.matches('dialog,[role=dialog],[aria-modal=true]')) return false;
+                              return /cookie|consent|gdpr|privacy preferences/i.test((el.innerText || '').slice(0, 600));
+                            })"""))
+                        except Exception:  # noqa: BLE001
+                            covered = False
+                        if covered:
+                            self._cookie_retry_done = job_id
+                            print("[COOKIE-WALL] form çerez penceresinin altında kaldı; kapatılıp yeniden okunuyor.")
+                            try:
+                                adapter.handle_cookie_banner()
+                                page.wait_for_timeout(800)
+                            except Exception as _obs_exc:  # noqa: BLE001
+                                obs.swallowed(_obs_exc, "cookie_wall_retry")
+                            technical_attempt = 0
+                            continue
+
                     # THE PAGE ITSELF SAYS "REFRESH". Workday (Nadara): "Something
                     # went wrong. Please refresh the page and then try again." --
                     # the run looked for an Apply button on an error screen until
