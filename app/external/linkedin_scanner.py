@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import signal
 import threading
 import time
@@ -899,7 +900,7 @@ class ExternalLinkedInScanner:
         return ""
 
     def _location_is_skipped(self, location: str) -> bool:
-        value = " ".join(str(location or "").casefold().replace("ı", "i").split())
+        value = " ".join(unicodedata.normalize("NFKD", str(location or "").casefold().replace("ı", "i")).encode("ascii", "ignore").decode().split())
         if not value:
             return False
         configured = self.external_cfg.get("skip_locations", ["Greece", "Bulgaria"])
@@ -907,7 +908,7 @@ class ExternalLinkedInScanner:
             # The card often names only the city ("Marousi (Hybrid)", IKnowHealth).
             "greece": ("greece", "greek", "yunanistan", "ellada", "ελλάδα", "athens", "athina", "attica",
                        "attiki", "marousi", "maroussi", "piraeus", "thessaloniki", "patras", "heraklion",
-                       "iraklio", "larissa", "chalandri", "halandri", "kifisia", "glyfada", "kallithea",
+                       "iraklio", "iraklion", "crete", "larissa", "chalandri", "halandri", "kifisia", "glyfada", "kallithea",
                        "peristeri", "nea smyrni", "volos", "ioannina", "αθήνα", "θεσσαλονίκη"),
             "bulgaria": ("bulgaria", "bulgarian", "bulgaristan", "българия", "sofia", "plovdiv", "varna",
                          "burgas", "ruse", "stara zagora", "софия"),

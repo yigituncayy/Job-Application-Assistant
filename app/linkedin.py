@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import signal
 import sys
 import threading
@@ -305,7 +306,7 @@ class LinkedInApplyBot:
 
     def _skipped_location(self, location: str) -> str:
         """The configured country this location falls in, or "" (linkedin.skip_locations)."""
-        value = " ".join(str(location or "").casefold().replace("ı", "i").split())
+        value = " ".join(unicodedata.normalize("NFKD", str(location or "").casefold().replace("ı", "i")).encode("ascii", "ignore").decode().split())
         if not value:
             return ""
         configured = (self.config.get("linkedin", {}) or {}).get("skip_locations", ["Greece", "Bulgaria"])
