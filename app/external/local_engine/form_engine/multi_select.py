@@ -429,16 +429,36 @@ class MultiSelectMixin(FormEngineConstants):
             for o in options
         )
 
-    def _search_missing_item(self, target: Locator, field: DetectedField, item: str) -> bool:
-        """Search a paged list by the item, then by the stem of its main word."""
-        words = [w for w in re.findall(r"[^\W\d_]{4,}", item)]
-        terms = [item] + ([words[-1][:3]] if words else [])
-        for term in terms:
+    def _search_missing_item(self, target: Locator, field: DetectedField, item: str) -> str | None:
+        """Search a paged list; return the row that was added, or None.
+
+        The answer and the row may say the same thing differently: R&S
+        Nationality offers "TR - Turkish" for "Türkiye", and searches
+        "Tur" (not "Tür"). The row is recognised by any of the item's
+        names as a whole word.
+        """
+        try:
+            from ..ai.policy_location import _country_aliases
+            aliases = [a for a in _country_aliases(item, demonyms=True) if a]
+        except Exception:  # noqa: BLE001
+            aliases = []
+        names = list(dict.fromkeys([item] + aliases))
+        name_rx = [re.compile(rf"(?<![a-z]){re.escape(normalize_text(n))}(?![a-z])") for n in names if normalize_text(n)]
+        stem = normalize_text(item)[:3]
+        for term in [t for t in dict.fromkeys([item, stem]) if t]:
             self._check_cancelled()
-            if self._add_multi_select_item(target, field, item, term=term, wait_ms=6000):
-                print(f"      [MULTI-SELECT] {field.label[:50]}: arandı ({term}) ve eklendi: {item[:40]}")
-                return True
-        return False
+            self._open_multi_select_fresh(target)
+            if not self._type_multi_select_term(target, term):
+                self._leave_multi_select_box_empty(target)
+                continue
+            self._wait_for_real_dropdown_options(6000, target)
+            texts = list(self._visible_dropdown_option_texts(target) or [])
+            row = next((t for t in texts if any(rx.search(normalize_text(t)) for rx in name_rx)), None)
+            if row and self._click_visible_dropdown_choice(target, row, [row]) and self._await_multi_chip(target, row):
+                print(f"      [MULTI-SELECT] {field.label[:50]}: arandı ({term}) ve eklendi: {row[:40]}")
+                return row
+            self._leave_multi_select_box_empty(target)
+        return None
 
     def _remove_multi_chip(self, target: Locator, chip: str) -> bool:
         """Take one chip off: its own remove control, else its row again.
@@ -530,6 +550,7 @@ class MultiSelectMixin(FormEngineConstants):
             else:
                 target.select_option(label=labels)
         else:
+            found_rows: dict[str, str] = {}
             for item in wanted:
                 self._check_cancelled()
                 if self._chip_holds(chips, item):
@@ -541,7 +562,9 @@ class MultiSelectMixin(FormEngineConstants):
                     # A list the server pages ("Loading more results...")
                     # shows its first rows only: R&S Nationality held
                     # 11 of ~250 and "TR - Turkish" came only from a search.
-                    if self._options_are_partial(options) and self._search_missing_item(target, field, item):
+                    found = self._search_missing_item(target, field, item) if self._options_are_partial(options) else None
+                    if found:
+                        found_rows[item] = found
                         chips = self._multi_select_chips(target)
                         continue
                     print(f"      [MULTI-SELECT] {field.label[:50]}: listede yok, atlandı: {item[:40]}")
@@ -549,6 +572,8 @@ class MultiSelectMixin(FormEngineConstants):
                 if not self._add_multi_select_item(target, field, row or item):
                     print(f"      [MULTI-SELECT] {field.label[:50]}: eklenemedi: {(row or item)[:40]}")
                 chips = self._multi_select_chips(target)
+            # A searched row stands for its answer from here on.
+            wanted = [found_rows.get(item, item) for item in wanted]
             # THE ANSWER IS THE WHOLE LIST. A chip no answer names (a resumed
             # draft, a CV parser) comes off; the rows are the record.
             rows = [find_option(item, options) or item for item in wanted] if options else list(wanted)
