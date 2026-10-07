@@ -539,6 +539,20 @@ class PhoneNumberMixin(FormEngineConstants):
                     const opt=sel.options?.[sel.selectedIndex];
                     if(opt && selectedEvidence(opt)) return true;
                   }
+                  // A DEDICATED DIAL-CODE LIST ON ITS OWN ROW. Kuehne+Nagel
+                  // (Phenom) draws "Country Code*: Turkey (+90)" as a separate
+                  // select above "Phone"; unseen, the number went in as
+                  // +905301234566 and the site rejected it ("Invalid Phone
+                  // Number") while 5301234566 was valid. Only a list NAMED as
+                  // the dial code, inside the same form, counts.
+                  const form=node.closest('form,[role="form"],fieldset')||document;
+                  for(const sel of form.querySelectorAll('select')){
+                    const lab=clean((sel.id && document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(sel.id)}"]`)?.innerText)
+                      || sel.getAttribute('aria-label') || sel.name || sel.id || '');
+                    if(!/country ?code|dial|phone ?code|calling code|vorwahl|landesvorwahl|indicatif|prefijo|prefisso|landcode|[uü]lke kodu|telefon kodu/i.test(lab)) continue;
+                    const opt=sel.options?.[sel.selectedIndex];
+                    if(opt && dial90(opt.text || '') ) return true;
+                  }
                   return false;
                 }
                 """
