@@ -1801,7 +1801,17 @@ class AccountFlowManager:
         create_button = find_clickable(
             self.page, self.CREATE_PATTERNS,
             exclude=(r"log ?in", r"sign ?in", r"anmelden", r"connexion", r"iniciar", r"accedi", r"giri[sş]"),
-        ) or find_clickable(self.page, self.CREATE_PATTERNS)
+        ) or find_clickable(self.page, self.CREATE_PATTERNS) or find_clickable(
+            # A "Sign Up" that is only a styled div: Darwinbox draws
+            # <div class="sign-up" data-testid="auth-login-signup-link-btn">,
+            # no role, no href, so the button scan never saw it.
+            self.page, self.CREATE_PATTERNS,
+            exclude=(r"log ?in", r"sign ?in"),
+            selector=(
+                '[class*="sign-up" i],[class*="signup" i],[class*="register" i],'
+                '[data-testid*="signup" i],[data-testid*="sign-up" i],[data-testid*="register" i],[onclick]'
+            ),
+        )
         if create_button is not None:
             try:
                 said = (create_button.inner_text(timeout=1_000) or "").strip()
