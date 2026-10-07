@@ -392,6 +392,9 @@
                 const text = clean(value);
                 if (!text) return '';
                 if (/^(required|verplicht|erforderlich|obligatoire|obbligatorio|obrigatorio|requerido|wymagane|\*)$/i.test(text)) return '';
+                // A link's call to action names nothing (jobposting.pro: the motivation
+                // box took "click here!" from the privacy line beside it).
+                if (/^(click here|here|read more|more info|cliquez ici|ici|hier klicken|klicken sie hier|haga clic aqu[ií]|clicca qui)[!.]?$/i.test(text)) return '';
 
                 // V113 A NEIGHBOUR WIDGET'S VALUE IS NOT A LABEL.
                 //
@@ -694,6 +697,22 @@
                   .filter(Boolean)
                   .join(' ');
                 if (labelled) return labelled;
+                // A select2 search box is named by its selection span's
+                // aria-labelledby ("1193-label": "Titel vor dem Namen"). Unread,
+                // the nearest captions named it: the prefix-title box became
+                // "Anrede" and took "Ing.", the suffix box "Nachname" (Frequentis).
+                const s2Selection = node.closest?.('.select2-container')?.querySelector?.('.select2-selection[aria-labelledby]');
+                if (s2Selection && s2Selection !== node) {
+                  const s2Name = clean(s2Selection.getAttribute('aria-labelledby')).split(' ').filter(Boolean)
+                    .map(id => {
+                      const named = document.getElementById(id);
+                      if (!named || s2Selection.contains(named)) return '';
+                      return usableLabelText(named.innerText, ownedControlCount(named) === 0);
+                    })
+                    .filter(Boolean)
+                    .join(' ');
+                  if (s2Name) return s2Name;
+                }
 
                 // A Radix/shadcn bubble input is named by its twin button
                 // (see optionText). eRecruiter's consent box otherwise took
@@ -744,6 +763,11 @@
                 // address parts under one "Location *" (Zip code got "Turkey").
                 const paintsPlaceholder = !/^(date|datetime-local|month|week|time)$/i.test(String(node.getAttribute('type') || ''));
                 const placeholderName = paintsPlaceholder ? usableLabelText(node.getAttribute('placeholder')) : '';
+                // A sentence in a prose box's placeholder IS its question
+                // ("Describe your motivations for this position").
+                if (node.tagName === 'TEXTAREA' && placeholderName && placeholderName.split(/\s+/).length >= 3) {
+                  return placeholderName;
+                }
                 if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities|school(?: name)?|institution|university|college|field of study|major|degree|discipline|summary|first name|last name|given name|family name|middle name|surname|vorname|nachname|prénom|prenom|nom|zip(?: code)?|postal code|post ?code|postleitzahl|plz|code postal|city|town|state|province|street(?: address)?)$/i.test(placeholderName)) {
                   return placeholderName;
                 }
@@ -2459,9 +2483,24 @@
                 // ("First name*"); without it the box was named by its machine
                 // name "Q_1246891" and nothing filled it.
                 const dataLabel = clean(node.getAttribute?.('data-label') || node.getAttribute?.('data-placeholder') || '');
-                const found = labelCarrier
+                // select2 names its search box through the selection span's
+                // aria-labelledby; that beats the backing select's geometry
+                // (Frequentis "Titel vor dem Namen" read as "Anrede").
+                const s2Named = widgetSelect ? (() => {
+                  const sel = node.closest?.('.select2-container')?.querySelector?.('.select2-selection[aria-labelledby]');
+                  if (!sel) return '';
+                  return clean(sel.getAttribute('aria-labelledby')).split(' ').filter(Boolean)
+                    .map(id => {
+                      const named = document.getElementById(id);
+                      if (!named || sel.contains(named)) return '';
+                      return usableLabelText(named.innerText, ownedControlCount(named) === 0);
+                    })
+                    .filter(Boolean)
+                    .join(' ');
+                })() : '';
+                const found = s2Named || (labelCarrier
                   ? (labelFor(labelCarrier, labelScope) || labelFor(node, container))
-                  : (carrierLabel || labelFor(node, container));
+                  : (carrierLabel || labelFor(node, container)));
                 const machineName = found && (found === node.getAttribute?.('name') || found === node.id
                   || /^[A-Za-z]{0,4}[_-]?\d{3,}[A-Za-z]{0,6}$/.test(found) || /^\d+$/.test(found));
                 // OTYS paints a hidden <select> as div.select: its caption is
