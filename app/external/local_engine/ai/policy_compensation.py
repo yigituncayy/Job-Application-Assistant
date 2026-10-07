@@ -69,6 +69,11 @@ def resolve(
         # it means CAD, and converting the CAD figure to USD would understate
         # the ask by a third.
         wanted = _currency_in_question(question, local_currency=currency)
+        # Rows priced in a currency are the question's currency too: ALTEN's
+        # "UoP" bands said PLN only in the rows; the EUR figure was compared
+        # unconverted and picked "below 6 000 PLN".
+        if not wanted and options:
+            wanted = _currency_in_question(" ".join(str(o) for o in options), local_currency=currency)
         if wanted and wanted != currency:
             converted = _convert_currency(annual, currency, wanted)
             if converted is None:
