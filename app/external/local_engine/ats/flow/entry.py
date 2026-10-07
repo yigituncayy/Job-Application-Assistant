@@ -82,6 +82,8 @@ def open_from_landing(run: Any) -> None:
         print(f"      ! fast Apply click retrying normally: {type(exc).__name__}")
         return
 
+    _follow_dead_anchor(adapter, starter, before_url)
+
     if adapter._is_policy_document_url(str(getattr(adapter.page, "url", "") or "")):
         adapter._recover_from_policy_navigation(before_url or run.safe_url)
         print("      ! starter click reached legal/privacy document; rejected")
@@ -93,6 +95,38 @@ def open_from_landing(run: Any) -> None:
         f"      -> application starter FAST: {label or 'Apply'} "
         f"({int((time.perf_counter() - clicked_at) * 1000)}ms)"
     )
+
+
+def _follow_dead_anchor(adapter: Any, starter: Any, before_url: str) -> None:
+    """An Apply LINK that did not navigate is followed by its own href.
+
+    OpenText (Phenom): "Apply Now" is <a href=".../apply?jobSeqNo=..."
+    target=_self>; the click sat 23 s and the page stayed, so the job-alert
+    box beside it ("Email" + two consents) was filled as the application.
+    """
+    try:
+        if str(getattr(adapter.page, "url", "") or "") != before_url:
+            return
+        # A click that opened a dialog in place did its job.
+        if adapter.page.evaluate(
+            "() => [...document.querySelectorAll('dialog[open],[role=dialog],[aria-modal=true]')]"
+            ".some(d => { const r = d.getBoundingClientRect(); return r.width > 50 && r.height > 50; })"
+        ):
+            return
+        href = str(starter.evaluate(
+            "el => { const a = el.closest('a[href]'); return a ? a.href : ''; }"
+        ) or "")
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.follow_dead_anchor")
+        return
+    if not href.startswith("http") or href.split("#")[0] == before_url.split("#")[0]:
+        return
+    print(f"      -> Apply bağlantısı gezinmedi; href açılıyor: {href[:100]}")
+    try:
+        adapter.page.goto(href, wait_until="domcontentloaded", timeout=30_000)
+        adapter.page.wait_for_timeout(1_500)
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.follow_dead_anchor.goto")
 
 
 # ---------------------------------------------------------------------------
