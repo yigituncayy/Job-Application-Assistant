@@ -306,7 +306,7 @@ class LinkedInApplyBot:
 
     def _skipped_location(self, location: str) -> str:
         """The configured country this location falls in, or "" (linkedin.skip_locations)."""
-        value = " ".join(unicodedata.normalize("NFKD", str(location or "").casefold().replace("ı", "i")).encode("ascii", "ignore").decode().split())
+        value = " ".join("".join(ch for ch in unicodedata.normalize("NFKD", str(location or "").casefold().replace("ı", "i")) if not unicodedata.combining(ch)).split())
         if not value:
             return ""
         configured = (self.config.get("linkedin", {}) or {}).get("skip_locations", ["Greece", "Bulgaria"])
