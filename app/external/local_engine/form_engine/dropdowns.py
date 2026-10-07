@@ -606,6 +606,33 @@ class DropdownMixin(FormEngineConstants):
         except Exception:
             return []
 
+    def _keys_reach(self, target) -> bool:
+        """Will keystrokes land in this control (or the picker it opened)?
+
+        The keyboard types into document.activeElement. A forced click that
+        did not move focus left it on the previous box, and the search term
+        went there instead (Kuehne+Nagel: Postal Code "34000ürkiye").
+        """
+        try:
+            return bool(target.evaluate(r"""el => {
+              const a = document.activeElement;
+              if (!a || a === document.body) return true;
+              if (a === el || el.contains(a)) return true;
+              if (a.closest('[role="listbox"],[role="dialog"],[role="combobox"],[class*="dropdown" i],[class*="select" i],[class*="picker" i],[class*="menu" i]')) return true;
+              if (/^(input|textarea)$/i.test(a.tagName) || a.isContentEditable) {
+                const mine = el.getAttribute('data-eaa-field');
+                const theirs = a.getAttribute('data-eaa-field');
+                // Another answer box of this form holds the focus.
+                if (theirs && theirs !== mine) return false;
+                if (a.getAttribute('role') === 'searchbox' || a.type === 'search') return true;
+                return !theirs;
+              }
+              return true;
+            }"""))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_keys_reach")
+            return False
+
     def _click_visible_dropdown_choice(
         self,
         target: Locator,
@@ -1392,6 +1419,11 @@ class DropdownMixin(FormEngineConstants):
                     # concatenates ("TurkeyTurkey"): the widget's own search
                     # then answers nothing, for every strategy after this one.
                     target.fill("", timeout=650)
+                if not self._keys_reach(target):
+                    # Keys go to the FOCUSED element. Kuehne+Nagel's "Country
+                    # Code" select did not take focus from a forced click and
+                    # "Türkiye" was typed into Postal Code ("34000ürkiye").
+                    continue
                 self.page.keyboard.type(term, delay=0)
                 self.page.wait_for_timeout(55)
             except Exception:

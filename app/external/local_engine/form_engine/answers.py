@@ -147,7 +147,12 @@ class AnswerSelectionMixin(FormEngineConstants):
         if cached is not None:
             return cached
         decision = self._should_correct_prefilled_uncached(field)
-        self._prefill_decisions[cache_key] = decision
+        # A phone's verdict depends on the dial code beside it, which is often
+        # chosen AFTER the number is first read: cached as "fine" before
+        # Kuehne+Nagel's Country Code said +90, the autofilled 905301234566
+        # was never corrected.
+        if field.kind != "tel":
+            self._prefill_decisions[cache_key] = decision
         return decision
 
     def _should_correct_prefilled_uncached(self, field: DetectedField) -> bool:
