@@ -534,7 +534,15 @@ def not_applicable_option(options: list[str]) -> str | None:
         "Not applicable", "N/A", "Doesn't apply", "Does not apply",
         "Not relevant", "None", "No aplica", "Nicht zutreffend",
         "Niet van toepassing", "Non applicable", "Nie dotyczy",
-    ))
+        # SuccessFactors (Vista): Province / State for Türkiye lists only
+        # "No state specified"; Istanbul was not there and a required field
+        # stopped the application mid-form.
+        "No state specified", "No state", "No province specified", "No province",
+        "No region specified", "Not specified", "Outside US", "Outside the US",
+    )) or next(
+        (o for o in options if re.match(r"\s*no (?:state|province|region|county)\b", str(o), re.I)),
+        None,
+    )
 
 
 def _country_text_value(value: str) -> str:
