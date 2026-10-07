@@ -12,6 +12,7 @@
     "max_jobs_per_run": 100,
     "follow_company": false,
     "auto_submit": true,
+    "skip_locations": ["Greece", "Bulgaria"],
     "resumes": {
       "default_filename": "Candidate_CV.pdf",
       "international_filename": "Candidate_CV_International.pdf",

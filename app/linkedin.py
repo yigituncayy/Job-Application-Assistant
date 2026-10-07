@@ -292,6 +292,30 @@ class LinkedInApplyBot:
         print(f"URL: {self.search_template_url}")
         print("İlanlar soldan yukarıdan aşağı tek tek işlenecek; /jobs/view/ sayfasına geçilmeyecek.")
 
+    #: A card often names only the city ("Marousi (Hybrid)"). Kept apart from
+    #: the External engine's copy on purpose (engines are isolated).
+    _SKIP_LOCATION_ALIASES = {
+        "greece": ("greece", "greek", "yunanistan", "ellada", "athens", "athina", "attica",
+                   "attiki", "marousi", "maroussi", "piraeus", "thessaloniki", "patras", "heraklion",
+                   "iraklio", "iraklion", "larissa", "chalandri", "halandri", "kifisia", "glyfada",
+                   "kallithea", "peristeri", "nea smyrni", "volos", "ioannina", "crete"),
+        "bulgaria": ("bulgaria", "bulgarian", "bulgaristan", "sofia", "plovdiv", "varna",
+                     "burgas", "ruse", "stara zagora"),
+    }
+
+    def _skipped_location(self, location: str) -> str:
+        """The configured country this location falls in, or "" (linkedin.skip_locations)."""
+        value = " ".join(str(location or "").casefold().replace("ı", "i").split())
+        if not value:
+            return ""
+        configured = (self.config.get("linkedin", {}) or {}).get("skip_locations", ["Greece", "Bulgaria"])
+        for item in configured or []:
+            key = str(item or "").casefold().strip()
+            for token in self._SKIP_LOCATION_ALIASES.get(key, (key,)):
+                if token and re.search(rf"(?<![^\W\d_]){re.escape(token)}(?![^\W\d_])", value):
+                    return str(location)
+        return ""
+
     def _find_search_page(self) -> Page | None:
         candidates: list[Page] = []
         for page in self.context.pages:
@@ -487,6 +511,14 @@ class LinkedInApplyBot:
                 with self._hot_skip_scope():
                     self._select_job_without_click(job_id)
                     metadata = self._read_selected_job_metadata(candidate)
+                    # THE COUNTRIES THE APPLICANT DOES NOT APPLY TO. Only the
+                    # External engine read skip_locations; this engine kept
+                    # applying to Athens (Helix2, 2026-10-07).
+                    skipped_at = self._skipped_location(
+                        str(metadata.get("location") or location)
+                    )
+                    if skipped_at:
+                        raise SkipCurrentJob(f"Skipped location: {skipped_at}")
                     self.db.update_job_metadata(job_id, **metadata)
                     job = JobContext(
                         job_id=job_id,
