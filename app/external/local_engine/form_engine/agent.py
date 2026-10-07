@@ -665,6 +665,25 @@ class FieldAgentMixin(FormEngineConstants):
         # must NEVER inherit policy intent from neighboring wrapper text.
         # Teamtailor exposed Visa Sponsorship in the same section as First Name
         # and the old policy-first order wrote ``Yes`` into name/email fields.
+        # A PHONE EXTENSION IS LEFT EMPTY. Workday names it "Phone Number" like
+        # the number itself; the policy wrote 5301234566 into
+        # phoneNumber--extension, the site refused it, and the run looped.
+        if not field.required and re.search(
+            r"extension|\bext\b|durchwahl|dahili", str(getattr(field, "dom_id", "") or ""), re.I,
+        ):
+            return {"status": "planned", "intent": "PHONE_EXTENSION", "action": "skip_optional",
+                    "value": "", "confidence": 0.99, "grounding_keys": [],
+                    "short_reason": "no extension on a mobile number"}
+        # THE DIAL BOX BY ITS ID. Workday's phoneNumber--countryPhoneCode is a
+        # search prompt the extractor calls "Phone Number" (kind tel); it
+        # already showed "Türkiye (+90)" and the subscriber number was typed
+        # into it three times.
+        if re.search(r"countryphonecode|phonecountrycode|dialcode|phone_?code", str(getattr(field, "dom_id", "") or ""), re.I):
+            shown = str(field.value or "")
+            return {"status": "planned", "intent": "PHONE_COUNTRY_CODE", "action": "select_option",
+                    "value": shown if re.search(r"\+\s?90|t[uü]rk", shown, re.I) else "Türkiye (+90)",
+                    "confidence": 0.99, "grounding_keys": ["phone_country_code"],
+                    "short_reason": "dial code of the applicant's number"}
         profile_kind = self._semantic_profile_kind(field)
         if profile_kind and profile_kind not in {"gender", "sex"}:
             return None

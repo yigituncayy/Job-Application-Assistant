@@ -172,7 +172,14 @@ class AnswerSelectionMixin(FormEngineConstants):
         # A NUMBER THAT REPEATS ITS DIAL CODE IS WRONG. Rippling's CV parser
         # wrote "905301234566" beside a picker already showing "+90 TR"
         # (+90 90 537...); read as answered, it would have been sent.
-        if field.kind == "tel" and str(field.value or "").strip():
+        # A dial box ("Türkiye (+90)", Workday phoneNumber--countryPhoneCode)
+        # is not the subscriber number: correcting it typed 5301234566 into it.
+        dial_box = bool(
+            re.search(r"[A-Za-zÀ-ž]{3,}", str(field.value or ""))
+            or re.search(r"countryphonecode|phonecountrycode|dialcode|phone_?code|extension",
+                         str(getattr(field, "dom_id", "") or ""), re.I)
+        )
+        if field.kind == "tel" and str(field.value or "").strip() and not dial_box:
             try:
                 target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
                 if target.count() and self._phone_country_verified_near_target(target):
