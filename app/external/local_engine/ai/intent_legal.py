@@ -340,6 +340,9 @@ _CITIZENSHIP_NAMING_SHAPES: tuple[str, ...] = (
     "what is your", "which country", "select your", "please select your",
     "country of citizenship", "country of residence", "specify your",
     "list your", "enter your", "state your", "choose your",
+    # "Which ... do you hold?" names; "besitzen Sie" alone confirms.
+    "which", "welche", "welcher", "welches", "welke", "quelle", "quelles",
+    "quel", "cual", "cuales", "quale", "quali", "hangi",
 )
 
 
@@ -592,6 +595,14 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
 
     if has("country of citizenship below", "specify your country of citizenship", "citizenship country below", "other citizenship country"):
         return "CITIZENSHIP_COUNTRY_DETAIL"
+    # "Welche Nationalitäten besitzen Sie?" names nationalities; as a long
+    # label it never reached the short-label rule and went to the model,
+    # which left the list empty (Frequentis, 5.8 s).
+    if has("nationality", "nationalities", "nationalitat", "nationalitaten", "nationaliteit",
+           "nationalite", "staatsangehorigkeit", "staatsangehorigkeiten") and _contains_any(
+        own, _CITIZENSHIP_NAMING_SHAPES,
+    ):
+        return "NATIONALITY"
     if has("specify your country", "country of residence below", "please specify your country", "other country") or (
         has("if you selected other", "if selected other", "if other") and not _OTHER_OBJECT_RX.search(own)
     ):
