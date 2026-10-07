@@ -305,9 +305,15 @@ class FieldActionMixin:
                 replace(model, response_mode="") if relaxed_json else model
             )
             provider = factory(route, effective_model)
+            # A PROSE BOX NEEDS THE WHOLE APPLICANT. Compacted to ~4 KB, the
+            # work history, career evidence and advert text were shed and
+            # ALPLA's "Do you want to tell us something?" got one generic
+            # sentence. Only a payload far beyond a strong route's envelope
+            # is cut for prose.
             oversized = (
                 int(prepared.payload_chars or 0)
-                > _FORM_PAYLOAD_COMPACT_THRESHOLD_CHARS
+                > (_FORM_PAYLOAD_COMPACT_THRESHOLD_CHARS * 4 if prose_brief
+                   else _FORM_PAYLOAD_COMPACT_THRESHOLD_CHARS)
             )
             use_compact = oversized or role in _COMPACT_FORM_PROVIDER_ROLES
             provider_payload = compact_form_payload_for_provider(
@@ -397,9 +403,12 @@ class FieldActionMixin:
         best_plan: dict[str, Any] | None = None
         optional_skip_votes = 0
         attempted_providers: set[tuple[str, ...]] = set()
-        for role in (
-            *TEXT_CASCADE_ROLES,
-        ):
+        # The strongest text route writes prose first: the small fast route
+        # answered every free-text box in one plain sentence.
+        from .cascade import PROFESSIONAL_TEXT_CASCADE_ROLES
+
+        cascade_roles = PROFESSIONAL_TEXT_CASCADE_ROLES if prose_brief else TEXT_CASCADE_ROLES
+        for role in cascade_roles:
             route = str(self.config.routing.get(role, role) or "").strip()
             if not route:
                 continue
