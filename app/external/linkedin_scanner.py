@@ -915,7 +915,7 @@ class ExternalLinkedInScanner:
         }
         for item in configured or []:
             key = str(item or "").casefold().strip()
-            tokens = aliases.get(key, (key,))
+            tokens = ["".join(ch for ch in unicodedata.normalize("NFKD", t) if not unicodedata.combining(ch)) for t in aliases.get(key, (key,))]
             if any(token and re.search(rf"(?<![^\W\d_]){re.escape(token)}(?![^\W\d_])", value) for token in tokens):
                 return True
         return False
