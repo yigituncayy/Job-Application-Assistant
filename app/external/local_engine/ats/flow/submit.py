@@ -117,6 +117,12 @@ def _operator_review(adapter: Any, run: Any) -> str:
             decided = getattr(adapter, "on_review_decided", None)
             if callable(decided):
                 decided()
+            # The operator's review is not a stall: askblue was dropped as
+            # "120 saniye ilerlemedi" the moment "send" was given.
+            try:
+                adapter.mark_progress()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_operator_review.progress")
             return said
         try:
             if msvcrt is not None and msvcrt.kbhit() and msvcrt.getwch() in (chr(13), chr(10)):
