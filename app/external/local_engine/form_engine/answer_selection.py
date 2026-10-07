@@ -446,6 +446,44 @@ _AI_ATTESTATION_RX = re.compile(
 )
 
 
+_COUNTRY_FACT_INTENTS = {"RESIDENCE_COUNTRY", "NATIONALITY", "CITIZENSHIP_COUNTRY"}
+
+
+def foreign_country_prefill(field: DetectedField) -> bool:
+    """A country list holding a country that is not the applicant's, with
+    Türkiye nowhere among its rows."""
+    from ..country_names import is_turkiye_option
+
+    if field.kind != "select" or not str(field.value or "").strip() or not field.options:
+        return False
+    if classify_intent(field.label, field.context_text, kind=field.kind,
+                       options=list(field.options or [])) not in _COUNTRY_FACT_INTENTS:
+        return False
+    if is_turkiye_option(str(field.value)):
+        return False
+    return not any(is_turkiye_option(str(o)) for o in field.options)
+
+
+def reset_select_to_placeholder(engine, field: DetectedField) -> bool:
+    """Put a native <select> back on its empty first row."""
+    try:
+        target = engine.field_locator(field.key)
+        return bool(target.evaluate(r"""el => {
+          if (el.tagName !== 'SELECT' || !el.options.length) return false;
+          const first = el.options[0];
+          const empty = !String(first.value || '').trim() || /^(-|0|-1)$/.test(String(first.value).trim())
+            || /select|choose|v(ä|a)lj|w(ä|a)hl|kies|choisi|seleccion|selezion|wybierz|se(ç|c)/i.test(first.text || '');
+          if (!empty) return false;
+          el.selectedIndex = 0;
+          el.dispatchEvent(new Event('input', {bubbles: true}));
+          el.dispatchEvent(new Event('change', {bubbles: true}));
+          return el.selectedIndex === 0;
+        }"""))
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "reset_select_to_placeholder")
+        return False
+
+
 def choose_answer(engine: FormEngine, field: DetectedField,
                   fields: list[DetectedField], ignored_optional: set[str]) -> AnswerDecision | None:
     """None means re-observe; deliberate skips update the pass's ignored set.
@@ -809,6 +847,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         ignored_optional.add(field.fingerprint)
         engine._mark_deliberate_blank(field)
         return None
+    # A FOREIGN COUNTRY SOMEONE ELSE CHOSE IS A FALSE CLAIM. Talentsoft's
+    # optional "Bosättningsland" lists EU countries only and arrived on
+    # "Frankrike" from an earlier draft. Türkiye is not offered, so the true
+    # answer is no answer: the select goes back to its placeholder.
+    elif chosen is None and foreign_country_prefill(field):
+        if not field.required and reset_select_to_placeholder(engine, field):
+            print(f"      [PREFILL] {field.label[:50]}: '{field.value}' profilde değil; boşaltıldı")
+            ignored_optional.add(field.fingerprint)
+            engine._mark_deliberate_blank(field)
+            return None
     # Deterministic/profile/learned DB answer wins when semantically
     # compatible with the CURRENT live option set.  A profile country
     # must not be forced into a dropdown that visibly offers only Other.

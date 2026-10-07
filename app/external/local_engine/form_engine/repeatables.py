@@ -94,13 +94,20 @@ class RepeatableSectionMixin(FormEngineConstants):
         if label in {
             "language", "languages", "language name", "spoken language",
             "language spoken", "sprache", "taal",
+            "sprak", "sprog", "kieli", "jezyk", "idioma", "lingua", "langue", "nyelv", "jazyk",
         }:
             return True
         # THE LIST SAYS WHAT THE CONTROL IS. PeopleForce's row select has no
         # label of its own -- only "-- Select --" -- and borrows whatever text
         # sits nearest; a list of 185 language names cannot be anything else.
         options = {normalize_text(option) for option in field.options or []}
-        return "english" in options and bool(options & cls._LANGUAGE_ONLY_NAMES)
+        if "english" in options and bool(options & cls._LANGUAGE_ONLY_NAMES):
+            return True
+        # Same list in another language: its own word for English among
+        # names only a language list carries (sv-SE "Engelska" + "Arabiska").
+        english = {normalize_text(a) for a in cls._language_option_aliases("English")}
+        others = {"arabiska", "hindi", "mandarin", "arabisch", "arabe", "arabo", "arabski", "arabia"}
+        return bool(options & english) and bool(options & (others | cls._LANGUAGE_ONLY_NAMES))
 
     @classmethod
     def _is_language_proficiency_field(cls, field: DetectedField) -> bool:
@@ -125,7 +132,12 @@ class RepeatableSectionMixin(FormEngineConstants):
             1 for option in options
             if re.search(r"\b[abc][12]\b|beginner|elementary|intermediate|advanced|fluent|native|proficient", option)
         )
-        return len(options) >= 3 and rungs * 2 >= len(options) and rungs >= 3
+        if len(options) >= 3 and rungs * 2 >= len(options) and rungs >= 3:
+            return True
+        # The shared ladder knows the other languages' rung words
+        # (Talentsoft sv-SE "Nivå": Flytande / Medel / Nybörjare / Tvåspråkig).
+        from ..ai.option_matching import options_form_level_scale
+        return len(options) >= 3 and options_form_level_scale(field.options or [])
 
     @staticmethod
     def _is_language_fluent_flag_field(field: DetectedField) -> bool:
@@ -144,11 +156,14 @@ class RepeatableSectionMixin(FormEngineConstants):
     @staticmethod
     def _language_option_aliases(language: str) -> tuple[str, ...]:
         if normalize_text(language) == "english":
-            return ("English", "Englisch", "Anglais", "Ingles", "Inglés", "Inglese")
+            return ("English", "Englisch", "Anglais", "Ingles", "Inglés", "Inglese",
+                    "Engelska", "Engelsk", "Englanti", "Angielski", "Engels", "Inglês", "Angol", "Anglický")
         if normalize_text(language) == "german":
-            return ("German", "Deutsch", "Almanca", "Allemand", "Tedesco", "Alemán")
+            return ("German", "Deutsch", "Almanca", "Allemand", "Tedesco", "Alemán",
+                    "Tyska", "Tysk", "Saksa", "Niemiecki", "Duits", "Alemão", "Német", "Německý")
         if normalize_text(language) == "turkish":
-            return ("Turkish", "Türkisch", "Turc", "Turco", "Türkçe", "Turks")
+            return ("Turkish", "Türkisch", "Turc", "Turco", "Türkçe", "Turks",
+                    "Turkiska", "Tyrkisk", "Turkki", "Turecki", "Török", "Turecký")
         return (language,)
 
     def _is_language_list_field(self, field: DetectedField) -> bool:
@@ -317,9 +332,24 @@ class RepeatableSectionMixin(FormEngineConstants):
             row_index = len(preceding) - 1
             if numbered:
                 row_index = int(numbered.group(1)) - 1
-            if row_index >= len(desired):
+            # THE ROW'S LANGUAGE IS THE ONE ITS OWN BOX SHOWS. Talentsoft
+            # restored "Engelska" / "Tyska" from a draft; the levels beside
+            # them belong to English and German, whatever order the record
+            # lists its languages in.
+            shown = str(fields[preceding[-1]].value or "").strip() if preceding else ""
+            if shown:
+                owner = next((
+                    row for row in desired
+                    if self._pick_language_option(row[0], [shown])
+                    or any(find_option(alias, [shown]) for alias in self._language_option_aliases(row[0]))
+                ), None)
+                if owner is None:
+                    return None
+                language, level, cefr = owner
+            elif row_index >= len(desired):
                 return None
-            language, level, cefr = desired[row_index]
+            else:
+                language, level, cefr = desired[row_index]
 
             if self._is_language_fluent_flag_field(field):
                 # Fluency is a claim, so it is made only where the record

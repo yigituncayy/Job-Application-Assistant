@@ -79,6 +79,8 @@ _LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Muttersprache", "Muttersprachler", "Muttersprachlich", "Anadil",
         "Nativo", "Bilingüe", "Lengua materna", "Langue maternelle",
         "Bilingue", "Madrelingua", "Moedertaal",
+        # Nordic (Talentsoft sv-SE: Flytande / Medel / Nybörjare / Tvåspråkig)
+        "Modersmål", "Tvåspråkig", "Morsmål", "Modersmål", "Tosproget", "Tospråklig", "Äidinkieli",
     )),
     # German CV scale, placed conservatively: "Sehr gute Kenntnisse" only
     # from C1, "Gute Kenntnisse" from B2 -- a B1 speaker is written down as
@@ -95,6 +97,7 @@ _LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
         # "Verhandlungssicher" in English and Hungarian (Randstad traffit):
         # the business rung, above "Conversational level".
         "Negotiation level", "Negotiation", "Tárgyalási szint", "Tárgyalóképes",
+        "Flytande", "Flydende", "Flytende", "Sujuva",
     )),
     ("advanced", (
         "Advanced", "Advance", "Upper intermediate", "B2", "Very good",
@@ -105,14 +108,14 @@ _LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Intermediate", "B1", "Conversational", "Good", "Mittelstufe",
         "Mittlere Kenntnisse", "Erweiterte Grundkenntnisse", "Mittel", "Orta",
         "Intermedio", "Intermédiaire", "Intermediário", "Conversacional",
-        "Gemiddeld",
+        "Gemiddeld", "Medel", "Mellan", "Middel", "Tyydyttävä",
     )),
     ("basic", (
         "Basic", "Basic Knowledge", "Basic knowledge", "Elementary",
         "Beginner", "A1", "A2", "Grundkenntnisse", "Basiskenntnisse",
         "Anfänger", "Erste Kenntnisse", "Baslangic", "Başlangıç",
         "Básico", "Principiante", "Débutant", "Notions", "Base", "Basis",
-        "Temel",
+        "Temel", "Nybörjare", "Grundläggande", "Begynder", "Nybegynner", "Alkeet",
     )),
     ("none", ("None", "No knowledge", "Keine Kenntnisse", "Keine", "Yok")),
 )
