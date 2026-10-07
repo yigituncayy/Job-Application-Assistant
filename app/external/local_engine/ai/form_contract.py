@@ -217,7 +217,8 @@ def prose_box_brief(
         "the question explicitly also asks for a technical example. Never invent company "
         "culture, products or personal admiration when company information is absent. "
         "Lead motivation with what interests him about the work, not a past-employer "
-        "summary. At most one brief background connection. Omit location, language, "
+        "summary, then tie it to one or two concrete things he has really done (named "
+        "employer, what he ran or built) so the interest reads as earned. Omit location, language, "
         "eligibility and logistics unless asked; do not infer team culture or language "
         "from the question language. Avoid repeating the advert verbatim. "
         "Availability, work preferences and career goals receive direct answers about "
@@ -236,8 +237,9 @@ def prose_box_brief(
         "recorded. Prefer the observed action or test instead. Before returning, remove any "
         "outcome not supported by the selected facts and check the answer language. "
         + (
-            "Length follows the question: a why/describe/tell-us question gets about 3-6 "
-            "sentences, a narrow one fewer. "
+            "Length follows the question: a why/describe/tell-us question gets about 4-7 "
+            "sentences, a narrow one fewer. One plain sentence is never enough for an open "
+            "or motivation question. "
             if paragraph
             else "A bare Yes, No or number is incomplete: give the position in a full "
             "sentence, then the reason and the detail behind it, 2-4 sentences. Let the MAIN "
@@ -275,6 +277,22 @@ def prose_box_brief(
         )
     )
 
+    # AN OPEN INVITATION IS HIS CHANCE TO SPEAK. ALPLA's "Do you want to tell us
+    # something?" got one sentence that read as machine-written; the owner wants
+    # these boxes to sound keen and to say something real about him.
+    if asked and _OPEN_INVITATION_RX.search(asked):
+        brief += (
+            " OPEN INVITATION: this box asks him to add something in his own words. Write a "
+            "short personal note of 5-7 sentences, warm and visibly motivated but natural, "
+            "never salesy: (1) what he is good at, shown through two or three concrete things "
+            "he has really done, each with the employer it happened at (from the work history "
+            "and career_evidence); (2) what specifically draws him to "
+            + (role or "this role")
+            + ", using real duties or facts from the job evidence; (3) for a job outside "
+            "his country, one sentence that he is ready and keen to relocate; (4) one closing "
+            "sentence on what he wants to contribute or learn there. The role and company MAY be "
+            "named here. Vary sentence openings; no list, no greeting, no sign-off."
+        )
     if scope["contexts"]:
         brief += " CONTEXT RESTRICTION: " + scope["instruction"]
         brief += " Allowed contexts: " + ", ".join(scope["contexts"]) + "."
@@ -331,6 +349,16 @@ _MOVE_QUESTION_RX = re.compile(
 
 
 #: A motivation / why-this-role question.
+_OPEN_INVITATION_RX = re.compile(
+    r"tell us (?:something|anything|more)|anything (?:else|more)|something (?:else )?(?:you|to) (?:want|would like)|"
+    r"additional (?:information|comments?|notes?|remarks?)|further (?:information|comments?)|"
+    r"about yourself|message (?:to|for) (?:the )?(?:recruiter|hiring|team)|cover note|^\s*(?:notes?|comments?|remarks?|message)\s*\??\s*$|"
+    r"m(?:o|ö)chten sie uns (?:noch )?(?:etwas|mehr)|weitere (?:informationen|anmerkungen)|"
+    r"souhaitez-vous ajouter|algo m(?:a|á)s|eklemek istedi|bize .{0,20}(?:s(?:o|ö)ylemek|anlatmak)",
+    re.I,
+)
+
+
 _MOTIVATION_QUESTION_RX = re.compile(
     r"motivat|why (?:do|are|would|did) you|why (?:this|our|the) (?:role|position|job|company)|"
     r"interest(?:s|ed)? you|attract(?:s|ed)? you|why (?:us|join)|"
