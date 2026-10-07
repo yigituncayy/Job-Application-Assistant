@@ -819,8 +819,11 @@ class ValidationMixin(FormEngineConstants):
                           // the answer is the chip row beside it and the hidden
                           // <select> behind it (Randstad traffit "Preferred location").
                           if(missing){
-                            const chips=el.closest?.('.selectize-input,.select2-selection,.chosen-choices')
-                              ?.querySelector?.('.item,.select2-selection__choice,.search-choice');
+                            // Workday multiselect: the pill sits in selectedItemList
+                            // beside the empty search input (Nadara "How Did You
+                            // Hear About Us?": "1 item selected, Linkedin").
+                            const chips=el.closest?.('.selectize-input,.select2-selection,.chosen-choices,[data-automation-id="multiSelectContainer"]')
+                              ?.querySelector?.('.item,.select2-selection__choice,.search-choice,[data-automation-id="selectedItem"]');
                             const backing=el.id && /-selectized$/.test(el.id)
                               ? document.getElementById(el.id.replace(/-selectized$/,'')) : null;
                             if((chips && clean(chips.innerText||chips.textContent||''))
