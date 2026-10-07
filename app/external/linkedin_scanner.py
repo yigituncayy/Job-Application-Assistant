@@ -977,6 +977,14 @@ class ExternalLinkedInScanner:
             print("Local fallback kuyruğa alındı (immediate handler yok).")
             return False
 
+        # THE SAME APPLICATION REPOSTED. MDS reposted "Systems Engineer" under a
+        # new LinkedIn id with the same careers URL; it was filled again and
+        # stopped only at the review gate.
+        earlier = self.db.submitted_elsewhere(job_id)
+        if earlier:
+            self.db.set_status(job_id, "SKIPPED", f"Already applied at this URL (job {earlier})")
+            print(f"Aynı başvuru adresine daha önce gönderildi (ilan {earlier}); atlandı.")
+            return False
         print("Local ATS -> başvuru hemen başlatılıyor...")
         try:
             return bool(self.local_handler(job_id))
