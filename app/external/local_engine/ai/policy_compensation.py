@@ -37,6 +37,15 @@ _CONTRACTOR_RX = re.compile(
 )
 
 
+_BARE_PAY_ROW = re.compile(
+    r"^\s*(?:below|above|under|over|less than|more than|up to|ponizej|poniżej|powyzej|powyżej|do|od|unter|uber|über|bis|ab|moins de|plus de|menos de|mas de|más de)?"
+    r"[\s\d.,'’\-–—kK]*"
+    r"(?:pln|zl|zł|eur|€|usd|\$|gbp|£|chf|czk|huf|ron|sek|nok|dkk)?"
+    r"\s*(?:/\s*h|/\s*godz\.?|brutto|netto|gross|net)?\s*$",
+    re.I,
+)
+
+
 def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
@@ -104,6 +113,13 @@ def resolve(
         for option in options or []:
             if str(option).strip():
                 advert = advert.replace(str(option).strip(), " ")
+        # ...and the NEXT question's rows too ("60-80 PLN/h" became a monthly
+        # band of 10 400): a line that is nothing but an amount, a currency
+        # and below/above is a form row. A posted band says what it is.
+        advert = "\n".join(
+            line for line in advert.splitlines()
+            if not (_BARE_PAY_ROW.match(line) and re.search(r"\d", line))
+        )
         band = _published_band(advert, currency, period)
         if band:
             amount = band[0]
