@@ -328,9 +328,22 @@ class ConsentMixin(FormEngineConstants):
                       const declineRx=/\b(?:do\s+not|don['’]?t|not)\s+(?:agree|consent|accept)|\bdisagree\b|\bich\s+stimme\s+nicht\b|\bniet\s+akkoord\b|\bno\s+acepto\b|\bnon\s+accetto\b|\bje\s+n['’]accepte\s+pas\b/i;
                       const futureRx=/(talent pool|talent community|future positions|future job opportunities|new job opportunities|other suitable positions|retain my cv|retain my resume|keep my cv|keep my resume|future roles|12 months|24 months)/i;
 
+                      // A React-controlled box is what its `checked` prop says.
+                      // Recruiterflow's readonly policy box showed DOM checked
+                      // while the form's state was false: "accepted", then the
+                      // server rejected the submit on data-policy.
+                      const reactChecked=el=>{
+                        const k=Object.keys(el||{}).find(k=>k.startsWith('__reactProps'));
+                        const v=k ? el[k]?.checked : undefined;
+                        return typeof v==='boolean' ? v : null;
+                      };
+                      const boxChecked=el=>{
+                        const r=reactChecked(el);
+                        return r===null ? !!el.checked : r;
+                      };
                       const stateOf=el=>{
                         if(!el) return false;
-                        if(el.matches?.('input[type="checkbox"]')) return !!el.checked;
+                        if(el.matches?.('input[type="checkbox"]')) return boxChecked(el);
                         if(el.getAttribute?.('aria-checked')==='true') return true;
                         const state=norm(el.getAttribute?.('data-state')||'');
                         if(['checked','on','true','selected'].includes(state)) return true;
@@ -411,7 +424,7 @@ class ConsentMixin(FormEngineConstants):
                         // an unticked "checkbox" by class, its click on the
                         // label UNticked the real input, the setter re-ticked
                         // it behind React's back -- two clicks every step.
-                        if(native && native.checked) return false;
+                        if(native && boxChecked(native)) return false;
                         const stateful=!!native
                           || node?.getAttribute?.('role')==='checkbox'
                           || node?.hasAttribute?.('aria-checked')
@@ -429,12 +442,16 @@ class ConsentMixin(FormEngineConstants):
                           try{ target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true})); }
                           catch(__){ return false; }
                         }
-                        await new Promise(resolve=>setTimeout(resolve,35));
-                        if(stateOf(node) || stateOf(wrapper)) return true;
+                        // React commits the toggle a tick later; read it then.
+                        for(let i=0;i<8;i++){
+                          await new Promise(resolve=>setTimeout(resolve,50));
+                          if(stateOf(node) || stateOf(wrapper)) return true;
+                        }
 
                         // Framework-neutral fallback for a real native checkbox.
                         // This is legal-consent-only and still verifies state.
-                        if(native && !native.checked){
+                        // The setter never reaches a React-controlled box.
+                        if(native && !boxChecked(native) && reactChecked(native)===null){
                           try{
                             const setter=Object.getOwnPropertyDescriptor(
                               HTMLInputElement.prototype,'checked'

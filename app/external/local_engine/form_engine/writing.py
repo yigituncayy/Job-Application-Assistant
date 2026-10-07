@@ -670,6 +670,15 @@ class FieldWriterMixin(FormEngineConstants):
                     # inputs. Make the repair an actual edit before filling it.
                     target.fill("")
                 target.fill(value)
+                # fill() fires input/change but no key event; a widget that
+                # reads its value on keyup (Recruiterflow's intl-tel-input:
+                # "Phone number is required" over a full box) never saw it.
+                # End is a real key that moves only the caret, and the Tab
+                # below lands its keyup on the NEXT control.
+                try:
+                    target.press("End")
+                except Exception as _obs_exc:
+                    obs.swallowed(_obs_exc, "_fill_textual_keyup")
             except Exception:
                 target.click(force=True)
                 target.press("Control+A")
