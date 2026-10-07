@@ -2983,6 +2983,30 @@ class LocalFallbackProcessor:
                         checkpoint_code = live_security
                         print(f"[SECURITY-HOLD] live challenge promoted: {live_security}")
 
+                    # AN ADVERT THAT ASKS FOR AN E-MAIL HAS NO FORM TO FIND.
+                    # EngineSoft: "Inviare la propria candidatura ed il CV ... a
+                    # recruiting@enginsoft.com"; the run looked for an Apply
+                    # button three times. The job is recorded with its address
+                    # and left at once.
+                    if checkpoint_code in {"application_entry_not_found", "account_create_action_not_found"}:
+                        try:
+                            mail_apply = page.evaluate(r"""() => {
+                              const t = (document.body && document.body.innerText || '').slice(0, 30000);
+                              const fields = [...document.querySelectorAll('input:not([type=hidden]):not([type=search]),textarea,select')]
+                                .filter(e => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2; }).length;
+                              if (fields > 2) return '';
+                              const m = t.match(/(?:send|e-?mail|submit|forward|inviare|invia|envoyer|envoyez|senden|schicken|enviar|envie|stuur|g[oö]nder)[^.\n]{0,160}?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i)
+                                || t.match(/([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})[^.\n]{0,80}?(?:cv|resume|candidatura|candidature|bewerbung|application|sollicitatie)/i);
+                              return m ? m[1] : '';
+                            }""") or ""
+                        except Exception:  # noqa: BLE001
+                            mail_apply = ""
+                        if mail_apply:
+                            self.tracking_db.set_status(job_id, "SKIPPED", f"Email application only: {mail_apply}")
+                            print(f"[EMAIL-APPLY] ilan yalnız e-postayla başvuru kabul ediyor ({mail_apply}); kaydedildi, geçiliyor.")
+                            obs.event("job.email_apply_only", address=str(mail_apply)[:120])
+                            return False
+
                     # A LATE COOKIE WALL BLOCKS EVERY WRITE. Jobylon (Sectra) put
                     # "We use cookies" over the form after the CV upload; First
                     # Name never took and the run stopped. Once per job, a
