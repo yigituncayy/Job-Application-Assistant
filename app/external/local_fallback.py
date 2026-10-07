@@ -2983,6 +2983,29 @@ class LocalFallbackProcessor:
                         checkpoint_code = live_security
                         print(f"[SECURITY-HOLD] live challenge promoted: {live_security}")
 
+                    # THE PAGE ITSELF SAYS "REFRESH". Workday (Nadara): "Something
+                    # went wrong. Please refresh the page and then try again." --
+                    # the run looked for an Apply button on an error screen until
+                    # its budget ran out. One reload per job, then the page is
+                    # read again.
+                    if checkpoint_code not in SECURITY_CHECKPOINT_CODES and not getattr(self, "_error_reload_done", "") == job_id:
+                        try:
+                            body = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 4000)") or "")
+                        except Exception:  # noqa: BLE001
+                            body = ""
+                        if re.search(r"something went wrong|an error (?:has )?occurred|unexpected error|etwas ist schiefgelaufen|une erreur", body, re.I) and re.search(
+                            r"refresh|reload|try again|erneut|aktualisier|réessayer|actualiser", body, re.I
+                        ):
+                            self._error_reload_done = job_id
+                            print("[PAGE-ERROR] sayfa 'yenileyin' hatası gösteriyor; bir kez yenilenip yeniden okunuyor.")
+                            try:
+                                page.reload(wait_until="domcontentloaded", timeout=30_000)
+                                page.wait_for_timeout(2_500)
+                            except Exception as _obs_exc:  # noqa: BLE001
+                                obs.swallowed(_obs_exc, "page_error_reload")
+                            technical_attempt = 0
+                            continue
+
                     # An e-mail verification is not a CAPTCHA: the portal mailed
                     # a code or link to the applicant's own inbox. Every route
                     # here (account creation, check_security, the promotion
