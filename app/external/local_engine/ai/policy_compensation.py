@@ -97,10 +97,14 @@ def resolve(
                 amount, period = _monthly_from_annual(annual, currency), "monthly"
         # A range the advert publishes outranks the table: the answer is its
         # floor, the lowest figure the employer already pays (Easy Apply too).
-        band = _published_band(
-            str((job or {}).get("advert") or (job or {}).get("description") or ""),
-            currency, period,
-        )
+        # The "advert" may be the ATS page itself, and that page prints this
+        # question's own rows: ALTEN's "6 000- 8 000 PLN" row read as the
+        # posted band, its floor 6 000 picked "below 6 000 PLN".
+        advert = str((job or {}).get("advert") or (job or {}).get("description") or "")
+        for option in options or []:
+            if str(option).strip():
+                advert = advert.replace(str(option).strip(), " ")
+        band = _published_band(advert, currency, period)
         if band:
             amount = band[0]
         if options:
