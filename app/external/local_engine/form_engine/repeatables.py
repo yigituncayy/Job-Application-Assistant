@@ -282,6 +282,19 @@ class RepeatableSectionMixin(FormEngineConstants):
             [item.label for item in fields] + list((self._extracted_names() or {}).values())
         )):
             desired = [row for row in desired if not str(row[1] or "").casefold().startswith("native")] or desired
+        # SAVED CARDS ARE ROWS ALREADY GIVEN. Oracle's single editor opens
+        # beside the saved "Turkish" card; counted from zero, every new row
+        # was Turkish again (then "Turkish, Ottoman", since the list drops a
+        # chosen language) and CSC's profile collected fourteen rows.
+        saved = self._saved_language_cards(field) if self._is_language_name_field(field) else set()
+        if saved:
+            desired = [
+                row for row in desired
+                if not any(card == normalize_text(row[0]) or card.startswith(normalize_text(row[0]) + " ")
+                           for card in saved)
+            ]
+            if not desired:
+                return None
         # THE ROW SAYS ITS NUMBER. "Nyelvismeret 2" is the second row whatever
         # the pass has already answered; counting only the pending boxes made
         # every row the first one.
@@ -663,6 +676,52 @@ class RepeatableSectionMixin(FormEngineConstants):
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_click_section_add_button")
             return False
+
+    #: Saved cards beside a single-row editor: each holds an Edit/Delete of
+    #: its own and no control. The nearest ancestor that has such cards is the
+    #: editor's own section (a heading level stops the climb).
+    _SAVED_CARDS_JS = r"""
+    (el) => {
+      const actRx = /^(edit|delete|remove|bearbeiten|l[oö]schen|entfernen|modifier|supprimer|editar|eliminar|bewerken|verwijderen|×|x)$/i;
+      const said = b => String(b.getAttribute('aria-label') || b.innerText || '').trim();
+      let node = el.parentElement;
+      for (let d = 0; node && d < 14 && node !== document.body; d++, node = node.parentElement) {
+        const cards = [];
+        for (const btn of node.querySelectorAll('button,[role="button"]')) {
+          if (!actRx.test(said(btn))) continue;
+          let card = btn.parentElement;
+          for (let k = 0; card && k < 4; k++, card = card.parentElement) {
+            if (card.contains(el) || card.querySelector('input,select,textarea')) { card = null; break; }
+            const text = String(card.innerText || '').replace(/\b(edit|delete|remove)\b/gi, '').trim();
+            if (text.length > 1) { cards.push(text); break; }
+          }
+        }
+        if (cards.length) return [...new Set(cards)];
+        if (node.querySelector(':scope > h1,:scope > h2,:scope > h3,:scope > h4,:scope > legend')) return [];
+      }
+      return [];
+    }
+    """
+
+    def _saved_card_texts(self, field: DetectedField) -> list[str]:
+        """Texts of the saved cards in this control's own section."""
+        if not field.key:
+            return []
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return []
+            return [str(t) for t in (target.evaluate(self._SAVED_CARDS_JS) or []) if str(t).strip()]
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_saved_card_texts")
+            return []
+
+    def _saved_language_cards(self, field: DetectedField) -> set[str]:
+        """Languages already saved as cards in this field's own section."""
+        return {
+            normalize_text(text.splitlines()[0]) for text in self._saved_card_texts(field)
+            if "unnamed" not in text.casefold()
+        }
 
     def _languages_saved_in_section(self, desired: list) -> bool:
         """Does the marked Add button's own section already name every language?"""
