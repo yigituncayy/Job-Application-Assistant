@@ -94,6 +94,9 @@ class DetectedField:
     #: splits across adjacent selects, read from its OPTIONS. The label is the
     #: whole date's ("Data di nascita"); only this says which piece it takes.
     date_part: str = ""
+    #: A text box's character limit (``maxlength`` or the one it prints), set
+    #: just before the model is asked so the answer is written to fit.
+    max_chars: int = 0
 
     @property
     def answered(self) -> bool:

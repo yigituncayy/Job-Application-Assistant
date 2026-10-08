@@ -1758,6 +1758,9 @@ class FileUploadMixin(FormEngineConstants):
         )
         attachment_tokens = (
             "additional file", "additional files", "attachment", "attachments",
+            # Kuehne+Nagel (Phenom): "Additional Documents" over a bare
+            # "Select File to Upload"; the letter was never attached.
+            "additional document", "additional documents",
             "supporting document", "supporting documents", "other document",
             "other documents", "optional document", "application document",
             "application documents",

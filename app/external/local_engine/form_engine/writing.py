@@ -28,14 +28,7 @@ class FieldWriterMixin(FormEngineConstants):
         """
         if field.kind not in {"text", "textarea"} or not answer:
             return answer
-        try:
-            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
-            limit = int(target.evaluate("n => n.maxLength") or 0) if target.count() else 0
-        except Exception:
-            return answer
-        written = self._written_length_limit(field)
-        if written and (limit <= 0 or written < limit):
-            limit = written
+        limit = self._text_length_limit(field)
         if limit <= 0 or len(answer) <= limit:
             return answer
         head = answer[:limit]
@@ -43,10 +36,31 @@ class FieldWriterMixin(FormEngineConstants):
         if cut >= limit // 2:
             head = head[: cut + 1]
         else:
-            head = head[: head.rfind(" ")] if " " in head else head
+            # A FIRST SENTENCE LONGER THAN THE BOX. Kuehne+Nagel's 199-character
+            # motivation ended "...exactly the work I have been doing at". End
+            # on the last clause instead, and close it as a sentence.
+            clause = max(head[: limit - 1].rfind(mark) for mark in (", ", "; ", " and ", " because ", " which "))
+            if clause >= limit // 2:
+                head = head[:clause].rstrip(" ,;") + "."
+            else:
+                head = head[: head.rfind(" ")] if " " in head else head
         fitted = head.rstrip()
         print(f"      [MAXLENGTH] {str(field.label)[:44]}: {len(answer)} -> {len(fitted)} karakter (sınır {limit})")
         return fitted
+
+    def _text_length_limit(self, field: DetectedField) -> int:
+        """The box's character limit: its ``maxlength`` or the one it prints."""
+        if field.kind not in {"text", "textarea"}:
+            return 0
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            limit = int(target.evaluate("n => n.maxLength") or 0) if target.count() else 0
+        except Exception:  # noqa: BLE001
+            limit = 0
+        written = self._written_length_limit(field)
+        if written and (limit <= 0 or written < limit):
+            limit = written
+        return max(0, limit)
 
     _WRITTEN_LIMIT_JS = r"""
     (el) => {

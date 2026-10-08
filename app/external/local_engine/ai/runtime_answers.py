@@ -121,6 +121,8 @@ class FieldAnswerMixin:
         }
         if bool(getattr(field, "multiple", False)):
             payload["multiple"] = True
+        if int(getattr(field, "max_chars", 0) or 0) > 0:
+            payload["max_characters"] = int(field.max_chars)
         rejected = self.rejected_for(
             field, payload["question"], host=host, ats=ats
         )
