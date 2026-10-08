@@ -226,6 +226,8 @@ class AccountFlowManager:
         # im System vorhanden."
         "bereits im system vorhanden", "wird bereits verwendet",
         "e mail adresse ist bereits",
+        # Frequentis: "Es gibt Personen mit diesen Informationen im System."
+        "es gibt personen mit diesen informationen",
     )
 
     def __init__(self, page: Page, profile, config, vault: CredentialVault) -> None:
