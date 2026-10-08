@@ -493,6 +493,19 @@ def _classify_intent(
     if _AGE_RANGE_RX.search(own) and sum(bool(re.search(r"\d", str(o))) for o in options or []) >= 3:
         return "AGE_RANGE"
 
+    # A NATIONAL ID NUMBER IS A RECORD NOBODY MAY INVENT. TEB's "TCKN" was
+    # UNKNOWN, went to a model, and came back "TC kimlik numaram: 12345678901".
+    # Read from the control's own label only.
+    if _contains_any(own, (
+        "tckn", "tc kimlik", "t c kimlik", "kimlik no", "kimlik numarasi", "kimlik numarası",
+        "national id", "national identification", "national identity", "national insurance number",
+        "social security number", "ssn", "personal identification number", "personal id number",
+        "identity card number", "id card number", "identity number", "pesel", "codice fiscale",
+        "steuer id", "steuer-id", "steueridentifikationsnummer", "sozialversicherungsnummer",
+        "numero de securite sociale", "documento nacional de identidad", "burgerservicenummer",
+    )):
+        return "SENSITIVE_MANUAL"
+
     # Long explicit labels that did not match a known policy are safer as
     # UNKNOWN than borrowing an unrelated neighbor's intent.  Context fallback
     # is reserved for genuinely short/generic controls such as ``Eligibility``.
