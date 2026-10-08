@@ -91,6 +91,19 @@ class FieldWriterMixin(FormEngineConstants):
         if STATUS_SENTINEL_RX.fullmatch(str(answer or "").strip()):
             raise RuntimeError(f"Durum kelimesi cevap değildir; yazılmadı: {answer!r}")
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+        # A CONTROL IN A SHUT <details> CANNOT BE WRITTEN. jobposting.pro
+        # keeps "Describe your motivations" inside "Personalize your message
+        # ... click here!": every fill waited 12 s for visibility, failed, and
+        # the gate blocked Apply. The disclosure is opened first.
+        try:
+            if target.count() and target.evaluate(
+                "el => { let d = el.closest('details:not([open])'), n = 0;"
+                " while (d) { d.open = true; n++; d = d.parentElement && d.parentElement.closest('details:not([open])'); }"
+                " return n > 0; }"
+            ):
+                self.page.wait_for_timeout(150)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "fill_field.open_details")
         if target.count() and not self._write_target_identity_ok(target, field):
             relocated = self._relocate_field(field)
             if relocated is None:
