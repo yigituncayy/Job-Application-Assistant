@@ -137,6 +137,22 @@ class CredentialVault:
         }
         self._save(data)
 
+    def set(self, url: str, email: str, password: str, *, status: str = "stored") -> None:
+        """Store this host's own password (e.g. lengthened to the portal's rule)."""
+        host = _host(url)
+        if not host or not password:
+            return
+        data = self._load()
+        previous = data.get(host) if isinstance(data.get(host), dict) else {}
+        data[host] = {
+            "email": str(email or "").strip(),
+            "secret": base64.b64encode(_dpapi_protect(str(password).encode("utf-8"))).decode("ascii"),
+            "status": status,
+            "created_at": str(previous.get("created_at") or _utc_now()),
+            "updated_at": _utc_now(),
+        }
+        self._save(data)
+
     def get_default_password(self) -> str:
         record = self._load().get("__default_password__")
         if not isinstance(record, dict):
