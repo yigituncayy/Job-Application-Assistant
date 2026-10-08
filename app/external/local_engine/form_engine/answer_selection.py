@@ -545,7 +545,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # Left empty, the security gate owns it (captcha_policy).
     if field.kind in {"text", "number", "textarea"} and re.search(
         r"\bcaptcha\b|security code|code from the image|kod z obrazka|g[uü]venlik kodu|sicherheitscode",
-        f"{field.label} {getattr(field, 'name', '') or ''}", re.I,
+        f"{field.label} {getattr(field, 'dom_id', '') or ''}", re.I,
     ):
         print(f"      [SECURITY] CAPTCHA kutusu cevaplanmaz: {field.label[:60]}")
         _skip(ignored_optional, field, "captcha kutusu")
@@ -589,11 +589,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # THE CLOCK OF A DATE IS NOT ASKED. Smals splits the birth date into
     # day/month/year AND hour/minute lists (CBIRTHDATE_HH, _MIN); three
     # routes spent 9-12 s each to agree the optional time stays empty.
+    named = f"{field.label or ''} {getattr(field, 'dom_id', '') or ''} {field.key or ''}"
     if not field.required and field.kind in {"select", "combobox"} and re.search(
-        r"(birth|geboorte|geburt|naissance|nacimiento|date|datum|fecha)", str(field.label or "") + " " + str(field.key or ""), re.I,
-    ):
+        r"(birth|geboorte|geburt|naissance|nacimiento|date|datum|fecha)", named, re.I,
+    ) and re.search(r"(?:_|\b)(hh|hour|hours|min|mins|minute|minutes|uur|stunde|heure)\b", named, re.I):
         numbers = [str(o).strip() for o in list(field.options or []) if str(o).strip().isdigit()]
-        if len(numbers) in {24, 60} and {int(n) for n in numbers} == set(range(len(numbers))):
+        if numbers and all(int(n) <= 59 for n in numbers):
             _skip(ignored_optional, field, "tarihin saat/dakika parcasi")
             engine._mark_deliberate_blank(field)
             return None

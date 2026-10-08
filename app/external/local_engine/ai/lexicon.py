@@ -329,7 +329,10 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
      r"|\bwo (?:sind|haben|hast|bist|habt|seid) (?:sie|du|ihr) (?:\w+ ){0,5}"
      r"(?:aufmerksam|erfahren|gefunden|gesehen|entdeckt)"
      r"|bewerbungsquelle|\bquelle (?:der|ihrer) bewerbung|stellenquelle|aufmerksam geworden"
-     r"|\bauf welche\w* (?:\w+ ){0,3}(?:aufmerksam|gestossen)"),
+     r"|\bauf welche\w* (?:\w+ ){0,3}(?:aufmerksam|gestossen)"
+     # Dutch: "Waar heb je deze vacature gevonden?" (Smals) was 34 chars of
+     # UNKNOWN and went to a model twice; "Hoe heb je over ons gehoord?".
+     r"|\b(?:waar|hoe|via welke?) (?:\w+ ){0,4}(?:gevonden|gehoord|gezien|terechtgekomen|ontdekt)\b"),
     ("SENSITIVE_MANUAL",
      r"schwerbehinder|\bbehinderung|\bgleichgestellt|\bgrad der behinderung|\bgdb\b"),
     ("VOLUNTARY_DEMOGRAPHICS", r"^(?:ihr )?geschlecht$"),
