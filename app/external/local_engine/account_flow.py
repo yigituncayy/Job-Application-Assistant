@@ -428,6 +428,13 @@ class AccountFlowManager:
 
     def _credentials(self) -> dict[str, str]:
         """Use the configured fixed ATS credential first; never log the password."""
+        # A portal that demanded a longer password has its own (vault, host).
+        try:
+            own = self.vault.get(self.page.url)
+            if own.get("status") == "lengthened" and own.get("password"):
+                return own
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_credentials.lengthened")
         try:
             values = self.profile.credentials_for(self.page.url)
             if values.get("email") and values.get("password"):
@@ -1265,7 +1272,40 @@ class AccountFlowManager:
                 seen.add(key); out.append(item)
         return out[:12]
 
+    _PASSWORD_MIN_RX = re.compile(
+        r"(?:minimum(?: of)?|at least|min\.?|mindestens|minimal|au moins|al menos|minimaal|en az)\s*(\d{1,2})\s*"
+        r"(?:characters?|chars?|zeichen|caract\w*|tekens|karakter)",
+        re.I,
+    )
+
+    def _fit_password_policy(self, credentials: dict[str, str]) -> None:
+        """Lengthen the stored password to the length this portal demands.
+
+        Swift's Workday asks for at least 17 characters; the stored password
+        was refused, no account was made, and every later sign-in failed. The
+        stored password is repeated up to that length (its own complexity is
+        kept), saved for this host, and used for both registration and login.
+        """
+        password = str(credentials.get("password") or "")
+        try:
+            text = str(self.page.evaluate("() => document.body ? document.body.innerText.slice(0, 20000) : ''") or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_fit_password_policy")
+            return
+        wanted = max((int(m.group(1)) for m in self._PASSWORD_MIN_RX.finditer(text)), default=0)
+        if not password or wanted <= len(password) or wanted > 64:
+            return
+        longer = (password * (wanted // len(password) + 1))[:wanted]
+        credentials["password"] = longer
+        try:
+            self.vault.set(self.page.url, str(credentials.get("email") or ""), longer, status="lengthened")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_fit_password_policy.vault")
+        print(f"      [ACCOUNT] portal en az {wanted} karakter istiyor; kayıtlı parola tekrarlanarak uzatıldı ve bu site için kasaya yazıldı")
+        obs.event("account.password_lengthened", host=str(self.page.url)[:80], length=wanted)
+
     def _fill_registration(self, credentials: dict[str, str]) -> None:
+        self._fit_password_policy(credentials)
         # One semantic account-form engine for every ATS. CSS/name selectors are
         # only fallbacks; labels/data-automation attributes are the primary truth.
         self._fill_semantic_registration_fields(credentials)
