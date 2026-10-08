@@ -920,6 +920,16 @@ class ExternalLinkedInScanner:
                 return True
         return False
 
+    def _url_country_is_skipped(self, url: str) -> bool:
+        """A skipped country's own top-level domain (.gr, .bg) on the ATS host."""
+        host = (urlsplit(str(url or "")).hostname or "").casefold()
+        tlds = {"greece": ".gr", "bulgaria": ".bg"}
+        configured = self.external_cfg.get("skip_locations", ["Greece", "Bulgaria"])
+        return any(
+            host.endswith(tlds[key]) for key in (str(c or "").casefold().strip() for c in configured or [])
+            if key in tlds
+        )
+
     def _install_hot_skip_handler(self) -> None:
         """Ctrl+C while a card is being resolved skips that card.
 
@@ -1554,6 +1564,14 @@ class ExternalLinkedInScanner:
                 # the job with its own handler (local_fallback._run_one).
                 if self._restore_hot_skip_handler():
                     raise HotSkip()
+                # THE EMPLOYER'S DOMAIN NAMES THE COUNTRY WHEN THE CARD DOES
+                # NOT: "Gerakas (Hybrid)" -> careers.ab.gr was applied to.
+                if self._url_country_is_skipped(str(job.external_url or "")):
+                    self.db.set_status(job_id,"LOCATION_SKIPPED",f"Skipped location (domain): {job.external_url}")
+                    stats.processed += 1
+                    print(f"[SKIP-LOCATION] alan adı ülkesi: {job.external_url} — {job.title}")
+                    self._ensure_search_page()
+                    continue
                 stats.local_pending += 1
                 stats.processed += 1
                 submitted=self._apply_local_immediately(job_id)
