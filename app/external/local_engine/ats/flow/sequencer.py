@@ -145,6 +145,20 @@ def _run_step(run: Any, timeline: list[tuple[str, float]]) -> Any:
     # pause pressed anywhere -- including inside a network call no phase can
     # interrupt -- is honored here at the latest, before anything is pressed.
     run.adapter.check_cancelled()
+    # A NAVIGATION THAT FAILED IS NOT A PAGE. Chrome's own error document
+    # has no form and no button; every phase looked for one and the job spun
+    # (Sogeti sign-in link -> chrome-error). Step back to where we were.
+    if str(getattr(run.adapter.page, "url", "") or "").startswith("chrome-error://"):
+        print("      [PAGE-ERROR] tarayıcı hata sayfası; geri dönülüyor")
+        try:
+            run.adapter.page.go_back(timeout=15_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "sequencer.chrome_error_back")
+        if str(getattr(run.adapter.page, "url", "") or "").startswith("chrome-error://") and run.safe_url:
+            try:
+                run.adapter.page.goto(run.safe_url, wait_until="domcontentloaded", timeout=30_000)
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "sequencer.chrome_error_goto")
     guard = timed("guard", lambda: surface_guard.execute(run))
     if guard.stops_step:
         return guard
