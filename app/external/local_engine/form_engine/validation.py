@@ -356,8 +356,18 @@ class ValidationMixin(FormEngineConstants):
                 // Thales) is not its error: messages do not end in ":"/"*"/"?".
                 if(/[:?*]\s*$/.test(text) || /(^|[\s_-])label/i.test(String(el.className||''))) continue;
                 const explicit=/missing entry for required field\s*:/i.test(text);
+                // A PARAGRAPH IS NOT A MESSAGE. Thales' diversity notice ends
+                // "...If you prefer not to disclose this information, please
+                // select 'Prefer not to say.'" and held an answered Gender.
+                if(!explicit && text.length>160) continue;
                 if(!explicit && !ownsRequiredControl(el)) continue;
                 if(!explicit && holdsAnswer(ownerOf(el))) continue;
+                // No aria link: the one control of the message's own block.
+                if(!explicit){
+                  const block=el.closest?.('[class*="form-group" i],[class*="field" i],fieldset');
+                  const own=block?[...block.querySelectorAll('input:not([type="hidden"]),textarea,select')].filter(visible):[];
+                  if(own.length===1 && holdsAnswer(own[0])) continue;
+                }
                 let label='';
                 const m=text.match(/missing entry for required field\s*:\s*(.+)$/i);
                 if(m && m[1]) label=clean(m[1]);
