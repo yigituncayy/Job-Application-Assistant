@@ -586,6 +586,18 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         engine._mark_deliberate_blank(field)
         return None
 
+    # THE CLOCK OF A DATE IS NOT ASKED. Smals splits the birth date into
+    # day/month/year AND hour/minute lists (CBIRTHDATE_HH, _MIN); three
+    # routes spent 9-12 s each to agree the optional time stays empty.
+    if not field.required and field.kind in {"select", "combobox"} and re.search(
+        r"(birth|geboorte|geburt|naissance|nacimiento|date|datum|fecha)", str(field.label or "") + " " + str(field.key or ""), re.I,
+    ):
+        numbers = [str(o).strip() for o in list(field.options or []) if str(o).strip().isdigit()]
+        if len(numbers) in {24, 60} and {int(n) for n in numbers} == set(range(len(numbers))):
+            _skip(ignored_optional, field, "tarihin saat/dakika parcasi")
+            engine._mark_deliberate_blank(field)
+            return None
+
     # THE DOCUMENT-TYPE LIST OF AN UPLOAD IS NOT A QUESTION. The upload writer
     # sets it before the file (_choose_document_category); answered again here
     # hr-manager's list was switched to "Other documents" after the CV.
