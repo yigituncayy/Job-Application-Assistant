@@ -926,6 +926,35 @@ class RepeatableSectionMixin(FormEngineConstants):
             return True
         return False
 
+    #: Tag the commit button of an open, filled single-row editor: a visible
+    #: button beside a "Cancel" in the same small box, labelled save/add/
+    #: update/done, in a box with at least two filled controls.
+    _EDITOR_COMMIT_JS = r"""
+    () => {
+      for (const old of document.querySelectorAll('[data-eaa-editor-commit]')) old.removeAttribute('data-eaa-editor-commit');
+      const said = b => String(b.innerText || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      const shown = b => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const commitRx = /^(save|add(?: \w+){0,2}|update|done|speichern|hinzuf\w*|ajouter|enregistrer|guardar|a(?:ñ|n)adir|opslaan|toevoegen)$/i;
+      for (const cancel of document.querySelectorAll('button,[role="button"]')) {
+        if (!/^(cancel|abbrechen|annuler|cancelar|annuleren)$/i.test(said(cancel)) || !shown(cancel)) continue;
+        let box = cancel.parentElement;
+        for (let d = 0; box && d < 3; d++, box = box.parentElement) {
+          const commit = [...box.querySelectorAll('button,[role="button"]')]
+            .find(b => b !== cancel && shown(b) && commitRx.test(said(b)));
+          if (!commit) continue;
+          let editor = box;
+          for (let k = 0; editor && k < 6; k++, editor = editor.parentElement) {
+            const filled = [...editor.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea')]
+              .filter(i => String(i.value || '').trim()).length;
+            if (filled >= 2) { commit.setAttribute('data-eaa-editor-commit', '1'); return true; }
+          }
+          break;
+        }
+      }
+      return false;
+    }
+    """
+
     def handle_structured_history(self) -> bool:
         """Advance legacy ATS work/education card editors deterministically.
 
@@ -963,6 +992,31 @@ class RepeatableSectionMixin(FormEngineConstants):
                     return True
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "handle_structured_history")
+
+        # THE EDITOR'S OWN COMMIT SITS BESIDE ITS CANCEL. Oracle names it
+        # "ADD EXPERIENCE" / "ADD EDUCATION" / "ADD LANGUAGE", not Save; the
+        # filled editors were left open and Submit was offered with the
+        # Contoso job and the degree unsaved (CSC).
+        if not editor_open:
+            try:
+                marked = bool(self.page.evaluate(self._EDITOR_COMMIT_JS))
+                if marked:
+                    commit = self.page.locator('[data-eaa-editor-commit="1"]').first
+                    unresolved = [
+                        f for f in self.extract_fields()
+                        if f.required and not f.answered
+                        and abs(f.top - float((commit.bounding_box() or {}).get("y", 0))) < 700
+                    ]
+                    if not unresolved:
+                        label = str(commit.inner_text(timeout=800) or "").strip()
+                        commit.click(timeout=3_000)
+                        self.page.wait_for_timeout(1_200)
+                        print(f"      [HISTORY-EDITOR] doldurulan satır kaydedildi: {label}")
+                        obs.event("history.editor_committed", label=label[:60])
+                        self._invalidate_dom_generation("history editor committed")
+                        return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "handle_structured_history.commit")
 
         # A SAVED CARD THE SITE CALLS INVALID IS OPENED AND FINISHED.
         #
