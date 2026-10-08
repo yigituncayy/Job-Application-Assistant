@@ -512,7 +512,9 @@ class RepeatRowsMixin(FormEngineConstants):
             return historical[0]
         for candidate in self._language_option_aliases(language):
             choice = find_option(candidate, [row for row, _ in rows])
-            if choice:
+            # A row that only MENTIONS the language is another one: "Creoles
+            # and pidgins, English based" was taken for English on Oracle.
+            if choice and normalize_text(choice).startswith(normalize_text(candidate)):
                 return choice
         return None
 
@@ -591,6 +593,13 @@ class RepeatRowsMixin(FormEngineConstants):
             # company / school / language name; the open editor is for the
             # first profile row missing from them.
             outside = normalize_text(str(info.get("outside") or ""))
+            # The editor box can hold its section's saved cards too (Oracle):
+            # then "outside" misses them, every new row was record 0, and CSC
+            # collected three NORTHWIND jobs and eight Turkish rows. Read the
+            # cards themselves as well.
+            cards = getattr(self, "_saved_card_texts", None)
+            if callable(cards):
+                outside += " " + normalize_text(" ".join(cards(field)))
             row = next(
                 (i for i, record in enumerate(records)
                  if self._record_name(kind, record) and self._record_name(kind, record) not in outside),
