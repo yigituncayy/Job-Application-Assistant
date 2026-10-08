@@ -878,7 +878,9 @@ def _classify_intent(
         return "CITIZENSHIP_COUNTRY"
 
     if _contains_any(own, ("nationality", "nationalities", "nationaliteit", "nationalite", "nationalität",
-                           "nationalitäten", "nationalitaten", "nationalitat")):
+                           "nationalitäten", "nationalitaten", "nationalitat", "nacionalidad",
+                           "nacionalidade", "nazionalita", "nazionalità", "narodowosc", "narodowość",
+                           "nationalitet", "kansalaisuus", "uyruk", "uyrugu", "uyruğu")):
         return "NATIONALITY"
 
     # AN IDENTITY FACT THE CLASSIFIER HAD NO NAME FOR.
