@@ -1859,6 +1859,8 @@ class FileUploadMixin(FormEngineConstants):
         blocked_tokens = (
             "certificate", "certificat", "reference", "referenz", "diploma",
             "transcript", "portfolio sample", "zeugnis",
+            # A work sample, not the CV (Webbing/Comeet "Portfolio" got the CV).
+            "portfolio", "work sample", "work samples", "arbeitsprobe",
         )
 
         # A video recorder's input is not a document slot. hr-manager's
