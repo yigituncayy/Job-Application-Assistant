@@ -821,6 +821,9 @@ def _classify_intent(
         "where did you hear about", "how did you learn of",
         "how did you learn about", "how did you come across",
         "how did you find us", "how did you find out about", "where did you find",
+        # Dutch (Smals): "Waar heb je deze vacature gevonden?"
+        "vacature gevonden", "vacature gezien", "over ons gehoord", "van ons gehoord",
+        "hoe heb je ons gevonden", "hoe ben je bij ons terechtgekomen", "via welk kanaal",
         # SuccessFactors/KUKA: "How did you become aware of this position?"
         "become aware of this", "became aware of this", "how did you become aware",
         "comment avez-vous entendu", "comment avez-vous connu",
