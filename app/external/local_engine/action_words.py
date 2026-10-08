@@ -243,6 +243,13 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "refer a friend", "contact us", "apply later", "später bewerben",
     "spater bewerben", "apply with linkedin", "continue with linkedin",
     "anmelden", "einloggen", "konto erstellen",
+    # The portal's own pages, outside this application. Workday's header
+    # "Candidate Home" was pressed as Next while the questions page was still
+    # a skeleton (Motorola), and "View My Applications" as the entry after
+    # account creation (J&J): both left the application for userHome.
+    "candidate home", "view my applications", "my applications",
+    "search for jobs", "mijn sollicitaties", "meine bewerbungen",
+    "mes candidatures", "mis solicitudes", "le mie candidature",
     # Applying WITHOUT the CV drops the one document every application
     # carries (Frequentis: the model chose "Ohne Lebenslauf" over "Von Gerät
     # aus" and the form had no CV slot left).

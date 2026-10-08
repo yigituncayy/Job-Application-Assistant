@@ -294,6 +294,36 @@ class LocalFallbackProcessor:
         if page is not None:
             self._current_page = page
 
+    #: A posting that says it is closed, on a line of its own. Meat&More printed
+    #: "This position is no longer open for applications" above a live form;
+    #: the form was filled and the run went manual three times.
+    _CLOSED_POSTING_RX = re.compile(
+        r"\b(?:this\s+)?(?:position|job|vacancy|role|posting|opening|job\s+offer)\s+(?:is\s+)?no\s+longer\s+"
+        r"(?:open|available|active|accepting)"
+        r"|\bno\s+longer\s+accepting\s+applications\b"
+        r"|\b(?:position|job|vacancy|posting)\s+has\s+(?:been\s+)?(?:closed|filled|expired)\b"
+        r"|\bvacature\s+is\s+(?:gesloten|niet\s+meer\s+(?:beschikbaar|open)|verlopen)\b"
+        r"|\b(?:stelle|stellenanzeige|stellenausschreibung)\s+ist\s+(?:nicht\s+mehr\s+(?:verfugbar|aktiv|ausgeschrieben)|bereits\s+besetzt)\b"
+        r"|\b(?:offre|poste|annonce)\s+n\s+est\s+plus\s+(?:disponible|ouverte?|active|en\s+ligne)\b"
+        r"|\b(?:oferta|vacante)\s+ya\s+no\s+esta\s+disponible\b"
+        r"|\b(?:posizione|offerta)\s+non\s+e\s+piu\s+disponibile\b"
+    )
+
+    @classmethod
+    def _landing_reports_closed_posting(cls, page) -> str:
+        """The page's own line saying the posting is closed, or ""."""
+        try:
+            from .local_engine.utils import normalize_text as _norm
+            text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 20000)") or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_landing_reports_closed_posting")
+            return ""
+        for line in text.splitlines():
+            line = line.strip()
+            if line and len(line) <= 160 and cls._CLOSED_POSTING_RX.search(_norm(line)):
+                return line
+        return ""
+
     @staticmethod
     def _landing_reports_existing_application(page) -> bool:
         """An "already applied" page with no form on it ends the job at once."""
@@ -2466,6 +2496,14 @@ class LocalFallbackProcessor:
                 self.tracking_db.set_status(str(job_id), "ALREADY_APPLIED", "site: application exists")
                 obs.event("job.already_applied", url=str(page.url)[:200], stage="landing")
                 print("      ! Site bu ilana zaten başvuru olduğunu söylüyor; ilan geçiliyor.")
+                return False
+
+            closed = self._landing_reports_closed_posting(page)
+            if closed:
+                memory_db.set_job_status(job_id, "LOCAL_SKIPPED", f"posting closed: {closed[:120]}")
+                self.tracking_db.set_status(str(job_id), "LOCAL_SKIPPED", f"posting closed: {closed[:120]}")
+                obs.event("job.posting_closed", url=str(page.url)[:200], phrase=closed[:160])
+                print(f"      ! İlan kapanmış: {closed}")
                 return False
 
             landing_block = detect_location_block(page)
