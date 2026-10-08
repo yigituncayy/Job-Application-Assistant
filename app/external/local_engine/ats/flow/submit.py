@@ -77,6 +77,53 @@ def _new_questions(adapter: Any, before: set[tuple[str, str]] | None) -> list[st
 REVIEW_FILE = Path("data/external_runtime/submit_review.txt")
 
 
+def _sign_in_if_account_exists(adapter: Any) -> bool:
+    """The form says this e-mail already has an account: sign in instead.
+
+    SuccessFactors (Sogeti) answers Apply with "Account Already Exists" over
+    its own create-account fields, Frequentis with "Es gibt Personen mit
+    diesen Informationen im System". Re-filling the form only repeats the
+    rejection; the page's own sign-in link plus the stored password for this
+    host is the way on (account_flow decides which password, once per host).
+    """
+    flow = getattr(adapter, "account_flow", None)
+    if flow is None:
+        return False
+    try:
+        text = flow._text()
+    except Exception:  # noqa: BLE001
+        return False
+    if not any(marker in text for marker in flow.ACCOUNT_EXISTS_MARKERS):
+        return False
+    url = str(getattr(adapter.page, "url", "") or "").split("#")[0]
+    done = getattr(adapter, "_account_exists_signin", None)
+    if not isinstance(done, set):
+        done = adapter._account_exists_signin = set()
+    if url in done:
+        return False
+    done.add(url)
+    print("      [ACCOUNT] hesap zaten var; sayfanın giriş bağlantısıyla kayıtlı parola deneniyor")
+    obs.event("account.exists_sign_in", url=url[:200])
+    from ...dom_utils import find_clickable, safe_click
+
+    try:
+        link = find_clickable(adapter.page, (
+            r"please sign in", r"please log ?in", r"sign in here", r"log ?in here",
+            r"hier ein(?:loggen)?$", *flow.LOGIN_PATTERNS,
+        ))
+        if link is not None:
+            safe_click(link, timeout=5_000)
+            adapter.page.wait_for_timeout(1_500)
+        signed_in = flow._login_with_stored(flow._credentials())
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "submit.sign_in_if_account_exists")
+        return False
+    print(f"      [ACCOUNT] giriş {'başarılı' if signed_in else 'olmadı'}")
+    if signed_in:
+        adapter.mark_progress()
+    return bool(signed_in)
+
+
 def _operator_review(adapter: Any, run: Any) -> str:
     """Hold a final Submit until the operator has looked at the form.
 
@@ -277,6 +324,8 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                     confirmation=early.confirmation,
                     metadata={"success_score": early.score, "success_reasons": early.reasons},
                 )
+            if _sign_in_if_account_exists(adapter):
+                return restart("hesap zaten vardı; giriş yapıldı, form yeniden okunacak")
             print(
                 "      [VALIDATION-INTERRUPT] server rejected submit: "
                 + ", ".join(post_click_issues[:12])
@@ -367,6 +416,8 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         # state immediately and hand the blocker to the active page AI.
         # This is critical for ATSs such as Ashby where required custom
         # radios/comboboxes are revealed only AFTER the first submit.
+        if _sign_in_if_account_exists(adapter):
+            return restart("hesap zaten vardı; giriş yapıldı, form yeniden okunacak")
         post_submit_issues = adapter.form.hard_required_dom_issues()
         if post_submit_issues:
             raise ManualCheckpoint(
