@@ -146,6 +146,9 @@ def _consent_intent(text: str) -> str:
         "recruiting campaign", "recruitment campaign",
         # Thales: "I consent to receive update messages by email."
         "update messages", "updates by email", "messages by email",
+        # Capgemini (SuccessFactors): "sharing communications about
+        # recruitment events and webinars" -- ticked by the model.
+        "webinar", "webinars", "recruitment events", "hiring events", "career events",
     )):
         return "MARKETING_CONSENT"
 
