@@ -224,7 +224,18 @@ def startup_health_check(
 def startup_health_check_in_background(config, roles: Iterable[str], *, log: Callable[[str], None] = print) -> None:
     """Probe without holding up the program; cascades read the result live."""
     role_list = list(roles)
-    threading.Thread(
-        target=lambda: startup_health_check(config, role_list, log=log),
-        name="ai-startup-health", daemon=True,
-    ).start()
+
+    def probe() -> None:
+        states = startup_health_check(config, role_list, log=log)
+        # EVERY ROUTE TIMING OUT TOGETHER IS A LOCAL STALL, NOT EIGHT DEAD
+        # PROVIDERS. On Windows a worker process cannot start while the main
+        # thread sits in input() on a piped stdin (the setup "press ENTER"
+        # prompt): all eight probes ran out at 12 s in every run, then worked.
+        # Probe once more after the stall instead of trusting that verdict.
+        probed = [s for s in states.values() if s not in {"local", "no_key", "limited"}]
+        if probed and all(s == "transient" for s in probed):
+            log("[AI-HEALTH] tüm rotalar aynı anda zaman aşımı (yerel duraklama); 45 sn sonra tekrar test")
+            time.sleep(45)
+            startup_health_check(config, role_list, log=log, force=True)
+
+    threading.Thread(target=probe, name="ai-startup-health", daemon=True).start()
