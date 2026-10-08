@@ -28,6 +28,11 @@ class FieldWriterMixin(FormEngineConstants):
         """
         if field.kind not in {"text", "textarea"} or not answer:
             return answer
+        # PROSE CARRIES NO SEMICOLON. SmartRecruiters (Gcore) refuses ";" in
+        # its message box ("This field cannot contain following characters:
+        # ;"); Next was pressed three times against it. A comma reads the same.
+        if field.kind == "textarea" and ";" in answer:
+            answer = re.sub(r"\s*;\s*", ", ", answer)
         limit = self._text_length_limit(field)
         if limit <= 0 or len(answer) <= limit:
             return answer
