@@ -352,6 +352,9 @@ class ValidationMixin(FormEngineConstants):
                 // A section's instruction ("Please enter your home address."
                 // in Oracle's <legend>) is not a validation message.
                 if(el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i]')) continue;
+                // A question's own heading ("Please select one option: *",
+                // Thales) is not its error: messages do not end in ":"/"*"/"?".
+                if(/[:?*]\s*$/.test(text) || /(^|[\s_-])label/i.test(String(el.className||''))) continue;
                 const explicit=/missing entry for required field\s*:/i.test(text);
                 if(!explicit && !ownsRequiredControl(el)) continue;
                 if(!explicit && holdsAnswer(ownerOf(el))) continue;
@@ -513,6 +516,13 @@ class ValidationMixin(FormEngineConstants):
                       const inApplication=el=>{
                         if(applicationRoot && !applicationRoot.contains(el)) return false;
                         if(el.closest?.('footer,[role="contentinfo"]')) return false;
+                        // THE SITE'S FEEDBACK WIDGET IS ITS OWN SMALL FORM.
+                        // Phenom (Thales) mounts "How would you rate your
+                        // experience? No rating 1 star ... Send Feedback" on
+                        // the apply page; its unticked stars held Submit.
+                        const widget=el.closest?.('form');
+                        if(widget && /\b(rate your experience|how would you rate|send feedback)\b/i.test(clean(widget.innerText||'').slice(0,400))
+                           && clean(widget.innerText||'').length<400) return false;
                         const owner=el.closest?.('[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
                         return !owner || !!owner.closest?.('[data-eaa-application-root="1"]');
                       };
@@ -572,6 +582,11 @@ class ValidationMixin(FormEngineConstants):
                         if(isCollectionEditor(el) && !/\*/.test(localLabel)) return false;
                         if(el.required) return true;
                         if(el.getAttribute?.('aria-required')==='true') return true;
+                        // THE CONTROL SAID NO. Thales' "I consent to receive
+                        // update messages by email. *" carries aria-required=
+                        // "false"; the star points at a footnote, and the gate
+                        // held a finished form for a marketing opt-in.
+                        if(el.getAttribute?.('aria-required')==='false') return false;
                         const wrapper=el.closest?.(
                           'label,fieldset,[role="group"],[class*="field" i],'
                           +'[class*="question" i],[class*="form-group" i],div'
@@ -877,6 +892,11 @@ class ValidationMixin(FormEngineConstants):
                         const text=clean(el.innerText||el.textContent||'');
                         if(text && reqText.test(text)){
                           if(instructionRx.test(text)) continue;
+                          // A QUESTION'S OWN HEADING IS NOT ITS ERROR. Thales'
+                          // "Please select one option: *" heads a ticked group;
+                          // read as a message it blocked Submit under the
+                          // form's first label. Messages do not end in ":"/"*"/"?".
+                          if(/[:?*]\s*$/.test(text) || /(^|[\s_-])label/i.test(String(el.className||''))) continue;
                           // A permanent "(required)" decoration is not a
                           // validation message. Personio prints
                           // "(erforderlich)" inside the LABEL of every
