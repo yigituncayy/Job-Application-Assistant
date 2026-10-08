@@ -107,6 +107,11 @@ _EXPLICIT_RULES = tuple(
         # and the run looped on it. The truthful answer ends the application.
         r"\byou\s+(?:have|need)\s+to\s+meet\s+(?:these|the|all\s+(?:the\s+)?)?\s*requirements?\s+to\s+(?:be\s+able\s+to\s+)?apply\b",
         r"\byou\s+do\s+not\s+meet\s+(?:the|these|our)\s+(?:minimum\s+|basic\s+)?requirements?\b",
+        # A RESIDENCE-ONLY NOTICE ON VISIT. Madison (2026-10-08): "You're
+        # visiting from a foreign country. We can only assist candidates with
+        # residence in Belgium." -- the page has no apply path at all.
+        r"\byou\s+re\s+visiting\s+from\s+a\s+foreign\s+country\b",
+        r"\bwe\s+can\s+only\s+assist\s+candidates\s+with\s+(?:a\s+)?residen(?:ce|cy)\s+in\b",
     )
 )
 
