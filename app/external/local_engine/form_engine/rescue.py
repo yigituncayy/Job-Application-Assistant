@@ -274,6 +274,7 @@ class FieldRescueMixin(FormEngineConstants):
                   };
 
                   const raw=[];
+                  const seen=new Set();
                   for(const el of controls){
                     // V101 ORDER BOUNDARY IN ONE COORDINATE FRAME.
                     //
@@ -316,6 +317,7 @@ class FieldRescueMixin(FormEngineConstants):
                     const value=clean(el.value || (el.isContentEditable ? el.innerText : ''));
                     const explicitNonPhone=/\b(address|address line|street|city|town|state|province|region|postal|postcode|zip|first name|last name|email)\b/.test(ownLabel)
                       && !/\b(phone|telephone|mobile|telefon|gsm)\b/.test(ownLabel);
+                    const classify=(type,ac,hint)=>{
                     let semantic='';
                     if(type==='email' || ac==='email' || /\b(e-?mail|email address|emailadresse|adres e-?mail)\b/.test(hint)) semantic='email';
                     else if(type==='tel' || ac.startsWith('tel') || (!explicitNonPhone && /\b(phone|phone number|telephone|mobile|telefon|numer telefonu|gsm)\b/.test(hint))) semantic='phone';
@@ -323,11 +325,24 @@ class FieldRescueMixin(FormEngineConstants):
                     // name." matched "last name" here and this rescue wrote
                     // "Tuncay" over the full name after every field.
                     else if(/\b(first (and|&|\/) last name|first name (and|&|\/) (last name|surname)|name (and|&|\/) surname|vor ?und nachname|nome e cognome|nombre y apellidos?)\b/.test(hint)) semantic='full_name';
-                    else if(ac==='given-name' || /\b(first name|given name|firstname|givenname|imie|imię|vorname|prenom)\b/.test(hint)) semantic='first_name';
+                    else if(ac==='given-name' || /\b(first name|given name|firstname|givenname|imie|imię|vorname|voornaam|prenom)\b/.test(hint)) semantic='first_name';
                     else if(ac==='family-name' || /\b(last name|surname|family name|lastname|familyname|nazwisko|nachname|achternaam|cognome|apellido)\b/.test(hint)) semantic='last_name';
                     else if(ac==='name' || /\b(full name|fullname|applicant name|candidate name|imie i nazwisko|imię i nazwisko)\b/.test(hint)) semantic='full_name';
                     else if(ac==='address-level2' || /\b(city|town|miasto|stadt|ville|citta|ciudad)\b/.test(hint)) semantic='city';
-                    else if(/^name$|\byour name\b/.test(hint)) semantic='generic_name';
+                    else if(/^(name|naam|nom|nombre|nome)$|\byour name\b/.test(hint)) semantic='generic_name';
+                    return semantic;
+                    };
+                    let semantic=classify(type,ac,hint);
+                    // THE CONTROL'S OWN LABEL BEATS ITS NAME. BlueIT's "Naam"
+                    // box is name="form_fields[email]"; read together, the
+                    // e-mail went into the surname. When the label says what it
+                    // is, it decides; a label naming something the attributes
+                    // did not is never overruled by them.
+                    if(semantic && ownLabel && type!=='email' && type!=='tel' && !ac){
+                      const byLabel=classify('','',ownLabel);
+                      if(byLabel!==semantic && (byLabel || /\b(naam|name|nom|nombre|nome|isim)\b/.test(ownLabel))) semantic=byLabel||'generic_name';
+                    }
+                    if(semantic) seen.add(semantic);
                     if(historyOwner(el) && (semantic==='phone' || semantic==='city')) continue;
                     // The employer's phone is not the applicant's (Paylocity
                     // workHistory.companyPhone got the profile number).
@@ -371,7 +386,10 @@ class FieldRescueMixin(FormEngineConstants):
                   const used=new Set();
                   for(const item of raw){
                     let semantic=item.semantic;
-                    if(semantic==='generic_name') semantic=hasLast ? 'first_name' : 'full_name';
+                    // "Naam" beside "Voornaam" is the surname, beside a last
+                    // name it is the first name; alone it is the whole name.
+                    if(semantic==='generic_name') semantic=hasLast||seen.has('last_name') ? 'first_name'
+                      : seen.has('first_name') ? 'last_name' : 'full_name';
                     if(!semantic || used.has(semantic)) continue;
                     item.el.setAttribute('data-eaa-core-contact', semantic);
                     used.add(semantic);

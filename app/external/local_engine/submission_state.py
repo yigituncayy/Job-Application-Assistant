@@ -88,6 +88,13 @@ class SubmissionSuccessDetector:
             # optional profile form underneath it. That scored 75 against a
             # threshold of 85 -- weak thanks plus a reference number -- so a
             # submitted application was captured as submit_unconfirmed.
+            # Elementor form widgets (BlueIT, 2026-10-08) answer with their
+            # default "Your submission was successful." and RESET every box;
+            # the emptied form was read as a server rejection and refilled
+            # for a second Submit.
+            "your submission was successful",
+            "the form was sent successfully",
+            "thank you for your submission",
             "acknowledge receipt of your application",
             "receipt of your application",
             # Noesis (2026-10-06): "Registration completed! ... You will
