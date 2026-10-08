@@ -17,6 +17,7 @@ from ..ai.legal_claim import (
     read_legal_claim,
 )
 from ..ai.semantic_guard import legal_truth_from_profile, plan_from_profile_object
+from ..ai.intent_classification import _is_read_acknowledgement
 from ..exceptions import LocationBlocked, ManualCheckpoint
 from ..manual_security import is_one_time_code_field
 from ..models import DetectedField
@@ -59,6 +60,11 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
     """
     label = str(field.label or "")
     context = str(field.context_text or "")
+    # TICKING "I HAVE READ" CLAIMS ONLY THE READING. Saab's privacy notice
+    # above it mentioned citizenship; the box was refused three times and
+    # the application stopped.
+    if _is_read_acknowledgement(label):
+        return ""
     if answer_claims_unheld_citizenship(
         label, context, answer, citizenship=_applicant_citizenship(engine),
     ):

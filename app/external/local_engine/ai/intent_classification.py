@@ -104,6 +104,10 @@ _READ_ACK_RX = re.compile(
     r"|read\s+and\s+understood|gelesen\s+und\s+verstanden|ich\s+habe\s+(?:es\s+)?gelesen\s+und\s+verstanden"
     r"|gelezen\s+en\s+begrepen|lu\s+et\s+compris|j\s*ai\s+lu\s+et\s+compris|leido\s+y\s+entendido"
     r"|letto\s+e\s+compreso|lido\s+e\s+compreendido|okudum(?:\s+ve)?\s+anladim|okudum\s+anladim)"
+    # What was read, named after it (Saab: "Yes, I have read and understood
+    # the information above").
+    r"(?:\s+(?:the|this)\s+(?:above\s+)?(?:information|notice|statement|text|privacy\s+notice)"
+    r"(?:\s+(?:above|below))?)?"
     r"\s*[.!]?$"
 )
 
