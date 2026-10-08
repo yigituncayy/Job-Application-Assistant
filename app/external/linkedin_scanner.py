@@ -377,7 +377,7 @@ class ExternalLinkedInScanner:
                     const titleNode=a.matches(cardKey)?a.querySelector('p > span[aria-hidden="true"]'):a.querySelector('[aria-hidden="true"]');
                     const rawTitle=clean(titleNode?.innerText||lines[0]||a.innerText);
                     const title=rawTitle.replace(/\s+with verification.*$/i,'').replace(/\s*\(verified job\)\s*$/i,'').trim()||rawTitle;
-                    const ignore=/easy apply|linkedin apply|viewed|applied|actively reviewing|promoted|save|dismiss|not interested|applicant|company review time/i;
+                    const ignore=/easy apply|linkedin apply|viewed|applied|actively reviewing|promoted|save|dismiss|not interested|applicant|company review time|^selected\b/i;
                     const salary=/(?:€|£|\$)|\b(?:per annum|per year|\/yr|salary)\b/i;
                     const titleNorm=title.toLowerCase();
                     const meta=lines.filter(x=>{const n=x.toLowerCase();if(n.length<2||ignore.test(x)||salary.test(x)||/^(?:posted\s+)?\d+\s+(day|week|month|hour|minute)s?\s+ago/i.test(x))return false;if(n===titleNorm||n.includes('with verification')||titleNorm.includes(n)||n.startsWith(titleNorm))return false;return true;});
@@ -637,13 +637,25 @@ class ExternalLinkedInScanner:
                 const h1=[...document.querySelectorAll('h1')].find(e=>e.getBoundingClientRect().left>innerWidth*.32);
                 const title=clean(h1?.innerText||'');
                 const lines=String((h1?.closest('main,section,div')||document.body).innerText||'').split(/\n+/).map(clean).filter(Boolean).slice(0,30);
-                return {title,lines};
+                // The panel's top card names the whole place: "Neo Psychiko,
+                // Attiki, Greece · 2 weeks ago". The card often names only the
+                // town, or a "Selected, <title>" state line.
+                let place='';
+                const d=document.querySelector('[componentkey^="JobDetails"]');
+                let n=d;
+                while(n&&n.parentElement&&n.parentElement!==document.body&&!n.parentElement.querySelector('[componentkey^="job-card-component-ref-"]')) n=n.parentElement;
+                const top=String((n||{}).innerText||'').split(/\n+/).map(clean).filter(Boolean).slice(0,8);
+                for(const line of top){const m=line.match(/^(.+?)\s+[·•]\s+/);if(m&&m[1].includes(',')){place=m[1];break;}}
+                return {title,lines,place};
             }
             """
         ) or {}
         title=str(raw.get("title") or card.get("title") or "")
         company=str(card.get("company") or "")
         location=str(card.get("location") or "")
+        place=str(raw.get("place") or "")
+        if place and place.casefold() not in location.casefold():
+            location=place
         return title,company,location
 
     def _detail_apply_snapshot(self) -> dict[str, Any]:

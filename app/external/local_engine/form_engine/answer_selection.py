@@ -1039,6 +1039,11 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 if recovered:
                     ai_field_in = replace(ai_field_in, label=recovered)
                     print(f"      [AI-FIELD] label recovered: {recovered}")
+            # THE MODEL WRITES TO THE BOX'S SIZE. Told nothing, it gave 764
+            # characters to a 199-character box and the cut ended mid-clause.
+            limit = engine._text_length_limit(field)
+            if limit:
+                ai_field_in = replace(ai_field_in, max_chars=limit)
             print(
                 f"      [AI-FIELD] resolving in order: {ai_field_in.label} "
                 f"type={ai_field_in.kind} options={len(ai_field_in.options)}"
