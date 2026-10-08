@@ -215,10 +215,15 @@ class FieldWriterMixin(FormEngineConstants):
                 raise RuntimeError(
                     f"Dosya türü bu upload alanı tarafından kabul edilmiyor: {path.name}; accept={accept}"
                 )
-            self._choose_document_category(target, field)
+            category = self._choose_document_category(target, field)
             self._begin_upload_watch()
             target.set_input_files(str(path))
             self._note_consumed_upload(target, path)
+            # ONE INPUT FOR EVERY DOCUMENT: once the CV is filed the list drops
+            # "CV" and the input reads as a generic optional upload -- Weibel's
+            # hr-manager page required a cover letter that was never sent.
+            if category and re.match(r"(?i)\s*(cv|resume|curriculum)", category):
+                self._upload_cover_by_category()
             if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
                 self._finish_image_crop()
             return
@@ -811,7 +816,7 @@ class FieldWriterMixin(FormEngineConstants):
             return True
         return False
 
-    def _choose_document_category(self, target: Locator, field: DetectedField) -> None:
+    def _choose_document_category(self, target: Locator, field: DetectedField) -> str:
         """Set the "document type" list beside an upload input, before the file.
 
         hr-manager uploads the moment a file is chosen (onchange), filed under
@@ -823,7 +828,7 @@ class FieldWriterMixin(FormEngineConstants):
             slot = self._file_slot(field)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_choose_document_category.slot")
-            return
+            return ""
         wanted = {
             "resume": ("cv", "resume", "curriculum vitae", "lebenslauf", "ozgecmis"),
             "cover": ("cover letter", "motivation letter", "anschreiben", "application letter",
@@ -831,7 +836,7 @@ class FieldWriterMixin(FormEngineConstants):
             "photo": ("picture", "photo", "foto", "bild"),
         }.get(slot)
         if not wanted:
-            return
+            return ""
         try:
             chosen = target.evaluate(
                 r"""
@@ -861,9 +866,10 @@ class FieldWriterMixin(FormEngineConstants):
             )
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_choose_document_category")
-            return
+            return ""
         if chosen:
             print(f"      [UPLOAD] belge türü seçildi: {chosen}")
+        return str(chosen or "")
 
     _DATE_WIDGET_API_JS = r"""
     (el, ymd) => {
