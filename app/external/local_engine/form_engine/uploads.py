@@ -1697,6 +1697,62 @@ class FileUploadMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_is_document_category_select")
             return False
 
+    def _upload_cover_by_category(self) -> bool:
+        """File the cover letter through the input whose type list offers it.
+
+        hr-manager posts the page back on every upload, so the input and its
+        list are found again after the CV, the list is set to "Cover letter"
+        and the letter is chosen; the page's own document table is the proof.
+        """
+        cover = getattr(self.files, "cover_letter_file", None)
+        if not cover:
+            return False
+        document = self._pdf_twin(cover)
+        if not document.exists():
+            return False
+        try:
+            self.page.wait_for_load_state("domcontentloaded", timeout=15_000)
+            self.page.wait_for_timeout(800)
+            if document.name in str(self.page.evaluate("() => document.body.innerText") or ""):
+                return True
+            chosen = self.page.evaluate(
+                r"""
+                () => {
+                  const norm = v => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+                  for (const input of document.querySelectorAll('input[type="file"]')) {
+                    let box = input.parentElement, select = null;
+                    for (let d = 0; box && d < 3 && !select; d += 1, box = box.parentElement) {
+                      const lists = [...box.querySelectorAll('select')];
+                      if (lists.length === 1) select = lists[0];
+                    }
+                    if (!select) continue;
+                    const hit = [...select.options].find(o => /^(cover letter|covering letter|motivation letter|application letter|ans(o|ø)gning|anschreiben|motivatiebrief|sollicitatiebrief|lettre de motivation)\b/.test(norm(o.text)));
+                    if (!hit) continue;
+                    select.value = hit.value;
+                    select.dispatchEvent(new Event('change', {bubbles: true}));
+                    input.setAttribute('data-eaa-cover-category', '1');
+                    return hit.text;
+                  }
+                  return '';
+                }
+                """
+            )
+            if not chosen:
+                return False
+            self._scope.locator('[data-eaa-cover-category="1"]').first.set_input_files(str(document))
+            self.page.wait_for_load_state("domcontentloaded", timeout=15_000)
+            self.page.wait_for_timeout(1_500)
+            filed = document.name in str(self.page.evaluate("() => document.body.innerText") or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_upload_cover_by_category")
+            return False
+        print(f"      [DOCUMENTS-FIRST] belge türü '{chosen}' ile ön yazı: {document.name} ({'listede' if filed else 'liste doğrulanamadı'})")
+        obs.event("file.cover_by_category", filed=bool(filed), name=document.name)
+        if filed:
+            self._file_upload_receipts["cover"] = document.name
+        self._invalidate_dom_generation("cover letter by category")
+        return bool(filed)
+
     def _document_category_list_offers_cv(self, field: DetectedField) -> bool:
         """Does a document-type <select> next to this input list the CV?"""
         if not field.key:
