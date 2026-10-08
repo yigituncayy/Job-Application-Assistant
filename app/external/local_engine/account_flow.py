@@ -1205,6 +1205,11 @@ class AccountFlowManager:
                     # validation remain authoritative.
                     if key in {"email", "confirm_email", "password", "confirm_password", "first_name", "last_name", "full_name", "phone"} and value:
                         continue
+                    # A chosen list row is an answer; a stale invalid flag on
+                    # it is not (Deloitte SF "Country/Region Code" on Türkiye
+                    # (+90) blocked the account four times, 37 s each).
+                    if value and str(info.get("type") or "").startswith("select"):
+                        continue
                     # "X is required" beside an X that holds a value is the
                     # site's blur check from before the value arrived
                     # (SuccessFactors' dial select: "Country/Region Code is
