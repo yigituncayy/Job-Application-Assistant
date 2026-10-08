@@ -103,7 +103,23 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
             # A status list has no Yes row: "I have a valid right to work that
             # is not tied to a specific company" is the same claim in prose.
             return f"a standing the applicant does not hold ({claim.evidence})"
+    elif field.options:
+        # THE OPTION IS THE SENTENCE. Meat&More asks only "Geschiktheid:"
+        # and offers "Ja ik ben toegelaten om te werken in het land waarin ik
+        # solliciteer (werkvergunning / visa / burgerschap)"; the label held
+        # no claim, a model picked Ja and nothing stopped it.
+        own, own_truth = _option_claim(engine, answer)
+        if own is not None and own_truth is False and own.topic != PERMIT_NEEDED and is_affirmative_answer(answer):
+            return f"a standing the applicant does not hold ({own.evidence}, in the option)"
     return ""
+
+
+def _option_claim(engine: FormEngine, option: str) -> tuple[Any, bool | None]:
+    """The legal claim an option row makes by itself, and whether it is true."""
+    return legal_truth_from_profile(
+        option, profile=engine.answer_engine.profile, job=engine.job,
+        profile_data=dict(engine.profile_data or {}),
+    )
 
 
 #: A question about what the applicant wants to be paid, in any of the words
@@ -176,6 +192,14 @@ def _foreign_pay_quote(engine: FormEngine, field: DetectedField, answer: str) ->
 def _truthful_replacement(engine: FormEngine, field: DetectedField) -> str:
     """The policy's own answer for this question, when it has one."""
     question = str(field.label or "")
+    # The row that says the true thing in its own words ("Nee ik ben niet
+    # toegelaten...") when the label is no question at all.
+    for option in list(field.options or []):
+        own, own_truth = _option_claim(engine, str(option))
+        if (own is not None and own_truth is False and own.topic != PERMIT_NEEDED
+                and not is_affirmative_answer(str(option))
+                and not _false_legal_claim(engine, field, str(option))):
+            return str(option)
     intent = classify_intent(
         field.label, field.context_text, kind=field.kind,
         options=list(field.options or []),
