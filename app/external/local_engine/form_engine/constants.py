@@ -464,7 +464,7 @@ class FormEngineConstants:
     #: rows -- "No options", "Keine Ergebnisse" -- are the answer).
     _DROPDOWN_PENDING_ROW_RX = re.compile(
         r"^(loading|searching|please wait|working|type to search|start typing|"
-        r"aranyor|araniyor|yukleniyor|laden|suche|chargement|cargando|caricamento|"
+        r"aranyor|aran[ıi]yor|y[uü]kleniyor|laden|suche|chargement|cargando|caricamento|"
         r"please enter \d+|enter \d+ or more|type \d+ or more|(?:enter|type) at least \d+)\b",
         re.I,
     )
@@ -486,7 +486,7 @@ class FormEngineConstants:
         r"^(loading|searching|please wait|working|no results?|no options?|"
         r"no items?|no data|keine (?:eintrage|einträge|ergebnisse)|"
         r"no matches?|nothing found|type to search|start typing|"
-        r"aranyor|araniyor|yukleniyor|sonuc yok|sonuclar yok|"
+        r"aranyor|aran[ıi]yor|y[uü]kleniyor|sonuc yok|sonuclar yok|"
         r"laden|suche|chargement|cargando|caricamento|"
         # select2's own prompt: "Please enter 3 or more characters".
         r"please enter \d+|enter \d+ or more|type \d+ or more|"
