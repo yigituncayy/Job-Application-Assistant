@@ -65,6 +65,7 @@
     "auto_submit_known_ats": true,
     "auto_submit_unknown_sites": true,
     "review_before_submit": false,
+    "timing_trace": false,
     "review_timeout_seconds": 1800,
     "captcha_policy": "leave_open",
     "captcha_wait_seconds": 0,

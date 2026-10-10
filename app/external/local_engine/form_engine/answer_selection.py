@@ -479,6 +479,9 @@ _AI_ATTESTATION_RX = re.compile(
 def _skip(ignored_optional: set, field: DetectedField, reason: str) -> None:
     """Every field the pass leaves alone says why, once (no silent skips)."""
     ignored_optional.add(field.fingerprint)
+    from .. import trace
+    if not trace.enabled():
+        return
     seen = _SKIP_SAID.setdefault(field.fingerprint, set())
     if reason not in seen:
         seen.add(reason)

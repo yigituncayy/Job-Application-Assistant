@@ -34,6 +34,20 @@ _PHASES = ("observe", "decide", "write", "other")
 _PHASE_TR = {"observe": "gözlem", "decide": "karar", "write": "yazım", "other": "diğer"}
 
 
+class NullClock:
+    """The clock when the timing trace is off: every hook is free."""
+
+    def next_turn(self) -> None: ...
+    def bind(self, field: Any) -> None: ...
+    def mark(self, phase: str, *, ai: bool = False) -> None: ...
+    def finish(self) -> None: ...
+
+
+def make_clock() -> "FieldClock | NullClock":
+    from ..trace import enabled
+    return FieldClock() if enabled() else NullClock()
+
+
 class FieldClock:
     def __init__(self) -> None:
         self.started = time.perf_counter()

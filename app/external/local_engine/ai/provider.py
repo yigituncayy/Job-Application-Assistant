@@ -823,9 +823,11 @@ class OpenAICompatibleProvider:
         finally:
             elapsed = time.monotonic() - began
             model = str(getattr(self.config, "model", "") or "")[:60]
-            obs.event("ai.call", model=model, ms=int(elapsed * 1000), outcome=outcome)
-            if elapsed >= 3.0 or outcome != "ok":
-                print(f"      [AI-CALL] {model}: {elapsed:.1f}s {outcome}")
+            from .. import trace
+            if trace.enabled():
+                obs.event("ai.call", model=model, ms=int(elapsed * 1000), outcome=outcome)
+                if elapsed >= 3.0 or outcome != "ok":
+                    print(f"      [AI-CALL] {model}: {elapsed:.1f}s {outcome}")
 
     def _complete_timed(
         self,
