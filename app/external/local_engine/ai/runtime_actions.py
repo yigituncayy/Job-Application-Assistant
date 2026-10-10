@@ -524,6 +524,20 @@ class FieldActionMixin:
                         )
                         action = synonym
                 value = scalar_answer(data.get("value"))
+                # A BARE VALUE IS AN ANSWER. Plain-JSON routes often return only
+                # {"value": "..."}; read as "unusable", a motivation box walked
+                # six routes and 54 s (moovijob). The control's kind says which
+                # action a value means.
+                if action not in _FORM_AGENT_ACTIONS and action != "manual_required" and str(value or "").strip():
+                    field_kind = str(getattr(field, "kind", "") or "").casefold()
+                    implied = (
+                        "fill_text" if field_kind in {"text", "textarea", "email", "tel", "url", "number", ""}
+                        else "select_option" if field_kind in {"select", "combobox", "radio"}
+                        else ""
+                    )
+                    if implied in _FORM_AGENT_ACTIONS:
+                        self.log(f"[FORM-AGENT] {role} bare value read as {implied} for kind={field_kind or 'text'}")
+                        action = implied
                 ai_intent = str(data.get("intent") or intent or "UNKNOWN").upper()[:80]
                 confidence = coerce_confidence(data.get("confidence"))
                 grounding_keys = grounding_references(
