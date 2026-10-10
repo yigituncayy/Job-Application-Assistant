@@ -108,6 +108,10 @@ class LocalFallbackProcessor:
         self.config = config
         self.project_root = project_root
         self.local_cfg = dict(config.get("local_fallback", {}))
+        # The timing trace is for a supervised analysis run only; it slowed
+        # ordinary runs (local_engine/trace.py).
+        from .local_engine import trace as _trace
+        _trace.set_enabled(bool(self.local_cfg.get("timing_trace", False)))
         self.manual_tab_cfg = dict(config.get("manual_tabs", {}))
         self.runtime_dir = project_root / "data" / "external_local_runtime"
         self.runtime_dir.mkdir(parents=True, exist_ok=True)

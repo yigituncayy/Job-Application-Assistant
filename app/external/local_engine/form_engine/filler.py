@@ -19,7 +19,7 @@ from .answer_selection import AnswerDecision, choose_answer
 from .answer_writing import write_answer
 from .answer_recording import record_answer
 from .fill_lifecycle import CompletionState, prepare_fill_pass, reveal_or_rescue
-from .field_timing import FieldClock
+from .field_timing import make_clock
 
 
 class FormFillMixin(FormEngineConstants):
@@ -72,7 +72,7 @@ class FormFillMixin(FormEngineConstants):
         repeat_counts: dict[str, int] = {}
         completion = CompletionState()
         first_snapshot = list(initial_fields) if initial_fields is not None else None
-        clock = FieldClock()
+        clock = make_clock()
         try:
             return self._fill_visible_loop(
                 max_fields, clock, filled, first_snapshot, ignored_optional,

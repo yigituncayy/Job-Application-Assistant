@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from ..... import obs
+from ... import trace
 from ...probe.lazy_regions import load_deferred_regions
 from . import (
     account_gate,
@@ -105,7 +106,10 @@ def run_step(run: Any) -> Any:
     try:
         return _run_step(run, timeline)
     finally:
-        _report_step(run, timeline, time.perf_counter() - began)
+        if trace.enabled():
+            _report_step(run, timeline, time.perf_counter() - began)
+        else:
+            run.review_wait_s = 0.0
 
 
 def _report_step(run: Any, timeline: list[tuple[str, float]], total: float) -> None:
