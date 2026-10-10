@@ -310,10 +310,17 @@
                 const ownLabel = node.closest?.('label');
                 if (ownLabel) candidates.push(ownLabel);
                 if (node.id) {
-                  try {
-                    const linked = document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`);
-                    if (linked) candidates.push(linked);
-                  } catch (err) { /* unusable id */ }
+                  // One map of label[for] per extraction: a lookup per box over
+                  // 3,332 labels was most of moovijob's remaining 4 s.
+                  if (!labelForMap) {
+                    labelForMap = new Map();
+                    for (const lab of document.querySelectorAll('label[for]')) {
+                      const key = lab.getAttribute('for');
+                      if (key && !labelForMap.has(key)) labelForMap.set(key, lab);
+                    }
+                  }
+                  const linked = labelForMap.get(node.id);
+                  if (linked) candidates.push(linked);
                 }
                 let parent = node.parentElement;
                 for (let depth = 0; parent && depth < 3; depth += 1) {
@@ -322,6 +329,7 @@
                 }
                 return candidates.find(rawVisible) || null;
               };
+              let labelForMap = null;
               const choiceVisible = node => {
                 const proxy = choiceProxy(node);
                 return Boolean(proxy) && visible(proxy);
@@ -1591,8 +1599,16 @@
               // handledControls, so a player control collected as a "radio
               // group" never reached the guard and was still extracted. The
               // test therefore lives here now and every path calls it.
+              // ONE ANSWER PER ANCESTOR, AND NONE WITHOUT MEDIA. moovijob carries
+              // 3,334 hidden filter boxes; two subtree scans per ancestor per
+              // control made one extraction take 26 s and the run looked hung.
+              const pageHasMedia = !!(window.__EAA?.deepQueryAll
+                ? window.__EAA.deepQueryAll('video,audio').length
+                : document.querySelector('video,audio'));
+              const mediaVerdict = new Map();
               const isMediaControl = el => {
                 if (!el) return false;
+                if (!pageHasMedia) return false;
                 if (el.closest?.('video,audio')) return true;
                 // Walk up rather than trusting the NEAREST player-ish ancestor:
                 // the video often sits in a sibling subtree, so the closest
@@ -1605,9 +1621,14 @@
                 // from swallowing the whole form.
                 let node = el.parentElement;
                 for (let depth = 0; node && depth < 8; depth += 1, node = node.parentElement) {
-                  if (!node.querySelector?.('video,audio')) continue;
-                  if (node.querySelector?.('input,select,textarea')) return false;
-                  return true;
+                  let verdict = mediaVerdict.get(node);
+                  if (verdict === undefined) {
+                    verdict = !node.querySelector?.('video,audio') ? 'none'
+                      : (node.querySelector?.('input,select,textarea') ? 'form' : 'player');
+                    mediaVerdict.set(node, verdict);
+                  }
+                  if (verdict === 'none') continue;
+                  return verdict === 'player';
                 }
                 return false;
               };
