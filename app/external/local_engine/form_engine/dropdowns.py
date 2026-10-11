@@ -396,7 +396,9 @@ class DropdownMixin(FormEngineConstants):
                 state = str(target.evaluate(probe, timeout=500) or "")
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_await_owned_popup_rows")
+                self._last_popup_state = ""
                 return False
+            self._last_popup_state = state
             if state not in {"loading", "awaiting-input"}:
                 return state == "ready"
             now = _time.monotonic()
@@ -1288,14 +1290,23 @@ class DropdownMixin(FormEngineConstants):
                 terms.append(item)
         terms = terms[:12]
 
-        try:
-            target.click(force=True, timeout=1200)
-        except Exception:
+        # THE LIST THE OPTION READ LEFT OPEN IS ANSWERED AS IT IS.
+        # Clicking an open picker closes it (react-select, MUI): the row read a
+        # moment ago would then be gone, and every strategy below reopens it.
+        left_open = (
+            getattr(self, "_discovery_open_key", "")
+            and self._popup_expanded_state(target) == "true"
+        )
+        self._discovery_open_key = ""
+        if not left_open:
             try:
-                target.press("Space")
+                target.click(force=True, timeout=1200)
             except Exception:
-                return False
-        self.page.wait_for_timeout(55)
+                try:
+                    target.press("Space")
+                except Exception:
+                    return False
+            self.page.wait_for_timeout(55)
         self._await_owned_popup_rows(target)
 
         # 0) It may already be visible after opening; resolve semantically using

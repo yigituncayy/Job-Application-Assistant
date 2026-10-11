@@ -1548,6 +1548,14 @@ class PhoneNumberMixin(FormEngineConstants):
                           if(dialRx.test(txt) && (isTurkiye(txt,'') || /^\+\s*90$/.test(clean(node.value)))){
                             return {status:'ready'};
                           }
+                          // A control that NAMES itself the calling code and
+                          // shows Türkiye is answered without "+90" on it:
+                          // Recruitee's "Select country calling code: Türkiye"
+                          // was reopened and its selected row clicked again.
+                          if(/(calling|dial|country)[\s-]*code|vorwahl/i.test(node.getAttribute('aria-label')||'')
+                             && isTurkiye(txt,'')){
+                            return {status:'ready'};
+                          }
                         }
 
                         // Return one likely trigger for Python to click.
@@ -1611,11 +1619,15 @@ class PhoneNumberMixin(FormEngineConstants):
             # have typed into any page-wide "Search..." or Country box. Removed
             # rather than revived.
 
-            # One-pass option click, with a tiny virtual-list fallback.
-            for _ in range(4):
+            # One-pass option click, then the open list is walked to its end
+            # (and once from its top). Four 240px steps from "Finland" never
+            # reached Türkiye on Recruitee's 240-row list, and the whole open/
+            # close cycle was repeated before every contact field.
+            wrapped = False
+            for _ in range(40):
                 self._check_cancelled()
                 try:
-                    clicked = bool(scope.evaluate(
+                    walk = scope.evaluate(
                         "() => {" + turkiye_js() + r"""
                           const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                           const norm=v=>clean(v).normalize('NFKD')
@@ -1657,27 +1669,53 @@ class PhoneNumberMixin(FormEngineConstants):
                           const boxes=[...document.querySelectorAll(
                             '[role="listbox"],[class*="menu" i],[class*="dropdown" i]'
                           )].filter(visible);
-                          const box=boxes.find(el=>el.scrollHeight>el.clientHeight+20);
-                          if(box){
-                            box.scrollTop=Math.min(
-                              box.scrollHeight,
-                              box.scrollTop+Math.max(240,box.clientHeight*.9)
-                            );
+                          // The list's scroller can be an unnamed child of the
+                          // listbox (Recruitee/downshift: a 14 000px div).
+                          const box=boxes.find(el=>el.scrollHeight>el.clientHeight+20)
+                            || boxes.flatMap(el=>[...el.querySelectorAll('div,ul')])
+                              .find(el=>el.scrollHeight>el.clientHeight+20
+                                && /auto|scroll/.test(getComputedStyle(el).overflowY));
+                          if(!box) return 'nobox';
+                          // Country names are alphabetical: start near "T".
+                          if(!box.dataset.eaaDialWalk){
+                            box.dataset.eaaDialWalk='1';
+                            box.scrollTop=Math.round((box.scrollHeight-box.clientHeight)*.78);
+                            return 'scrolled';
                           }
-                          return false;
+                          const before=box.scrollTop;
+                          box.scrollTop=Math.min(
+                            box.scrollHeight,
+                            box.scrollTop+Math.max(240,box.clientHeight*.9)
+                          );
+                          return box.scrollTop===before ? 'end' : 'scrolled';
                         }
                         """
-                    ))
+                    )
                 except Exception:
-                    clicked = False
+                    walk = False
+                clicked = walk is True
+                if walk == "nobox":
+                    break
+                if walk == "end":
+                    if wrapped:
+                        break
+                    wrapped = True
+                    try:
+                        scope.evaluate(
+                            "() => { for (const el of document.querySelectorAll('[data-eaa-dial-walk]')) el.scrollTop = 0; }"
+                        )
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_ensure_phone_country_selector.wrap")
                 if clicked:
                     self.page.wait_for_timeout(90)
                     if self._any_verified_turkey_phone_country():
                         self._phone_country_ready = True
                         return True
                     # Click happened, but the widget did not actually select
-                    # Türkiye/+90. Continue with the next deterministic route.
+                    # Türkiye/+90. Continue with the next deterministic route;
+                    # clicking the same row again can toggle it back off.
                     self._phone_country_ready = False
+                    break
                 self.page.wait_for_timeout(60)
 
             try:
@@ -1886,6 +1924,10 @@ class PhoneNumberMixin(FormEngineConstants):
                 str(state.get("value") or "").strip().startswith("+")
                 and not (split and self._phone_country_verified_near_target(target))
             )
+            # A box holding ONLY the dial code is where the code lives: the
+            # picker wrote "+90" into it (Recruitee). Workday's stale value
+            # above was a whole number, not a bare code.
+            or bool(re.fullmatch(r"\+\s*\d{1,4}", str(state.get("value") or "").strip()))
         )
         if wants_international:
             ordered = [international, international_digits, local_zero]

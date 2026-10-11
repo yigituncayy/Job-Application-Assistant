@@ -109,6 +109,10 @@ class FieldWriterMixin(FormEngineConstants):
         # studies" and it was typed into the box, one click from Submit.
         if STATUS_SENTINEL_RX.fullmatch(str(answer or "").strip()):
             raise RuntimeError(f"Durum kelimesi cevap değildir; yazılmadı: {answer!r}")
+        # A list left open by the option read is only this write's to use.
+        self._close_discovered_list(
+            keep_key=str(field.key or "") if self._discovered_list_reusable(field) else ""
+        )
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
         # A CONTROL IN A SHUT <details> CANNOT BE WRITTEN. jobposting.pro
         # keeps "Describe your motivations" inside "Personalize your message
@@ -241,6 +245,7 @@ class FieldWriterMixin(FormEngineConstants):
             and not getattr(field, "multiple", False)
             and self._write_backing_select(target, answer)
         ):
+            self._close_discovered_list()
             return
         # SEVERAL ANSWERS, ONE CHIP EACH (multi_select.py). Routed by the
         # control's shape before any single-choice path can clear its chips.
