@@ -40,6 +40,8 @@
    * these helpers run on the critical path before the first field is filled. */
   const ROOT_CAP = 4000;
   const NODE_CAP = 60000;
+  // Elements reached through a <slot> by deepRootsWithin (see there).
+  const SLOTTED = new WeakSet();
 
   const clean = (value) => String(value == null ? '' : value)
     .replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
@@ -74,6 +76,10 @@
   NS.deepQueryAll = (selector, roots) => {
     const out = [];
     for (const root of (roots || NS.deepRoots())) {
+      // A slotted element is a root of its own subtree AND a candidate.
+      if (SLOTTED.has(root)) {
+        try { if (root.matches(selector)) out.push(root); } catch (_) { /* invalid selector */ }
+      }
       let found;
       try { found = root.querySelectorAll(selector); } catch (_) { continue; }
       for (const el of found) out.push(el);
@@ -90,17 +96,31 @@
    * this card". Both were asked, both were answered wrongly, and both are
    * what this exists for.
    */
+  //
+  // SLOTTED CONTENT IS INSIDE TOO. A UI5 list's <ul role=listbox> holds a
+  // <slot>; its rows are the host's light children, assigned to that slot,
+  // and are no descendant of the <ul>. Read without them, SuccessFactors'
+  // Title list was one row, "Contains Selectable Items Mr Mr s".
   NS.deepRootsWithin = (node) => {
     if (!node) return [];
     const roots = [node];
-    if (node.shadowRoot) roots.push(node.shadowRoot);
+    const seen = new Set(roots);
+    const add = (root) => { if (root && !seen.has(root)) { seen.add(root); roots.push(root); } };
+    add(node.shadowRoot);
+    const slotted = (slot) => {
+      let assigned = [];
+      try { assigned = slot.assignedElements({ flatten: true }); } catch (_) { assigned = []; }
+      for (const el of assigned) { SLOTTED.add(el); add(el); add(el.shadowRoot); }
+    };
+    if (node.tagName === 'SLOT') slotted(node);
     let scanned = 0;
     for (let i = 0; i < roots.length && roots.length < ROOT_CAP; i++) {
       let all;
       try { all = roots[i].querySelectorAll('*'); } catch (_) { continue; }
       for (const el of all) {
         if (++scanned > NODE_CAP) return roots;
-        if (el.shadowRoot) roots.push(el.shadowRoot);
+        if (el.shadowRoot) add(el.shadowRoot);
+        if (el.tagName === 'SLOT') slotted(el);
       }
     }
     return roots;
@@ -297,10 +317,49 @@
    * the row was clicked, the commit check compared the two spellings, called
    * a real Google Places selection uncommitted, and the address was searched
    * again from the top. Every reader of a row uses this one function. */
+  /* A ROW'S TEXT AS IT READS. deepText puts every text node on its own
+   * line, so a search highlight split the word: SuccessFactors draws "Mrs"
+   * as <b>Mr</b>s and the row read "Mr s", which matches nothing. Inline
+   * boundaries glue, block boundaries and real whitespace separate. */
+  NS.inlineText = (root, limit) => {
+    const cap = Number(limit || 400);
+    let text = '';
+    const visit = (node, depth) => {
+      if (text.length >= cap || depth > 60 || !node) return;
+      if (node.nodeType === 3) { text += node.nodeValue; return; }
+      if (node.nodeType === 1) {
+        if (TEXT_SKIP.has(node.tagName)) return;
+        if (node.tagName === 'SLOT') {
+          let assigned = [];
+          try { assigned = node.assignedNodes({ flatten: true }); } catch (_) {}
+          for (const child of assigned) visit(child, depth + 1);
+          return;
+        }
+        let display = 'inline';
+        try {
+          const style = getComputedStyle(node);
+          if (style.display === 'none' || style.visibility === 'hidden') return;
+          display = style.display;
+        } catch (_) { /* detached */ }
+        const block = !/^inline|^contents$/.test(display);
+        if (block) text += ' ';
+        if (node.shadowRoot) visit(node.shadowRoot, depth + 1);
+        else for (const child of node.childNodes) visit(child, depth + 1);
+        if (block) text += ' ';
+        return;
+      }
+      if (node.nodeType === 9 || node.nodeType === 11) {
+        for (const child of node.childNodes) visit(child, depth + 1);
+      }
+    };
+    visit(root, 0);
+    return text.replace(/\s+/g, ' ').trim().slice(0, cap);
+  };
+
   NS.rowText = (el, limit) => {
     if (!el) return '';
     const label = (el.getAttribute && el.getAttribute('aria-label')) || '';
-    return String(NS.deepTextOf(el, limit || 200) + ' ' + label)
+    return String(NS.inlineText(el, limit || 200) + ' ' + label)
       .replace(/\s+/g, ' ')
       .replace(/\s+([,;:.!?)\]])/g, '$1')
       .replace(/([(\[])\s+/g, '$1')

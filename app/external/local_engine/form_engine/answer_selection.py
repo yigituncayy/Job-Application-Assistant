@@ -589,6 +589,60 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         engine._mark_deliberate_blank(field)
         return None
 
+    # A SECOND NATIONALITY IS NOT THE FIRST ONE AGAIN. SuccessFactors asks
+    # "Nationality 1 *" and an optional "Nationality 2"; the applicant has one
+    # citizenship, and the policy wrote Türkiye into both.
+    if not field.required and re.search(
+        r"\b(?:nationality|citizenship|staatsangeh[oö]rigkeit|nationalit[eé]|nazionalit[aà]|"
+        r"nacionalidad|nationaliteit|uyruk)\s*(?:2|ii|#\s*2)\b"
+        r"|\b(?:second|2nd|other|additional|weitere|zweite|seconde|segunda|seconda|tweede|ikinci)\s+"
+        r"(?:nationality|citizenship|staatsangeh[oö]rigkeit|nationalit[eé]|nazionalit[aà]|nacionalidad|nationaliteit|uyruk)",
+        str(field.label or ""), re.I,
+    ):
+        _skip(ignored_optional, field, "ikinci uyruk yok")
+        engine._mark_deliberate_blank(field)
+        return None
+
+    # A CERTIFICATE IS A RECORD (ANSWERING_DOCTRINE). SuccessFactors'
+    # "Professional Qualification and/or licence" lists were filled "Other",
+    # "Other", "ITIL" for an applicant whose profile holds no certification.
+    # A list or box that asks to NAME one is answered from the record only;
+    # a yes/no question about holding one is left to the normal flow.
+    label_text = str(field.label or "")
+    if field.kind in {"select", "combobox", "text"} and re.search(
+        r"\b(certifications?|certificates?|licen[cs]es?|professional qualifications?|"
+        r"zertifikate?|qualifications? professionnelles?|certificaci[oó]n(?:es)?|sertifika)\b",
+        label_text, re.I,
+    ) and not re.search(r"driv|f[uü]hrerschein|ehliyet|permis de conduire", label_text, re.I) and not re.match(
+        r"\s*(?:do|does|are|is|have|has|did|will|can|would)\b", label_text, re.I,
+    ):
+        certs = [c for c in list((getattr(engine, "profile_data", None) or {}).get("certifications") or []) if c]
+        if not certs:
+            if not field.required:
+                _skip(ignored_optional, field, "profilde sertifika yok")
+                engine._mark_deliberate_blank(field)
+                return None
+            none_row = next((o for o in list(field.options or []) if re.fullmatch(
+                r"\s*(?:none|n/?a|not applicable|no(?:ne)? certification|keine|aucune?|ninguna?|yok)\s*",
+                str(o), re.I)), None)
+            if none_row:
+                return AnswerDecision(field, none_row, {"source": "PROFILE_RECORD", "intent": "CERTIFICATION"}, False)
+            raise ManualCheckpoint(
+                f"Sertifika kaydı yok, zorunlu alan: {label_text}", code="record_missing", recoverable=True,
+            )
+
+    # An optional second address line holds what the first could not; the
+    # applicant's address fits one line ("Kadikoy, Istanbul, Türkiye" was
+    # written into SuccessFactors' "2nd address Line").
+    if not field.required and field.kind in {"text", "textarea"} and re.search(
+        r"\b(?:address line [23]|address [23]|2nd address line|second address line|street address 2|"
+        r"adresszusatz|adresse (?:ligne )?2|indirizzo 2)\b",
+        str(field.label or ""), re.I,
+    ):
+        _skip(ignored_optional, field, "ikinci adres satiri bos")
+        engine._mark_deliberate_blank(field)
+        return None
+
     # THE CLOCK OF A DATE IS NOT ASKED. Smals splits the birth date into
     # day/month/year AND hour/minute lists (CBIRTHDATE_HH, _MIN); three
     # routes spent 9-12 s each to agree the optional time stays empty.

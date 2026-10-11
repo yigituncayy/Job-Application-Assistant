@@ -95,8 +95,42 @@ _DOTTED_DATE_COUNTRIES = frozenset({
 #: will accept -- InRecruiting's birthday box says "gg-mm-aaaa", was handed
 #: 15/01/2000 by the day-first fallback, and cleared itself.
 _DATE_MASK_RX = re.compile(
-    r"(?<![a-z])([a-z]{1,4})\s*([./-])\s*([a-z]{1,4})\s*([./-])\s*([a-z]{1,4})(?![a-z])"
+    r"(?<![a-z])([a-z]{1,4})\s*([./-]|\s)\s*([a-z]{1,4})\s*([./-]|\s)\s*([a-z]{1,4})(?![a-z])"
 )
+_MONTH_ABBR = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_MONTH_FULL = ("January", "February", "March", "April", "May", "June", "July",
+               "August", "September", "October", "November", "December")
+
+
+def render_date_mask(hint: str, yyyy: str, mm: str, dd: str) -> str | None:
+    """Write a date the way its mask spells each part, or None without one.
+
+    UI5 (SuccessFactors) shows "d MMM yyyy": a space separator and the
+    month as a name. "15/01/2000" was refused there, Date of birth stayed
+    empty and the step went to a human. Numeric masks keep the old path.
+    """
+    for match in _DATE_MASK_RX.finditer(str(hint or "").casefold()):
+        if match.group(2) != match.group(4):
+            continue
+        tokens = [match.group(1), match.group(3), match.group(5)]
+        if not any(token in {"mmm", "mmmm"} for token in tokens):
+            continue
+        out = []
+        for token in tokens:
+            if token in _MASK_YEAR_TOKENS:
+                out.append(yyyy[-2:] if len(token) == 2 else yyyy)
+            elif token in _MASK_MONTH_TOKENS:
+                month = int(mm)
+                out.append({"mmm": _MONTH_ABBR, "mmmm": _MONTH_FULL}.get(token, ())[month - 1]
+                           if token in {"mmm", "mmmm"} else (str(month) if token == "m" else mm))
+            elif token in _MASK_DAY_TOKENS:
+                out.append(str(int(dd)) if len(token) == 1 else dd)
+            else:
+                out = []
+                break
+        if len(out) == 3:
+            return match.group(2).join(out)
+    return None
 _MASK_DAY_TOKENS = frozenset({"d", "dd", "g", "gg", "t", "tt", "j", "jj"})
 _MASK_MONTH_TOKENS = frozenset({"m", "mm", "mmm", "mmmm"})
 _MASK_YEAR_TOKENS = frozenset({"yy", "yyy", "yyyy", "aa", "aaaa", "jjjj", "rrrr"})
@@ -221,6 +255,9 @@ def _format_birth_date_for_field(value: str, field, location: str = "") -> str:
         str(getattr(field, name, "") or "")
         for name in ("placeholder", "label", "context_text", "format_hint", "error")
     ).lower()
+    named = render_date_mask(hint, yyyy, mm, dd)
+    if named:
+        return named
     mask = date_mask(hint)
     if mask:
         order, separator = mask

@@ -976,6 +976,16 @@ class AnswerSelectionMixin(FormEngineConstants):
         options = list(getattr(field, "options", None) or [])
         if semantic == "honorific" and options and not looks_like_salutation_options(options):
             return ""
+        # A free-text "Title" under a work-experience heading is the JOB title
+        # (SuccessFactors: "Work Experience (Please enter your current/most
+        # recent employer)" > Title, Employer). It was answered "Mr".
+        if semantic == "honorific" and not options and re.search(
+            r"\b(work experience|employment|employer|current job|job title|position|occupation|"
+            r"berufserfahrung|arbeitgeber|exp[eé]rience professionnelle|esperienza lavorativa|"
+            r"experiencia laboral|werkervaring|i[sş] deneyimi)\b",
+            normalize_text(str(getattr(field, "context_text", "") or "")),
+        ):
+            return ""
         return semantic
 
     @staticmethod
@@ -1177,7 +1187,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         # SuccessFactors can contain Cell Phone above Address Line 2; treating
         # surrounding text as ownership wrote +90... into the address field.
         if re.search(
-            r"(^|\b)(address line [23]|address [23]|street address 2|second address line|"
+            r"(^|\b)(address line [23]|address [23]|street address 2|second address line|2nd address line|"
             r"adresszusatz|addresszusatz)(\b|$)",
             label,
         ):
@@ -1231,6 +1241,15 @@ class AnswerSelectionMixin(FormEngineConstants):
             r"(?:job\s+|position\s+)?title(\b|$)",
             label,
         ) or re.search(r"(^|\b)title\s+of\s+(?:your\s+)?(?:job|position|role)(\b|$)", label):
+            return ""
+        # Nor is the title OF a diploma, degree or thesis: SuccessFactors'
+        # "Exact title of your last / expected Diploma" was answered "Mr".
+        if re.search(
+            r"\btitle\b.*\b(diploma|degree|thesis|dissertation|qualification|certificate|"
+            r"programme|program|course|studies|study|abschluss|diplom|dipl[oô]me|titulo|titolo)\b"
+            r"|\b(diploma|degree|thesis|dissertation|course|abschluss|diplom)\s+title\b",
+            label,
+        ):
             return ""
         # Personio (Recipharm) asks "Geschlecht*": English-only words sent a
         # required question the profile answers to the sensitive-fact policy,

@@ -96,6 +96,52 @@ class DropdownMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_button_flag_shows_turkiye")
             return False
 
+    def _open_own_dropdown_toggle(self, target: Locator) -> bool:
+        """Click this control's own arrow button; True when one was clicked.
+
+        Some pickers open only from the button beside the box (UI5 value-help
+        input on SuccessFactors: slot="icon", icon "slim-arrow-down"). The
+        button is looked for in the smallest wrapper that holds no other
+        answerable control, so a neighbour's arrow is never pressed.
+        """
+        marked = eval_deep(
+            target,
+            r"""
+            (control) => {
+              const NS=window.__EAA;
+              NS.deepQueryAll('[data-eaa-dropdown-toggle]').forEach(e=>e.removeAttribute('data-eaa-dropdown-toggle'));
+              const others=box=>NS.deepQueryWithin(box,'input,select,textarea,[role="combobox"]')
+                .some(e=>e!==control && e.type!=='hidden' && !e.contains(control) && !control.contains(e)
+                  && NS.visible(e, 2, 2));
+              const sel='button,[role="button"],[aria-haspopup],[class*="arrow" i],[class*="chevron" i],'
+                +'[class*="caret" i],[class*="toggle" i],[class*="dropdown" i],[icon*="arrow" i],[icon*="down" i]';
+              const veto=/clear|remove|delete|reset|calendar|date|info|help|search|close|sil|temizle/i;
+              let box=control;
+              for(let depth=0; depth<5; depth++){
+                const root=box.getRootNode?.();
+                box=box.parentElement || (root && root.host) || null;
+                if(!box || others(box)) return false;
+                const hit=NS.deepQueryWithin(box, sel).find(e=>e!==control && !e.contains(control)
+                  && NS.visible(e, 4, 4)
+                  && !veto.test([e.getAttribute('aria-label'),e.getAttribute('title'),e.getAttribute('icon'),
+                       e.innerText||''].join(' ')));
+                if(hit){ hit.setAttribute('data-eaa-dropdown-toggle','1'); return true; }
+              }
+              return false;
+            }
+            """,
+            default=False,
+        )
+        if not marked:
+            return False
+        try:
+            self._scope.locator('[data-eaa-dropdown-toggle="1"]').first.click(timeout=1500)
+            self.page.wait_for_timeout(120)
+            return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_open_own_dropdown_toggle")
+            return False
+
     def _control_advertises_popup(self, target: Locator) -> bool:
         """Does this control itself say it opens a suggestion list?
 
@@ -461,6 +507,17 @@ class DropdownMixin(FormEngineConstants):
               // every search "answered" with one row of currency names in 0ms
               // and Türkiye/Turkey were never looked for in the real list.
               if(!root && namedIds.length && !named.some(Boolean)) return [];
+              // A LIST INSIDE THE CONTROL'S OWN COMPONENT IS ITS LIST. UI5's
+              // suggestion popover lives in the ui5-input's shadow root and
+              // names nothing; the proximity read below missed it and took the
+              // site's header menu ("Your Career at Deloitte...") as the rows.
+              if(!root){
+                for(const host of NS.hostChain(control).slice(0,2)){
+                  const own=NS.deepQueryWithin(host, '[role="listbox"],[role="menu"],[role="grid"]')
+                    .filter(el=>!el.contains(control) && visible(el));
+                  if(own.length){ root=own[0]; break; }
+                }
+              }
               if(!root){
                 // No name for its list: accept the nearest option container
                 // that TOUCHES the control. A header menu matching the same
@@ -1330,6 +1387,16 @@ class DropdownMixin(FormEngineConstants):
                     return False
             self.page.wait_for_timeout(55)
         self._await_owned_popup_rows(target)
+        # A box that does not open on a click opens from its own arrow
+        # (UI5 value-help on SuccessFactors). Without this the list was only
+        # reached by the fourth strategy, after the page's own menu had been
+        # read as the options.
+        if not left_open and not self._own_popup_option_texts(target):
+            if self._open_own_dropdown_toggle(target):
+                import time as _time
+                deadline = _time.monotonic() + 2.5
+                while _time.monotonic() < deadline and not self._own_popup_option_texts(target):
+                    self.page.wait_for_timeout(150)
 
         # 0) It may already be visible after opening; resolve semantically using
         # Python's find_option (localized bool/gender/level/country aware).
