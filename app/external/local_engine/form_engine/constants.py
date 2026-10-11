@@ -473,6 +473,39 @@ class FormEngineConstants:
     #: How long an open, empty, untyped search box may take to draw rows.
     AWAITING_INPUT_GRACE_S = 0.4
 
+    #: A WEB COMPONENT KEEPS ITS ANSWER AS AN OPTION ID. SmartRecruiters'
+    #: spl-autocomplete commits by writing the chosen row's id to its host
+    #: (value="582b5af6-..."); the multiselect clears its input and draws a
+    #: tag. Read from the input alone, a committed answer looked empty or like
+    #: typed text, was retried three times and sent to a human. The ids are
+    #: translated through the host's own rows; an id without a row is dropped.
+    #: ``(node) => [texts]`` -- shared by the state reader and the commit check.
+    _HOST_OPTION_VALUES_JS = r"""(node) => {
+      const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+      let host=null;
+      for(let n=node,d=0;n&&d<10;d++){
+        const r=n.getRootNode?.();
+        n=n.parentElement||(r&&r.host)||null;
+        if(n && String(n.tagName||'').includes('-')
+           && (Array.isArray(n.value) || n.hasAttribute?.('value'))){host=n;break;}
+      }
+      if(!host) return [];
+      const ids=(Array.isArray(host.value)?host.value:[host.getAttribute('value')])
+        .map(v=>clean(v)).filter(Boolean);
+      if(!ids.length) return [];
+      const nodes=[];
+      const walk=root=>{root.querySelectorAll?.('*').forEach(e=>{nodes.push(e);if(e.shadowRoot)walk(e.shadowRoot);});};
+      walk(host); if(host.shadowRoot) walk(host.shadowRoot);
+      const out=[];
+      for(const id of ids){
+        const row=nodes.find(e=>e!==host && e.getAttribute?.('value')===id
+          && !/^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName));
+        const text=row ? clean(row.innerText||row.textContent||'') : '';
+        if(text && !out.includes(text)) out.push(text);
+      }
+      return out;
+    }"""
+
     #: A validation message that only says "required" (normalized text).
     _STALE_REQUIRED_RX = re.compile(
         r"^(this field is required|this is a required field|required|field required|"

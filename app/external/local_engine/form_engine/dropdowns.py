@@ -10,6 +10,7 @@ from .... import obs
 from ..utils import canonical_city_option
 from ..utils import find_option
 from ..probe import eval_deep
+from ..probe.deep_dom import deep_script
 from ..utils import normalize_text
 from ..utils import semantic_search_terms
 from playwright.sync_api import Locator
@@ -355,7 +356,8 @@ class DropdownMixin(FormEngineConstants):
               let named=false;
               for (const id of ids) {
                 const list=(root.getElementById ? root.getElementById(id) : null)
-                  || document.getElementById(id);
+                  || document.getElementById(id)
+                  || window.__EAA.deepQueryAll('[id="' + __eaaEsc(id) + '"]')[0];
                 if (!list) { named=true; continue; }
                 const rows=list.querySelectorAll('[role="option"],[role="menuitem"],[role="treeitem"],[role="gridcell"],li');
                 // Select2 names its rendered VALUE (<span id="...-container">)
@@ -370,7 +372,8 @@ class DropdownMixin(FormEngineConstants):
               // Greenhouse's School fetches its catalogue on open.
               for (const id of ids) {
                 const list=(root.getElementById ? root.getElementById(id) : null)
-                  || document.getElementById(id);
+                  || document.getElementById(id)
+                  || window.__EAA.deepQueryAll('[id="' + __eaaEsc(id) + '"]')[0];
                 const box=list?.parentElement || list;
                 if (box && (box.querySelector('[class*="loading" i],[aria-busy="true"]')
                     || /^(loading|searching|laden|chargement|cargando|yukleniyor)/i.test(String(box.innerText || '').trim()))) {
@@ -393,7 +396,7 @@ class DropdownMixin(FormEngineConstants):
                 # A control that is gone is not loading. The default locator
                 # wait (3 s) was spent on every join.com question whose option
                 # click had already moved the form to the next one.
-                state = str(target.evaluate(probe, timeout=500) or "")
+                state = str(target.evaluate(deep_script(probe), timeout=500) or "")
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_await_owned_popup_rows")
                 self._last_popup_state = ""
@@ -972,6 +975,25 @@ class DropdownMixin(FormEngineConstants):
 
     def _dropdown_choice_committed(self, target: Locator, expected: str) -> bool:
         """Verify framework state, not merely that an option received a click."""
+        if self._dropdown_state_committed(target, expected):
+            return True
+        # The widget's host may hold the answer as a row id (spl-autocomplete).
+        try:
+            held = list(target.evaluate(self._HOST_OPTION_VALUES_JS) or [])
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_dropdown_choice_committed.host")
+            held = []
+        if held and normalize_text(expected) in {normalize_text(v) for v in held}:
+            try:
+                target.evaluate(
+                    "(n, v) => n.setAttribute('data-eaa-selection-receipt', v)", held[0]
+                )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_dropdown_choice_committed.receipt")
+            return True
+        return False
+
+    def _dropdown_state_committed(self, target: Locator, expected: str) -> bool:
         try:
             return bool(target.evaluate(
                 r"""

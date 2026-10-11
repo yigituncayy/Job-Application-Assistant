@@ -18,6 +18,7 @@ from ..ai.form_agent_v2 import is_boolean_intent
 from ..ai.form_agent_v2 import plan_from_profile_object
 from ..ai.form_agent_v2 import semantic_compatible
 from ..models import DetectedField
+from ..probe.deep_dom import deep_script
 from ..utils import find_option
 from ..utils import normalize_text
 from dataclasses import replace
@@ -159,7 +160,7 @@ class FieldAgentMixin(FormEngineConstants):
                 awaiting_input = getattr(self, "_last_popup_state", "") == "awaiting-input"
                 try:
                     rows = self._scope.evaluate(
-                        r"""
+                        deep_script(r"""
                         meta => {
                           const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                           const visible=el=>{
@@ -195,7 +196,9 @@ class FieldAgentMixin(FormEngineConstants):
                           // nothing, the planner typed "Bachelor's degree" into
                           // a list without that row and blur committed
                           // "Master's Degree".
-                          const containers=[...document.querySelectorAll(
+                          // The open list can live in a shadow root (SmartRecruiters
+                          // spl-autocomplete): read the composed tree.
+                          const containers=[...window.__EAA.deepQueryAll(
                             '[role="listbox"],[role="menu"],[role="grid"],[data-radix-popper-content-wrapper],'
                             +'[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
                             +'[class*="menu-list" i],[class*="autocomplete" i]'
@@ -222,7 +225,7 @@ class FieldAgentMixin(FormEngineConstants):
                           const out=[];
                           const seen=new Set();
                           for(const root of roots.slice(0,1)){
-                            const nodes=[...root.querySelectorAll(
+                            const nodes=[...window.__EAA.deepQueryWithin(root, 
                               '[role="option"],[role="menuitemradio"],[role="menuitem"],[role="gridcell"],'
                               +'[data-value],li,[class*="option" i],' + '[id*="-select-row-" i],[class*="ListItem"]'
                             )].filter(visible);
@@ -237,7 +240,7 @@ class FieldAgentMixin(FormEngineConstants):
                           }
                           return out;
                         }
-                        """,
+                        """),
                         target_meta,
                     ) or []
                     options = [str(x).strip() for x in rows if str(x).strip()]
