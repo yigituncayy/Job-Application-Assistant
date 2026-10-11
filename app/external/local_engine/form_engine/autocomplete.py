@@ -111,9 +111,14 @@ class AutocompleteMixin(FormEngineConstants):
         # row is picked. Every other searchable intent must show a popup
         # signal -- role, aria-autocomplete, a listbox, or a Search placeholder
         # (Workday's prompts) -- before the alias hunt is worth a second.
+        # A place box by its QUESTION, not only its English label: Red Bull's
+        # "Wohnort" (a places search that clears what was typed until a row is
+        # picked) read as PROFILE_CITY, advertised nothing, and the typed
+        # "Istanbul" vanished on blur twice.
         return bool(
             advertises_popup
             or semantic in {"city", "state", "street_address"}
+            or intent in {"PROFILE_CITY", "CURRENT_LOCATION", "LOCATION"}
             or "location" in label
             or any(x in hint for x in ("autocomplete", "typeahead", "location", "select"))
         )
@@ -269,6 +274,31 @@ class AutocompleteMixin(FormEngineConstants):
             return True
         if normalize_text(current) == normalize_text(term):
             return True
+        # A SEARCH BOX THAT EMPTIES ITSELF WHILE IT SEARCHES. Red Bull's
+        # "Wohnort" clears its text and lists "Istanbul, İstanbul, Türkiye":
+        # the query was taken, the answer is a row. Restoring the text here
+        # would start another search; the list that answered is used instead.
+        # It also eats keystrokes typed while a search is running ("Is" ->
+        # "" -> "nb"), so the whole term is assigned once if typing lost it.
+        stem = normalize_text(term)[:4]
+
+        def answered() -> bool:
+            rows = self._wait_for_real_dropdown_options(1500, target, term)
+            return bool(stem) and any(stem in normalize_text(row) for row in rows or [])
+
+        if not current.strip() and answered():
+            return True
+        try:
+            target.fill(term, timeout=900)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_type_search_term.assign")
+        else:
+            try:
+                held = str(target.input_value(timeout=900) or "")
+            except Exception:  # noqa: BLE001
+                held = ""
+            if normalize_text(held) == normalize_text(term) or (not held.strip() and answered()):
+                return True
         self._restore_search_text(target, term)
         return False
 
