@@ -431,6 +431,16 @@ class FieldRescueMixin(FormEngineConstants):
                         country_ok = False
                     if not country_ok and phone:
                         fill_value = f"+{phone_cc}{phone.lstrip('0')}"
+                    elif country_ok:
+                        # The writer's own format choice: a box that keeps
+                        # "+90" in its text (Recruitee) read a bare number as
+                        # "+53 ..." and flipped the country to Cuba.
+                        try:
+                            candidates = self._phone_candidates_for_target(loc, value)
+                            if candidates:
+                                fill_value = candidates[0]
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "_rescue_core_contact_fields.phone_format")
                 loc.fill(fill_value, timeout=1200)
                 try:
                     loc.press("Tab", timeout=500)

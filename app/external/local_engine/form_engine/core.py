@@ -167,6 +167,11 @@ class FormEngineCore(FormEngineConstants):
         # current application session.  Options are refreshed after a rerender
         # because conditional ATS controls can change their visible choices.
         self._agent_live_option_cache: dict[str, list[str]] = {}
+        # Controls that opened on an empty list waiting for typing, and the
+        # one list the option read left open for its own write.
+        self._agent_search_box_keys: set[str] = set()
+        self._discovery_open_key = ""
+        self._last_popup_state = ""
         self._agent_plan_attempts: dict[str, int] = {}
         # V70 repeatable collection state.  ATSs such as RecruitCRM expose
         # Language/Proficiency rows with a small "+" button and only mount the

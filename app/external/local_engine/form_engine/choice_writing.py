@@ -810,7 +810,7 @@ class ChoiceWriterMixin(FormEngineConstants):
         # REACH a row; and when no row answers it, the question goes to the
         # model with the real list attached.
         if field.kind == "combobox" and not list(field.options or []):
-            discovered = self._discover_live_options(field)
+            discovered = self._discover_live_options(field, leave_open=True)
             if discovered:
                 field = replace(field, options=list(discovered))
                 print(

@@ -80,6 +80,7 @@ class FormFillMixin(FormEngineConstants):
                 repeat_counts, completion,
             )
         finally:
+            self._close_discovered_list()
             clock.finish()
 
     def _fill_visible_loop(
@@ -447,7 +448,11 @@ class FormFillMixin(FormEngineConstants):
             # entire application even while filling unrelated Name/Email fields.
             # Normalize the phone-country control only when the ordered cursor
             # actually reaches a phone/dial-code field, once per field.
-            phone_hint = normalize_text(f"{field.label} {field.context_text[:320]}")
+            # THE FIELD'S OWN NAME, NOT ITS NEIGHBOURHOOD. The context of Full
+            # Name and Email on Recruitee is the contact block, which says
+            # "phone": the country list was opened and closed six times before
+            # every one of them.
+            phone_hint = normalize_text(str(field.label or ""))
             if (
                 field.fingerprint not in phone_prepass_done
                 and (
@@ -456,6 +461,7 @@ class FormFillMixin(FormEngineConstants):
                         "phone", "mobile", "telephone", "telefon", "telefono", "teléfono",
                         "dial code", "calling code", "phone country", "country code"
                     ))
+                    or self._is_phone_dial_field_runtime(field)
                 )
             ):
                 phone_prepass_done.add(field.fingerprint)
@@ -535,6 +541,9 @@ class FormFillMixin(FormEngineConstants):
             self.scroll_to_field(field.key)
             decision = choose_answer(self, field, fields, ignored_optional)
             clock.mark("decide", ai=bool(decision is not None and decision.from_ai))
+            self._close_discovered_list(
+                keep_key=str(decision.field.key or "") if decision is not None else ""
+            )
             if decision is None:
                 continue
             chosen_meta = decision.metadata

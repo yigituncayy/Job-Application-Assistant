@@ -63,7 +63,9 @@ class FieldAgentMixin(FormEngineConstants):
         # open and close without selecting an option.
         return field.kind in {"select", "combobox"} and len(meaningful) < 2
 
-    def _discover_live_options(self, field: DetectedField) -> list[str]:
+    def _discover_live_options(
+        self, field: DetectedField, *, leave_open: bool = False,
+    ) -> list[str]:
         """Open ONLY the current structured control and read visible options.
 
         This is observation, not decision/execution: no option is clicked.  The
@@ -81,6 +83,13 @@ class FieldAgentMixin(FormEngineConstants):
         )
         if cached:
             return list(cached)
+        # AN EMPTY SEARCH BOX ANSWERS ONCE. Greenhouse's City opens an empty
+        # listbox until something is typed; every caller (prepare, its 0.9 s
+        # retry, the writer) opened and closed it again -- four opens, ~3 s,
+        # before the one that typed.
+        search_boxes = self._agent_search_box_keys
+        if cache_key in search_boxes or semantic_key in search_boxes:
+            return list(field.options or [])
 
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
         if not target.count():
@@ -147,6 +156,7 @@ class FieldAgentMixin(FormEngineConstants):
                     obs.swallowed(_obs_exc, "_discover_live_options")
                 # A list fetched on open (SuccessFactors) is drawn after 80ms.
                 self._await_owned_popup_rows(target)
+                awaiting_input = getattr(self, "_last_popup_state", "") == "awaiting-input"
                 try:
                     rows = self._scope.evaluate(
                         r"""
@@ -233,11 +243,29 @@ class FieldAgentMixin(FormEngineConstants):
                     options = [str(x).strip() for x in rows if str(x).strip()]
                 except Exception:
                     options = []
+                # THE LIST THAT WAS READ IS THE LIST THAT IS ANSWERED.
+                #
+                # Closing it here meant every choice question was opened to
+                # read, closed, and opened again to click -- the applicant
+                # watched each Yes/No flicker before it was marked. A single
+                # choice about to be decided stays open; the writer clicks its
+                # row without reopening (`_select_virtualized_dropdown`) and
+                # anything else closes it first (`_close_discovered_list`).
+                # Only a control that SAYS it is open is left open: that is
+                # the same signal the writer reads to skip its click.
+                if (
+                    not keep_open and leave_open and options
+                    and self._popup_expanded_state(target) == "true"
+                ):
+                    keep_open = True
+                    self._discovery_open_key = str(field.key or "")
                 try:
                     if not keep_open:
                         self.page.keyboard.press("Escape")
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_discover_live_options")
+                if not options and awaiting_input:
+                    search_boxes.update({cache_key, semantic_key})
 
         # Merge extractor options first, then live observations, keeping order.
         merged: list[str] = []
@@ -405,7 +433,43 @@ class FieldAgentMixin(FormEngineConstants):
         self._prepare_field_memo = (memo_key, prepared)
         return prepared
 
+    def _known_search_box(self, field: DetectedField) -> bool:
+        """Did this control open on an empty list that waits for typing?"""
+        boxes = getattr(self, "_agent_search_box_keys", set())
+        return (
+            f"{field.fingerprint}:{normalize_text(field.value)}" in boxes
+            or self._agent_option_semantic_key(field) in boxes
+        )
+
+    def _discovered_list_reusable(self, field: DetectedField) -> bool:
+        """May the list opened to read this field stay open for its write?
+
+        Only a single-choice picker: a multi-select clicks to add each chip,
+        and the dial picker has its own opening ladder.
+        """
+        if field.kind != "combobox" or getattr(field, "multiple", False):
+            return False
+        try:
+            return not self._is_phone_dial_field_runtime(field)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_discovered_list_reusable")
+            return False
+
+    def _close_discovered_list(self, keep_key: str = "") -> None:
+        """Close a list the option read left open, unless it is ``keep_key``'s."""
+        key = getattr(self, "_discovery_open_key", "")
+        if not key or (keep_key and key == keep_key):
+            return
+        self._discovery_open_key = ""
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{key}"]').first
+            if target.count() and self._popup_expanded_state(target) == "true":
+                self._safe_escape()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_close_discovered_list")
+
     def _agent_prepare_field_uncached(self, field: DetectedField) -> DetectedField:
+        self._close_discovered_list(keep_key=str(field.key or ""))
         # Oracle/Hermes and several legacy ATSs put our extraction marker on a
         # visual wrapper while the actual native <select> lives just inside it.
         # Rebind ownership before option discovery; otherwise the planner sees
@@ -499,16 +563,17 @@ class FieldAgentMixin(FormEngineConstants):
 
         if not self._agent_options_need_probe(prepared):
             return prepared
+        leave_open = self._discovered_list_reusable(prepared)
         try:
-            options = self._discover_live_options(prepared)
-            if not options and prepared.kind == "combobox":
+            options = self._discover_live_options(prepared, leave_open=leave_open)
+            if not options and prepared.kind == "combobox" and not self._known_search_box(prepared):
                 # A LIST THAT HAS JUST APPEARED OPENS EMPTY. Skeeled mounts
                 # its licence-class list when "Yes" is clicked; read at once
                 # it gave no rows, and "Yes" -- the only answer a list-less
                 # control could get -- was typed into it three times. The
                 # same read ~1 s later returned all 16 classes.
                 self.page.wait_for_timeout(900)
-                options = self._discover_live_options(prepared)
+                options = self._discover_live_options(prepared, leave_open=leave_open)
         except Exception:
             options = list(prepared.options or [])
         if options and options != list(prepared.options or []):
