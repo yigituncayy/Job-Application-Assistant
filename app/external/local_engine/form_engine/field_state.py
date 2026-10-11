@@ -158,6 +158,12 @@ class FieldStateMixin(FormEngineConstants):
             # A date control writes the day back in its own format.
             if field.kind == "date" and _same_calendar_date(current, expected):
                 return True
+            # ...so does a text box that took an ISO date in its own mask
+            # ("11 Oct 2026" for 2026-10-11, SuccessFactors UI5).
+            if field.kind == "text" and re.fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", expected) and (
+                _same_calendar_date(current, expected)
+            ):
+                return True
             # ...and an amount box writes the number back in its own locale.
             if field.kind == "text" and _same_amount(current, expected):
                 return True
@@ -441,11 +447,19 @@ class FieldStateMixin(FormEngineConstants):
                     ||node.getAttribute?.('data-eaa-field')||'';
                   const groupMembers=key=>{
                     const esc=(window.__eaaEsc||CSS.escape)(key);
-                    return [...document.querySelectorAll(
-                      `[data-eaa-checkbox-group="${esc}"],`
+                    const sel=`[data-eaa-checkbox-group="${esc}"],`
                       +`[data-eaa-choice-group="${esc}"],`
-                      +`[data-eaa-radio-group="${esc}"]`
-                    )];
+                      +`[data-eaa-radio-group="${esc}"]`;
+                    const found=[...document.querySelectorAll(sel)];
+                    // Members inside shadow roots (UI5 ui5-radio-button on
+                    // SuccessFactors): a checked option read as "nothing".
+                    if(!found.length){
+                      const walk=root=>root.querySelectorAll('*').forEach(e=>{
+                        if(e.shadowRoot){ e.shadowRoot.querySelectorAll(sel).forEach(x=>found.push(x)); walk(e.shadowRoot); }
+                      });
+                      walk(document);
+                    }
+                    return found;
                   };
                   const menuTwin=control=>{
                 const q = control.closest?.('fieldset,.question,[role="group"]');

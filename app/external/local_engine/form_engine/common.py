@@ -94,8 +94,10 @@ _DOTTED_DATE_COUNTRIES = frozenset({
 #: Reading the mask is what tells apart the ORDER and the SEPARATOR the control
 #: will accept -- InRecruiting's birthday box says "gg-mm-aaaa", was handed
 #: 15/01/2000 by the day-first fallback, and cleared itself.
+# A lookahead, so matches overlap: in "Desired Start Date d MMM yyyy" the
+# first triple is "date d mmm" (not a mask) and would otherwise swallow it.
 _DATE_MASK_RX = re.compile(
-    r"(?<![a-z])([a-z]{1,4})\s*([./-]|\s)\s*([a-z]{1,4})\s*([./-]|\s)\s*([a-z]{1,4})(?![a-z])"
+    r"(?=(?<![a-z])([a-z]{1,4})\s*([./-]|\s)\s*([a-z]{1,4})\s*([./-]|\s)\s*([a-z]{1,4})(?![a-z]))"
 )
 _MONTH_ABBR = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _MONTH_FULL = ("January", "February", "March", "April", "May", "June", "July",
