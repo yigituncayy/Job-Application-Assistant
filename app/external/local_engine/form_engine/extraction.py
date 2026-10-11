@@ -523,7 +523,24 @@ class FieldExtractionMixin(FormEngineConstants):
                 label = label.slice(0, -option.length).trim();
               }
             }
-            const required = /\*\s*$/.test(label);
+            // THE GROUP CAN NAME ITS QUESTION INSTEAD OF SAYING IT. UI5 on
+            // SuccessFactors: <div role=radiogroup aria-required="true"
+            // aria-label="Are you allowed to work in Luxembourg?"> around
+            // ui5-radio-buttons; the visible text was only the options, the
+            // label came out empty and all three questions were dropped.
+            const named = group.matches?.('[role=radiogroup]') ? group
+              : (NS.closestDeep(group, '[role=radiogroup]') || group);
+            if (!label) {
+              const ids = clean(named.getAttribute('aria-labelledby')).split(' ').filter(Boolean);
+              const byIds = ids.map(id => {
+                const root = named.getRootNode?.();
+                const hit = (root && root.getElementById ? root.getElementById(id) : null)
+                  || document.getElementById(id);
+                return hit ? clean(NS.deepTextOf(hit, 300)) : '';
+              }).filter(Boolean).join(' ');
+              label = clean(named.getAttribute('aria-label')) || byIds;
+            }
+            const required = /\*\s*$/.test(label) || named.getAttribute('aria-required') === 'true';
             label = label.replace(/[*\s]+$/, '').trim();
             const box = group.getBoundingClientRect();
             out.push({

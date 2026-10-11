@@ -237,6 +237,11 @@ def _date_part_of_field(field: DetectedField) -> str:
         return part
     if str(field.kind or "") not in {"select", "combobox", "text"}:
         return ""
+    # A label that ENDS IN A WHOLE MASK is a whole date: "Desired Start Date
+    # d MMM yyyy" ends in "yyyy" and was cut to the year "2026".
+    from .common import date_mask
+    if date_mask(str(field.label or "").casefold()):
+        return ""
     words = normalize_text(str(field.label or "")).split()
     dom = str(getattr(field, "dom_id", "") or "").casefold()
     for name, vocab in FormEngineConstants._DATE_SECTION_WORDS.items():

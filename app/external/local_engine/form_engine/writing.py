@@ -9,7 +9,7 @@ from ..utils import normalize_text
 from pathlib import Path
 from playwright.sync_api import Locator
 import re
-from .common import _DOTTED_DATE_COUNTRIES, _MONTH_FIRST_COUNTRIES, _parse_history_date, _same_calendar_date, date_mask
+from .common import _DOTTED_DATE_COUNTRIES, _MONTH_FIRST_COUNTRIES, _parse_history_date, _same_calendar_date, date_mask, render_date_mask
 from .constants import FormEngineConstants
 
 #: The engine's own decision words; never typed into a page.
@@ -678,6 +678,16 @@ class FieldWriterMixin(FormEngineConstants):
                 placeholder=placeholder,
                 label=field.label,
             )
+        elif field.kind == "text" and re.fullmatch(r"\s*\d{4}-\d{1,2}-\d{1,2}\s*", str(answer or "")):
+            # AN ISO DATE INTO A BOX THAT WRITES ITS OWN MASK. UI5's
+            # datetime input on SuccessFactors is plain text labelled
+            # "Desired Start Date d MMM yyyy"; "2026-10-11" was parsed as
+            # "2026" and refused. Only a box whose mask is readable is touched.
+            placeholder = str(target.get_attribute("placeholder") or "")
+            if date_mask(f"{placeholder} {field.label}".casefold()):
+                value = self._normalize_date(
+                    str(answer), "text", placeholder=placeholder, label=field.label,
+                )
         # A DATE PICKER DOES NOT WATCH `fill()`.
         #
         # fill() sets the value and fires input/change; a picker widget keeps
@@ -1026,6 +1036,14 @@ class FieldWriterMixin(FormEngineConstants):
         if mask and input_type not in {"date", "month"}:
             order, separator = mask
             iso_value = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", value)
+            # A mask that NAMES the month ("d MMM yyyy", UI5) takes the name:
+            # "11 10 2026" was read by SuccessFactors as "2026" and refused.
+            named = iso_value and render_date_mask(
+                f"{placeholder} {label}", iso_value.group(1),
+                f"{int(iso_value.group(2)):02d}", f"{int(iso_value.group(3)):02d}",
+            )
+            if named:
+                return named
             if iso_value:
                 year, month, day = iso_value.groups()
                 parts = {"d": f"{int(day):02d}", "m": f"{int(month):02d}", "y": year}
