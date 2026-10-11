@@ -139,6 +139,14 @@ def _options_name_genders(options) -> bool:
     )
 
 
+#: Purposes beyond this application (normalized text, several languages).
+_OPT_IN_PURPOSE = re.compile(
+    r"newsletter|marketing|job alerts?|talent ?(?:pool|community)|communit(?:y|ies)"
+    r"|future (?:career|job|positions|roles|opportunit)|zukunftige karriere|zukunftige stellen"
+    r"|sms|text messages?|text-?/?sms|whatsapp|futures? opportunites|opportunites futures"
+    r"|futuras oportunidades|future opportunita|toekomstige vacatures"
+)
+
 _DECLINED_CONSENT = re.compile(
     r"\b(?:do not|dont|don t|not)\s+(?:agree|consent|accept)\b|\bdisagree\b"
     r"|\bich stimme nicht\b|\bniet akkoord\b|\bno acepto\b|\bnon accetto\b"
@@ -242,6 +250,15 @@ def resolve(
         # means leaving it empty.
         if not options and _DECLINED_CONSENT.search(normalize_text(question or "")):
             consent = not bool(consent)
+        # AN OPTIONAL BOX THAT ALSO SIGNS UP IS AN OPT-IN, NOT THE CONSENT.
+        # Red Bull: "...gelesen haben und verstehen, und stimmen zu, dass Sie zu
+        # den Communities für zukünftige Karrieremöglichkeiten gehören" and the
+        # same for SMS messages -- both ticked as if they were the privacy
+        # notice. Marketing, community and messaging opt-ins stay off.
+        if not options and not required and _OPT_IN_PURPOSE.search(normalize_text(question or "")):
+            return {"status": "planned", "intent": intent, "action": "uncheck", "value": "No",
+                    "confidence": 0.98, "grounding_keys": ["marketing_opt_in"],
+                    "short_reason": "optional marketing/community/SMS opt-in stays off"}
         # A LIST OF AGREEMENTS IS NOT A YES/NO. Recruitee's "Legal Agreements"
         # offered "I agree with the privacy policy" and a required notice
         # ("Due to the high amount of applications..."); picking the one "yes"
