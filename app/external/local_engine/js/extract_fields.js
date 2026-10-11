@@ -2665,6 +2665,20 @@
                 const comboWidget = node.tagName === 'INPUT' && ['text', 'search', ''].includes(type)
                   && /(^|[\s_-])(combo-?box|select-?box|pick-?list)(-input|-field)?([\s_-]|$)/i
                     .test(clean(node.getAttribute('class')));
+                // A VALUE-HELP BOX IS A PICK-LIST. SuccessFactors' UI5 input
+                // says aria-autocomplete="list" aria-haspopup="dialog" and
+                // opens its rows (F / M / O) only from the arrow button in its
+                // own host; read as text, "Male" and "Mr" were typed and
+                // searched, Gender and Title went to a human on every run.
+                const valueHelp = node.tagName === 'INPUT' && ['text', 'search', ''].includes(type)
+                  && /^(list|both)$/i.test(node.getAttribute('aria-autocomplete') || '')
+                  && /^(dialog|true|menu|grid|tree)$/i.test(node.getAttribute('aria-haspopup') || '')
+                  && (() => {
+                    const host = node.getRootNode && node.getRootNode().host;
+                    const box = host || node.parentElement;
+                    return !!box && !!box.querySelector(
+                      '[icon*="arrow" i],[icon*="down" i],[class*="dropdown" i],[class*="arrow" i],[class*="chevron" i]');
+                  })();
                 let kind = 'text';
                 if (type === 'password') kind = 'password';
                 else if (type === 'file') kind = 'file';
@@ -2682,7 +2696,7 @@
                 else if (node.tagName === 'INPUT' && type === 'tel'
                   && /^\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|(dd|tt|jj)[./-](mm)[./-](yy|jj|aa)+)\s*$/i.test(node.getAttribute('placeholder') || '')) kind = 'date';
                 else if (node.tagName === 'INPUT' && type === 'tel') kind = 'tel';
-                else if (role === 'combobox' || hasListbox || listRows.length || siblingSelect || widgetSelect || comboWidget) kind = 'combobox';
+                else if (role === 'combobox' || hasListbox || listRows.length || siblingSelect || widgetSelect || comboWidget || valueHelp) kind = 'combobox';
                 else if (type === 'checkbox' || role === 'checkbox') kind = 'checkbox';
 
                 // Strong DOM/semantic types MUST win before every numeric

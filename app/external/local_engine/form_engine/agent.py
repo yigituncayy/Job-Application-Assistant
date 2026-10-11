@@ -64,6 +64,89 @@ class FieldAgentMixin(FormEngineConstants):
         # open and close without selecting an option.
         return field.kind in {"select", "combobox"} and len(meaningful) < 2
 
+    #: Rows of the popup the current control opened (``meta`` = its ids + box).
+    _LIVE_ROWS_JS = r"""
+                        meta => {
+                          const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                          const visible=el=>{
+                            if(!el) return false;
+                            const r=el.getBoundingClientRect(), s=getComputedStyle(el);
+                            return r.width>2 && r.height>2 && s.display!=='none'
+                              && s.visibility!=='hidden' && Number(s.opacity||1)>0;
+                          };
+                          // A LIST OF WHAT YOU ALREADY CHOSE IS NOT A MENU.
+                          //
+                          // Workday renders a committed multiselect answer as
+                          // <ul role="listbox" data-automation-id="selectedItemList">
+                          //   <div role="option" data-automation-id="selectedItem">
+                          // -- the same two roles a real popup uses. That list
+                          // sits beside its input, so the proximity score below
+                          // handed the Phone Number box the country code's own
+                          // chip: the engine then looked for 5301234566 among
+                          // ['Türkiye (+90)'] and stopped the application for a
+                          // human. Every multiselect does this (react-select
+                          // multiValue, Ant selection-item); the honest signal
+                          // is the word the author used, "selected".
+                          const CHOSEN='[data-automation-id*="selectedItem" i],'
+                            +'[class*="selectedItem" i],[class*="selected-item" i],'
+                            +'[class*="multiValue" i],[class*="multi-value" i],'
+                            +'[class*="selection-item" i]';
+                          const alreadyChosen=el=>{
+                            if(!el) return false;
+                            try{ return !!(el.matches?.(CHOSEN) || el.closest?.(CHOSEN)); }
+                            catch(_){ return false; }
+                          };
+                          // A combobox may own a GRID (ARIA 1.2): Oracle's
+                          // Degree list is role=grid of gridcells, and read as
+                          // nothing, the planner typed "Bachelor's degree" into
+                          // a list without that row and blur committed
+                          // "Master's Degree".
+                          // The open list can live in a shadow root (SmartRecruiters
+                          // spl-autocomplete): read the composed tree.
+                          const containers=[...window.__EAA.deepQueryAll(
+                            '[role="listbox"],[role="menu"],[role="grid"],[data-radix-popper-content-wrapper],'
+                            +'[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
+                            +'[class*="menu-list" i],[class*="autocomplete" i]'
+                          )].filter(el=>visible(el) && !alreadyChosen(el));
+                          const ids=new Set((meta?.ids||[]).map(String));
+                          const referenced=containers.filter(el=>el.id && ids.has(el.id));
+                          let roots=referenced;
+                          if(!roots.length && meta && Number.isFinite(meta.bottom)){
+                            const scored=containers.map(el=>{
+                              const r=el.getBoundingClientRect();
+                              const overlap=Math.max(0, Math.min(r.right,meta.right)-Math.max(r.left,meta.x));
+                              const xRatio=overlap/Math.max(1,Math.min(r.width,meta.width));
+                              const vertical=Math.min(Math.abs(r.top-meta.bottom),Math.abs(r.bottom-meta.y));
+                              const near=vertical<=Math.max(240,innerHeight*.35);
+                              const score=(xRatio*1000)+(near?500:0)-vertical;
+                              return {el,score};
+                            }).filter(row=>row.score>100);
+                            scored.sort((a,b)=>b.score-a.score);
+                            if(scored.length) roots=[scored[0].el];
+                          }
+                          // Fail closed: global document options can belong to
+                          // a different open dropdown and must never be merged.
+                          if(!roots.length) return [];
+                          const out=[];
+                          const seen=new Set();
+                          for(const root of roots.slice(0,1)){
+                            const nodes=[...window.__EAA.deepQueryWithin(root, 
+                              '[role="option"],[role="menuitemradio"],[role="menuitem"],[role="gridcell"],'
+                              +'[data-value],li,[class*="option" i],' + '[id*="-select-row-" i],[class*="ListItem"]'
+                            )].filter(visible);
+                            for(const node of nodes){
+                              if(alreadyChosen(node)) continue;
+                              const t=clean(node.innerText||node.textContent||node.getAttribute('aria-label'));
+                              if(!t || t.length>180) continue;
+                              const n=t.toLowerCase();
+                              if(seen.has(n)) continue;
+                              seen.add(n); out.push(t);
+                            }
+                          }
+                          return out;
+                        }
+    """
+
     def _discover_live_options(
         self, field: DetectedField, *, leave_open: bool = False,
     ) -> list[str]:
@@ -158,94 +241,40 @@ class FieldAgentMixin(FormEngineConstants):
                 # A list fetched on open (SuccessFactors) is drawn after 80ms.
                 self._await_owned_popup_rows(target)
                 awaiting_input = getattr(self, "_last_popup_state", "") == "awaiting-input"
-                try:
-                    rows = self._scope.evaluate(
-                        deep_script(r"""
-                        meta => {
-                          const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
-                          const visible=el=>{
-                            if(!el) return false;
-                            const r=el.getBoundingClientRect(), s=getComputedStyle(el);
-                            return r.width>2 && r.height>2 && s.display!=='none'
-                              && s.visibility!=='hidden' && Number(s.opacity||1)>0;
-                          };
-                          // A LIST OF WHAT YOU ALREADY CHOSE IS NOT A MENU.
-                          //
-                          // Workday renders a committed multiselect answer as
-                          // <ul role="listbox" data-automation-id="selectedItemList">
-                          //   <div role="option" data-automation-id="selectedItem">
-                          // -- the same two roles a real popup uses. That list
-                          // sits beside its input, so the proximity score below
-                          // handed the Phone Number box the country code's own
-                          // chip: the engine then looked for 5301234566 among
-                          // ['Türkiye (+90)'] and stopped the application for a
-                          // human. Every multiselect does this (react-select
-                          // multiValue, Ant selection-item); the honest signal
-                          // is the word the author used, "selected".
-                          const CHOSEN='[data-automation-id*="selectedItem" i],'
-                            +'[class*="selectedItem" i],[class*="selected-item" i],'
-                            +'[class*="multiValue" i],[class*="multi-value" i],'
-                            +'[class*="selection-item" i]';
-                          const alreadyChosen=el=>{
-                            if(!el) return false;
-                            try{ return !!(el.matches?.(CHOSEN) || el.closest?.(CHOSEN)); }
-                            catch(_){ return false; }
-                          };
-                          // A combobox may own a GRID (ARIA 1.2): Oracle's
-                          // Degree list is role=grid of gridcells, and read as
-                          // nothing, the planner typed "Bachelor's degree" into
-                          // a list without that row and blur committed
-                          // "Master's Degree".
-                          // The open list can live in a shadow root (SmartRecruiters
-                          // spl-autocomplete): read the composed tree.
-                          const containers=[...window.__EAA.deepQueryAll(
-                            '[role="listbox"],[role="menu"],[role="grid"],[data-radix-popper-content-wrapper],'
-                            +'[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
-                            +'[class*="menu-list" i],[class*="autocomplete" i]'
-                          )].filter(el=>visible(el) && !alreadyChosen(el));
-                          const ids=new Set((meta?.ids||[]).map(String));
-                          const referenced=containers.filter(el=>el.id && ids.has(el.id));
-                          let roots=referenced;
-                          if(!roots.length && meta && Number.isFinite(meta.bottom)){
-                            const scored=containers.map(el=>{
-                              const r=el.getBoundingClientRect();
-                              const overlap=Math.max(0, Math.min(r.right,meta.right)-Math.max(r.left,meta.x));
-                              const xRatio=overlap/Math.max(1,Math.min(r.width,meta.width));
-                              const vertical=Math.min(Math.abs(r.top-meta.bottom),Math.abs(r.bottom-meta.y));
-                              const near=vertical<=Math.max(240,innerHeight*.35);
-                              const score=(xRatio*1000)+(near?500:0)-vertical;
-                              return {el,score};
-                            }).filter(row=>row.score>100);
-                            scored.sort((a,b)=>b.score-a.score);
-                            if(scored.length) roots=[scored[0].el];
-                          }
-                          // Fail closed: global document options can belong to
-                          // a different open dropdown and must never be merged.
-                          if(!roots.length) return [];
-                          const out=[];
-                          const seen=new Set();
-                          for(const root of roots.slice(0,1)){
-                            const nodes=[...window.__EAA.deepQueryWithin(root, 
-                              '[role="option"],[role="menuitemradio"],[role="menuitem"],[role="gridcell"],'
-                              +'[data-value],li,[class*="option" i],' + '[id*="-select-row-" i],[class*="ListItem"]'
-                            )].filter(visible);
-                            for(const node of nodes){
-                              if(alreadyChosen(node)) continue;
-                              const t=clean(node.innerText||node.textContent||node.getAttribute('aria-label'));
-                              if(!t || t.length>180) continue;
-                              const n=t.toLowerCase();
-                              if(seen.has(n)) continue;
-                              seen.add(n); out.push(t);
-                            }
-                          }
-                          return out;
-                        }
-                        """),
-                        target_meta,
-                    ) or []
-                    options = [str(x).strip() for x in rows if str(x).strip()]
-                except Exception:
-                    options = []
+                def read_rows() -> list[str]:
+                    try:
+                        rows = self._scope.evaluate(
+                            deep_script(self._LIVE_ROWS_JS), target_meta,
+                        ) or []
+                    except Exception:
+                        rows = []
+                    found = [str(x).strip() for x in rows if str(x).strip()]
+                    if found:
+                        return found
+                    # The popup this control owns or touches (dropdowns.py):
+                    # a UI5 popover lives in a static area the proximity
+                    # score above passes over for the arrow button itself.
+                    try:
+                        return [str(x).strip() for x in (self._own_popup_option_texts(target) or []) if str(x).strip()]
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_discover_live_options.own_popup")
+                        return []
+
+                options = read_rows()
+                # THE ARROW, WHEN THE BOX DOES NOT OPEN. SuccessFactors' UI5
+                # value-help input opens its list only from the arrow button
+                # beside it; clicking the box read nothing, the policy wrote
+                # "Male" into a list of F / M / O, and Gender and Title went
+                # to a human on every run.
+                if not options and not awaiting_input and self._open_own_dropdown_toggle(target):
+                    # Its rows are fetched after the click. Closed before they
+                    # arrived, the list opened anyway and the NEXT field read
+                    # it: Title's Mr/Mrs/Mx became Country of birth's options.
+                    import time as _time
+                    deadline = _time.monotonic() + 2.5
+                    while not options and _time.monotonic() < deadline:
+                        self.page.wait_for_timeout(150)
+                        options = read_rows()
                 # THE LIST THAT WAS READ IS THE LIST THAT IS ANSWERED.
                 #
                 # Closing it here meant every choice question was opened to

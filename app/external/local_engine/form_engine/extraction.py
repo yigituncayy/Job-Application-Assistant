@@ -316,6 +316,34 @@ class FieldExtractionMixin(FormEngineConstants):
                       if(text.length>200) break;
                     }
                   }
+                  // THE HEADING ABOVE IS PART OF THE QUESTION. A form built of
+                  // one item per control (UI5 on SuccessFactors) has no section
+                  // under 700 characters, so "Title" under "Work Experience
+                  // (Please enter your current/most recent employer)" read the
+                  // same as the Mr/Mrs Title beside First Name, and the job
+                  // title was answered "Mr". The nearest earlier sibling that
+                  // holds text and no control is that heading.
+                  let lead='';
+                  {
+                    const ctrlSel='input:not([type=hidden]):not([type=button]):not([type=submit]),'
+                      +'textarea,select,[role=combobox],[role=checkbox],[role=radio]';
+                    const ownLabel=clean(window.__EAA?.labelText?.(el)||'').toLowerCase();
+                    let node=el;
+                    for(let depth=0;node && depth<10 && !lead;depth++){
+                      let sib=node.previousElementSibling;
+                      for(let k=0;sib && k<8 && !lead;k++,sib=sib.previousElementSibling){
+                        const text=clean(window.__EAA.deepTextOf(sib,260));
+                        if(text.length<3 || text.length>200 || text.toLowerCase()===ownLabel) continue;
+                        let controls=1;
+                        try{ controls=window.__EAA.deepQueryWithin(sib,ctrlSel).length; }catch(_){}
+                        if(!controls) lead=text;
+                        else break;
+                      }
+                      const root=node.getRootNode?.();
+                      node=node.parentElement
+                        || ((root && root.nodeType===11) ? root.host : null);
+                    }
+                  }
                   const ownText=clean(own.filter(Boolean).join(' '));
                   // The applicant-facing name, resolved the same way every
                   // other probe resolves it: aria-label, then <label for=> in
@@ -342,7 +370,8 @@ class FieldExtractionMixin(FormEngineConstants):
                     context:context.slice(0,500),
                     section:section.slice(0,700),
                     sectionControls,
-                    hint:clean([ownText,labelText,context,section].filter(Boolean).join(' ')).slice(0,1400)
+                    lead:lead.slice(0,200),
+                    hint:clean([ownText,labelText,context,section,lead].filter(Boolean).join(' ')).slice(0,1400)
                   };
                 }
                 """
@@ -731,6 +760,14 @@ class FieldExtractionMixin(FormEngineConstants):
                       if(tag==='textarea') kind='textarea';
                       else if(tag==='select') kind='select';
                       else if(role==='combobox') kind='combobox';
+                      // A value-help box is a pick-list (same rule as
+                      // extract_fields.js valueHelp): UI5 on SuccessFactors.
+                      else if(tag==='input' && ['text','search',''].includes(type)
+                        && /^(list|both)$/i.test(el.getAttribute?.('aria-autocomplete')||'')
+                        && /^(dialog|true|menu|grid|tree)$/i.test(el.getAttribute?.('aria-haspopup')||'')
+                        && (()=>{const host=el.getRootNode?.().host; const box=host||el.parentElement;
+                             return !!box && !!box.querySelector('[icon*="arrow" i],[icon*="down" i],[class*="dropdown" i],[class*="arrow" i],[class*="chevron" i]');})()
+                      ) kind='combobox';
                       else if(role==='checkbox'||type==='checkbox') kind='checkbox';
                       else if(editable==='true'||role==='textbox') kind='textarea';
                       else if(['email','tel','url','password','number','date','file'].includes(type)) kind=type;
