@@ -470,6 +470,10 @@ class FormFillMixin(FormEngineConstants):
                         # Country widget changed; rescan from the same top-to-bottom
                         # position before writing the subscriber number.
                         continue
+                    # The code before the number (phone._answer_dial_field_first).
+                    if field.kind == "tel" and not getattr(self, "_phone_country_ready", False):
+                        if self._answer_dial_field_first(fields):
+                            continue
                 except Exception as exc:
                     print(f"      ! phone-country prepass skipped: {type(exc).__name__}: {exc}")
 

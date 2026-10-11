@@ -487,10 +487,11 @@ class FormEngineConstants:
         const r=n.getRootNode?.();
         n=n.parentElement||(r&&r.host)||null;
         if(n && String(n.tagName||'').includes('-')
-           && (Array.isArray(n.value) || n.hasAttribute?.('value'))){host=n;break;}
+           && (Array.isArray(n.value) || n.hasAttribute?.('value')
+               || (typeof n.value==='string' && n.value))){host=n;break;}
       }
       if(!host) return [];
-      const ids=(Array.isArray(host.value)?host.value:[host.getAttribute('value')])
+      const ids=(Array.isArray(host.value)?host.value:[host.getAttribute('value')||host.value])
         .map(v=>clean(v)).filter(Boolean);
       if(!ids.length) return [];
       const nodes=[];

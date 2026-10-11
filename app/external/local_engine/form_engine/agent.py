@@ -211,6 +211,12 @@ class FieldAgentMixin(FormEngineConstants):
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_discover_live_options")
             opened = False
+            # ANOTHER QUESTION'S OPEN LIST COVERS THIS ONE. A forced click on
+            # Red Bull's "How did you hear about this job?" landed on the
+            # commute question's list still open above it, and its Yes/No
+            # became this question's options.
+            if target_meta.get("expanded") != "true":
+                self._safe_escape()
             try:
                 if target_meta.get("expanded") != "true":
                     target.click(force=True, timeout=1000)
@@ -242,23 +248,25 @@ class FieldAgentMixin(FormEngineConstants):
                 self._await_owned_popup_rows(target)
                 awaiting_input = getattr(self, "_last_popup_state", "") == "awaiting-input"
                 def read_rows() -> list[str]:
+                    # The popup this control OWNS first (dropdowns.py): it
+                    # resolves the list in the control's own root. The
+                    # page-level read below matched ids document-wide, and
+                    # Red Bull names every list "listbox" -- "How did you
+                    # hear about this job?" got the previous Yes/No.
+                    try:
+                        owned = [str(x).strip() for x in (self._own_popup_option_texts(target) or []) if str(x).strip()]
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_discover_live_options.own_popup")
+                        owned = []
+                    if owned:
+                        return owned
                     try:
                         rows = self._scope.evaluate(
                             deep_script(self._LIVE_ROWS_JS), target_meta,
                         ) or []
                     except Exception:
                         rows = []
-                    found = [str(x).strip() for x in rows if str(x).strip()]
-                    if found:
-                        return found
-                    # The popup this control owns or touches (dropdowns.py):
-                    # a UI5 popover lives in a static area the proximity
-                    # score above passes over for the arrow button itself.
-                    try:
-                        return [str(x).strip() for x in (self._own_popup_option_texts(target) or []) if str(x).strip()]
-                    except Exception as _obs_exc:  # noqa: BLE001
-                        obs.swallowed(_obs_exc, "_discover_live_options.own_popup")
-                        return []
+                    return [str(x).strip() for x in rows if str(x).strip()]
 
                 options = read_rows()
                 # THE ARROW, WHEN THE BOX DOES NOT OPEN. SuccessFactors' UI5

@@ -8,6 +8,7 @@ from __future__ import annotations
 from ..probe.vendor_frames import app_frames
 
 from .... import obs
+from ..probe.deep_dom import deep_script
 from ..country_names import turkiye_js
 from ..utils import find_option
 from ..probe import eval_deep
@@ -446,7 +447,7 @@ class PhoneNumberMixin(FormEngineConstants):
         requires Turkey/Türkiye/TR/+90 evidence on the selected country widget.
         """
         try:
-            return bool(target.evaluate(
+            return bool(target.evaluate(deep_script(
                 "node => {" + turkiye_js() + r"""
                   if(!node) return false;
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
@@ -486,7 +487,7 @@ class PhoneNumberMixin(FormEngineConstants):
                   // (Türkei) as a +90 prefix, and wrote 5301234566 without a
                   // country code to a German employer. A wrapper that holds
                   // another typed-in control belongs to more than this number.
-                  const foreignEntry=el=>[...(el.querySelectorAll?.(
+                  const foreignEntry=el=>[...(window.__EAA.deepQueryWithin(el,
                     'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=search]):not([type=button]):not([type=submit]),textarea'
                   )||[])].some(other=>other!==node
                     && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]')
@@ -498,15 +499,18 @@ class PhoneNumberMixin(FormEngineConstants):
                     // A part of the same number (area code, extension) is not foreign.
                     && !/phone|tel|mobil|handy|extension|\bext\b|vorwahl|durchwahl|area|prefix|dial|country|nummer|number/i.test(
                       [other.name,other.id,other.getAttribute('autocomplete'),other.getAttribute('aria-label'),other.getAttribute('placeholder')].filter(Boolean).join(' ')));
-                  let current=node.parentElement;
-                  for(let depth=0; current && depth<6; depth++,current=current.parentElement){
+                  const up=n=>{const r=n.getRootNode?.();return n.parentElement||(r&&r.nodeType===11?r.host:null);};
+                  // Composed climb: a cosmos-input's <input> sits in a shadow
+                  // root and its dial cosmos-select is the host's sibling.
+                  let current=up(node);
+                  for(let depth=0; current && depth<6; depth++,current=up(current)){
                     if(foreignEntry(current)) break;
-                    for(const sel of current.querySelectorAll?.('select')||[]){
+                    for(const sel of window.__EAA.deepQueryWithin(current,'select')||[]){
                       const opt=sel.options?.[sel.selectedIndex];
                       if(opt && selectedEvidence(opt)) return true;
                       if(selectedEvidence(sel)) return true;
                     }
-                    const controls=current.querySelectorAll?.(
+                    const controls=window.__EAA.deepQueryWithin(current,
                       'button,[role="button"],[role="combobox"],'
                       +'[aria-haspopup="listbox"],[class*="country" i],'
                       +'[class*="dial" i],[class*="flag" i],'
@@ -515,7 +519,7 @@ class PhoneNumberMixin(FormEngineConstants):
                     for(const el of controls){
                       if(selectedEvidence(el)) return true;
                     }
-                    const hidden=current.querySelectorAll?.(
+                    const hidden=window.__EAA.deepQueryWithin(current,
                       'input[type="hidden"][name*="country" i],'
                       +'input[type="hidden"][name*="dial" i],'
                       +'input[type="hidden"][name*="phone" i]'
@@ -566,7 +570,7 @@ class PhoneNumberMixin(FormEngineConstants):
                   return false;
                 }
                 """
-            ))
+            )))
         except Exception:
             return False
 
@@ -1000,6 +1004,35 @@ class PhoneNumberMixin(FormEngineConstants):
             if best_role != "number":
                 return best_role
         return "number"
+
+    def _answer_dial_field_first(self, fields=None) -> bool:
+        """Set the form's separate dial-code control to +90 before the number.
+
+        THE CODE BEFORE THE NUMBER. The legacy prepass cannot drive every
+        picker (Red Bull's cosmos-select): the number was then written as
+        "+905301234566" under +43, and the code chosen later left a doubled
+        prefix. The dial field is answered through the normal writer.
+        """
+        try:
+            fields = list(fields) if fields is not None else list(self.extract_fields())
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_dial_field_first.extract")
+            return False
+        dial = next((
+            other for other in fields
+            if other.kind in {"select", "combobox"}
+            and self._is_phone_dial_field_runtime(other)
+        ), None)
+        if dial is None:
+            return False
+        if self._dial_control_shows_turkey(dial):
+            return True
+        try:
+            self._fill_field_with_recovery(dial, "+90")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_answer_dial_field_first.write")
+            return False
+        return bool(self._dial_control_shows_turkey(dial))
 
     def _revalidate_phone_number_after(self, field: DetectedField) -> None:
         """Drop an accepted phone number the widget clobbered on country change."""
@@ -1742,7 +1775,7 @@ class PhoneNumberMixin(FormEngineConstants):
         by :meth:`_phone_country_verified_near_target`.
         """
         try:
-            return bool(target.evaluate(
+            return bool(target.evaluate(deep_script(
                 r"""
                 node => {
                   if(!node) return false;
@@ -1764,7 +1797,7 @@ class PhoneNumberMixin(FormEngineConstants):
                   // (Türkei) as a +90 prefix, and wrote 5301234566 without a
                   // country code to a German employer. A wrapper that holds
                   // another typed-in control belongs to more than this number.
-                  const foreignEntry=el=>[...(el.querySelectorAll?.(
+                  const foreignEntry=el=>[...(window.__EAA.deepQueryWithin(el,
                     'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=search]):not([type=button]):not([type=submit]),textarea'
                   )||[])].some(other=>other!==node
                     && !other.closest('[role="listbox"],[class*="dropdown" i],[class*="country" i],[class*="dial" i],[class*="flag" i]')
@@ -1776,10 +1809,13 @@ class PhoneNumberMixin(FormEngineConstants):
                     // A part of the same number (area code, extension) is not foreign.
                     && !/phone|tel|mobil|handy|extension|\bext\b|vorwahl|durchwahl|area|prefix|dial|country|nummer|number/i.test(
                       [other.name,other.id,other.getAttribute('autocomplete'),other.getAttribute('aria-label'),other.getAttribute('placeholder')].filter(Boolean).join(' ')));
-                  let current=node.parentElement;
-                  for(let depth=0;current&&depth<7;depth++,current=current.parentElement){
+                  const up=n=>{const r=n.getRootNode?.();return n.parentElement||(r&&r.nodeType===11?r.host:null);};
+                  // Composed climb: a cosmos-input's <input> sits in a shadow
+                  // root and its dial cosmos-select is the host's sibling.
+                  let current=up(node);
+                  for(let depth=0;current&&depth<7;depth++,current=up(current)){
                     if(foreignEntry(current)) break;
-                    const peers=[...current.querySelectorAll?.(selectors)||[]]
+                    const peers=[...window.__EAA.deepQueryWithin(current,selectors)||[]]
                       .filter(el=>el!==node && (visible(el)||el.tagName==='SELECT'));
                     for(const el of peers){
                       if(el.tagName==='SELECT'){
@@ -1813,7 +1849,7 @@ class PhoneNumberMixin(FormEngineConstants):
                   return false;
                 }
                 """
-            ))
+            )))
         except Exception:
             return False
 
