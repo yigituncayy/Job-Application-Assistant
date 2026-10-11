@@ -96,6 +96,29 @@ class DropdownMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_button_flag_shows_turkiye")
             return False
 
+    def _owned_row_hittable(self, target: Locator) -> bool:
+        """Does a click on this control's first list row reach that row?"""
+        return bool(eval_deep(
+            target,
+            r"""
+            (control) => {
+              const NS=window.__EAA;
+              const ids=[control.getAttribute('aria-controls'), control.getAttribute('aria-owns')]
+                .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean);
+              const root=control.getRootNode?.();
+              const list=ids.map(id=>(root && root.getElementById ? root.getElementById(id) : null)
+                || NS.deepQueryAll('[id="'+__eaaEsc(id)+'"]')[0]).find(Boolean);
+              if(!list) return false;
+              const row=NS.deepQueryWithin(list,'[role="option"],[role="menuitem"],li').find(el=>NS.visible(el,2,2));
+              if(!row) return false;
+              const r=row.getBoundingClientRect();
+              const hit=NS.hitAt(r.left+r.width/2, r.top+r.height/2);
+              return !!hit && (hit===row || NS.containsDeep(row, hit) || NS.containsDeep(list, hit));
+            }
+            """,
+            default=False,
+        ))
+
     def _open_own_dropdown_toggle(self, target: Locator) -> bool:
         """Click this control's own arrow button; True when one was clicked.
 
@@ -405,7 +428,8 @@ class DropdownMixin(FormEngineConstants):
                   || document.getElementById(id)
                   || window.__EAA.deepQueryAll('[id="' + __eaaEsc(id) + '"]')[0];
                 if (!list) { named=true; continue; }
-                const rows=list.querySelectorAll('[role="option"],[role="menuitem"],[role="treeitem"],[role="gridcell"],li');
+                // Slotted rows too (cosmos-select: <slot> inside the listbox).
+                const rows=window.__EAA.deepQueryWithin(list,'[role="option"],[role="menuitem"],[role="treeitem"],[role="gridcell"],li');
                 // Select2 names its rendered VALUE (<span id="...-container">)
                 // in aria-controls: not a list, never going to fill.
                 if (!rows.length && !list.matches('[role="listbox"],[role="menu"],[role="tree"],[role="grid"],ul,ol')) continue;
@@ -497,7 +521,12 @@ class DropdownMixin(FormEngineConstants):
                 || !!el.querySelector('[role="option"],[role="menuitem"],[role="treeitem"],li'));
               const namedIds=[control.getAttribute?.('aria-controls'), control.getAttribute?.('aria-owns')]
                 .filter(Boolean).flatMap(v=>String(v).split(/\s+/)).filter(Boolean);
-              const named=namedIds.map(id=>NS.deepQueryAll('#'+(window.__eaaEsc||CSS.escape)(id))[0]||null);
+              // An id is unique only within its own root: every Red Bull
+              // cosmos-select names "listbox", and the first one in the
+              // document answered for all of them.
+              const ownRoot=control.getRootNode?.();
+              const named=namedIds.map(id=>(ownRoot && ownRoot.getElementById ? ownRoot.getElementById(id) : null)
+                || NS.deepQueryAll('#'+(window.__eaaEsc||CSS.escape)(id))[0]||null);
               const owned=named.find(isList)||null;
               let root=owned;
               // A CONTROL THAT NAMES ITS LIST, WHOSE LIST IS NOT DRAWN, HAS NO
@@ -561,9 +590,7 @@ class DropdownMixin(FormEngineConstants):
               // The root itself is the list when it renders bare rows.
               const pool=spoken.length ? spoken
                 : Array.from(root.children||[]).filter(visible);
-              const nodes=pool.filter(
-                el=>!pool.some(other=>other!==el && el.contains(other))
-              );
+              const nodes=window.__EAA.innermost(pool);
               // A COUNTRY LIST IS 250 ROWS, AND EACH ROW IS THREE NODES
               // (the option, its value div, its flag image). The old caps --
               // 400 nodes, 120 texts -- cut the alphabet around K and S, so
@@ -650,9 +677,7 @@ class DropdownMixin(FormEngineConstants):
                   // same selectors and would win as the innermost node.
                   const speaking=matched.filter(el=>NS.rowText(el, 200));
                   const pool=speaking.length ? speaking : matched;
-                  const nodes=pool.filter(
-                    el=>!pool.some(other=>other!==el && el.contains(other))
-                  );
+                  const nodes=window.__EAA.innermost(pool);
                   const out=[];
                   for(const node of nodes){
                     const text=NS.rowText(node, 200);
@@ -676,14 +701,14 @@ class DropdownMixin(FormEngineConstants):
         "vanished from the DOM" and the run looped on Phone Number.
         """
         try:
-            open_list = bool(self.page.evaluate(r"""() => {
+            open_list = bool(self.page.evaluate(deep_script(r"""() => {
               const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
                 return r.width > 2 && r.height > 2 && s.display !== 'none' && s.visibility !== 'hidden'; };
-              const lists = [...document.querySelectorAll('[role="listbox"],[role="menu"],.select2-dropdown,.chosen-drop,.selectize-dropdown,.iti__country-list,.flatpickr-calendar.open,.air-datepicker.-active-,[class*="dropdown-menu" i],[class*="__menu" i],[class*="popover" i]')].filter(vis);
+              const lists = [...window.__EAA.deepQueryAll('[role="listbox"],[role="menu"],.select2-dropdown,.chosen-drop,.selectize-dropdown,.iti__country-list,.flatpickr-calendar.open,.air-datepicker.-active-,[class*="dropdown-menu" i],[class*="__menu" i],[class*="popover" i]')].filter(vis);
               if (lists.length) return true;
-              const exp = [...document.querySelectorAll('[aria-expanded="true"]')].filter(vis);
+              const exp = [...window.__EAA.deepQueryAll('[aria-expanded="true"]')].filter(vis);
               return exp.some(el => !el.closest('[role="dialog"],[aria-modal="true"],dialog') || el.matches('[role="combobox"],[aria-haspopup]'));
-            }"""))
+            }""")))
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_safe_escape.probe")
             open_list = False
@@ -800,9 +825,7 @@ class DropdownMixin(FormEngineConstants):
                   // innermost node it made every row unclickable.
                   const speaking=matched.filter(el=>NS.rowText(el, 200));
                   const pool=speaking.length ? speaking : matched;
-                  const nodes=pool.filter(
-                    el=>!pool.some(other=>other!==el && el.contains(other))
-                  );
+                  const nodes=window.__EAA.innermost(pool);
                   const w=norm(wanted);
                   const scored=nodes.map(el=>{
                     const t=norm(NS.rowText(el, 200));
@@ -1377,6 +1400,13 @@ class DropdownMixin(FormEngineConstants):
             and self._popup_expanded_state(target) == "true"
         )
         self._discovery_open_key = ""
+        # "Open" must still mean "a row can be clicked". Red Bull's cosmos
+        # list said aria-expanded="true" after something else took the focus,
+        # the row click landed on the control, and five more strategies ran
+        # (6.6 s) and left the list open over the next question.
+        if left_open and not self._owned_row_hittable(target):
+            self._safe_escape()
+            left_open = False
         if not left_open:
             try:
                 target.click(force=True, timeout=1200)

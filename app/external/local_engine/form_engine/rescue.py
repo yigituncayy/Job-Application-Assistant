@@ -429,6 +429,8 @@ class FieldRescueMixin(FormEngineConstants):
                         country_ok = bool(self._ensure_phone_country_selector())
                     except Exception:
                         country_ok = False
+                    if not country_ok and not getattr(self, "_phone_country_ready", False):
+                        country_ok = self._answer_dial_field_first()
                     if not country_ok and phone:
                         fill_value = f"+{phone_cc}{phone.lstrip('0')}"
                     elif country_ok:

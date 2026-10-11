@@ -359,7 +359,10 @@
   NS.rowText = (el, limit) => {
     if (!el) return '';
     const label = (el.getAttribute && el.getAttribute('aria-label')) || '';
-    return String(NS.inlineText(el, limit || 200) + ' ' + label)
+    const own = NS.inlineText(el, limit || 200);
+    // The label only adds what the text does not already say ("+93 +93").
+    const extra = label && !clean(own).toLowerCase().includes(clean(label).toLowerCase()) ? label : '';
+    return String(own + ' ' + extra)
       .replace(/\s+/g, ' ')
       .replace(/\s+([,;:.!?)\]])/g, '$1')
       .replace(/([(\[])\s+/g, '$1')
@@ -445,6 +448,24 @@
       try { if (root === host || root.contains(host)) return true; } catch (_) { return false; }
     }
     return false;
+  };
+
+  /** The nodes of `list` that hold no other node of `list`, across shadow
+   * roots. el.contains() stops at a shadow boundary, so a web-component row
+   * (cosmos-option) and the element inside its own shadow both survived and
+   * Red Bull's 242 dial codes read as 484 rows -- the cap ended before +90. */
+  NS.innermost = (list) => {
+    const members = new Set(list);
+    const covered = new Set();
+    for (const el of list) {
+      let node = el;
+      for (let depth = 0; node && depth < 40; depth++) {
+        const root = node.getRootNode ? node.getRootNode() : null;
+        node = node.parentElement || (root && root.nodeType === 11 ? root.host : null);
+        if (node && members.has(node)) covered.add(node);
+      }
+    }
+    return list.filter((el) => !covered.has(el));
   };
 
   /** What a click at (x, y) would reach, through open shadow roots. */
