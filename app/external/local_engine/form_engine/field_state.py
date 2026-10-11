@@ -556,6 +556,9 @@ class FieldStateMixin(FormEngineConstants):
                       ||(receipt.length>=4 && (actual.includes(receipt)||receipt.includes(actual)))
                     )) push(clickReceipt);
                   }
+                  // A web component keeps its answer as an option id
+                  // (_HOST_OPTION_VALUES_JS, constants.py).
+                  (""" + self._HOST_OPTION_VALUES_JS + r""")(node).forEach(push);
                   const multiple=Boolean(node.multiple)
                     ||node.getAttribute?.('aria-multiselectable')==='true'
                     ||selectedValues.length>1;
