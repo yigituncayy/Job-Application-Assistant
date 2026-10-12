@@ -242,6 +242,15 @@ def _near(probe: str, first: re.Pattern[str], second: re.Pattern[str]) -> str:
     return ""
 
 
+#: A required-field marker printed beside a label: after its asterisk, or
+#: standing right before the question's own first word.
+_UI_REQUIRED_MARK_RX = re.compile(
+    r"\*\s*\(?(?:required|mandatory|pflichtfeld|obligatoire|obligatorio|obbligatorio|verplicht|zorunlu)\)?"
+    r"|\b(?:required|mandatory|pflichtfeld|obligatoire)\b(?=\s+(?:do|does|did|are|is|have|has|can|could|will|would|what|which|please|haben|sind|avez|tiene)\b)",
+    re.I,
+)
+
+
 def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     """What this question asks about the applicant's standing, or None.
 
@@ -251,6 +260,11 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     (5 letters) borrowed a page-wide context holding "Arbeitserlaubnis (Visa)"
     and the address was refused as a permit claim.
     """
+    # THE FORM'S "REQUIRED" MARKER IS NOT A NEED. Teamtailor's label reads
+    # "Work permit* Required Do you currently have a valid work permit ...
+    # in Sweden?"; "required ... work permit" was read as PERMIT_NEEDED and
+    # the applicant claimed a Swedish permit he does not hold.
+    question = _UI_REQUIRED_MARK_RX.sub(" ", str(question or ""))
     probe = normalize_text(question)
     if context and not _NAMING_WORD_RX.search(probe):
         probe = normalize_text(f"{question} {context}")
