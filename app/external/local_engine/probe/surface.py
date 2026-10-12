@@ -25,7 +25,7 @@ _FORM_OPEN_JS = (
         .concat(controls.map(el => E.semantic(el)))
         .join(' ')
         .toLowerCase();
-      return /(first.?name|last.?name|given.?name|family.?name|e.?mail|phone|resume|curriculum|cover.?letter|work authorization|work authorisation|sponsor|education|experience|ad[ıi]n[ıi]z|soyad|e.?posta|telefon|özgeçmiş)/
+      return /(first.?name|last.?name|given.?name|fore.?name|family.?name|e.?mail|phone|resume|curriculum|cover.?letter|work authorization|work authorisation|sponsor|education|experience|ad[ıi]n[ıi]z|soyad|e.?posta|telefon|özgeçmiş)/
         .test(semantic);
     }
     """

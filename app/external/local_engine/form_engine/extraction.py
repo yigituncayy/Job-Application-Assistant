@@ -1396,7 +1396,7 @@ class FieldExtractionMixin(FormEngineConstants):
                   "first and last name", "first & last name", "first name and last name",
                   "first name and surname", "name and surname", "vor und nachname",
                   "nome e cognome", "nombre y apellido"), "Full Name"),
-                (("firstname", "first name", "givenname", "given name", "fname",
+                (("firstname", "first name", "givenname", "given name", "forename", "fore name", "fname",
                   "imie", "imię", "vorname", "prenom", "prénom"), "First Name"),
                 (("lastname", "last name", "surname", "familyname", "family name",
                   "lname", "nazwisko", "nachname", "achternaam", "cognome", "apellido"), "Last Name"),

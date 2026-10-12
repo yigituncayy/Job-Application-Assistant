@@ -42,7 +42,7 @@ class FieldRescueMixin(FormEngineConstants):
 
         key = normalize_text(matched_fact_key or canonical_question_key)
         aliases: dict[str, tuple[str, ...]] = {
-            "first_name": ("first name", "given name", "vorname", "voornaam"),
+            "first_name": ("first name", "given name", "forename", "vorname", "voornaam"),
             "last_name": ("last name", "surname", "family name", "nachname"),
             "country_citizenship": ("citizenship", "nationality", "country region of citizenship"),
             "country_residence": ("country of residence", "country region of residence", "residence country"),
@@ -328,7 +328,7 @@ class FieldRescueMixin(FormEngineConstants):
                     // name." matched "last name" here and this rescue wrote
                     // "Tuncay" over the full name after every field.
                     else if(/\b(first (and|&|\/) last name|first name (and|&|\/) (last name|surname)|name (and|&|\/) surname|vor ?und nachname|nome e cognome|nombre y apellidos?)\b/.test(hint)) semantic='full_name';
-                    else if(ac==='given-name' || /\b(first name|given name|firstname|givenname|imie|imię|vorname|voornaam|prenom)\b/.test(hint)) semantic='first_name';
+                    else if(ac==='given-name' || /\b(first name|given name|forenames?|firstname|givenname|imie|imię|vorname|voornaam|prenom)\b/.test(hint)) semantic='first_name';
                     else if(ac==='family-name' || /\b(last name|surname|family name|lastname|familyname|nazwisko|nachname|achternaam|cognome|apellido)\b/.test(hint)) semantic='last_name';
                     else if(ac==='name' || /\b(full name|fullname|applicant name|candidate name|imie i nazwisko|imię i nazwisko)\b/.test(hint)) semantic='full_name';
                     else if(ac==='address-level2' || /\b(city|town|miasto|stadt|ville|citta|ciudad)\b/.test(hint)) semantic='city';
