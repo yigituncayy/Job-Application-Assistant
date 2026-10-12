@@ -297,7 +297,7 @@ class AccountFlowManager:
                     el.name,el.id,el.placeholder,el.getAttribute('autocomplete'),
                     el.getAttribute('aria-label'),el.closest('label')?.innerText
                   ].filter(Boolean).join(' '));
-                  const first=controls.some(el=>/first.?name|given.?name|vorname|prenom|prénom/.test(hintOf(el)));
+                  const first=controls.some(el=>/first.?name|given.?name|fore.?names?|vorname|prenom|prénom/.test(hintOf(el)));
                   const last=controls.some(el=>/last.?name|family.?name|surname|nachname|nom de famille/.test(hintOf(el)));
                   const retype=controls.some(el=>/retype|repeat|confirm|again|verify/.test(hintOf(el)));
                   // autocomplete="new-password" is the page saying "choose a
@@ -737,7 +737,7 @@ class AccountFlowManager:
         )) or re.fullmatch(r"(?:your |the )?name(?: name)?", text.strip()):
             return "full_name"
         if any(token in text for token in (
-            "first name", "given name", "vorname", "prenom", "prénom",
+            "first name", "given name", "forename", "fore name", "vorname", "prenom", "prénom",
             "voornaam", "nombre", "primeiro nome", "imie", "imię",
         )) or text.strip() in {"ad", "adi", "adiniz", "nome"}:
             return "first_name"
@@ -1010,6 +1010,15 @@ class AccountFlowManager:
                     const ids=clean(el.getAttribute?.('aria-labelledby')).split(' ').filter(Boolean);
                     for(const x of ids){const n=document.getElementById(x);if(n)bits.push(n.innerText||n.textContent||'');}
                     bits.push(el.getAttribute?.('aria-label')||'',el.closest?.('label')?.innerText||'');
+                    // The box's own words decide; its container is read only
+                    // when it has none. CoreHR's terms box sits in a table
+                    // whose text mentions "notification" elsewhere, and the
+                    // required Terms & Conditions box was left as marketing.
+                    const own=norm(bits.filter(Boolean).join(' '));
+                    const row=el.closest?.('tr,li');
+                    const rowText=row && row.querySelectorAll('input,select,textarea').length<=2 ? norm(row.innerText||'') : '';
+                    if(own.length>=12) return own.slice(0,1800);
+                    if(rowText.length>=12) return rowText.slice(0,1800);
                     const wrap=el.closest?.('[data-automation-id*=field i],[class*=field i],fieldset,div,li,tr');
                     const local=wrap?.querySelector?.('label,legend,[data-automation-id*=label i],[class*=label i]');
                     bits.push(local?.innerText||local?.textContent||'',wrap?.innerText||'');

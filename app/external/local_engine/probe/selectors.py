@@ -29,14 +29,14 @@ ACTION_SELECTOR = (
 #: list box or a site search.  Kept as a JavaScript source fragment because it
 #: is evaluated inside the page against ``__EAA.semantic(el)``.
 STRONG_MARKER_RX = (
-    r"/first.?name|last.?name|given.?name|family.?name|sur.?name|e.?mail"
+    r"/first.?name|last.?name|given.?name|fore.?name|family.?name|sur.?name|e.?mail"
     r"|phone|mobile|resume|curriculum|(?:^|[^a-z])cv(?:[^a-z]|$)"
     r"|cover.?letter|linkedin/"
 )
 
 #: Weaker but still application-shaped semantics.
 MARKER_RX = (
-    r"/first.?name|last.?name|given.?name|family.?name|sur.?name|e.?mail"
+    r"/first.?name|last.?name|given.?name|fore.?name|family.?name|sur.?name|e.?mail"
     r"|phone|mobile|city|postal|zip|address|resume|curriculum"
     r"|(?:^|[^a-z])cv(?:[^a-z]|$)|cover.?letter|linkedin|nationality|country"
     r"|sponsor|authorization|authorisation|salary|current.?company"

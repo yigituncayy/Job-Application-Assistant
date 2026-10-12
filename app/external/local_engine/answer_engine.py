@@ -718,7 +718,7 @@ class AnswerEngine:
             return str(personal.get(german_name) or (" ".join(str(personal.get(k) or "") for k in ("first_name", "last_name")).strip() if german_name == "full_name" else "")) or None
 
         profile_aliases: tuple[tuple[tuple[str, ...], str], ...] = (
-            (("first name", "given name", "voornaam", "vorname", "prenom", "nome"), "first_name"),
+            (("first name", "given name", "forename", "voornaam", "vorname", "prenom", "nome"), "first_name"),
             (("last name", "surname", "family name", "achternaam", "nachname", "nom de famille", "cognome"), "last_name"),
             (("full name", "name and surname", "vollstandiger name", "vollständiger name"), "full_name"),
             (("email", "e-mail", "e mail adresse", "email adresse"), "email"),

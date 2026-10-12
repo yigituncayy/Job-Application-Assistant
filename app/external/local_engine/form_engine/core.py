@@ -746,7 +746,7 @@ class FormEngineCore(FormEngineConstants):
                             if (t==='file') score += 10;
                             if (t==='email' || /email/.test(hint)) score += 7;
                             if (t==='tel' || /phone|telephone|mobile/.test(hint)) score += 5;
-                            if (/first.?name|given.?name|last.?name|surname|family.?name/.test(hint)) score += 5;
+                            if (/first.?name|given.?name|fore.?name|last.?name|surname|family.?name/.test(hint)) score += 5;
                             if (/country|nationality|citizenship/.test(hint)) score += 4;
                           }
                           const buttons=[...document.querySelectorAll('button,input[type=submit],[role=button]')].filter(visible);
