@@ -223,6 +223,10 @@ def _classify_intent(
     # as unknown, a model picked TRY for a role in Dortmund. The rows decide.
     if options and _currency_code_list(options):
         return "SALARY_CURRENCY"
+    # Oracle's work preferences name it in two words: "Travel Domestically",
+    # "International Travel Frequency" (Yes/No and 25%..100%).
+    if options and re.search(r"(^|\s)travel(ling|ing)?(\s|$)", own) and len(own.split()) <= 5:
+        return "WILLING_TO_TRAVEL"
     # ROWS THAT ARE GENDERS MAKE A TOPICLESS QUESTION A GENDER QUESTION.
     # Capgemini's "How do you identify?" (Female / Male / Identity Not Listed /
     # I Prefer Not to Say) read UNKNOWN; the model left it empty although the

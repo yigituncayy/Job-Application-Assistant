@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 
 from .option_matching import (
+    no_option,
+    yes_option,
     _country_aliases,
     _country_text_value,
     _fact,
@@ -85,6 +87,15 @@ def resolve(
     ):
         if not options:
             return None
+        # "All Locations: Yes / No" (Oracle work preferences) asks whether any
+        # site will do; listing both rows ticked "No".
+        if len(options) == 2 and yes_option(options) and no_option(options):
+            return {
+                "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
+                "action": "select_option", "value": yes_option(options),
+                "confidence": 0.95, "grounding_keys": ["willing_to_relocate"],
+                "short_reason": "open to every location of the role",
+            }
         # THE JOB'S OWN CITY FIRST. Randstad (traffit) offers Hungary's 20
         # counties plus ".Budapest" and "Willing to relocate in Hungary" for
         # a Budapest role; the old rule took one county (Szabolcs) and could
