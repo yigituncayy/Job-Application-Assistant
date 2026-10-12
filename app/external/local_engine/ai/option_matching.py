@@ -1235,7 +1235,19 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
         "aylik", "aylık", "maandelijks", "per maand", "miesiecz", "miesięcz",
     )):
         return _monthly_from_annual(annual, currency), "monthly"
+    # NO PERIOD NAMED: THE MARKET'S OWN HABIT. Bosch Poland's "oczekiwania
+    # finansowe brutto (PLN)" got the annual 117000, which a Polish recruiter
+    # reads as a monthly demand ten times the market; Swedish forms the same
+    # with 430000 SEK. These markets quote pay per month.
+    if str(currency or "").upper() in _MONTHLY_NORM_CURRENCIES:
+        return _monthly_from_annual(annual, currency), "monthly"
     return int(annual), "annual"
+
+
+_MONTHLY_NORM_CURRENCIES = frozenset({
+    "PLN", "CZK", "HUF", "RON", "BGN", "RSD", "UAH", "TRY", "BAM", "MKD", "ALL",
+    "MDL", "GEL", "AZN", "BYN", "AMD", "RUB", "SEK", "DKK",
+})
 
 
 def _salary_option_ceiling(options: list[str]) -> int:
