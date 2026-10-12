@@ -201,19 +201,44 @@ def _header(message, name: str) -> str:
         return str(message.get(name, "") or "")
 
 
-def _code_in(text: str) -> str:
-    """The digits a human would type, or "" when the mail carries no code."""
+#: A code made of letters AND digits ("aB3dE5gH"): Greenhouse mails an
+#: 8-character one and asks for "the 8-character code"; the digit reader took
+#: a 4-digit number from the same mail and the application was not sent.
+_ALNUM_CODE_RX = re.compile(r"(?<![A-Za-z0-9])([A-Za-z0-9]{6,12})(?![A-Za-z0-9])")
+
+
+def _code_in(text: str, length: int = 0) -> str:
+    """The code a human would type, or "" when the mail carries no code.
+
+    ``length`` is what the page asked for ("enter the 8-character code");
+    when known, only a code of that length is taken.
+    """
     lowered = text.casefold()
+
+    def near_words(start: int, end: int) -> bool:
+        window = lowered[max(0, start - 120):min(len(text), end + 120)]
+        return any(word in window for word in _CODE_WORDS)
+
+    alnum = [
+        m for m in _ALNUM_CODE_RX.finditer(text)
+        if re.search(r"[0-9]", m.group(1)) and re.search(r"[A-Za-z]", m.group(1))
+        and near_words(*m.span(1))
+    ]
+    if length:
+        for match in [*_CODE_RX.finditer(text), *alnum]:
+            if len(match.group(1)) == length and near_words(*match.span(1)):
+                return match.group(1)
     best = ""
     for match in _CODE_RX.finditer(text):
         start, end = match.span(1)
-        window = lowered[max(0, start - 120):min(len(text), end + 120)]
-        if any(word in window for word in _CODE_WORDS):
+        if near_words(start, end):
             # A 6-digit code is the overwhelming norm; prefer it over a 4-digit
             # number that happened to sit beside the word "code".
             if len(match.group(1)) == 6:
                 return match.group(1)
             best = best or match.group(1)
+    if alnum and (not best or len(best) < 6):
+        return alnum[0].group(1)
     return best
 
 
@@ -496,6 +521,7 @@ def fetch_verification_code(
     poll_seconds: float = 6.0,
     stop: Callable[[], bool] | None = None,
     fresh_after: float = 0.0,
+    length: int = 0,
 ) -> str:
     """Wait for a code addressed to this applicant from one of ``senders``.
 
@@ -512,7 +538,7 @@ def fetch_verification_code(
             subject = _header(message, "Subject")
             haystack = f"{_header(message, 'From')} {subject}".casefold()
             body = _text_of(message)
-            code = _code_in(f"{subject} {body}")
+            code = _code_in(f"{subject} {body}", length)
             if not code:
                 return ""
             if not wanted or any(word in haystack for word in wanted):
@@ -545,7 +571,7 @@ def fetch_verification_code(
             fresh_after=fresh_after,
         )
     if code:
-        print(f"      -> e-posta doğrulama kodu alındı ({len(code)} hane)")
+        print(f"      -> e-posta doğrulama kodu alındı ({len(code)} karakter)")
         obs.event("account.email_code_found", digits=len(code))
         return code
     if stop is None or not stop():
