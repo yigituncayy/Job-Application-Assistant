@@ -458,8 +458,17 @@ class RepeatRowsMixin(FormEngineConstants):
             target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
             if not target.count():
                 return []
+            # A button-like select (Hibob) cannot be filled: its click opens
+            # the list with the list's own search box focused, and the query
+            # goes there. Only a typing box is cleared first.
+            typing = bool(target.evaluate(
+                "el => el.matches('input,textarea,[contenteditable=\"true\"]')"
+            ))
             target.click(timeout=2_000)
-            target.fill("", timeout=1_500)
+            if typing:
+                target.fill("", timeout=1_500)
+            else:
+                self.page.wait_for_timeout(300)
             self.page.keyboard.type(query, delay=40)
             rows: list[str] = []
             stem = normalize_text(query)[:3]
@@ -469,7 +478,11 @@ class RepeatRowsMixin(FormEngineConstants):
                 # The unfiltered list paints first; wait for the search.
                 if rows and all(stem in normalize_text(r) for r in rows):
                     break
-            target.fill("", timeout=1_500)
+            if typing:
+                target.fill("", timeout=1_500)
+            else:
+                for _ in range(len(query)):
+                    self.page.keyboard.press("Backspace")
             self.page.keyboard.press("Escape")
             return rows
         except Exception as _obs_exc:  # noqa: BLE001
@@ -777,8 +790,14 @@ _EDITOR_JS = r"""
   let box = el.parentElement;
   for (let depth = 0; box && depth < 14; depth += 1, box = box.parentElement) {
     const controls = [...box.querySelectorAll('[data-eaa-field]')];
-    if (controls.length < 3) continue;
-    if (box === document.body || box.matches('form,main')) return null;
+    // A language row is two boxes: the language and its level (Hibob).
+    const pairNames = controls.length === 2 ? controls.map(labelOf) : [];
+    const languagePair = pairNames.some(t => /^(language|sprache|idioma|langue|taal|lingua|jezyk|dil)\b/.test(t))
+      && pairNames.some(t => /(proficien|level|niveau|nivel|livello|seviye|kenntnis|fluency|beherrschung)/.test(t));
+    if (controls.length < 3 && !languagePair) continue;
+    // Hibob mounts each row editor as its own small <form>; the application
+    // form itself is larger, and the identity rule below stops it anyway.
+    if (box === document.body || box.matches('main') || (box.matches('form') && controls.length > 12)) return null;
     // A personal-details block is not a history editor.
     const said = controls.map(labelOf).join(' | ');
     // History words count only in a control's NAME. A question's text is

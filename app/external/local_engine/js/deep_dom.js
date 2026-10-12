@@ -750,4 +750,58 @@
       : clean(NS.deepTextOf(el, 200));
     return (text || el.tagName.toLowerCase()).slice(0, 90);
   };
+
+  /* A LIST LABELLED LIKE ITS CONTROL IS THAT CONTROL'S LIST.
+   *
+   * Hibob's select is div[role=button][aria-haspopup] named by its <label>;
+   * the list it opens is a role=tree in a body-level overlay with
+   * aria-labelledby pointing at the SAME label, and no aria-controls on the
+   * control. Every reader resolves a control's list through
+   * aria-controls/aria-owns and found nothing ("seçenekler=[]"). When such a
+   * list appears, the control gets the aria-controls the site left out, so
+   * all of them read the right list. Installed once per document. */
+  NS.adoptLabelledList = (list) => {
+    if (!list || !list.getAttribute) return false;
+    const ids = String(list.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+    let adopted = false;
+    for (const id of ids) {
+      const label = document.getElementById(id);
+      const controls = [];
+      try {
+        controls.push(...document.querySelectorAll(`[aria-labelledby~="${CSS.escape(id)}"]`));
+      } catch (_) { /* odd id */ }
+      if (label && label.tagName === 'LABEL' && label.htmlFor) {
+        const target = document.getElementById(label.htmlFor);
+        if (target) controls.push(target);
+      }
+      for (const control of controls) {
+        if (control === list || list.contains(control) || control.contains(list)) continue;
+        if (!control.matches('[aria-haspopup],[role="combobox"],[role="button"],button,input')) continue;
+        if (control.getAttribute('aria-controls') || control.getAttribute('aria-owns')) continue;
+        if (!list.id) list.id = `eaa-list-${Math.random().toString(36).slice(2, 9)}`;
+        control.setAttribute('aria-controls', list.id);
+        control.setAttribute('data-eaa-adopted-list', '1');
+        adopted = true;
+      }
+    }
+    return adopted;
+  };
+  if (!window.__eaaListAdopter && window.MutationObserver && document.documentElement) {
+    window.__eaaListAdopter = true;
+    const LISTS = '[role="listbox"][aria-labelledby],[role="tree"][aria-labelledby],'
+      + '[role="menu"][aria-labelledby],[role="grid"][aria-labelledby]';
+    const scan = (node) => {
+      if (!node || node.nodeType !== 1) return;
+      if (node.matches(LISTS)) NS.adoptLabelledList(node);
+      for (const list of node.querySelectorAll(LISTS)) NS.adoptLabelledList(list);
+    };
+    try {
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) scan(node);
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true });
+      scan(document.documentElement);
+    } catch (_) { /* best effort */ }
+  }
 })();

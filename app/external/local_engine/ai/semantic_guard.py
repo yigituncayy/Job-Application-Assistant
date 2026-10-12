@@ -19,6 +19,12 @@ def is_boolean_intent(intent: str) -> bool:
     return str(intent or "") in _BOOL_INTENTS
 
 
+_SEARCHABLE_LIST_INTENTS = {
+    "SALARY_CURRENCY", "RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY",
+    "PHONE_COUNTRY_CODE", "LANGUAGE_NAME",
+}
+
+
 def semantic_compatible(intent: str, answer: str, options: list[str] | None = None) -> bool:
     """Reject cross-domain answers before they ever reach a browser control."""
     value = str(answer or "").strip()
@@ -35,7 +41,13 @@ def semantic_compatible(intent: str, answer: str, options: list[str] | None = No
         # and the field fell through to a model, which ticked one box. Each
         # part is checked separately.
         parts = [part.strip() for part in value.split("||") if part.strip()]
-        if not parts or any(find_option(part, options) is None for part in parts):
+        # A LONG LIST SHOWS ITS FIRST ROWS ONLY. A currency code or a country
+        # missing from 14 painted rows (Hibob's dollars, no EUR) is searched
+        # for by the writer; only a closed domain answer may skip the check.
+        searchable = (
+            len(options) >= 10 and intent in _SEARCHABLE_LIST_INTENTS and len(parts) == 1
+        )
+        if not parts or (not searchable and any(find_option(part, options) is None for part in parts)):
             # A structured option action must cite currently visible options.
             # The caller may still type raw text for a true autocomplete when
             # no options were observable, but not when a concrete set exists.
