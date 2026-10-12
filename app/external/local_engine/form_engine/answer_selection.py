@@ -755,8 +755,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         # holds only where one is on the form: Workday's Canadian "Voluntary
         # Disclosures" has none, and its sex/gender rows were left blank
         # beside a race row the policy answered.
+        # ...unless the applicant has recorded his survey answers: then the
+        # consent box is ticked by policy (policy_demographics) and the survey
+        # is answered (user, 2026-10-12: "diversity sorularını yapamıyor").
+        recorded_survey = any(
+            str((dict(getattr(engine, "profile_data", {}) or {}).get("personal") or {}).get(key) or "").strip()
+            for key in ("race", "sexual_orientation", "gender_identity")
+        )
         if (
             profile_answer
+            and not recorded_survey
             and not field.required
             and protected_semantic in {"gender", "sex"}
             and re.search(

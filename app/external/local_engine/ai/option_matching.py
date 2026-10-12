@@ -486,7 +486,7 @@ def yes_option(options: list[str]) -> str | None:
         # Greek and Bulgarian forms had no yes/no at all here.
         "Áno", "Igen", "Kyllä", "Kylla", "Jah", "Taip", "Jā", "Ja tack",
         "Ναι", "Да", "Так",
-        "I agree", "Agree", "I consent", "Accept", "Allow", "Opt in",
+        "I agree", "Agree", "I consent", "Consent", "I give consent", "Accept", "Allow", "Opt in",
         "Yes, I agree", "Akkoord", "Ik ga akkoord", "Zustimmen",
         "Souhlasím", "Súhlasím", "Zgadzam się", "Sunt de acord",
     ))

@@ -34,6 +34,8 @@ def _stated_answer_plan(intent, question, facts, applicant, options, *, reason):
             "short_reason": reason,
         }
     choice = _match_any(options, _stated_spellings(stated))
+    if choice:
+        choice = _narrowest_group_row(stated, options, facts, applicant) or choice
     if not choice:
         # Some forms reduce the whole section to Yes / No / decline. The
         # recorded answer opens with the word that answers it -- or, as
@@ -53,6 +55,30 @@ def _stated_answer_plan(intent, question, facts, applicant, options, *, reason):
         "confidence": 0.99, "grounding_keys": [key],
         "short_reason": reason,
     }
+
+
+def _narrowest_group_row(stated, options, facts, applicant):
+    """A broad recorded group over a list of its national sub-groups.
+
+    The record says "White"; the UK list offers "White - English, Welsh,
+    Scottish, Northern Irish or British", "White - Irish", ... and "White -
+    Any other White background". The first row was taken, a British identity
+    for a Turkish applicant. A row naming his own nationality wins, then the
+    group's "any other" row.
+    """
+    said = normalize_text(stated)
+    if not said:
+        return None
+    rows = [o for o in options if re.match(rf"{re.escape(said)}\b", normalize_text(o))]
+    if len(rows) < 2:
+        return None
+    nationality = normalize_text(str(_fact(facts, applicant, "nationality", "citizenship") or "turkish"))
+    own = {nationality, "turkish", "turkey", "turkiye", "turk"} if nationality.startswith("turk") else {nationality}
+    for row in rows:
+        words = set(normalize_text(row).split())
+        if words & own:
+            return row
+    return next((row for row in rows if re.search(r"\b(any other|other)\b", normalize_text(row))), None)
 
 
 def _polar_sentence_option(options, *, wanted: bool):
@@ -96,7 +122,7 @@ _CONSENT_WORDS = re.compile(
     r"acconsento|consiento|autorizo|consentement|onay\w*)\b"
 )
 _PROCESSING_WORDS = re.compile(
-    r"\b(collect\w*|process\w*|use|store|record|hold|verarbeit\w*|erheb\w*|"
+    r"\b(collect\w*|process\w*|use|using|store|storing|record|hold|provid\w*|shar\w*|verarbeit\w*|erheb\w*|"
     r"verwerk\w*|trattamento|tratamiento|traitement|isle\w*)\b"
 )
 
@@ -115,11 +141,31 @@ def _sensitive_data_consent_plan(intent, question, facts, applicant, options):
     can take his answer. Where he has not, No.
     """
     q = normalize_text(question)
-    if not (options and _CONSENT_WORDS.search(q) and _PROCESSING_WORDS.search(q)):
-        return None
-    if not (yes_option(options) and no_option(options)):
+    if not (_CONSENT_WORDS.search(q) and _PROCESSING_WORDS.search(q)):
         return None
     stated = _explicit_sensitive_answer(question, facts, applicant, None)
+    # "...my responses to the demographic data surveys above" names no single
+    # attribute: it covers the survey, and the applicant recorded his answers.
+    if not stated and re.search(
+        r"demographic|diversity|survey|self[\s-]*identif|equal\s+opportunit|\beeo", q
+    ):
+        for key in ("gender", "race", "ethnicity", "sexual_orientation", "gender_identity"):
+            if str(_fact(facts, applicant, key) or "").strip():
+                stated = ("Yes", key)
+                break
+    # A lone tick box is the same consent (PlayStation: "By checking this
+    # box, I consent to ... collecting ... my diversity data").
+    if not options:
+        return {
+            "status": "planned", "intent": intent,
+            "action": "check" if stated else "uncheck",
+            "value": "Yes" if stated else "No", "confidence": 0.99,
+            "grounding_keys": [stated[1]] if stated else [],
+            "short_reason": "consent to process an attribute the applicant has recorded"
+            if stated else "no recorded attribute; processing consent withheld",
+        }
+    if not (yes_option(options) and no_option(options)) or yes_option(options) == no_option(options):
+        return None
     choice = yes_option(options) if stated else no_option(options)
     return {
         "status": "planned", "intent": intent, "action": "select_option",
