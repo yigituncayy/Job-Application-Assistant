@@ -96,7 +96,8 @@ class SmartRecruitersAdapter(GenericAdapter):
         self._mute_policy_link()
         self._prefill_from_resume()
         self._settle_history_drafts()
-        self._drop_duplicate_education()
+        # No education card is deleted here any more (user, 2026-10-12): the
+        # "exact duplicate" removal left Bosch's Education section empty.
         self._answer_city()
         self._seal_history_cards()
 
@@ -379,89 +380,6 @@ class SmartRecruitersAdapter(GenericAdapter):
     # ------------------------------------------------------------------ #
     # what the parser leaves behind
     # ------------------------------------------------------------------ #
-
-    _EDUCATION_CARDS = r"""
-        () => {
-          const NS = window.__EAA;
-          const out = [];
-          for (const section of NS.deepQueryAll('oc-education')) {
-            for (const button of NS.deepQueryWithin(section, 'button')) {
-              const said = (button.getAttribute('aria-label') || NS.actionText(button) || '').trim();
-              const m = /^delete education\s+(.*)$/i.exec(said);
-              if (m) out.push(m[1].replace(/\s+/g, ' ').trim().toLowerCase());
-            }
-          }
-          return out;
-        }
-    """
-
-    _DELETE_EDUCATION = r"""
-        (arg) => {
-          const NS = window.__EAA;
-          let seen = 0;
-          for (const section of NS.deepQueryAll('oc-education')) {
-            for (const button of NS.deepQueryWithin(section, 'button')) {
-              const said = (button.getAttribute('aria-label') || NS.actionText(button) || '').trim();
-              const m = /^delete education\s+(.*)$/i.exec(said);
-              if (!m) continue;
-              if (m[1].replace(/\s+/g, ' ').trim().toLowerCase() !== arg.label) continue;
-              if (seen++ < arg.keep) continue;
-              button.scrollIntoView({ block: 'center' });
-              button.click();
-              return true;
-            }
-          }
-          return false;
-        }
-    """
-
-    def _drop_duplicate_education(self) -> None:
-        """Delete a card the parser wrote twice.
-
-        SmartRecruiters read one degree out of the CV and produced two
-        identical Education entries for it -- same school, same subject, same
-        years. Submitting both states the qualification twice. Only an EXACT
-        repeat is removed, matched on the card's own label; two real degrees
-        from the same university differ in subject or years and are left alone.
-        """
-        labels = self._education_labels()
-        duplicates = {label for label in labels if labels.count(label) > 1 and label}
-        for label in duplicates:
-            for _ in range(labels.count(label) - 1):
-                if not self._delete_education_card(label):
-                    break
-                self.page.wait_for_timeout(600)
-                if not self._confirm_dialog():
-                    # The modal is still up and it covers the form: every
-                    # later click on the page would time out against it.
-                    print("      [SMARTRECRUITERS] silme onayı bulunamadı; pencere kapatılıyor")
-                    self._dismiss_dialog()
-                    break
-                self.page.wait_for_timeout(700)
-                print(f"      [SMARTRECRUITERS] tekrarlanan eğitim kaydı silindi: {label[:60]}")
-                obs.event("smartrecruiters.duplicate_education_removed", label=label[:80])
-                self.mark_progress()
-            if duplicates:
-                try:
-                    self.form._invalidate_dom_generation("smartrecruiters duplicate education")
-                except Exception as _obs_exc:  # noqa: BLE001
-                    obs.swallowed(_obs_exc, "_drop_duplicate_education.invalidate")
-
-    def _education_labels(self) -> list[str]:
-        try:
-            return [str(item) for item in (eval_deep(self.page, self._EDUCATION_CARDS, default=[]) or [])]
-        except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_education_labels")
-            return []
-
-    def _delete_education_card(self, label: str) -> bool:
-        try:
-            return bool(eval_deep(
-                self.page, self._DELETE_EDUCATION, {"label": label, "keep": 1}, default=False,
-            ))
-        except Exception as _obs_exc:  # noqa: BLE001
-            obs.swallowed(_obs_exc, "_delete_education_card")
-            return False
 
     _DIALOG_BUTTON = r"""
         (arg) => {
