@@ -443,6 +443,26 @@ class RepeatRowsMixin(FormEngineConstants):
         key = "company" if kind == "work_experience" else "school"
         return normalize_text(str(record.get(key) or ""))
 
+    @classmethod
+    def _record_shown(cls, kind: str, record: Any, text: str) -> bool:
+        """Is this record already a card in ``text`` (normalized page text)?
+
+        A compact card shows the title alone: Oracle's narrow timeline tile
+        reads "Cyber Security & Network Intern" without "Fabrikam", and the
+        company test called the row missing, so it was added again.
+        """
+        name = cls._record_name(kind, record)
+        if name and name in text:
+            return True
+        if kind == "language" or not isinstance(record, dict):
+            return False
+        keys = ("job_title", "title") if kind == "work_experience" else ("major", "field", "degree")
+        for key in keys:
+            value = normalize_text(str(record.get(key) or ""))
+            if len(value) >= 8 and value in text:
+                return True
+        return False
+
     def _editor_kind(self, field: DetectedField) -> str:
         """work_experience / education / language for a control in a history
         row or editor, else "" -- read from the page, not the classifier."""
@@ -630,7 +650,7 @@ class RepeatRowsMixin(FormEngineConstants):
                 row = next(
                     (i for i, record in enumerate(records)
                      if i not in used and self._record_name(kind, record)
-                     and self._record_name(kind, record) not in outside),
+                     and not self._record_shown(kind, record, outside)),
                     len(records),
                 )
                 if row < len(records) and not observe_only:
