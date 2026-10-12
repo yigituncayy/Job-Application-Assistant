@@ -166,9 +166,15 @@ class FieldRescueMixin(FormEngineConstants):
                       .some(b=>signInRx.test(norm(b.innerText||b.value||b.getAttribute('aria-label')||'')));
                     return (/newsletter|subscribe|job alert|marketing|promotional|sign in|log in|member login/.test(text) || signsIn) && !strong;
                   };
+                  // A PICKER'S SEARCH BOX IS NOT A TEXT FIELD. Selectize/select2/
+                  // choices empty their typing box once a row is chosen; typed
+                  // into here, "Istanbul" wiped Kinguin's chosen City row.
+                  const pickerSearchBox=el=>!!el.closest?.('.selectize-control,.select2-container,.choices,[class*="select2-"]')
+                    || el.getAttribute?.('role')==='combobox'
+                    || /^(list|both)$/.test(el.getAttribute?.('aria-autocomplete')||'');
                   const controls=[...applicationRoot.querySelectorAll(
                     'input:not([type="hidden"]):not([type="file"]):not([type="password"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]),textarea'
-                  )].filter(el=>visible(el)&&!excludedRegion(el));
+                  )].filter(el=>visible(el)&&!excludedRegion(el)&&!pickerSearchBox(el));
 
                   const controlCount=root=>{
                     if(!root?.querySelectorAll) return 0;
@@ -641,9 +647,15 @@ class FieldRescueMixin(FormEngineConstants):
                   document.querySelectorAll('[data-eaa-profile-rescue]').forEach(
                     el=>el.removeAttribute('data-eaa-profile-rescue')
                   );
+                  // A PICKER'S SEARCH BOX IS NOT A TEXT FIELD. Selectize/select2/
+                  // choices empty their typing box once a row is chosen; typed
+                  // into here, "Istanbul" wiped Kinguin's chosen City row.
+                  const pickerSearchBox=el=>!!el.closest?.('.selectize-control,.select2-container,.choices,[class*="select2-"]')
+                    || el.getAttribute?.('role')==='combobox'
+                    || /^(list|both)$/.test(el.getAttribute?.('aria-autocomplete')||'');
                   const controls=[...applicationRoot.querySelectorAll(
                     'input:not([type="hidden"]):not([type="file"]):not([type="password"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]),textarea'
-                  )].filter(el=>visible(el)&&!excludedRegion(el));
+                  )].filter(el=>visible(el)&&!excludedRegion(el)&&!pickerSearchBox(el));
                   const out=[];
                   const used=new Set();
                   for(const el of controls){
