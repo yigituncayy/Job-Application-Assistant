@@ -1030,26 +1030,48 @@ class RepeatableSectionMixin(FormEngineConstants):
 
         # Required history section not instantiated yet -> reveal it.
         reveal_patterns = []
-        work_required = any(token in body for token in (
-            "additional work history is required", "employment history",
+        # A section HEADING is not a requirement. Oracle titles its block
+        # "Education History"; with the degree already saved under it, this
+        # pressed "Add education" on every step and the same Anadolu row was
+        # entered again and again (Nokia). The heading counts only while none
+        # of the applicant's own employers / schools is on the page yet.
+        profile = dict(getattr(self, "profile_data", {}) or {})
+
+        def _names(kind: str, key: str) -> list[str]:
+            return [
+                normalize_text(str(row.get(key) or ""))
+                for row in list(profile.get(kind) or [])
+                if isinstance(row, dict) and str(row.get(key) or "").strip()
+            ]
+
+        def _section_needed(messages: tuple[str, ...], heading: str, names: list[str]) -> bool:
+            if any(token in body for token in messages):
+                return True
+            return heading in body and not any(name and name in body for name in names)
+
+        work_required = _section_needed((
+            "additional work history is required",
             "work experience is required", "employment experience is required",
             "please add work experience", "please add employment",
-        ))
-        education_required = any(token in body for token in (
-            "additional education history is required", "education history",
+        ), "employment history", _names("work_experience", "company"))
+        education_required = _section_needed((
+            "additional education history is required",
             "education is required", "please add education",
-        ))
-        if work_required:
-            reveal_patterns.append(re.compile(
+        ), "education history", _names("education", "school"))
+        # One card per profile record at most: a site that never echoes the
+        # saved name must not get an endless row of identical cards.
+        reveals = self._repeatable_expand_attempts
+        if work_required and int(reveals.get("reveal_work", 0) or 0) < max(1, len(_names("work_experience", "company"))):
+            reveal_patterns.append(("reveal_work", re.compile(
                 r"^(?:\+\s*)?add(?: another)? (?:work experience|work history|employment|employment history|experience)$",
                 re.I,
-            ))
-        if education_required:
-            reveal_patterns.append(re.compile(
+            )))
+        if education_required and int(reveals.get("reveal_education", 0) or 0) < max(1, len(_names("education", "school"))):
+            reveal_patterns.append(("reveal_education", re.compile(
                 r"^(?:\+\s*)?add(?: another)? (?:education|education history|school|degree)$",
                 re.I,
-            ))
-        for rx in reveal_patterns:
+            )))
+        for reveal_key, rx in reveal_patterns:
             try:
                 loc = self.page.get_by_role("button", name=rx)
                 for i in range(min(loc.count(), 6)):
@@ -1057,6 +1079,7 @@ class RepeatableSectionMixin(FormEngineConstants):
                     btn = loc.nth(i)
                     if btn.is_visible() and btn.is_enabled():
                         btn.click()
+                        reveals[reveal_key] = int(reveals.get(reveal_key, 0) or 0) + 1
                         self.page.wait_for_timeout(450)
                         return True
             except Exception:
