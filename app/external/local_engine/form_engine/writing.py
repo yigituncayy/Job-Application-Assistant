@@ -249,9 +249,11 @@ class FieldWriterMixin(FormEngineConstants):
             return
         # SEVERAL ANSWERS, ONE CHIP EACH (multi_select.py). Routed by the
         # control's shape before any single-choice path can clear its chips.
+        # "A||B" is several answers whatever the markup says: typed whole
+        # into Hibob's Skills it became one chip "Microsoft 365||Active...".
         if (
             field.kind in {"select", "combobox"}
-            and self._is_multi_select(target, field)
+            and ("||" in str(answer) or self._is_multi_select(target, field))
             and not self._is_phone_dial_field_runtime(field)
         ):
             self._fill_multi_select(target, field, answer)

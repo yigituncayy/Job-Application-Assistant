@@ -980,11 +980,30 @@ class RepeatableSectionMixin(FormEngineConstants):
                     continue
                 editor_open = True
                 try:
-                    nearby = normalize_text(btn.evaluate("el => (el.closest('section,fieldset,.form-group,.card,[class*=history],[class*=experience]') || el.parentElement)?.innerText || ''"))
+                    # The editor is the nearest box around Save that holds its
+                    # fields; Hibob's Save sits in a footer reading "Cancel Save".
+                    nearby = normalize_text(btn.evaluate(
+                        "el => { const n0 = el.closest('section,fieldset,.form-group,.card,[class*=history],[class*=experience]');"
+                        " if (n0) return n0.innerText || '';"
+                        " for (let n = el.parentElement, d = 0; n && d < 8; d++, n = n.parentElement) {"
+                        "  if (n.querySelectorAll('input:not([type=hidden]),select,textarea,[role=combobox],[aria-haspopup]').length >= 2) return n.innerText || ''; }"
+                        " return el.parentElement ? el.parentElement.innerText || '' : ''; }"
+                    ))
                 except Exception:
                     nearby = ""
-                if any(x in nearby for x in ("employment history", "work history", "education history", "title", "company name", "school", "degree")):
-                    unresolved = [f for f in self.extract_fields() if f.required and not f.answered and abs(f.top - float(btn.bounding_box()["y"] if btn.bounding_box() else 0)) < 900]
+                if any(x in nearby for x in (
+                    "employment history", "work history", "education history", "title", "company",
+                    "school", "degree", "field of study", "institution", "employer",
+                    "language", "proficiency",
+                )):
+                    # A row the engine answered is resolved whatever the box's
+                    # own flag says: Hibob's unticked "Is current" is required.
+                    unresolved = [
+                        f for f in self.extract_fields()
+                        if f.required and not f.answered
+                        and not self._operation_already_accepted(f)
+                        and abs(f.top - float(btn.bounding_box()["y"] if btn.bounding_box() else 0)) < 900
+                    ]
                     if unresolved:
                         continue
                     btn.click()
