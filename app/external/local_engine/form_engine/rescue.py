@@ -1263,6 +1263,11 @@ class FieldRescueMixin(FormEngineConstants):
         never = (
             r"(submit|apply|save|send|delete|remove|sign\s*out|log\s*out|cancel"
             r"|withdraw|collapse|back|previous|gonder|kaydet|sil|iptal|geri"
+            # The advert is not a section of the form. HR-ON's "+ Show job
+            # posting" poured the job text into every field's context and
+            # the applicant's Mobile read as an employer phone (Dalux).
+            r"|(?:job|position|vacancy|role)\s*(?:posting|description|details|advert|ad)\b"
+            r"|stillingsopslag|stellenanzeige|stellenbeschreibung|offre d.emploi|ilan\w*"
             r"|(?<![\w])(?:" + add_entry_alternation() + r")(?![\w]))"
         )
         try:
