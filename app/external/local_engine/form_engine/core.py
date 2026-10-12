@@ -749,7 +749,19 @@ class FormEngineCore(FormEngineConstants):
                             if (/first.?name|given.?name|last.?name|surname|family.?name/.test(hint)) score += 5;
                             if (/country|nationality|citizenship/.test(hint)) score += 4;
                           }
-                          if ([...document.querySelectorAll('button,input[type=submit]')].filter(visible).length) score += 2;
+                          const buttons=[...document.querySelectorAll('button,input[type=submit],[role=button]')].filter(visible);
+                          if (buttons.length) score += 2;
+                          // A mailing-list signup is not an application (Dalux:
+                          // HubSpot's Email/First/Last/Country/consent + "Sign up"
+                          // out-scored the HR-ON form beside it). Its only way
+                          // out is a subscribe button and it takes no password,
+                          // no file and no free text.
+                          const label=el=>String(el.innerText||el.value||el.getAttribute('aria-label')||'').trim().toLowerCase();
+                          const subscribe=/^(?:sign ?up|subscribe|join(?: our)? (?:newsletter|mailing list)|abonn\\w*|tilmeld\\w*|inscri\\w*|abonnieren|registrer dig)\\b/;
+                          const kinds=new Set(controls.map(el=>(el.type||'').toLowerCase()));
+                          if (buttons.length && buttons.every(el=>subscribe.test(label(el)))
+                              && !kinds.has('password') && !kinds.has('file')
+                              && !controls.some(el=>el.tagName==='TEXTAREA')) score=Math.floor(score/4);
                           return score;
                         }
                         """
@@ -759,6 +771,8 @@ class FormEngineCore(FormEngineConstants):
                 continue
             if scope is self.page:
                 score += 1
+            else:
+                score += 10 * self._child_upload_frames(scope, frames)
             if score > best_score:
                 best = scope
                 best_score = score
@@ -766,6 +780,27 @@ class FormEngineCore(FormEngineConstants):
         # scores low now and must be allowed to win on the next look.
         self._scope_choice = (choice_key, best) if choice_key is not None and best_score >= 8 else None
         return best
+
+    @staticmethod
+    def _child_upload_frames(scope: Any, frames: list[Any]) -> int:
+        """Upload widgets framed INSIDE this frame are its file fields.
+
+        HR-ON renders every CV/letter slot as its own attachment.upload.php
+        child frame, so the application frame itself holds no file input
+        and scored like any five-field form.
+        """
+        count = 0
+        try:
+            children = [c for c in scope.child_frames if c in frames]
+        except Exception:  # noqa: BLE001
+            return 0
+        for child in children[:6]:
+            try:
+                if child.evaluate("() => !!document.querySelector('input[type=file]')"):
+                    count += 1
+            except Exception:  # noqa: BLE001
+                continue
+        return min(count, 2)
 
     @property
     def scope(self) -> Scope:

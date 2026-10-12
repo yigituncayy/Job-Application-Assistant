@@ -1030,17 +1030,33 @@ class FileUploadMixin(FormEngineConstants):
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_upload_through_frame_inputs.set")
                 continue
-            # Evidence, not hope: the page names the attached file.
-            stem = normalize_text(Path(name).stem)[:20]
+            # Evidence, not hope: the page names the attached file. HR-ON
+            # names it in the frame that HOLDS the upload frame, not in the
+            # top document, and strips the separators ("YigitTuncayCV.pdf"):
+            # both uploads were attached while this waited 16 s each.
+            compact = lambda value: re.sub(r"[^a-z0-9]", "", normalize_text(value))
+            stem = compact(Path(name).stem)[:20]
+            holders = [self.page.main_frame]
+            try:
+                parent = frame.parent_frame
+                if parent is not None and parent is not self.page.main_frame:
+                    holders.insert(0, parent)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_upload_through_frame_inputs.parent")
             seen = False
             for _ in range(40):
                 self.page.wait_for_timeout(400)
-                try:
-                    body = normalize_text(self.page.locator("body").inner_text(timeout=2_000))
-                except Exception:  # noqa: BLE001
-                    body = ""
-                if stem and stem in body:
-                    seen = True
+                for holder in holders:
+                    try:
+                        # textContent: the receipt can sit on a later, hidden
+                        # step of the same form (HR-ON's "Application and CV").
+                        body = compact(holder.evaluate("() => document.body ? document.body.textContent : ''"))
+                    except Exception:  # noqa: BLE001
+                        body = ""
+                    if stem and stem in body:
+                        seen = True
+                        break
+                if seen:
                     break
             if not seen:
                 print(f"      ! [DOCUMENTS-FIRST] iframe upload not confirmed: {host_text[:50]}")
