@@ -53,6 +53,11 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         return "PROFILE_LINKEDIN_URL"
     if k == "url" and "linkedin" in own:
         return "PROFILE_LINKEDIN_URL"
+    # A URL BOX TAKES A URL. Oracle's "Link 1" (type=url, "Enter Link 1 in the
+    # format http://example.com") inherited a neighbouring opt-in's context,
+    # read as FUTURE_OPPORTUNITIES_CONSENT and got "Yes".
+    if k == "url":
+        return "PROFILE_WEBSITE"
     # THE NAME BOXES ARE NOT ONLY ENGLISH. AFAS InSite (Neele-Vat) asks
     # "Roepnaam" and got UNKNOWN, so the applicant's own given name reached no
     # policy and was left to a rescue pass. The pairs below are the words a
