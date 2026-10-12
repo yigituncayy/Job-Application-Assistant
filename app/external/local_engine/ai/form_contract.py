@@ -390,9 +390,21 @@ def strip_stock_lines(answer: str) -> str:
     return " ".join(kept) if kept else text
 
 
+_TECHNICAL_MOVE_RX = re.compile(
+    r"\b(?:mov(?:e|ed|es|ing)|migrat\w*|transfer\w*)\s+(?:(?:the|your|our|their|a|an|on-?prem\w*|"
+    r"production|legacy|critical|business)\s+){0,3}(?:workloads?|services?|data|applications?|apps?|"
+    r"systems?|servers?|infrastructure|databases?|files?|mailbox\w*|vms?|virtual machines?|sites?|"
+    r"tenants?|environments?|storage|backups?)\b",
+    re.I,
+)
+
+
 def _asks_about_the_move(question: str, location: str = "") -> bool:
     """Does the question itself ask about location, moving or the right to work?"""
-    text = str(question or "")
+    # Moving WORKLOADS is a migration, not the applicant moving: "moving
+    # workloads from on-premises to the cloud" got "I live in Istanbul and
+    # will relocate to Stockholm" appended to a technical answer.
+    text = _TECHNICAL_MOVE_RX.sub(" ", str(question or ""))
     if _MOVE_QUESTION_RX.search(text):
         return True
     # "Why Germany?" / "Why Munich?" names the place without any keyword.
