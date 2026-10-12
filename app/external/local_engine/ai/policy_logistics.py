@@ -1,6 +1,8 @@
 """Deterministic logistics answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+import re
+
 from .option_matching import (
     _fact,
     no_option,
@@ -115,7 +117,24 @@ def resolve(
                     "short_reason": "weekend availability profile fact"}
 
     if intent == "WILLING_TO_TRAVEL":
+        # HOW MUCH, NOT WHETHER. Oracle's "Domestic Travel Frequency" offers
+        # 25% / 50% / 75% / 100%; the model chose 100% for one and 25% for
+        # the other. A willing applicant states a middle share: the second
+        # step of the scale, never all his time on the road.
+        shares = []
+        for option in options or []:
+            m = re.fullmatch(r"\s*(?:up to\s*)?(\d{1,3})\s*%?\s*(?:of (?:the )?time)?\s*", str(option), re.I)
+            if m and 0 < int(m.group(1)) <= 100:
+                shares.append((int(m.group(1)), option))
+        if len(shares) >= 2 and _fact(facts, applicant, "willing_to_travel") is not False:
+            shares.sort()
+            pick = shares[1][1] if len(shares) >= 3 else shares[0][1]
+            return {"status": "planned", "intent": intent, "action": "select_option", "value": pick,
+                    "confidence": 0.95, "grounding_keys": ["willing_to_travel"],
+                    "short_reason": "willing to travel; a moderate share of time"}
         value = _fact(facts, applicant, "willing_to_travel")
+        if value is None and options and yes_option(options) and no_option(options):
+            value = True
         if value is not None and options:
             choice = yes_option(options) if bool(value) else no_option(options)
             if choice:
