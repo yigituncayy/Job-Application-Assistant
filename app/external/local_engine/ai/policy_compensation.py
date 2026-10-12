@@ -11,6 +11,7 @@ from app.country_pay import published_band as _published_band
 from app.country_pay import currency_in_question as _currency_in_question
 from app.country_pay import round_for_period as _round_for_period
 from .option_matching import (
+    _fact,
     _match_any,
     _role_country_hint,
     _salary_option_ceiling,
@@ -50,6 +51,26 @@ def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    # NO CURRENT JOB, NO CURRENT SALARY. Sony's "What is your current
+    # salary?" got 2900 from an old remembered answer; the profile holds no
+    # is_current work record, so the true figure is 0.
+    if intent == "CURRENT_SALARY" and _fact(facts, applicant, "currently_employed") is False:
+        if options:
+            neutral = _match_any(options, (
+                "0", "None", "Not currently employed", "Not employed", "Unemployed",
+                "N/A", "Not applicable",
+            ))
+            if not neutral:
+                return None
+            return {"status": "planned", "intent": intent, "action": "select_option",
+                    "value": neutral, "confidence": 0.995,
+                    "grounding_keys": ["currently_employed"],
+                    "short_reason": "no current employment record"}
+        return {"status": "planned", "intent": intent, "action": "fill_number",
+                "value": "0", "confidence": 0.995,
+                "grounding_keys": ["currently_employed"],
+                "short_reason": "no current employment record"}
+
     if intent == "SALARY_EXPECTATION":
         # Salary country belongs to the advertised role, never to applicant
         # address/citizenship text that may be present in a broad form context.
@@ -139,9 +160,19 @@ def resolve(
         currency_requested = any(token in q for token in (
             "currency", "currency code", "and currency", "including currency",
         ))
+        # A PARAGRAPH BOX GETS A SENTENCE'S WORTH OF FIGURE. Pacera's
+        # "What are your compensation expectations?" received a bare
+        # "430000": no currency, no period, read as a typo in Sweden.
+        formatted = f"{amount} {currency}"
+        if str(kind or "").casefold() == "textarea":
+            currency_requested = True
+            per = {"annual": "per year", "monthly": "per month", "hourly": "per hour"}.get(period, "")
+            formatted = f"{amount:,} {currency} gross {per}".strip() if per else f"{amount:,} {currency}"
+            if period == "annual":
+                formatted += f" (about {_monthly_from_annual(amount, currency):,} {currency} per month)"
         return {
             "status":"planned", "intent":intent, "action":"fill_number",
-            "value":str(amount), "formatted_value":f"{amount} {currency}",
+            "value":str(amount), "formatted_value":formatted,
             "currency_requested":currency_requested,
             "confidence":0.985,
             "grounding_keys":[f"low_salary_policy.{country or 'europe_default'}"],
