@@ -80,7 +80,10 @@ def semantic_compatible(intent: str, answer: str, options: list[str] | None = No
         if norm in country_like:
             return False
 
-    if intent in _COUNTRY_INTENTS and norm in {"yes", "no", "true", "false", "evet", "hayir", "hayır"}:
+    # A place question whose own rows are Yes / No ("All Locations", Oracle)
+    # is answered Yes or No; elsewhere a bare yes is never a place.
+    yes_no_rows = {normalize_text(o) for o in options} >= {"yes", "no"} if options else False
+    if intent in _COUNTRY_INTENTS and norm in {"yes", "no", "true", "false", "evet", "hayir", "hayır"} and not yes_no_rows:
         return False
 
     if intent in _COUNTRY_INTENTS:
