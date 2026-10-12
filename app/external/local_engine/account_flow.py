@@ -2005,7 +2005,18 @@ class AccountFlowManager:
 
         before_url = str(self.page.url or "")
         safe_click(login, timeout=5_000)
-        self.page.wait_for_timeout(750)
+        # A login is a server round trip: SuccessFactors took ~2 s, and the
+        # fixed 750 ms read the still-open dialog as a failed sign-in.
+        for _ in range(16):
+            self.page.wait_for_timeout(500)
+            try:
+                if str(self.page.url or "") != before_url or not self._login_form_visible():
+                    break
+                if any(marker in self._text() for marker in self.AUTH_FAILURE_MARKERS):
+                    break
+            except Exception as _obs_exc:  # noqa: BLE001 - mid-navigation
+                obs.swallowed(_obs_exc, "_login_with_stored.wait")
+                break
 
         post = self._text()
         if any(marker in post for marker in self.AUTH_FAILURE_MARKERS):

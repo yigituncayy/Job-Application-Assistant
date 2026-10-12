@@ -177,28 +177,43 @@ class FileUploadMixin(FormEngineConstants):
         if not stems:
             return False
         try:
-            marked = False
-            # The preview mounts a moment after the file lands.
-            for _ in range(wait_rounds):
-                marked = self._mark_upload_confirm(stems)
-                if marked:
-                    break
-                self.page.wait_for_timeout(250)
-            if not marked:
-                return False
-            return self._press_upload_confirm()
+            for _stage in range(3):
+                marked = ""
+                # The preview mounts a moment after the file lands.
+                for _ in range(wait_rounds):
+                    marked = self._mark_upload_confirm(stems)
+                    if marked:
+                        break
+                    self.page.wait_for_timeout(250)
+                if not marked:
+                    return False
+                if marked != "upload":
+                    return self._press_upload_confirm()
+                # The dialog's own Upload takes the file and stays open; its
+                # closing confirm (Attach) comes next.
+                button = self.page.locator('[data-eaa-upload-confirm="1"]').first
+                button.click(timeout=2_000)
+                button.evaluate("el => el.removeAttribute('data-eaa-upload-confirm')")
+                print("      [UPLOAD-DIALOG] dosya pencereye yüklendi")
+                self.page.wait_for_timeout(1_500)
+                wait_rounds = max(wait_rounds, 8)
+            return False
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_finish_upload_dialog")
             return False
 
-    def _mark_upload_confirm(self, stems: list[str]) -> bool:
-        return bool(eval_deep(self.page, r"""(stems) => {
+    def _mark_upload_confirm(self, stems: list[str]) -> str:
+        """"upload" / "final" for the button marked, "" when none is."""
+        return str(eval_deep(self.page, r"""(stems) => {
               const ns=window.__EAA, root=ns.surface();
               if(!root) return false;
               const compact=v=>String(v||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
               const text=compact(root.innerText||root.textContent);
               const shows=stems.some(s=>s && text.includes(s));
-              if(!shows) return false;
+              // A chosen file the dialog has not taken yet (SuccessFactors
+              // "Documents": Choose File -> Upload -> Attach).
+              const pending=ns.deepQueryWithin(root,'input[type=file]').some(el=>el.files && el.files.length);
+              if(!shows && !pending) return false;
               const typing=ns.deepQueryWithin(root,'input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=radio]),textarea,select,[role=combobox]')
                 .filter(el=>ns.visible(el));
               if(typing.length) return false;
@@ -206,10 +221,19 @@ class FileUploadMixin(FormEngineConstants):
               const buttons=ns.deepQueryWithin(root,'button,[role="button"],input[type="button"],input[type="submit"]')
                 .filter(el=>ns.visible(el) && !el.disabled
                   && confirm.test(String(el.innerText||el.value||el.getAttribute('aria-label')||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').trim()));
-              if(buttons.length!==1) return false;
-              buttons[0].setAttribute('data-eaa-upload-confirm','1');
-              return true;
-            }""", stems, default=False))
+              const label=el=>String(el.innerText||el.value||el.getAttribute('aria-label')||'').trim();
+              const uploadRx=/^(?:upload|hochladen|subir|yukle|yükle|téléverser|caricare|uploaden)$/i;
+              const upload=buttons.find(el=>uploadRx.test(label(el)));
+              let pick=null, step='final';
+              if(pending && upload && !shows){ pick=upload; step='upload'; }
+              else {
+                const rest=buttons.filter(el=>el!==upload);
+                pick = rest.length===1 ? rest[0] : (buttons.length===1 ? buttons[0] : null);
+              }
+              if(!pick) return false;
+              pick.setAttribute('data-eaa-upload-confirm','1');
+              return step;
+            }""", stems, default=False) or "")
 
     def _press_upload_confirm(self) -> bool:
         try:
@@ -666,6 +690,12 @@ class FileUploadMixin(FormEngineConstants):
                     if(el.matches('input,select,textarea,label')) continue;
                     const own=named(el);
                     if(own.length>160) continue;
+                    // A control that DELETES or DOWNLOADS a document is never
+                    // an upload: SuccessFactors names it "Delete document X.pdf
+                    // Opens a dialog", "opens a dialog" read as the upload verb,
+                    // and the saved cover letter's delete confirmation sat over
+                    // the whole form.
+                    if(/(^|\s)(delete|remove|download|view|preview|l(o|ö)schen|entfernen|herunterladen|supprimer|t(e|é)l(e|é)charger le|eliminar|descargar|rimuovi|elimina|scarica|verwijder|downloaden|sil|kald(ı|i)r|indir)(\s|$)/i.test(own)) continue;
                     // A named control says what it does. "+ Add Another Link"
                     // under the CV card is not the CV's trigger; SuccessFactors'
                     // "+" is named "Upload a Resume" through aria-labelledby.
