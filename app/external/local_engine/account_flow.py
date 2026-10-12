@@ -1416,6 +1416,19 @@ class AccountFlowManager:
     def _verification_step_visible(self) -> bool:
         return bool(self._verification_inputs())
 
+    def _expected_code_length(self) -> int:
+        """The length the page asks for: "enter the 8-character code"."""
+        try:
+            match = re.search(
+                r"\b(\d{1,2})[- ]?(?:character|char|digit|stellig\w*|haneli|caract\w*|cifre|cijfer\w*)",
+                self._text(),
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_expected_code_length")
+            return 0
+        n = int(match.group(1)) if match else 0
+        return n if 4 <= n <= 12 else 0
+
     def _code_senders(self) -> list[str]:
         host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
         parts = [piece for piece in host.split(".") if piece not in {"www", "portal", "com", "org", "net", "io"}]
@@ -1442,6 +1455,7 @@ class AccountFlowManager:
             return False
         code = code or fetch_verification_code(
             self._code_senders(), since=since, timeout_seconds=timeout_seconds,
+            length=self._expected_code_length(),
         )
         if not code:
             return False
@@ -1455,6 +1469,15 @@ class AccountFlowManager:
                 # One box per digit: type through the keyboard so the widget's
                 # own focus-advance logic runs, exactly as a person's would.
                 self.page.keyboard.type(code, delay=60)
+                # Greenhouse's 8 boxes stopped advancing after the fourth: the
+                # rest of the code went nowhere. Each box then gets its own
+                # character.
+                typed = "".join(str(box.input_value() or "")[:1] for box in boxes[: len(code)])
+                if typed != code:
+                    for box, char in zip(boxes, code):
+                        box.click()
+                        box.fill("")
+                        box.type(char, delay=40)
             else:
                 boxes[0].fill(code)
         except Exception as exc:  # noqa: BLE001
@@ -1582,12 +1605,12 @@ class AccountFlowManager:
             try:
                 code = fetch_verification_code(
                     self._code_senders(), since=self._code_since(since), timeout_seconds=timeout_seconds,
-                    stop=self._mail_wait_stop,
+                    stop=self._mail_wait_stop, length=self._expected_code_length(),
                 )
                 if not code and self._verification_step_visible() and self._resend_code_once():
                     code = fetch_verification_code(
                         self._code_senders(), since=time.time() - 30, timeout_seconds=timeout_seconds,
-                        stop=self._mail_wait_stop,
+                        stop=self._mail_wait_stop, length=self._expected_code_length(),
                     )
             finally:
                 self._waiting_for_code = False
@@ -1652,10 +1675,12 @@ class AccountFlowManager:
         since = self._verification_since()
         if self._verification_step_visible():
             senders = self._code_senders()
+            length = self._expected_code_length()
 
             def fetch_code(stop: Callable[[], bool]) -> str:
                 return fetch_verification_code(
                     senders, since=self._code_since(since), timeout_seconds=3_600, stop=stop,
+                    length=length,
                 )
 
             return MailboxWatch(fetch_code, lambda code: self._clear_verification_step(since, code=code))
