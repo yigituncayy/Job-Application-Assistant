@@ -608,7 +608,15 @@
               };
 
               const selectToggleCarrier = new Map();
+              const popupSelectLabel = new Map();
               const labelFor = (node, container) => {
+                // Its label was found when it was recognised; the nearest text
+                // can be a neighbour's error ("Error Phone is required" named
+                // Hibob's salary currency Phone Number and +90 was sought).
+                if (popupSelectLabel.has(node)) {
+                  const said = usableLabelText(labelOwnText(popupSelectLabel.get(node)));
+                  if (said) return said;
+                }
                 if (node.getAttribute?.('data-eaa-select-toggle') === '1') {
                   const carrier = selectToggleCarrier.get(node);
                   const own = carrier?.id
@@ -2263,8 +2271,46 @@
                 }
               }
 
+              // A POPUP BUTTON WITH ITS OWN FORM LABEL IS A SELECT. Hibob's
+              // b-single-select is div[role=button][aria-haspopup=true] named
+              // by <label for=its id>: Preferred Location, the salary currency
+              // and every Language/Proficiency row were never fields, and the
+              // form stopped on "Both fields are required". A site menu has no
+              // <label>; that is what keeps navigation out.
+              for (const btn of document.querySelectorAll(
+                '[role="button"][aria-haspopup]:not([aria-haspopup="listbox"]):not([aria-haspopup="false"]), button[aria-haspopup]:not([aria-haspopup="listbox"]):not([aria-haspopup="false"])'
+              )) {
+                if (btn.getAttribute('data-eaa-select-toggle') === '1' || !visible(btn)) continue;
+                if (btn.querySelector('input:not([type="hidden"]),textarea,select')) continue;
+                const ownId = btn.getAttribute('id') || '';
+                let named = null;
+                if (ownId) {
+                  named = [...document.querySelectorAll('label[for]')].find(l => l.getAttribute('for') === ownId) || null;
+                }
+                if (!named) {
+                  named = (btn.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+                    .map(x => document.getElementById(x)).find(n => n && n.tagName === 'LABEL') || null;
+                }
+                // Its label may belong to the composite it sits in: Hibob's
+                // salary currency is the second half of "Desired salary",
+                // beside the amount box, with a dangling aria-labelledby.
+                if (!named) {
+                  for (let box = btn.parentElement, d = 0; box && d < 5; d += 1, box = box.parentElement) {
+                    const typing = [...box.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),textarea')]
+                      .filter(visible);
+                    const popups = [...box.querySelectorAll('[aria-haspopup]')].filter(visible);
+                    if (typing.length > 1 || popups.length > 1) break;
+                    const own = box.querySelector('label');
+                    if (own && clean(own.textContent) && typing.length === 1) { named = own; break; }
+                  }
+                }
+                if (!named || !clean(named.textContent)) continue;
+                btn.setAttribute('data-eaa-popup-select', '1');
+                popupSelectLabel.set(btn, named);
+              }
+
               for (const node of document.querySelectorAll(
-                'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], [contenteditable="true"], [role="textbox"], [data-eaa-listbox-trigger="1"], [data-eaa-select-toggle="1"]'
+                'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], [contenteditable="true"], [role="textbox"], [data-eaa-listbox-trigger="1"], [data-eaa-select-toggle="1"], [data-eaa-popup-select="1"]'
               )) {
                 if (node.tagName === 'SELECT' && [...selectToggleCarrier.values()].includes(node)) continue;
                 if (handledControls.has(node)) continue;
@@ -2324,7 +2370,8 @@
                 }
                 const role = norm(node.getAttribute('role'));
                 const hasListbox = norm(node.getAttribute('aria-haspopup')) === 'listbox'
-                  || node.getAttribute('data-eaa-select-toggle') === '1';
+                  || node.getAttribute('data-eaa-select-toggle') === '1'
+                  || node.getAttribute('data-eaa-popup-select') === '1';
                 if (['hidden','submit','button','radio','image','reset'].includes(type) && role !== 'combobox' && !hasListbox) continue;
                 // THE SITE'S JOB SEARCH IS NOT A QUESTION.
                 // SuccessFactors career sites keep "Search by Keyword" /

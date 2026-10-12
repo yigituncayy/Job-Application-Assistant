@@ -295,9 +295,13 @@ class FieldStateMixin(FormEngineConstants):
                   }else if(type==='file'){
                     value=clean(node.files?.[0]?.name||'');
                   }else{
+                    // A div[role=button][aria-haspopup] select (Hibob) shows its
+                    // choice as its own text, exactly like a <button>.
+                    const buttonLike = tag==='button'
+                      || (role==='button' && /^(true|listbox|menu|tree|dialog|grid)$/.test(node.getAttribute?.('aria-haspopup')||''));
                     const listLike = role==='combobox'
                       || node.getAttribute?.('aria-haspopup')==='listbox'
-                      || tag==='button';
+                      || buttonLike;
                     // V99: same opaque-value rule as selectedValueFor(). A
                     // Workday <button value=GUID>Turkiye</button> must read as
                     // "Turkiye", otherwise the value we just committed cannot
@@ -306,7 +310,7 @@ class FieldStateMixin(FormEngineConstants):
                     const opaqueValue=/^[0-9a-f]{16,}$/i.test(rawValue)
                       || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawValue);
                     const displayText=clean(node.innerText||node.textContent||'');
-                    const preferDisplay=(tag==='button'||opaqueValue)&&displayText;
+                    const preferDisplay=(buttonLike||opaqueValue)&&displayText;
                     value=clean(
                       (preferDisplay ? displayText : '')
                       || node.value
@@ -593,7 +597,7 @@ class FieldStateMixin(FormEngineConstants):
                   const committed=tag==='select' || type==='radio' || type==='checkbox'
                     ||selectedValues.length>0 || Boolean(explicitValue)
                     ||closedTypeahead
-                    ||(tag==='button' && clean(node.innerText||node.textContent||''));
+                    ||((tag==='button' || (role==='button' && /^(true|listbox|menu|tree|dialog|grid)$/.test(node.getAttribute?.('aria-haspopup')||''))) && clean(node.innerText||node.textContent||''));
 
                   let nativeValid=true;
                   try { nativeValid=node.checkValidity(); } catch (_) {}
@@ -809,6 +813,15 @@ class FieldStateMixin(FormEngineConstants):
             return False
         if not state_matches(state):
             return False
+        # AN UNTICKED "No" IS NOT INVALID BECAUSE THE BROWSER SAYS SO. Hibob's
+        # "Is current" is <input type=checkbox required> that the site itself
+        # reports valid unticked; native valueMissing failed every "No" and
+        # stopped the work-history row.
+        if (
+            field.kind == "checkbox" and checkbox_intent(expected) is False
+            and not bool(state.get("ariaInvalid"))
+        ):
+            return True
 
         # Custom select/combobox widgets often keep aria-invalid=true until a
         # blur/close event even after the correct option is visibly selected.

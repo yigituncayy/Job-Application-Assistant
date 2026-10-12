@@ -1228,6 +1228,9 @@ def _currency_code_list(options) -> bool:
         # Manatal's rows read "TRYTurkish Lira": the code span touches the name.
         and (
             any(code in _ISO_CURRENCIES for code in _re.findall(r"(?<![A-Za-z])[A-Z]{3}(?![a-z])", row))
+            # Hibob writes "COP $", "CLP $", "CVE": a bare code, a symbol at
+            # most. Most of those codes are outside the set above.
+            or _re.fullmatch(r"[A-Z]{3}(?:\s+[^\w\s]{1,4})?", row)
             # ...and its painted list shows only the name ("Euro", "US Dollar").
             or _CURRENCY_NAME_RX.search(row)
         )

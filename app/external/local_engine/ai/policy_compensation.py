@@ -168,6 +168,10 @@ def resolve(
             if not choice and currency in _CURRENCY_NAMES:
                 # A painted list that shows only names ("US Dollar").
                 choice = _match_any(options, (_CURRENCY_NAMES[currency],))
+            if not choice and len(options) >= 10:
+                # A long list shows its first rows only (Hibob: 14 dollar
+                # currencies, no EUR); the writer searches it for the code.
+                choice = currency
             if not choice:
                 return None
             return {
