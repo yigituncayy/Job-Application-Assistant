@@ -223,6 +223,14 @@ def _classify_intent(
     # as unknown, a model picked TRY for a role in Dortmund. The rows decide.
     if options and _currency_code_list(options):
         return "SALARY_CURRENCY"
+    # ROWS THAT ARE GENDERS MAKE A TOPICLESS QUESTION A GENDER QUESTION.
+    # Capgemini's "How do you identify?" (Female / Male / Identity Not Listed /
+    # I Prefer Not to Say) read UNKNOWN; the model left it empty although the
+    # profile records the answer.
+    if options and not re.search(r"\b(sex assigned|same as|birth)\b", own):
+        rows = {_text(str(x)) for x in options}
+        if rows & {"male", "man", "erkek", "mann", "homme"} and rows & {"female", "woman", "kadin", "frau", "femme"}:
+            return "VOLUNTARY_DEMOGRAPHICS"
     if own.strip(" :*.-") in {
         "pay type", "salary type", "pay period", "salary period", "pay basis",
         "salary basis", "gehaltsart", "lohnart", "zeitraum",
