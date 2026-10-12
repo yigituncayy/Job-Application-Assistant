@@ -115,16 +115,16 @@ TEXT_CASCADE_ROLES: tuple[str, ...] = (
 #: ``fast`` sinks to where it belongs.
 PROFESSIONAL_TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_HEAVY,         # Groq gpt-oss-120b
+    ROLE_GEMINI_LITE,   # Google -- 2-5 s on prose (2026-10-12)
     ROLE_MISTRAL,       # Mistral (key-gated)
-    ROLE_NVIDIA,        # NVIDIA
-    ROLE_SAMBANOVA,     # SambaNova (key-gated)
-    ROLE_OPENROUTER,    # OpenRouter -- the long-context free pool
     ROLE_FAST,          # Groq qwen3.8-27b
+    ROLE_NVIDIA,        # NVIDIA -- 7-33 s on prose; behind the quick routes
+    ROLE_SAMBANOVA,     # SambaNova (key-gated)
+    ROLE_GROQ_SMALL,    # Groq gpt-oss-20b
     ROLE_GITHUB,        # GitHub Models (key-gated)
     ROLE_GEMINI,        # Google
-    ROLE_GROQ_SMALL,    # Groq gpt-oss-20b
     ROLE_ZAI,           # Z.ai (key-gated)
-    ROLE_GEMINI_LITE,   # Google
+    ROLE_OPENROUTER,    # OpenRouter -- NVIDIA's model, 13-26 s on prose
     ROLE_QWEN,          # Alibaba (key-gated)
     ROLE_CLOUDFLARE,    # Cloudflare -- late here on purpose: a paragraph is
                         # where an 8B is most outclassed
