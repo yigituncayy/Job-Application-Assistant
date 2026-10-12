@@ -180,6 +180,8 @@ class FormEngineCore(FormEngineConstants):
         # on an LLM/provider being available.
         self.profile_data: dict[str, Any] = {}
         self._repeatable_expand_attempts: dict[str, int] = {}
+        #: (page, kind) -> history records an editor box on that page took.
+        self._editor_records_used: dict[tuple[str, str], set[int]] = {}
         self._repeatable_completed: set[str] = set()
         # V92 keeps one live field map for the current DOM generation. Open
         # ShadowRoot discovery is expensive on SmartRecruiters; rebuilding the

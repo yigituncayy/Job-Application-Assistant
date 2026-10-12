@@ -613,11 +613,32 @@ class RepeatRowsMixin(FormEngineConstants):
             cards = getattr(self, "_saved_card_texts", None)
             if callable(cards):
                 outside += " " + normalize_text(" ".join(cards(field)))
-            row = next(
-                (i for i, record in enumerate(records)
-                 if self._record_name(kind, record) and self._record_name(kind, record) not in outside),
-                len(records),
+            # THE EDITOR REMEMBERS ITS RECORD. Oracle keeps the saved cards
+            # inside the editor's own box, so "the first record not shown"
+            # was NORTHWIND for every new editor: three identical NORTHWIND rows. A
+            # box is stamped with the record it took; a new box takes the
+            # first record no earlier box on this page has used.
+            stamp = str(info.get("stamp") or "")
+            used = self._editor_records_used.setdefault(
+                (str(getattr(self.page, "url", "") or "").split("#")[0], kind), set()
             )
+            if stamp.isdigit():
+                row = int(stamp)
+            else:
+                row = next(
+                    (i for i, record in enumerate(records)
+                     if i not in used and self._record_name(kind, record)
+                     and self._record_name(kind, record) not in outside),
+                    len(records),
+                )
+                if row < len(records) and not observe_only:
+                    used.add(row)
+                    try:
+                        self._scope.locator('[data-eaa-editor-box="1"]').first.evaluate(
+                            "(el, row) => el.setAttribute('data-eaa-editor-row', String(row))", row,
+                        )
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_repeat_row_answer.stamp")
         else:
             row = int(info.get("row") or 0)
         if row >= len(records):
@@ -838,10 +859,13 @@ _EDITOR_JS = r"""
     }
     const inside = clean(box.innerText || '');
     const page = clean(document.body.innerText || '');
+    document.querySelectorAll('[data-eaa-editor-box]').forEach(n => { if (n !== box) n.removeAttribute('data-eaa-editor-box'); });
+    box.setAttribute('data-eaa-editor-box', '1');
     return {
       row_labels: controls.map(labelOf).filter(Boolean),
       heading,
       outside: page.replace(inside, ' ').slice(0, 30000),
+      stamp: box.getAttribute('data-eaa-editor-row') || '',
     };
   }
   return null;
