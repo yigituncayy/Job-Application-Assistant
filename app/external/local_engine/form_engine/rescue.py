@@ -118,7 +118,7 @@ class FieldRescueMixin(FormEngineConstants):
         try:
             found = self._scope.evaluate(
                 r"""
-                ({beforeTop, beforeKey, profile, signin}) => {
+                ({beforeTop, beforeKey, profile, signin, numericNotPhoneSrc}) => {
                   profile = profile || {};
                   const cursorNode = beforeKey
                     ? document.querySelector(`[data-eaa-field="${(window.__eaaEsc||CSS.escape)(beforeKey)}"]`)
@@ -317,9 +317,12 @@ class FieldRescueMixin(FormEngineConstants):
                     const value=clean(el.value || (el.isContentEditable ? el.innerText : ''));
                     const explicitNonPhone=/\b(address|address line|street|city|town|state|province|region|postal|postcode|zip|first name|last name|email)\b/.test(ownLabel)
                       && !/\b(phone|telephone|mobile|telefon|gsm)\b/.test(ownLabel);
+                    // type=tel only asks for a keypad (Hibob's Desired salary).
+                    const numericNotPhone=new RegExp(numericNotPhoneSrc);
                     const classify=(type,ac,hint)=>{
                     let semantic='';
                     if(type==='email' || ac==='email' || /\b(e-?mail|email address|emailadresse|adres e-?mail)\b/.test(hint)) semantic='email';
+                    else if(numericNotPhone.test(hint) && !/(phone|telephone|mobile|telefon|gsm)/.test(ownLabel)) semantic='';
                     else if(type==='tel' || ac.startsWith('tel') || (!explicitNonPhone && /\b(phone|phone number|telephone|mobile|telefon|numer telefonu|gsm)\b/.test(hint))) semantic='phone';
                     // ONE BOX FOR BOTH IS THE FULL NAME. Ashby's "First and Last
                     // name." matched "last name" here and this rescue wrote
@@ -402,6 +405,7 @@ class FieldRescueMixin(FormEngineConstants):
                     "beforeTop": before_top, "beforeKey": before_key or "",
                     "profile": {"first_name": first, "last_name": last, "email": email},
                     "signin": sign_in_alternation(),
+                    "numericNotPhoneSrc": self._NUMERIC_NOT_PHONE_RX.pattern,
                 },
             ) or []
         except Exception:

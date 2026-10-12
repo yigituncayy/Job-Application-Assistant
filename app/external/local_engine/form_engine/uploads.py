@@ -153,6 +153,81 @@ class FileUploadMixin(FormEngineConstants):
             confirm.wait_for(state="hidden", timeout=2000)
             return
 
+    def _finish_upload_dialog(self, names: list[str] | None = None, wait_rounds: int = 1) -> bool:
+        """Confirm an open dialog that only previews the file just attached.
+
+        Hibob's "Add file" opens "Add document" with the PDF and a "Done";
+        left open, the whole form sat inert behind it and the contact rescue
+        typed into the wrong box. The dialog must show one of our files (or
+        hold a file input) and no other typing control, and offer exactly one
+        confirming button.
+        """
+        if not names:
+            # A card upload writes no receipt; our own documents name it too.
+            names = list(getattr(self, "_file_upload_receipts", {}).values())
+            files = getattr(self, "files", None)
+            for document in (getattr(files, "resume", None), getattr(files, "cover_letter_file", None)):
+                if document:
+                    names.append(Path(str(document)).name)
+        stems = [
+            re.sub(r"[^a-z0-9]", "", normalize_text(Path(str(n)).stem))[:20]
+            for n in names
+            if n
+        ]
+        if not stems:
+            return False
+        try:
+            marked = False
+            # The preview mounts a moment after the file lands.
+            for _ in range(wait_rounds):
+                marked = self._mark_upload_confirm(stems)
+                if marked:
+                    break
+                self.page.wait_for_timeout(250)
+            if not marked:
+                return False
+            return self._press_upload_confirm()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_finish_upload_dialog")
+            return False
+
+    def _mark_upload_confirm(self, stems: list[str]) -> bool:
+        return bool(eval_deep(self.page, r"""(stems) => {
+              const ns=window.__EAA, root=ns.surface();
+              if(!root) return false;
+              const compact=v=>String(v||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+              const text=compact(root.innerText||root.textContent);
+              const shows=stems.some(s=>s && text.includes(s));
+              if(!shows) return false;
+              const typing=ns.deepQueryWithin(root,'input:not([type=hidden]):not([type=file]):not([type=checkbox]):not([type=radio]),textarea,select,[role=combobox]')
+                .filter(el=>ns.visible(el));
+              if(typing.length) return false;
+              const confirm=/^(?:done|save|ok|okay|confirm|upload|attach|add|apply|continue|finish|use (?:this )?file|fertig|speichern|ubernehmen|hochladen|valider|terminer|enregistrer|guardar|listo|aceptar|confirmar|subir|conferma|salva|fatto|klaar|opslaan|tamam|kaydet|yukle|gotowe|zapisz)$/i;
+              const buttons=ns.deepQueryWithin(root,'button,[role="button"],input[type="button"],input[type="submit"]')
+                .filter(el=>ns.visible(el) && !el.disabled
+                  && confirm.test(String(el.innerText||el.value||el.getAttribute('aria-label')||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').trim()));
+              if(buttons.length!==1) return false;
+              buttons[0].setAttribute('data-eaa-upload-confirm','1');
+              return true;
+            }""", stems, default=False))
+
+    def _press_upload_confirm(self) -> bool:
+        try:
+            confirm = self.page.locator('[data-eaa-upload-confirm="1"]').first
+            label = str(confirm.inner_text(timeout=800) or "").strip()[:30]
+            confirm.click(timeout=2_000)
+            try:
+                confirm.wait_for(state="hidden", timeout=2_500)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_finish_upload_dialog.hidden")
+            print(f"      [UPLOAD-DIALOG] dosya penceresi onaylandi: {label}")
+            obs.event("file.upload_dialog_confirmed", label=label)
+            self._invalidate_dom_generation("upload dialog confirmed")
+            return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_finish_upload_dialog")
+            return False
+
     @staticmethod
     def _file_error_is_blocking(field: DetectedField) -> bool:
         error = normalize_text(str(field.error or ""))
@@ -658,6 +733,7 @@ class FileUploadMixin(FormEngineConstants):
                     self.page.wait_for_timeout(250)
                     if self._resume_upload_persisted_anywhere(path.name):
                         obs.event("file.attachment_card_upload", slot=slot)
+                        self._finish_upload_dialog([path.name], wait_rounds=8)
                         return True
                 continue
             self.page.wait_for_timeout(500)
@@ -674,6 +750,7 @@ class FileUploadMixin(FormEngineConstants):
                                 + " -> " + path.name
                             )
                             obs.event("file.attachment_card_upload", slot=slot)
+                            self._finish_upload_dialog([path.name], wait_rounds=8)
                             return True
                 if attempt or not self._open_upload_menu():
                     break
@@ -1345,7 +1422,7 @@ class FileUploadMixin(FormEngineConstants):
                            s.visibility !== 'hidden' && s.pointerEvents !== 'none';
                   };
                   const norm = s => (s || '').toLowerCase()
-                      .normalize('NFKD').replace(/[̀-ͯ]/g, '')
+                      .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
                       .replace(/\s+/g, ' ').trim();
                   const nodes = [...document.querySelectorAll(
                     'button,a,[role="button"],[role="menuitem"],li,span,div')].filter(vis);

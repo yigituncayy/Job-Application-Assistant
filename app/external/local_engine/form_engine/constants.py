@@ -27,6 +27,17 @@ class FormEngineConstants:
         r"unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren)"
     )
 
+    #: A number that is not a phone. ``type=tel`` only asks for the numeric
+    #: keypad: Hibob's "Desired salary" is ``<input type=tel
+    #: name=desiredSalary>``, was named Phone Number and got the applicant's
+    #: number ("905,377,098,736"). Substring match: ids glue words together.
+    _NUMERIC_NOT_PHONE_RX = re.compile(
+        r"(salar|wage|compensat|income|amount|price|budget|expected pay|"
+        r"gehalt|lohn|verguetung|salaire|remuneration|stipendio|retribu|maas|ucret|"
+        r"years? of|how many|number of|quantity|percent|zip|postal|postcode|plz|"
+        r"notice period|hourly rate|day rate)"
+    )
+
     #: Captions a control writes on its own answer buttons. They travel in the
     #: same context text as the question and must never become the label.
     _ANSWER_CAPTION_WORDS = {

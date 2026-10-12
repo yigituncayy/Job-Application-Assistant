@@ -429,7 +429,7 @@ class FormEngineCore(FormEngineConstants):
                 "phone", "mobile", "telephone", "telefon", "telefono", "teléfono"
             ))
         )
-        if field.kind == "tel" or named_phone:
+        if (field.kind == "tel" and not self._NUMERIC_NOT_PHONE_RX.search(own_hint)) or named_phone:
             return f"phone:{self._phone_part_role(field)}"
         # fingerprint is now deliberately rerender-stable.  The old
         # operation key mixed in context_text/options, both of which mutate

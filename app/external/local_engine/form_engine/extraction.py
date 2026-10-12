@@ -1082,6 +1082,15 @@ class FieldExtractionMixin(FormEngineConstants):
                     "number" if row.get("input_type") == "number" else "text"
                 )
                 row = {**row, "kind": kind}
+            # type=tel only asks for a keypad. A box that names a salary or a
+            # count is a number: as "tel" it took the phone's receipt key, its
+            # format retries and the profile number (Hibob Desired salary).
+            split_hint = re.sub(r"([a-z])([A-Z])", r"\1 \2", semantic_hint)
+            if kind == "tel" and label != "Phone Number" and self._NUMERIC_NOT_PHONE_RX.search(
+                normalize_text(label) + " " + normalize_text(split_hint)
+            ):
+                kind = "text"
+                row = {**row, "kind": kind}
             if not label:
                 # V60: free-text application questions must survive even when an
                 # ATS does not wire the visible prompt to the textarea via
@@ -1429,7 +1438,7 @@ class FieldExtractionMixin(FormEngineConstants):
                     return value
             if kind == "email":
                 return "Email"
-            if kind == "tel":
+            if kind == "tel" and not FormEngineConstants._NUMERIC_NOT_PHONE_RX.search(f"{raw_n} {base}"):
                 return "Phone Number"
             if kind == "url":
                 return "Website / URL"
@@ -1619,7 +1628,7 @@ class FieldExtractionMixin(FormEngineConstants):
             return "Full Name"
         if kind == "email":
             return "Email"
-        if kind == "tel":
+        if kind == "tel" and not FormEngineConstants._NUMERIC_NOT_PHONE_RX.search(f"{raw_n} {hint_n}"):
             return "Phone Number"
         if kind == "file" and (not raw or len(raw) > 80):
             # An upload control with nothing readable of its own used to be
