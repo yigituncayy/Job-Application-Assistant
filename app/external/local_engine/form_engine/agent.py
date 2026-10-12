@@ -347,9 +347,19 @@ class FieldAgentMixin(FormEngineConstants):
         was searched as "Türkiye" and given up. The rows that answer are one
         search away: ask the list itself, then decide.
         """
-        if field.kind != "combobox" or len(merged) < 50:
-            return merged
         from ..utils import canonical_country_option
+
+        if field.kind != "combobox":
+            return merged
+        # A SHORT LIST OF COUNTRIES IS A FIRST PAGE TOO. Kinguin's Traffit
+        # select2 opens on six neighbours (Polska, Ukraine, Hungary...) and
+        # loads the rest by search; the six were taken as the whole list and
+        # Country stopped the application for a human.
+        from app.country_pay import country_of
+
+        countries = sum(1 for item in merged if canonical_country_option(item) or country_of(str(item)))
+        if len(merged) < 50 and not (countries >= 4 and countries >= 0.8 * len(merged)):
+            return merged
 
         if any(canonical_country_option(item) == "turkiye" for item in merged):
             return merged
