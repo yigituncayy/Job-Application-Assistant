@@ -618,6 +618,8 @@ class RepeatRowsMixin(FormEngineConstants):
             # was NORTHWIND for every new editor: three identical NORTHWIND rows. A
             # box is stamped with the record it took; a new box takes the
             # first record no earlier box on this page has used.
+            if kind != "language":
+                outside += " " + normalize_text(str(info.get("cards") or ""))
             stamp = str(info.get("stamp") or "")
             used = self._editor_records_used.setdefault(
                 (str(getattr(self.page, "url", "") or "").split("#")[0], kind), set()
@@ -866,6 +868,16 @@ _EDITOR_JS = r"""
       heading,
       outside: page.replace(inside, ' ').slice(0, 30000),
       stamp: box.getAttribute('data-eaa-editor-row') || '',
+      // Saved cards can sit INSIDE the editor's box (Oracle's timeline): the
+      // page's text without what the editor's own controls display.
+      cards: (() => {
+        let text = page;
+        for (const c of controls) {
+          const shown = c.matches('input,textarea,select') ? '' : clean(c.innerText || '');
+          if (shown) text = text.replace(shown, ' ');
+        }
+        return text.slice(0, 30000);
+      })(),
     };
   }
   return null;
