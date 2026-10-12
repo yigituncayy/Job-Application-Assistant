@@ -416,6 +416,14 @@ class ChoiceWriterMixin(FormEngineConstants):
                 const own = clean(control.getAttribute('aria-label'))
                   || clean(NS.closestDeep(control, 'label')?.innerText);
                 if (own) return own;
+                // SuccessFactors (juic) names <span role=radio> through
+                // aria-labelledby a sibling <label>: options read '' and
+                // "Do you have the right to work...?" could not be answered.
+                const root = control.getRootNode?.() || document;
+                const byIds = clean((control.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+                  .map(id => (root.getElementById ? root.getElementById(id) : document.getElementById(id)))
+                  .filter(Boolean).map(n => n.innerText || n.textContent).join(' '));
+                if (byIds) return byIds;
                 const twin = twinOf(control);
                 const spoken = twin ? optionText(twin) : '';
                 if (spoken && spoken !== clean(twin.getAttribute('value'))) return spoken;
