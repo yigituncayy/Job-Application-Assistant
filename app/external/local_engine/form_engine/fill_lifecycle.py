@@ -29,6 +29,12 @@ def prepare_fill_pass(
 ) -> tuple[int, list[DetectedField] | None]:
     """Return the document count and the still-valid initial observation."""
     filled = 0
+    # A file-preview dialog left open makes the whole form inert.
+    try:
+        if engine._finish_upload_dialog():
+            initial_fields = None
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "prepare_fill_pass.upload_dialog")
     # V63 STRICT SEQUENTIAL MODE.  Do not bulk-fill contacts/profile/free-text
     # before the ordered cursor starts: those prepasses were the reason a
     # lower field could visibly change while a question above it was still
