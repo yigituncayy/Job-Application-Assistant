@@ -492,6 +492,9 @@ class AccountFlowManager:
         'input[type="email"]',
         'input[autocomplete="email"]',
         'input[autocomplete="username"]',
+        # SuccessFactors' Sign In dialog: "Valid Email" is <input id=username>.
+        'input[id="username" i]:not([type="password"])',
+        'input[name="username" i]:not([type="password"])',
         'input[name*="email" i]',
         'input[id*="email" i]',
         'input[data-automation-id*="email" i]',

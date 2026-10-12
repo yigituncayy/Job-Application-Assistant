@@ -1354,7 +1354,10 @@ class FieldRescueMixin(FormEngineConstants):
                     if ((el.getAttribute('aria-expanded') || '') !== 'false') continue;
                     const t = label(el).replace(/\s+/g, ' ');
                     if (!t || t.length > 80 || NEVER.test(t)) continue;
-                    // A header opens a panel; it does not itself hold inputs.
+                    // A header opens a panel; it does not itself hold inputs,
+                    // and it is not one: SuccessFactors' "How do you identify?"
+                    // is <input aria-expanded> and was toggled every pass.
+                    if (el.matches('input,textarea,select') || el.disabled) continue;
                     if (el.querySelector('input,textarea,select')) continue;
                     // A combobox/listbox toggle also uses aria-expanded and must
                     // not be opened here -- the field pipeline owns those.
