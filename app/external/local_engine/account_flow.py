@@ -269,7 +269,13 @@ class AccountFlowManager:
                       && s.display!=='none' && s.visibility!=='hidden';
                   };
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
-                  const controls=[...__EAA.deepQueryAll('input,select,textarea')].filter(visible);
+                  // The open modal owns the page: SuccessFactors lays its Sign In
+                  // dialog over the registration form, and with that form's two
+                  // "Choose/Retype Password" boxes counted the dialog read as a
+                  // registration and the stored login was never tried.
+                  const surface=__EAA.surface();
+                  const controls=[...__EAA.deepQueryAll('input,select,textarea')]
+                    .filter(el=>visible(el) && !__EAA.inert(el, surface));
                   // A mailed one-time code typed into a password box is not a login.
                   const passwords=controls.filter(el=>String(el.type||'').toLowerCase()==='password'
                     && el.getAttribute('autocomplete')!=='one-time-code'
@@ -511,28 +517,43 @@ class AccountFlowManager:
             box = loc.bounding_box(timeout=1_500)
         except Exception:
             return False
-        return bool(box) and float(box.get("width") or 0) >= 8 and float(box.get("height") or 0) >= 8
+        if not (bool(box) and float(box.get("width") or 0) >= 8 and float(box.get("height") or 0) >= 8):
+            return False
+        # Behind an open modal is not a field either: the registration form
+        # under a Sign In dialog would take the stored password.
+        try:
+            return not loc.evaluate(deep_script("(el) => __EAA.inert(el)"))
+        except Exception:
+            return True
 
     def _fill_first(self, selectors: tuple[str, ...], value: str) -> bool:
         if not value:
             return False
         for selector in selectors:
             try:
-                loc = self.page.locator(selector).first
-                if not loc.count() or not loc.is_visible() or not loc.is_enabled():
-                    continue
-                if not self._is_real_box(loc):
-                    continue
-                current = ""
-                try:
-                    current = loc.input_value()
-                except Exception as _obs_exc:
-                    obs.swallowed(_obs_exc, "_fill_first")
-                if not current.strip():
-                    loc.fill(value)
-                return True
+                matches = self.page.locator(selector)
+                count = min(matches.count(), 8)
             except Exception:
                 continue
+            # The first match in DOM order can sit behind a dialog that
+            # holds the real box; take the first one a person could type in.
+            for index in range(count):
+                try:
+                    loc = matches.nth(index)
+                    if not loc.is_visible() or not loc.is_enabled():
+                        continue
+                    if not self._is_real_box(loc):
+                        continue
+                    current = ""
+                    try:
+                        current = loc.input_value()
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_fill_first")
+                    if not current.strip():
+                        loc.fill(value)
+                    return True
+                except Exception:
+                    continue
         return False
 
     def _fill_all(self, selector: str, value: str, *, max_items: int = 6) -> int:
@@ -1953,7 +1974,9 @@ class AccountFlowManager:
             return False
         # A password box still on screen is a login that did not happen.
         try:
-            still_asking = self.page.locator('input[type="password"]:visible').count() > 0
+            still_asking = bool(self.page.evaluate(deep_script(
+                "() => { const s = __EAA.surface(); return [...__EAA.deepQueryAll('input[type=password]')]"
+                ".some(el => __EAA.visible(el) && !__EAA.inert(el, s)); }")))
         except Exception:  # noqa: BLE001
             still_asking = False
         if still_asking and str(self.page.url or "") == before_url:
