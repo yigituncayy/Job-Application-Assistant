@@ -95,45 +95,14 @@ def _sign_in_if_account_exists(adapter: Any) -> bool:
         return False
     if not any(marker in text for marker in flow.ACCOUNT_EXISTS_MARKERS):
         return False
-    url = str(getattr(adapter.page, "url", "") or "").split("#")[0]
-    done = getattr(adapter, "_account_exists_signin", None)
-    if not isinstance(done, set):
-        done = adapter._account_exists_signin = set()
-    if url in done:
-        return False
-    done.add(url)
-    print("      [ACCOUNT] hesap zaten var; sayfanın giriş bağlantısıyla kayıtlı parola deneniyor")
-    obs.event("account.exists_sign_in", url=url[:200])
-    from ...dom_utils import find_clickable, safe_click
-
+    url = str(getattr(adapter.page, "url", "") or "")
     try:
-        link = find_clickable(adapter.page, (
-            r"please sign in", r"please log ?in", r"sign in here", r"log ?in here",
-            r"hier ein(?:loggen)?$", *flow.LOGIN_PATTERNS,
-        ))
-        if link is None:
-            print("      [ACCOUNT] giriş bağlantısı bulunamadı")
-            return False
-        try:
-            label = (link.inner_text(timeout=800) or "").strip()[:40]
-        except Exception:  # noqa: BLE001
-            label = ""
-        print(f"      [ACCOUNT] giriş bağlantısı: {label or '?'}")
-        safe_click(link, timeout=5_000)
-        # Only a page that IS a login form gets the password: typed into the
-        # registration form still on screen, it would set a new password box.
-        for _ in range(20):
-            adapter.page.wait_for_timeout(400)
-            if flow._login_form_visible():
-                break
-        else:
-            print("      [ACCOUNT] giriş formu açılmadı")
-            return False
-        signed_in = flow._login_with_stored(flow._credentials())
-    except Exception as exc:  # noqa: BLE001
-        obs.swallowed(exc, "submit.sign_in_if_account_exists")
-        return False
-    print(f"      [ACCOUNT] giriş {'başarılı' if signed_in else 'olmadı'}")
+        email = str(flow._credentials().get("email") or "")
+    except Exception:  # noqa: BLE001
+        email = ""
+    # Next time this portal is signed into before its form is filled.
+    flow.registry.record(url, email, "exists")
+    signed_in = flow.sign_in_via_page_link("hesap zaten var")
     if signed_in:
         adapter.mark_progress()
     return bool(signed_in)
