@@ -358,6 +358,9 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         model="nvidia/nemotron-3-super-120b-a12b",
         max_completion_tokens=1100,
         supports_reasoning=True,
+        # Prose answers in ~10 s; one took 33 s and came back cut-off JSON
+        # (2026-10-12). A field waits behind it, so it gets 20 s, not 45.
+        timeout_seconds=20.0,
     ),
     IndependentRoute(
         role="openrouter",
@@ -389,7 +392,8 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # so something else is asked in between.
         model="nvidia/nemotron-3-super-120b-a12b:free",
         max_completion_tokens=1400,
-        read_timeout=75.0,
+        timeout_seconds=25.0,
+        read_timeout=30.0,
     ),
     IndependentRoute(
         role="qwen",
