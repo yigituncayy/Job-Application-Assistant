@@ -364,7 +364,7 @@ class SubmissionSuccessDetector:
     ALREADY_APPLIED_RE = re.compile(
         r"\b(?:sie haben sich|du hast dich|ihr habt euch) bereits\s+"
         r"(?:(?:auf|fur|um) (?:diese|die|dieses|das|eine) (?:\w+ ){0,2})?beworben\b"
-        r"|\byou (?:have|ve) already (?:applied|submitted (?:an|your) application)\b"
+        r"|\byou (?:have |ve )?already (?:applied|submitted (?:an|your) application)\b"
         # Workday: "You applied for this job on October 5, 2026." + "View
         # Application" in place of Apply (Jabil). Noesis: "You are already
         # applied for this job".
