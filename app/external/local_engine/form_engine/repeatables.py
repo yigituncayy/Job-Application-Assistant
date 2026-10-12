@@ -1194,8 +1194,8 @@ class RepeatableSectionMixin(FormEngineConstants):
         # as well as saved cards, otherwise inline collections keep adding rows.
         all_present = bool(known_companies) and all(
             represented.count(name) >= known_companies.count(name)
-            or (name in body and not employer_fields)
-            for name in known_companies
+            or (not employer_fields and self._record_shown("work_experience", row, body))
+            for name, row in zip(known_companies, profile_rows)
         )
         if all_present:
             return False
