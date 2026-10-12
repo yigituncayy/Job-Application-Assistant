@@ -30,6 +30,12 @@ def applies(run: Any) -> bool:
 
 def execute(run: Any) -> PhaseResult:
     adapter = run.adapter
+    # A portal that already holds the applicant's account is signed into
+    # before its registration-shaped form is filled (account_registry).
+    flow = getattr(adapter, "account_flow", None)
+    if flow is not None and flow.sign_in_if_known():
+        adapter.mark_progress()
+        return restart("kayıtlı hesapla giriş yapıldı; form yeniden okunacak")
     _fill_t0 = time.perf_counter()
     filled = adapter.form.fill_visible_form(initial_fields=run.fields_before)
     fill_ms = int((time.perf_counter()-_fill_t0)*1000)

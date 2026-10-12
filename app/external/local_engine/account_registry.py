@@ -1,0 +1,82 @@
+"""Which employer portals already hold an account for the applicant.
+
+The credential vault keys a password by HOST, and that is not the account's
+owner on a multi-tenant ATS: career5.successfactors.eu serves Capgemini,
+Deloitte and hundreds of others, each with its own candidate accounts. The
+engine registered at Capgemini, met "Account Already Exists" on the next
+Capgemini advert, filled the whole registration form again and only then
+looked for the sign-in link. The site key here is the host plus the tenant
+the URL names, and the record lives in the external DB (user, 2026-10-12:
+"registerladığı siteleri dbde kaydetsin; hesap varsa sign in denesin").
+No password is stored here; the vault still owns secrets.
+"""
+from __future__ import annotations
+
+import sqlite3
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from ... import obs
+
+#: Query parameters that name the tenant on a shared host.
+_TENANT_PARAMS = ("company", "tenant", "companyid", "site")
+
+
+def site_key(url: str) -> str:
+    parts = urlsplit(str(url or ""))
+    host = (parts.hostname or "").casefold()
+    if not host:
+        return ""
+    query = {k.casefold(): v for k, v in parse_qs(parts.query).items()}
+    for name in _TENANT_PARAMS:
+        values = query.get(name)
+        if values and str(values[0]).strip():
+            return f"{host}?{name}={str(values[0]).strip().casefold()}"
+    return host
+
+
+class AccountRegistry:
+    def __init__(self, db_path: str | Path) -> None:
+        self.path = Path(db_path)
+
+    def _conn(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.path), timeout=5)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS ats_accounts ("
+            " site_key TEXT PRIMARY KEY, host TEXT, email TEXT, status TEXT,"
+            " created_at REAL, updated_at REAL)"
+        )
+        return conn
+
+    def record(self, url: str, email: str, status: str) -> None:
+        key = site_key(url)
+        if not key:
+            return
+        now = time.time()
+        try:
+            with self._conn() as conn:
+                conn.execute(
+                    "INSERT INTO ats_accounts(site_key, host, email, status, created_at, updated_at)"
+                    " VALUES(?,?,?,?,?,?) ON CONFLICT(site_key) DO UPDATE SET"
+                    " email=excluded.email, status=excluded.status, updated_at=excluded.updated_at",
+                    (key, key.split("?")[0], str(email or ""), str(status), now, now),
+                )
+            obs.event("account.registry_recorded", site=key[:120], status=status)
+        except Exception as exc:  # noqa: BLE001 - bookkeeping never ends a run
+            obs.swallowed(exc, "AccountRegistry.record")
+
+    def known(self, url: str) -> str:
+        """The recorded status for this portal, or ""."""
+        key = site_key(url)
+        if not key:
+            return ""
+        try:
+            with self._conn() as conn:
+                row = conn.execute(
+                    "SELECT status FROM ats_accounts WHERE site_key=?", (key,)
+                ).fetchone()
+            return str(row[0]) if row else ""
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "AccountRegistry.known")
+            return ""

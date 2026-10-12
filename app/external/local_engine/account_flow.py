@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 import threading
 import time
 from typing import Any, Callable
@@ -10,6 +11,7 @@ from playwright.sync_api import Page
 from urllib.parse import urlsplit
 
 from .country_names import turkiye_js
+from .account_registry import AccountRegistry
 from .credential_vault import CredentialVault
 from .email_code import fetch_verification_code, fetch_verification_link, remember_opened
 from .dom_utils import find_clickable, has_security_challenge, page_text, safe_click
@@ -235,6 +237,8 @@ class AccountFlowManager:
         self.profile = profile
         self.config = config
         self.vault = vault
+        #: Portals (host + tenant) holding an account: external DB.
+        self.registry = AccountRegistry(Path(vault.path).parent.parent / "external_apply.db")
         #: The adapter's pause/skip check (ats.base sets it). Called between
         #: mailbox polls: a pause blocks there, a resume or skip raises.
         self.cancel_check = None
@@ -1817,6 +1821,7 @@ class AccountFlowManager:
             obs.event("account.verification_link_unresolved", level="WARNING", reason="still_waiting")
             return False
         self.vault.mark_status(self.page.url, "created")
+        self.registry.record(self.page.url, str(self._credentials().get("email") or ""), "created")
         print("      -> hesap doğrulandı; başvuruya link üzerinden devam ediliyor")
         obs.event("account.verified_by_link", url=str(self.page.url)[:200])
         return True
@@ -2007,10 +2012,70 @@ class AccountFlowManager:
         if still_asking and str(self.page.url or "") == before_url:
             return False
         if not self._login_form_visible():
+            self.registry.record(before_url, email, "login_ok")
             return True
         if str(self.page.url or "") != before_url and not self._login_form_visible():
+            self.registry.record(before_url, email, "login_ok")
             return True
         return False
+
+    def sign_in_via_page_link(self, reason: str) -> bool:
+        """Open the page's own sign-in link and log in with the stored password.
+
+        Shared by "Account Already Exists" after a submit and by a portal the
+        registry already knows, before its registration form is filled.
+        """
+        url = str(getattr(self.page, "url", "") or "").split("#")[0]
+        done = getattr(self, "_page_link_signin", None)
+        if not isinstance(done, set):
+            done = self._page_link_signin = set()
+        if url in done:
+            return False
+        done.add(url)
+        print(f"      [ACCOUNT] {reason}; sayfanın giriş bağlantısıyla kayıtlı parola deneniyor")
+        obs.event("account.page_link_sign_in", url=url[:200], reason=reason[:80])
+        try:
+            link = find_clickable(self.page, (
+                r"please sign in", r"please log ?in", r"sign in here", r"log ?in here",
+                r"hier ein(?:loggen)?$", *self.LOGIN_PATTERNS,
+            ))
+            if link is None:
+                print("      [ACCOUNT] giriş bağlantısı bulunamadı")
+                return False
+            try:
+                label = (link.inner_text(timeout=800) or "").strip()[:40]
+            except Exception:  # noqa: BLE001
+                label = ""
+            print(f"      [ACCOUNT] giriş bağlantısı: {label or '?'}")
+            safe_click(link, timeout=5_000)
+            # Only a page that IS a login form gets the password: typed into
+            # the registration form still on screen, it would set a new one.
+            for _ in range(20):
+                self.page.wait_for_timeout(400)
+                if self._login_form_visible():
+                    break
+            else:
+                print("      [ACCOUNT] giriş formu açılmadı")
+                return False
+            signed_in = self._login_with_stored(self._credentials())
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "sign_in_via_page_link")
+            return False
+        print(f"      [ACCOUNT] giriş {'başarılı' if signed_in else 'olmadı'}")
+        return bool(signed_in)
+
+    def sign_in_if_known(self) -> bool:
+        """A portal that already holds an account is signed into, not joined.
+
+        Only where the page itself asks for a NEW password (a registration
+        form, alone or inside the application) and offers a sign-in link.
+        """
+        if not self.registry.known(str(self.page.url or "")):
+            return False
+        shape = self._form_shape()
+        if not int(shape.get("new_password_count") or 0) and not self._registration_form_visible():
+            return False
+        return self.sign_in_via_page_link("bu portalda hesap kayıtlı")
 
     def _registration_form_submit(self):
         try:
@@ -2188,6 +2253,7 @@ class AccountFlowManager:
                 if self._open_mailed_verification_link(created_at):
                     return True
                 self.vault.mark_status(self.page.url, "verification_required")
+                self.registry.record(self.page.url, str(credentials.get("email") or ""), "created")
                 manual_continue = str(
                     self.config.get("runtime", "account_verification_mode", "manual_continue")
                 ).casefold() == "manual_continue"
@@ -2200,6 +2266,7 @@ class AccountFlowManager:
 
             if not self._registration_form_visible():
                 self.vault.mark_status(self.page.url, "created")
+                self.registry.record(self.page.url, str(credentials.get("email") or ""), "created")
                 # The account exists now: the earlier failed sign-in no longer
                 # counts (Workday returns to Sign In after Create Account).
                 getattr(self, "_login_attempted_hosts", set()).discard(
