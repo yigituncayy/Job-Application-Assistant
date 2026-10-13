@@ -838,6 +838,15 @@ class RepeatRowsMixin(FormEngineConstants):
                 if options or field.kind in {"combobox", "select"}:
                     return None
                 return ("answer", language)
+            if not field.options and not observe_only and field.kind in {"select", "combobox"}:
+                # A level list is placed on its own rows; the generic name
+                # ("Professional working proficiency") is not one of them.
+                try:
+                    from dataclasses import replace as _replace
+
+                    field = _replace(field, options=list(self._agent_prepare_field(field).options or []))
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_repeat_row_answer.level_options")
             candidates = self._proficiency_option_candidates(language, level)
             if field.options:
                 placed = language_level_option(list(field.options), level, cefr)
