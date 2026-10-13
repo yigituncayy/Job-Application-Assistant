@@ -388,6 +388,15 @@ def require_entry(run: Any) -> PhaseResult:
     # Submit; a run started there found "no form, no entry" and stopped on a
     # finished application. A step bar naming Review plus a visible final
     # Submit is the form's last page.
+    # A CHECKLIST HUB HAS NO FIELDS OF ITS OWN: its sections are links
+    # (CoreHR "Qualification Details | Mandatory"). Open the next one.
+    try:
+        if adapter.form._open_next_hub_section():
+            run.form_started = adapter._application_form_started = True
+            return restart("özet merkezinde bölüm açıldı")
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.hub_section")
+
     if _review_step_with_submit(adapter):
         run.classify_as_form("review step with final submit")
         run.form_started = adapter._application_form_started = True
