@@ -482,21 +482,52 @@ class RepeatRowsMixin(FormEngineConstants):
             # the list with the list's own search box focused, and the query
             # goes there. Only a typing box is cleared first.
             typing = bool(target.evaluate(
-                "el => el.matches('input,textarea,[contenteditable=\"true\"]')"
+                "el => el.matches('input:not([type=button]):not([type=submit]):not([readonly]),textarea,[contenteditable=\"true\"]')"
             ))
-            target.click(timeout=2_000)
+            search_focused = (
+                "() => { const a = document.activeElement;"
+                " return !!a && a.matches('input:not([type=button]):not([type=submit]),textarea'); }"
+            )
             if typing:
+                target.click(timeout=2_000)
                 target.fill("", timeout=1_500)
             else:
-                self.page.wait_for_timeout(300)
+                # Keys typed before the popup's search box has the focus are
+                # lost or open the list (a space): "NORTHWIND IT and Software"
+                # arrived as "T and Software". A popup already open is not
+                # clicked -- the click closes it.
+                ready = bool(self.page.evaluate(search_focused))
+                for _attempt in range(2):
+                    if ready:
+                        break
+                    target.click(timeout=2_000)
+                    for _ in range(8):
+                        self.page.wait_for_timeout(150)
+                        ready = bool(self.page.evaluate(search_focused))
+                        if ready:
+                            break
+                if not ready:
+                    return []
+                self.page.keyboard.press("Control+A")
+                self.page.keyboard.press("Backspace")
             self.page.keyboard.type(query, delay=40)
+            # The popup's own search box owns the list (aria-controls), not
+            # the button that opened it.
+            reader = target
+            if not typing:
+                focused = self.page.locator(":focus").first
+                try:
+                    if focused.count() and focused.evaluate("el => el.matches('input,textarea')"):
+                        reader = focused
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_typed_rows.focus")
             rows: list[str] = []
             stem = normalize_text(query)[:3]
             for _ in range(24):
                 self.page.wait_for_timeout(250)
-                rows = [r for r in self._visible_dropdown_option_texts(target) if str(r).strip()]
+                rows = [r for r in self._visible_dropdown_option_texts(reader) if str(r).strip()]
                 # The unfiltered list paints first; wait for the search.
-                if rows and all(stem in normalize_text(r) for r in rows):
+                if rows and (any(normalize_text(r) == normalize_text(query) for r in rows) or all(stem in normalize_text(r) for r in rows)):
                     break
             if typing:
                 target.fill("", timeout=1_500)
@@ -781,6 +812,23 @@ class RepeatRowsMixin(FormEngineConstants):
                 return ("answer", part) if part else None
             section = self._date_section_value(value, field)
             value = section if section is not None else _format_history_date_for_field(value, field)
+        if role in _RECORD_NAME_ROLES and field.kind in {"select", "combobox"}:
+            # A RECORD IS COPIED, NOT RESEMBLED. Revolut's Company list shows
+            # its first nine employers; the editor fell to a model that chose
+            # "10x Banking" for all three jobs, and find_option turned
+            # "System & Network Assistant Specialist" into "Assistant". The
+            # list is searched for the record's own words; a search list
+            # offers the typed text itself as a row ("“NORTHWIND…“").
+            choice = _record_option(value, list(field.options or []))
+            if not choice and field.kind == "combobox" and not observe_only:
+                choice = _record_option(value, self._typed_rows(field, value))
+            if choice and normalize_text(choice) == normalize_text(value):
+                # The writer searches the record's words; the painted row
+                # wears the list's quotes.
+                choice = value
+            if not choice:
+                choice = next((o for o in field.options or [] if normalize_text(str(o)) in _OTHER_ROWS), None)
+            return ("answer", choice) if choice else None
         if field.options and (field.kind in {"select", "combobox", "radio"} or role == "degree"):
             # A list that does not offer the record's own words is left to the
             # owners that map records onto lists (degree levels, countries).
@@ -792,6 +840,27 @@ class RepeatRowsMixin(FormEngineConstants):
                 choice = degree_option(list(field.options), {"education": [record]}, {}) or None
             return ("answer", choice) if choice else None
         return ("answer", value)
+
+
+_RECORD_NAME_ROLES = {"company", "job_title", "school", "major", "programme"}
+_OTHER_ROWS = {"other", "other not listed", "others", "andere", "sonstige", "diger", "otro", "autre", "altro"}
+
+
+def _record_option(value: str, options: list[str]) -> str | None:
+    """The row that says the record's own words; never a mere relative."""
+    want = normalize_text(value)
+    if not want:
+        return None
+    rows = [(o, normalize_text(str(o))) for o in options if str(o).strip()]
+    for row, norm in rows:
+        if norm == want:
+            return row
+    words = set(want.split())
+    for row, norm in rows:
+        have = set(norm.split())
+        if have and len(have & words) / max(len(have), len(words)) >= 0.75:
+            return row
+    return None
 
 
 _SURPLUS_ROW_JS = r"""

@@ -863,6 +863,12 @@ class ChoiceWriterMixin(FormEngineConstants):
             )
 
         choice = find_option(answer, field.options) if field.options else None
+        if choice and self._operation_key(field) in (getattr(self, "_history_operation_keys", None) or set()):
+            # A record row is written in its own words: find_option read
+            # "System & Network Assistant Specialist" as Revolut's "Assistant".
+            want, have = set(normalize_text(answer).split()), set(normalize_text(choice).split())
+            if not have or len(want & have) / max(len(want), len(have)) < 0.75:
+                choice = None
         if self._select_virtualized_dropdown(
             target,
             answer=choice or answer,
