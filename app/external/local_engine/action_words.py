@@ -247,6 +247,9 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     # "Candidate Home" was pressed as Next while the questions page was still
     # a skeleton (Motorola), and "View My Applications" as the entry after
     # account creation (J&J): both left the application for userHome.
+    # Greenhouse's "Autofill my application" leads to a MyGreenhouse sign-in
+    # while the application form sits on the same page (Second Foundation).
+    "autofill my application", "autofill with mygreenhouse", "autofill application",
     "candidate home", "view my applications", "my applications",
     "search for jobs", "mijn sollicitaties", "meine bewerbungen",
     "mes candidatures", "mis solicitudes", "le mie candidature",
