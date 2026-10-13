@@ -1177,7 +1177,7 @@ class AnswerSelectionMixin(FormEngineConstants):
             return "full_name"
         if re.search(r"(^|\b)(postal code|postcode|post code|zip code|zip)(\b|$)", label):
             return "postal_code"
-        if re.search(r"(^|\b)(city|town)(\b|$)", label):
+        if re.search(r"(^|\b)(city|town|concelho|municipality|municipio|município|localidade)(\b|$)", label):
             return "city"
         # "State" the noun, not the verb: Ryanair's "Please state your
         # gender?" was given the applicant's province, "Istanbul".
