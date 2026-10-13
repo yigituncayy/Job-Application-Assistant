@@ -990,6 +990,21 @@ class RepeatableSectionMixin(FormEngineConstants):
                 btn = saves.nth(i)
                 if not btn.is_visible() or not btn.is_enabled():
                     continue
+                # THE FORM'S OWN SAVE IS NOT AN EDITOR'S. SuccessFactors puts
+                # "Save" (draft) beside "Apply"; read as a history editor it
+                # was pressed every step, the page reloaded, and the run
+                # looped 30 steps. An editor's Save has no final action beside it.
+                try:
+                    form_save = bool(btn.evaluate(
+                        "el => { const p = el.parentElement && el.parentElement.parentElement || el.parentElement;"
+                        " const t = [...(p ? p.querySelectorAll('button,input[type=submit],a,[role=button]') : [])]"
+                        "   .map(b => (b.innerText || b.value || '').trim().toLowerCase());"
+                        " return t.some(x => /^(apply|submit|submit application|send|next|continue)$/.test(x)); }"
+                    ))
+                except Exception:
+                    form_save = False
+                if form_save:
+                    continue
                 editor_open = True
                 try:
                     # The editor is the nearest box around Save that holds its

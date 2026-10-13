@@ -1371,6 +1371,15 @@ class FieldRescueMixin(FormEngineConstants):
                     // One press per header: a header that stays "false" after it
                     // was opened (SuccessFactors) was pressed on every step.
                     if (el.getAttribute('data-eaa-expand-tried')) continue;
+                    // A header whose panel is already on screen is open, whatever
+                    // its flag says: SuccessFactors keeps aria-expanded="false" on
+                    // open sections, and pressing it CLOSED them (Miniclip: the
+                    // Work Experience "Add" vanished, 30 steps of toggling).
+                    {
+                      const ctl = (el.getAttribute('aria-controls') || '').split(/\s+/).filter(Boolean)
+                        .map(id => document.getElementById(id)).filter(Boolean);
+                      if (ctl.some(panel => vis(panel) && panel.innerText.trim().length > 0)) continue;
+                    }
                     const t = label(el).replace(/\s+/g, ' ');
                     if (!t || t.length > 80 || NEVER.test(t)) continue;
                     // A header opens a panel; it does not itself hold inputs,
