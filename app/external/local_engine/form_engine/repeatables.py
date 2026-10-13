@@ -1242,6 +1242,10 @@ class RepeatableSectionMixin(FormEngineConstants):
                     or self._editor_kind(field) == "work_experience"
                 )
                 and not self._field_effectively_answered(field)
+                # An unticked "I currently work here" is the answer No, not
+                # an editor waiting for input (Sanofi: rows 2 and 3 were
+                # never opened).
+                and field.kind not in {"checkbox", "radio"}
                 for field in visible_fields
             )
             if open_work_editor:
