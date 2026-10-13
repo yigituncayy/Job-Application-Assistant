@@ -278,7 +278,12 @@ class RepeatRowsMixin(FormEngineConstants):
         names = {str(f.key): str(f.label or "") for f in fields if f.key}
         # An answered box leaves the extractor's list; remember per page that a
         # "Native language" box was there (the numbered rows depend on it).
-        if any(_NATIVE_LANGUAGE_RX.search(label) for label in names.values()):
+        # A tick box "This is my native language" is a row's flag, not that
+        # box (Sanofi): Turkish was dropped from the rows over it.
+        if any(
+            _NATIVE_LANGUAGE_RX.search(str(f.label or "")) and f.kind not in {"checkbox", "radio"}
+            for f in fields if f.key
+        ):
             self._native_language_box_url = str(getattr(self.page, "url", "") or "")
         return names
 
@@ -372,6 +377,10 @@ class RepeatRowsMixin(FormEngineConstants):
         if kind == "education" and label in {"name", "nombre", "nome", "nom", "full name", "title"}:
             return "programme"
         if kind == "language":
+            # "This is my native language" ticks the row's language as the
+            # mother tongue; it is not the language box.
+            if str(field.kind or "") in {"checkbox", "radio"} and _NATIVE_LANGUAGE_RX.search(label):
+                return "native"
             for role in ("level", "language"):
                 if _has_word(label, specific[role]):
                     return role
@@ -717,6 +726,9 @@ class RepeatRowsMixin(FormEngineConstants):
             if row >= len(records):
                 return ("blank" if editor else "surplus", "")
             language, level, cefr = records[row]
+            if role == "native":
+                native = str(level or "").casefold().startswith("native") or str(cefr or "").casefold() in {"native", "c2+"}
+                return ("answer", "Yes" if native else "No")
             if role == "language":
                 options = list(field.options or [])
                 if not options:
