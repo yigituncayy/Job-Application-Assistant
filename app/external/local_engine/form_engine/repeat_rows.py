@@ -862,6 +862,12 @@ class RepeatRowsMixin(FormEngineConstants):
             if not choice:
                 choice = next((o for o in field.options or [] if normalize_text(str(o)) in _OTHER_ROWS), None)
             return ("answer", choice) if choice else None
+        if role == "degree" and not field.options and str(field.value or "").strip():
+            # The list is closed, its shown row is enough: "1st level degree
+            # (e.g. Bachelor)" IS the record's B.Sc. placed on the list. Read
+            # as "B.Sc." it was rewritten and flagged unanswered every pass.
+            if degree_option([str(field.value)], {"education": [record]}, {}) == str(field.value):
+                return ("answer", str(field.value))
         if field.options and (field.kind in {"select", "combobox", "radio"} or role == "degree"):
             # A list that does not offer the record's own words is left to the
             # owners that map records onto lists (degree levels, countries).
