@@ -235,7 +235,14 @@ class AnswerSelectionMixin(FormEngineConstants):
                         and len(shown) >= 40
                         and len(re.findall(r"[^\W\d_]", shown)) >= 30
                     ):
-                        return False
+                        # ...but only prose ABOUT this job. Noesis' three rows
+                        # held a model's motivation letter ("a oportunidade na
+                        # Noesis..."), kept as "the CV's own words".
+                        record_words = {w for w in normalize_text(str(wanted_row)).split() if len(w) >= 5}
+                        shown_words = set(normalize_text(shown).split())
+                        if len(record_words & shown_words) >= 2 or not record_words:
+                            return False
+                        return True
                     # A NAME BOX HOLDS THE NAME. "Anadolu University | 2020 -
                     # 2025" contains the school, so it read as matching and the
                     # parser's dates went to the employer inside School.
