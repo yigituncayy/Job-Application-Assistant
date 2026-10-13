@@ -656,6 +656,21 @@ class ChoiceWriterMixin(FormEngineConstants):
                 f"Checkbox grubu doğrulanamadı: beklenen={matched}, seçilen={result.get('selected', [])}"
             )
 
+    def _close_stray_select_panel(self) -> bool:
+        """Close a select panel left open (cdk/MUI backdrop over a listbox).
+
+        Its backdrop swallows clicks and every later read takes the panel's
+        rows for the next control's (Sanofi: Degree offered "Field of Study",
+        Add Skill offered "Overall Beginner"). True when one was closed.
+        """
+        try:
+            if self.page.locator(".cdk-overlay-backdrop-showing, .MuiBackdrop-invisible").count() and                     self.page.locator('[role="listbox"]:visible').count():
+                self._close_open_menu()
+                return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_close_stray_select_panel")
+        return False
+
     def _close_open_menu(self) -> None:
         """Dismiss an open option list so the control shows its own state."""
         try:
