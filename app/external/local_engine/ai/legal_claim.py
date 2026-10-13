@@ -265,6 +265,19 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # in Sweden?"; "required ... work permit" was read as PERMIT_NEEDED and
     # the applicant claimed a Swedish permit he does not hold.
     question = _UI_REQUIRED_MARK_RX.sub(" ", str(question or ""))
+    # THE QUESTION IS THE SENTENCE WITH THE QUESTION MARK. Roche asks "Are
+    # you authorized to work in the job's location? We will sponsor your VISA
+    # if it's needed" -- the note after it read as "need + visa" and the
+    # applicant claimed a Spanish work authorization. The asked sentence is
+    # read first; the rest only when it asserts nothing.
+    sentences = [s.strip() for s in re.split(r"(?<=\?)\s+", question) if s.strip()]
+    if len(sentences) > 1:
+        for sentence in sentences:
+            if sentence.endswith("?"):
+                head = read_legal_claim(sentence)
+                if head is not None:
+                    return LegalClaim(head.topic, head.country, head.evidence, question)
+                break
     probe = normalize_text(question)
     if context and not _NAMING_WORD_RX.search(probe):
         probe = normalize_text(f"{question} {context}")
