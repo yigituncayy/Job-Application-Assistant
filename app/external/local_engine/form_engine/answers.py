@@ -240,7 +240,7 @@ class AnswerSelectionMixin(FormEngineConstants):
                         # Noesis..."), kept as "the CV's own words".
                         record_words = {w for w in normalize_text(str(wanted_row)).split() if len(w) >= 5}
                         shown_words = set(normalize_text(shown).split())
-                        if len(record_words & shown_words) >= 2 or not record_words:
+                        if not record_words or len(record_words & shown_words) >= max(2, 0.4 * len(record_words)):
                             return False
                         return True
                     # A NAME BOX HOLDS THE NAME. "Anadolu University | 2020 -
