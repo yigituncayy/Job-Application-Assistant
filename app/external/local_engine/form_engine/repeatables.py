@@ -984,7 +984,12 @@ class RepeatableSectionMixin(FormEngineConstants):
         if (!name || done.includes(name)) continue;
         const holder = a.parentElement;
         const before = clean((holder ? holder.innerText : '').split(name)[0]);
-        if (!rx.test(before)) continue;
+        // ...or a checklist row that names the section and calls it
+        // still to do ("Qualification Details | Mandatory").
+        const row = a.closest('tr');
+        const status = row ? clean(row.innerText.split(name).slice(1).join(' ')) : '';
+        const pendingRow = /^(mandatory|required|incomplete|not (?:yet )?completed?|to do|pending)$/i.test(status);
+        if (!rx.test(before) && !pendingRow) continue;
         const r = a.getBoundingClientRect();
         if (r.width < 2 || r.height < 2) continue;
         a.setAttribute('data-eaa-hub-section', '1');
