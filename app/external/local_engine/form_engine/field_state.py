@@ -600,9 +600,16 @@ class FieldStateMixin(FormEngineConstants):
                   const closedTypeahead=(tag==='input'||tag==='textarea')
                     && role==='combobox' && Boolean(value)
                     && node.getAttribute?.('aria-expanded')!=='true';
+                  // A CLOSED SELECT ELEMENT SHOWS ITS CHOICE. Angular Material's
+                  // <mat-select role=combobox> paints the chosen row in its own
+                  // value text; Sanofi's Gender/Degree read uncommitted on every
+                  // pass and the coverage gate stopped a finished page.
+                  const closedSelectElement=tag.includes('select') && tag!=='select'
+                    && role==='combobox' && Boolean(value)
+                    && node.getAttribute?.('aria-expanded')!=='true';
                   const committed=tag==='select' || type==='radio' || type==='checkbox'
                     ||selectedValues.length>0 || Boolean(explicitValue)
-                    ||closedTypeahead
+                    ||closedTypeahead || closedSelectElement
                     ||((tag==='button' || (role==='button' && /^(true|listbox|menu|tree|dialog|grid)$/.test(node.getAttribute?.('aria-haspopup')||''))) && clean(node.innerText||node.textContent||''));
 
                   let nativeValid=true;
