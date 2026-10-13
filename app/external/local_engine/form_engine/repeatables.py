@@ -681,7 +681,13 @@ class RepeatableSectionMixin(FormEngineConstants):
                 return False
             if not button.is_visible(timeout=300) or not button.is_enabled(timeout=300):
                 return False
-            button.click(force=True, timeout=1200)
+            # A real click first: SuccessFactors' div[role=button] Add ignores
+            # a forced click (no row appeared, the languages stayed empty).
+            try:
+                button.click(timeout=1500)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_click_section_add_button.normal")
+                button.click(force=True, timeout=1200)
             self.page.wait_for_timeout(450)
             self._agent_live_option_cache.clear()
             return True
