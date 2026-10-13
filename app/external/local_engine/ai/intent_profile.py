@@ -115,7 +115,10 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         r"cap(?: (?:di )?(?:residenza|domicilio))?|plz|postleitzahl)(\b|$)", own,
     ):
         return "PROFILE_POSTAL_CODE"
-    if re.search(r"(^|\b)(city|town)(\b|$)", own) or own in {"ort", "wohnort", "stadt", "ortschaft"}:
+    # Portuguese forms ask the municipality ("Concelho"); a model answered it
+    # with a district three provinces away ("Kadikoy, Saricam, Adana").
+    if re.search(r"(^|\b)(city|town|concelho|municipality|municipio|município|localidade|comune|gemeinde)(\b|$)", own) \
+            or own in {"ort", "wohnort", "stadt", "ortschaft"}:
         return "PROFILE_CITY"
     if re.search(r"(^|\b)(state|province|region)(\b|$)", own) or own in {"bundesland", "kanton"}:
         return "PROFILE_STATE"
