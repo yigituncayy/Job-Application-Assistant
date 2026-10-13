@@ -329,6 +329,8 @@ class FieldRescueMixin(FormEngineConstants):
                     let semantic='';
                     if(type==='email' || ac==='email' || /\b(e-?mail|email address|emailadresse|adres e-?mail)\b/.test(hint)) semantic='email';
                     else if(numericNotPhone.test(hint) && !/(phone|telephone|mobile|telefon|gsm)/.test(ownLabel)) semantic='';
+                    // The extension box is not the number (Sanofi's "Phone Extension").
+                    else if(/\b(extension|ext|durchwahl|dahili)\b/.test(ownLabel)) semantic='';
                     else if(type==='tel' || ac.startsWith('tel') || (!explicitNonPhone && /\b(phone|phone number|telephone|mobile|telefon|numer telefonu|gsm)\b/.test(hint))) semantic='phone';
                     // ONE BOX FOR BOTH IS THE FULL NAME. Ashby's "First and Last
                     // name." matched "last name" here and this rescue wrote
@@ -831,6 +833,8 @@ class FieldRescueMixin(FormEngineConstants):
                 semantic = ""
                 if input_type == "email" or autocomplete == "email" or re.search(r"\b(e ?mail|email address|emailadresse)\b", hint):
                     semantic = "email"
+                elif re.search(r"\b(extension|ext|durchwahl|dahili)\b", normalize_text(str(info.get("own") or ""))):
+                    semantic = ""
                 elif input_type == "tel" or autocomplete.startswith("tel") or re.search(r"\b(phone|telephone|mobile|telefon|gsm)\b", hint):
                     semantic = "phone"
                 elif re.search(

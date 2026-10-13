@@ -998,7 +998,18 @@ class ValidationMixin(FormEngineConstants):
                         if(attached) continue;
                         if(!resumeRx.test(context) || !uploadRx.test(context)) continue;
                         if(fileNameRx.test(context)) continue;
-                        if(/\*/.test(context) || reqText.test(context)) problems.push('CV / Resume');
+                        // THE SLOT SAYS IT, NOT THE PAGE AROUND IT. Sanofi's
+                        // step buttons, section cards and Next all read as a
+                        // required resume: their 4th ancestor held both the
+                        // optional "Autofill ... Resume" card and another
+                        // question's "*". Only the control's own words and its
+                        // closest short wrapper decide.
+                        const own=clean(el.innerText||el.textContent||el.getAttribute('aria-label')||'');
+                        if(own.length>200) continue;
+                        const wrapText=clean(el.parentElement?.innerText||'');
+                        const near=own+' '+(wrapText.length<300 ? wrapText : '');
+                        if(!resumeRx.test(near)) continue;
+                        if(/\*/.test(near) || reqText.test(near)) problems.push('CV / Resume');
                       }
                       return [...new Set(problems)].slice(0,40);
                     }
