@@ -719,6 +719,40 @@ class FieldStateMixin(FormEngineConstants):
         )
         return False
 
+    _CHIP_HOLDS_JS = r"""
+    (node, wanted) => {
+      // A chip input (mat-chip-input, a tag box) empties itself after every
+      // pick; its answer is the chip it leaves beside it.
+      const chipInput = node.matches('[class*="chip-input" i],[class*="tag-input" i],[class*="tagify" i]')
+        || !!node.closest('[class*="chip-grid" i],[class*="chip-list" i],[class*="tags-input" i]');
+      if (!chipInput) return false;
+      const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const w = norm(wanted);
+      let box = node.parentElement;
+      for (let d = 0; box && d < 6; d++, box = box.parentElement) {
+        const chips = box.querySelectorAll('[class*="chip" i]:not(input),[role="row"],[role="tab"],[class*="tag" i]:not(input)');
+        for (const chip of chips) {
+          const said = norm(chip.getAttribute('aria-label') || chip.innerText).replace(/\s*(cancel|close|remove|x|×)$/, '');
+          if (said === w) return true;
+        }
+      }
+      return false;
+    }
+    """
+
+    def _chip_input_holds(self, field: DetectedField, expected: str) -> bool:
+        """The chip a self-clearing chip input left for this answer.
+
+        Sanofi's "Add Skill" cleared itself after each pick, every write
+        read as refused and was repeated: six identical skill chips.
+        """
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            return bool(target.count() and target.evaluate(self._CHIP_HOLDS_JS, str(expected or "")))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_chip_input_holds")
+            return False
+
     def _live_field_matches(
         self,
         field: DetectedField,
@@ -731,6 +765,8 @@ class FieldStateMixin(FormEngineConstants):
             return self._file_evidence_present(field, expected)
         if field.kind in {"select", "combobox"} and getattr(field, "multiple", False):
             return self._multi_select_matches(field, expected)
+        if field.kind in {"select", "combobox", "text"} and self._chip_input_holds(field, expected):
+            return True
         # A country button drawn as a flag alone has no value to read (Tally:
         # <img alt="TR flag">); the flag is the committed state.
         if field.kind in {"select", "combobox"} and hasattr(self, "_button_flag_shows_turkiye"):
