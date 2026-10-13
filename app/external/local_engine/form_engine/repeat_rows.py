@@ -650,6 +650,30 @@ class RepeatRowsMixin(FormEngineConstants):
         self._repeat_row_cache = None
         return True
 
+    def _row_of_previous_field(self, field: DetectedField) -> tuple[dict | None, bool]:
+        """The row of the nearest mapped history box above this one."""
+        if not _has_word(normalize_text(field.label), _ROLE_WORDS["common"]["start_date"] + _ROLE_WORDS["common"]["end_date"]):
+            return None, False
+        cached = getattr(self, "_extract_cache", None)
+        fields = list(cached[1]) if cached else []
+        order = [f for f in fields if f.key]
+        try:
+            at = next(i for i, f in enumerate(order) if f.key == field.key)
+        except StopIteration:
+            return None, False
+        rows = self._repeat_row_map()
+        for prev in reversed(order[:at]):
+            if str(prev.key).startswith("s"):
+                continue
+            info = rows.get(str(prev.key))
+            if info and self._repeat_section_kind(info):
+                return info, False
+            info = self._editor_info(prev)
+            if info:
+                return info, True
+            return None, False
+        return None, False
+
     def _repeat_row_answer(
         self, field: DetectedField, observe_only: bool = False,
     ) -> tuple[str, str] | None:
@@ -662,6 +686,12 @@ class RepeatRowsMixin(FormEngineConstants):
         if not info or not self._repeat_section_kind(info):
             info = self._editor_info(field)
             editor = bool(info)
+        if not info and str(field.key or "").startswith("s"):
+            # A DATE PICKER IN A SHADOW ROOT belongs to the row above it.
+            # SuccessFactors' UI5 "From Date"/"End Date" live in web
+            # components the row scan cannot see; read as an availability
+            # question, the education start date became today.
+            info, editor = self._row_of_previous_field(field)
         if not info:
             return None
         kind = self._repeat_section_kind(info)
