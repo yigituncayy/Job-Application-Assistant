@@ -45,6 +45,7 @@ def execute(run: Any) -> PhaseResult:
     # declared them unanswered, and spent a recovery round that could never
     # find anything different to fix. Give the page one settle tick first.
     adapter.page.wait_for_timeout(200)
+    adapter.form._close_stray_select_panel()
     coverage_issues = adapter.form.application_coverage_issues()
     if coverage_issues:
         print(
@@ -86,6 +87,7 @@ def execute(run: Any) -> PhaseResult:
         adapter.mark_progress()
         adapter.page.wait_for_timeout(80)
 
+    adapter.form._close_stray_select_panel()
     required = adapter.form.required_unanswered()
     coverage_issues = adapter.form.application_coverage_issues()
     if required or coverage_issues:

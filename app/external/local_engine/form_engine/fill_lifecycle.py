@@ -38,14 +38,8 @@ def prepare_fill_pass(
     # A SELECT PANEL LEFT OPEN OWNS THE PAGE. Angular Material's overlay
     # backdrop swallowed every click and the next list read the open panel's
     # rows (Sanofi: Degree offered "Field of Study"). Close it first.
-    try:
-        if engine.page.locator(
-            ".cdk-overlay-backdrop-showing, .MuiBackdrop-invisible"
-        ).count() and engine.page.locator('[role="listbox"]:visible').count():
-            engine._close_open_menu()
-            initial_fields = None
-    except Exception as _obs_exc:  # noqa: BLE001
-        obs.swallowed(_obs_exc, "prepare_fill_pass.open_panel")
+    if engine._close_stray_select_panel():
+        initial_fields = None
     # V63 STRICT SEQUENTIAL MODE.  Do not bulk-fill contacts/profile/free-text
     # before the ordered cursor starts: those prepasses were the reason a
     # lower field could visibly change while a question above it was still
