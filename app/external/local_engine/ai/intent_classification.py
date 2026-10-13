@@ -64,6 +64,18 @@ def classify_intent(
         intent = _classify_intent_cached(key)
     except TypeError:  # unhashable input: classify without the cache
         intent = _classify_intent(label, context, kind=kind, options=options)
+    # THE ASKED SENTENCE DECIDES A LEGAL QUESTION. "Are you authorized to work
+    # in the job's location? We will sponsor your VISA if it's needed" read
+    # as VISA_SPONSORSHIP (the note), so a prefilled "Yes" stood as a claim
+    # of a Spanish work permit. The sentence ending in "?" is the question.
+    if intent in _LEGAL_FAMILY and "?" in str(label or "").rstrip("? ").rstrip():
+        head = str(label).split("?", 1)[0] + "?"
+        try:
+            head_intent = _classify_intent_cached((head, context, kind, None if options is None else tuple(options)))
+        except TypeError:
+            head_intent = _classify_intent(head, context, kind=kind, options=options)
+        if head_intent in _LEGAL_FAMILY and head_intent != intent:
+            intent = head_intent
     # A LANGUAGE NAMED OVER A LEVEL SCALE IS A LEVEL QUESTION, in whatever
     # language the form asks it ("¿Cuál es tu nivel de inglés?").
     if intent == "UNKNOWN" and options and language_key(label) and options_form_level_scale(options):
@@ -85,6 +97,11 @@ def classify_intent(
         return "OTHER_PARTY_CONTACT"
     return intent
 
+
+_LEGAL_FAMILY = {
+    "WORK_AUTHORIZATION", "VISA_SPONSORSHIP", "CITIZENSHIP_REQUIREMENT", "EU_WORK_AUTHORIZATION",
+    "WORK_PERMIT", "RIGHT_TO_WORK",
+}
 
 _OWN_CONTACT_INTENTS = {
     "PROFILE_PHONE", "PROFILE_EMAIL", "PROFILE_WEBSITE", "PROFILE_LINKEDIN", "PROFILE_LINKEDIN_URL",
