@@ -990,6 +990,14 @@ def _option_degree_level(option: str) -> int | None:
     "GBA (TU)" means nothing to this table, and guessing at it would put an
     unearned credential on a real application.
     """
+    # THE EXAMPLE NAMES THE LEVEL. Sanofi lists "1st level degree (e.g.
+    # Bachelor)" and "2nd level degree (e.g. Master)"; neither was readable,
+    # and a B.Sc. holder had no degree row at all.
+    example = re.search(r"\((?:e\.?\s*g\.?|z\.?\s*b\.?|ex\.?|i\.?\s*e\.?)[,:]?\s*([^)]+)\)", str(option or ""), re.I)
+    if example:
+        named = _option_degree_level(example.group(1))
+        if named is not None:
+            return named
     tokens = _degree_tokens(option)
     if not tokens:
         return None

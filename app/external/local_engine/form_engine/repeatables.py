@@ -588,6 +588,14 @@ class RepeatableSectionMixin(FormEngineConstants):
         if value and source_key in {"start_date", "end_date"}:
             part = self._date_section_value(value, field)
             value = part if part is not None else _format_history_date_for_field(value, field)
+        if value and source_key == "degree" and field.options and field.kind in {"select", "combobox", "radio"}:
+            # A degree LIST names levels ("1st level degree (e.g. Bachelor)");
+            # the record's "B.Sc." is placed on it, never above it.
+            from ..ai.option_matching import degree_option
+
+            placed = degree_option(list(field.options), {"education": [rows[row_index]]}, {})
+            if placed:
+                return placed
         return value or None
 
     def _dependent_source_detail_answer(
