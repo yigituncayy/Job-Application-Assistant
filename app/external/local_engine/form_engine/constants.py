@@ -235,9 +235,9 @@ class FormEngineConstants:
             r"\bexperience\b|work experience|employment history|work history"
             r"|professional experience|add(?: another)? position"
             r"|career history|berufserfahrung|werkervaring|experiencia laboral"
-            r"|experiencia profesional|experience professionnelle|esperienza lavorativa"
+            r"|experiencia profesional|experiencia profissional|\bexperiencia\b|experience professionnelle|esperienza lavorativa"
             r"|deneyim|is deneyimi|iş deneyimi",
-            r"education|training|school|degree|university|language|skill|certification|referen",
+            r"education|training|school|degree|university|language|skill|certification|referen|formacao|formacion",
         ),
         "education": (
             r"education|training|school|university|degree|academic|ausbildung|bildung"
