@@ -442,7 +442,14 @@ class RepeatRowsMixin(FormEngineConstants):
 
     def _history_records(self, kind: str) -> list[Any]:
         if kind == "language":
-            return list(self._preferred_language_rows() or [])
+            # A language the page's complete list does not offer cannot have
+            # a row (Astreya's Workday lists 60 languages, no Turkish): its
+            # row went to English and the duplicate blocked the step.
+            missing = getattr(self, "_languages_not_offered", None) or {}
+            url = str(getattr(self.page, "url", "") or "").split("?")[0]
+            gone = missing.get(url, set())
+            return [row for row in list(self._preferred_language_rows() or [])
+                    if normalize_text(str(row[0] if row else "")) not in gone]
         return [
             item for item in list((dict(getattr(self, "profile_data", {}) or {})).get(kind) or [])
             if isinstance(item, dict)
@@ -812,6 +819,14 @@ class RepeatRowsMixin(FormEngineConstants):
                     except Exception as _obs_exc:  # noqa: BLE001
                         obs.swallowed(_obs_exc, "_repeat_row_answer.language_options_wait")
                 choice = self._pick_language_option(language, options) if options else None
+                if choice is None and len(options) >= 30:
+                    # The whole list was read and does not name this language.
+                    url = str(getattr(self.page, "url", "") or "").split("?")[0]
+                    if not hasattr(self, "_languages_not_offered") or self._languages_not_offered is None:
+                        self._languages_not_offered = {}
+                    self._languages_not_offered.setdefault(url, set()).add(normalize_text(language))
+                    print(f"      [ROW] {language}: sayfanın dil listesinde yok; satırı kalan dillere kalır")
+                    return self._repeat_row_answer(field, observe_only=observe_only)
                 if choice is None and field.kind in {"combobox", "text"}:
                     # A long list shows only its first rows until searched.
                     typed = self._typed_rows(field, language)
