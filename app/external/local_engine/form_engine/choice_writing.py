@@ -676,6 +676,10 @@ class ChoiceWriterMixin(FormEngineConstants):
             self._strict_record_write = False
 
     def _fill_combobox_inner(self, target: Locator, field: DetectedField, answer: str) -> None:
+        # A chip input that already shows this chip is answered; picking the
+        # row again adds a duplicate chip (Sanofi skills, six copies).
+        if self._chip_input_holds(field, answer):
+            return
         owned_result = self._select_owned_button_listbox(target, answer)
         if owned_result is not None:
             if owned_result:

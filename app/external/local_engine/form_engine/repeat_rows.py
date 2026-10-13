@@ -245,7 +245,7 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
             "level", "niveau", "proficiency", "kenntnis", "kenntnisse", "stufe",
             "beherrschung", "nivel", "seviye", "fluency", "competence",
             "reading", "writing", "speaking", "spoken", "written", "comprehension",
-            "lesen", "schreiben", "sprechen", "lezen", "schrijven", "spreken",
+            "lesen", "schreiben", "sprechen", "lezen", "schrijven", "spreken", "overall",
         ),
         "language": _words(
             "language", "sprache", "taal", "idioma", "langue", "lingua", "dil",
