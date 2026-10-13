@@ -709,8 +709,29 @@ class RepeatRowsMixin(FormEngineConstants):
             return ("blank" if editor else "surplus", "")
         if kind == "language":
             if observe_only:
-                # Reading a language row may open or type into its list.
-                return None
+                # Reading a language row may open or type into its list. A
+                # level box whose rows were already read, and the native tick,
+                # need neither: Sanofi's site-default "Beginner" on Turkish
+                # read as answered and was never corrected.
+                cached = None
+                if role == "level" and not field.options:
+                    cached = (getattr(self, "_agent_live_option_cache", {}) or {}).get(
+                        f"{field.fingerprint}:{normalize_text(field.value)}"
+                    )
+                    if not cached and field.kind in {"combobox", "select"} and str(field.value or "").strip():
+                        # A level the engine never wrote: read its rows once
+                        # (cached per box; nothing is chosen).
+                        try:
+                            cached = list(self._discover_live_options(field) or [])
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "_repeat_row_answer.level_rows")
+                            cached = None
+                if not (role == "native" or (role == "level" and (field.options or cached))):
+                    return None
+                if cached:
+                    from dataclasses import replace as _replace
+
+                    field = _replace(field, options=list(cached))
             # A SEPARATE "NATIVE LANGUAGE" BOX OWNS THE MOTHER TONGUE, and a
             # numbered row says which row it is. Randstad (traffit) asks
             # "Native language" and then "Language 1/2/3": each numbered row was
