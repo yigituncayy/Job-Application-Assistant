@@ -165,6 +165,9 @@ class SubmissionSuccessDetector:
             "obrigada pela candidatura",
             "candidatura enviada",
             "candidatura recebida",
+            "cadastrou com sucesso para esta oferta",
+            "ja esta inscrito nesta oferta",
+            "candidatura submetida",
             # Polish
             "dziekujemy za aplikacje",
             "aplikacja wyslana",
