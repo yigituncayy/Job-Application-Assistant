@@ -285,7 +285,12 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         return None
     # "What is your country of citizenship?" wants a country typed into a box.
     # It asserts nothing, so it is not this module's question.
-    if _NAMING_RX.search(probe):
+    # ...but a yes/no question is not a naming one: Miniclip's "Are you legally
+    # authorized to work in the country/region of the job for which you are
+    # applying?" carries "which" in a relative clause.
+    if _NAMING_RX.search(probe) and not re.match(
+        r"(are|do|does|have|has|can|could|will|would|is|did|am)\b", probe
+    ):
         return None
 
     country = _named_country(probe)
