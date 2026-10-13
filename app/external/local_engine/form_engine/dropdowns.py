@@ -589,6 +589,9 @@ class DropdownMixin(FormEngineConstants):
                   .filter(visible)
                   .filter(el=>{
                     if(el.contains(control)) return false;
+                    // Another picker's chosen chips are not this list (Workday:
+                    // Speaking read the Skills selectedItemList).
+                    if(el.matches('[data-automation-id="selectedItemList"]') || el.closest('[data-automation-id="selectedItemList"]')) return false;
                     const r=el.getBoundingClientRect();
                     const gap=Math.max(cr.top-r.bottom, r.top-cr.bottom, 0);
                     const overlap=Math.min(r.right,cr.right)-Math.max(r.left,cr.left);
