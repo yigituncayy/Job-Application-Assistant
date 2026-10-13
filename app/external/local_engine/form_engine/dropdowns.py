@@ -255,6 +255,7 @@ class DropdownMixin(FormEngineConstants):
         stem = normalize_text(term)[:3] if term else ""
         latest: list[str] = []
         empty_since: float | None = None
+        first_read: list[str] | None = None
         self._list_said_empty = False
         while _time.monotonic() < deadline:
             self._check_cancelled()
@@ -262,8 +263,15 @@ class DropdownMixin(FormEngineConstants):
             options = self._real_dropdown_options(target, raw=raw)
             if options:
                 empty_since = None
+                if first_read is None:
+                    first_read = list(options)
                 latest = options
-                if not stem or any(stem in normalize_text(o) for o in options[:3]) or len(options) <= 12:
+                # A short list counts as the answer once it has CHANGED: the
+                # nine rows Revolut paints before its (slow) search returns
+                # are not the result of "Other".
+                if not stem or any(stem in normalize_text(o) for o in options[:3]) or (
+                    len(options) <= 12 and options != first_read
+                ):
                     return options
             # A LIST THAT SAID "NO OPTIONS" HAS ANSWERED.
             #
@@ -557,11 +565,19 @@ class DropdownMixin(FormEngineConstants):
               // THE LIST THE CLICK SENT THE FOCUS INTO. Revolut's
               // input[type=button] names no list; opening it focuses the first
               // row of a bottom sheet that does not touch it, and the proximity
-              // read below found one row ("Late 2027") of something else.
-              if(!root){
+              // read below found one row ("Late 2027") of something else. Only
+              // while THIS control says it is open: Revolut moves the focus to
+              // the next box's list after a pick, and "2025" became "Other".
+              if(!root && control.getAttribute?.('aria-expanded')==='true'){
                 let a=document.activeElement;
                 while(a && a.shadowRoot && a.shadowRoot.activeElement) a=a.shadowRoot.activeElement;
-                const focusedList=a && a!==control && a.closest ? a.closest('[role="listbox"],[role="menu"]') : null;
+                let focusedList=a && a!==control && a.closest ? a.closest('[role="listbox"],[role="menu"]') : null;
+                // ...or the popup's own search box, which names its list.
+                if(!focusedList && a && a!==control && a.matches?.('input')){
+                  const lid=(a.getAttribute('aria-controls')||a.getAttribute('aria-owns')||'').split(/\s+/)[0];
+                  const named=lid ? (a.getRootNode().getElementById?.(lid)||document.getElementById(lid)) : null;
+                  if(named && isList(named)) focusedList=named;
+                }
                 if(focusedList && !focusedList.contains(control) && visible(focusedList)) root=focusedList;
               }
               if(!root){
@@ -933,7 +949,7 @@ class DropdownMixin(FormEngineConstants):
                   if (x1-x0 < 3 || y1-y0 < 3) return null;
                   return {x:(x0+x1)/2, y:(y0+y1)/2, left:r.left, top:r.top};
                 }"""
-            )
+            , timeout=1500)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_visible_point_of")
             return None
@@ -1083,7 +1099,7 @@ class DropdownMixin(FormEngineConstants):
             except Exception as _obs_exc2:  # noqa: BLE001
                 obs.swallowed(_obs_exc2, "_click_marked_option_row.synthetic")
         try:
-            row.evaluate("el => el.removeAttribute('data-eaa-option-target')")
+            row.evaluate("el => el.removeAttribute('data-eaa-option-target')", timeout=1000)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_click_marked_option_row.unmark")
         return clicked
@@ -1441,6 +1457,12 @@ class DropdownMixin(FormEngineConstants):
             if item and item not in terms:
                 terms.append(item)
         terms = terms[:12]
+        # A row named "Other – not listed" is found by its head word: the
+        # whole string with its dash filtered Revolut's search to nothing.
+        for item in list(terms):
+            head = re.split(r"\s+[–—-]\s+|:\s+|,\s+|\s+\(", str(item), maxsplit=1)[0].strip()
+            if len(head) >= 3 and head != item and head not in terms:
+                terms.append(head)
 
         # THE LIST THE OPTION READ LEFT OPEN IS ANSWERED AS IT IS.
         # Clicking an open picker closes it (react-select, MUI): the row read a
@@ -1587,8 +1609,43 @@ class DropdownMixin(FormEngineConstants):
                         obs.swallowed(_obs_exc, "_select_virtualized_dropdown")
                     return True
 
-        # 2) Searchable popup: type candidate terms into its NEAREST search box.
-        search = self._nearest_dropdown_search_input(target)
+        # 2) Searchable popup: type candidate terms into the popup's own (focused) search box, else the nearest one.
+        search = None
+        # A BUTTON THAT OPENS ITS OWN SEARCH. Revolut's university list
+        # is an input[type=button]; the search box exists only once it is
+        # open and takes the focus, so the nearest-box read found nothing
+        # and "Other – not listed" was never typed for.
+        try:
+            button_like = bool(target.evaluate(
+                "el => el.matches('button,input[type=button],[role=button]')"
+                " && el.getAttribute('aria-haspopup') === 'listbox'"
+            ))
+            if button_like:
+                typing_box = (
+                    "el => el.matches('input:not([type=button]):not([type=submit])"
+                    ":not([type=checkbox]):not([type=radio])')"
+                )
+
+                def focused_search():
+                    focused = self.page.locator(":focus").first
+                    return focused if focused.count() and focused.evaluate(typing_box) else None
+
+                # An open popup already holds the focus; clicking the button
+                # again would close it (its aria-expanded stays "false").
+                search = focused_search()
+                for _attempt in range(2):
+                    if search is not None:
+                        break
+                    target.click(timeout=1500)
+                    for _ in range(8):
+                        self.page.wait_for_timeout(120)
+                        search = focused_search()
+                        if search is not None:
+                            break
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_select_virtualized_dropdown.popup_search")
+        if search is None:
+            search = self._nearest_dropdown_search_input(target)
         if search is not None:
             for term in terms[:8]:
                 self._check_cancelled()
