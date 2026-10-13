@@ -97,6 +97,10 @@ class RepeatableSectionMixin(FormEngineConstants):
             "sprak", "sprog", "kieli", "jezyk", "idioma", "lingua", "langue", "nyelv", "jazyk",
         }:
             return True
+        # A list of majors names languages too ("Arabic", "English"): Roche's
+        # Field of Study counted as a language row and German was never added.
+        if re.search(r"\b(study|studies|major|degree|discipline|subject|faculty|school|course)\b", label):
+            return False
         # THE LIST SAYS WHAT THE CONTROL IS. PeopleForce's row select has no
         # label of its own -- only "-- Select --" -- and borrows whatever text
         # sits nearest; a list of 185 language names cannot be anything else.
