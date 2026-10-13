@@ -1435,6 +1435,12 @@ class FieldExtractionMixin(FormEngineConstants):
                 ):
                     if value == "Country" and any(x in base for x in ("phone", "dial", "calling", "prefix")):
                         continue
+                    # An extension is not the number: Sanofi's "Phone
+                    # Extension" was renamed Phone Number and took it.
+                    if value == "Phone Number" and any(
+                        f" {x}" in padded for x in ("extension", "ext ", "durchwahl", "dahili", "poste")
+                    ):
+                        return ""
                     return value
             if kind == "email":
                 return "Email"
@@ -1629,6 +1635,9 @@ class FieldExtractionMixin(FormEngineConstants):
         if kind == "email":
             return "Email"
         if kind == "tel" and not FormEngineConstants._NUMERIC_NOT_PHONE_RX.search(f"{raw_n} {hint_n}"):
+            # Its own name says it is the extension (Sanofi), not the number.
+            if re.search(r"(^| )(extension|ext|durchwahl|dahili)( |$)", raw_n):
+                return raw
             return "Phone Number"
         if kind == "file" and (not raw or len(raw) > 80):
             # An upload control with nothing readable of its own used to be
