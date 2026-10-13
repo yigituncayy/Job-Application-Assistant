@@ -228,6 +228,18 @@ def _classify_intent(
     own = _text(label)
     text = _text(label, context)
 
+    # A SIGNED DATE BOX FIRST. Astreya's NDA ends "please include these items:
+    # Signature: Candidate Name: Date:"; the box labelled "Date:" took the
+    # agreement's consent meaning and was answered "No".
+    if own.strip(" :*") in {
+        "date", "date signed", "signature date", "date of signature", "tarih", "datum", "fecha",
+    } and str(kind or "").casefold() in {"", "text", "textarea", "date"} and _contains_any(text, (
+        "signature", "sign below", "by signing", "certify", "candidate name",
+    )):
+        if _contains_any(text, ("candidate name", "full name", "print name")) and str(kind or "").casefold() != "date":
+            return "SIGNATURE_BLOCK"
+        return "SIGNATURE_DATE"
+
     # Greenhouse calls the phone-prefix picker simply Country. Its own
     # options (e.g. Turkey +90) disambiguate it without neighbouring labels.
     if own in {"country", "country code", "phone country"} and options:

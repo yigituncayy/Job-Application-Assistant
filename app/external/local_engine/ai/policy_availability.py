@@ -63,6 +63,25 @@ def resolve(
             "grounding_keys": [], "short_reason": "a signature is dated today",
         }
 
+    if intent == "SIGNATURE_BLOCK":
+        # "Signature / Candidate Name / Date" in one box: the applicant's own
+        # name twice and today's date.
+        from datetime import date as _today_date
+
+        personal = dict(applicant.get("personal") or {})
+        name = " ".join(x for x in (
+            str(personal.get("first_name") or facts.get("first_name") or "").strip(),
+            str(personal.get("last_name") or facts.get("last_name") or "").strip(),
+        ) if x) or str(personal.get("full_name") or facts.get("full_name") or "").strip()
+        if not name:
+            return None
+        return {
+            "status": "planned", "intent": intent, "action": "fill_text",
+            "value": f"Signature: {name}; Candidate Name: {name}; Date: {_today_date.today().isoformat()}",
+            "confidence": 0.98, "grounding_keys": ["first_name", "last_name"],
+            "short_reason": "signature block signed with the applicant's name and today's date",
+        }
+
     if intent == "START_AVAILABILITY":
         # A DATE CONTROL CANNOT BE ANSWERED WITH A WORD.
         #
