@@ -1115,7 +1115,10 @@ class ATSAdapter(ABC):
             if not label:
                 continue
             vetoed = next(
-                (p for p in exclude if re.search(p, str(label), re.I)), ""
+                # The shared decoys too: Workday's header "Candidate Home" was
+                # pressed as the form's submit and the run left for userHome.
+                (p for p in (*exclude, *decoy_regexes(), *non_application_regexes())
+                 if re.search(p, str(label), re.I)), ""
             )
             if vetoed:
                 obs.event(
