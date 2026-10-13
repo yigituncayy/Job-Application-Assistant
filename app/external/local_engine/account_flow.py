@@ -1609,6 +1609,12 @@ class AccountFlowManager:
         page this engine reaches on this portal is behind it.
         """
         url = str(self.page.url or "")
+        # A CODE NOT YET ASKED FOR. Roche (Phenom) opens with "verify your
+        # email address": an e-mail box and "Get OTP". The mailbox was read
+        # for a link nobody had sent; the box is filled and the code asked
+        # for first, then the code step below answers it.
+        if not self._verification_step_visible() and self._request_code_step():
+            self.page.wait_for_timeout(1_500)
         is_code = self._verification_step_visible()
         since = self._verification_since()
         if is_code:
@@ -1643,6 +1649,53 @@ class AccountFlowManager:
         if time.time() - float(getattr(self, "_code_found_at", 0.0) or 0.0) < 600:
             return False
         return self._open_mailed_verification_link(since, timeout_seconds=timeout_seconds)
+
+    _SEND_CODE_RX = (
+        r"get\s+(?:an?\s+)?(?:otp|code|one[- ]time\s+(?:password|code))",
+        r"send\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:otp|code|verification\s+code|one[- ]time)",
+        r"request\s+(?:an?\s+)?(?:otp|code)",
+        r"(?:code|otp)\s+(?:senden|anfordern|g[öo]nder)",
+    )
+
+    def _request_code_step(self) -> bool:
+        """Fill the applicant's e-mail and press "Get OTP", once per page."""
+        url = str(self.page.url or "")
+        key = "request:" + url.split("#")[0]
+        if key in self._verification_attempts:
+            return False
+        email = str(self.profile.personal.get("email") or "").strip()
+        if not email:
+            return False
+        try:
+            button = find_clickable(self.page, self._SEND_CODE_RX)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "verification.send_code_scan")
+            button = None
+        if button is None:
+            return False
+        box = None
+        for selector in ('input[type="email"]', 'input[autocomplete="email"]', 'input[name*="mail" i]', 'input[id*="mail" i]'):
+            try:
+                candidate = self.page.locator(selector).first
+                if candidate.count() and candidate.is_visible(timeout=300):
+                    box = candidate
+                    break
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "verification.email_box")
+        if box is None:
+            return False
+        self._verification_attempts.add(key)
+        try:
+            if normalize_text(box.input_value(timeout=800)) != normalize_text(email):
+                box.fill(email, timeout=2_000)
+            self._code_requested_at = time.time()
+            safe_click(button, timeout=5_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "verification.send_code_click")
+            return False
+        print("      -> e-posta yazıldı, doğrulama kodu istendi")
+        obs.event("account.email_code_requested", portal=(urlsplit(url).hostname or ""))
+        return True
 
     def _resend_code_once(self) -> bool:
         """Ask the portal for another code -- once per portal, and only after
