@@ -1139,9 +1139,21 @@ class RepeatableSectionMixin(FormEngineConstants):
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "handle_structured_history.education_values")
                 typed_values = ""
+            # A school box already answered counts as that record's row even
+            # when the list could only offer "Other" (Greenhouse: Anadolu is
+            # not listed; a second, empty education row was opened).
+            try:
+                answered_schools = sum(
+                    1 for item in self.extract_fields()
+                    if str(item.value or "").strip()
+                    and re.search(r"\b(school|university|institution|college|okul|universit)", normalize_text(item.label))
+                )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "handle_structured_history.answered_schools")
+                answered_schools = 0
             if (
                 known_schools and all(name and (name in body or name in typed_values) for name in known_schools)
-            ) or self._repeat_rows_shown("education") >= len(education_rows):
+            ) or self._repeat_rows_shown("education") >= len(education_rows) or answered_schools >= len(education_rows):
                 self._repeatable_expand_attempts["education"] = education_limit
             else:
                 try:
