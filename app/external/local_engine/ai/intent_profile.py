@@ -115,6 +115,11 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         r"cap(?: (?:di )?(?:residenza|domicilio))?|plz|postleitzahl)(\b|$)", own,
     ):
         return "PROFILE_POSTAL_CODE"
+    # A yes/no question that names a place is not a place box: "Are you
+    # legally authorized to work in the country/region of the job...?" was
+    # PROFILE_STATE ("region") and its No was refused (Miniclip).
+    if "?" in str(label or "") or re.match(r"(are|do|does|have|has|can|could|will|would|is|did|am)\b", own):
+        return ""
     # Portuguese forms ask the municipality ("Concelho"); a model answered it
     # with a district three provinces away ("Kadikoy, Saricam, Adana").
     if re.search(r"(^|\b)(city|town|concelho|municipality|municipio|município|localidade|comune|gemeinde)(\b|$)", own) \
