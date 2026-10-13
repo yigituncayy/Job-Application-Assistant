@@ -2154,6 +2154,10 @@
                 const options = controls.map(optionText).filter(Boolean);
                 const groupRequired = controls.some(control => requiredFor(control, optionText(control), container));
                 if (options.length < 2 || (options.some(option => marketingRx.test(option)) && !groupRequired)) continue;
+                // THE SAME BOX REPEATED IS NOT A LIST. Workday's three work
+                // rows each carry "I currently work here"; grouped, the list
+                // was named after the next label ("From") and given a date.
+                if (new Set(options.map(option => clean(option).toLowerCase())).size === 1) continue;
                 controls.forEach(control => handledControls.add(control));
                 const checked = controls.filter(control => control.matches('input')
                   ? Boolean(control.checked)
