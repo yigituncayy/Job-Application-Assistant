@@ -473,7 +473,7 @@ class GenericAdapter(ATSAdapter):
                       const strip=v=>String(v||'').replace(/[\s>›»→*✱]+$/g,'').replace(/^[<‹«←\s*✱]+/g,'').trim();
                       const finalRx=rx('final');
                       const nextRx=rx('next');
-                      const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|\\b(?:' + words.furniture + ')\\b|\\b(?:' + words.completed + ')\\b|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)', 'i');
+                      const badRx=new RegExp('(?:' + words.back + ')|(?:' + words.decoy + ')|\\b(?:' + words.furniture + ')\\b|\\b(?:' + words.completed + ')\\b|(remove|add another|save progress|linkedin|privacy|terms|legal|cookie|policy)|^\\+?\\s*add\\s*$', 'i');
                       // An open modal owns the page. Scanning the whole document
                       // while a dialog covers it aimed at the CTA BEHIND the
                       // overlay - the Workday run reported
