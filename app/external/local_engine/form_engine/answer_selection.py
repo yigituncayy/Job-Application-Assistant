@@ -797,6 +797,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 option for option in list(field.options or [])
                 if not engine._DROPDOWN_PLACEHOLDER_RX.search(normalize_text(str(option)))
             ]
+            if len(real_rows) < len(list(field.options or [])) and protected_semantic in {"city", "state"}:
+                # A list that still asks for typing shows only the last search
+                # (Noesis: a stale "Kadikoy, Saricam, Adana" over the prompt).
+                real_rows = []
             if field.kind in STRUCTURED_KINDS and real_rows:
                 visible_profile_choice = find_option(str(profile_answer), real_rows)
                 if visible_profile_choice is None and protected_semantic in {"city", "state"}:
