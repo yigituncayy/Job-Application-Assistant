@@ -684,8 +684,31 @@ class RepeatRowsMixin(FormEngineConstants):
             used = self._editor_records_used.setdefault(
                 (str(getattr(self.page, "url", "") or "").split("#")[0], kind), set()
             )
+            # THE BOX ALREADY NAMES ITS RECORD. A CV parser typed "Anadolu
+            # University" into Roche's only education row; read as "shown",
+            # Anadolu was skipped and Field of Study was left blank as a
+            # second, nonexistent degree. A record whose name is a value of
+            # this very box is this box's record.
+            held_row = None
+            if not stamp.isdigit() and kind != "language":
+                try:
+                    held = [normalize_text(v) for v in self._scope.locator(
+                        '[data-eaa-editor-box="1"]'
+                    ).first.evaluate(
+                        "el => [...el.querySelectorAll('input,textarea')].map(i => i.value || '')"
+                    ) if str(v).strip()]
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_repeat_row_answer.held_values")
+                    held = []
+                held_row = next(
+                    (i for i, record in enumerate(records)
+                     if normalize_text(self._record_name(kind, record) or "") in held),
+                    None,
+                )
             if stamp.isdigit():
                 row = int(stamp)
+            elif held_row is not None:
+                row = held_row
             else:
                 row = next(
                     (i for i, record in enumerate(records)
