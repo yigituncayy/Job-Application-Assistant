@@ -654,9 +654,14 @@ class RepeatRowsMixin(FormEngineConstants):
         """The row of the nearest mapped history box above this one."""
         if not _has_word(normalize_text(field.label), _ROLE_WORDS["common"]["start_date"] + _ROLE_WORDS["common"]["end_date"]):
             return None, False
-        cached = getattr(self, "_extract_cache", None)
-        fields = list(cached[1]) if cached else []
-        order = [f for f in fields if f.key]
+        # The live order: shadow keys are handed out by position and move
+        # when a row is added, so a cached list names another row's box.
+        try:
+            fields = list(self.extract_fields())
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_row_of_previous_field.extract")
+            return None, False
+        order = sorted((f for f in fields if f.key), key=lambda f: float(getattr(f, "top", 0) or 0))
         try:
             at = next(i for i, f in enumerate(order) if f.key == field.key)
         except StopIteration:
