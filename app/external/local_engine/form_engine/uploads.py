@@ -2190,7 +2190,7 @@ class FileUploadMixin(FormEngineConstants):
               let box = el.parentElement;
               for (let d = 0; box && d < 5; d++, box = box.parentElement) {
                 if (box.querySelectorAll('input[type=file]').length > 1) return false;
-                const hits = [...box.querySelectorAll('button,input[type=submit],input[type=button]')].filter(b => {
+                const hits = [...box.querySelectorAll('button,input[type=submit],input[type=button],a[onclick],a[role=button],[role=button]')].filter(b => {
                   const r = b.getBoundingClientRect();
                   const t = String(b.innerText || b.value || '').replace(/\s+/g, ' ').trim();
                   return !b.disabled && r.width > 2 && r.height > 2 && add.test(t);
