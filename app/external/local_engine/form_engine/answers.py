@@ -1067,7 +1067,9 @@ class AnswerSelectionMixin(FormEngineConstants):
         # "Phone Number"; the number was written into "phoneNumber--extension",
         # refused, and the run looped. The control's own id says which part.
         own_id = str(getattr(field, "dom_id", "") or "").casefold()
-        if re.search(r"extension|\bext\b|durchwahl|dahili", own_id) or (
+        if re.search(r"extension|\bext\b|durchwahl|dahili", own_id) or re.search(
+            r"(^|\b)(extension|ext|durchwahl|dahili)(\b|$)", label
+        ) or (
             field.kind == "tel" and re.search(r"countryphonecode|phonecode|dialcode|country_code|countrycode", own_id)
         ):
             return ""

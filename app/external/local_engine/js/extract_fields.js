@@ -1969,6 +1969,10 @@
                   const token = [...(ind.classList || [])].find(t => CLASS_STATE_RX.test(t));
                   if (!token) continue;
                   if (ind.matches('input') || ind.closest('label,[role="radio"],[role="checkbox"]') || ind.querySelector('input')) continue;
+                  // An open select's row tick (Angular Material's
+                  // mat-pseudo-checkbox-checked) is the list, not a question:
+                  // Sanofi's Phone Device Type panel became a "Landline" group.
+                  if (ind.closest('[role="option"],[role="listbox"],[role="menu"]')) continue;
                   let opt = ind.parentElement;
                   for (let d = 0; opt && d < 3 && !clean(opt.innerText); d++) opt = opt.parentElement;
                   if (!opt || !visible(opt) || handledControls.has(opt)) continue;

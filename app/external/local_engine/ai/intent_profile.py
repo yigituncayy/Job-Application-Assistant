@@ -41,6 +41,10 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     # employee has? The second is not a profile fact at all.
     if refers_to_prior_employment(own):
         return ""
+    # A PHONE EXTENSION IS NOT THE PHONE NUMBER (Sanofi's "Phone Extension"
+    # took the whole number).
+    if re.search(r"(^|\b)(extension|ext|durchwahl|dahili)(\b|$)", own):
+        return ""
     if k == "email" or re.search(r"(^|\b)(e ?mail|email address|emailadresse)(\b|$)", own):
         return "PROFILE_EMAIL"
     if k == "tel" or re.search(
