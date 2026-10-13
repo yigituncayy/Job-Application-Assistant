@@ -1125,8 +1125,18 @@ class RepeatableSectionMixin(FormEngineConstants):
         education_limit = min(len(education_rows), 3)
         if education_rows and education_attempt < education_limit:
             known_schools = [normalize_text(str(row.get("school") or "")) for row in education_rows]
+            # input.value is absent from innerText: Sanofi's School box held
+            # "Anadolu University" and a second, duplicate row was opened.
+            try:
+                typed_values = " ".join(
+                    normalize_text(str(item.value or "")) for item in self.extract_fields()
+                    if str(item.value or "").strip() and item.kind in {"text", "combobox", "select"}
+                )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "handle_structured_history.education_values")
+                typed_values = ""
             if (
-                known_schools and all(name and name in body for name in known_schools)
+                known_schools and all(name and (name in body or name in typed_values) for name in known_schools)
             ) or self._repeat_rows_shown("education") >= len(education_rows):
                 self._repeatable_expand_attempts["education"] = education_limit
             else:
