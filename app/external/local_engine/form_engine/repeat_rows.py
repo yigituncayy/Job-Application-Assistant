@@ -181,7 +181,7 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "end_date": _words(
             "end", "to", "bis", "ende", "enddatum", "tot", "hasta", "fin", "bitis",
-            "until", "graduation", "abschlussdatum",
+            "until", "graduation", "abschlussdatum", "ate", "termino", "fine",
         ),
         "is_current": _words(
             "current", "currently", "present", "aktuell", "derzeit", "huidig", "actual",
@@ -196,7 +196,7 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
         "description": _words(
             "description", "beschreibung", "tasks", "aufgaben", "responsibilities",
-            "tatigkeit", "omschrijving", "descripcion", "aciklama", "summary",
+            "tatigkeit", "omschrijving", "descripcion", "descricao", "funcoes", "aciklama", "summary",
         ),
     },
     "work_experience": {
