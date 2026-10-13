@@ -169,6 +169,13 @@ class AnswerSelectionMixin(FormEngineConstants):
             wanted = str(self._deterministic_profile_answer(field) or "")
             shown = re.sub(r"\s+", " ", str(field.value or "")).strip()
             return bool(wanted) and shown != re.sub(r"\s+", " ", wanted).strip()
+        # A CITY BOX THAT DOES NOT NAME THE CITY IS WRONG: a parser or a model
+        # left "Kadikoy, Saricam, Adana, Turkey" in Noesis' Concelho.
+        if field.kind in {"text", "combobox"} and self._semantic_profile_kind(field) == "city":
+            wanted = normalize_text(str(self._deterministic_profile_answer(field) or ""))
+            shown = normalize_text(str(field.value or ""))
+            if wanted and shown and wanted.split(",")[0].strip() not in shown:
+                return True
         # A NUMBER THAT REPEATS ITS DIAL CODE IS WRONG. Rippling's CV parser
         # wrote "905301234566" beside a picker already showing "+90 TR"
         # (+90 90 537...); read as answered, it would have been sent.
