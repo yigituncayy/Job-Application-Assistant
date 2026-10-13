@@ -247,7 +247,7 @@ class FormEngineConstants:
         "languages": (
             r"language|proficiency|sprachen|sprachkenntnisse|talen|idiomas|langues"
             r"|lingue|diller",
-            r"work experience|employment|education|school|degree|skill|certification",
+            r"work experience|employment|education|school|degree|(?<!language )skill|certification",
         ),
     }
 
