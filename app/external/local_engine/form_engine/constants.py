@@ -279,7 +279,7 @@ class FormEngineConstants:
             const own=clean(
               button.innerText||button.value||button.getAttribute('aria-label')
               ||button.getAttribute('title')||''
-            );
+            ).replace(/[\uE000-\uF8FF]/g,'').trim();  // icon-font glyph (SuccessFactors " Add")
             if(!addRx.test(own)) continue;
             // A button that names its own section decides immediately.
             const ownNorm=norm(own);
