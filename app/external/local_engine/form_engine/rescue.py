@@ -330,7 +330,7 @@ class FieldRescueMixin(FormEngineConstants):
                     if(type==='email' || ac==='email' || /\b(e-?mail|email address|emailadresse|adres e-?mail)\b/.test(hint)) semantic='email';
                     else if(numericNotPhone.test(hint) && !/(phone|telephone|mobile|telefon|gsm)/.test(ownLabel)) semantic='';
                     // The extension box is not the number (Sanofi's "Phone Extension").
-                    else if(/\b(extension|ext|durchwahl|dahili)\b/.test(ownLabel)) semantic='';
+                    else if(/(extension|durchwahl|dahili)/.test(ownLabel+' '+hint) || /\bext\b/.test(ownLabel)) semantic='';
                     else if(type==='tel' || ac.startsWith('tel') || (!explicitNonPhone && /\b(phone|phone number|telephone|mobile|telefon|numer telefonu|gsm)\b/.test(hint))) semantic='phone';
                     // ONE BOX FOR BOTH IS THE FULL NAME. Ashby's "First and Last
                     // name." matched "last name" here and this rescue wrote
