@@ -46,6 +46,25 @@ def _every_language_meets(intent, named, options, facts, applicant, question):
             "short_reason": "every named language against the stated minimum"}
 
 
+def _row_named(options, names):
+    """The row that says one of these names, word for word.
+
+    _match_any's similarity read "LinkedIn Job Board" as Sanofi's "Intern".
+    """
+    rows = [(o, normalize_text(str(o))) for o in options or []]
+    for name in names:
+        want = normalize_text(name)
+        for row, norm in rows:
+            if norm == want:
+                return row
+    for name in names:
+        want = normalize_text(name)
+        for row, norm in rows:
+            if want and re.search(rf"(^|\b){re.escape(want)}(\b|$)", norm):
+                return row
+    return None
+
+
 def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
@@ -279,17 +298,20 @@ def resolve(
             if not choice:
                 choice = next((o for o in linkedin if not other_event.search(normalize_text(o))), None)
             if not choice:
-                choice = _match_any(options, (
+                choice = _row_named(options, (
                     "Job board - LinkedIn", "Social media - LinkedIn", "LinkedIn Job Board",
                 ))
             if not choice:
                 # Two-stage source controls first ask for a broad category and
                 # enable a separate detail field afterwards.
-                choice = _match_any(options, (
+                choice = _row_named(options, (
                     "Job Board", "Job board / careers site", "Online Job Board",
                     "Job board advert", "Job posting", "Online job posting",
                     "Online advert", "Internet job board", "Jobbörse", "Online-Stellenbörse",
                     "Social Media", "Online / Social Media",
+                    # LinkedIn is a social network: Sanofi lists none by name,
+                    # only "Social Network > Other Social Media Tool".
+                    "Other Social Media Tool", "Other social media", "Social Network",
                 ))
             if not choice:
                 return None
