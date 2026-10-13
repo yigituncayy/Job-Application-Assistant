@@ -706,6 +706,8 @@ class FieldWriterMixin(FormEngineConstants):
         # widget's own commit path -- same parse, same format, same events.
         if field.kind == "date" and self._set_date_via_widget_api(target, answer):
             return
+        if field.kind in {"date", "text"} and self._pick_labelled_calendar(target, answer):
+            return
         if field.kind == "date" and str(
             getattr(field, "input_type", "") or ""
         ).casefold() not in {"date", "month"}:
@@ -973,6 +975,116 @@ class FieldWriterMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_set_date_via_widget_api.escape")
         print(f"      [DATE-API] {result.get('api')}: {result.get('value')}")
         return True
+
+    _LABELLED_CALENDAR_JS = r"""
+    ([year, month, day]) => {
+      const all = (window.__EAA && window.__EAA.deepQueryAll)
+        ? sel => window.__EAA.deepQueryAll(sel) : sel => [...document.querySelectorAll(sel)];
+      const visible = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        return r.width > 4 && r.height > 4 && s.display !== 'none' && s.visibility !== 'hidden'; };
+      const names = [['jan','ocak'],['feb','fév','fev','şub','sub'],['mar','mär','mrz'],['apr','avr','nis'],
+        ['may','mai','mayıs','mag'],['jun','juin','haz','giu'],['jul','juil','tem','lug'],['aug','aoû','aou','ağu','ago'],
+        ['sep','eyl','set'],['oct','okt','oc','eki','ott'],['nov','kas'],['dec','dez','déc','ara','dic']];
+      const read = label => {
+        const s = String(label || '').toLowerCase();
+        const y = s.match(/\b(19|20)\d{2}\b/);
+        if (!y) return null;
+        let m = 0;
+        for (const word of s.split(/[^a-zçğıöşüéèêûôâäß]+/)) {
+          if (word.length < 3) continue;
+          const i = names.findIndex(group => group.some(n => word.startsWith(n)));
+          if (i >= 0) { m = i + 1; break; }
+        }
+        if (!m) return null;
+        const d = s.replace(y[0], '').match(/\b(\d{1,2})\b/);
+        return {y: +y[0], m, d: d ? +d[1] : 0};
+      };
+      // A picker cell names its whole date ("October 2026", "15 March 2024"):
+      // the label is the date, the painted "Oct" is not.
+      const cells = all('[role="gridcell"][aria-label],button[aria-label],td[aria-label],[role="button"][aria-label]')
+        .filter(visible).map(el => ({el, at: read(el.getAttribute('aria-label'))})).filter(c => c.at);
+      if (cells.length < 6) return {status: 'no_grid'};
+      const monthGrid = cells.every(c => !c.at.d);
+      const disabled = el => el.getAttribute('aria-disabled') === 'true' || el.disabled;
+      const hit = cells.find(c => c.at.y === year && c.at.m === month && (monthGrid || c.at.d === (day || 1)) && !disabled(c.el));
+      document.querySelectorAll('[data-eaa-cal-target],[data-eaa-cal-step]').forEach(e => {
+        e.removeAttribute('data-eaa-cal-target'); e.removeAttribute('data-eaa-cal-step'); });
+      if (hit) { hit.el.setAttribute('data-eaa-cal-target', '1'); return {status: 'marked', grid: monthGrid ? 'month' : 'day'}; }
+      const shown = cells.map(c => c.at.y * 12 + c.at.m).sort((a, b) => a - b);
+      const forward = year * 12 + month > shown[shown.length - 1];
+      const box = cells[0].el.closest('[role="dialog"],[role="application"],table') || document.body;
+      let scope = box;
+      for (let i = 0; i < 6 && scope.parentElement; i++) {
+        if ([...scope.querySelectorAll('button,[role="button"]')].some(b => /prev|next|vorher|nächst|önceki|sonraki/i.test(b.getAttribute('aria-label') || b.textContent || ''))) break;
+        scope = scope.parentElement;
+      }
+      const rx = forward ? /next|nächst|weiter|sonraki|suivant|›|»/i : /prev|vorher|zurück|önceki|précédent|‹|«/i;
+      const arrow = [...scope.querySelectorAll('button,[role="button"]')].filter(visible)
+        .find(b => rx.test(b.getAttribute('aria-label') || '') || rx.test((b.textContent || '').trim()));
+      if (!arrow || disabled(arrow)) return {status: 'no_step'};
+      arrow.setAttribute('data-eaa-cal-step', '1');
+      return {status: 'step'};
+    }
+    """
+
+    def _pick_labelled_calendar(self, target: Locator, answer: str) -> bool:
+        """A readonly date box is answered in the calendar it opens.
+
+        Revolut's education "Start date" is a readonly ``month-input``: keys do
+        nothing and its picker is a month grid whose cells are labelled
+        "October 2026" under Previous/Next arrows. The run typed 01/01/2020
+        into it three times and left the picker open over the dialog, so every
+        list after it read one row.
+        """
+        try:
+            if target.get_attribute("readonly") is None:
+                return False
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_pick_labelled_calendar.readonly")
+            return False
+        parsed = _parse_history_date(str(answer or ""))
+        if not parsed or not parsed[1]:
+            return False
+        year, month, day = parsed
+        try:
+            target.click(timeout=2000)
+            self.page.wait_for_timeout(250)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_pick_labelled_calendar.open")
+            return False
+        for _ in range(80):
+            try:
+                verdict = dict(self._scope.evaluate(self._LABELLED_CALENDAR_JS, [year, month, day or 0]) or {})
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_pick_labelled_calendar.read")
+                break
+            status = str(verdict.get("status") or "")
+            if status == "step":
+                try:
+                    self._scope.locator('[data-eaa-cal-step="1"]').first.click(timeout=1500)
+                    self.page.wait_for_timeout(120)
+                    continue
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_pick_labelled_calendar.step")
+                    break
+            if status == "marked":
+                try:
+                    self._scope.locator('[data-eaa-cal-target="1"]').first.click(timeout=1500)
+                    self.page.wait_for_timeout(300)
+                    shown = str(target.input_value(timeout=800) or "").strip()
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_pick_labelled_calendar.pick")
+                    shown = ""
+                if shown:
+                    print(f"      [CALENDAR] {verdict.get('grid')} grid: {shown}")
+                    return True
+            break
+        # Never leave a picker open over the form.
+        try:
+            self._safe_escape()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_pick_labelled_calendar.escape")
+        return False
 
     def _retype_date_in_local_order(self, target: Locator, value: str) -> None:
         """A text date box with no mask parses in its own locale.
