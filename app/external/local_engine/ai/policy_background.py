@@ -130,7 +130,13 @@ def resolve(
         if not value:
             return None
         if options:
-            choice = _match_any(options, candidates)
+            # The record's own value may match loosely; the generic fallbacks
+            # only word for word. "Engineering" read fuzzily picked "Aerospace
+            # Engineering" from the first page of Revolut's 300 majors.
+            choice = _match_any(options, (value,)) if value else None
+            if not choice:
+                fallbacks = {normalize_text(str(c)) for c in candidates[1:]}
+                choice = next((o for o in options if normalize_text(str(o)) in fallbacks), None)
             if choice:
                 return {"status":"planned","intent":intent,"action":"select_option","value":choice,
                         "confidence":0.995,"grounding_keys":[grounding],"short_reason":"documented education profile fact"}
