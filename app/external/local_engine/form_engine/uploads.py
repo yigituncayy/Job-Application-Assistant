@@ -2076,7 +2076,9 @@ class FileUploadMixin(FormEngineConstants):
                         ? new RegExp(esc(stemOf.slice(0,8))+'[^\\s]{0,60}?'+esc(stemOf.slice(-2))+esc(extOf))
                         : null;
                     let current=node;
-                    for(let depth=0; current && depth<6; depth++){
+                    // Nine boxes up: Phenom lists the attached file beside the
+                    // picker, seven levels above the input (Roche).
+                    for(let depth=0; current && depth<9; depth++){
                         // A box holding another slot's input shows THAT
                         // slot's file: rexx's "Other attachments" cover
                         // letter read as the empty cover slot's upload.
