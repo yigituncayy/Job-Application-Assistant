@@ -927,6 +927,20 @@ class ChoiceWriterMixin(FormEngineConstants):
             return
 
         intent = classify_intent(field.label, field.context_text, kind=field.kind, options=list(field.options or []))
+        if intent in {"EDUCATION_SCHOOL", "EDUCATION_DISCIPLINE"}:
+            # THE LIST SAYS WHAT TO PICK WHEN THE SCHOOL IS NOT IN IT. Revolut
+            # lists ~200 universities, not Anadolu, and asks for "Other – not
+            # listed" in the question itself.
+            named = re.search(
+                r"(?i)if not (?:listed|found|in the list)[,.]?\s*(?:please\s+)?(?:select|choose|pick)\s*[“\"'‘]([^”\"'’]{2,60})",
+                f"{field.label} {field.context_text}",
+            )
+            for term in ([named.group(1).strip()] if named else []) + ["Other"]:
+                if self._select_virtualized_dropdown(
+                    target, answer=term, known_options=field.options, phone_dial=False
+                ):
+                    print(f"      [FORM-AGENT] {field.label[:60]}: listede yok -> {term}")
+                    return
         if intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY"}:
             if self._select_virtualized_dropdown(
                 target, answer="Other", known_options=field.options, phone_dial=False
