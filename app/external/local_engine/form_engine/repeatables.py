@@ -259,7 +259,7 @@ class RepeatableSectionMixin(FormEngineConstants):
         The row index is derived from DOM order, so this works for both a single
         pre-rendered row and additional rows mounted after a "+" click.
         """
-        desired = self._preferred_language_rows()
+        desired = self._history_records("language")  # less any language the page does not offer
         if not desired:
             return None
         if self._is_language_list_field(field):
@@ -763,7 +763,7 @@ class RepeatableSectionMixin(FormEngineConstants):
         a page-wide "+" is never clicked.  It also verifies that a new logical
         Language control appeared before reporting progress.
         """
-        desired = self._preferred_language_rows()
+        desired = self._history_records("language")  # less any language the page does not offer
         if not desired:
             return False
         current = [field for field in fields if self._is_language_name_field(field)]
