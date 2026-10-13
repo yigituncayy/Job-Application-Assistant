@@ -306,6 +306,29 @@ def reveal_same_page_form(run: Any) -> PhaseResult:
 # No form here: transition, or hand the tab over
 # ---------------------------------------------------------------------------
 
+def _review_step_with_submit(adapter: Any) -> bool:
+    """A step bar naming Review/Summary and a visible final Submit button."""
+    from ...action_words import SUBMIT_WORDS
+
+    try:
+        found = adapter.page.evaluate(
+            r"""(words) => {
+              const clean = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+              const visible = el => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+              const text = clean(document.body.innerText).slice(0, 20000);
+              if (!/\b(review|summary|zusammenfassung|überprüfen|uberprufen|résumé de la candidature|overzicht|riepilogo|revisar|özet)\b/.test(text)) return false;
+              const final = new Set(words.map(clean));
+              return [...document.querySelectorAll('button,input[type=submit],[role=button]')]
+                .some(b => visible(b) && !b.disabled && final.has(clean(b.innerText || b.value || b.getAttribute('aria-label'))));
+            }""",
+            [w for w in SUBMIT_WORDS if w not in {"send", "finish"}],
+        )
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.review_step")
+        return False
+    return bool(found)
+
+
 def applies_gate(run: Any) -> bool:
     """Only when nothing on this page is an application, by any reading.
 
@@ -359,6 +382,17 @@ def require_entry(run: Any) -> PhaseResult:
             if run.reobserve().fields:
                 obs.event("form.late_mount", url=url[:300])
                 return restart("form geç yüklendi; sayfa yeniden okunacak")
+
+    # A WIZARD LEFT ON ITS REVIEW STEP IS THE APPLICATION. Sanofi and Roche
+    # (Phenom) end in a "Review" summary that holds no field, only the final
+    # Submit; a run started there found "no form, no entry" and stopped on a
+    # finished application. A step bar naming Review plus a visible final
+    # Submit is the form's last page.
+    if _review_step_with_submit(adapter):
+        run.classify_as_form("review step with final submit")
+        run.form_started = adapter._application_form_started = True
+        print("      [ENTRY] özet (Review) adımı: başvurunun son sayfası")
+        return restart("review adımı form olarak okunacak")
 
     # Ne form ne de giriş aksiyonu var. Sayfa başvuranın konumunu reddediyorsa
     # bu bir checkpoint değil, kapalı bir kapıdır: recovery de manuel yardım da
