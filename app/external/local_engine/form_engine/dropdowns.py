@@ -639,6 +639,14 @@ class DropdownMixin(FormEngineConstants):
               // A box that merely touches the control and holds no rows is
               // not proof the list is empty: Revolut's sheet was still
               // sliding in and the writer reported "no options".
+              // A GROUPED LIST HIDES ITS ROWS UNTIL THE GROUP IS OPENED.
+              // Sanofi's "How did you hear about us?" (Angular Material
+              // multi-level select) showed 13 group titles and no options;
+              // the rows were read as none and the field stopped the run.
+              for(const row of NS.deepQueryWithin(root, '[role="group"] [role="option"]')){
+                const text=clean(row.textContent);
+                if(text && !out.includes(text) && out.length<400) out.push(text);
+              }
               if(!out.length && viaProximity) return null;
               return out;
             }
@@ -784,6 +792,48 @@ class DropdownMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_keys_reach")
             return False
 
+    def _open_group_holding(self, answer: str) -> bool:
+        """Expand the collapsed option group that holds this row.
+
+        Multi-level selects (Angular Material optgroups, Sanofi) keep each
+        group's rows hidden until its title is clicked; a hidden row cannot
+        be clicked, so the title goes first. True when a group was opened.
+        """
+        try:
+            marked = bool(eval_deep(
+                self._scope,
+                r"""
+                (wanted) => {
+                  const NS=window.__EAA;
+                  const norm=v=>String(v||'').replace(/\s+/g,' ').trim().toLowerCase();
+                  const w=norm(wanted);
+                  document.querySelectorAll('[data-eaa-group-open]').forEach(e=>e.removeAttribute('data-eaa-group-open'));
+                  for(const row of NS.deepQueryAll('[role="listbox"] [role="group"] [role="option"]')){
+                    if(norm(row.textContent)!==w) continue;
+                    const r=row.getBoundingClientRect();
+                    if(r.width>0 && r.height>0) return false;
+                    const group=row.closest('[role="group"]');
+                    const id=group.getAttribute('aria-labelledby');
+                    const title=(id && group.querySelector('[id="'+id+'"]')) || group.firstElementChild;
+                    if(!title) return false;
+                    title.setAttribute('data-eaa-group-open','1');
+                    return true;
+                  }
+                  return false;
+                }
+                """,
+                str(answer or ""),
+                default=False,
+            ))
+            if not marked:
+                return False
+            self._scope.locator('[data-eaa-group-open="1"]').first.click(timeout=1500)
+            self.page.wait_for_timeout(350)
+            return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_open_group_holding")
+            return False
+
     def _click_visible_dropdown_choice(
         self,
         target: Locator,
@@ -793,6 +843,8 @@ class DropdownMixin(FormEngineConstants):
         visible = self._visible_dropdown_option_texts(target)
         if not visible:
             return False
+        if self._open_group_holding(answer):
+            visible = self._visible_dropdown_option_texts(target) or visible
 
         choice = find_option(answer, visible, threshold=0.68)
         if choice is None:
