@@ -596,6 +596,9 @@ class ATSAdapter(ABC):
             # Accept All / Close): Close dismisses the banner without consent.
             # Left open it sat over the form and every click waited on it.
             '#onetrust-banner-sdk .onetrust-close-btn-handler',
+            # OneTrust's preference centre, once open, covers the page with
+            # its own dark filter; its Reject All closes it.
+            '#onetrust-pc-sdk .ot-pc-refuse-all-handler',
         )
         accept_selectors = (
             '#onetrust-accept-btn-handler',
@@ -771,6 +774,9 @@ class ATSAdapter(ABC):
             # open>. Stopping here abandons an account that was just created,
             # one click short of the form.
             try:
+                # A consent layer over the page swallows the "Get OTP" click
+                # (Roche: OneTrust's preference centre).
+                self.handle_cookie_banner()
                 if self.account_flow.resolve_email_verification():
                     print("      -> e-posta doğrulaması tamamlandı (kod/link)")
                     return
