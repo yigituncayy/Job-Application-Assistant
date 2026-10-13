@@ -535,7 +535,11 @@ class FormEngineConstants:
         r"laden|suche|chargement|cargando|caricamento|"
         # select2's own prompt: "Please enter 3 or more characters".
         r"please enter \d+|enter \d+ or more|type \d+ or more|"
-        r"(?:enter|type) at least \d+|input too short)\b",
+        r"(?:enter|type) at least \d+|input too short|"
+        # The same prompt in the form's language (Noesis: "Introduza 3 ou
+        # mais caracteres").
+        r"introduza \d+|digite \d+|introduzca \d+|escriba \d+|inserisci \d+|"
+        r"bitte \d+|mindestens \d+|saisissez \d+|veuillez saisir \d+|en az \d+)\b",
         re.I,
     )
 
