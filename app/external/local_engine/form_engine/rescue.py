@@ -1368,6 +1368,9 @@ class FieldRescueMixin(FormEngineConstants):
                   for (const el of clickable) {
                     if (clicked >= 6) break;
                     if ((el.getAttribute('aria-expanded') || '') !== 'false') continue;
+                    // One press per header: a header that stays "false" after it
+                    // was opened (SuccessFactors) was pressed on every step.
+                    if (el.getAttribute('data-eaa-expand-tried')) continue;
                     const t = label(el).replace(/\s+/g, ' ');
                     if (!t || t.length > 80 || NEVER.test(t)) continue;
                     // A header opens a panel; it does not itself hold inputs,
@@ -1387,6 +1390,7 @@ class FieldRescueMixin(FormEngineConstants):
                     // the form.
                     const popup = (el.getAttribute('aria-haspopup') || '').toLowerCase();
                     if (popup && popup !== 'false') continue;
+                    el.setAttribute('data-eaa-expand-tried', '1');
                     el.click(); clicked++; texts.push(t.slice(0, 40));
                   }
                   return {clicked, strategy: 'headers', text: texts.join(' | ')};
