@@ -825,6 +825,9 @@ class RepeatRowsMixin(FormEngineConstants):
                     if not hasattr(self, "_languages_not_offered") or self._languages_not_offered is None:
                         self._languages_not_offered = {}
                     self._languages_not_offered.setdefault(url, set()).add(normalize_text(language))
+                    # Rows shift: every cached "already right" verdict is stale.
+                    if isinstance(getattr(self, "_prefill_decisions", None), dict):
+                        self._prefill_decisions.clear()
                     print(f"      [ROW] {language}: sayfanın dil listesinde yok; satırı kalan dillere kalır")
                     return self._repeat_row_answer(field, observe_only=observe_only)
                 if choice is None and field.kind in {"combobox", "text"}:
