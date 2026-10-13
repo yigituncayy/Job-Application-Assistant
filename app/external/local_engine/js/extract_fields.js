@@ -159,7 +159,16 @@
               const scoreRoot = root => {
                 const controls = [...root.querySelectorAll(controlSelector)].filter(rawVisible);
                 if (!controls.length) return -999;
-                const text = plain(root.innerText || root.textContent || '').slice(0,12000);
+                // A <select>'s rows are not the page's words: Roche's Field of
+                // Study list offers "Marketing", badRootRx called the whole
+                // application a marketing box and the work-experience fieldset
+                // became the root -- Education and the CV were never read.
+                let ownText = root.innerText || root.textContent || '';
+                for (const select of root.querySelectorAll('select')) {
+                  const rows = select.innerText || '';
+                  if (rows) ownText = ownText.replace(rows, ' ');
+                }
+                const text = plain(ownText).slice(0,12000);
                 const actions = [...root.querySelectorAll('button,input[type="submit"],[role="button"],a')]
                   .filter(rawVisible)
                   .map(node => clean(node.innerText || node.value || node.getAttribute('aria-label') || ''));
