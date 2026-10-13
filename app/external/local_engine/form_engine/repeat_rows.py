@@ -780,6 +780,22 @@ class RepeatRowsMixin(FormEngineConstants):
                         options = list(self._agent_prepare_field(field).options or [])
                     except Exception as _obs_exc:  # noqa: BLE001
                         obs.swallowed(_obs_exc, "_repeat_row_answer.language_options")
+                if not options and field.kind == "select":
+                    # A NEW ROW'S LIST ARRIVES AFTER THE ROW. Roche's third
+                    # language <select> held only "select one" for ~2 s; read
+                    # then, German went to a model that had no list at all.
+                    try:
+                        target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+                        for _ in range(20):
+                            rows = target.evaluate(
+                                "s => [...(s.options || [])].map(o => (o.text || '').trim()).filter(t => t && !/^(select|choose|--)/i.test(t))"
+                            ) or []
+                            if len(rows) >= 2:
+                                options = [str(r) for r in rows]
+                                break
+                            self.page.wait_for_timeout(200)
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_repeat_row_answer.language_options_wait")
                 choice = self._pick_language_option(language, options) if options else None
                 if choice is None and field.kind in {"combobox", "text"}:
                     # A long list shows only its first rows until searched.
