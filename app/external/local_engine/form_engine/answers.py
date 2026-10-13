@@ -169,6 +169,13 @@ class AnswerSelectionMixin(FormEngineConstants):
             wanted = str(self._deterministic_profile_answer(field) or "")
             shown = re.sub(r"\s+", " ", str(field.value or "")).strip()
             return bool(wanted) and shown != re.sub(r"\s+", " ", wanted).strip()
+        # A SIGNATURE/DATE BOX WITHOUT A DATE IS UNSIGNED: Astreya's "Date:"
+        # kept a model's "No" across every pass.
+        if field.kind in {"text", "textarea", ""} and not re.search(r"\b(19|20)\d{2}\b", str(field.value or "")):
+            from ..ai.intent_classification import classify_intent as _classify
+
+            if _classify(field.label, field.context_text, kind=field.kind) in {"SIGNATURE_BLOCK", "SIGNATURE_DATE"}:
+                return True
         # A CITY BOX THAT DOES NOT NAME THE CITY IS WRONG: a parser or a model
         # left "Kadikoy, Saricam, Adana, Turkey" in Noesis' Concelho.
         if field.kind in {"text", "combobox"} and self._semantic_profile_kind(field) == "city":
