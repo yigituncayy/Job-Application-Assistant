@@ -357,7 +357,20 @@ class FieldAgentMixin(FormEngineConstants):
         # Country stopped the application for a human.
         from app.country_pay import country_of
 
-        countries = sum(1 for item in merged if canonical_country_option(item) or country_of(str(item)))
+        # Revolut's virtual list paints Afghanistan..Antigua: nine rows the
+        # European pay table does not name. An alphabetical country page is
+        # recognised by its own first rows too.
+        world = {
+            "afghanistan", "aland islands", "albania", "algeria", "american samoa", "andorra",
+            "angola", "anguilla", "antarctica", "antigua and barbuda", "argentina", "armenia",
+            "aruba", "australia", "austria", "azerbaijan", "bahamas", "bahrain", "bangladesh",
+            "barbados", "belarus", "belgium", "belize", "benin", "bermuda", "bhutan", "bolivia",
+            "brazil", "canada", "chile", "china", "colombia", "egypt", "india", "japan", "mexico",
+        }
+        countries = sum(
+            1 for item in merged
+            if canonical_country_option(item) or country_of(str(item)) or normalize_text(str(item)) in world
+        )
         if len(merged) < 50 and not (countries >= 4 and countries >= 0.8 * len(merged)):
             return merged
 
@@ -373,12 +386,18 @@ class FieldAgentMixin(FormEngineConstants):
         try:
             typeable = bool(target.evaluate(
                 "el => el.tagName === 'INPUT' && !el.readOnly && !el.disabled"
+                " && !['button','submit','checkbox','radio'].includes(String(el.type||'').toLowerCase())"
             ))
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_reveal_applicant_country_rows.typeable")
             typeable = False
         if not typeable:
-            return merged
+            # A BUTTON-SHAPED PICKER SEARCHES IN ITS OWN POPUP. Revolut's
+            # "Current country" is <input type=button value="United Kingdom">
+            # whose list opens with a focused search box; nothing could be
+            # typed into the button, nine rows were the whole list and the
+            # field stayed on United Kingdom.
+            return self._reveal_country_via_popup_search(field, target, merged)
         def applicant_row(row: str) -> str:
             # The filter bolds what was typed: <b>Tur</b>key reads "Tur key".
             if canonical_country_option(row) == "turkiye":
@@ -407,6 +426,52 @@ class FieldAgentMixin(FormEngineConstants):
             f"listedeki adı: {found[0]!r}"
         )
         obs.event("options.country_revealed", label=str(field.label or "")[:120], row=found[0][:80])
+        return [*merged, *[row for row in found if row not in merged]]
+
+    def _reveal_country_via_popup_search(
+        self, field: DetectedField, target: Any, merged: list[str],
+    ) -> list[str]:
+        from ..utils import canonical_country_option
+
+        found: list[str] = []
+        for stem in self._COUNTRY_SEARCH_STEMS:
+            self._check_cancelled()
+            try:
+                if str(target.get_attribute("aria-expanded") or "") != "true":
+                    target.click(timeout=2_000)
+                    self.page.wait_for_timeout(350)
+                focused = bool(self.page.evaluate(
+                    "() => { const a = document.activeElement; return !!a && a.tagName === 'INPUT'"
+                    " && !['button','submit','checkbox','radio'].includes(String(a.type||'').toLowerCase()); }"
+                ))
+                if not focused:
+                    break
+                self.page.keyboard.press("Control+A")
+                self.page.keyboard.press("Backspace")
+                self.page.keyboard.type(stem, delay=40)
+                # The search box owns the list it filters (aria-controls).
+                search_box = self.page.locator(":focus").first
+                self.page.wait_for_timeout(500)
+                rows = self._wait_for_real_dropdown_options(1800, search_box)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_reveal_country_via_popup_search")
+                break
+            found = [
+                row for row in rows
+                if canonical_country_option(row) == "turkiye"
+                or canonical_country_option(row.replace(" ", "")) == "turkiye"
+            ]
+            if found:
+                break
+        try:
+            self.page.keyboard.press("Control+A")
+            self.page.keyboard.press("Backspace")
+            self.page.keyboard.press("Escape")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_reveal_country_via_popup_search.reset")
+        if not found:
+            return merged
+        print(f"      [FORM-AGENT] {field.label[:60]}: liste kendi aramasında bulundu: {found[0]!r}")
         return [*merged, *[row for row in found if row not in merged]]
 
     @classmethod

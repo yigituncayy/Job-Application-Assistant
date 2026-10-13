@@ -584,11 +584,16 @@ class FormFillMixin(FormEngineConstants):
             same_writes = self.__dict__.setdefault("_same_answer_writes", {})
             page_key = str(getattr(self.page, "url", "") or "").split("#")[0]
             count = same_writes.get((page_key, same_key), 0)
-            if count >= 8 and field.kind not in {"radio", "checkbox", "checkbox_group", "file"}:
+            # One applicant has one website, one e-mail, one phone: a profile
+            # fact in a third box of the same name is the list growing.
+            meta = dict(chosen_meta or {})
+            identity = str(meta.get("intent") or "").startswith("PROFILE_") or "PROFILE" in str(meta.get("source") or "")
+            limit = 2 if identity else 8
+            if count >= limit and field.kind not in {"radio", "checkbox", "checkbox_group", "file"}:
                 ignored_optional.add(field.fingerprint)
                 self._deferred_operations.add(self._operation_key(field))
-                if count == 8:
-                    print(f"      ! {field.label}: aynı cevap 8 kez yazıldı; tekrar yazılmıyor")
+                if count == limit:
+                    print(f"      ! {field.label}: aynı cevap {limit} kez yazıldı; tekrar yazılmıyor")
                     obs.event("field.same_answer_loop", label=str(field.label)[:120])
                 same_writes[(page_key, same_key)] = count + 1
                 continue
