@@ -24,6 +24,7 @@ import time
 import re
 from typing import Any
 
+from ..... import obs
 from ...probe import mixed_application_surface, eval_deep
 from ...exceptions import ManualCheckpoint
 from .outcome import PhaseResult, carry_on, restart
@@ -125,7 +126,19 @@ def execute(run: Any) -> PhaseResult:
         should_probe_account = True
     elif not should_probe_account and not run.supervisor_says_form:
         should_probe_account = False
-    if should_probe_account and adapter.account_flow.handle_if_needed(adapter.click_and_wait):
+    handled = False
+    if should_probe_account:
+        try:
+            handled = adapter.account_flow.handle_if_needed(adapter.click_and_wait)
+        except Exception as exc:  # noqa: BLE001
+            # A TARGET THAT VANISHED WAS A CLICK THAT NAVIGATED. Workday's
+            # "Apply Manually" went to Sign In mid-click and the timeout
+            # escaped as a crash; the new page is read again instead.
+            if type(exc).__name__ != "TimeoutError":
+                raise
+            obs.swallowed(exc, "account_gate.vanished_target")
+            handled = True
+    if handled:
         # "Handled" three times on one page is a loop, not progress (Swift:
         # 28 rounds of Sign In on the same URL).
         page_key = str(getattr(adapter.page, "url", "") or "").split("#", 1)[0]
