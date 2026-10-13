@@ -19,6 +19,12 @@ import json
 from .constants import FormEngineConstants
 
 
+
+def _says_less(answer: str, row: str) -> bool:
+    """The row drops words the answer says: "Assistant" for a full job title."""
+    said = {w for w in normalize_text(answer).split() if len(w) >= 3}
+    return len(said) >= 2 and bool(said - set(normalize_text(row).split()))
+
 class DropdownMixin(FormEngineConstants):
     """Option lists: native selects, listboxes and virtualized menus."""
 
@@ -762,6 +768,8 @@ class DropdownMixin(FormEngineConstants):
                 choice = find_option(alias, visible, threshold=0.68)
                 if choice is not None:
                     break
+        if choice is not None and getattr(self, "_strict_record_write", False) and _says_less(answer, choice) and all(_says_less(a, choice) for a in aliases if a):
+            choice = None
         if choice is None:
             return False
 
@@ -1056,6 +1064,15 @@ class DropdownMixin(FormEngineConstants):
     def _dropdown_choice_committed(self, target: Locator, expected: str) -> bool:
         """Verify framework state, not merely that an option received a click."""
         if self._dropdown_state_committed(target, expected):
+            if getattr(self, "_strict_record_write", False):
+                # "Assistant" is a whole word of the job title, not the title.
+                try:
+                    shown = str(target.evaluate("n => n.value || n.innerText || ''") or "")
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_dropdown_choice_committed.strict")
+                    shown = ""
+                if shown.strip() and _says_less(expected, shown):
+                    return False
             return True
         # The widget's host may hold the answer as a row id (spl-autocomplete).
         try:
@@ -1369,6 +1386,12 @@ class DropdownMixin(FormEngineConstants):
         """
         aliases = semantic_search_terms(answer)
         exact_choice = find_option(answer, list(known_options or []))
+        if exact_choice and getattr(self, "_strict_record_write", False) and _says_less(answer, exact_choice):
+            # A RECORD ROW IS NOT SPELLED BY A ROW THAT SAYS LESS. The first
+            # nine rows of Revolut's lists turned "Computer Engineering" into
+            # "Aerospace Engineering" and "System & Network Assistant
+            # Specialist" into "Assistant", and only that row was searched.
+            exact_choice = None
         if exact_choice:
             # THE LIST ALREADY SAID HOW IT SPELLS THE ANSWER. Its rows were
             # read ("Yes", "No"), so "Ja", "Oui", "Sí", "Si" can only filter it

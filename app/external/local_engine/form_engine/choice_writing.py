@@ -665,6 +665,17 @@ class ChoiceWriterMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_close_open_menu")
 
     def _fill_combobox(self, target: Locator, field: DetectedField, answer: str) -> None:
+        # A record row (employer, title, school, major) is written in its own
+        # words; every list matcher below reads this.
+        self._strict_record_write = self._operation_key(field) in (
+            getattr(self, "_history_operation_keys", None) or set()
+        )
+        try:
+            self._fill_combobox_inner(target, field, answer)
+        finally:
+            self._strict_record_write = False
+
+    def _fill_combobox_inner(self, target: Locator, field: DetectedField, answer: str) -> None:
         owned_result = self._select_owned_button_listbox(target, answer)
         if owned_result is not None:
             if owned_result:
@@ -863,7 +874,7 @@ class ChoiceWriterMixin(FormEngineConstants):
             )
 
         choice = find_option(answer, field.options) if field.options else None
-        if choice and self._operation_key(field) in (getattr(self, "_history_operation_keys", None) or set()):
+        if choice and self._strict_record_write:
             # A record row is written in its own words: find_option read
             # "System & Network Assistant Specialist" as Revolut's "Assistant".
             want, have = set(normalize_text(answer).split()), set(normalize_text(choice).split())

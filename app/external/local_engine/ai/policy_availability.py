@@ -12,6 +12,42 @@ from .semantic_base import (
 from .policy_support import UNHANDLED
 
 
+_MONTH_STEMS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
+def _earliest_period(options) -> str | None:
+    """The first offered start when every row names a year."""
+    import re
+
+    ranked = []
+    for option in options or []:
+        text = normalize_text(str(option))
+        year = re.search(r"\b(20\d{2})\b", text)
+        if not year:
+            return None
+        month = 13
+        for word in text.split():
+            for i, stem in enumerate(_MONTH_STEMS):
+                if word.startswith(stem):
+                    month = min(month, i + 1)
+        if month == 13:
+            quarter = re.search(r"\b(?:q([1-4])|h([12]))\b", text)
+            if quarter:
+                month = (int(quarter.group(1)) - 1) * 3 + 1 if quarter.group(1) else (int(quarter.group(2)) - 1) * 6 + 1
+            elif re.search(r"\b(early|beginning|start|spring)\b", text):
+                month = 1
+            elif re.search(r"\b(mid|middle|summer)\b", text):
+                month = 6
+            elif re.search(r"\b(late|end|autumn|fall|winter)\b", text):
+                month = 9
+            else:
+                month = 1
+        ranked.append(((int(year.group(1)), month), str(option)))
+    if len(ranked) < 2:
+        return None
+    return min(ranked)[1]
+
+
 def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
@@ -64,6 +100,18 @@ def resolve(
                 return {"status":"planned","intent":intent,"action":"select_option","value":choice,
                         "confidence":0.97,"grounding_keys":["start_availability"],
                         "short_reason":"profile start availability, from the offered list"}
+            # A LIST OF PERIODS: the earliest one is "as soon as possible".
+            # Revolut's graduate programme offers "Early 2027 (January-June)"
+            # and "Late 2027 (July-December)"; "Immediately" was typed at it.
+            earliest = _earliest_period(options)
+            if earliest:
+                return {"status":"planned","intent":intent,"action":"select_option","value":earliest,
+                        "confidence":0.95,"grounding_keys":["start_availability"],
+                        "short_reason":"available immediately: the earliest offered start"}
+        if options and len(options) >= 2:
+            # A list that offers neither "immediately" nor dated periods is
+            # read by the model, not typed at.
+            return UNHANDLED
         if value not in (None, ""):
             return {"status":"planned","intent":intent,"action":"fill_text","value":str(value),
                     "confidence":0.97,"grounding_keys":["start_availability"],

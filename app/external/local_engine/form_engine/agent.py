@@ -269,6 +269,18 @@ class FieldAgentMixin(FormEngineConstants):
                     return [str(x).strip() for x in rows if str(x).strip()]
 
                 options = read_rows()
+                # A list still sliding in (or one appearing as an overlay
+                # closes) paints its rows one by one: Revolut's two start
+                # periods and seven faculties were read as their last row
+                # alone. A short list is read again until it stops growing.
+                for _ in range(3):
+                    if not options or len(options) >= 12:
+                        break
+                    self.page.wait_for_timeout(200)
+                    again = read_rows()
+                    if len(again) <= len(options):
+                        break
+                    options = again
                 # THE ARROW, WHEN THE BOX DOES NOT OPEN. SuccessFactors' UI5
                 # value-help input opens its list only from the arrow button
                 # beside it; clicking the box read nothing, the policy wrote
