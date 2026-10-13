@@ -958,6 +958,16 @@ class AnswerSelectionMixin(FormEngineConstants):
         semantic = AnswerSelectionMixin._semantic_profile_kind_by_label(field)
         if not semantic:
             return ""
+        # A QUESTION THAT NAMES A PLACE IS NOT A PLACE BOX. "Are you legally
+        # authorized to work in the country/region of the job...?" read
+        # "region" and was answered "Istanbul" (Miniclip).
+        label_raw = str(field.label or "").strip()
+        if semantic in {"city", "state", "street_address", "postal_code", "country"} and (
+            "?" in label_raw or re.match(
+                r"(?i)^\W*(are|do|does|have|has|can|will|would|is|did)\b", label_raw
+            )
+        ):
+            return ""
         # The employer's phone is not the applicant's phone.
         if semantic in {
             "phone", "email", "website", "linkedin_url", "street_address", "city",
