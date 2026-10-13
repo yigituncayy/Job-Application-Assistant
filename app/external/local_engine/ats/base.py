@@ -865,6 +865,25 @@ class ATSAdapter(ABC):
                 obs.swallowed(_obs_exc, "success_evidence")
         evidence.confirmed = evidence.score >= 85
         evidence.probable = evidence.confirmed or evidence.score >= 60
+        # A CHECKLIST THAT STILL ASKS FOR SECTIONS IS NOT A THANK-YOU PAGE.
+        # CoreHR's "All mandatory sections ... must be completed before the
+        # submit button is displayed ... after you successfully submit" was
+        # read as success on an application with five sections empty.
+        if evidence.confirmed and not self.page.is_closed():
+            try:
+                pending = re.search(
+                    r"must be completed before (?:the )?submit|before the submit button|"
+                    r"draft versions? of your application|until (?:it is |they are )?successfully submitted|"
+                    r"application is (?:not yet|incomplete)",
+                    page_text(self.page), re.I,
+                )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "success_evidence.pending")
+                pending = None
+            if pending:
+                evidence.confirmed = False
+                evidence.probable = False
+                evidence.reasons.append("pending_checklist")
         self._last_success_evidence = evidence
         return evidence
 
