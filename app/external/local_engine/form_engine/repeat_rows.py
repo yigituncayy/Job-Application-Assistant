@@ -740,6 +740,14 @@ class RepeatRowsMixin(FormEngineConstants):
                 # need neither: Sanofi's site-default "Beginner" on Turkish
                 # read as answered and was never corrected.
                 cached = None
+                # A language box already showing a name is read against its
+                # record without opening it: Workday's parser left "English"
+                # in row 1 (Turkish's row) and the duplicate blocked the step.
+                if role == "language" and str(field.value or "").strip() and row < len(records):
+                    wanted_language = str(records[row][0] or "")
+                    if normalize_text(wanted_language) and normalize_text(wanted_language) not in normalize_text(str(field.value)):
+                        return ("answer", wanted_language)
+                    return ("answer", str(field.value))
                 if role == "level" and not field.options:
                     cached = (getattr(self, "_agent_live_option_cache", {}) or {}).get(
                         f"{field.fingerprint}:{normalize_text(field.value)}"
