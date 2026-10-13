@@ -137,6 +137,15 @@ def resolve(
             if not choice:
                 fallbacks = {normalize_text(str(c)) for c in candidates[1:]}
                 choice = next((o for o in options if normalize_text(str(o)) in fallbacks), None)
+            if not choice and intent == "EDUCATION_DISCIPLINE" and len(options) <= 15:
+                # A LIST OF FACULTIES NAMES THE FIELD, NOT THE MAJOR. Revolut
+                # asks "Select your faculty" over Arts / Business / Finance /
+                # STEM ...; a model chose Finance for Computer Engineering.
+                if re.search(r"\b(engineer|computer|software|informat|science|technolog|math|physic|chemi|electr)", normalize_text(value)):
+                    for word in ("stem", "engineering", "computer", "technology", "informatics", "science"):
+                        choice = next((o for o in options if re.search(rf"\b{word}\b", normalize_text(str(o)))), None)
+                        if choice:
+                            break
             if choice:
                 return {"status":"planned","intent":intent,"action":"select_option","value":choice,
                         "confidence":0.995,"grounding_keys":[grounding],"short_reason":"documented education profile fact"}

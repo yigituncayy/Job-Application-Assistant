@@ -1413,6 +1413,14 @@ class AnswerSelectionMixin(FormEngineConstants):
             value = str(personal.get(f"{network}_url") or personal.get(network) or "").strip()
             return value or None
         value = str(values.get(semantic) or "").strip()
+        if (
+            semantic == "website" and value and not field.required
+            and not str(personal.get("website") or personal.get("portfolio") or "").strip()
+        ):
+            # The LinkedIn stand-in is for a REQUIRED website box only. On
+            # Revolut's optional "Show us your work" every write opened a new
+            # empty row and ten rows of the same LinkedIn link piled up.
+            return None
         return value or None
 
     def _answer_shape_safe(self, field: DetectedField, answer: str) -> bool:

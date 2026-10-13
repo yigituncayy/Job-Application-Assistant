@@ -535,6 +535,7 @@ class DropdownMixin(FormEngineConstants):
                 || NS.deepQueryAll('#'+(window.__eaaEsc||CSS.escape)(id))[0]||null);
               const owned=named.find(isList)||null;
               let root=owned;
+              let viaProximity=false;
               // A CONTROL THAT NAMES ITS LIST, WHOSE LIST IS NOT DRAWN, HAS NO
               // ROWS YET. SuccessFactors' picklist owns "22:_listSelect" and
               // builds it ~300ms after the keystroke; the touching-container
@@ -552,6 +553,16 @@ class DropdownMixin(FormEngineConstants):
                     .filter(el=>!el.contains(control) && visible(el));
                   if(own.length){ root=own[0]; break; }
                 }
+              }
+              // THE LIST THE CLICK SENT THE FOCUS INTO. Revolut's
+              // input[type=button] names no list; opening it focuses the first
+              // row of a bottom sheet that does not touch it, and the proximity
+              // read below found one row ("Late 2027") of something else.
+              if(!root){
+                let a=document.activeElement;
+                while(a && a.shadowRoot && a.shadowRoot.activeElement) a=a.shadowRoot.activeElement;
+                const focusedList=a && a!==control && a.closest ? a.closest('[role="listbox"],[role="menu"]') : null;
+                if(focusedList && !focusedList.contains(control) && visible(focusedList)) root=focusedList;
               }
               if(!root){
                 // No name for its list: accept the nearest option container
@@ -574,6 +585,7 @@ class DropdownMixin(FormEngineConstants):
                   });
                 root=near[0]||null;
                 if(!root) return null;
+                viaProximity=true;
               }
               if(!visible(root)) return [];
               const isRow=el=>{
@@ -608,6 +620,10 @@ class DropdownMixin(FormEngineConstants):
                 if(text && !out.includes(text)) out.push(text);
                 if(out.length>=400) break;
               }
+              // A box that merely touches the control and holds no rows is
+              // not proof the list is empty: Revolut's sheet was still
+              // sliding in and the writer reported "no options".
+              if(!out.length && viaProximity) return null;
               return out;
             }
             """,
@@ -1033,6 +1049,17 @@ class DropdownMixin(FormEngineConstants):
             return False
         clicked = False
         point = self._visible_point_of(row)
+        # A SHEET THAT IS STILL SLIDING IN MOVES ITS ROWS UNDER THE CURSOR.
+        # Revolut's bottom-sheet list was clicked mid-animation: the pointer
+        # landed on the backdrop, the sheet closed, nothing was chosen, twice.
+        for _ in range(8):
+            if point is None:
+                break
+            self.page.wait_for_timeout(70)
+            settled = self._visible_point_of(row)
+            if settled is not None and abs(settled[0] - point[0]) < 1 and abs(settled[1] - point[1]) < 1:
+                break
+            point = settled
         if point is not None:
             try:
                 self.page.mouse.click(point[0], point[1])

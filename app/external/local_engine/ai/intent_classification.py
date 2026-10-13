@@ -518,6 +518,16 @@ def _classify_intent(
     )):
         return "SENSITIVE_MANUAL"
 
+    # The question form of the same boxes: Revolut's "Select your faculty"
+    # and "Select the university you've graduated from" went to a model,
+    # which chose Finance for a computer engineer.
+    if len(own.split()) <= 24 and re.search(r"\b(select|which|what|name|enter|choose)\b", own):
+        if re.search(r"\b(faculty|field of study|area of study|study area|academic field|discipline|your major)\b", own):
+            return "EDUCATION_DISCIPLINE"
+        if re.search(r"\b(university|college)\b", own) and not re.search(
+            r"\b(year|date|when|degree|gpa|grade|faculty|major|country|city|rank)\b", own
+        ):
+            return "EDUCATION_SCHOOL"
     # Long explicit labels that did not match a known policy are safer as
     # UNKNOWN than borrowing an unrelated neighbor's intent.  Context fallback
     # is reserved for genuinely short/generic controls such as ``Eligibility``.
