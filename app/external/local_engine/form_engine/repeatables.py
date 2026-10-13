@@ -16,6 +16,7 @@ from ..utils import find_option
 from ..utils import normalize_text
 from dataclasses import replace
 import re
+from urllib.parse import urlsplit
 from .common import (
     _format_history_date_for_field,
     _parse_history_date,
@@ -973,6 +974,51 @@ class RepeatableSectionMixin(FormEngineConstants):
     }
     """
 
+    _HUB_SECTION_JS = r"""
+    (done) => {
+      const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+      document.querySelectorAll('[data-eaa-hub-section]').forEach(e => e.removeAttribute('data-eaa-hub-section'));
+      const rx = /^(view\s*\/\s*change|change|edit|update|complete)(\s+details)?\s+(for|of)\b/i;
+      for (const a of document.querySelectorAll('a')) {
+        const name = clean(a.innerText);
+        if (!name || done.includes(name)) continue;
+        const holder = a.parentElement;
+        const before = clean((holder ? holder.innerText : '').split(name)[0]);
+        if (!rx.test(before)) continue;
+        const r = a.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) continue;
+        a.setAttribute('data-eaa-hub-section', '1');
+        return name;
+      }
+      return '';
+    }
+    """
+
+    def _open_next_hub_section(self) -> bool:
+        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        done_all = getattr(self, "_hub_sections_done", None)
+        if not isinstance(done_all, dict):
+            done_all = self._hub_sections_done = {}
+        done = done_all.setdefault(host, [])
+        try:
+            name = str(self.page.evaluate(self._HUB_SECTION_JS, done) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_open_next_hub_section")
+            return False
+        if not name:
+            return False
+        done.append(name)
+        try:
+            self.page.locator('[data-eaa-hub-section="1"]').first.click(timeout=5_000)
+            self.page.wait_for_load_state("domcontentloaded", timeout=15_000)
+            self.page.wait_for_timeout(800)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_open_next_hub_section.click")
+            return False
+        print(f"      [HUB] bölüm açıldı: {name}")
+        self._invalidate_dom_generation("hub section opened")
+        return True
+
     def handle_structured_history(self) -> bool:
         """Advance legacy ATS work/education card editors deterministically.
 
@@ -985,6 +1031,12 @@ class RepeatableSectionMixin(FormEngineConstants):
             body = normalize_text(self.page.locator("body").inner_text(timeout=1200))
         except Exception:
             body = ""
+        # A SUMMARY HUB IS FILLED SECTION BY SECTION. CoreHR (Maynooth) shows
+        # every part of the application read-only with "View/Change Details
+        # for <section>" links; the hub itself has only Apply, and Apply was
+        # about to send an empty application. Each section is opened once.
+        if self._open_next_hub_section():
+            return True
 
         # If a work/education editor is open and all required visible fields are
         # answered, commit the card with its local Save button.
