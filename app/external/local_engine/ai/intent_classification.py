@@ -535,6 +535,10 @@ def _classify_intent(
     )):
         return "SENSITIVE_MANUAL"
 
+    # A GRADE IS A RECORD. Workday's "Overall Result (GPA)" went to a model
+    # that invented "3.5/4.0".
+    if re.search(r"\b(gpa|cgpa|grade point|overall result|final grade|abschlussnote|mezuniyet notu|nota final|note finale|voto di laurea)\b", own):
+        return "EDUCATION_GRADE"
     # The question form of the same boxes: Revolut's "Select your faculty"
     # and "Select the university you've graduated from" went to a model,
     # which chose Finance for a computer engineer.

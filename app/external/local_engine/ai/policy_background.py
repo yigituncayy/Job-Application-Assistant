@@ -23,6 +23,18 @@ def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    if intent == "EDUCATION_GRADE":
+        # A grade is copied from the record or left empty; never estimated.
+        education = [row for row in list(facts.get("education") or applicant.get("education") or []) if isinstance(row, dict)]
+        grade = next((str(row.get(k) or "").strip() for row in education for k in ("gpa", "grade", "final_grade") if str(row.get(k) or "").strip()), "")
+        if grade:
+            return {"status": "planned", "intent": intent, "action": "fill_text", "value": grade,
+                    "confidence": 0.99, "grounding_keys": ["education.0.gpa"], "short_reason": "documented grade"}
+        if not required:
+            return {"status": "planned", "intent": intent, "action": "skip_optional", "value": "",
+                    "confidence": 0.99, "grounding_keys": [], "short_reason": "no grade on record; optional"}
+        return None
+
     if intent == "ROLE_BACKGROUND_SUMMARY":
         return {
             "status":"planned", "intent":intent, "action":"fill_text",
