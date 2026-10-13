@@ -381,6 +381,9 @@ class RepeatRowsMixin(FormEngineConstants):
             # mother tongue; it is not the language box.
             if str(field.kind or "") in {"checkbox", "radio"} and _NATIVE_LANGUAGE_RX.search(label):
                 return "native"
+            # Workday: "I am fluent in this language." -- the row's flag.
+            if str(field.kind or "") in {"checkbox", "radio"} and re.search(r"\b(fluent|fliessend|courant|fluido)\b", label):
+                return "fluent"
             for role in ("level", "language"):
                 if _has_word(label, specific[role]):
                     return role
@@ -749,7 +752,7 @@ class RepeatRowsMixin(FormEngineConstants):
                         except Exception as _obs_exc:  # noqa: BLE001
                             obs.swallowed(_obs_exc, "_repeat_row_answer.level_rows")
                             cached = None
-                if not (role == "native" or (role == "level" and (field.options or cached))):
+                if not (role in {"native", "fluent"} or (role == "level" and (field.options or cached))):
                     return None
                 if cached:
                     from dataclasses import replace as _replace
@@ -770,6 +773,10 @@ class RepeatRowsMixin(FormEngineConstants):
             if row >= len(records):
                 return ("blank" if editor else "surplus", "")
             language, level, cefr = records[row]
+            if role == "fluent":
+                from ..ai.option_matching import level_is_fluent
+
+                return ("answer", "Yes" if level_is_fluent(normalize_text(str(level or "")), normalize_text(str(cefr or ""))) else "No")
             if role == "native":
                 native = str(level or "").casefold().startswith("native") or str(cefr or "").casefold() in {"native", "c2+"}
                 return ("answer", "Yes" if native else "No")
