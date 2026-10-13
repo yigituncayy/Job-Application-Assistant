@@ -23,6 +23,10 @@ def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    if intent == "ADDRESS_EXTRA_LINE":
+        return {"status": "planned", "intent": intent, "action": "skip_optional", "value": "",
+                "confidence": 0.99, "grounding_keys": [], "short_reason": "extra address line; street and city are on lines 1-2"}
+
     if intent == "EDUCATION_GRADE":
         # A grade is copied from the record or left empty; never estimated.
         education = [row for row in list(facts.get("education") or applicant.get("education") or []) if isinstance(row, dict)]

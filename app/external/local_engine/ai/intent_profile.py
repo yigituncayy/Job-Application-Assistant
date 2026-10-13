@@ -115,6 +115,13 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         r"cap(?: (?:di )?(?:residenza|domicilio))?|plz|postleitzahl)(\b|$)", own,
     ):
         return "PROFILE_POSTAL_CODE"
+    # NUMBERED ADDRESS LINES (CoreHR "Address 1..5"): line 1 is the street,
+    # line 2 the city, the rest stay empty -- a model wrote "Kadikoy" into
+    # four of them.
+    numbered = re.fullmatch(r"address(?: line)? ?([1-9])", own.strip())
+    if numbered:
+        n = int(numbered.group(1))
+        return "PROFILE_STREET_ADDRESS" if n == 1 else ("PROFILE_CITY" if n == 2 else "ADDRESS_EXTRA_LINE")
     # A yes/no question that names a place is not a place box: "Are you
     # legally authorized to work in the country/region of the job...?" was
     # PROFILE_STATE ("region") and its No was refused (Miniclip).
