@@ -12,7 +12,7 @@ from ..utils import semantically_equivalent
 from dataclasses import replace
 from pathlib import PurePath
 import re
-from .common import _same_amount, _same_calendar_date
+from .common import _parse_history_date, _same_amount, _same_calendar_date
 
 #: A box that holds the applicant's name, by its own label.
 _NAME_LABEL_RX = re.compile(
@@ -167,6 +167,12 @@ class FieldStateMixin(FormEngineConstants):
             # ...and an amount box writes the number back in its own locale.
             if field.kind == "text" and _same_amount(current, expected):
                 return True
+            if field.kind in {"text", "date"} and re.search(r"[A-Za-z]{3}", current):
+                # A month picker shows "January 2020" for the record's
+                # 01/01/2020: same month, and the box holds no day.
+                have, want = _parse_history_date(current), _parse_history_date(expected)
+                if have and want and not have[2] and have[:2] == want[:2] and have[1]:
+                    return True
             # Ülke/dil/evet-hayır eşdeğerleri her tipte geçerli olmalı.
             if semantically_equivalent(current, expected):
                 return True
