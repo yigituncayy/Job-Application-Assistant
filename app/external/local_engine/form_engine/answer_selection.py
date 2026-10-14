@@ -898,6 +898,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                         )
                     _skip(ignored_optional, field, "profil degeri seceneklerde yok (opsiyonel)")
                     engine._deferred_operations.add(engine._operation_key(field))
+                    # Leaving it empty IS the answer: Taleo's optional
+                    # "Province / State" (US states, no Istanbul) was skipped
+                    # here and then blocked Next as unanswered.
+                    try:
+                        engine._mark_deliberate_blank(field)
+                    except Exception as exc:  # noqa: BLE001
+                        obs.swallowed(exc, "profile_option_unavailable.blank")
                     print(f"      [PROFILE-FIRST] optional option unavailable -> skipped: {field.label[:100]}")
                     return None
                 profile_answer = visible_profile_choice
