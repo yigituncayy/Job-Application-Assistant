@@ -867,6 +867,28 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                             f"karşılığı seçildi: {escape_row}"
                         )
                         visible_profile_choice = escape_row
+                if visible_profile_choice is None and protected_semantic == "phone":
+                    # THE PHONE LABEL ON THE DIAL BUTTON. Teamtailor's
+                    # intl-tel-input took "Telefone" for its flag button
+                    # (244 "País +NN" rows) and the number was looked for in
+                    # the country list. On a dial list the answer is the
+                    # applicant's dial row; the number box is answered apart.
+                    dial_rows = [row for row in real_rows if re.search(r"\+\s?\d{1,4}\b", str(row))]
+                    if len(dial_rows) >= 0.8 * len(real_rows):
+                        try:
+                            shows_turkey = bool(engine._dial_control_shows_turkey(field))
+                        except Exception as exc:  # noqa: BLE001
+                            obs.swallowed(exc, "phone_label_on_dial.shows_turkey")
+                            shows_turkey = False
+                        if shows_turkey:
+                            _skip(ignored_optional, field, "ülke kodu zaten Türkiye")
+                            engine._deferred_operations.add(engine._operation_key(field))
+                            print(f"      [PHONE-DIAL] {field.label[:50]}: ülke kodu düğmesi zaten Türkiye; geçildi")
+                            return None
+                        visible_profile_choice = engine._turkey_dial_option(dial_rows)
+                        if visible_profile_choice is not None:
+                            print(f"      [PHONE-DIAL] {field.label[:50]}: telefon etiketi ülke kodu listesinde; "
+                                  f"{visible_profile_choice} seçiliyor")
                 if visible_profile_choice is None:
                     if field.required:
                         raise ManualCheckpoint(
