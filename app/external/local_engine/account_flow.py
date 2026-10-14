@@ -356,6 +356,17 @@ class AccountFlowManager:
         ):
             return True
         text = self._text()
+        # "ALREADY REGISTERED" IS THE LOGIN, NOT A REGISTRATION. softgarden
+        # (Vanderlande) answered a submit with "This email address is already
+        # registered" and an inline Username + ONE Password + Sign in panel
+        # inside the application: "register" plus the application's own name
+        # boxes read as a registration, the stored password was never typed,
+        # and Submit was pressed until the action-loop guard stopped it.
+        if passwords == 1 and not has_retype and any(marker in text for marker in (
+            "already registered", "already have an account", "already exists",
+            "bereits registriert", "schon registriert", "déjà inscrit", "ya está registrad",
+        )):
+            return False
         return bool(
             passwords >= 1
             and has_identity
@@ -2111,6 +2122,13 @@ class AccountFlowManager:
         print(f"      [ACCOUNT] {reason}; sayfanın giriş bağlantısıyla kayıtlı parola deneniyor")
         obs.event("account.page_link_sign_in", url=url[:200], reason=reason[:80])
         try:
+            # The sign-in form may already be on screen (an inline panel):
+            # pressing its button first sends an empty password.
+            if self._login_form_visible():
+                print("      [ACCOUNT] giriş formu zaten açık; kayıtlı parola yazılıyor")
+                signed_in = self._login_with_stored(self._credentials())
+                print(f"      [ACCOUNT] giriş {'başarılı' if signed_in else 'olmadı'}")
+                return bool(signed_in)
             link = find_clickable(self.page, (
                 r"please sign in", r"please log ?in", r"sign in here", r"log ?in here",
                 r"hier ein(?:loggen)?$", *self.LOGIN_PATTERNS,
@@ -2297,6 +2315,21 @@ class AccountFlowManager:
                 # The form's own submit, whatever it says ("Continue" on
                 # Auth0): the button that posts the form holding new-password.
                 submit = self._registration_form_submit()
+            if submit is None:
+                # AN ICON IS A BUTTON TOO. Taleo's registration step goes on
+                # with a bare arrow (aria-label "next"); no create word, no
+                # visible form submit. The filled form's own way forward is
+                # chosen by structure, as on every other step.
+                try:
+                    from .probe.form_action import find_form_action
+
+                    submit, label, _scan = find_form_action(self.page)
+                    if submit is not None:
+                        print(f"      [ACCOUNT-GATE] kayıt formunun ileri düğmesi yapıdan bulundu: {label or '?'}")
+                        obs.event("account.create_action_structural", label=str(label)[:60])
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "account.create_action_structural")
+                    submit = None
             if submit is None:
                 raise ManualCheckpoint(
                     "Hesap formu dolduruldu ancak Create/Register butonu bulunamadı.",

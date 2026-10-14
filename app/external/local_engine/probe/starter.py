@@ -104,6 +104,21 @@ _BAD_HREF = re.compile(
 )
 
 
+#: The ATS vendor's own credit ("Powered by Teamtailor", "Sistema de
+#: monitoramento de candidatos da Teamtailor"): a link to the vendor's sales
+#: site. Its text carries an apply stem ("candidat") and its tracking query a
+#: "career" word, so it scored as the way in and the run filled the vendor's
+#: demo-request form (axianstechtalent, 2026-10-14).
+_VENDOR_CREDIT_TEXT = re.compile(
+    r"powered by|applicant tracking|candidate tracking|tracking system|recruiting software"
+    r"|recruitment software|career site by|karriereseite von|bewerbermanagement"
+    r"|monitoramento de candidatos|seguimiento de candidatos|suivi des candidat|desenvolvido por"
+    r"|bereitgestellt von|réalisé par|realizzato da",
+    re.I,
+)
+_VENDOR_CREDIT_HREF = re.compile(r"utm_(?:campaign|content|medium)=(?:powered[-_]?by|referral)", re.I)
+
+
 _LEGAL_TEXT = re.compile(
     r"datenschutz|privacy|gdpr|dsgvo|impressum|imprint|gizlilik|kvkk|aydinlatma|aydınlatma"
     r"|privacidad|confidentialit|informativa|cookie|nutzungsbedingungen|terms of use"
@@ -128,6 +143,8 @@ def refuse_reason(text: str, href: str = "") -> str:
     # pressed as the way in; the run then sat on the privacy page.
     if _LEGAL_TEXT.search(text):
         return "legal_document"
+    if _VENDOR_CREDIT_TEXT.search(text) or (href and _VENDOR_CREDIT_HREF.search(href)):
+        return "vendor_credit"
     if is_third_party_apply(text):
         return "third_party_channel"
     if is_decoy(text):
@@ -154,7 +171,9 @@ def _score(row: dict[str, Any]) -> int:
         score -= 180
     if row.get("content"):
         score += 28
-    if re.search(r"apply|application|career|job|interest", str(row.get("href") or ""), re.I):
+    # The path, not the tracking query: "utm_source=career-site" is not a job.
+    href_path = re.split(r"[?#]", str(row.get("href") or ""), 1)[0]
+    if re.search(r"apply|application|career|job|interest", href_path, re.I):
         score += 20
     if row.get("wide"):
         score += 8

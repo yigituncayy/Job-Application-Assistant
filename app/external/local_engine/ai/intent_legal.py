@@ -922,6 +922,8 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "JOB_LOCATION_PREFERENCE"
     if has("preferred location", "preferred office", "preferred work location"):
         return "PREFERRED_LOCATION"
+    if has("current location", "where are you based") and re.search(r"\b(?:country|land|pays|paese|pais|país|kraj|ülke|ulke)\b", own):
+        return "RESIDENCE_COUNTRY"
     if has("current location", "current city", "where are you based"):
         return "CURRENT_LOCATION"
     if own in {"location", "office location"}:
