@@ -1,0 +1,780 @@
+"""Unattended mode (Gözetimsiz mod): a run nobody is watching.
+
+The operator starts it, sets the LinkedIn filters, presses ENTER once and
+leaves. From then on nothing waits for a person, and nothing is allowed to
+spin: every job ends within its budget with ONE recorded outcome, and the
+report says which jobs went through and what stopped the others.
+
+Three layers, each catching what the one above cannot:
+
+* ``Guard`` (main thread, cooperative): reads the run's own obs events and
+  measures PROGRESS, not attempts -- a new answer written, a new page, an
+  upload, a submit. The same answer written again, a page seen again, an
+  A->B->A->B walk are not progress. No progress for ``stall_seconds``, the
+  same write more than ``same_write_limit`` times, or the job past its wall
+  budget -> the job is abandoned at the engine's next cancellation poll
+  (``UnattendedAbort``, a ``HotSkip``: no ``except Exception`` swallows it).
+* ``Watchdog`` (thread): the main thread beats on every event and every
+  cancellation poll. A sync Playwright call that never returns stops the
+  beats; the watchdog then closes the job's tabs over the DevTools HTTP
+  endpoint (the blocked call raises at once) and, if the process is still
+  frozen, writes the report and exits with ``EXIT_HUNG``.
+* ``supervise`` (parent process): restarts the run after a hang or a crash,
+  on the same LinkedIn results page; jobs already handled are known to the
+  database and to this run's ``jobs.jsonl``.
+
+Output: ``data/unattended/<run>/jobs.jsonl`` (one line per job),
+``report.md`` (rewritten every ``report_interval_minutes`` and at the end),
+``summary.json``. ``python tools/logs.py unattended`` prints the latest.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from collections import Counter
+from pathlib import Path
+from typing import Any, Callable
+
+from .. import obs
+from .local_engine.exceptions import HotSkip
+
+#: The child exits with this when the watchdog had to give up on a frozen call.
+EXIT_HUNG = 75
+#: The menu process hands the run to the supervisor with this.
+EXIT_HANDOFF = 86
+
+DEFAULTS: dict[str, Any] = {
+    "job_budget_seconds": 420,
+    "stall_seconds": 180,
+    "same_write_limit": 6,
+    "field_budget_seconds": 60,
+    "ai_calls_per_job": 60,
+    "ai_seconds_per_job": 240,
+    "heartbeat_timeout_seconds": 180,
+    "idle_heartbeat_timeout_seconds": 900,
+    "hang_exit_seconds": 120,
+    "email_verification_wait_seconds": 150,
+    "max_open_captcha_tabs": 8,
+    "max_open_tabs": 12,
+    "consecutive_failure_limit": 5,
+    "ats_cooldown_failures": 3,
+    "ats_cooldown_minutes": 45,
+    "max_hours": 0,
+    "max_jobs": 0,
+    "report_interval_minutes": 30,
+    "keep_awake": True,
+    "keep_display_on": True,
+    "min_free_disk_mb": 500,
+    "max_restarts": 20,
+}
+
+OUTCOMES = (
+    "SUBMITTED", "CAPTCHA_PENDING", "UNCONFIRMED", "INCOMPLETE", "ACCOUNT_WALL",
+    "TIMEOUT", "LOOP", "HUNG", "ERROR", "SKIPPED",
+)
+#: Outcomes that are the infrastructure's, not the form's: a run of them with
+#: one signature means the browser, the network or LinkedIn is gone.
+_INFRA_OUTCOMES = {"ERROR", "HUNG"}
+_ABRUPT = {"TIMEOUT", "LOOP", "HUNG", "ERROR"}
+
+_ACCOUNT_RX = re.compile(r"account|login|log in|sign[ _-]?(in|up)|password|register|anmeld|konto|hesap", re.I)
+
+
+class UnattendedAbort(HotSkip):
+    """Leave the current job now; ``kind`` is its outcome (LOOP/TIMEOUT/HUNG)."""
+
+    def __init__(self, kind: str, reason: str) -> None:
+        super().__init__(f"{kind}: {reason}")
+        self.kind = kind
+        self.reason = reason
+
+
+class UnattendedStop(KeyboardInterrupt):
+    """End the whole run cleanly (limit reached, or the session is broken)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def settings(config: dict[str, Any]) -> dict[str, Any]:
+    out = dict(DEFAULTS)
+    out.update(dict(dict(config.get("external") or {}).get("unattended") or {}))
+    return out
+
+
+def apply_overrides(config: dict[str, Any]) -> dict[str, Any]:
+    """The run-time config of an unattended run: nothing waits for a person."""
+    cfg = json.loads(json.dumps(config))
+    s = settings(cfg)
+    local = cfg.setdefault("local_fallback", {})
+    local["review_before_submit"] = False
+    local["timing_trace"] = False
+    local["captcha_policy"] = "leave_open"
+    local["captcha_wait_seconds"] = 0
+    # The guard owns the job budget (TIMEOUT); the legacy one is its backstop.
+    local["job_time_budget_seconds"] = int(s["job_budget_seconds"]) + 60
+    local["manual_idle_rounds_before_skip"] = 2
+    local["manual_security_wait_seconds"] = int(s["email_verification_wait_seconds"])
+    budget = cfg.setdefault("ai", {}).setdefault("budget", {})
+    if int(s["ai_calls_per_job"] or 0) > 0:
+        budget["max_ai_calls_per_job"] = int(s["ai_calls_per_job"])
+    ext = cfg.setdefault("external", {})
+    ext["continuous_until_stopped"] = True
+    return cfg
+
+
+def error_signature(outcome: str, text: str) -> str:
+    """Same failure, same signature: ids, numbers, URLs and quoted values go."""
+    t = str(text or "").casefold()
+    t = re.sub(r"debug:.*$", "", t)
+    t = re.sub(r"https?://\S+", "<url>", t)
+    t = re.sub(r"[a-z]:\\\S+", "<path>", t)
+    t = re.sub(r"\"[^\"]{0,120}\"|'[^']{0,120}'", "<q>", t)
+    t = re.sub(r"\be\d+\b", "<f>", t)
+    t = re.sub(r"\d+", "#", t)
+    t = re.sub(r"\s+", " ", t).strip(" .:-")
+    return f"{outcome}: {t[:150]}" if t else outcome
+
+
+def _norm(text: Any) -> str:
+    return " ".join(str(text or "").casefold().split())[:160]
+
+
+class _Job:
+    def __init__(self, job_id: str, row: Any) -> None:
+        def col(name: str) -> str:
+            try:
+                return str(row[name] or "")
+            except Exception:  # noqa: BLE001
+                return ""
+        self.job_id = job_id
+        self.title = col("title")
+        self.company = col("company")
+        self.location = col("location")
+        self.url = col("final_url") or col("external_url")
+        self.linkedin_url = col("linkedin_url")
+        self.ats = col("ats") or "unknown"
+        self.started = time.monotonic()
+        self.started_wall = time.time()
+        self.novelty_at = self.started
+        self.writes: Counter = Counter()
+        self.seen: set[tuple] = set()
+        self.forms: Counter = Counter()
+        self.last_step = ""
+        self.last_url = self.url
+        self.submit_attempted = False
+        self.debug_path = ""
+        self.screenshot = ""
+        self.checkpoint = ""
+        self.abort: tuple[str, str] | None = None
+        self.baseline_targets: set[str] = set()
+        self.ai_blocked = False
+
+
+class Guard:
+    """Per-run state of an unattended run. One instance, module-global."""
+
+    def __init__(self, config: dict[str, Any], run_dir: Path, *, cdp_endpoint: str = "") -> None:
+        self.s = settings(config)
+        self.run_dir = Path(run_dir)
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.jobs_file = self.run_dir / "jobs.jsonl"
+        self.state_file = self.run_dir / "state.json"
+        self.cdp_endpoint = cdp_endpoint.rstrip("/")
+        self.started = time.time()
+        self.lock = threading.RLock()
+        self.job: _Job | None = None
+        self.last_beat = time.monotonic()
+        self.paused = False
+        self.pending_abort: tuple[str, str] | None = None
+        self.stop_reason = ""
+        self.records: list[dict[str, Any]] = self._load_records()
+        self.attempted: set[str] = {str(r.get("job_id")) for r in self.records}
+        self.consecutive: tuple[str, int] = ("", 0)
+        self.recovered_signatures: set[str] = set()
+        self.ats_fail: Counter = Counter()
+        self.ats_cool_until: dict[str, float] = {}
+        self.captcha_tabs: list[dict[str, Any]] = []
+        self._watchdog: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._last_report = time.monotonic()
+        self._hang_since = 0.0
+        self.on_hang: Callable[[], None] | None = None
+        self.cancel_event: threading.Event | None = None
+        #: Where the scanner is; a restarted child returns to this page.
+        self.resume_url_provider: Callable[[], str] | None = None
+        self.state = self._load_state()
+
+    # -- persistence ---------------------------------------------------------
+    def _load_records(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        try:
+            for line in self.jobs_file.read_text(encoding="utf-8").splitlines():
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
+        except OSError:
+            pass
+        return out
+
+    def _load_state(self) -> dict[str, Any]:
+        try:
+            return dict(json.loads(self.state_file.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            return {}
+
+    def save_state(self, **values: Any) -> None:
+        with self.lock:
+            self.state.update(values)
+            try:
+                tmp = self.state_file.with_suffix(".tmp")
+                tmp.write_text(json.dumps(self.state, ensure_ascii=False, indent=1), encoding="utf-8")
+                tmp.replace(self.state_file)
+            except OSError as exc:
+                obs.swallowed(exc, "unattended.save_state")
+
+    # -- heartbeat and progress ---------------------------------------------
+    def beat(self) -> None:
+        self.last_beat = time.monotonic()
+        self._hang_since = 0.0
+
+    def touch(self) -> None:
+        """New evidence from outside the engine (a manual pause): start over."""
+        self.beat()
+        job = self.job
+        if job is not None:
+            job.novelty_at = time.monotonic()
+            job.started = time.monotonic()
+
+    def _novel(self, key: tuple) -> None:
+        job = self.job
+        if job is None:
+            return
+        if key not in job.seen:
+            job.seen.add(key)
+            job.novelty_at = time.monotonic()
+
+    def listener(self, record: dict[str, Any]) -> None:
+        """obs listener: every record of the main thread is a heartbeat."""
+        if threading.current_thread() is not threading.main_thread():
+            return
+        self.beat()
+        job = self.job
+        if job is None:
+            return
+        name = str(record.get("event") or "")
+        if name == "field.filled":
+            key = (_norm(record.get("label")), _norm(record.get("answer")))
+            job.writes[key] += 1
+            self._novel(("w",) + key)
+            limit = int(self.s["same_write_limit"] or 0)
+            if limit and job.writes[key] > limit and job.abort is None:
+                job.abort = ("LOOP", f"aynı cevap {job.writes[key]} kez yazıldı: {key[0][:60]} = {key[1][:60]}")
+        elif name == "form.detected":
+            url = str(record.get("url") or "")
+            if url:
+                job.last_url = url
+            labels = tuple(sorted(_norm(f.get("label") if isinstance(f, dict) else f)
+                                  for f in (record.get("fields") or [])))[:80]
+            fp = (url.split("?")[0], record.get("unanswered_count"), labels)
+            job.forms[fp] += 1
+            self._novel(("f",) + fp)
+        elif name == "apply.submit_attempted":
+            job.submit_attempted = True
+            self._novel(("submit", job.last_url))
+        elif name.startswith(("file.", "history.", "workday.", "account.", "entry.", "smartrecruiters.")) \
+                or name in {"field.committed_by_advance", "form.lazy_region_loaded", "form.late_mount"}:
+            self._novel((name, _norm(record.get("label") or record.get("slot") or record.get("url") or "")))
+        elif name == "console":
+            msg = str(record.get("msg") or "")
+            if "GÖZETİMSİZ" in msg:
+                return
+            m = re.search(r"(?:Debug|Kanıt|debug_bundle)[:=]\s*(\S.+)$", msg)
+            if m:
+                job.debug_path = m.group(1).strip()[:300]
+            if re.search(r"\badım \d+\b|\bstep \d+\b", msg, re.I):
+                job.last_step = msg.strip()[:200]
+                self._novel(("step", _norm(msg)))
+
+    def check(self, *, paused: bool = False) -> None:
+        """Main-thread poll: raise UnattendedAbort when the job stopped moving."""
+        self.beat()
+        job = self.job
+        if job is None:
+            return
+        if paused:
+            job.novelty_at = time.monotonic()
+            return
+        verdict = self.pending_abort or job.abort or self._verdict(job)
+        self._ai_budget(job)
+        if verdict is not None:
+            self.pending_abort = None
+            job.abort = verdict
+            obs.event("unattended.abort", level="WARNING", kind=verdict[0], reason=verdict[1][:300])
+            print(f"\n[GÖZETİMSİZ] {verdict[0]}: {verdict[1]} — ilan bırakılıyor.")
+            raise UnattendedAbort(*verdict)
+
+    def _verdict(self, job: _Job) -> tuple[str, str] | None:
+        now = time.monotonic()
+        budget = float(self.s["job_budget_seconds"] or 0)
+        stall = float(self.s["stall_seconds"] or 0)
+        if budget and now - job.started > budget:
+            return ("TIMEOUT", f"ilan {int(budget)} sn bütçesini aştı")
+        if stall and now - job.novelty_at > stall:
+            return ("LOOP", f"{int(now - job.novelty_at)} sn boyunca ilerleme yok "
+                            f"(yeni cevap/sayfa/yükleme yok); son adım: {job.last_step[:90] or '-'}")
+        return None
+
+    def _ai_budget(self, job: _Job) -> None:
+        if job.ai_blocked:
+            return
+        from .local_engine.ai.session_health import block_ai_for_job, job_ai_usage
+        calls, seconds, _ = job_ai_usage()
+        max_calls = int(self.s["ai_calls_per_job"] or 0)
+        max_seconds = float(self.s["ai_seconds_per_job"] or 0)
+        if (max_calls and calls >= max_calls) or (max_seconds and seconds >= max_seconds):
+            job.ai_blocked = True
+            block_ai_for_job(f"job budget: {calls} calls / {int(seconds)} s")
+            obs.event("unattended.ai_budget", level="WARNING", calls=calls, seconds=int(seconds))
+            print(f"[GÖZETİMSİZ] AI bütçesi doldu ({calls} çağrı / {int(seconds)} sn); bu ilanda AI kapalı.")
+
+    # -- job lifecycle -------------------------------------------------------
+    def should_skip(self, job_id: str, ats_key: str) -> str:
+        if str(job_id) in self.attempted:
+            return "bu çalışmada zaten denendi"
+        until = self.ats_cool_until.get(ats_key, 0.0)
+        if until > time.time():
+            return f"{ats_key} geçici bekletmede ({int((until - time.time()) / 60)} dk)"
+        return ""
+
+    def limits_reached(self) -> str:
+        max_hours = float(self.s["max_hours"] or 0)
+        if max_hours and time.time() - self.started >= max_hours * 3600:
+            return f"süre sınırı ({max_hours:g} saat) doldu"
+        max_jobs = int(self.s["max_jobs"] or 0)
+        if max_jobs and len(self.records) >= max_jobs:
+            return f"ilan sınırı ({max_jobs}) doldu"
+        if self.stop_reason:
+            return self.stop_reason
+        return ""
+
+    def job_started(self, job_id: str, row: Any) -> None:
+        from .local_engine.ai.session_health import reset_job_ai
+        reset_job_ai()
+        job = _Job(str(job_id), row)
+        job.baseline_targets = self._target_ids()
+        with self.lock:
+            self.job = job
+            self.pending_abort = None
+        self.beat()
+
+    def note_checkpoint(self, code: str, message: str) -> None:
+        if self.job is not None:
+            self.job.checkpoint = f"{code}: {message}"[:300]
+
+    def job_finished(self, status: str, message: str, *, debug_path: str = "",
+                     screenshot: str = "", page_url: str = "") -> dict[str, Any] | None:
+        from .local_engine.ai.session_health import reset_job_ai
+        with self.lock:
+            job, self.job = self.job, None
+        reset_job_ai()
+        if job is None:
+            return None
+        outcome = self._outcome(job, status, message)
+        detail = (job.abort[1] if job.abort else "") or message or job.checkpoint
+        record = {
+            "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(job.started_wall)),
+            "job_id": job.job_id,
+            "company": job.company,
+            "title": job.title,
+            "location": job.location,
+            "url": page_url or job.last_url or job.url,
+            "linkedin_url": job.linkedin_url,
+            "ats": job.ats,
+            "outcome": outcome,
+            "db_status": status,
+            "seconds": int(time.monotonic() - job.started),
+            "signature": "" if outcome == "SUBMITTED" else error_signature(outcome, detail),
+            "detail": str(detail or "")[:400],
+            "last_step": job.last_step,
+            "submit_attempted": job.submit_attempted,
+            "debug": debug_path or job.debug_path,
+            "screenshot": screenshot,
+        }
+        with self.lock:
+            self.records.append(record)
+            self.attempted.add(job.job_id)
+            try:
+                with self.jobs_file.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+            except OSError as exc:
+                obs.swallowed(exc, "unattended.jobs_file")
+        self._account(record)
+        if self.resume_url_provider is not None:
+            try:
+                url = str(self.resume_url_provider() or "")
+                if url:
+                    self.save_state(resume_url=url)
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "unattended.resume_url")
+        obs.event("unattended.job", **{k: v for k, v in record.items() if k not in {"detail"}})
+        print(f"[GÖZETİMSİZ] {outcome} ({record['seconds']} sn) — {job.company} / {job.title}"
+              + (f" — {record['signature'][:120]}" if record["signature"] else ""))
+        return record
+
+    def _outcome(self, job: _Job, status: str, message: str) -> str:
+        status = str(status or "")
+        if status == "LOCAL_SUBMITTED":
+            return "SUBMITTED"
+        if status == "CAPTCHA_PENDING":
+            return "CAPTCHA_PENDING"
+        if status == "LOCAL_UNCONFIRMED":
+            return "UNCONFIRMED"
+        if job.abort is not None:
+            return job.abort[0]
+        if status == "LOCAL_TIMEOUT":
+            return "TIMEOUT"
+        if status == "LOCAL_MANUAL_REQUIRED":
+            text = f"{job.checkpoint} {message}"
+            return "ACCOUNT_WALL" if _ACCOUNT_RX.search(text) else "INCOMPLETE"
+        if status in {"LOCAL_FAILED", "LOCAL_UNREACHABLE", "LOCAL_IN_PROGRESS"}:
+            return "ERROR"
+        return "SKIPPED"
+
+    def _account(self, record: dict[str, Any]) -> None:
+        outcome, signature = record["outcome"], record["signature"]
+        ats_key = ats_key_of(record["ats"], record["url"])
+        if outcome in {"SUBMITTED", "CAPTCHA_PENDING"}:
+            self.ats_fail[ats_key] = 0
+        elif outcome not in {"SKIPPED"}:
+            self.ats_fail[ats_key] += 1
+            limit = int(self.s["ats_cooldown_failures"] or 0)
+            if limit and ats_key and self.ats_fail[ats_key] >= limit:
+                minutes = float(self.s["ats_cooldown_minutes"] or 0)
+                self.ats_cool_until[ats_key] = time.time() + minutes * 60
+                self.ats_fail[ats_key] = 0
+                print(f"[GÖZETİMSİZ] {ats_key}: art arda {limit} başarısız; {minutes:g} dk bekletiliyor.")
+                obs.event("unattended.ats_cooldown", level="WARNING", ats=ats_key, minutes=minutes)
+        if outcome in _INFRA_OUTCOMES:
+            prev, n = self.consecutive
+            self.consecutive = (signature, n + 1 if signature == prev else 1)
+        elif outcome != "SKIPPED":
+            self.consecutive = ("", 0)
+
+    def session_verdict(self) -> tuple[str, str]:
+        """('', '') | ('recover', sig) | ('stop', sig) after a run of one infra failure."""
+        sig, n = self.consecutive
+        limit = int(self.s["consecutive_failure_limit"] or 0)
+        if not sig or not limit or n < limit:
+            return "", ""
+        self.consecutive = ("", 0)
+        if sig in self.recovered_signatures:
+            return "stop", sig
+        self.recovered_signatures.add(sig)
+        return "recover", sig
+
+    # -- CAPTCHA tabs --------------------------------------------------------
+    def keep_captcha_tab(self, job_id: str, url: str, page: Any) -> Any:
+        """Remember a tab left for the person; return the oldest one to close."""
+        self.captcha_tabs.append({"job_id": job_id, "url": url, "page": page, "open": True})
+        open_tabs = [t for t in self.captcha_tabs if t["open"]]
+        if len(open_tabs) <= int(self.s["max_open_captcha_tabs"] or 0):
+            return None
+        oldest = open_tabs[0]
+        oldest["open"] = False
+        print(f"[GÖZETİMSİZ] açık CAPTCHA sekmesi sınırı; en eskisi kapatılıyor (URL raporda): {oldest['url'][:100]}")
+        return oldest.get("page")
+
+    # -- DevTools HTTP (no persistent client) --------------------------------
+    def _targets(self) -> list[dict[str, Any]]:
+        if not self.cdp_endpoint:
+            return []
+        try:
+            with urllib.request.urlopen(f"{self.cdp_endpoint}/json/list", timeout=3) as resp:
+                return [t for t in json.loads(resp.read().decode("utf-8")) if t.get("type") == "page"]
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _target_ids(self) -> set[str]:
+        return {str(t.get("id")) for t in self._targets()}
+
+    def close_job_targets(self) -> int:
+        """Close the tabs this job opened: a frozen call on them raises."""
+        job = self.job
+        if job is None:
+            return 0
+        closed = 0
+        for target in self._targets():
+            tid = str(target.get("id"))
+            if tid in job.baseline_targets or "linkedin.com/" in str(target.get("url") or ""):
+                continue
+            try:
+                with urllib.request.urlopen(f"{self.cdp_endpoint}/json/close/{tid}", timeout=3):
+                    closed += 1
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "unattended.close_target")
+        return closed
+
+    # -- watchdog ------------------------------------------------------------
+    def start(self, *, cancel_event: threading.Event | None = None) -> None:
+        obs.add_listener(self.listener)
+        self.cancel_event = cancel_event
+        if self.s.get("keep_awake"):
+            keep_awake(bool(self.s.get("keep_display_on")))
+        self._watchdog = threading.Thread(target=self._watch, name="unattended-watchdog", daemon=True)
+        self._watchdog.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        obs.remove_listener(self.listener)
+        self.write_report(final=True)
+        if self.s.get("keep_awake"):
+            keep_awake(False, release=True)
+
+    def _watch(self) -> None:
+        while not self._stop.wait(5):
+            try:
+                self._watch_once()
+            except Exception as exc:  # noqa: BLE001 - the watchdog never dies
+                obs.swallowed(exc, "unattended.watchdog")
+
+    def _watch_once(self) -> None:
+        now = time.monotonic()
+        if now - self._last_report >= float(self.s["report_interval_minutes"] or 30) * 60:
+            self._last_report = now
+            self.write_report()
+        if self.paused:
+            self.beat()
+            return
+        job = self.job
+        if job is not None and job.abort is None and self.pending_abort is None:
+            # The main thread may be alive but inside one long wait (a model
+            # cascade timing out route by route) that never polls the guard:
+            # the verdict is posted here and the shared cancel event ends the
+            # wait, so the next poll raises it.
+            verdict = self._verdict(job)
+            if verdict is not None:
+                self.pending_abort = verdict
+                if self.cancel_event is not None:
+                    self.cancel_event.set()
+            self._ai_budget(job)
+        limit = float(self.s["heartbeat_timeout_seconds"] if job is not None
+                      else self.s["idle_heartbeat_timeout_seconds"])
+        silent = now - self.last_beat
+        if silent < limit:
+            return
+        if not self._hang_since:
+            self._hang_since = now
+            reason = f"ana iş parçacığı {int(silent)} sn yanıt vermiyor (asılı çağrı)"
+            obs.event("unattended.hung", level="ERROR", silent_s=int(silent), in_job=job is not None)
+            print(f"\n[GÖZETİMSİZ] HUNG: {reason}; ilanın sekmeleri kapatılıyor.")
+            if job is not None:
+                self.pending_abort = ("HUNG", reason)
+                job.abort = ("HUNG", reason)
+                if self.cancel_event is not None:
+                    self.cancel_event.set()
+                self.close_job_targets()
+            if self.on_hang is not None:
+                self.on_hang()
+            return
+        if now - self._hang_since >= float(self.s["hang_exit_seconds"] or 120):
+            print("\n[GÖZETİMSİZ] süreç kurtarılamadı; rapor yazılıp yeniden başlatılıyor.")
+            if job is not None:
+                self.job_finished("LOCAL_FAILED", job.abort[1] if job.abort else "hung")
+            self.write_report()
+            obs.event("unattended.exit_hung", level="ERROR")
+            try:
+                obs.shutdown()
+            finally:
+                os._exit(EXIT_HUNG)
+
+    # -- report --------------------------------------------------------------
+    def write_report(self, *, final: bool = False) -> Path | None:
+        with self.lock:
+            records = list(self.records)
+            captcha = [dict(t, page=None) for t in self.captcha_tabs]
+        try:
+            text = render_report(records, started=self.started, final=final,
+                                 captcha_tabs=captcha, stop_reason=self.stop_reason,
+                                 restarts=int(self.state.get("restarts", 0) or 0))
+            path = self.run_dir / "report.md"
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(path)
+            summary = Counter(r.get("outcome") for r in records)
+            (self.run_dir / "summary.json").write_text(json.dumps({
+                "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)),
+                "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "final": final, "jobs": len(records), "outcomes": dict(summary),
+                "stop_reason": self.stop_reason,
+            }, ensure_ascii=False, indent=1), encoding="utf-8")
+            return path
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "unattended.report")
+            return None
+
+    # -- machine health ------------------------------------------------------
+    def disk_ok(self) -> bool:
+        try:
+            free_mb = shutil.disk_usage(self.run_dir).free / 1_048_576
+        except OSError:
+            return True
+        return free_mb >= float(self.s["min_free_disk_mb"] or 0)
+
+
+def ats_key_of(ats: str, url: str) -> str:
+    ats = str(ats or "").casefold()
+    if ats and ats not in {"generic", "unknown", "linkedin"}:
+        return ats
+    m = re.match(r"https?://([^/]+)", str(url or ""))
+    return (m.group(1).casefold() if m else ats) or "unknown"
+
+
+def render_report(records: list[dict[str, Any]], *, started: float, final: bool,
+                  captcha_tabs: list[dict[str, Any]], stop_reason: str = "", restarts: int = 0) -> str:
+    counts = Counter(r.get("outcome") for r in records)
+    hours = (time.time() - started) / 3600
+    lines = [
+        f"# Gözetimsiz çalışma raporu {'(SON)' if final else '(ara)'}",
+        "",
+        f"- Başlangıç: {time.strftime('%Y-%m-%d %H:%M', time.localtime(started))}"
+        f" — güncelleme: {time.strftime('%Y-%m-%d %H:%M')} ({hours:.1f} saat)",
+        f"- İlan: {len(records)} — " + ", ".join(f"{k} {counts[k]}" for k in OUTCOMES if counts.get(k)),
+    ]
+    if restarts:
+        lines.append(f"- Süreç yeniden başlatıldı: {restarts} kez")
+    if stop_reason:
+        lines.append(f"- Durma nedeni: {stop_reason}")
+    sent = [r for r in records if r.get("outcome") == "SUBMITTED"]
+    if sent:
+        lines += ["", "## Gönderilenler", ""]
+        lines += [f"- {r.get('company')} — {r.get('title')} ({r.get('seconds')} sn) {r.get('url')}" for r in sent]
+    pending = [r for r in records if r.get("outcome") == "CAPTCHA_PENDING"]
+    if pending:
+        open_ids = {t["job_id"] for t in captcha_tabs if t.get("open")}
+        lines += ["", "## CAPTCHA bekleyenler (tikle + gönder)", ""]
+        lines += [f"- {r.get('company')} — {r.get('title')} — "
+                  f"{'sekme açık' if r.get('job_id') in open_ids else 'sekme kapalı'} — {r.get('url')}"
+                  for r in pending]
+    unconfirmed = [r for r in records if r.get("outcome") == "UNCONFIRMED"]
+    if unconfirmed:
+        lines += ["", "## Gönderim belirsiz (tekrar başvurulmadı; elle kontrol et)", ""]
+        lines += [f"- {r.get('company')} — {r.get('title')} — {r.get('url')}" for r in unconfirmed]
+    failures = [r for r in records if r.get("outcome") not in {"SUBMITTED", "CAPTCHA_PENDING", "SKIPPED"}]
+    if failures:
+        by_sig: dict[str, list[dict[str, Any]]] = {}
+        for r in failures:
+            by_sig.setdefault(str(r.get("signature") or r.get("outcome")), []).append(r)
+        lines += ["", "## En sık hatalar (imza → ilanlar)", ""]
+        for sig, rows in sorted(by_sig.items(), key=lambda kv: -len(kv[1])):
+            lines.append(f"### {len(rows)}× {sig}")
+            for r in rows[:5]:
+                extra = f" — debug: {r['debug']}" if r.get("debug") else ""
+                lines.append(f"- {r.get('company')} — {r.get('title')} [{r.get('ats')}] "
+                             f"son adım: {str(r.get('last_step') or '-')[:80]} — {r.get('url')}{extra}")
+            if len(rows) > 5:
+                lines.append(f"- … +{len(rows) - 5} ilan")
+            lines.append("")
+    skipped = [r for r in records if r.get("outcome") == "SKIPPED"]
+    if skipped:
+        reasons = Counter(error_signature("SKIPPED", r.get("detail") or "") for r in skipped)
+        lines += ["", "## Atlananlar", ""]
+        lines += [f"- {n}× {sig}" for sig, n in reasons.most_common(15)]
+    lines += ["", "Ham kayıt: jobs.jsonl (ilan başı tek satır). Sorgu: `python tools/logs.py unattended`", ""]
+    return "\n".join(lines)
+
+
+def keep_awake(display: bool, *, release: bool = False) -> None:
+    """Hold Windows awake (and the screen on) for the run's lifetime."""
+    if os.name != "nt":
+        return
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x1, 0x2
+    flags = ES_CONTINUOUS if release else ES_CONTINUOUS | ES_SYSTEM_REQUIRED | (ES_DISPLAY_REQUIRED if display else 0)
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "unattended.keep_awake")
+
+
+_CURRENT: Guard | None = None
+
+
+def current() -> Guard | None:
+    return _CURRENT
+
+
+def install(guard: Guard | None) -> None:
+    global _CURRENT
+    _CURRENT = guard
+
+
+def beat() -> None:
+    if _CURRENT is not None:
+        _CURRENT.beat()
+
+
+def new_run_dir(project_root: Path) -> Path:
+    path = Path(project_root) / "data" / "unattended" / time.strftime("%Y%m%d_%H%M%S")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+# -- supervisor (parent process) ---------------------------------------------
+def supervise(project_root: Path, run_dir: Path, config: dict[str, Any]) -> int:
+    """Run the unattended child until it finishes; restart it after a hang or crash."""
+    s = settings(config)
+    state_file = Path(run_dir) / "state.json"
+    restarts = 0
+    script = Path(project_root) / "external_main.py"
+    print(f"\n[GÖZETİMSİZ] çalışma klasörü: {run_dir}")
+    print("[GÖZETİMSİZ] Ctrl+C: ilan içindeyse o ilanı atlar; ilan dışındaysa çalışmayı bitirir. P: duraklat.")
+
+    def _ignore(_signum: int, _frame: Any) -> None:
+        pass
+
+    import signal
+    previous = signal.signal(signal.SIGINT, _ignore)
+    try:
+        while True:
+            started = time.monotonic()
+            proc = subprocess.Popen([sys.executable, str(script), "--unattended-child", str(run_dir)],
+                                    cwd=str(project_root))
+            code = proc.wait()
+            if code in (0, 130):
+                break
+            try:
+                state = json.loads(state_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                state = {}
+            if state.get("stop_reason"):
+                break
+            restarts += 1
+            state["restarts"] = restarts
+            try:
+                state_file.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+            except OSError:
+                pass
+            if restarts > int(s["max_restarts"] or 0):
+                print(f"[GÖZETİMSİZ] {restarts - 1} yeniden başlatmadan sonra duruyor (çıkış kodu {code}).")
+                break
+            wait = 10 if time.monotonic() - started > 300 else 60
+            print(f"\n[GÖZETİMSİZ] alt süreç {code} koduyla bitti; {wait} sn sonra yeniden başlatılıyor "
+                  f"({restarts}/{s['max_restarts']}).")
+            time.sleep(wait)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    report = Path(run_dir) / "report.md"
+    if report.exists():
+        print(f"\n[GÖZETİMSİZ] rapor: {report}")
+    return 0

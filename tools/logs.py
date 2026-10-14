@@ -685,6 +685,35 @@ def cmd_tail(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_unattended(args: argparse.Namespace) -> int:
+    """Gozetimsiz calisma: son (ya da verilen) klasorun raporu ve hata imzalari."""
+    root = Path(__file__).resolve().parents[1] / "data" / "unattended"
+    runs = sorted((d for d in root.glob("*") if d.is_dir()), reverse=True) if root.exists() else []
+    if args.run:
+        runs = [d for d in runs if d.name.startswith(args.run)]
+    if not runs:
+        print("gozetimsiz calisma yok (data/unattended/)")
+        return 1
+    run = runs[0]
+    rows = []
+    jobs = run / "jobs.jsonl"
+    if jobs.exists():
+        for line in jobs.read_text(encoding="utf-8").splitlines():
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
+    if args.outcome:
+        rows = [r for r in rows if str(r.get("outcome")) == args.outcome.upper()]
+        _table([(r.get("time"), r.get("company", "")[:28], r.get("title", "")[:36], r.get("seconds"),
+                 str(r.get("signature") or "")[:70], r.get("debug", "")) for r in rows],
+               ("zaman", "sirket", "rol", "sn", "imza", "debug"))
+        return 0
+    report = run / "report.md"
+    print(report.read_text(encoding="utf-8") if report.exists() else f"{run}: rapor henuz yok ({len(rows)} ilan)")
+    return 0
+
+
 def main() -> int:
     _force_utf8()
     parser = argparse.ArgumentParser(description="obs JSONL log okuyucu")
@@ -762,6 +791,11 @@ def main() -> int:
     p.add_argument("--top", type=int, default=60)
     p.add_argument("--level", help="sadece bu seviye (ERROR, WARNING...)")
     p.set_defaults(func=cmd_tail)
+
+    p = sub.add_parser("unattended", help="gozetimsiz calismanin raporu (--outcome LOOP ile filtre)")
+    p.add_argument("--run", help="klasor adi on eki (orn 20261014)")
+    p.add_argument("--outcome", help="SUBMITTED, CAPTCHA_PENDING, LOOP, TIMEOUT, HUNG, INCOMPLETE...")
+    p.set_defaults(func=cmd_unattended)
 
     args = parser.parse_args()
     if not getattr(args, "func", None):

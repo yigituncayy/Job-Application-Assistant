@@ -22,10 +22,12 @@ This layer makes runs durable and queryable without changing any behaviour.
 
 from .api import (
     LOG_ROOT,
+    add_listener,
     bind,
     clear_current,
     error,
     event,
+    remove_listener,
     set_current,
     set_permanent,
     setup,
@@ -39,11 +41,13 @@ from .redact import scrub
 
 __all__ = [
     "LOG_ROOT",
+    "add_listener",
     "bind",
     "clear_current",
     "error",
     "event",
     "new_run_id",
+    "remove_listener",
     "scrub",
     "set_current",
     "set_permanent",

@@ -56,9 +56,42 @@ def _load() -> None:
         pass
 
 
+#: Unattended mode's per-job AI cutoff: while set, every route reads as
+#: limited, so the cascades stop asking and the form goes on without a model.
+_job_block = ""
+#: Completed provider calls of the current job: (count, seconds).
+_job_calls = [0, 0.0]
+
+
+def block_ai_for_job(reason: str) -> None:
+    global _job_block
+    _job_block = str(reason or "job ai budget")[:160]
+
+
+def reset_job_ai() -> None:
+    global _job_block
+    _job_block = ""
+    _job_calls[0], _job_calls[1] = 0, 0.0
+
+
+def note_call(seconds: float) -> None:
+    # The job's calls run on the main thread; the background route probes
+    # (startup_health_check) are the run's, not the job's.
+    if threading.current_thread() is not threading.main_thread():
+        return
+    _job_calls[0] += 1
+    _job_calls[1] += max(0.0, float(seconds or 0.0))
+
+
+def job_ai_usage() -> tuple[int, float, str]:
+    return int(_job_calls[0]), float(_job_calls[1]), _job_block
+
+
 def rate_limited_for_run(model) -> bool:
     if model is None:
         return False
+    if _job_block:
+        return True
     with _lock:
         _load()
         key = _key(model)
