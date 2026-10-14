@@ -376,6 +376,17 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         # A final-submit click that leads to a closed confirmation popup
         # or a convincing state transition should not leave the whole
         # job hanging forever.  Preserve lower confidence in metadata.
+        # A DIALOG THAT LISTS THE ERRORS IS A REFUSAL, NOT AN UNKNOWN. hr-on
+        # (Nitor Energy) answered Send with "Errors in the following fields:
+        # Application -- This upload is required and no files has been
+        # uploaded"; the run stored UNCONFIRMED and the next run applied again.
+        refusal = _visible_error_dialog(adapter.page)
+        if refusal:
+            obs.event("apply.submit_refused_dialog", text=refusal[:300])
+            raise ManualCheckpoint(
+                "Gönderim reddedildi (site hata listesi): " + refusal[:240],
+                code="hard_required_fields_remaining",
+            )
         if evidence.probable and "visible_error" not in evidence.reasons:
             return SubmissionResult(
                 "UNCONFIRMED",
@@ -415,3 +426,32 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         return restart('gönderim sonrası sayfa yeniden okunacak')
 
     return carry_on()
+
+
+_ERROR_DIALOG_RX = (
+    r"errors? in the following fields|the following fields? (?:is|are) required|"
+    r"(?:upload|field) is required|no files? ha(?:s|ve) been uploaded|please (?:correct|fix|complete) the (?:following|errors|fields)|"
+    r"fehler in den folgenden|folgende felder|pflichtfeld|erreurs? dans les champs|champs? obligatoires?|"
+    r"errores en los siguientes|campos? obligatorios?|fouten in de volgende|verplichte velden"
+)
+
+
+def _visible_error_dialog(page) -> str:
+    """The text of an open dialog or alert that lists form errors, or ""."""
+    try:
+        return str(page.evaluate(
+            r"""(rx) => {
+              const re = new RegExp(rx, 'i');
+              const boxes = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[role=alert],dialog[open],.modal,.popup,.toast,[class*="error" i]')];
+              for (const el of boxes) {
+                const r = el.getBoundingClientRect(), st = getComputedStyle(el);
+                if (r.width < 40 || r.height < 20 || st.display === 'none' || st.visibility === 'hidden') continue;
+                const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+                if (t && t.length < 1500 && re.test(t)) return t;
+              }
+              return '';
+            }""",
+            _ERROR_DIALOG_RX,
+        ) or "")
+    except Exception:  # noqa: BLE001 - a closed page answers nothing
+        return ""

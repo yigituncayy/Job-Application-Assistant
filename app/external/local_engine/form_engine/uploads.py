@@ -1511,6 +1511,16 @@ class FileUploadMixin(FormEngineConstants):
         blob = normalize_text(text)
         if not blob:
             return set()
+        # A DOCUMENT SLOT NAMED ONLY "APPLICATION" IS THE LETTER. Nordic
+        # forms (hr-on, Nitor Energy: "Resumé / CV*", "Application*",
+        # "Academic results*") call the cover letter the application
+        # (ansøgning / ansökan / søknad / hakemus); nothing went into it and
+        # the submit was refused.
+        if blob.strip(" *:") in {
+            "application", "application letter", "your application", "ansogning", "ansøgning",
+            "ansokan", "ansökan", "soknad", "søknad", "hakemus", "hakemuskirje",
+        }:
+            return {"cover"}
         found: set[str] = set()
         for slot, tokens in cls.DOCUMENT_SLOT_TOKENS:
             for token in tokens:
