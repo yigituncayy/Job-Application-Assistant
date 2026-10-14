@@ -35,7 +35,8 @@ class ExternalDatabase:
         "SHORTLIST_APPLY_STARTED",
         "SHORTLIST_BATCH_FINISHED",
         "SHORTLIST_APPLIED",
-        "LOCAL_PENDING",
+        # LOCAL_PENDING is NOT terminal: a job left pending (a cut-off run, a
+        # cool-down skip) was passed over by every later scan as "done".
         "LOCAL_SUBMITTED",
         # LOCAL_SKIPPED is deliberately NOT terminal: a job passed over in an
         # earlier run (Ctrl+C, a closed tab, a checkpoint) is offered again.
@@ -43,7 +44,9 @@ class ExternalDatabase:
         # Coğrafi ret konum değişmeden kalkmaz; ilan bir daha kuyruğa girmez.
         "LOCAL_LOCATION_BLOCKED",
         # The site's own certificate is broken: retrying tomorrow meets the same wall.
-        "LOCAL_UNREACHABLE", "CAPTCHA_PENDING",
+        # CAPTCHA_PENDING is NOT terminal either (user, 2026-10-14): the form
+        # is filled again and the tab left open on the next scan.
+        "LOCAL_UNREACHABLE",
         # Submit was pressed and the success screen was not proven: a second
         # run applied to Nitor Energy again (2026-10-14). Unknown is checked
         # by hand (tools/logs.py unconfirmed), never re-sent.
