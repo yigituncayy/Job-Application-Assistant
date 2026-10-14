@@ -44,6 +44,12 @@ class ExternalDatabase:
         "LOCAL_LOCATION_BLOCKED",
         # The site's own certificate is broken: retrying tomorrow meets the same wall.
         "LOCAL_UNREACHABLE", "CAPTCHA_PENDING",
+        # Submit was pressed and the success screen was not proven: a second
+        # run applied to Nitor Energy again (2026-10-14). Unknown is checked
+        # by hand (tools/logs.py unconfirmed), never re-sent.
+        "LOCAL_UNCONFIRMED",
+        # Sent by tools/email_apply.py.
+        "EMAIL_SENT", "EMAIL_SKIPPED",
         "MANUAL_REVIEW",
         "SKIPPED",
     }

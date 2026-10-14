@@ -716,11 +716,14 @@ class Guard:
 
 
 def ats_key_of(ats: str, url: str) -> str:
-    ats = str(ats or "").casefold()
-    if ats and ats not in {"generic", "unknown", "linkedin"}:
-        return ats
+    """The SITE a cool-down holds back, never an ATS family.
+
+    "custom" / "generic" name every unrecognised site at once: three failures
+    on three different employers put the whole run on hold and every later
+    advert was skipped (2026-10-14). One tenant failing says nothing about
+    another tenant of the same ATS either."""
     m = re.match(r"https?://([^/]+)", str(url or ""))
-    return (m.group(1).casefold() if m else ats) or "unknown"
+    return m.group(1).casefold() if m else (str(ats or "").casefold() or "unknown")
 
 
 def render_report(records: list[dict[str, Any]], *, started: float, final: bool,
