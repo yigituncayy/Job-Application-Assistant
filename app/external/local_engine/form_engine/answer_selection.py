@@ -42,6 +42,47 @@ def _applicant_citizenship(engine: FormEngine) -> str:
     return str(personal.get("country_citizenship") or personal.get("citizenship") or "").strip()
 
 
+_LANGUAGE_HINTS = (
+    ("German", r"[äöüß]|\b(du|dein|deine|ihre|ihr|sie|und|der|die|das|was|wie|bitte|warum|welche)\b"),
+    ("French", r"\b(vous|votre|vos|pourquoi|quel|quelle|avez|êtes|est-ce)\b"),
+    ("Dutch", r"\b(je|jouw|uw|wat|waarom|hoe|heb|bent|welke)\b"),
+    ("Spanish", r"\b(usted|su|tu|por qué|cuál|cual|tienes|eres|experiencia)\b|¿"),
+    ("Portuguese", r"\b(você|voce|seu|sua|porque|qual|tem|experiência)\b"),
+    ("Italian", r"\b(lei|tuo|tua|perché|quale|hai|sei|esperienza)\b"),
+    ("Polish", r"\b(dlaczego|jakie|twoje|pan|pani|doświadczenie)\b"),
+)
+
+
+def _question_language(text: str) -> str:
+    low = str(text or "").casefold()
+    for name, rx in _LANGUAGE_HINTS:
+        if re.search(rx, low):
+            return name
+    return "English"
+
+
+def _wrong_language_prose(field: DetectedField, answer: str) -> str:
+    """The language the answer should have been in, when a Turkish paragraph
+    answers a question that is not Turkish ("" otherwise).
+
+    Pradtke asked "Erzähl von einer IT-Sache ..." and the model wrote a
+    Turkish paragraph: the profile's Turkish records pulled the language."""
+    if str(getattr(field, "kind", "") or "") not in {"text", "textarea"}:
+        return ""
+    body = str(answer or "")
+    if len(body) < 60:
+        return ""
+    # ı, ş and ğ are Turkish alone (ö/ü are German too, ç French).
+    def turkish_letters(text: str) -> int:
+        low = str(text or "").casefold()
+        return sum(low.count(ch) for ch in "ışğ")
+
+    question = f"{field.label} {str(field.context_text or '')[:300]}"
+    if turkish_letters(body) < 4 or turkish_letters(question) > 0:
+        return ""
+    return _question_language(field.label)
+
+
 def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) -> str:
     """Name the untrue statement this answer would make, or "".
 
@@ -1293,6 +1334,31 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         chosen_meta["source"] = "TRUTH_GUARD"
         chosen_from_ai = False
         print(f"      [TRUTH-GUARD] corrected to {answer[:60]}")
+    wanted_language = _wrong_language_prose(selected_field, str(answer))
+    if wanted_language:
+        obs.event("answer.wrong_language", level="WARNING", label=str(selected_field.label or "")[:160],
+                  wanted=wanted_language, source=str(chosen_meta.get("source") or ""))
+        print(f"      [LANG-GUARD] {str(selected_field.label or '')[:60]}: Türkçe cevap reddedildi; "
+              f"{wanted_language} olarak yeniden soruluyor")
+        retry = None
+        resolver = getattr(engine, "ai_field_resolver", None)
+        if callable(resolver):
+            try:
+                retry = resolver(replace(
+                    selected_field,
+                    label=f"{selected_field.label} [Answer in {wanted_language}, never in Turkish.]",
+                ))
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "answer.wrong_language_retry")
+        if not retry or _wrong_language_prose(selected_field, str(retry)):
+            raise ManualCheckpoint(
+                f"Serbest metin cevabı soru dilinde ({wanted_language}) üretilemedi: {selected_field.label}",
+                code="answer_wrong_language",
+                recoverable=True,
+            )
+        answer = str(retry)
+        chosen_meta = dict(chosen_meta)
+        chosen_meta["source"] = "LANG_GUARD"
     # A REQUIRED STATEMENT HE CANNOT TRUTHFULLY TICK CLOSES THE JOB.
     # Snoeks: "Ik woon in Nederland en mag in Nederland werken." is a required
     # tick box; the truth is No, so the form can never be sent honestly and

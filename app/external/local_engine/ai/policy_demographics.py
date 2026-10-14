@@ -321,7 +321,16 @@ def resolve(
         ]
         if bool(consent) and len(options) > 1 and len(statements) == len(options):
             keep = [o for o in options if not _DECLINED_CONSENT.search(normalize_text(o))
-                    and not re.search(r"newsletter|marketing|job alerts?|talent pool|future (?:positions|job|roles|opportunit)|retain my", o, re.I)]
+                    and not re.search(r"newsletter|marketing|job alerts?|talent ?pool|future (?:positions|job|roles|opportunit)|retain my"
+                                      r"|stellenangebot|zuk(?:ü|ue)nftig|weitere (?:stellen|positionen)|bis zum widerruf|evidenzhaltung"
+                                      r"|offres? d.emploi|futures? (?:offres|opportunit)|vacatures|toekomstige", o, re.I)]
+            # ONE STATEMENT ON A SINGLE-CHOICE CONTROL. Westland asked
+            # "Datenschutzerklärung" as radios -- delete after rejection, or
+            # keep for future offers -- and both were sent as one answer; the
+            # radio never held it and the form stopped. The retention row is
+            # excluded above; the first remaining statement is the answer.
+            if keep and str(kind or "").casefold() in {"radio", "select", "combobox"}:
+                keep = keep[:1]
             if keep:
                 return {"status":"planned","intent":intent,"action":"select_option","value":"||".join(keep),
                         "confidence":0.99,"grounding_keys":["application_privacy_consent"],
