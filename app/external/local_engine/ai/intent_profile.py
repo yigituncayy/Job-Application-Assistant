@@ -134,8 +134,9 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         return "PROFILE_CITY"
     if re.search(r"(^|\b)(state|province|region)(\b|$)", own) or own in {"bundesland", "kanton"}:
         return "PROFILE_STATE"
-    if own == "address" or re.search(
-        r"(^|\b)(street address|address line 1|street and number|"
+    # "Home Street" (Doxis) took the city: a street box is the street.
+    if own in {"address", "street", "strasse", "straße", "rua", "calle", "ulica", "home address"} or re.search(
+        r"(^|\b)(street address|address line 1|street and number|home street|street name|street and house number|"
         r"indirizzo di domicilio|indirizzo di residenza|indirizzo completo)(\b|$)",
         own,
     ):

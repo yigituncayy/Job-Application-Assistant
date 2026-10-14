@@ -221,6 +221,9 @@ class AccountFlowManager:
 
     ACCOUNT_EXISTS_MARKERS = (
         "account already exists", "already registered", "already have an account",
+        # Doxis (SER Group): "You have registered already. Please log in with
+        # your email address."
+        "registered already", "have already registered",
         "email address already in use", "email is already in use",
         "email address is already registered", "user already exists",
         "konto existiert bereits", "bereits registriert",
@@ -2106,6 +2109,63 @@ class AccountFlowManager:
             return True
         return False
 
+    def _email_only_login(self, email: str) -> bool:
+        """A login box that asks only for the e-mail: fill it and press its button.
+
+        Doxis (SER Group) answers a second registration with "You have
+        registered already. Please log in with your email address." under a
+        "Login" block holding one empty Email box and "Log in" -- no password.
+        The password-shaped login check never saw it and Register was pressed
+        until the action-loop guard stopped the job.
+        """
+        if not email:
+            return False
+        try:
+            found = bool(self.page.evaluate(r"""() => {
+              const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                return r.width > 2 && r.height > 2 && s.display !== 'none' && s.visibility !== 'hidden'; };
+              for (const el of document.querySelectorAll('[data-eaa-email-login]')) el.removeAttribute('data-eaa-email-login');
+              const loginRx = /^(log ?in|sign ?in|login|anmelden|einloggen|se connecter|inloggen|accedi|iniciar sesi[oó]n)$/i;
+              const buttons = [...document.querySelectorAll('button,input[type=submit],input[type=button],a[role=button],[role=button]')]
+                .filter(vis).filter(b => loginRx.test(String(b.innerText || b.value || '').trim()));
+              for (const button of buttons) {
+                let box = button.parentElement;
+                for (let depth = 0; box && depth < 5; depth++, box = box.parentElement) {
+                  const inputs = [...box.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])')].filter(vis);
+                  if (!inputs.length) continue;
+                  if (inputs.some(i => String(i.type).toLowerCase() === 'password')) break;
+                  if (inputs.length !== 1) break;
+                  const i = inputs[0];
+                  const hint = [i.type, i.name, i.id, i.placeholder, i.getAttribute('aria-label'), box.innerText.slice(0, 200)].join(' ');
+                  if (!/mail/i.test(hint) || String(i.value || '').trim()) break;
+                  i.setAttribute('data-eaa-email-login', 'input');
+                  button.setAttribute('data-eaa-email-login', 'button');
+                  return true;
+                }
+              }
+              return false;
+            }"""))
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_email_only_login.scan")
+            return False
+        if not found:
+            return False
+        print("      [ACCOUNT] yalnız e-posta isteyen giriş kutusu; e-posta yazılıp giriş yapılıyor")
+        obs.event("account.email_only_login", url=str(self.page.url)[:200])
+        try:
+            before_url = str(self.page.url or "")
+            self.page.locator('[data-eaa-email-login="input"]').first.fill(email, timeout=4_000)
+            safe_click(self.page.locator('[data-eaa-email-login="button"]').first, timeout=5_000)
+            for _ in range(12):
+                self.page.wait_for_timeout(500)
+                if str(self.page.url or "") != before_url:
+                    break
+            self.registry.record(before_url, email, "login_ok")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_email_only_login.act")
+            return False
+
     def sign_in_via_page_link(self, reason: str) -> bool:
         """Open the page's own sign-in link and log in with the stored password.
 
@@ -2124,6 +2184,8 @@ class AccountFlowManager:
         try:
             # The sign-in form may already be on screen (an inline panel):
             # pressing its button first sends an empty password.
+            if self._email_only_login(str(self._credentials().get("email") or "")):
+                return True
             if self._login_form_visible():
                 print("      [ACCOUNT] giriş formu zaten açık; kayıtlı parola yazılıyor")
                 signed_in = self._login_with_stored(self._credentials())
