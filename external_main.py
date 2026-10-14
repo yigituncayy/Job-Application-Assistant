@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from app.external import unattended
 from app.external.runner import ExternalRunner
 from app import obs
 
@@ -31,10 +32,18 @@ def main() -> int:
 
     version_path = ROOT / "VERSION.txt"
     version = version_path.read_text(encoding="utf-8").strip() if version_path.exists() else "3.2.0"
+    if "--unattended-child" in sys.argv:
+        # Mode 3's worker: started and restarted by unattended.supervise().
+        run_dir = Path(sys.argv[sys.argv.index("--unattended-child") + 1])
+        return ExternalRunner(config, ROOT).run_unattended_child(run_dir)
     print(f"LinkedIn Apply Assistant v{version} — EXTERNAL APPLY")
     print("Easy Apply modülü bu proseste import edilmez.")
     print("External DB: data\\external_apply.db")
-    return ExternalRunner(config, ROOT).run()
+    runner = ExternalRunner(config, ROOT)
+    code = runner.run()
+    if code == unattended.EXIT_HANDOFF:
+        return unattended.supervise(ROOT, runner.unattended_run_dir, config)
+    return code
 
 
 if __name__ == "__main__":

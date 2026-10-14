@@ -48,6 +48,9 @@ class ExternalRunner:
                     source_mode = "linkedin_scan"
                 source_mode = self._ask_source_mode()
 
+                if source_mode == "unattended":
+                    return self._hand_off_unattended(page, db, bridge, session)
+
                 if source_mode == "open_tabs":
                     if processor is None:
                         print("Local ATS motoru kapalı; açık sekme modu çalışamaz.")
@@ -131,6 +134,114 @@ class ExternalRunner:
             if bridge is not None:
                 bridge.close()
             if session is not None: session.close()
+            db.close()
+
+    def _hand_off_unattended(self, page, db, bridge, session) -> int:
+        """Mode 3: the operator sets the search once; a supervised child runs it."""
+        from . import unattended
+
+        scanner = ExternalLinkedInScanner(page, db, bridge, self.config, self.project_root)
+        scanner.open_start_page(); scanner.wait_for_user_setup()
+        run_dir = unattended.new_run_dir(self.project_root)
+        guard_state = {
+            "search_url": scanner.search_template_url,
+            "resume_url": scanner.search_template_url,
+            "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        (run_dir / "state.json").write_text(__import__("json").dumps(guard_state, ensure_ascii=False, indent=1), encoding="utf-8")
+        # The child reconnects to this Brave: closing the session here must
+        # only disconnect, never end the browser.
+        session.launched_by_us = False
+        self.unattended_run_dir = run_dir
+        return unattended.EXIT_HANDOFF
+
+    def run_unattended_child(self, run_dir: Path) -> int:
+        """The unattended run itself (a child of ``unattended.supervise``)."""
+        from . import unattended
+
+        self.config = unattended.apply_overrides(self.config)
+        self.external_cfg = self.config.get("external", {})
+        db = ExternalDatabase(self.db_path)
+        session = None; processor = None; guard = None
+        try:
+            with sync_playwright() as playwright:
+                session = launch_browser(playwright, self.config, self.project_root)
+                from .local_fallback import LocalFallbackProcessor
+                processor = LocalFallbackProcessor(session.context, db, self.config, self.project_root)
+                guard = unattended.Guard(self.config, run_dir, cdp_endpoint=session.endpoint)
+                unattended.install(guard)
+                processor.unattended = guard
+                guard.start(cancel_event=processor._hot_skip_event)
+                url = str(guard.state.get("resume_url") or guard.state.get("search_url") or "")
+                if not url:
+                    print("[GÖZETİMSİZ] kayıtlı LinkedIn araması yok; çalışma başlatılamıyor.")
+                    return 2
+                page = session.context.pages[-1] if session.context.pages else session.context.new_page()
+                scanner = ExternalLinkedInScanner(
+                    page, db, None, self.config, self.project_root, local_handler=processor.process_job,
+                )
+                scanner.search_template_url = url
+                scanner.reattach(page, processor.process_job)
+                processor.search_location_provider = scanner.search_location
+                guard.resume_url_provider = lambda: scanner.search_template_url
+                print(f"[GÖZETİMSİZ] başladı; sınırlar: ilan {guard.s['job_budget_seconds']} sn, "
+                      f"ilerlemesiz {guard.s['stall_seconds']} sn, alan {guard.s['field_budget_seconds']} sn, "
+                      f"AI {guard.s['ai_calls_per_job']} çağrı/{guard.s['ai_seconds_per_job']} sn. Rapor: {run_dir}")
+                total = ScanStats()
+                recoveries = 0
+                while True:
+                    try:
+                        self._scan_until_done(scanner, total, False, None, db)
+                        break
+                    except KeyboardInterrupt:
+                        raise
+                    except Exception as exc:  # noqa: BLE001 - nobody is there to restart it
+                        recoveries += 1
+                        obs.error("unattended.scan_error", exc=exc, attempt=recoveries)
+                        if recoveries > 30:
+                            raise
+                        if re.search(r"ERR_(?:INTERNET_DISCONNECTED|NETWORK_CHANGED|NAME_NOT_RESOLVED|CONNECTION_\w+|ADDRESS_UNREACHABLE)", str(exc)):
+                            self._wait_for_network()
+                        if not self._browser_alive(session):
+                            print(f"\n[GÖZETİMSİZ] tarayıcı yanıt vermiyor; yeniden açılıyor ({recoveries}).")
+                            session, processor = self._relaunch(playwright, session, processor, db)
+                            processor.unattended = guard
+                            guard.cancel_event = processor._hot_skip_event
+                            guard.cdp_endpoint = session.endpoint.rstrip("/")
+                            guard.captcha_tabs = []
+                        else:
+                            print(f"\n[GÖZETİMSİZ] tarama hatası ({type(exc).__name__}); arama sayfasına dönülüyor ({recoveries}).")
+                        page = session.context.pages[-1] if session.context.pages else session.context.new_page()
+                        scanner.reattach(page, processor.process_job if processor is not None else None)
+                        time.sleep(5)
+                guard.stop_reason = guard.stop_reason or "arama sonuçları bitti"
+                return 0
+        except unattended.UnattendedStop as stop:
+            if guard is not None:
+                guard.stop_reason = stop.reason
+                guard.save_state(stop_reason=stop.reason)
+            print(f"\n[GÖZETİMSİZ] çalışma bitti: {stop.reason}")
+            return 0
+        except KeyboardInterrupt:
+            if guard is not None:
+                guard.stop_reason = "kullanıcı durdurdu (Ctrl+C)"
+                guard.save_state(stop_reason=guard.stop_reason)
+            print("\nGözetimsiz çalışma durduruldu.")
+            return 130
+        except Exception as exc:  # noqa: BLE001
+            obs.error("unattended.child_crash", exc=exc)
+            print(f"\nGÖZETİMSİZ HATA: {type(exc).__name__}: {exc}")
+            return 1
+        finally:
+            if guard is not None:
+                guard.stop()
+                print(f"[GÖZETİMSİZ] rapor: {guard.run_dir / 'report.md'}")
+            if processor is not None:
+                try: processor.close()
+                except Exception as _obs_exc: obs.swallowed(_obs_exc, "unattended.close")
+            if session is not None:
+                session.launched_by_us = False
+                session.close()
             db.close()
 
     @staticmethod
@@ -228,6 +339,8 @@ class ExternalRunner:
         while left>0:
             if scanner.search_page is None or scanner.search_page.is_closed(): raise KeyboardInterrupt
             chunk=min(5,left); time.sleep(chunk); left-=chunk
+            from .unattended import beat
+            beat()
 
     @staticmethod
     def _ask_source_mode() -> str:
@@ -239,15 +352,20 @@ class ExternalRunner:
         print("    LinkedIn aramasını mevcut V56 sistemiyle tarar.")
         print("[2] Açık Sekmeler")
         print("    Önceden açtığın ilan/başvuru sekmelerini soldan sağa işler.")
+        print("[3] Gözetimsiz mod (sen yokken)")
+        print("    LinkedIn taraması; hiçbir şey insan beklemez, takılan ilan atlanır,")
+        print("    CAPTCHA'lar açık sekmede birikir, sonunda data\\unattended\\<tarih>\\report.md.")
         while True:
             try:
-                choice = input("\nSeçim [1/2]: ").strip()
+                choice = input("\nSeçim [1/2/3]: ").strip()
             except EOFError:
                 return "linkedin_scan"
             if choice in {"", "1"}:
                 return "linkedin_scan"
             if choice == "2":
                 return "open_tabs"
+            if choice == "3":
+                return "unattended"
             print("Geçersiz seçim.")
 
     @staticmethod

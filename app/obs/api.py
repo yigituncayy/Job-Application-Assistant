@@ -86,7 +86,36 @@ def _record(level: str, event_name: str, fields: dict[str, Any]) -> dict[str, An
     return record
 
 
+#: In-process observers of every record (the unattended guard reads the run's
+#: progress from the same events the log keeps). A listener never breaks a run.
+_LISTENERS: list[Any] = []
+
+
+def add_listener(fn: Any) -> None:
+    """Call ``fn(record)`` for every record emitted, on the emitting thread."""
+    with _LOCK:
+        if fn not in _LISTENERS:
+            _LISTENERS.append(fn)
+
+
+def remove_listener(fn: Any) -> None:
+    with _LOCK:
+        if fn in _LISTENERS:
+            _LISTENERS.remove(fn)
+
+
 def _emit(level: str, event_name: str, fields: dict[str, Any], *, force: bool = False) -> None:
+    if _LISTENERS:
+        try:
+            record = _record(level, event_name, fields)
+        except Exception:
+            record = None
+        if record is not None:
+            for listener in list(_LISTENERS):
+                try:
+                    listener(record)
+                except Exception:
+                    pass
     if not _ACTIVE or _SINK is None:
         return
     try:

@@ -19,7 +19,31 @@
       "Greece",
       "Bulgaria"
     ],
-    "shortlist_runtime_disabled": true
+    "shortlist_runtime_disabled": true,
+    "unattended": {
+      "job_budget_seconds": 420,
+      "stall_seconds": 180,
+      "same_write_limit": 6,
+      "field_budget_seconds": 60,
+      "ai_calls_per_job": 60,
+      "ai_seconds_per_job": 240,
+      "heartbeat_timeout_seconds": 180,
+      "idle_heartbeat_timeout_seconds": 900,
+      "hang_exit_seconds": 120,
+      "email_verification_wait_seconds": 150,
+      "max_open_captcha_tabs": 8,
+      "max_open_tabs": 12,
+      "consecutive_failure_limit": 5,
+      "ats_cooldown_failures": 3,
+      "ats_cooldown_minutes": 45,
+      "max_hours": 0,
+      "max_jobs": 0,
+      "report_interval_minutes": 30,
+      "keep_awake": true,
+      "keep_display_on": true,
+      "min_free_disk_mb": 500,
+      "max_restarts": 20
+    }
   },
   "shortlist": {
     "mcp_url": "https://shortlist.jobs/mcp",

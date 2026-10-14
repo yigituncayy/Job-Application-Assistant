@@ -6,6 +6,8 @@ validation recovery, and evidence recording live in separate helper modules.
 
 from __future__ import annotations
 
+import time
+
 from .... import obs
 from ..ai.form_agent_v2 import classify_intent
 from ..exceptions import ManualCheckpoint
@@ -83,6 +85,28 @@ class FormFillMixin(FormEngineConstants):
             self._close_discovered_list()
             clock.finish()
 
+    def _charge_field_turn(self) -> None:
+        """Add the turn that just ended to the field it handled."""
+        current = getattr(self, "_budget_turn", None)
+        self._budget_turn = None
+        if current is not None:
+            spent = self.__dict__.setdefault("_field_seconds", {})
+            spent[current[0]] = spent.get(current[0], 0.0) + time.monotonic() - current[1]
+
+    def _field_over_budget(self, field: DetectedField) -> bool:
+        budget = float(getattr(self, "field_time_budget_seconds", 0) or 0)
+        if budget <= 0:
+            return False
+        key = self._operation_key(field)
+        spent = self.__dict__.setdefault("_field_seconds", {}).get(key, 0.0)
+        if spent > budget:
+            print(f"      [FIELD-BUDGET] {field.label[:80]}: {spent:.0f} sn harcandı; alan bırakıldı")
+            obs.event("field.time_budget_exceeded", level="WARNING", label=str(field.label)[:120],
+                      required=bool(field.required), seconds=int(spent))
+            return True
+        self._budget_turn = (key, time.monotonic())
+        return False
+
     def _fill_visible_loop(
         self, max_fields, clock, filled, first_snapshot, ignored_optional,
         phone_prepass_done, phone_dial_attempts, successful_answers,
@@ -90,6 +114,7 @@ class FormFillMixin(FormEngineConstants):
     ) -> int:
         for iteration in range(max_fields):
             clock.next_turn()
+            self._charge_field_turn()
             self._check_cancelled()
             if iteration == 0 and first_snapshot is not None:
                 fields = first_snapshot
@@ -244,6 +269,13 @@ class FormFillMixin(FormEngineConstants):
             field = pending[0]
             field = self._agent_prepare_field(field)
             clock.bind(field)
+            if self._field_over_budget(field):
+                # ONE FIELD, ONE TIME BUDGET (unattended mode). A field that
+                # has eaten its budget across turns is left; the rest of the
+                # form goes on, and the submit gate still sees it if required.
+                ignored_optional.add(field.fingerprint)
+                self._deferred_operations.add(self._operation_key(field))
+                continue
             # Preserve the enriched current field in the full-form observation.
             # React rerenders may change the volatile fingerprint/key while the
             # label and control semantics stay the same; the semantic option

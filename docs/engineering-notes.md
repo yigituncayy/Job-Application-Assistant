@@ -1441,3 +1441,29 @@ run under their hands. So P toggles only as a lone tap -- no other key in the
 0.6 s before, none in the 0.45 s after (a sequence number, confirmed on a
 timer), no Ctrl/Alt/Shift/Win. Every P, tap or not, marks the console echo.
 Playwright types over CDP, which never reaches the OS hook.
+
+## Gözetimsiz mod (unattended)
+
+Menüde [3]. Operatör aramayı bir kez kurar ve ENTER'a basar; çalışma
+`unattended.supervise` altında bir alt süreçte yürür (`--unattended-child`).
+Hiçbir şey insan beklemez: manuel istemler atlanır, CAPTCHA `leave_open`,
+`review_before_submit` kapalı. Sınırlar `external.unattended`'da.
+
+- İlerleme sayaç değil olaydır: yeni (etiket, cevap) yazımı, yeni sayfa parmak
+  izi, yükleme, gönderim. Aynı yazım `same_write_limit`'i aşarsa ya da
+  `stall_seconds` boyunca yeni bir şey olmazsa LOOP; ilan bütçesi TIMEOUT.
+  Karar `UnattendedAbort` (HotSkip) ile verilir; `except Exception` yutamaz.
+  Ana iş parçacığı uzun bir beklemedeyse (AI rotaları tek tek zaman aşımı)
+  karar watchdog'dan gelir ve ortak cancel event beklemeyi bitirir.
+- Ana iş parçacığı her olayda ve her iptal yoklamasında kalp atışı verir.
+  Kalp atışı durursa (asılı Playwright çağrısı) watchdog ilanın sekmelerini
+  DevTools HTTP `/json/close` ile kapatır (asılı çağrı hemen hata verir; kalıcı
+  ikinci CDP istemcisi yok), süreç hâlâ donuksa rapor yazılır, çıkış 75,
+  süpervizör aynı arama sayfasından yeniden başlatır.
+- Gönderim denenip iş yarıda kesildiyse durum LOCAL_UNCONFIRMED: tekrar
+  başvurulmaz. Aynı ilan bir çalışmada iki kez denenmez.
+- Ölçüldü (2026-10-14): enjekte aynı yazım 7. tekrarda, A→B salınımı
+  `stall_seconds`'ta, formsuz sayfada AI zinciri 60. saniyede kesildi;
+  sonsuz `evaluate` 6 sn'de kırıldı (HUNG), donmuş süreç 75 ile çıktı.
+- Çıktı: `data/unattended/<tarih>/jobs.jsonl` + `report.md` (30 dk'da bir
+  ve sonda), `python tools/logs.py unattended [--outcome LOOP]`.

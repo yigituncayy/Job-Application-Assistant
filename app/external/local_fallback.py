@@ -167,6 +167,8 @@ class LocalFallbackProcessor:
         # a blocked Playwright call; a blocked sync call cannot be interrupted
         # by a signal, but closing its target makes it raise immediately.
         self._job_pages: list[Any] = []
+        #: The unattended-mode guard (app/external/unattended.py), or None.
+        self.unattended: Any = None
         self._watchdog: threading.Thread | None = None
         self._watchdog_stop = threading.Event()
         # AI recovery is entirely opt-in: with no "ai" config section this is
@@ -405,6 +407,12 @@ class LocalFallbackProcessor:
         advanced was still "the same page", and a tab they had closed ended
         the job as "başvuru sekmesi kapatıldı" (Lever, Oracle, 2026-09-23).
         """
+        guard = self.unattended
+        if guard is not None:
+            # Before the plain HotSkip: a watchdog verdict sets the same event
+            # and must reach the job record as HUNG, not as a Ctrl+C.
+            guard.paused = bool(self._manual_pause.paused)
+            guard.check(paused=guard.paused)
         if self._hot_skip_event.is_set():
             raise HotSkip()
         # ONE JOB, ONE TIME BUDGET. Volkswagen's SuccessFactors account form
@@ -416,6 +424,8 @@ class LocalFallbackProcessor:
         generation = int(getattr(self._manual_pause, "generation", 0) or 0)
         if generation != getattr(self, "_job_budget_generation", generation):
             started = self._job_budget_started = time.time()
+            if guard is not None:
+                guard.touch()
         self._job_budget_generation = generation
         budget = float(self.local_cfg.get("job_time_budget_seconds", 480) or 0)
         if started and budget > 0 and not self._manual_pause.paused and time.time() - started > budget:
@@ -1770,6 +1780,122 @@ class LocalFallbackProcessor:
 
     def process_job(self, linkedin_job_id: str) -> bool:
         """Process exactly one LOCAL_PENDING job immediately."""
+        if self.unattended is not None:
+            return self._process_job_unattended(str(linkedin_job_id))
+        return self._process_job_core(linkedin_job_id)
+
+    def _process_job_unattended(self, job_id: str) -> bool:
+        """One job under the unattended guard: one budget, one recorded outcome."""
+        from .unattended import UnattendedStop, ats_key_of
+
+        guard = self.unattended
+        stop = guard.limits_reached()
+        if stop:
+            raise UnattendedStop(stop)
+        for _ in range(3):
+            if guard.disk_ok():
+                break
+            print("[GÖZETİMSİZ] disk dolmak üzere; 5 dk bekleniyor.")
+            time.sleep(300)
+        else:
+            guard.stop_reason = "disk dolu"
+            raise UnattendedStop(guard.stop_reason)
+        row = self.tracking_db.get_job(job_id)
+        if row is None or str(row["status"] or "") not in {"LOCAL_PENDING", "LOCAL_FAILED"}:
+            return self._process_job_core(job_id)
+        url = str(row["final_url"] or row["external_url"] or "")
+        skip = guard.should_skip(job_id, ats_key_of(str(row["ats"] or ""), url))
+        if skip:
+            print(f"[GÖZETİMSİZ] ilan atlandı: {skip}")
+            return False
+        self._unattended_tab_hygiene()
+        guard.job_started(job_id, row)
+        self._last_capture_path = ""
+        try:
+            return self._process_job_core(job_id)
+        finally:
+            fresh = self.tracking_db.get_job(job_id)
+            status = str(fresh["status"] or "") if fresh is not None else ""
+            message = str(fresh["last_error"] or "") if fresh is not None else ""
+            job = guard.job
+            if (
+                job is not None
+                and job.submit_attempted
+                and status not in {"LOCAL_SUBMITTED", "CAPTCHA_PENDING", "LOCAL_UNCONFIRMED"}
+                and (job.abort is not None or status in {"LOCAL_FAILED", "LOCAL_IN_PROGRESS"})
+            ):
+                # Submit was pressed and the job ended abruptly: whether it
+                # went is unknown, and a second application is worse.
+                cause = job.abort[1] if job.abort else message
+                message = f"gönderim denendi, sonuç belirsiz ({cause})"
+                self.tracking_db.set_status(job_id, "LOCAL_UNCONFIRMED", message)
+                status = "LOCAL_UNCONFIRMED"
+            elif status == "LOCAL_IN_PROGRESS":
+                self.tracking_db.set_status(job_id, "LOCAL_FAILED", message or "job ended without an outcome")
+            try:
+                page_url = str(getattr(self._current_page, "url", "") or "")
+            except Exception:  # noqa: BLE001
+                page_url = ""
+            guard.job_finished(status, message, debug_path=self._last_capture_path, page_url=page_url)
+            self._unattended_session_check()
+
+    def _unattended_tab_hygiene(self) -> None:
+        """Close what earlier jobs left behind, except the CAPTCHA tabs kept for the person."""
+        guard = self.unattended
+        kept = {id(t.get("page")) for t in guard.captcha_tabs if t.get("open")}
+        for candidate in [p for p in list(self.context.pages) if not p.is_closed()]:
+            try:
+                if id(candidate) in kept or "linkedin.com/" in str(candidate.url or "").casefold():
+                    continue
+                url = str(candidate.url)[:90]
+                candidate.close()
+                print(f"[GÖZETİMSİZ] artık sekme kapatıldı: {url}")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "unattended.tab_hygiene")
+        pages = [p for p in list(self.context.pages) if not p.is_closed()]
+        cap = int(guard.s.get("max_open_tabs") or 0)
+        if cap and len(pages) > cap:
+            for tab in [t for t in guard.captcha_tabs if t.get("open")][:len(pages) - cap]:
+                tab["open"] = False
+                try:
+                    tab["page"].close()
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "unattended.tab_cap")
+
+    def _unattended_session_check(self) -> None:
+        """A run of one infrastructure failure: recover once, then stop cleanly."""
+        from .unattended import UnattendedStop
+
+        guard = self.unattended
+        action, signature = guard.session_verdict()
+        if not action:
+            return
+        if action == "stop":
+            guard.stop_reason = f"art arda aynı altyapı hatası, kurtarma işe yaramadı: {signature}"
+            guard.save_state(stop_reason=guard.stop_reason)
+            obs.event("unattended.session_stop", level="ERROR", signature=signature[:200])
+            raise UnattendedStop(guard.stop_reason)
+        print(f"[GÖZETİMSİZ] art arda aynı hata ({signature[:100]}); kurtarma deneniyor.")
+        obs.event("unattended.session_recover", level="WARNING", signature=signature[:200])
+        alive = False
+        for candidate in list(self.context.pages):
+            try:
+                candidate.evaluate("1")
+                alive = True
+                break
+            except Exception:  # noqa: BLE001
+                continue
+        if not alive:
+            # The runner relaunches a dead browser on the next scanner call.
+            raise RuntimeError("browser not responding (unattended session check)")
+        try:
+            import socket
+            socket.create_connection(("www.linkedin.com", 443), timeout=5).close()
+        except OSError:
+            print("[GÖZETİMSİZ] internet yok; 2 dk bekleniyor.")
+            time.sleep(120)
+
+    def _process_job_core(self, linkedin_job_id: str) -> bool:
         row = self.tracking_db.get_job(str(linkedin_job_id))
         if row is None:
             return False
@@ -1783,9 +1909,14 @@ class LocalFallbackProcessor:
 
         try:
             return bool(self._run_one(row))
-        except (HotSkip, KeyboardInterrupt):
-            self.tracking_db.set_status(str(linkedin_job_id), "LOCAL_SKIPPED", "user hot-skip (Ctrl+C)")
-            print("\n[HOT-SKIP] Ctrl+C — mevcut ilan atlandı, sıradaki ilana geçiliyor.")
+        except (HotSkip, KeyboardInterrupt) as exc:
+            from .unattended import UnattendedStop
+
+            if isinstance(exc, UnattendedStop):
+                raise
+            reason = str(exc) if getattr(exc, "kind", "") else "user hot-skip (Ctrl+C)"
+            self.tracking_db.set_status(str(linkedin_job_id), "LOCAL_SKIPPED", reason)
+            print(f"\n[HOT-SKIP] {reason} — mevcut ilan atlandı, sıradaki ilana geçiliyor.")
             return False
         except Exception as exc:  # noqa: BLE001
             capture_path = self._last_capture_path
@@ -2666,6 +2797,10 @@ class LocalFallbackProcessor:
                     # the same canonical profile object as the AI/policy layer.
                     # Keep this deterministic and local; no LLM call is needed.
                     adapter.form.profile_data = self._profile_data()
+                    if self.unattended is not None:
+                        adapter.form.field_time_budget_seconds = float(
+                            self.unattended.s.get("field_budget_seconds") or 0
+                        )
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_run_one")
                 self._adopt_pause_state(adapter)
@@ -2991,6 +3126,8 @@ class LocalFallbackProcessor:
 
                 except ManualCheckpoint as exc:
                     checkpoint_code = str(getattr(exc, "code", "manual_required") or "manual_required")
+                    if self.unattended is not None:
+                        self.unattended.note_checkpoint(checkpoint_code, str(exc))
 
                     # The pause key was pressed somewhere inside that adapter run
                     # and the operator worked on the page before releasing it.
@@ -3318,6 +3455,13 @@ class LocalFallbackProcessor:
                             "eksik: " + ", ".join(missing[:6]))
                         self.tracking_db.set_status(job_id, status, note)
                         self._keep_job_tab_open = True
+                        if self.unattended is not None and not missing:
+                            oldest = self.unattended.keep_captcha_tab(job_id, str(page.url), page)
+                            if oldest is not None:
+                                try:
+                                    oldest.close()
+                                except Exception as _obs_exc:  # noqa: BLE001
+                                    obs.swallowed(_obs_exc, "unattended.captcha_cap")
                         play_soft_alert()
                         print(f"[SECURITY-HOLD] CAPTCHA beklenmiyor: {note}; sekme açık bırakıldı, sıradakine geçiliyor.")
                         obs.event("job.captcha_left_open", complete=not missing, url=str(page.url)[:200])
@@ -3429,7 +3573,10 @@ class LocalFallbackProcessor:
                         # never shown to anybody. Hand it over first, and
                         # abandon only when nobody takes it.
                         unrecoverable_prompts += 1
-                        hand_over = unrecoverable_prompts <= max_unrecoverable_prompts
+                        hand_over = (
+                            unrecoverable_prompts <= max_unrecoverable_prompts
+                            and self.unattended is None
+                        )
                         wait_seconds = max(
                             10,
                             min(120, int(self.local_cfg.get(
@@ -3500,13 +3647,19 @@ class LocalFallbackProcessor:
                         manual_snapshot = None
                     page_before = self._page_identity(page, adapter)
                     recheck_seconds = max(10, min(60, int(self.local_cfg.get("manual_auto_recheck_seconds", 20))))
-                    with self._manual_pause.console_prompt():
-                        raw = timed_console_input(
-                            "Tarayıcıda düzelt. ENTER=hemen yeniden analiz, :skip=bu ilanı atla "
-                            f"({recheck_seconds}s sonra otomatik yeniden analiz): ",
-                            recheck_seconds,
-                            cancel_check=self._check_hot_skip,
-                        )
+                    if self.unattended is not None:
+                        # Nobody is at the console: a short settle, then the
+                        # bounded re-analysis rounds below decide.
+                        page.wait_for_timeout(2_000)
+                        raw = None
+                    else:
+                        with self._manual_pause.console_prompt():
+                            raw = timed_console_input(
+                                "Tarayıcıda düzelt. ENTER=hemen yeniden analiz, :skip=bu ilanı atla "
+                                f"({recheck_seconds}s sonra otomatik yeniden analiz): ",
+                                recheck_seconds,
+                                cancel_check=self._check_hot_skip,
+                            )
                     if raw is not None and raw.strip().casefold() == ":skip":
                         print("[MANUAL-ASSIST] explicit :skip received; current job skipped.")
                         return False
@@ -3657,14 +3810,26 @@ class LocalFallbackProcessor:
                     raise
 
             return False
-        except (HotSkip, KeyboardInterrupt):
+        except (HotSkip, KeyboardInterrupt) as exc:
             self._hot_skip_event.set()
+            skip_reason = "user hot-skip (Ctrl+C)"
+            if getattr(exc, "kind", ""):
+                # An unattended verdict (LOOP/TIMEOUT/HUNG): keep the evidence.
+                skip_reason = str(exc)
+                try:
+                    if not page.is_closed():
+                        self._last_capture_path = str(self.debug.capture(
+                            page, job=job, stage=f"unattended_{exc.kind.lower()}", error=exc,
+                            extra={"job_id": job_id, "url": page.url},
+                        ))
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "unattended.capture")
             try:
-                memory_db.set_job_status(job_id, "LOCAL_SKIPPED", "user hot-skip (Ctrl+C)")
+                memory_db.set_job_status(job_id, "LOCAL_SKIPPED", skip_reason)
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_run_one")
             try:
-                self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", "user hot-skip (Ctrl+C)")
+                self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", skip_reason)
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_run_one")
             if supplied_page:
@@ -3673,7 +3838,7 @@ class LocalFallbackProcessor:
                 print("\n[HOT-SKIP] Ctrl+C — bu ilan atlandı; sekme açık bırakıldı ve sıradaki root sekmeye geçiliyor.")
             else:
                 self._abort_external_page(page)
-                print("\n[HOT-SKIP] Ctrl+C — external sekme kapatıldı, LinkedIn'e dönüldü; sıradaki ilana geçiliyor.")
+                print(f"\n[HOT-SKIP] {skip_reason} — external sekme kapatıldı, LinkedIn'e dönüldü; sıradaki ilana geçiliyor.")
             return False
         except SkipCurrentJob as exc:
             skip_status = LOCATION_BLOCK_STATUS if isinstance(exc, LocationBlocked) else "LOCAL_SKIPPED"

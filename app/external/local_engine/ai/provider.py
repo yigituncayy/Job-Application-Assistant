@@ -823,6 +823,9 @@ class OpenAICompatibleProvider:
         finally:
             elapsed = time.monotonic() - began
             model = str(getattr(self.config, "model", "") or "")[:60]
+            if outcome == "ok" or elapsed >= 0.2:  # a cooldown refusal is not a call
+                from .session_health import note_call
+                note_call(elapsed)
             from .. import trace
             if trace.enabled():
                 obs.event("ai.call", model=model, ms=int(elapsed * 1000), outcome=outcome)
