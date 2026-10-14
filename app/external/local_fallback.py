@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import signal
@@ -167,8 +168,11 @@ class LocalFallbackProcessor:
         # a blocked Playwright call; a blocked sync call cannot be interrupted
         # by a signal, but closing its target makes it raise immediately.
         self._job_pages: list[Any] = []
-        #: The unattended-mode guard (app/external/unattended.py), or None.
+        #: The run guard (app/external/unattended.py), or None. Unattended
+        #: (mode 3) or attended (mode 1: records and loop limits only).
         self.unattended: Any = None
+        #: True while a console prompt waits on the operator (not a stall).
+        self._console_hold = False
         self._watchdog: threading.Thread | None = None
         self._watchdog_stop = threading.Event()
         # AI recovery is entirely opt-in: with no "ai" config section this is
@@ -411,7 +415,7 @@ class LocalFallbackProcessor:
         if guard is not None:
             # Before the plain HotSkip: a watchdog verdict sets the same event
             # and must reach the job record as HUNG, not as a Ctrl+C.
-            guard.paused = bool(self._manual_pause.paused)
+            guard.paused = bool(self._manual_pause.paused) or self._console_hold
             guard.check(paused=guard.paused)
         if self._hot_skip_event.is_set():
             raise HotSkip()
@@ -1808,7 +1812,8 @@ class LocalFallbackProcessor:
         if skip:
             print(f"[GÖZETİMSİZ] ilan atlandı: {skip}")
             return False
-        self._unattended_tab_hygiene()
+        if self._nobody_watching():
+            self._unattended_tab_hygiene()
         guard.job_started(job_id, row)
         self._last_capture_path = ""
         try:
@@ -1837,7 +1842,25 @@ class LocalFallbackProcessor:
             except Exception:  # noqa: BLE001
                 page_url = ""
             guard.job_finished(status, message, debug_path=self._last_capture_path, page_url=page_url)
-            self._unattended_session_check()
+            if self._nobody_watching():
+                self._unattended_session_check()
+
+    def _nobody_watching(self) -> bool:
+        """Mode 3: no prompt waits for a person, a repeated wall ends the job."""
+        guard = self.unattended
+        return guard is not None and not getattr(guard, "attended", False)
+
+    @contextlib.contextmanager
+    def _console_prompt(self):
+        """The operator's prompt: its wait is not the job standing still."""
+        self._console_hold = True
+        try:
+            with self._manual_pause.console_prompt():
+                yield
+        finally:
+            self._console_hold = False
+            if self.unattended is not None:
+                self.unattended.touch(budget=False)
 
     def _unattended_tab_hygiene(self) -> None:
         """Close what earlier jobs left behind, except the CAPTCHA tabs kept for the person."""
@@ -2675,6 +2698,15 @@ class LocalFallbackProcessor:
             # page resets them, because then something really is happening.
             idle_manual_rounds = 0
             idle_manual_signature = ""
+            # THE SAME WALL, MET AGAIN, IS NOT A NEW TRY. Kinguin's "Country"
+            # checkpoint came back eight times on an unchanged page with
+            # unchanged answers: two blind retries, a prompt, a re-analysis
+            # with two more blind retries, round after round. A checkpoint
+            # that repeats with the same page and the same answers stops the
+            # blind retries at once (straight to the person) and ends the job
+            # the time after; unattended, the first repeat ends it.
+            stuck_key: tuple | None = None
+            stuck_repeats = 0
             max_idle_manual_rounds = max(
                 1, int(self.local_cfg.get("manual_idle_rounds_before_skip", 3))
             )
@@ -3140,6 +3172,7 @@ class LocalFallbackProcessor:
                         manual_attempt = 0
                         idle_manual_rounds = 0
                         idle_manual_signature = ""
+                        stuck_key, stuck_repeats = None, 0
                         print(
                             "[MANUAL-ASSIST] duraklama sırasında elle müdahale "
                             "edildi; deneme sayaçları sıfırlandı."
@@ -3171,9 +3204,28 @@ class LocalFallbackProcessor:
                         try:
                             mail_apply = page.evaluate(r"""() => {
                               const t = (document.body && document.body.innerText || '').slice(0, 30000);
+                              // Site furniture (search, newsletter, header/footer) is not an application form.
                               const fields = [...document.querySelectorAll('input:not([type=hidden]):not([type=search]),textarea,select')]
-                                .filter(e => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2; }).length;
+                                .filter(e => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2; })
+                                .filter(e => !e.closest('header,nav,footer,[role=search],[role=banner],[role=contentinfo]')
+                                  && !/search|newsletter|subscribe|suche|zoek|buscar/i.test((e.name || '') + ' ' + (e.id || '') + ' ' + (e.placeholder || '')))
+                                .length;
                               if (fields > 2) return '';
+                              // A mailto link whose own block speaks of an application.
+                              const apply = /\b(cv|resume|résumé|lebenslauf|curriculum|apply|application|applications|candidat\w*|bewerb\w*|sollicit\w*|aplikac\w*|ba[sş]vur\w*|candidatura|postuler|candidature)\b/i;
+                              for (const a of document.querySelectorAll('a[href^="mailto:"]')) {
+                                const r = a.getBoundingClientRect();
+                                if (r.width < 2 || r.height < 2 || a.closest('header,nav,footer')) continue;
+                                const addr = decodeURIComponent((a.getAttribute('href') || '').slice(7).split('?')[0]).trim();
+                                if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(addr)) continue;
+                                let el = a;
+                                for (let i = 0; i < 4 && el.parentElement; i++) {
+                                  el = el.parentElement;
+                                  const text = (el.innerText || '');
+                                  if (text.length > 900) break;
+                                  if (apply.test(text)) return addr;
+                                }
+                              }
                               const m = t.match(/(?:send|e-?mail|submit|forward|inviare|invia|envoyer|envoyez|senden|schicken|enviar|envie|stuur|g[oö]nder)[^.\n]{0,160}?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i)
                                 || t.match(/([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})[^.\n]{0,80}?(?:cv|resume|candidatura|candidature|bewerbung|application|sollicitatie)/i);
                               return m ? m[1] : '';
@@ -3264,6 +3316,46 @@ class LocalFallbackProcessor:
                             technical_attempt = 0
                             continue
 
+                    skip_blind_retries = False
+                    if checkpoint_code not in SECURITY_CHECKPOINT_CODES:
+                        try:
+                            ident = self._page_identity(page, adapter)
+                        except Exception:  # noqa: BLE001
+                            ident = (str(getattr(page, "url", "") or ""), frozenset())
+                        key = (
+                            checkpoint_code,
+                            re.sub(r"\d+", "#", str(exc))[:200],
+                            ident,
+                            hash(tuple(sorted(carried_receipts.items()))),
+                        )
+                        stuck_repeats = stuck_repeats + 1 if key == stuck_key else 1
+                        stuck_key = key
+                        if stuck_repeats >= 2:
+                            obs.event(
+                                "job.stuck_checkpoint", level="WARNING", code=checkpoint_code,
+                                repeats=stuck_repeats, message=str(exc)[:300],
+                                url=str(getattr(page, "url", ""))[:300],
+                            )
+                            if stuck_repeats >= 3 or self._nobody_watching():
+                                capture = self.debug.capture(
+                                    page, job=job, stage=f"stuck_{checkpoint_code}", error=exc,
+                                    extra={"repeats": stuck_repeats},
+                                )
+                                reason = (
+                                    f"aynı engel {stuck_repeats} kez, sayfa ve cevaplar değişmedi "
+                                    f"({checkpoint_code}): {exc}"
+                                )
+                                self.tracking_db.set_status(job_id, "LOCAL_MANUAL_REQUIRED", reason)
+                                memory_db.set_job_status(job_id, "LOCAL_MANUAL_REQUIRED", reason)
+                                print(f"[STUCK] {reason} — ilan bırakılıyor. Debug: {capture}")
+                                return False
+                            print(
+                                f"[STUCK] {checkpoint_code} aynı sayfada tekrarladı; kör yeniden "
+                                "denemeler atlanıyor, doğrudan sana soruluyor."
+                            )
+                            skip_blind_retries = True
+                            technical_attempt = max_technical
+
                     # Some FormEngine failures are surfaced as ManualCheckpoint only
                     # because deterministic field recovery is exhausted.  They are
                     # technical/DOM recovery opportunities, not human/security
@@ -3290,6 +3382,7 @@ class LocalFallbackProcessor:
                     }
                     if (
                         checkpoint_code in immediate_ai_navigation_codes
+                        and not skip_blind_retries
                         and getattr(exc, "recoverable", True)
                         and self._ai_recover(
                             page, adapter, job, job_id,
@@ -3343,6 +3436,7 @@ class LocalFallbackProcessor:
                     }
                     if (
                         checkpoint_code in ai_recoverable_codes
+                        and not skip_blind_retries
                         and getattr(exc, "recoverable", True)
                         and self._ai_recover(
                             page,
@@ -3372,6 +3466,7 @@ class LocalFallbackProcessor:
                     }
                     if (
                         getattr(exc, "recoverable", True)
+                        and not skip_blind_retries
                         and checkpoint_code not in manual_only_codes
                         and checkpoint_code not in ai_recoverable_codes
                     ):
@@ -3527,7 +3622,7 @@ class LocalFallbackProcessor:
                         try:
                             # The console belongs to this prompt: the pause
                             # poll drained ENTER/:skip here as well.
-                            with self._manual_pause.console_prompt():
+                            with self._console_prompt():
                                 cleared = wait_for_security_clearance(
                                     lambda: has_security_challenge(page),
                                     timeout_seconds=int(
@@ -3575,7 +3670,7 @@ class LocalFallbackProcessor:
                         unrecoverable_prompts += 1
                         hand_over = (
                             unrecoverable_prompts <= max_unrecoverable_prompts
-                            and self.unattended is None
+                            and not self._nobody_watching()
                         )
                         wait_seconds = max(
                             10,
@@ -3586,7 +3681,7 @@ class LocalFallbackProcessor:
                         page_before = self._page_identity(page, adapter)
                         raw = None
                         if hand_over:
-                            with self._manual_pause.console_prompt():
+                            with self._console_prompt():
                                 raw = timed_console_input(
                                     "Motor bu engeli kendi asamiyor. Tarayicida "
                                     "duzelt: ENTER=yeniden analiz, :skip=ilani atla "
@@ -3647,13 +3742,13 @@ class LocalFallbackProcessor:
                         manual_snapshot = None
                     page_before = self._page_identity(page, adapter)
                     recheck_seconds = max(10, min(60, int(self.local_cfg.get("manual_auto_recheck_seconds", 20))))
-                    if self.unattended is not None:
+                    if self._nobody_watching():
                         # Nobody is at the console: a short settle, then the
                         # bounded re-analysis rounds below decide.
                         page.wait_for_timeout(2_000)
                         raw = None
                     else:
-                        with self._manual_pause.console_prompt():
+                        with self._console_prompt():
                             raw = timed_console_input(
                                 "Tarayıcıda düzelt. ENTER=hemen yeniden analiz, :skip=bu ilanı atla "
                                 f"({recheck_seconds}s sonra otomatik yeniden analiz): ",
@@ -3664,6 +3759,8 @@ class LocalFallbackProcessor:
                         print("[MANUAL-ASSIST] explicit :skip received; current job skipped.")
                         return False
                     advanced = self._manual_page_advanced(page, adapter, page_before)
+                    if raw is not None or advanced:
+                        stuck_key, stuck_repeats = None, 0
                     if not advanced and manual_snapshot is not None and self._human_activity(page) != 0:
                         # A person worked on this page: the next adapter locks
                         # what they left (_adopt_pause_state), exactly as after P.

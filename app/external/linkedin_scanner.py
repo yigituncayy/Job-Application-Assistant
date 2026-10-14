@@ -224,6 +224,7 @@ class ExternalLinkedInScanner:
             self.page.wait_for_timeout(800)
 
         self.search_template_url = self.without_current_job(self.page.url)
+        self.lock_filters(self.search_template_url)
         self._scan_visible_cards()
         try:
             self.list_scroll_top = int(
@@ -235,6 +236,97 @@ class ExternalLinkedInScanner:
         print("\nEXTERNAL SEARCH KİLİTLENDİ")
         print(f"URL: {self.search_template_url}")
         print("Easy Apply ilanları External modda atlanır; çalışan Easy Apply koduna dokunulmaz.")
+
+    #: Query keys that move inside one search without changing what it asks
+    #: for: the page offset, the selected card, LinkedIn's own tracking.
+    _VOLATILE_SEARCH_KEYS = {
+        "start", "currentjobid", "origin", "refresh", "trk", "trackingid", "refid",
+        "lipi", "position", "pagenum", "ebp", "sessionid", "originalsubdomain",
+        "spellcorrectionenabled", "discover", "discoveryorigin", "savedsearchid",
+    }
+
+    @classmethod
+    def filter_state(cls, url: str) -> dict[str, str]:
+        """What a results URL asks for: keywords, location, every f_* filter, sort."""
+        out: dict[str, list[str]] = {}
+        for key, value in parse_qsl(urlsplit(str(url or "")).query, keep_blank_values=True):
+            if key.casefold() in cls._VOLATILE_SEARCH_KEYS:
+                continue
+            # "f_E=2%2C3" and "f_E=2&f_E=3" ask for the same thing.
+            out.setdefault(key, []).extend(x.strip() for x in value.split(",") if x.strip() or not value)
+        return {k: ",".join(sorted(v)) for k, v in sorted(out.items())}
+
+    def lock_filters(self, url: str) -> None:
+        """THE SEARCH THE OPERATOR SET IS THE SEARCH. LinkedIn changes filters
+        on its own (a re-added Easy Apply filter, a dropped date or location
+        filter after a redirect) and every later page URL was derived from
+        whatever the tab showed, so a drift became the new search for the rest
+        of the run. The filters are locked here and every results URL is built
+        from the lock."""
+        parts = urlsplit(str(url or ""))
+        self.locked_search = {
+            "base": urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")),
+            "filters": self.filter_state(url),
+            # Rebuilt exactly as the operator's URL wrote them.
+            "pairs": [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                      if k.casefold() not in self._VOLATILE_SEARCH_KEYS],
+        }
+        self._filter_drift_repairs = 0
+        obs.event("linkedin.filters_locked", filters=self.locked_search["filters"], url=str(url)[:400])
+        print(f"[FİLTRE] kilitlendi: {self.locked_search['filters']}")
+
+    def locked_url(self, start: int = 0) -> str:
+        lock = getattr(self, "locked_search", None)
+        if not lock:
+            return self.search_template_url
+        query = list(lock["pairs"])
+        if start:
+            query.append(("start", str(int(start))))
+        parts = urlsplit(lock["base"])
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query, doseq=True), ""))
+
+    @staticmethod
+    def _start_of(url: str) -> int:
+        for key, value in parse_qsl(urlsplit(str(url or "")).query, keep_blank_values=True):
+            if key.casefold() == "start":
+                try:
+                    return int(value)
+                except ValueError:
+                    return 0
+        return 0
+
+    def _guard_filters(self, where: str) -> None:
+        """Put the tab back on the locked search when LinkedIn changed it."""
+        lock = getattr(self, "locked_search", None)
+        if not lock or not self.is_search_url(self.page.url):
+            return
+        current = self.filter_state(self.page.url)
+        if current == lock["filters"]:
+            return
+        locked = lock["filters"]
+        diff = {
+            k: {"kilitli": locked.get(k), "şimdi": current.get(k)}
+            for k in sorted(set(locked) | set(current)) if locked.get(k) != current.get(k)
+        }
+        self._filter_drift_repairs = int(getattr(self, "_filter_drift_repairs", 0)) + 1
+        obs.event("linkedin.filter_drift", level="WARNING", where=where, diff=diff,
+                  url=str(self.page.url)[:400], repairs=self._filter_drift_repairs)
+        print(f"[FİLTRE] LinkedIn filtreleri değişmiş ({where}): {diff}; kilitli aramaya dönülüyor.")
+        target = self.locked_url(self._start_of(self.page.url))
+        self.page.goto(target, wait_until="domcontentloaded", timeout=45_000)
+        self.page.wait_for_timeout(900)
+        self.search_template_url = self.without_current_job(target)
+        self.list_scroll_top = 0
+        after = self.filter_state(self.page.url)
+        if after != locked:
+            # LinkedIn rewrote the locked URL itself (a renamed filter value):
+            # the page it serves for the locked search is the search.
+            # Adopted, or every card would reload the page again: a loop.
+            obs.event("linkedin.filter_drift_unrepaired", level="WARNING", now=after, locked=locked)
+            print(f"[FİLTRE] LinkedIn kilitli adresi kendisi değiştirdi; sunduğu hali kabul edildi: {after}")
+            lock["filters"] = after
+            lock["pairs"] = [(k, v) for k, v in parse_qsl(urlsplit(self.page.url).query, keep_blank_values=True)
+                             if k.casefold() not in self._VOLATILE_SEARCH_KEYS]
 
     def _find_search_page(self) -> Page | None:
         candidates: list[Page] = []
@@ -280,6 +372,7 @@ class ExternalLinkedInScanner:
         self._safe_linkedin_goto(self.search_template_url, wait_until="domcontentloaded", timeout=60_000)
         self.page.wait_for_timeout(1_500)
         self.page.bring_to_front()
+        self._guard_filters("yeniden bağlanma")
         self._install_rate_limit_guard()
         self.list_scroll_top = 0
         print(f"[RECOVERY] LinkedIn araması geri açıldı: {self.search_template_url}")
@@ -293,6 +386,7 @@ class ExternalLinkedInScanner:
             self._safe_linkedin_goto(self.search_template_url, wait_until="domcontentloaded", timeout=45_000)
             self.page.wait_for_timeout(700)
         self._stop_on_security_page()
+        self._guard_filters("kart döngüsü")
 
     def _focus_result_list(self) -> bool:
         """Bring the page that owns the result cards to the front.
@@ -438,10 +532,13 @@ class ExternalLinkedInScanner:
             return False
         base.append(("start",str(current_start+max(1,self.results_page_size))))
         next_url=urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(base,doseq=True),parts.fragment))
+        if getattr(self,"locked_search",None):
+            next_url=self.locked_url(current_start+max(1,self.results_page_size))
         print(f"Sonuç sayfası {current_page} tamamlandı; {next_page}. sayfaya geçiliyor...")
         self._safe_linkedin_goto(next_url,wait_until="domcontentloaded",timeout=45_000)
         self.page.wait_for_timeout(900)
-        self.search_template_url=self.without_current_job(self.page.url)
+        self._guard_filters("sonraki sayfa")
+        self.search_template_url=self.without_current_job(next_url)
         self.list_scroll_top=0
         deadline=time.monotonic()+8
         cards=[]
@@ -1655,9 +1752,12 @@ class ExternalLinkedInScanner:
         parts=urlsplit(self.search_template_url or self.page.url)
         base=[(k,v) for k,v in parse_qsl(parts.query,keep_blank_values=True) if k.casefold() not in {"start","currentjobid"}]
         first=urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(base,doseq=True),parts.fragment))
+        if getattr(self,"locked_search",None):
+            first=self.locked_url(0)
         self._safe_linkedin_goto(first,wait_until="domcontentloaded",timeout=45_000)
         self.page.wait_for_timeout(900)
-        self.search_template_url=self.without_current_job(self.page.url)
+        self._guard_filters("ilk sayfaya dönüş")
+        self.search_template_url=self.without_current_job(first)
         self.list_scroll_top=0
 
     def run(self) -> ScanStats:
