@@ -196,13 +196,20 @@ class ExternalLinkedInScanner:
         if not self.page.url or self.page.url == "about:blank" or "linkedin.com" not in self.page.url.casefold():
             self._safe_linkedin_goto(start_url, wait_until="domcontentloaded", timeout=60_000)
 
-    def wait_for_user_setup(self) -> None:
-        print("\nEXTERNAL APPLY MODU")
-        print("1. Gerekirse LinkedIn hesabına giriş yap.")
-        print("2. Jobs sayfasında istediğin keyword/location/date/experience filtrelerini ayarla.")
-        print("3. External ilanları görebilmek için Easy Apply filtresi KAPALI olmalı.")
-        print("4. /jobs/search/ sekmesini açık bırak.")
-        input("Hazır olduğunda ENTER'a bas: ")
+    def wait_for_user_setup(self, search_url: str = "") -> None:
+        if search_url:
+            # A search given on the command line (--search-url) is the
+            # operator's setup: opened here, no ENTER waited for.
+            print(f"\nEXTERNAL APPLY MODU — komut satırındaki arama açılıyor: {search_url}")
+            self.page.goto(search_url, wait_until="domcontentloaded", timeout=60_000)
+            self.page.wait_for_timeout(2_500)
+        else:
+            print("\nEXTERNAL APPLY MODU")
+            print("1. Gerekirse LinkedIn hesabına giriş yap.")
+            print("2. Jobs sayfasında istediğin keyword/location/date/experience filtrelerini ayarla.")
+            print("3. External ilanları görebilmek için Easy Apply filtresi KAPALI olmalı.")
+            print("4. /jobs/search/ sekmesini açık bırak.")
+            input("Hazır olduğunda ENTER'a bas: ")
 
         page = self._find_search_page()
         if page is None:

@@ -46,7 +46,7 @@ class ExternalRunner:
                 ).strip().casefold()
                 if source_mode not in {"linkedin_scan", "open_tabs", "ask"}:
                     source_mode = "linkedin_scan"
-                source_mode = self._ask_source_mode()
+                source_mode = self._cli_mode() or self._ask_source_mode()
 
                 if source_mode == "unattended":
                     return self._hand_off_unattended(page, db, bridge, session)
@@ -71,7 +71,7 @@ class ExternalRunner:
                         processor.process_job if processor is not None else None
                     ),
                 )
-                scanner.open_start_page(); scanner.wait_for_user_setup()
+                scanner.open_start_page(); scanner.wait_for_user_setup(self._cli_search_url())
                 if processor is not None:
                     # The search's own location prices a job whose card
                     # names no country ("Remote").
@@ -159,7 +159,7 @@ class ExternalRunner:
         from . import unattended
 
         scanner = ExternalLinkedInScanner(page, db, bridge, self.config, self.project_root)
-        scanner.open_start_page(); scanner.wait_for_user_setup()
+        scanner.open_start_page(); scanner.wait_for_user_setup(self._cli_search_url())
         run_dir = unattended.new_run_dir(self.project_root)
         guard_state = {
             "search_url": scanner.search_template_url,
@@ -362,6 +362,15 @@ class ExternalRunner:
             chunk=min(5,left); time.sleep(chunk); left-=chunk
             from .unattended import beat
             beat()
+
+    def _cli_mode(self) -> str:
+        """``--mode 1|2|3`` on the command line answers the menu."""
+        value = str(dict(self.config.get("_cli") or {}).get("mode") or "").strip()
+        return {"1": "linkedin_scan", "2": "open_tabs", "3": "unattended"}.get(value, "")
+
+    def _cli_search_url(self) -> str:
+        """``--search-url`` opens that LinkedIn search and needs no ENTER."""
+        return str(dict(self.config.get("_cli") or {}).get("search_url") or "").strip()
 
     @staticmethod
     def _ask_source_mode() -> str:

@@ -29,6 +29,13 @@ def main() -> int:
     external_path = ROOT / "external_config.json"
     external = json.loads(external_path.read_text(encoding="utf-8")) if external_path.exists() else {}
     config = _deep_merge(base, external)
+    # Non-interactive start: --mode 1|2|3 answers the menu, --search-url
+    # replaces the "set the filters and press ENTER" step.
+    cli: dict[str, str] = {}
+    for flag, key in (("--mode", "mode"), ("--search-url", "search_url")):
+        if flag in sys.argv[:-1]:
+            cli[key] = sys.argv[sys.argv.index(flag) + 1]
+    config["_cli"] = cli
 
     version_path = ROOT / "VERSION.txt"
     version = version_path.read_text(encoding="utf-8").strip() if version_path.exists() else "3.2.0"
