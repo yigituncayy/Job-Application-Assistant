@@ -521,7 +521,7 @@ class Guard:
             return "EMAIL_ONLY"
         if status == "LOCAL_MANUAL_REQUIRED" and job.checkpoint.startswith("application_entry_not_found"):
             return "NO_APPLY_BUTTON"
-        if "aynı engel" in str(message):
+        if "aynı engel" in str(message) or job.checkpoint.startswith("action_loop"):
             return "LOOP"
         if status == "LOCAL_TIMEOUT":
             return "TIMEOUT"
@@ -755,7 +755,9 @@ def render_report(records: list[dict[str, Any]], *, started: float, final: bool,
         lines += [f"- {r.get('company')} — {r.get('title')} — {r.get('url')}" for r in unconfirmed]
     mail = [r for r in records if r.get("outcome") == "EMAIL_ONLY"]
     if mail:
-        lines += ["", "## Yalnız e-postayla başvuru kabul edenler (CV'yi sen gönder)", ""]
+        lines += ["", "## Yalnız e-postayla başvuru kabul edenler", "",
+                  "Taslaklar (CV + ilana özel ön yazı): `.venv\Scripts\python.exe tools\email_apply.py`; "
+                  "tek tek onaylayıp göndermek için `--send`.", ""]
         lines += [f"- {r.get('company')} — {r.get('title')} — "
                   f"{str(r.get('detail') or '').replace('Email application only: ', '')} — {r.get('url')}" for r in mail]
     failures = [r for r in records if r.get("outcome") not in {"SUBMITTED", "CAPTCHA_PENDING", "SKIPPED", "EMAIL_ONLY"}]

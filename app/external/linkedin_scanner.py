@@ -743,12 +743,26 @@ class ExternalLinkedInScanner:
                 while(n&&n.parentElement&&n.parentElement!==document.body&&!n.parentElement.querySelector('[componentkey^="job-card-component-ref-"]')) n=n.parentElement;
                 const top=String((n||{}).innerText||'').split(/\n+/).map(clean).filter(Boolean).slice(0,8);
                 for(const line of top){const m=line.match(/^(.+?)\s+[·•]\s+/);if(m&&m[1].includes(',')){place=m[1];break;}}
-                return {title,lines,place};
+                // The panel's company link names the employer. The card's
+                // meta lines do not say which is which: "Alcanena (On-site)"
+                // became the company and went into the cover letter.
+                let company='';
+                const scopes=[n,document].filter(Boolean);
+                for(const scope of scopes){
+                    for(const a of scope.querySelectorAll('a[href*="/company/"]')){
+                        const r=a.getBoundingClientRect();
+                        if(r.width<2||r.height<2||r.left<innerWidth*.32) continue;
+                        const t=clean(String(a.innerText||'').split(/\n+/)[0]);
+                        if(t.length>=2&&!/logo|follow|see all|view/i.test(t)){company=t;break;}
+                    }
+                    if(company) break;
+                }
+                return {title,lines,place,company};
             }
             """
         ) or {}
         title=str(raw.get("title") or card.get("title") or "")
-        company=str(card.get("company") or "")
+        company=str(raw.get("company") or card.get("company") or "")
         location=str(card.get("location") or "")
         place=str(raw.get("place") or "")
         if place and place.casefold() not in location.casefold():

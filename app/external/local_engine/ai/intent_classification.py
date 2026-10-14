@@ -389,6 +389,14 @@ def _classify_intent(
     # The head decides only when it decides something; an UNKNOWN head falls
     # through to the full text exactly as before.
     head = _question_head(label)
+    # A SHORT NOUN IN BRACKETS NARROWS THE QUESTION; IT IS NOT AN INSTRUCTION.
+    # "What is your current location? (Country)" and "(City)" are two boxes:
+    # read by the head alone both were CURRENT_LOCATION, and the country
+    # list was answered "Istanbul" (Traffit).
+    tail = str(label or "").strip()[len(head or ""):].strip() if head else ""
+    qualifier = re.fullmatch(r"\(\s*([^()]{1,30}?)\s*\)\s*\*?", tail)
+    if qualifier and len(qualifier.group(1).split()) <= 2:
+        head = ""
     if head and head != str(label or "").strip():
         head_intent = classify_intent(head, "", kind=kind, options=options)
         if head_intent != "UNKNOWN":
@@ -1055,6 +1063,10 @@ def _classify_intent(
         "ortswunsch", "wunschort", "standortpraferenz", "standortpräferenz",
     )):
         return "PREFERRED_LOCATION"
+    # "What is your current location? (Country)" asks the country: answered
+    # with the city it was "Istanbul" in a country list (Traffit, Sterling).
+    if _contains_any(own, ("current location", "where are you based")) and re.search(r"\b(?:country|land|pays|paese|pais|país|kraj|ülke|ulke)\b", own):
+        return "RESIDENCE_COUNTRY"
     if _contains_any(own, ("current location", "current city", "where are you based")):
         return "CURRENT_LOCATION"
     if own in {"location", "office location"}:
