@@ -66,6 +66,14 @@ def skill_checklist_value(question: str, options: list[str], kind: str) -> str |
     # Advanced / Intermediate / Basic) and every rung was ticked.
     if sum(1 for row in rows if _LEVEL_ROW.search(normalize_text(row))) >= 2:
         return None
+    # AN ANSWER SCALE IS ONE ANSWER TOO. Pradtke (Recruitee) drew "Hast Du
+    # Erfahrung mit Netzwerkstrukturen ...?" as tick boxes "Ja, in mehreren
+    # Bereichen / in Teilen / Nein" and all three were ticked.
+    normalized = [normalize_text(row) for row in rows]
+    if any(_YES_ROW.match(row) for row in normalized) and any(_NO_ROW.match(row) for row in normalized):
+        return None
+    if any(_PARTIAL_ROW.search(row) for row in normalized):
+        return None
     keep = [row for row in rows if not _EXCLUSIVE_ROW.match(normalize_text(row))]
     return "||".join(keep) if keep else None
 
@@ -94,6 +102,8 @@ _RECORD_WORDS = re.compile(
     r"with us|for us|here before|worked here|(this|our) (company|organi[sz]ation|firm|team))\b"
 )
 _YES_ROW = re.compile(r"^(yes|evet|ja|oui|si|sim|tak|da)\b")
+_NO_ROW = re.compile(r"^(no|nein|hayir|non|nee|nie|nu|kaum|keine?|never|not)\b")
+_PARTIAL_ROW = re.compile(r"\b(in teilen|teilweise|partly|partially|somewhat|kismen|en partie|in parte|gedeeltelijk)\b")
 
 
 def experience_question_yes(question: str, options: list[str], kind: str) -> str | None:
