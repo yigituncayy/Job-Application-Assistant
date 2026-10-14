@@ -756,7 +756,7 @@ def render_report(records: list[dict[str, Any]], *, started: float, final: bool,
     mail = [r for r in records if r.get("outcome") == "EMAIL_ONLY"]
     if mail:
         lines += ["", "## Yalnız e-postayla başvuru kabul edenler", "",
-                  "Taslaklar (CV + ilana özel ön yazı): `.venv\Scripts\python.exe tools\email_apply.py`; "
+                  "Taslaklar (CV + ilana özel ön yazı): `.venv/Scripts/python.exe tools/email_apply.py`; "
                   "tek tek onaylayıp göndermek için `--send`.", ""]
         lines += [f"- {r.get('company')} — {r.get('title')} — "
                   f"{str(r.get('detail') or '').replace('Email application only: ', '')} — {r.get('url')}" for r in mail]
