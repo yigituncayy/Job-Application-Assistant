@@ -28,7 +28,7 @@ class ExternalRunner:
             bridge = ShortlistBridge(self.config, db, self.project_root)
         else:
             print("[SHORTLIST] DISABLED — yalnızca Local ATS kullanılacak.")
-        session=None; processor=None
+        session=None; processor=None; guard=None
         try:
             with sync_playwright() as playwright:
                 session=launch_browser(playwright,self.config,self.project_root)
@@ -76,6 +76,17 @@ class ExternalRunner:
                     # The search's own location prices a job whose card
                     # names no country ("Remote").
                     processor.search_location_provider = scanner.search_location
+                    # Mode 1 gets the same per-job record, report and loop
+                    # limits as mode 3; the operator's prompts stay.
+                    from . import unattended
+                    guard = unattended.Guard(
+                        self.config, unattended.new_run_dir(self.project_root, "m1"),
+                        cdp_endpoint=session.endpoint, attended=True,
+                    )
+                    unattended.install(guard)
+                    processor.unattended = guard
+                    guard.start(cancel_event=processor._hot_skip_event)
+                    print(f"[RAPOR] ilan kayıtları ve rapor: {guard.run_dir}")
                 total=ScanStats()
                 recoveries=0
                 while True:
@@ -118,6 +129,10 @@ class ExternalRunner:
                     obs.event("browser.relaunched", level="WARNING", attempt=recoveries,
                               error=f"{type(exc).__name__}: {exc}"[:300])
                     session,processor=self._relaunch(playwright,session,processor,db)
+                    if guard is not None and processor is not None:
+                        processor.unattended = guard
+                        guard.cancel_event = processor._hot_skip_event
+                        guard.cdp_endpoint = session.endpoint.rstrip("/")
                     page=session.context.pages[-1] if session.context.pages else session.context.new_page()
                     scanner.reattach(
                         page, processor.process_job if processor is not None else None,
@@ -128,6 +143,9 @@ class ExternalRunner:
         except Exception as exc:
             print(f"\nEXTERNAL PROGRAM HATASI: {type(exc).__name__}: {exc}"); return 1
         finally:
+            if guard is not None:
+                guard.stop()
+                print(f"[RAPOR] {guard.run_dir / 'report.md'}")
             if processor is not None:
                 try: processor.close()
                 except Exception as _obs_exc: obs.swallowed(_obs_exc, "run")
@@ -181,6 +199,9 @@ class ExternalRunner:
                     page, db, None, self.config, self.project_root, local_handler=processor.process_job,
                 )
                 scanner.search_template_url = url
+                # The operator's filters, as set at the start, not as the last
+                # page happened to show them.
+                scanner.lock_filters(str(guard.state.get("search_url") or url))
                 scanner.reattach(page, processor.process_job)
                 processor.search_location_provider = scanner.search_location
                 guard.resume_url_provider = lambda: scanner.search_template_url

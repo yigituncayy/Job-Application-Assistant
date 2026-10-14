@@ -1467,3 +1467,16 @@ Hiçbir şey insan beklemez: manuel istemler atlanır, CAPTCHA `leave_open`,
   sonsuz `evaluate` 6 sn'de kırıldı (HUNG), donmuş süreç 75 ile çıktı.
 - Çıktı: `data/unattended/<tarih>/jobs.jsonl` + `report.md` (30 dk'da bir
   ve sonda), `python tools/logs.py unattended [--outcome LOOP]`.
+- Aynı engel freni (iki modda): checkpoint kodu + mesaj + sayfa kimliği +
+  cevap fişleri aynıyken tekrar gelirse kör yeniden denemeler atlanır
+  (mod 1: doğrudan operatöre, 3. tekrarda bırakılır; mod 3: ilk tekrarda).
+  Kinguin "Country" 8 tur dönüyordu; Apply'sız sayfa 27 sn'de bırakıldı.
+- LinkedIn filtre kilidi: kurulumdaki filtreler (keywords, location, geoId,
+  f_*, sortBy) kilitlenir, her sayfa URL'si kilitten kurulur, her kartta
+  sekmenin filtreleri karşılaştırılır; sapma (f_AL eklenmesi, düşen tarih
+  filtresi) `linkedin.filter_drift` ile loglanıp kilitli aramaya dönülür.
+- Mod 1 de aynı kayıt/raporu yazar (`data/unattended/<tarih>_m1`); süreç
+  çıkışı, ATS bekletme ve oturum durdurma yalnız mod 3'te.
+- Kayıt satırı sorun giderme için: checkpoint zinciri, yazılan/tekil cevap,
+  en çok tekrar eden yazım, görülen sayfa, AI çağrı/süre, filtre sapması,
+  olay sayıları, run log yolu, `logs.py job <id>` komutu ve son 30 satır.

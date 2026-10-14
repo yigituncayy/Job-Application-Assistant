@@ -78,9 +78,31 @@ DEFAULTS: dict[str, Any] = {
 }
 
 OUTCOMES = (
-    "SUBMITTED", "CAPTCHA_PENDING", "UNCONFIRMED", "INCOMPLETE", "ACCOUNT_WALL",
-    "TIMEOUT", "LOOP", "HUNG", "ERROR", "SKIPPED",
+    "SUBMITTED", "CAPTCHA_PENDING", "UNCONFIRMED", "EMAIL_ONLY", "NO_APPLY_BUTTON",
+    "INCOMPLETE", "ACCOUNT_WALL", "TIMEOUT", "LOOP", "HUNG", "ERROR", "SKIPPED",
 )
+
+#: Mode 1 (the operator is at the machine): records, the report and the loop
+#: limits, nothing that only makes sense alone -- no exit on a hang (the
+#: frozen call is still broken), no ATS cool-down, no session stop.
+ATTENDED: dict[str, Any] = {
+    "job_budget_seconds": 0,
+    "stall_seconds": 300,
+    "same_write_limit": 8,
+    "field_budget_seconds": 90,
+    "ai_calls_per_job": 0,
+    "ai_seconds_per_job": 0,
+    "hang_exit_seconds": 0,
+    "ats_cooldown_failures": 0,
+    "consecutive_failure_limit": 0,
+    "max_hours": 0,
+    "max_jobs": 0,
+    "max_open_captcha_tabs": 50,
+    "max_open_tabs": 0,
+}
+
+#: Lines that say nothing about where a job is (per-call DOM timings).
+_TAIL_SKIP = ("dom.", "exception.swallowed", "ai.call", "field.timing")
 #: Outcomes that are the infrastructure's, not the form's: a run of them with
 #: one signature means the browser, the network or LinkedIn is gone.
 _INFRA_OUTCOMES = {"ERROR", "HUNG"}
@@ -106,9 +128,12 @@ class UnattendedStop(KeyboardInterrupt):
         self.reason = reason
 
 
-def settings(config: dict[str, Any]) -> dict[str, Any]:
+def settings(config: dict[str, Any], *, attended: bool = False) -> dict[str, Any]:
     out = dict(DEFAULTS)
     out.update(dict(dict(config.get("external") or {}).get("unattended") or {}))
+    if attended:
+        out.update(ATTENDED)
+        out.update(dict(dict(config.get("external") or {}).get("attended_guard") or {}))
     return out
 
 
@@ -176,6 +201,11 @@ class _Job:
         self.debug_path = ""
         self.screenshot = ""
         self.checkpoint = ""
+        self.checkpoints: list[str] = []
+        self.tail: list[str] = []
+        self.events: Counter = Counter()
+        self.run_id = ""
+        self.filter_drift = 0
         self.abort: tuple[str, str] | None = None
         self.baseline_targets: set[str] = set()
         self.ai_blocked = False
@@ -184,8 +214,10 @@ class _Job:
 class Guard:
     """Per-run state of an unattended run. One instance, module-global."""
 
-    def __init__(self, config: dict[str, Any], run_dir: Path, *, cdp_endpoint: str = "") -> None:
-        self.s = settings(config)
+    def __init__(self, config: dict[str, Any], run_dir: Path, *, cdp_endpoint: str = "",
+                 attended: bool = False) -> None:
+        self.attended = attended
+        self.s = settings(config, attended=attended)
         self.run_dir = Path(run_dir)
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.jobs_file = self.run_dir / "jobs.jsonl"
@@ -249,13 +281,14 @@ class Guard:
         self.last_beat = time.monotonic()
         self._hang_since = 0.0
 
-    def touch(self) -> None:
+    def touch(self, *, budget: bool = True) -> None:
         """New evidence from outside the engine (a manual pause): start over."""
         self.beat()
         job = self.job
         if job is not None:
             job.novelty_at = time.monotonic()
-            job.started = time.monotonic()
+            if budget:
+                job.started = time.monotonic()
 
     def _novel(self, key: tuple) -> None:
         job = self.job
@@ -274,6 +307,7 @@ class Guard:
         if job is None:
             return
         name = str(record.get("event") or "")
+        self._remember(job, name, record)
         if name == "field.filled":
             key = (_norm(record.get("label")), _norm(record.get("answer")))
             job.writes[key] += 1
@@ -306,6 +340,28 @@ class Guard:
             if re.search(r"\badım \d+\b|\bstep \d+\b", msg, re.I):
                 job.last_step = msg.strip()[:200]
                 self._novel(("step", _norm(msg)))
+
+    @staticmethod
+    def _remember(job: _Job, name: str, record: dict[str, Any]) -> None:
+        """The job's last moments, kept in its record: troubleshooting without the run log."""
+        job.events[name] += 1
+        if not job.run_id and record.get("run_id"):
+            job.run_id = f"data/logs/{record.get('engine') or 'external'}/{record.get('run_id')}.jsonl"
+        if name.startswith(_TAIL_SKIP):
+            return
+        if name == "console":
+            text = str(record.get("msg") or "").strip()
+            if not text or text.startswith("[PERF]"):
+                return
+        else:
+            fields = {k: v for k, v in record.items()
+                      if k not in {"ts", "time", "level", "event", "engine", "run_id", "job_id", "ats", "fields"}}
+            text = f"{name} {json.dumps(fields, ensure_ascii=False, default=str)[:220]}"
+            if name == "linkedin.filter_drift":
+                job.filter_drift += 1
+        job.tail.append(f"{str(record.get('time') or '')[11:19]} {text[:240]}")
+        if len(job.tail) > 30:
+            del job.tail[:-30]
 
     def check(self, *, paused: bool = False) -> None:
         """Main-thread poll: raise UnattendedAbort when the job stopped moving."""
@@ -382,17 +438,21 @@ class Guard:
     def note_checkpoint(self, code: str, message: str) -> None:
         if self.job is not None:
             self.job.checkpoint = f"{code}: {message}"[:300]
+            self.job.checkpoints.append(str(code))
 
     def job_finished(self, status: str, message: str, *, debug_path: str = "",
                      screenshot: str = "", page_url: str = "") -> dict[str, Any] | None:
         from .local_engine.ai.session_health import reset_job_ai
         with self.lock:
             job, self.job = self.job, None
-        reset_job_ai()
         if job is None:
+            reset_job_ai()
             return None
         outcome = self._outcome(job, status, message)
         detail = (job.abort[1] if job.abort else "") or message or job.checkpoint
+        from .local_engine.ai.session_health import job_ai_usage
+        ai_calls, ai_seconds, _ = job_ai_usage()
+        top = job.writes.most_common(1)
         record = {
             "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(job.started_wall)),
             "job_id": job.job_id,
@@ -411,6 +471,19 @@ class Guard:
             "submit_attempted": job.submit_attempted,
             "debug": debug_path or job.debug_path,
             "screenshot": screenshot,
+            # -- troubleshooting evidence --
+            "checkpoints": job.checkpoints[-8:],
+            "answers_written": sum(job.writes.values()),
+            "distinct_answers": len(job.writes),
+            "most_repeated": f"{top[0][0][0][:60]} = {top[0][0][1][:60]} ×{top[0][1]}" if top else "",
+            "pages_seen": len(job.forms),
+            "ai_calls": ai_calls,
+            "ai_seconds": int(ai_seconds),
+            "filter_drift": job.filter_drift,
+            "events": dict(job.events.most_common(12)),
+            "run_log": job.run_id,
+            "trace_cmd": f"python tools/logs.py job {job.job_id}",
+            "tail": list(job.tail),
         }
         with self.lock:
             self.records.append(record)
@@ -420,6 +493,7 @@ class Guard:
                     fh.write(json.dumps(record, ensure_ascii=False) + "\n")
             except OSError as exc:
                 obs.swallowed(exc, "unattended.jobs_file")
+        reset_job_ai()
         self._account(record)
         if self.resume_url_provider is not None:
             try:
@@ -428,7 +502,7 @@ class Guard:
                     self.save_state(resume_url=url)
             except Exception as exc:  # noqa: BLE001
                 obs.swallowed(exc, "unattended.resume_url")
-        obs.event("unattended.job", **{k: v for k, v in record.items() if k not in {"detail"}})
+        obs.event("unattended.job", **{k: v for k, v in record.items() if k not in {"detail", "tail"}})
         print(f"[GÖZETİMSİZ] {outcome} ({record['seconds']} sn) — {job.company} / {job.title}"
               + (f" — {record['signature'][:120]}" if record["signature"] else ""))
         return record
@@ -443,6 +517,12 @@ class Guard:
             return "UNCONFIRMED"
         if job.abort is not None:
             return job.abort[0]
+        if str(message).startswith("Email application only"):
+            return "EMAIL_ONLY"
+        if status == "LOCAL_MANUAL_REQUIRED" and job.checkpoint.startswith("application_entry_not_found"):
+            return "NO_APPLY_BUTTON"
+        if "aynı engel" in str(message):
+            return "LOOP"
         if status == "LOCAL_TIMEOUT":
             return "TIMEOUT"
         if status == "LOCAL_MANUAL_REQUIRED":
@@ -457,7 +537,7 @@ class Guard:
         ats_key = ats_key_of(record["ats"], record["url"])
         if outcome in {"SUBMITTED", "CAPTCHA_PENDING"}:
             self.ats_fail[ats_key] = 0
-        elif outcome not in {"SKIPPED"}:
+        elif outcome not in {"SKIPPED", "EMAIL_ONLY"}:
             self.ats_fail[ats_key] += 1
             limit = int(self.s["ats_cooldown_failures"] or 0)
             if limit and ats_key and self.ats_fail[ats_key] >= limit:
@@ -469,7 +549,7 @@ class Guard:
         if outcome in _INFRA_OUTCOMES:
             prev, n = self.consecutive
             self.consecutive = (signature, n + 1 if signature == prev else 1)
-        elif outcome != "SKIPPED":
+        elif outcome not in {"SKIPPED", "EMAIL_ONLY"}:
             self.consecutive = ("", 0)
 
     def session_verdict(self) -> tuple[str, str]:
@@ -588,7 +668,9 @@ class Guard:
             if self.on_hang is not None:
                 self.on_hang()
             return
-        if now - self._hang_since >= float(self.s["hang_exit_seconds"] or 120):
+        if float(self.s["hang_exit_seconds"] or 0) <= 0:
+            return
+        if now - self._hang_since >= float(self.s["hang_exit_seconds"]):
             print("\n[GÖZETİMSİZ] süreç kurtarılamadı; rapor yazılıp yeniden başlatılıyor.")
             if job is not None:
                 self.job_finished("LOCAL_FAILED", job.abort[1] if job.abort else "hung")
@@ -671,7 +753,12 @@ def render_report(records: list[dict[str, Any]], *, started: float, final: bool,
     if unconfirmed:
         lines += ["", "## Gönderim belirsiz (tekrar başvurulmadı; elle kontrol et)", ""]
         lines += [f"- {r.get('company')} — {r.get('title')} — {r.get('url')}" for r in unconfirmed]
-    failures = [r for r in records if r.get("outcome") not in {"SUBMITTED", "CAPTCHA_PENDING", "SKIPPED"}]
+    mail = [r for r in records if r.get("outcome") == "EMAIL_ONLY"]
+    if mail:
+        lines += ["", "## Yalnız e-postayla başvuru kabul edenler (CV'yi sen gönder)", ""]
+        lines += [f"- {r.get('company')} — {r.get('title')} — "
+                  f"{str(r.get('detail') or '').replace('Email application only: ', '')} — {r.get('url')}" for r in mail]
+    failures = [r for r in records if r.get("outcome") not in {"SUBMITTED", "CAPTCHA_PENDING", "SKIPPED", "EMAIL_ONLY"}]
     if failures:
         by_sig: dict[str, list[dict[str, Any]]] = {}
         for r in failures:
@@ -683,6 +770,13 @@ def render_report(records: list[dict[str, Any]], *, started: float, final: bool,
                 extra = f" — debug: {r['debug']}" if r.get("debug") else ""
                 lines.append(f"- {r.get('company')} — {r.get('title')} [{r.get('ats')}] "
                              f"son adım: {str(r.get('last_step') or '-')[:80]} — {r.get('url')}{extra}")
+                lines.append(f"  - iz: `{r.get('trace_cmd', '')}` · cevap {r.get('distinct_answers', '?')}"
+                             f"/{r.get('answers_written', '?')} · sayfa {r.get('pages_seen', '?')}"
+                             f" · AI {r.get('ai_calls', '?')} çağrı {r.get('ai_seconds', '?')} sn"
+                             + (f" · en çok tekrar: {r['most_repeated']}" if r.get("most_repeated") else ""))
+                tail = [t for t in (r.get("tail") or [])][-4:]
+                for t in tail:
+                    lines.append(f"    - {t[:200]}")
             if len(rows) > 5:
                 lines.append(f"- … +{len(rows) - 5} ilan")
             lines.append("")
@@ -724,8 +818,9 @@ def beat() -> None:
         _CURRENT.beat()
 
 
-def new_run_dir(project_root: Path) -> Path:
-    path = Path(project_root) / "data" / "unattended" / time.strftime("%Y%m%d_%H%M%S")
+def new_run_dir(project_root: Path, suffix: str = "") -> Path:
+    name = time.strftime("%Y%m%d_%H%M%S") + (f"_{suffix}" if suffix else "")
+    path = Path(project_root) / "data" / "unattended" / name
     path.mkdir(parents=True, exist_ok=True)
     return path
 
