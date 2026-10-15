@@ -110,6 +110,10 @@ def main() -> None:
                     )}
                     for field in fields
                 ]
+                # A password is never written to a capture or the console.
+                for row in rows:
+                    if str(row.get("kind") or "").casefold() == "password" and row.get("value"):
+                        row["value"] = "***"
                 (folder / f"{stage}.json").write_text(
                     json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8",
                 )
