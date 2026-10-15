@@ -210,7 +210,11 @@ class WorkdayAdapter(GenericAdapter):
                 f"{counts.get('work', 0)} iş, {counts.get('education', 0)} eğitim, "
                 f"{counts.get('languages', 0)} dil"
             )
-            if module.press_next(self.page):
+            moved = module.press_next(self.page)
+            if not moved and module.drop_invalid_language_rows(self.page):
+                module.fill_my_experience(self.page, profile)
+                moved = module.press_next(self.page)
+            if moved:
                 self._forget_the_previous_step()
                 # The page after My Experience is ours too (its dates): a
                 # generic pass got it first and typed "Immediately" into Tag,
@@ -657,14 +661,30 @@ class WorkdayAdapter(GenericAdapter):
         super().before_step()
         url = str(self.page.url or "").casefold()
         # The three-door screen reappears whenever a step bounces back to it.
+        # A RELOADED DRAFT LIVES ON ".../apply" TOO. Jabil's refresh landed on
+        # /apply with My Experience on screen and no three-door dialog: read as
+        # the door screen, the step modules never ran and the shared pass wrote
+        # Ukrainian over Turkish. The wizard's own step bar says it is the form.
+        in_wizard = False
         if "/apply" in url and "applymanually" not in url:
-            self._click_apply_manually()
-        elif "/apply" in url:
+            in_wizard = not self._click_apply_manually() and self._wizard_on_screen()
+        if "/apply" in url and ("applymanually" in url or in_wizard):
             self._entered_form = True
             self._seal_the_exit()
             self._answer_workday_widgets()
-        elif self._entered_form:
+        elif self._entered_form and "/apply" not in url:
             self._walk_back_into_the_application()
+
+    def _wizard_on_screen(self) -> bool:
+        """Is an application step (not the advert or the door) on screen?"""
+        try:
+            return bool(self.page.locator(
+                '[data-automation-id="progressBar"],[data-automation-id="pageFooterNextButton"],'
+                '[data-automation-id="pageFooterSubmitButton"]'
+            ).first.count())
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_wizard_on_screen")
+            return False
 
     def _walk_back_into_the_application(self) -> None:
         """Back on the advert with a half-filled application behind it.

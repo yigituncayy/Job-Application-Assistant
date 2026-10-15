@@ -54,7 +54,9 @@ _ROWS_JS = """() => {
     '[role="option"],[data-automation-id*="promptOption" i],'
     + '[data-automation-id*="menuItem" i]'
   ).forEach(el => {
-    if (!vis(el) || el.closest('nav,header,footer')) return;
+    // Selected pills of a multiselect (Skills) are role=option too; they are
+    // answers already given, not rows of the list that is open.
+    if (!vis(el) || el.closest('nav,header,footer,[data-automation-id="selectedItemList"]')) return;
     const t = clean(el.innerText);
     if (t && t.length <= 60) out.push(t);
   });
@@ -149,6 +151,7 @@ def _click_row(page: Page, wanted: str) -> bool:
               const r=el.getBoundingClientRect(),s=getComputedStyle(el);
               const text=(el.innerText||'').replace(/\s+/g,' ').trim().toLowerCase().split(':').pop().trim();
               if(!(r.width>2&&r.height>2&&s.visibility!=='hidden'&&text===wanted)) return [];
+              if(el.closest('[data-automation-id="selectedItemList"]')) return [];
               const hit=document.elementFromPoint(r.x+r.width/2, r.y+r.height/2);
               return [{i, onTop: !!hit && (el===hit || el.contains(hit) || hit.contains(el))}];
             })""", target)
