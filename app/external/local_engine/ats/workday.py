@@ -667,6 +667,18 @@ class WorkdayAdapter(GenericAdapter):
         # Ukrainian over Turkish. The wizard's own step bar says it is the form.
         in_wizard = False
         if "/apply" in url and "applymanually" not in url:
+            # Magna's "Continue Application" painted nothing for over ten
+            # seconds; the entry gate gave up on a blank page that became My
+            # Information a moment later. Wait for the door or the wizard.
+            for _ in range(40):
+                if self._wizard_on_screen() or self.page.get_by_role(
+                    "button", name=self.APPLY_MANUALLY
+                ).count() or self.page.locator(
+                    'input[type="password"],[data-automation-id="email"],'
+                    '[data-automation-id*="signIn" i],[data-automation-id*="SignInWith" i]'
+                ).count():
+                    break
+                self.page.wait_for_timeout(500)
             in_wizard = not self._click_apply_manually() and self._wizard_on_screen()
         if "/apply" in url and ("applymanually" in url or in_wizard):
             self._entered_form = True
