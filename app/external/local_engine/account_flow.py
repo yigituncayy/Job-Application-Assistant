@@ -363,13 +363,21 @@ class AccountFlowManager:
         # Auth0's sign-up is e-mail + ONE password marked new-password, no
         # names: it read as neither login nor registration, the engine walked
         # the "e-mail step" and stopped with account_create_action_not_found.
+        text = self._text()
+        # A LOGIN FORM CAN MISLABEL ITS BOX "new-password" (SCR, Danish): a
+        # forgot-password link or a remember-me tick says it is a login.
+        login_signs = passwords == 1 and any(marker in text for marker in (
+            "forgot", "glemt", "vergessen", "oublie", "olvidad", "dimenticat", "esqueceu",
+            "remember me", "husk mig", "angemeldet bleiben", "se souvenir", "recuerdame",
+            "ricordami", "zapomnial", "sifremi unuttum", "beni hatirla",
+        ))
         if (
             int(shape.get("new_password_count") or 0) >= 1
             and not int(shape.get("current_password_count") or 0)
             and int(shape.get("email_count") or 0) >= 1
+            and not login_signs
         ):
             return True
-        text = self._text()
         # "ALREADY REGISTERED" IS THE LOGIN, NOT A REGISTRATION. softgarden
         # (Vanderlande) answered a submit with "This email address is already
         # registered" and an inline Username + ONE Password + Sign in panel
