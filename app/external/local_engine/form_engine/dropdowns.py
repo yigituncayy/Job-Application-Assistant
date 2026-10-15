@@ -550,6 +550,14 @@ class DropdownMixin(FormEngineConstants):
               // read below found the Currency <select> above it instead, so
               // every search "answered" with one row of currency names in 0ms
               // and Türkiye/Turkey were never looked for in the real list.
+              // A RADIX TRIGGER NAMES A STALE ID. onlyfy's Salutation says
+              // aria-controls="radix-_r_q_" while its open portal list is
+              // "radix-_R_qcb9...": open, with exactly one visible listbox on
+              // the page, that listbox is its list.
+              if(!root && namedIds.length && !named.some(Boolean) && control.getAttribute?.('aria-expanded')==='true'){
+                const open=NS.deepQueryAll('[role="listbox"]').filter(el=>visible(el) && !el.contains(control));
+                if(open.length===1) root=open[0];
+              }
               if(!root && namedIds.length && !named.some(Boolean)) return [];
               // A LIST INSIDE THE CONTROL'S OWN COMPONENT IS ITS LIST. UI5's
               // suggestion popover lives in the ui5-input's shadow root and
@@ -1197,6 +1205,9 @@ class DropdownMixin(FormEngineConstants):
                   const norm=v=>clean(v).normalize('NFKD')
                     .replace(/[\u0300-\u036f]/g,'').toLowerCase();
                   const w=norm(wanted);
+                  // A Radix trigger that still says data-placeholder chose
+                  // nothing, whatever its hidden <select> holds (onlyfy).
+                  if(node.hasAttribute?.('data-placeholder') && node.getAttribute?.('role')==='combobox') return false;
                   const clicked=clean(node.getAttribute?.('data-eaa-option-click-receipt')||'');
                   const wantedValues=[w,norm(clicked)].filter(Boolean);
                   // A part matches only as whole words. "linkedinlinkedin" --

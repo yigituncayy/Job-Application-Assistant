@@ -607,6 +607,9 @@ class FieldStateMixin(FormEngineConstants):
                   const closedSelectElement=tag.includes('select') && tag!=='select'
                     && role==='combobox' && Boolean(value)
                     && node.getAttribute?.('aria-expanded')!=='true';
+                  // A Radix trigger with data-placeholder chose nothing; its
+                  // hidden <select> sits on row 1 regardless (onlyfy "Mr").
+                  if(role==='combobox' && node.hasAttribute?.('data-placeholder')) selectedValues.length=0;
                   const committed=tag==='select' || type==='radio' || type==='checkbox'
                     ||selectedValues.length>0 || Boolean(explicitValue)
                     ||closedTypeahead || closedSelectElement

@@ -245,8 +245,16 @@ class FieldWriterMixin(FormEngineConstants):
             and not getattr(field, "multiple", False)
             and self._write_backing_select(target, answer)
         ):
-            self._close_discovered_list()
-            return
+            # A RADIX TRIGGER IGNORES ITS HIDDEN <select>. onlyfy's Salutation
+            # kept data-placeholder after the mirror write and the same write
+            # was repeated three times; the painted list is clicked instead.
+            try:
+                still_placeholder = bool(target.evaluate("el => el.hasAttribute('data-placeholder')"))
+            except Exception:  # noqa: BLE001
+                still_placeholder = False
+            if not still_placeholder:
+                self._close_discovered_list()
+                return
         # SEVERAL ANSWERS, ONE CHIP EACH (multi_select.py). Routed by the
         # control's shape before any single-choice path can clear its chips.
         # "A||B" is several answers whatever the markup says: typed whole
