@@ -83,6 +83,19 @@ def _wrong_language_prose(field: DetectedField, answer: str) -> str:
     return _question_language(field.label)
 
 
+def _upload_instruction_answer(field: DetectedField) -> str:
+    """A text box whose label only tells the applicant to upload something."""
+    label = str(field.label or "")
+    if field.kind not in {"text", "textarea"} or list(field.options or []):
+        return ""
+    if not re.search(r"(?i)\b(hochladen|beif(ü|ue)gen|anh(ä|ae)ngen|upload|attach|t(é|e)l(é|e)charger|joindre|subir|adjuntar|carica|allega|uploaden|toevoegen|prze(ś|s)lij|za(łą|la)cz|y(ü|u)kle)", label):
+        return ""
+    if "?" in label:
+        return ""
+    german = re.search(r"(?i)\b(bitte|unter|hochladen|unterlagen|zeugnis)\b", label)
+    return "Siehe beigefügte Unterlagen." if german else "Please see the attached documents."
+
+
 def _offline_prose_answer(engine: FormEngine, field: DetectedField) -> str:
     """Body paragraphs of the job's cover letter for an open prose question."""
     if field.kind != "textarea" or list(field.options or []):
@@ -625,6 +638,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     chosen: tuple[DetectedField, str] | None = None
     chosen_from_ai = False
     chosen_meta: dict[str, Any] = {"source": "UNKNOWN", "intent": ""}
+
+    # AN UPLOAD INSTRUCTION IS NOT A QUESTION. Eye-Able's required text box
+    # "Abschlusszeugnis bitte unter 'Andere' hochladen" was answered by a
+    # model with "I have uploaded my B.Sc. degree certificate" -- untrue.
+    if not str(field.value or "").strip():
+        instruction = _upload_instruction_answer(field)
+        if instruction:
+            print(f"      [UPLOAD-NOTE] yükleme talimatı kutusu: {field.label[:70]} -> {instruction}")
+            return AnswerDecision(field, instruction, {"source": "POLICY", "intent": "UPLOAD_INSTRUCTION"}, False)
 
     # A CAPTCHA BOX IS NEVER ANSWERED. Manpower (HU) labelled it "CAPTCHA";
     # the policy typed "No" into it twice before the security hold noticed.
@@ -1321,7 +1343,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         # EVERY MODEL OUT OF QUOTA IS NOT A REASON TO STOP (user, 2026-10-15:
         # "motivation sorusuna bile cevap veremiyor"). An open prose question
         # is answered from the job-specific cover letter the run already has.
-        offline = _offline_prose_answer(engine, field)
+        offline = _upload_instruction_answer(field) or _offline_prose_answer(engine, field)
         if offline:
             print(f"      [OFFLINE-PROSE] AI cevap veremedi; ilana özel ön yazıdan yazıldı: {field.label[:70]}")
             obs.event("answer.offline_prose", label=str(field.label or "")[:120])

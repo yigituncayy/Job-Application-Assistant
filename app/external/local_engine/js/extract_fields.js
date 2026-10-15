@@ -679,7 +679,7 @@
                   // the slot's name ("Certificates", "Cover letter/application
                   // documents") is the first line of the card holding only it.
                   // All five read "CV / Resume" and every one received the CV.
-                  const genericUpload = /^(click to upload|drag (and|&) drop|upload( a)? file|choose file|browse|datei (hochladen|auswählen)|hochladen|t[eé]l[eé]charger|subir|carica|uploaden|prześlij)/i;
+                  const genericUpload = /^(click to upload|drag (and|&) drop|upload( a)? file|choose file|browse|datei (hochladen|auswählen|hinzufügen|anhängen)|add (a )?file|attach( a)? file|ajouter un fichier|añadir archivo|aggiungi file|bestand toevoegen|dodaj plik|dosya ekle|hochladen|t[eé]l[eé]charger|subir|carica|uploaden|prześlij)/i;
                   for (let box = node.parentElement, d = 0; box && d < 6; box = box.parentElement, d += 1) {
                     if (box.querySelectorAll('input[type="file"]').length !== 1) break;
                     const first = clean(String(box.innerText || '').split('\n').map(s => s.trim()).find(Boolean) || '');
