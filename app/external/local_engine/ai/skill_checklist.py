@@ -74,6 +74,15 @@ def skill_checklist_value(question: str, options: list[str], kind: str) -> str |
         return None
     if any(_PARTIAL_ROW.search(row) for row in normalized):
         return None
+    # A SKILLS TAXONOMY IS NOT A CHECKLIST. Avature's bare "Skills" search box
+    # showed the first rows of a dictionary (".NET Framework, 10-key Typing,
+    # 1031 Exchanges, 2D Animation...") and every one was added. A bare
+    # heading, or rows that read as the alphabetical head of a big list, are
+    # answered from the profile elsewhere, never by ticking all.
+    if len(text.split()) <= 2 and "?" not in str(question or ""):
+        return None
+    if sum(1 for row in rows if re.match(r"^[\d.#+]", row)) >= 2 or len(rows) > 20:
+        return None
     keep = [row for row in rows if not _EXCLUSIVE_ROW.match(normalize_text(row))]
     return "||".join(keep) if keep else None
 
