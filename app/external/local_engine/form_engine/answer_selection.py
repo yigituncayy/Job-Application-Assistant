@@ -106,6 +106,15 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
     # the application stopped.
     if _is_read_acknowledgement(label):
         return ""
+    # WHERE HE WILL WORK FROM IS A PLACE, NOT A PASSPORT. Finom's "Which
+    # location do you plan to work from?" offers "European Union (EU) / EEA";
+    # the relocation answer was refused as a citizenship claim three runs in
+    # a row. A question with no status noun asks for a location.
+    if re.search(
+        r"(?i)\b(plan(?:ning)? to (?:work|be based|live)|work from|be based|location do you|where (?:will|would|do) you (?:work|be based|live)|preferred (?:work )?location)\b",
+        label,
+    ) and not re.search(r"(?i)\b(citizen|passport|nationality|permit|visa|authori[sz]ed|right to work|eligible)\b", label):
+        return ""
     if answer_claims_unheld_citizenship(
         label, context, answer, citizenship=_applicant_citizenship(engine),
     ):
