@@ -121,7 +121,16 @@ def resolve(
         # offered 6 000 - 25 000 PLN bands, monthly figures, and the annual
         # 117000 picked "above 25 000". A list whose largest row is under a
         # quarter of the annual ask is priced per month.
-        if options and period == "annual":
+        # Rows that SAY "/hr" are hourly rows, not small monthly ones: a
+        # "$25-$30/hr" list was read as monthly and the monthly figure picked
+        # the top row by accident.
+        rows_text = " ".join(str(o) for o in (options or [])).casefold()
+        if options and period == "annual" and re.search(
+            r"(?:/\s*(?:hr|h|hour|std|godz)\b|\bper hour\b|\bhourly\b|\ban hour\b|\bstundenlohn\b|de l'heure|\bpar heure\b|\bpro stunde\b)", rows_text
+        ):
+            from app.country_pay import hourly_from_annual as _hourly_from_annual
+            amount, period = _hourly_from_annual(annual, currency), "hourly"
+        elif options and period == "annual":
             ceiling = _salary_option_ceiling(options)
             if ceiling and annual > 4 * ceiling:
                 amount, period = _monthly_from_annual(annual, currency), "monthly"
