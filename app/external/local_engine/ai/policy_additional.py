@@ -304,14 +304,18 @@ def resolve(
             if not choice:
                 # Two-stage source controls first ask for a broad category and
                 # enable a separate detail field afterwards.
+                # LinkedIn is a social network: its row lives under the social
+                # category far more often than under "Job Board". Henkel's
+                # Job Board list had no LinkedIn and the model ticked
+                # "Stepstone DE" -- a source the applicant never used.
                 choice = _row_named(options, (
+                    "Social Network", "Social Media", "Online / Social Media",
+                    # Sanofi lists none by name, only "Social Network > Other
+                    # Social Media Tool".
+                    "Other Social Media Tool", "Other social media",
                     "Job Board", "Job board / careers site", "Online Job Board",
                     "Job board advert", "Job posting", "Online job posting",
                     "Online advert", "Internet job board", "Jobbörse", "Online-Stellenbörse",
-                    "Social Media", "Online / Social Media",
-                    # LinkedIn is a social network: Sanofi lists none by name,
-                    # only "Social Network > Other Social Media Tool".
-                    "Other Social Media Tool", "Other social media", "Social Network",
                 ))
             if not choice:
                 return None
