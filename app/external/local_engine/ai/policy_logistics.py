@@ -99,6 +99,18 @@ def resolve(
                 "confidence": 0.95, "grounding_keys": ["shift_work", "night_shift"],
                 "short_reason": "open shift availability profile fact"}
 
+    if intent == "CONTRACT_TYPE_PREFERENCE" and options:
+        # A permanent employment contract; on a multi-select list B2B too,
+        # since a Polish employer often offers both and either is acceptable.
+        employment = [o for o in options if re.search(
+            r"(?i)umowa o prac|employment contract|permanent|full[- ]?time|festanstellung|unbefristet|"
+            r"arbeitsvertrag|\bcdi\b|indefinido|indeterminato|vast contract|pracovni smlouv|munkaszerz|"
+            r"contract de munca|belirsiz", str(o))]
+        if employment:
+            return {"status": "planned", "intent": intent, "action": "select_option",
+                    "value": employment[0], "confidence": 0.93, "grounding_keys": [],
+                    "short_reason": "contract type preference: permanent employment"}
+
     if intent == "WEEKEND_WORK":
         value = _fact(facts, applicant, "weekend_work")
         if value is not None:

@@ -38,6 +38,22 @@ class FieldAgentMixin(FormEngineConstants):
     """The per-field AI agent: observation, plan, policy gate."""
 
     @staticmethod
+    def _selectize_rows(target) -> list[str]:
+        """Every row of the selectize widget this input belongs to, open or not."""
+        try:
+            rows = target.evaluate(r"""el => {
+              const host = el.closest('.selectize-control');
+              if (!host) return [];
+              const drop = host.querySelector('.selectize-dropdown') || document.querySelector(
+                '.selectize-dropdown[data-selectize-for="' + (el.id || '') + '"]');
+              if (!drop) return [];
+              return [...drop.querySelectorAll('[data-selectable]')].map(o => String(o.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+            }""")
+        except Exception:  # noqa: BLE001
+            return []
+        return [str(r) for r in rows or [] if str(r).strip()]
+
+    @staticmethod
     def _agent_option_semantic_key(field: DetectedField) -> str:
         return "semantic:" + "|".join((
             str(field.frame_url or ""),
@@ -192,6 +208,10 @@ class FieldAgentMixin(FormEngineConstants):
                 options = []
         elif field.kind in {"radio", "checkbox_group"} and field.options:
             options = list(field.options)
+        elif self._selectize_rows(target):
+            # selectize keeps every row in its (hidden) dropdown; typing
+            # into it as a "search box" found nothing (Cartrack/traffit).
+            options = self._selectize_rows(target)
         else:
             try:
                 target_meta = dict(target.evaluate(
