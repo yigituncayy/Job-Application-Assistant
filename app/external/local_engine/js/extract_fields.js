@@ -2299,6 +2299,14 @@
               )) {
                 if (btn.getAttribute('data-eaa-select-toggle') === '1' || !visible(btn)) continue;
                 if (btn.querySelector('input:not([type="hidden"]),textarea,select')) continue;
+                // A DATE PICKER'S BUTTON IS THE DATE BOX'S HELPER. BambooHR's
+                // "Pick a date." (aria-haspopup=dialog) beside the yyyy-mm-dd box
+                // borrowed "Date Available" and became a 31-row select whose
+                // day cells could never be committed: the job stopped there.
+                if (/^dialog$/i.test(btn.getAttribute('aria-haspopup') || '')
+                    && /\b(date|calendar|datum|fecha|data|date|tarih|kalender|calendrier|calendario|päivä|dato)\b/i.test(
+                      `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('title') || ''} ${btn.closest('[data-fabric-component]')?.getAttribute('data-fabric-component') || ''}`
+                    )) continue;
                 const ownId = btn.getAttribute('id') || '';
                 let named = null;
                 if (ownId) {

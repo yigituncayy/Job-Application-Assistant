@@ -961,6 +961,9 @@ class ChoiceWriterMixin(FormEngineConstants):
                     print(f"      [FORM-AGENT] {field.label[:60]}: listede yok -> {term}")
                     return
         if intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY"}:
+            # The country may be on the control already; "Other" would replace it.
+            if self._dropdown_choice_committed(target, answer):
+                return
             if self._select_virtualized_dropdown(
                 target, answer="Other", known_options=field.options, phone_dial=False
             ):
