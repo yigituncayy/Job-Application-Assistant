@@ -540,6 +540,19 @@ class FieldActionMixin:
                         action = implied
                 ai_intent = str(data.get("intent") or intent or "UNKNOWN").upper()[:80]
                 confidence = coerce_confidence(data.get("confidence"))
+                # A PROSE ANSWER WITHOUT A STATED CONFIDENCE IS AN ANSWER. The
+                # models that skip the field were read as conf=0.00 and one
+                # "Additional information" box walked six routes (~70 s) to
+                # keep the first route's text anyway. Only free prose: a choice
+                # or a record value still needs its confidence.
+                if (
+                    data.get("confidence") in (None, "")
+                    and action == "fill_text"
+                    and str(getattr(field, "kind", "") or "").casefold() in {"textarea", "text", ""}
+                    and not list(getattr(field, "options", None) or [])
+                    and len(str(value or "").strip()) >= 40
+                ):
+                    confidence = 0.72
                 grounding_keys = grounding_references(
                     data.get("grounding_keys"), facts, applicant, job,
                     {"known_facts": facts, "applicant": applicant, "job": job},
