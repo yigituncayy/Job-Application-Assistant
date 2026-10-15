@@ -72,6 +72,15 @@ node => {
   if (node.tagName === 'SELECT') {
     return [...(node.selectedOptions || [])].map(o => clean(o.text)).filter(Boolean);
   }
+  // A BUTTON-INPUT THAT WRITES ITS CHOICES AS TEXT. Revolut's locations
+  // picker shows "Lisbon, Madrid, ..." (or "Consider me for all available
+  // locations") as its value and draws no chips; unread, every ticked row was
+  // clicked again and un-ticked.
+  if (node.tagName === 'INPUT' && /^(button|text)$/i.test(node.type || '') && node.getAttribute('aria-haspopup')) {
+    const v = clean(node.value);
+    if (/\b(all available|all locations|alle standorte|todas las|toutes les)\b/i.test(v)) return ['__ALL__'];
+    if (v && v.includes(',')) return v.split(',').map(clean).filter(Boolean);
+  }
   // bootstrap-select draws no chips: its button names the <select> it paints
   // (data-id) and that select holds the answer. Unread, a ticked "B2" was
   // reported missing and the next click un-ticked it (between.tech).
@@ -174,6 +183,8 @@ class MultiSelectMixin(FormEngineConstants):
         wanted = normalize_text(item)
         if not wanted:
             return False
+        if "__ALL__" in chips:
+            return True
         for chip in chips:
             have = normalize_text(chip)
             if have == wanted:

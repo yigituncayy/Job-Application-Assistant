@@ -28,6 +28,20 @@ def applies(run: Any) -> bool:
     return run.form_is_open
 
 
+def _history_editor_waiting(form: Any) -> bool:
+    """An opened history row/editor still holds empty boxes: fill it first.
+
+    Otherwise the pre-fill pass opened the next section (Revolut: Education's
+    editor was left blank while three work rows were added)."""
+    try:
+        for field in form.extract_fields():
+            if form._editor_kind(field) in {"education", "work_experience"} and not form._field_effectively_answered(field):
+                return True
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
 def execute(run: Any) -> PhaseResult:
     adapter = run.adapter
     # A portal that already holds the applicant's account is signed into
@@ -36,6 +50,18 @@ def execute(run: Any) -> PhaseResult:
     if flow is not None and flow.sign_in_if_known():
         adapter.mark_progress()
         return restart("kayıtlı hesapla giriş yapıldı; form yeniden okunacak")
+    # HISTORY ROWS ARE ADDED FIRST, NOT LEFT FOR LAST (user, 2026-10-15). The
+    # after-fill pass below forgot Education on Revolut and on most sites the
+    # rows were never opened: a section with an Add and profile records is
+    # opened row by row before the rest of the form, then the form is read.
+    if (
+        not getattr(adapter, "history_written_by_the_site", False)
+        and not _history_editor_waiting(adapter.form)
+        and adapter.form.handle_structured_history()
+    ):
+        print("      -> structured work/education history advanced (before fill)")
+        adapter.mark_progress()
+        return restart("iş/eğitim geçmişi satırı eklendi; form yeniden okunacak")
     _fill_t0 = time.perf_counter()
     filled = adapter.form.fill_visible_form(initial_fields=run.fields_before)
     fill_ms = int((time.perf_counter()-_fill_t0)*1000)
