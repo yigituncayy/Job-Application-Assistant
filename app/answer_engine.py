@@ -636,6 +636,18 @@ class AnswerEngine:
         "stipendio", "retribuzione",
         "salaris", "salariu", "wynagrodzenie",
         "maaş", "maas beklenti", "ücret beklenti", "ucret beklenti",
+        # North American wordings with no "salary" in them: "What is your
+        # expected hourly rate?" was not a pay question at all (Canada).
+        "hourly rate", "pay rate", "rate of pay", "desired pay", "desired wage",
+        "expected wage", "wage expectation", "salaire souhaité", "salaire souhaite",
+    )
+
+    #: Wordings that pin a pay question to a MONTH.
+    SALARY_MONTHLY_MARKERS = (
+        "monthly", "per month", "a month", "/month", "/mo",
+        "monatlich", "pro monat", "monats", "mensuel", "par mois", "mensile",
+        "al mese", "mensual", "al mes", "por mes", "maandelijks", "per maand",
+        "miesiecz", "miesięcz", "aylık", "aylik",
     )
 
     #: Wordings that pin a pay question to a YEAR rather than a month.
@@ -1162,6 +1174,7 @@ class AnswerEngine:
         *,
         annual: bool,
         hourly: bool = False,
+        monthly: bool = False,
         label: str = "",
     ) -> str | None:
         """The pay figure for THIS role's country, in the currency ASKED FOR.
@@ -1217,6 +1230,16 @@ class AnswerEngine:
             amount, currency = annual_for(
                 country, role=job.title, location=job.location
             )
+            # NO PERIOD NAMED: THE MARKET'S OWN HABIT, as the external engine
+            # reads it (option_matching._MONTHLY_NORM_CURRENCIES). Toronto's
+            # "Desired salary" got 5650 CAD -- a monthly figure where every
+            # Canadian recruiter reads a yearly one.
+            if not (annual or hourly or monthly):
+                from app.external.local_engine.ai.option_matching import _MONTHLY_NORM_CURRENCIES
+
+                if str(currency or "").upper() not in _MONTHLY_NORM_CURRENCIES:
+                    annual = True
+                    period = "annual"
 
         # The country's own currency settles a bare "$": on a Toronto form it
         # means CAD, and converting the CAD policy figure to USD would
@@ -1236,7 +1259,8 @@ class AnswerEngine:
         if country and wanted and wanted != currency:
             converted = convert(amount, currency, wanted)
             if converted is not None:
-                amount, currency = converted, wanted
+                # Rounded as the external engine rounds it (50000, not 49959).
+                amount, currency = round_for_period(converted, wanted, "annual"), wanted
                 wanted = ""
 
         if country:
@@ -1431,6 +1455,7 @@ class AnswerEngine:
                 job,
                 annual=self._contains_any(q, self.SALARY_ANNUAL_MARKERS),
                 hourly=self._contains_any(q, self.SALARY_HOURLY_MARKERS),
+                monthly=self._contains_any(q, self.SALARY_MONTHLY_MARKERS),
                 label=label,
             )
 
