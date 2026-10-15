@@ -154,6 +154,11 @@ class FormEngineConstants:
         "niyet mektubu", "motivatiebrief", "list motywacyjny",
         "motiveret ansogning", "personligt brev", "motivationsbrev",
         "hakemuskirje",
+        # A box headed with the one word (Aurilo "Saatekirje", AFAS
+        # "Motivatie") was not a letter slot: optional, it went to a model
+        # that had no quota and blocked Submit.
+        "saatekirje", "motivatie", "motivering", "motivazione", "motivacion",
+        "motivacao", "motywacja", "motivace", "motivacio",
     )
 
     #: The QUESTION-shaped subset of the markers above. "Tell us why you are
