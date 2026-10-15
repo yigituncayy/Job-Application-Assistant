@@ -26,7 +26,9 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     # A TICK BOX IS NEVER AN IDENTITY INPUT. "Job-Alerts per E-Mail erhalten"
     # and a source list's "LinkedIn" box were read as PROFILE_EMAIL /
     # PROFILE_LINKEDIN_URL and handed an address to type.
-    if k in {"checkbox", "radio", "checkbox_group"}:
+    if k in {"checkbox", "radio", "checkbox_group", "file"}:
+        # An upload is never a contact fact: Scolia's file box named "LinkedIn
+        # URL" was handed the profile URL as a path (https:\www.linkedin...).
         return ""
     # SOMEONE ELSE'S NAME. "Name, Vorname Mitarbeiterempfehlung" (rexx/ACP)
     # asks for the referring employee and received the applicant's own "Yigit".
