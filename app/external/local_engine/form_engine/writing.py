@@ -235,7 +235,7 @@ class FieldWriterMixin(FormEngineConstants):
                 )
             category = self._choose_document_category(target, field)
             self._begin_upload_watch()
-            target.set_input_files(str(path))
+            self._set_files_through_trigger(target, path)
             self._note_consumed_upload(target, path)
             # ONE INPUT FOR EVERY DOCUMENT: once the CV is filed the list drops
             # "CV" and the input reads as a generic optional upload -- Weibel's

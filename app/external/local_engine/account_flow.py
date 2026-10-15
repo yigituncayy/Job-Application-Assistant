@@ -395,6 +395,12 @@ class AccountFlowManager:
         # inside the application: "register" plus the application's own name
         # boxes read as a registration, the stored password was never typed,
         # and Submit was pressed until the action-loop guard stopped it.
+        # The account's name step (UltiPro "Almost there! Please provide your
+        # name to set up your account" + "Create account"): names, no password.
+        if passwords == 0 and has_identity and any(marker in text for marker in (
+            "set up your account", "almost there", "complete your account", "finish setting up",
+        )):
+            return True
         if passwords == 1 and not has_retype and any(marker in text for marker in (
             "already registered", "already have an account", "already exists",
             "bereits registriert", "schon registriert", "déjà inscrit", "ya está registrad",
@@ -2398,7 +2404,14 @@ class AccountFlowManager:
         _created = getattr(self, "_created_hosts", None)
         if not isinstance(_created, set):
             _created = self._created_hosts = set()
-        if _host and _host in _created:
+        # The account's SECOND step is not a second account. UltiPro (Sherweb)
+        # follows the e-mail + password page with "Almost there! Please
+        # provide your name" and its own "Create account": no password box.
+        try:
+            _completion_step = not self.page.locator('input[type="password"]:visible').count()
+        except Exception:  # noqa: BLE001
+            _completion_step = False
+        if _host and _host in _created and not _completion_step:
             obs.event("account.create_loop", host=_host)
             raise ManualCheckpoint(
                 "Hesap bu ilanda zaten açıldı ama giriş tutmuyor (e-posta doğrulaması ya da eski parola); döngü durduruldu.",

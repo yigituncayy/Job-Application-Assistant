@@ -129,6 +129,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         return raw in {"+", "-", "−", "–", "—", "＋"} or token in {
             "increment", "decrement", "increase", "decrease",
             "plus", "minus", "add", "subtract",
+            "increase value", "decrease value", "increment value", "decrement value",
         }
 
     def _should_correct_prefilled(self, field: DetectedField) -> bool:

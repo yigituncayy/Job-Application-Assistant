@@ -50,9 +50,17 @@
               const rawVisibleUncached = node => {
                 const style = getComputedStyle(node);
                 const rect = node.getBoundingClientRect();
+                // A SELECT'S INVISIBLE SEARCH BOX IS STILL THE SELECT. Ant
+                // Design (Dayforce, Buckland) draws a non-searchable select as
+                // .ant-select-selector over an opacity:0 readonly input; both
+                // required lists ("Preferred Contact Method", "How did you
+                // hear") were never read and Submit stood blocked.
+                const transparentCombo = style.opacity === '0'
+                  && node.getAttribute?.('role') === 'combobox'
+                  && !!node.closest?.('.ant-select,[class*="select__control" i],[class*="select-selector" i]');
                 return style.display !== 'none'
                   && style.visibility !== 'hidden'
-                  && style.opacity !== '0'
+                  && (style.opacity !== '0' || transparentCombo)
                   && style.clip !== 'rect(0px, 0px, 0px, 0px)'
                   && style.clipPath !== 'inset(50%)'
                   && rect.width > 0
@@ -1973,7 +1981,9 @@
                 const stepperToken = value => norm(value).replace(/\s+/g, '');
                 const stepperActions = new Set([
                   '-', '−', '–', '—', '+', '＋',
-                  'minus', 'plus', 'decrement', 'increment', 'decrease', 'increase'
+                  'minus', 'plus', 'decrement', 'increment', 'decrease', 'increase',
+                  // Dayforce (Buckland) G.P.A. spinner: "Increase Value" / "Decrease Value".
+                  'increasevalue', 'decreasevalue', 'incrementvalue', 'decrementvalue'
                 ]);
                 const stepperPair = options.length === 2
                   && options.every(option => stepperActions.has(stepperToken(option)))
