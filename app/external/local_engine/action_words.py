@@ -135,7 +135,7 @@ SUBMIT_WORDS: tuple[str, ...] = (
     # Polish / Czech / Slovak
     "wyślij", "wyslij", "wyślij aplikację", "wyslij aplikacje", "prześlij", "przeslij", "zakończ",
     "zakoncz", "odeslat", "odeslat žádost", "odeslat zadost", "odeslat přihlášku",
-    "odeslat prihlasku", "dokončit", "dokoncit",
+    "odeslat prihlasku", "dokončit", "dokoncit", "odeslat odpověď", "odeslat odpoved", "odeslat formulář", "odeslat formular",
     # Hungarian / Romanian
     "küldés", "kuldes", "beküldés", "bekuldes", "befejezés", "befejezes",
     "trimite", "trimite candidatura", "finalizează", "finalizeaza",
