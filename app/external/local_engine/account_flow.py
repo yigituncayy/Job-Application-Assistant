@@ -117,6 +117,12 @@ class AccountFlowManager:
         # ISG's tab says "Registration" (the noun) beside "Login".
         r"^\s*registration\s*$", r"^\s*registrierung\s*$",
         r"\bnew user\b", r"\bjoin now\b", r"\bget started\b",
+        # SAP (Salling): "Not a user? Create here." after "User not found".
+        r"\bnot an? (?:user|member|registered)\b", r"\bcreate here\b",
+        r"\bdon'?t have an account\b", r"\bno account yet\b", r"\bnoch kein (?:konto|account|profil)\b",
+        # Nordic
+        r"\bopret\b.{0,24}\b(?:profil|bruger|konto)", r"\bskapa\b.{0,24}\b(?:konto|profil)",
+        r"\bopprett\b.{0,24}\b(?:profil|bruker|konto)", r"\bluo\b.{0,24}\b(?:tili|profiili)",
         # German
         r"konto\b.{0,24}\berstellen", r"erstellen\b.{0,24}\bkonto",
         r"konto\b.{0,24}\banlegen", r"anlegen\b.{0,24}\bkonto",
@@ -2166,6 +2172,57 @@ class AccountFlowManager:
             obs.swallowed(exc, "_email_only_login.act")
             return False
 
+    def _dismiss_auth_error_dialog(self, wait_seconds: float = 0.0) -> bool:
+        """Close a login-error dialog so the page behind it can be used.
+
+        The dialog arrives after the login request answers (SAP: ~1-2 s after
+        the login check already gave up), so a just-failed login waits for it.
+        """
+        import time as _time
+        deadline = _time.monotonic() + max(0.0, wait_seconds)
+        while True:
+            closed = self._dismiss_auth_error_dialog_once() and self._press_marked_auth_close()
+            if closed or _time.monotonic() >= deadline:
+                break
+            self.page.wait_for_timeout(400)
+        if closed:
+            print("      [ACCOUNT] giriş hatası penceresi kapatıldı; kayıt yolu aranıyor")
+            self.page.wait_for_timeout(500)
+        return closed
+
+    def _dismiss_auth_error_dialog_once(self) -> bool:
+        try:
+            return bool(self.page.evaluate(r"""() => {
+              const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+                return r.width > 2 && r.height > 2 && s.display !== 'none' && s.visibility !== 'hidden'; };
+              const boxes = [...document.querySelectorAll('[role=dialog],[role=alertdialog],[aria-modal=true],.modal,.sapMDialog')].filter(vis);
+              const rx = /(not found|create (a|an) (profile|account)|invalid|incorrect|wrong|error logging|login failed|nicht gefunden|ungültig|ungultig|fehler bei der anmeldung)/i;
+              for (const box of boxes) {
+                if (!rx.test(box.innerText || '')) continue;
+                if (box.querySelector('input[type=password]')) continue;
+                const btn = [...box.querySelectorAll('button,[role=button],a')].filter(vis)
+                  .find(b => /^(close|ok|okay|schlie(ß|ss)en|fermer|cerrar|chiudi|luk|stäng|sulje|zamknij|kapat|×|x)$/i.test(String(b.innerText || b.getAttribute('aria-label') || '').trim()));
+                if (btn) { btn.setAttribute('data-eaa-auth-error-close', '1'); return true; }
+              }
+              return false;
+            }"""))
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_dismiss_auth_error_dialog")
+            return False
+
+    def _press_marked_auth_close(self) -> bool:
+        # A real pointer click: SAP UI5 ignores a scripted .click().
+        try:
+            marked = self.page.locator('[data-eaa-auth-error-close="1"]').first
+            if not marked.count():
+                return False
+            safe_click(marked, timeout=3_000)
+            marked.evaluate("el => el.removeAttribute('data-eaa-auth-error-close')")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_dismiss_auth_error_dialog.click")
+            return False
+
     def sign_in_via_page_link(self, reason: str) -> bool:
         """Open the page's own sign-in link and log in with the stored password.
 
@@ -2281,14 +2338,20 @@ class AccountFlowManager:
         # answered directly; a passwordless wall is one step longer (e-mail,
         # Continue, then the password step behind it) and ends in the same
         # stored credential.
+        tried_login = False
         if not self._registration_form_visible():
             if self._login_form_visible():
+                tried_login = True
                 if self._login_with_stored(credentials):
                     return True
             elif self._continue_with_email(credentials):
                 return True
 
         # STEP 2 - NO ACCOUNT HERE, SO MAKE ONE.
+        # The failed login's own error dialog ("User not found. Please create
+        # a profile", Salling/SAP) owns the page: the "Create here" link
+        # behind it is inert until the dialog is closed.
+        self._dismiss_auth_error_dialog(wait_seconds=4.0 if tried_login else 0.0)
         if not self._registration_form_visible():
             if not auto_create:
                 raise ManualCheckpoint(

@@ -165,7 +165,9 @@ def refuse_reason(text: str, href: str = "") -> str:
         return "third_party_channel"
     if is_decoy(text):
         return "decoy"
-    if is_non_application(text):
+    # A WHOLE APPLY LABEL IS NOT FURNITURE. Danish "Søg" is "search", but
+    # "Søg Job" on Salling's posting is its only Apply; the word veto refused it.
+    if is_non_application(text) and not is_apply_entry(text):
         return "site_furniture"
     if is_completed_state(text):
         return "already_done"
