@@ -34,7 +34,7 @@ from ..dom_utils import (
     page_text,
     safe_click,
 )
-from ..exceptions import ApplicationTimeout, LocationBlocked, ManualCheckpoint
+from ..exceptions import ApplicationTimeout, LocationBlocked, ManualCheckpoint, SkipCurrentJob
 from ..form_engine import FormEngine
 from ..location_block import detect_location_block
 from ..account_flow import AccountFlowManager
@@ -1309,6 +1309,22 @@ class ATSAdapter(ABC):
         return self._find_form_submit_control(exclude=exclude)
 
     def click_and_wait(self, locator, stage: str, *, scroll_answers: bool = False) -> None:
+        """Click and wait; a click that tried to open a mail/phone app ends the job."""
+        self._click_and_wait(locator, stage, scroll_answers=scroll_answers)
+        try:
+            blocked = str(self.page.evaluate(
+                "() => { const h = window.__eaaBlockedProtocol || ''; window.__eaaBlockedProtocol = ''; return h; }"
+            ) or "")
+        except Exception:  # noqa: BLE001
+            blocked = ""
+        if blocked:
+            obs.event("action.external_protocol_blocked", href=blocked[:200], stage=str(stage)[:80])
+            if blocked.casefold().startswith("mailto:"):
+                address = blocked.split(":", 1)[1].split("?", 1)[0]
+                raise SkipCurrentJob(f"Email application only: {address}")
+            raise SkipCurrentJob(f"Tarayıcı dışı uygulama bağlantısı: {blocked[:80]}")
+
+    def _click_and_wait(self, locator, stage: str, *, scroll_answers: bool = False) -> None:
         """Click, then wait until the page answers: popup, new URL, new content.
 
         ``scroll_answers`` is for entry CTAs only. Greenhouse's "Apply" is a

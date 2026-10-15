@@ -92,11 +92,44 @@ def _find_brave(configured_path: str | None) -> Path:
     )
 
 
+#: A mailto:/tel:/app link opens Brave's "Open Pick an app?" system dialog,
+#: which no script can answer (akra.de, approach-cyber). Every click on such a
+#: link -- trusted, el.click() or AI executor -- is stopped here and recorded;
+#: the engine reads window.__eaaBlockedProtocol and skips the job as e-mail-only.
+EXTERNAL_PROTOCOL_GUARD = r"""
+(() => {
+  if (window.__eaaProtocolGuard) return;
+  window.__eaaProtocolGuard = true;
+  const allowed = /^(https?|javascript|about|blob|data):/i;
+  const foreign = href => {
+    const h = String(href || '').trim();
+    const m = h.match(/^([a-z][a-z0-9+.-]*):/i);
+    return Boolean(m) && !allowed.test(h);
+  };
+  document.addEventListener('click', ev => {
+    const a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+    if (!a) return;
+    const href = a.getAttribute('href');
+    if (!foreign(href)) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    window.__eaaBlockedProtocol = String(href).slice(0, 300);
+  }, true);
+  const open = window.open;
+  window.open = function (url, ...rest) {
+    if (foreign(url)) { window.__eaaBlockedProtocol = String(url).slice(0, 300); return null; }
+    return open.call(this, url, ...rest);
+  };
+})();
+"""
+
 def _prepare_context(context: BrowserContext) -> BrowserContext:
     context.add_init_script(FOCUS_TRACKER)
+    context.add_init_script(EXTERNAL_PROTOCOL_GUARD)
     for page in list(context.pages):
         try:
             page.evaluate(FOCUS_TRACKER)
+            page.evaluate(EXTERNAL_PROTOCOL_GUARD)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_prepare_context")
     return context
