@@ -226,6 +226,26 @@
                   applicationScore = score;
                 }
               }
+              // A BETTER ROOT ABOVE THE WINNER WINS. Candidates are seeded at
+              // most nine levels above a marker; Henkel's Cornerstone panel
+              // (41 controls, CV, cover letter, contact) sits eleven above its
+              // e-mail box, so the "how did you hear" radio group won and
+              // First/Last name and e-mail were never extracted -- Submit was
+              // reached with them blank. Climb while an ancestor scores higher.
+              if (applicationRoot) {
+                let node = applicationRoot.parentElement;
+                for (let depth = 0; node && depth < 18; depth += 1, node = node.parentElement) {
+                  if (!inSurface(node) || node.matches?.('body,html')) break;
+                  const count = node.querySelectorAll?.(controlSelector)?.length || 0;
+                  if (count > 120) break;
+                  const score = scoreRoot(node);
+                  if (score > applicationScore) {
+                    applicationRoot = node;
+                    applicationScore = score;
+                  }
+                  if (node.matches?.('main,article,[role="main"]')) break;
+                }
+              }
               // THE FORM'S TAIL BELONGS TO THE APPLICATION. rexx (ACP) wins with
               // div#application_elements; the required "Ich akzeptiere die
               // elektronische Speicherung meiner Daten" box and Senden sit
@@ -723,6 +743,21 @@
                         && !/\.(pdf|docx?|odt|rtf|txt|png|jpe?g)\b/i.test(el.innerText || '')
                         && (el.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
                     if (own) return usableLabelText(own.innerText);
+                  }
+                }
+                // A LABEL WHOSE for= NAMES THE FIELD'S WRAPPER. Cornerstone
+                // writes <label for="actionItem.email.idTag"> beside an input
+                // with no id (the wrapper carries data-tag); the e-mail box
+                // took its neighbour's "First Name". The label in the smallest
+                // box that holds this control alone is its name.
+                if (!node.id && !node.matches?.('input[type="file"],input[type="checkbox"],input[type="radio"]')) {
+                  for (let box = node.parentElement, d = 0; box && d < 5; box = box.parentElement, d += 1) {
+                    if (box.querySelectorAll(controlSelector).length > 1) break;
+                    const own = [...box.querySelectorAll('label')].find(el =>
+                      !el.querySelector('input,select,textarea')
+                      && (el.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING));
+                    const said = own ? usableLabelText(labelOwnText(own), true) : '';
+                    if (said) return said;
                   }
                 }
                 const wrappingLabel = node.closest?.('label');
