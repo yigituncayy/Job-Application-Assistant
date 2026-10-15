@@ -286,6 +286,14 @@ def resolve(
                 return {"status": "planned", "intent": intent, "action": "select_option", "value": direct,
                         "confidence": 0.97, "grounding_keys": ["city" if intent != "PREFERRED_LOCATION" else "job.location"],
                         "short_reason": "profile/job location"}
+            # A SEARCH BOX'S ONE OR TWO ROWS ARE ITS HINT, NOT THE LIST.
+            # Ashby's "Location" read one row before anything was typed; with
+            # no match the policy stood down and a quota-less model left the
+            # required field to a human. Typing the city searches the list.
+            if len(options) <= 2:
+                return {"status": "planned", "intent": intent, "action": "fill_text", "value": value,
+                        "confidence": 0.93, "grounding_keys": ["city" if intent != "PREFERRED_LOCATION" else "job.location"],
+                        "short_reason": "location search box"}
             return None
         return {"status": "planned", "intent": intent, "action": "fill_text", "value": value,
                 "confidence": 0.94, "grounding_keys": ["city" if intent != "PREFERRED_LOCATION" else "job.location"],
