@@ -1115,17 +1115,17 @@ class AccountFlowManager:
                     for(let depth=0;root&&depth<7;depth++,root=root.parentElement){
                       const inside=els.every(x=>root.contains(x));
                       const t=norm(root.innerText||'');
-                      if(inside&&t.length<2600&&/(make my profile visible|profile visible|visible to)/.test(t)) break;
+                      if(inside&&t.length<2600&&/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles))/.test(t)) break;
                     }
                     const context=norm(root?.innerText||'');
-                    if(!/(make my profile visible|profile visible|visible to)/.test(context)) continue;
+                    if(!/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles))/.test(context)) continue;
                     const ranked=els.map(el=>({el,text:norm(textFor(el))})).sort((a,b)=>{
-                      const score=x=>/only.*recruiter.*(?:jobs?|positions?).*(?:apply|applied)/.test(x)?0:
+                      const score=x=>/only.*(?:recruiter.*)?(?:jobs?|positions?).*(?:apply|applied)/.test(x)?0:
                         /recruiter.*(?:country|region)/.test(x)?1:
                         /worldwide|any company recruiter/.test(x)?2:9;
                       return score(a.text)-score(b.text);
                     });
-                    const pick=ranked.find(x=>/only.*recruiter.*(?:jobs?|positions?).*(?:apply|applied)/.test(x.text)) ||
+                    const pick=ranked.find(x=>/only.*(?:recruiter.*)?(?:jobs?|positions?).*(?:apply|applied)/.test(x.text)) ||
                                ranked.find(x=>/recruiter.*(?:country|region)/.test(x.text)) ||
                                ranked.find(x=>/worldwide|any company recruiter/.test(x.text));
                     if(!pick) continue;
@@ -2005,7 +2005,7 @@ class AccountFlowManager:
                 click_and_wait(create_button, "create account")
             else:
                 safe_click(create_button, timeout=5_000)
-            if self._wait_for_registration_form(5.0):
+            if self._wait_for_registration_form(9.0):
                 return True
             if self._advance_email_step(str(credentials.get("email") or "")):
                 if self._wait_for_registration_form(5.0):
