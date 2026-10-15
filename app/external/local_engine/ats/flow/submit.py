@@ -459,12 +459,32 @@ def _visible_captcha_challenge(page) -> str:
             box = None
         if box and box.get("width", 0) > 120 and box.get("height", 0) > 120:
             return url[:120]
-    return ""
+    # Recruitee's hCaptcha enclave is an out-of-process frame Playwright lists
+    # with an empty url: the host page's <iframe> says whether it is shown.
+    try:
+        return str(page.evaluate(_CHALLENGE_IFRAME_JS) or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+_CHALLENGE_IFRAME_JS = r"""() => {
+  for (const f of document.querySelectorAll('iframe')) {
+    const src = String(f.src || '');
+    if (!/recaptcha\/(?:api2|enterprise)\/bframe|hcaptcha|challenges\.cloudflare\.com|\/captcha/i.test(src)) continue;
+    if (/[?&#]frame=checkbox|recaptcha\/(?:api2|enterprise)\/anchor/i.test(src)) continue;
+    const r = f.getBoundingClientRect();
+    const s = getComputedStyle(f);
+    if (r.width > 120 && r.height > 120 && s.visibility === 'visible' && s.display !== 'none'
+        && Number(s.opacity || 1) > 0.05 && r.bottom > 0 && r.right > 0) return src.slice(0, 120);
+  }
+  return '';
+}"""
 
 
 def _hold_while_submit_in_flight(adapter: Any, action: Any, submit_before: Any):
     """Wait out a submit that is still working; a challenge goes to the person."""
-    deadline = time.monotonic() + 45.0
+    started = time.monotonic()
+    deadline = started + 45.0
     waited = False
     while time.monotonic() < deadline:
         challenge = _visible_captcha_challenge(adapter.page)
@@ -476,11 +496,18 @@ def _hold_while_submit_in_flight(adapter: Any, action: Any, submit_before: Any):
                 code="captcha", recoverable=False,
             )
         try:
-            busy = bool(action.count()) and bool(action.evaluate(_BUSY_JS))
+            present = bool(action.count())
+            busy = present and bool(action.evaluate(_BUSY_JS))
         except Exception:  # noqa: BLE001
-            busy = False
+            present = busy = False
         if not busy:
-            break
+            # An invisible hCaptcha/reCAPTCHA opens its challenge 1-3 s after
+            # the click, while the button already looks idle (Hallo/Recruitee).
+            # A page that dropped the button has moved on: nothing to wait for.
+            if not present or time.monotonic() - started >= 5.0:
+                break
+            adapter.page.wait_for_timeout(700)
+            continue
         if not waited:
             print("      [SUBMIT] gönderim düğmesi hâlâ çalışıyor; sonuç bekleniyor (tekrar basılmıyor)")
             obs.event("apply.submit_in_flight")
