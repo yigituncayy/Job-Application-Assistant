@@ -83,6 +83,34 @@ def _wrong_language_prose(field: DetectedField, answer: str) -> str:
     return _question_language(field.label)
 
 
+def _offline_prose_answer(engine: FormEngine, field: DetectedField) -> str:
+    """Body paragraphs of the job's cover letter for an open prose question."""
+    if field.kind != "textarea" or list(field.options or []):
+        return ""
+    try:
+        if not engine._stance_or_open_question(field):
+            return ""
+        intent = classify_intent(field.label, field.context_text, kind=field.kind, options=[])
+        if read_legal_claim(str(field.label or "")) is not None or intent.startswith(("PROFILE_", "SALARY", "EDUCATION_", "WORK_HISTORY_")):
+            return ""
+        job = engine.job
+        text = engine.answer_engine.profile.cover_letter_text(
+            company=job.company, title=job.title, description=job.description,
+            location=getattr(job, "location", ""),
+        )
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_offline_prose_answer")
+        return ""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", str(text or "")) if len(p.strip()) > 80]
+    body = [p for p in paragraphs if not re.match(r"(?i)(dear|hello|hi|to whom|sincerely|kind regards|best regards|yours)", p)]
+    answer = ""
+    for paragraph in body:
+        if len(answer) + len(paragraph) > 700 and answer:
+            break
+        answer = f"{answer}\n\n{paragraph}".strip()
+    return answer
+
+
 def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) -> str:
     """Name the untrue statement this answer would make, or "".
 
@@ -1283,6 +1311,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         chosen_meta = {"source": "LOCAL_MEMORY_OR_PROFILE", "intent": classify_intent(
             field.label, field.context_text, kind=field.kind, options=list(field.options or []),
         )}
+
+    if chosen is None:
+        # EVERY MODEL OUT OF QUOTA IS NOT A REASON TO STOP (user, 2026-10-15:
+        # "motivation sorusuna bile cevap veremiyor"). An open prose question
+        # is answered from the job-specific cover letter the run already has.
+        offline = _offline_prose_answer(engine, field)
+        if offline:
+            print(f"      [OFFLINE-PROSE] AI cevap veremedi; ilana özel ön yazıdan yazıldı: {field.label[:70]}")
+            obs.event("answer.offline_prose", label=str(field.label or "")[:120])
+            chosen = (field, offline)
+            chosen_meta = {"source": "OFFLINE_PROSE", "intent": "OPEN_QUESTION"}
 
     if chosen is None:
         protected_semantic = engine._semantic_profile_kind(field)
