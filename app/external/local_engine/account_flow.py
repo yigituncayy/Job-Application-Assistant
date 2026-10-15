@@ -203,6 +203,12 @@ class AccountFlowManager:
         r"^\s*criar\b.{0,24}\bconta\s*$",
         r"^\s*maak\b.{0,24}\baccount\s*$", r"^\s*registreren\s*$",
         r"^\s*hesap\b.{0,24}\bolu[sş]tur\s*$", r"^\s*kay[iı]t ol\s*$",
+        # Hungarian hrmaster (Scolia): registration and application are one
+        # form ending in "Megismertem a tájékoztatót és jelentkezem".
+        r"\bjelentkezem\s*$", r"^\s*regisztr[aá](?:ci[oó]|lok|l[aá]s)\s*$",
+        # Nordic / Polish / Czech / Romanian
+        r"^\s*opret(?: konto| profil| bruger)?\s*$", r"^\s*skapa konto\s*$", r"^\s*opprett(?: konto| bruker)?\s*$",
+        r"^\s*zarejestruj(?: si[eę])?\s*$", r"^\s*zaregistrovat(?: se)?\s*$", r"^\s*[iî]nregistr(?:are|eaz[aă]-te)\s*$",
     )
 
     ACCEPT_PATTERNS = (
@@ -780,13 +786,19 @@ class AccountFlowManager:
         if any(token in text for token in (
             "first name", "given name", "forename", "fore name", "vorname", "prenom", "prénom",
             "voornaam", "nombre", "primeiro nome", "imie", "imię",
-        )) or text.strip() in {"ad", "adi", "adiniz", "nome"}:
+            # Hungarian "Keresztnév" (Scolia), Czech/Slovak, Romanian, Nordic, Finnish, Baltic.
+            "keresztnev", "utonev", "jmeno", "prenume",
+            "fornavn", "fornamn", "etunimi", "eesnimi", "vardas", "vards",
+        )) or text.strip() in {"ad", "adi", "adiniz", "nome", "meno"}:
             return "first_name"
         if any(token in text for token in (
             "last name", "family name", "surname", "nachname", "nom de famille",
             "achternaam", "apellido", "sobrenome", "cognome", "nazwisko",
             "prijmeni", "příjmení",
-        )) or text.strip() in {"soyad", "soyadi", "soyadiniz"}:
+            # Hungarian "Vezetéknév", Slovak, Romanian, Nordic, Finnish, Baltic.
+            "vezeteknev", "csaladnev", "priezvisko", "nume de familie",
+            "efternavn", "efternamn", "etternavn", "sukunimi", "perekonnanimi", "pavarde", "uzvards",
+        )) or text.strip() in {"soyad", "soyadi", "soyadiniz", "nume"}:
             return "last_name"
         if any(token in text for token in ("phone", "telephone", "mobile", "telefon", "telefono", "teléfono")):
             if any(token in text for token in ("country code", "region code", "calling code", "dial code", "prefix")):
