@@ -210,6 +210,7 @@ class SubmissionSuccessDetector:
             # "farklı dillerdeki submit sonrası açıklamaları tanıyamıyor").
             # Croatian / Serbian / Slovenian / Bosnian
             "hvala na prijavi", "hvala na vasoj prijavi", "prijava je poslana",
+            "uspjesna prijava", "uspjesno je zaprimljena", "uspesna prijava", "uspesno je primljena",
             "prijava je uspjesno poslana", "vasa prijava je zaprimljena",
             "prijava je zaprimljena", "prijava je uspesno poslata", "prijava je oddana",
             "hvala za prijavo", "vasa prijava je bila uspesno oddana",
@@ -317,6 +318,8 @@ class SubmissionSuccessDetector:
         "thank-you", "thankyou", "thanks", "submitted", "submission-success",
         "application-success", "application-complete", "confirmation", "success",
         "bewerbung-erfolgreich", "danke", "merci", "grazie",
+        # talentlyft (Combis): /jobs/<slug>/applied
+        "/applied",
     )
 
     ERROR_MARKERS = tuple(
