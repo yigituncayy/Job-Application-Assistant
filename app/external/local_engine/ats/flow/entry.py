@@ -456,6 +456,11 @@ def require_entry(run: Any) -> PhaseResult:
     # What the page DID offer is the only useful thing to say here, and the
     # refusals are usually the answer: a page whose every apply-shaped control
     # is a third-party login has no entry we are willing to take.
+    # A notice dialog over the form (BEKO's policy text) hides every field.
+    from .action import _close_notice_modal
+    if _close_notice_modal(adapter):
+        return restart("açık bilgi penceresi kapatıldı")
+
     for row in (run.state.refused_entries if run.state else [])[:4]:
         print(f"      [ENTRY-VETO] {row['refused']}: {row['text'][:60]}")
     raise ManualCheckpoint(

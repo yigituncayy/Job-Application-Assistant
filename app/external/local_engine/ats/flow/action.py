@@ -194,6 +194,12 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                     )
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "action.success_before_giving_up")
+            # A NOTICE LEFT OPEN OWNS THE PAGE. BEKO's "data processing" link
+            # in the consent label opened the policy dialog; the open modal
+            # hid Save and the run stopped. A dialog with nothing to fill is
+            # read and closed ("I have read the policy" / OK / Close), once.
+            if _close_notice_modal(adapter):
+                return restart("açık bilgi penceresi kapatıldı")
             _report_candidates(owner_scan, ai_click)
             raise ManualCheckpoint(
                 "Güvenilir Apply/Continue/Next/Submit butonu bulunamadı.",
@@ -332,3 +338,45 @@ def _report_candidates(scan: list[dict[str, Any]], ai_click: dict[str, Any]) -> 
         ai_reason=str((ai_click or {}).get("reason") or "")[:160],
         level="WARNING",
     )
+
+
+_NOTICE_MODAL_JS = r"""() => {
+  const NS = window.__EAA;
+  const box = NS && NS.surface ? NS.surface() : null;
+  if (!box) return '';
+  // Only a notice: nothing to fill inside it.
+  if (box.querySelector('input:not([type=hidden]),select,textarea,[contenteditable=true]')) return '';
+  const said = el => String(el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+  const yes = /^(i have read|i've read|read|ok|okay|close|schlie(ß|ss)en|verstanden|gelesen|accept|akzeptieren|agree|zustimmen|got it|done|fertig|kapat|tamam|sluiten|fermer|cerrar|chiudi|×|x)\b/i;
+  const buttons = [...box.querySelectorAll('button,[role=button],a,input[type=button],input[type=submit]')]
+    .filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+  const pick = buttons.find(el => yes.test(said(el)) && !/cancel|abbrechen|vazge/i.test(said(el)))
+    || buttons.find(el => /close/i.test(el.className || '') || /close/i.test(el.getAttribute('aria-label') || ''));
+  if (!pick) return '';
+  pick.setAttribute('data-eaa-notice-close', '1');
+  return said(pick) || 'close';
+}"""
+
+
+def _close_notice_modal(adapter: Any) -> bool:
+    """Close a dialog that only shows text; once per page."""
+    page = adapter.page
+    url = str(getattr(page, "url", "") or "")
+    seen = getattr(adapter, "_notice_modal_closed", None)
+    if not isinstance(seen, set):
+        seen = adapter._notice_modal_closed = set()
+    if url in seen:
+        return False
+    try:
+        label = str(page.evaluate(_NOTICE_MODAL_JS) or "")
+        if not label:
+            return False
+        seen.add(url)
+        page.locator('[data-eaa-notice-close="1"]').first.click(timeout=3_000)
+        page.wait_for_timeout(600)
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "action.close_notice_modal")
+        return False
+    print(f"      [ACTION] açık bilgi penceresi kapatıldı: {label[:60]}")
+    obs.event("action.notice_modal_closed", label=label[:80])
+    return True
