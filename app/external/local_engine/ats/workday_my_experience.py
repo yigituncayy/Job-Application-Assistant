@@ -875,8 +875,29 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
     if not languages:
         return 0
     rows = _ensure_rows(page, "language", "languages", len(languages))
+    # A ROW ALREADY HOLDING ONE OF THE APPLICANT'S LANGUAGES KEEPS IT. Writing
+    # record N into row N over a draft in another order passes through a
+    # moment where two rows say the same language; Workday flags both as
+    # "Duplicate language entries" and the flag outlives the correction.
+    shown: dict[str, str] = {}
+    for row in rows:
+        try:
+            shown[row] = _norm(page.locator(f"#{row}--language").first.inner_text(timeout=800))
+        except Exception:  # noqa: BLE001
+            shown[row] = ""
+    pending = list(languages)
+    paired: dict[str, tuple[str, str, bool]] = {}
+    for row in rows:
+        hit = next((item for item in pending if _norm(item[0]) == shown.get(row)), None)
+        if hit is not None:
+            paired[row] = hit
+            pending.remove(hit)
+    for row in rows:
+        if row not in paired and pending:
+            paired[row] = pending.pop(0)
+    order = [(row, paired[row]) for row in rows if row in paired]
     done = 0
-    for row, (name, rung, fluent) in zip(rows, languages):
+    for row, (name, rung, fluent) in order:
         if not widgets.select_listbox_button(page, f"#{row}--language", name):
             print(f"      ! [WORKDAY] Language: {name} seçilemedi")
             continue
@@ -903,8 +924,11 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
         missed: list[str] = []
         for dom_id, skill in _row_listboxes(page, row):
             try:
+                # The applicant's own language names the top rung first; the
+                # word "Advanced" on a scale that also draws "Fluent" was
+                # matched before the position rule ever ran.
                 ok = widgets.select_listbox_button(
-                    page, f"#{dom_id}", rung,
+                    page, f"#{dom_id}", ["Native", "Fluent", rung] if fluent else rung,
                     choose=lambda shown, level=wanted_level: _scale_choice(shown, level),
                 )
             except Exception as _obs_exc:  # noqa: BLE001
