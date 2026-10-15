@@ -1031,6 +1031,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 ),
             }
             print(f"      [WORK-HISTORY] {field.label}: {str(history_answer)[:100]}")
+            # A row's receipt dies with the row. SuccessFactors collapses a
+            # saved job and the next row's "From Date" took its place in the
+            # label order: row 1's receipt (04/01/2025) was "repaired" into
+            # row 2 on every pass and the job hit its time budget (Lincoln).
+            history_keys = getattr(engine, "_history_operation_keys", None)
+            if not isinstance(history_keys, set):
+                history_keys = set()
+                engine._history_operation_keys = history_keys
+            history_keys.add(engine._operation_key(field))
 
     if chosen is None:
         education_answer = engine._repeatable_education_answer(fields, field)
@@ -1044,6 +1053,11 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 ),
             }
             print(f"      [EDUCATION] {field.label}: {str(education_answer)[:100]}")
+            history_keys = getattr(engine, "_history_operation_keys", None)
+            if not isinstance(history_keys, set):
+                history_keys = set()
+                engine._history_operation_keys = history_keys
+            history_keys.add(engine._operation_key(field))
 
     if chosen is None:
         collection_answer = engine._repeatable_language_answer(fields, field)
