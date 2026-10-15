@@ -581,6 +581,34 @@ def sends_application(label: str) -> bool:
     return bool(_SENDS_APPLICATION_RX.search(re.sub(r"\s+", " ", str(label or ""))))
 
 
+#: The careers portal's own lists. The supervisor answered "Álláslehetőségek"
+#: (ALDI's "job opportunities" tab), "NÉZD MEG ÁLLÁSAINKAT", "Oportunidades"
+#: and "Karriere" as the way into ONE application: each left the posting for
+#: the list of all jobs and the run looped there (user, 2026-10-15).
+JOB_LISTING_WORDS: tuple[str, ...] = (
+    "jobs", "all jobs", "our jobs", "see jobs", "view jobs", "see all jobs", "job openings",
+    "open positions", "open roles", "job offers", "job opportunities", "opportunities",
+    "careers", "career", "career site", "careers home", "vacancies", "current vacancies",
+    "stellenangebote", "offene stellen", "stellenbörse", "stellenborse", "karriere", "jobbörse",
+    "vacatures", "werken bij", "offres d'emploi", "nos offres", "carrières", "carrieres",
+    "offerte di lavoro", "lavora con noi", "posizioni aperte", "ofertas de empleo", "empleo",
+    "trabaja con nosotros", "oportunidades", "ofertas de emprego", "vagas", "carreiras",
+    "oferty pracy", "kariera", "pracovní nabídky", "pracovni nabidky", "volná místa", "volna mista",
+    "álláslehetőségek", "allaslehetosegek", "állásaink", "allasaink", "nézd meg állásainkat",
+    "nezd meg allasainkat", "karrier", "ledige stillinger", "lediga jobb", "lediga tjänster",
+    "avoimet työpaikat", "avoimet tyopaikat", "kariyer", "iş ilanları", "is ilanlari", "açık pozisyonlar",
+)
+
+
+def is_job_listing(label: str) -> bool:
+    """A link to the portal's list of jobs, with no apply word of its own."""
+    probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold().strip(" .!→>»")
+    if not probe or re.search(r"(?i)apply|bewerb|sollicit|postul|candidat|aplikuj|jelentkez|basvur|başvur|ansøg|ansok|ansök", probe):
+        return False
+    return any(re.fullmatch(r"(?:" + re.escape(w) + r")", probe) or (len(w) > 6 and w in probe)
+               for w in JOB_LISTING_WORDS)
+
+
 def is_decoy(label: str) -> bool:
     probe = re.sub(r"\s+", " ", str(label or "")).strip().casefold()
     # Asked before the send exemption: nothing that signs the applicant out is

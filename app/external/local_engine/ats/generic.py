@@ -300,6 +300,11 @@ class GenericAdapter(ATSAdapter):
             print(f"      [SUPERVISOR] hedef reddedildi (çerez banner'ı): {wanted[:60]}")
             obs.event("supervisor.target_refused", reason="cookie_banner", target=wanted[:120])
             return None
+        from ..action_words import is_job_listing
+        if is_job_listing(wanted):
+            print(f"      [SUPERVISOR] hedef reddedildi (ilan listesi/kariyer portalı): {wanted[:60]}")
+            obs.event("supervisor.target_refused", reason="job_listing", target=wanted[:120], level="WARNING")
+            return None
         if is_non_application(wanted):
             print(f"      [SUPERVISOR] hedef reddedildi (site menüsü): {wanted[:60]}")
             obs.event(
