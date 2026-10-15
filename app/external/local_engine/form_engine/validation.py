@@ -279,7 +279,7 @@ class ValidationMixin(FormEngineConstants):
                 const owner=el.closest?.('[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
                 return !owner || !!owner.closest?.('[data-eaa-application-root="1"]');
               };
-              const req=/(missing entry for required field|this (?:info|field) is required|field is required|required field|please select|please choose|please enter|must be selected|must be accepted|cannot be blank|is mandatory|erforderlich|pflichtfeld|obligatoire|requerido|obbligatorio|verplicht|wymagane)/i;
+              const req=/(missing entry for required field|this (?:info|field) is required|field is required|required field|please select|please choose|please enter|must be selected|must be accepted|cannot be blank|is mandatory|erforderlich|pflichtfeld|obligatoire|requerido|obbligatorio|verplicht|(?:pole|jest) wymagane|wymagane pole)/i;
               const instruction=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b/i;
               const ownsRequiredControl=el=>{
                 const id=clean(el.id||'');
@@ -545,7 +545,7 @@ class ValidationMixin(FormEngineConstants):
                         return !owner || !!owner.closest?.('[data-eaa-application-root="1"]');
                       };
                       const placeholder=/^[-–—_: ]*(please )?(select|select one|choose one|choose|pick|enter manually|select an option|choose an option)[-–—_: ]*$/i;
-                      const reqText=/(this field is required|longer than \d+ characters|too long|exceeds? (?:the )?maximum|fields? to fix|field is required|required field|missing entry for required field|please select|required selection|must be selected|must be accepted|please choose|please enter|cannot be blank|is mandatory|pflichtfeld|erforderlich|obligatoire|requerido|obligatorio|verplicht|wymagane|obligatorisk)/i;
+                      const reqText=/(this field is required|longer than \d+ characters|too long|exceeds? (?:the )?maximum|fields? to fix|field is required|required field|missing entry for required field|please select|required selection|must be selected|must be accepted|please choose|please enter|cannot be blank|is mandatory|pflichtfeld|erforderlich|obligatoire|requerido|obligatorio|verplicht|(?:pole|jest) wymagane|wymagane pole|obligatorisk)/i;
                       const instructionRx=/^please enter (?:your )?(?:contact information|details about your (?:work|education)|work and education history)\b/i;
                       const strongLegalRx=/(i\s+(?:have\s+)?(?:read|understand|agree|accept|consent)|i\s+confirm|i\s+acknowledge|agree\s+to\s+(?:the\s+)?(?:privacy|terms)|accept\s+(?:the\s+)?(?:privacy|terms)|consent\s+to\s+(?:the\s+)?processing|process(?:ing)?\s+of\s+my\s+personal\s+data|privacy policy|terms and conditions|terms of use|candidate privacy|recruitment privacy|ik\s+ga\s+akkoord|ik\s+heb.*(?:gelezen|begrepen)|akkoord\s+met.*privacy|privacy\s*beleid|algemene\s+voorwaarden|toestemming.*persoonsgegevens|verwerking.*persoonsgegevens)/i;
                       const marketingRx=/(newsletter|marketing|promotional|advertis|offers|job alerts|job notifications|email updates|receive emails|send me emails|email me|sms updates|text messages)/i;
@@ -910,6 +910,10 @@ class ValidationMixin(FormEngineConstants):
                         const text=clean(el.innerText||el.textContent||'');
                         if(text && reqText.test(text)){
                           if(instructionRx.test(text)) continue;
+                          // A message is short. Jabil's Polish terms paragraph
+                          // ("Ten system oraz wymagane informacje ...", 2 kB in
+                          // an aria-live region) said "wymagane" = required.
+                          if(text.length>220) continue;
                           // A QUESTION'S OWN HEADING IS NOT ITS ERROR. Thales'
                           // "Please select one option: *" heads a ticked group;
                           // read as a message it blocked Submit under the
