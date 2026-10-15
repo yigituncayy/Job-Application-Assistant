@@ -373,8 +373,21 @@ def require_entry(run: Any) -> PhaseResult:
     # handed the tab over. Once per URL, give the page a bounded window to mount
     # its controls; it returns the moment any appear.
     url = str(getattr(adapter.page, "url", "") or "")
-    if url and url not in run.entry_hydration_waited:
-        run.entry_hydration_waited.add(url)
+    # A single-page wizard keeps one URL for every step (Workday
+    # .../apply/applyManually: My Information, My Experience, Application
+    # Questions). Keyed on the URL alone, the wait was spent on the first step
+    # and "Application Questions", still mounting, read as a page with no form.
+    try:
+        heading = str(adapter.page.evaluate(
+            "() => [...document.querySelectorAll('h1,h2,h3,[role=heading]')]"
+            ".filter(h => h.offsetParent && (h.innerText || '').trim())"
+            ".slice(0, 3).map(h => h.innerText.trim().slice(0, 60)).join(' | ')"
+        ) or "")
+    except Exception:  # noqa: BLE001
+        heading = ""
+    wait_key = f"{url}|{heading}"
+    if url and wait_key not in run.entry_hydration_waited:
+        run.entry_hydration_waited.add(wait_key)
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
             adapter.check_cancelled()
@@ -382,6 +395,13 @@ def require_entry(run: Any) -> PhaseResult:
             if run.reobserve().fields:
                 obs.event("form.late_mount", url=url[:300])
                 return restart("form geç yüklendi; sayfa yeniden okunacak")
+            # Workday's "Start Your Application" lands on a Sign In screen
+            # (Google / "Sign in with email", no box) a few seconds after the
+            # probe: the wall arrived late, the account gate must see it.
+            check_wall = getattr(adapter, "_page_is_account_wall", None)
+            if callable(check_wall) and check_wall():
+                obs.event("account.late_wall", url=url[:300])
+                return restart("hesap duvarı geç yüklendi; giriş kapısı işlenecek")
 
     # A WIZARD LEFT ON ITS REVIEW STEP IS THE APPLICATION. Sanofi and Roche
     # (Phenom) end in a "Review" summary that holds no field, only the final
