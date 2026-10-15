@@ -17,6 +17,15 @@ def _safe_name(value: str) -> str:
     return value.strip("._-")[:80] or "unknown"
 
 
+_PW_AFTER = re.compile(r'(<input\b[^>]*type="password"[^>]*\bvalue=")[^"]*(")', re.I)
+_PW_BEFORE = re.compile(r'(<input\b[^>]*\bvalue=")[^"]*("[^>]*type="password")', re.I)
+
+
+def mask_password_values(html: str) -> str:
+    """A captured page never carries the typed password."""
+    return _PW_BEFORE.sub(r"\1***\2", _PW_AFTER.sub(r"\1***\2", str(html or "")))
+
+
 class DebugCapture:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -71,7 +80,7 @@ class DebugCapture:
 
             try:
                 prefix.with_suffix(".html").write_text(
-                    page.content(), encoding="utf-8", errors="replace"
+                    mask_password_values(page.content()), encoding="utf-8", errors="replace"
                 )
             except Exception as exc:
                 metadata["html_error"] = str(exc)

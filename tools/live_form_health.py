@@ -100,7 +100,7 @@ def main() -> None:
                     (folder / f"{stage}.png").write_bytes(base64.b64decode(image["data"]))
                 finally:
                     session.detach()
-            (folder / f"{stage}.html").write_text(page.content(), encoding="utf-8")
+            (folder / f"{stage}.html").write_text(__import__("app.external.local_engine.debug_capture", fromlist=["x"]).mask_password_values(page.content()), encoding="utf-8")
             if adapter is not None:
                 fields = adapter.form.extract_fields()
                 rows = [
