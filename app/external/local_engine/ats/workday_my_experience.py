@@ -706,7 +706,43 @@ def _ensure_rows(page: Page, prefix: str, heading: str, wanted: int) -> list[str
             obs.swallowed(_obs_exc, "workday_my_experience.add_row")
             break
         rows = _rows(page, prefix)
+    # A ROW THE RECORD DOES NOT HAVE IS DELETED, NOT LEFT BLANK. A draft or an
+    # earlier pass left Jabil with "Education 2" empty; its required Degree
+    # stopped the step. Surplus rows go from the end, by their own Delete.
+    guard = 0
+    while len(rows) > wanted and guard < 6:
+        guard += 1
+        try:
+            marked = page.evaluate(_DELETE_ROW_JS, rows[-1])
+            button = page.locator('[data-eaa-delete-row="1"]').first
+            if not marked or not button.count():
+                break
+            button.click(timeout=5_000)
+            page.wait_for_timeout(900)
+            print(f"      [WORKDAY] fazla satır silindi: {rows[-1]}")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.delete_row")
+            break
+        rows = _rows(page, prefix)
     return rows
+
+
+_DELETE_ROW_JS = r"""(row) => {
+  document.querySelectorAll('[data-eaa-delete-row]').forEach(el => el.removeAttribute('data-eaa-delete-row'));
+  const inside = document.querySelector(`[id^="${row}--"]`);
+  const words = /^(delete|remove|usu[nń]|l[oö]schen|entfernen|supprimer|eliminar|verwijderen|rimuovi|elimina|odstranit|sil)$/i;
+  const prefix = row.replace(/-\d+$/, '-');
+  for (let n = inside; n; n = n.parentElement) {
+    // Never climb into a box that holds another row of the same section.
+    if ([...n.querySelectorAll(`[id^="${prefix}"]`)].some(el => !el.id.startsWith(row + '--'))) return false;
+    const button = [...n.querySelectorAll('button')].find(b => words.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
+    if (button) {
+      button.setAttribute('data-eaa-delete-row', '1');
+      return true;
+    }
+  }
+  return false;
+}"""
 
 
 def fill_work_experience(page: Page, history: list[dict]) -> int:
@@ -844,19 +880,20 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
         if not widgets.select_listbox_button(page, f"#{row}--language", name):
             print(f"      ! [WORKDAY] Language: {name} seçilemedi")
             continue
-        if fluent:
-            try:
-                box = page.locator(f"#{row}--native").first
-                if box.count() and not box.is_checked(timeout=600):
-                    identifier = box.get_attribute("id") or ""
-                    label = page.locator(f'label[for="{identifier}"]').first
-                    if label.count():
-                        label.click(timeout=2_500)
-                    else:
-                        box.check(timeout=2_500)
-                    page.wait_for_timeout(200)
-            except Exception as _obs_exc:  # noqa: BLE001
-                obs.swallowed(_obs_exc, "workday_my_experience.fluent")
+        # The box is a record too: a tick left by a draft or an earlier pass
+        # on English/German claims fluency the applicant does not have.
+        try:
+            box = page.locator(f"#{row}--native").first
+            if box.count() and box.is_checked(timeout=600) != bool(fluent):
+                identifier = box.get_attribute("id") or ""
+                label = page.locator(f'label[for="{identifier}"]').first
+                if label.count():
+                    label.click(timeout=2_500)
+                else:
+                    box.set_checked(bool(fluent), timeout=2_500)
+                page.wait_for_timeout(200)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.fluent")
         # EVERY SCALE THIS ROW DRAWS, NOT THE THREE ONE TENANT HAD. A live
         # tenant asks Comprehension / Overall / Reading / Speaking / Writing,
         # all required; only three were answered and the step could not be
@@ -916,6 +953,10 @@ def languages_from_profile(preferences: dict, personal: dict) -> list[tuple[str,
         )
         if rung:
             out.append((name, rung, False))
+    # The shared row writer (repeatables._preferred_language_rows) puts the
+    # native language first. Two orders on one page meant every later shared
+    # pass rewrote each row into the next one's language -> duplicates.
+    out.sort(key=lambda row: not row[2])
     return out
 
 
@@ -1060,10 +1101,19 @@ def press_next(page: Page) -> bool:
                 break
             if page.locator('[data-automation-id="errorMessage"]').first.count():
                 break
+        said = ""
+        if not moved:
+            try:
+                said = " | ".join(
+                    " ".join(t.split())[:80]
+                    for t in page.locator('[data-automation-id="errorMessage"]').all_inner_texts()[:4]
+                )
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.next_error")
         print(
             "      [WORKDAY] Next basıldı; sonraki adım"
             if moved else
-            "      ! [WORKDAY] Next basıldı ama sayfa değişmedi"
+            "      ! [WORKDAY] Next basıldı ama sayfa değişmedi" + (f"; hata: {said}" if said else "")
         )
         obs.event("workday.experience_next" if moved else "workday.experience_next_stuck",
                   level="INFO" if moved else "WARNING")
@@ -1071,6 +1121,33 @@ def press_next(page: Page) -> bool:
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "workday_my_experience.press_next")
         return False
+
+
+def drop_invalid_language_rows(page: Page) -> int:
+    """Delete language rows Workday still flags after they were corrected.
+
+    Jabil: an earlier pass wrote English twice; the rows were set right
+    (English / Turkish / German) but kept "Duplicate language entries are not
+    allowed" and Next stood still. Deleted and added afresh, the same values
+    passed. Returns how many rows went.
+    """
+    gone = 0
+    for row in reversed(_rows(page, "language")):
+        try:
+            box = page.locator(f'#{row}--language').first
+            if not box.count() or box.get_attribute("aria-invalid") != "true":
+                continue
+            if not page.evaluate(_DELETE_ROW_JS, row):
+                continue
+            page.locator('[data-eaa-delete-row="1"]').first.click(timeout=5_000)
+            page.wait_for_timeout(900)
+            gone += 1
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.drop_invalid_language")
+    if gone:
+        print(f"      [WORKDAY] hatalı işaretli {gone} dil satırı silindi; yeniden eklenecek")
+        obs.event("workday.language_rows_reset", rows=gone)
+    return gone
 
 
 def fill_my_experience(page: Page, profile: dict) -> dict[str, int]:
