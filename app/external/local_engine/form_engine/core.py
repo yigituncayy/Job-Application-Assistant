@@ -660,6 +660,18 @@ class FormEngineCore(FormEngineConstants):
         }:
             # Structured controls require exact live state.  Extracted wrapper
             # text can contain every option, duplicate chips, or a stale value.
+            # A FRESH EXTRACTION EQUAL TO THE ANSWER IS THAT STATE. The jQuery
+            # UI multiselect (Thinkproject "Preferred pronouns") holds he/him in
+            # its hidden <select>, the extractor read exactly "he/him", the live
+            # reader did not know the widget, and Submit was blocked on it.
+            # Equality only: a wrapper listing every option never equals one.
+            if (
+                normalize_text(str(field.value or "")) == normalize_text(expected_answer)
+                and normalize_text(expected_answer)
+                and field.valid
+                and not str(field.error or "").strip()
+            ):
+                return True
             return False
         return self._field_effectively_answered(
             field,

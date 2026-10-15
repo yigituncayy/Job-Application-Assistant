@@ -1220,6 +1220,10 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
     )
     if named_periods > 1:
         return int(annual), "annual"
+    # "Desired salary p.a." (Thinkproject) normalizes to "p a" and fell to the
+    # monthly market habit: 9100 for a yearly figure.
+    if re.search(r"(?i)\bp\.\s?a\.?(?![a-z])|\bper\s+annum\b|\bbrutto\s?/\s?jahr\b", str(question or "")):
+        return int(annual), "annual"
     # In the form's own language: Fielmann de-DE's "Gehaltswunsch
     # (brutto/monatlich)" received the annual 44000 while the en-US twin of
     # the same question got the monthly 3650.

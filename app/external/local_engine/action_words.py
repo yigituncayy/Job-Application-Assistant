@@ -751,6 +751,8 @@ def unecho(label: str) -> str:
     probe = re.sub(r"\s+", " ", str(label or "")).strip()
     # "Absenden *" (FERCHAU) and "Weiter →": decoration, not the caption.
     probe = re.sub(r"^[<‹«←*✱\s]+|[>›»→*✱\s]+$", "", probe)
+    # "Send!" (Thinkproject): the exclamation is tone, not the caption.
+    probe = re.sub(r"[!.…]+$", "", probe).strip()
     if len(probe) > 200:
         return probe
     match = re.fullmatch(r"(.+?)(?: \1)+", probe, re.I)
