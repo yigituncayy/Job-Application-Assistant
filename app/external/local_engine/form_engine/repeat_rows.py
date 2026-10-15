@@ -119,7 +119,17 @@ _REPEAT_ROWS_JS = r"""
         const peers = [...parent.children].filter(child =>
           child.tagName === node.tagName && sig(child) === mine
         );
-        if (peers.length >= 2) {
+        // CELLS OF ONE ROW ARE NOT ROWS. CVWarehouse labels both boxes of a
+        // language row "Idioma"; the two cells looked like two rows, every
+        // added row was "row 1" and Turco was written three times. Rows carry
+        // the same control NAMES (index stripped); cells carry different ones
+        // ("Language" / "Level").
+        const nameSig = box => controlsIn(box)
+          .map(c => String(c.getAttribute('name') || '').toLowerCase().replace(/[0-9\[\]_.\-]+/g, ''))
+          .sort().join('|');
+        const cells = peers.length >= 2 && nameSig(peers[0]).replace(/\|/g, '')
+          && peers.some(p => nameSig(p) !== nameSig(peers[0]));
+        if (peers.length >= 2 && !cells) {
           if (!parent.hasAttribute('data-eaa-repeat-group')) {
             groupSeq += 1;
             parent.setAttribute('data-eaa-repeat-group', String(groupSeq));
