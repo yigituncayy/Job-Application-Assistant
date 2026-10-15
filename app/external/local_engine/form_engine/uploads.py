@@ -2515,6 +2515,11 @@ class FileUploadMixin(FormEngineConstants):
             if field.required or not self._resume_upload_persisted_anywhere(resume.name):
                 chosen = resume
 
+        # A REQUIRED SLOT THE PROFILE HAS NO DOCUMENT FOR TAKES THE CV.
+        # Surecomp's required "Website / Portfolio" upload stopped the whole
+        # application; the CV is the applicant's portfolio of record.
+        if chosen is None and field.required and slot not in {"photo", "blocked"}:
+            chosen = Path(str(self.files.resume))
         if chosen is None:
             return None
         acceptable = self._document_in_accepted_format(chosen, field)
