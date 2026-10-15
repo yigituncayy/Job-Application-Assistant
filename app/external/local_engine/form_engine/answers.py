@@ -963,6 +963,8 @@ class AnswerSelectionMixin(FormEngineConstants):
     @staticmethod
     def _semantic_profile_kind(field: DetectedField) -> str:
         """Profile firewall, with the control's own shape as the last word."""
+        if str(field.kind or "") == "file":
+            return ""
         semantic = AnswerSelectionMixin._semantic_profile_kind_by_label(field)
         if not semantic:
             return ""
