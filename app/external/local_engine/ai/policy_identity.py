@@ -1,6 +1,8 @@
 """Deterministic identity answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+import re
+
 from .option_matching import (
     _fact,
     _match_any,
@@ -41,6 +43,13 @@ def resolve(
         # Answering it with the city alone leaves a required field looking
         # half-filled, and it is a single free-text control - there is nothing
         # else on the form that would carry the country.
+        # The whole-address box asks for the postal code too.
+        if intent == "PROFILE_STREET_ADDRESS" and value and re.search(
+            r"(?i)postal|postcode|zip|plz|postleitzahl", str(question or "")
+        ):
+            postal = str(_fact(facts, applicant, "postal_code", "zip_code") or "").strip()
+            if postal and postal not in value:
+                value = f"{value}, {postal}"
         if intent == "PROFILE_CITY" and value:
             wants_country = _contains_any(_text(question), (
                 "city, country", "city and country", "city/country",

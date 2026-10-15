@@ -111,6 +111,17 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         and not re.search(r"\b(date|datum|tarih|fecha)\b", own)
     ):
         return "PROFILE_FULL_NAME"
+    # ONE BOX THAT NAMES SEVERAL ADDRESS PARTS IS THE WHOLE ADDRESS.
+    # "Candidate Address (street + number, postal code, city, country)"
+    # (Teamtailor/Abacus) was read as the postal code and got "34000" alone.
+    parts = sum(bool(re.search(rx, own)) for rx in (
+        r"\b(street|strasse|address|adresse|direccion|indirizzo|adres)\b",
+        r"\b(postal|postcode|zip|plz|postleitzahl|codice postale|codigo postal)\b",
+        r"\b(city|stadt|ville|ciudad|citta|town)\b",
+        r"\b(country|land|pays|pais|paese)\b",
+    ))
+    if parts >= 3:
+        return "PROFILE_STREET_ADDRESS"
     # "Cap residenza" is the Italian postal code, and it is written exactly
     # that way -- no "postal", no "zip". Without it the box went to the whole
     # AI cascade for a fact the profile already holds.
