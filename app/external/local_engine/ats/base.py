@@ -621,6 +621,34 @@ class ATSAdapter(ABC):
                         continue
             return False
 
+        # ACCEPT FIRST (user, 2026-10-15): "ekrana cookie uyarısı çıkınca
+        # kabullesin". A reject choice that some CMPs hide behind a settings
+        # page left banners over the form; accepting closes every one.
+        if click_selector(accept_selectors):
+            return
+        accept_first = find_clickable(
+            self.page,
+            (
+                r"^accept all(?: cookies)?$", r"^allow all(?: cookies)?$", r"^accept(?: cookies)?$",
+                r"^allow(?: cookies)?$", r"^i accept$", r"^i agree$", r"^agree$", r"^got it$",
+                r"^alle akzeptieren$", r"^akzeptieren$", r"^zustimmen$",
+                r"^alle cookies (?:akzeptieren|zulassen|erlauben)$", r"^tout accepter$", r"^accepter$",
+                r"^j'accepte$", r"^accetta(?: tutt[io])?$", r"^aceptar(?: todo| todas)?$",
+                r"^alles accepteren$", r"^accepteren$", r"^aceitar(?: todos)?$",
+                r"^zaakceptuj(?: wszystkie)?$", r"^akceptuj(?: wszystkie)?$", r"^kabul et$", r"^t[uü]m[uü]n[uü] kabul et$",
+                r"^accepter alle(?: cookies)?$", r"^godkend alle$", r"^acceptera alla(?: cookies)?$",
+                r"^godta alle$", r"^hyv[aä]ksy kaikki$", r"^p[rř]ijmout v[sš]e$", r"^elfogad(?:om)?$",
+                r"^[oö]sszes elfogad[aá]sa$", r"^accept[aă] tot$",
+            ),
+        )
+        if accept_first is not None:
+            try:
+                safe_click(accept_first, timeout=3_000)
+                self.page.wait_for_timeout(300)
+                return
+            except Exception as _obs_exc:
+                obs.swallowed(_obs_exc, "handle_cookie_banner.accept")
+
         if click_selector(reject_selectors):
             return
 
