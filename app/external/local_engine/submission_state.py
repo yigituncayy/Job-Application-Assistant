@@ -105,6 +105,9 @@ class SubmissionSuccessDetector:
             "details of your candidacy",
             "already applied for this job",
             "you are already applied",
+            # Taleo lands on "My Jobs" after the send: "Positions to which you
+            # have applied: System Admin, Level 2" (Crane NXT went unrecognised).
+            "positions to which you have applied",
             "accusons reception de votre candidature",
             "accuse de reception de votre candidature",
             "eingang ihrer bewerbung",
