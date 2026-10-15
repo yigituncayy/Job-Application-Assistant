@@ -2325,6 +2325,14 @@
               )) {
                 if (btn.getAttribute('data-eaa-select-toggle') === '1' || !visible(btn)) continue;
                 if (btn.querySelector('input:not([type="hidden"]),textarea,select')) continue;
+                // A PHONE WIDGET'S COUNTRY BUTTON IS THE PHONE's, NOT A QUESTION.
+                // intl-tel-input v24 (Teamtailor) titles it "Turkiet" with no
+                // "+90"; claimed as a labelled popup select it became a second
+                // required "Telefon*" field read as empty, and every Teamtailor
+                // form stopped on it. The phone module sets the dial code.
+                if (btn.closest('.iti, .intl-tel-input, [class*="PhoneInput" i], [class*="phone-input" i]')
+                    || /(^|\s)iti__/.test(String(btn.className || ''))
+                    || btn.getAttribute('data-eaa-global-phone-trigger') === '1') continue;
                 // A DATE PICKER'S BUTTON IS THE DATE BOX'S HELPER. BambooHR's
                 // "Pick a date." (aria-haspopup=dialog) beside the yyyy-mm-dd box
                 // borrowed "Date Available" and became a 31-row select whose
