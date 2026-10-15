@@ -185,6 +185,17 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "utazasi hajlandosag", "disponibilitate de calatorie",
         "resa i tjansten", "reise", "matkustaa", "seyahat"
     )),
+    # "Preferowana forma zatrudnienia" (Cartrack/traffit): the contract type
+    # the applicant wants. Unclassified, a model answered it once and refused
+    # it the next time, and the required box stopped the application.
+    ("CONTRACT_TYPE_PREFERENCE", (
+        "forma zatrudnienia", "rodzaj umowy", "forma wspolpracy", "type of contract",
+        "contract type", "employment type", "type of employment", "preferred contract",
+        "vertragsart", "art der anstellung", "beschaftigungsart", "anstellungsart",
+        "type de contrat", "tipo de contrato", "tipo di contratto", "soort contract",
+        "typ smlouvy", "druh pracovniho pomeru", "szerzodes tipusa", "tipul contractului",
+        "sozlesme turu", "calisma sekli"
+    )),
     ("WEEKEND_WORK", (
         "wochenendarbeit", "am wochenende", "travail le week-end",
         "fin de semana", "nel fine settimana", "fim de semana",

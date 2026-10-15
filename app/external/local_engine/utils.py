@@ -565,6 +565,22 @@ def distinctive_tokens(value: str) -> set[str]:
     return tokens
 
 
+_IMMEDIATE_ANSWERS = {
+    "immediately", "immediate", "asap", "as soon as possible", "available immediately",
+    "immediately available", "right away", "now",
+}
+#: Rows that mean "from now on" in the languages the forms are written in.
+_IMMEDIATE_ROWS = {
+    "immediately", "immediate", "asap", "as soon as possible", "available immediately",
+    "od zaraz", "natychmiast", "od razu", "sofort", "ab sofort", "per sofort", "immediatement",
+    "des que possible", "inmediatamente", "de inmediato", "inmediato", "immediatamente", "subito",
+    "imediatamente", "imediato", "per direct", "direct", "onmiddellijk", "omgaende", "omgående",
+    "straks", "heti", "azonnal", "azonnali", "ihned", "okamzite", "okamžitě", "imediat",
+    "hemen", "derhal", "valittomasti", "välittömästi", "kohe", "nekavejoties", "iš karto", "is karto",
+    "odmah", "takoj", "веднага",
+}
+
+
 def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> str | None:
     if not options:
         return answer
@@ -606,6 +622,13 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
     if exact:
         for option in options:
             if normalize_text(option) == exact:
+                return option
+    # "IMMEDIATELY" IN THE LIST'S OWN LANGUAGE. Cartrack (traffit) offers
+    # "od zaraz / do 2 tygodni / 1 miesiac"; the English answer matched no
+    # row and a required multi-select stopped the application.
+    if exact in _IMMEDIATE_ANSWERS:
+        for option in options:
+            if normalize_text(option) in _IMMEDIATE_ROWS:
                 return option
     canonical = canonicalize_answer(raw, options)
 

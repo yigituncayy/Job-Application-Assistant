@@ -524,6 +524,15 @@ class MultiSelectMixin(FormEngineConstants):
         options = list(field.options or [])
         if not options and not is_select:
             options = list(self._discover_live_options(field) or [])
+        if not options and not is_select:
+            # A selectize box read once as an empty search box is never read
+            # again (Cartrack "Dostępność": od zaraz / do 2 tygodni ...), and
+            # "Immediately" was typed into a list that only spells it Polish.
+            try:
+                self._open_multi_select_fresh(target)
+                options = [o for o in (self._visible_dropdown_option_texts(target) or []) if str(o).strip()]
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_fill_multi_select.open_rows")
         wanted = self._split_listed_answer(wanted, options)
         chips = self._multi_select_chips(target)
 

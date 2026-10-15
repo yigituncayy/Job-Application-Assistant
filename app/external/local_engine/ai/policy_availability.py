@@ -114,6 +114,10 @@ def resolve(
                 "subito", "immediatamente", "direct", "per direct", "onmiddellijk",
                 "hemen", "derhal", "en kisa surede",
             }
+            # The same word in every list language (Cartrack "od zaraz"): the
+            # shared row table, or the model ticked all four starts.
+            from ..utils import _IMMEDIATE_ROWS
+            wanted |= {normalize_text(w) for w in _IMMEDIATE_ROWS}
             choice = next((opt for opt in options if normalize_text(opt) in wanted), None)
             if choice:
                 return {"status":"planned","intent":intent,"action":"select_option","value":choice,
