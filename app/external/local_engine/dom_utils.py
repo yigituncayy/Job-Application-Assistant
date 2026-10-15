@@ -462,6 +462,9 @@ EMAIL_MARKERS = (
     "code sent to your email", "code to your email", "emailed you a code",
     "enter the code we sent", "enter the code sent", "email with a code",
     "verification code", "check your email", "email verification",
+    # join.com magic link: "Wir haben Ihnen einen sicheren Anmeldelink gesendet".
+    "anmeldelink", "prufen sie ihren posteingang", "magic link", "sign in link",
+    "we sent you a link", "check your inbox",
     "verify your email", "dogrulama kodu", "bestatigungscode",
     "bestatigen sie ihre e mail", "e mail bestatigen",
     "verifiez votre e mail", "verifica la tua email",
@@ -479,6 +482,9 @@ TWO_FACTOR_MARKERS = (
 
 STRONG_CAPTCHA_MARKERS = (
     "verify you are human", "prove you are human", "i am not a robot",
+    # Cloudflare's interstitial (moovijob): a bot check, not a page to work.
+    "performing security verification", "verifies you are not a bot",
+    "checking if the site connection is secure", "checking your browser before accessing",
     "i'm not a robot", "complete the captcha", "security challenge",
     "drag the slider", "slide to verify", "drag the puzzle piece",
     "complete the puzzle", "move the slider", "verification puzzle",

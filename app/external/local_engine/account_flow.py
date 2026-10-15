@@ -210,6 +210,9 @@ class AccountFlowManager:
         "verification code", "check your email", "verify your email",
         "email verification", "bestatigen sie ihre e mail", "bestatigungscode",
         "verifica la tua email", "verifiez votre e mail", "verifique su correo",
+        # join.com: "Wir haben Ihnen einen sicheren Anmeldelink gesendet".
+        "anmeldelink", "prufen sie ihren posteingang", "check your inbox", "magic link",
+        "sign in link", "login link", "we sent you a link", "we ve sent you a link",
     )
 
     AUTH_FAILURE_MARKERS = (
