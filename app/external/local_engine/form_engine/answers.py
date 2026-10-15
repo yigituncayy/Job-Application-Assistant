@@ -954,7 +954,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         def device(value: str) -> bool:
             if value in cls._PHONE_TYPE_WORDS:
                 return True
-            words = set(value.split())
+            words = set(w for w in re.split(r"[^\w]+", value) if w)
             return bool(words & {"mobile", "cell", "landline", "telephone", "voip", "fax", "pager", "mobil", "festnetz"}) \
                 and len(words) <= 4
         hits = sum(1 for v in values if device(v))
