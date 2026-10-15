@@ -28,6 +28,10 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     # PROFILE_LINKEDIN_URL and handed an address to type.
     if k in {"checkbox", "radio", "checkbox_group"}:
         return ""
+    # SOMEONE ELSE'S NAME. "Name, Vorname Mitarbeiterempfehlung" (rexx/ACP)
+    # asks for the referring employee and received the applicant's own "Yigit".
+    if re.search(r"(?i)empfehl|referr|referenc|recommend|geworben|aanbevel|parrain|segnalat|recomend|polecaj|tavsiye", str(label or "")):
+        return ""
     german_name = german_profile_name_kind(label)
     if german_name:
         return "PROFILE_" + german_name.upper()
