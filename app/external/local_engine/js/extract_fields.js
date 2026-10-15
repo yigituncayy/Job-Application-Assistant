@@ -2428,9 +2428,14 @@
                       // Anschreiben / Lebenslauf / Sonstiges never became
                       // fields and a rescue put the CV in the first box. A
                       // closed panel says something or holds other controls.
-                      const shell = !clean(owner.textContent)
-                        && [...owner.querySelectorAll('input,select,textarea,button')]
-                          .every(el => ['file', 'hidden'].includes(norm(el.getAttribute('type'))));
+                      // A hidden <label hidden> holding only the input and a
+                      // caption ("Kies een bestand", deBanenSite) is the shell
+                      // too: the painted "Bestand kiezen" button opens it, and
+                      // the CV was never uploaded.
+                      const onlyFiles = [...owner.querySelectorAll('input,select,textarea,button')]
+                        .every(el => ['file', 'hidden'].includes(norm(el.getAttribute('type'))));
+                      const shell = onlyFiles && (!clean(owner.textContent)
+                        || (clean(owner.textContent).length <= 40 && owner.querySelectorAll('input[type="file"]').length === 1));
                       if (shell) continue;
                       hiddenPanel = true;
                       break;
