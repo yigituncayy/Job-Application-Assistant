@@ -30,6 +30,10 @@ NEXT_WORDS: tuple[str, ...] = (
     "weiter", "weiter zur bewerbung", "fortfahren", "nächster schritt",
     "nachster schritt", "speichern und weiter", "weiter zum nächsten schritt",
     "weiter zum nachsten schritt",
+    # DMG MORI (bewerbermanagement.net): a review screen comes before the send.
+    "überprüfen & abschicken", "uberprufen & abschicken", "überprüfen und abschicken",
+    "uberprufen und abschicken", "prüfen & absenden", "prufen & absenden",
+    "überprüfen", "uberprufen", "zur überprüfung", "zur uberprufung",
     # French
     "suivant", "suivante", "continuer", "étape suivante", "etape suivante",
     "poursuivre", "valider et continuer", "page suivante",
@@ -186,6 +190,9 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
     "join us", "submit your cv", "submit your resume",
     # German
     "jetzt bewerben", "online bewerben", "bewerben", "zur bewerbung",
+    # DMG MORI (bewerbermanagement.net) "Online-Bewerbung".
+    "online-bewerbung", "online bewerbung", "zur online-bewerbung", "zur online bewerbung",
+    "jetzt online bewerben", "bewerbung starten",
     "hier bewerben", "ich bin interessiert", "interessiert",
     # French
     "postuler", "postuler maintenant", "je postule", "poser ma candidature",
@@ -204,6 +211,10 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
     "ansok", "ansök", "ansok nu", "ansök nu", "sok", "søk", "sok stillingen",
     "søk stillingen", "ansog", "ansøg", "ansog nu", "ansøg nu",
     "hae", "hae nyt", "hae tyopaikkaa", "hae työpaikkaa",
+    # Salling Group's "Søg Job" / "Søg stillingen" (Danish), Swedish "Sök jobbet".
+    "søg job", "sog job", "søg jobbet", "sog jobbet", "søg stillingen", "sog stillingen",
+    "søg nu", "sog nu", "sök jobbet", "sok jobbet", "sök tjänsten", "sok tjansten",
+    "søk på stillingen", "sok pa stillingen",
     # Polish / Czech / Slovak / Hungarian / Romanian
     "aplikuj", "aplikuj teraz", "zaaplikuj", "reagovat", "odpovedet na inzerat",
     "jelentkezem", "jelentkezes", "jelentkezés", "aplica", "aplica acum",
@@ -241,6 +252,9 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "sign in", "log in", "login", "sign up", "register", "create account",
     "save job", "save for later", "share", "share this job", "print",
     "refer a friend", "contact us", "apply later", "später bewerben",
+    # "Pausieren" saves a draft and leaves (bewerbermanagement.net).
+    "pausieren", "bewerbung pausieren", "pause", "save draft", "save as draft",
+    "entwurf speichern", "zwischenspeichern",
     "spater bewerben", "apply with linkedin", "continue with linkedin",
     "anmelden", "einloggen", "konto erstellen",
     # The portal's own pages, outside this application. Workday's header

@@ -89,6 +89,12 @@ _SCAN_JS = (
             const hit = E.closestDeep(el, 'nav,header,footer,[role="navigation"],[class*="menu" i],[class*="nav" i]');
             if (!hit) return false;
             if (/^(BODY|HTML|MAIN)$/.test(hit.tagName)) return false;
+            // A BUTTON BAR IS NOT THE SITE'S FOOTER. DMG MORI's job posting
+            // puts "Online-Bewerbung" and "back to overview" in a sticky
+            // <footer id="bite_button_control_footer">; a site footer or
+            // header carries the site's many links.
+            const links = hit.querySelectorAll('a[href],button,[role="button"]').length;
+            if (links <= 4) return false;
             if (/^(nav|header|footer)$/i.test(hit.tagName) || hit.getAttribute('role') === 'navigation') return true;
             return /(^|[\s_-])(menu|nav|navbar|navigation|menubar|topnav|mainnav)($|[\s_-])/i.test(String(hit.className || ''))
               || /(^|[\s_-])(menu|nav)[a-z]*($|[\s])/i.test(String(hit.className || '')) && !/\d/.test(String(hit.className || ''));
