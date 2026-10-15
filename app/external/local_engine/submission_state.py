@@ -206,6 +206,50 @@ class SubmissionSuccessDetector:
             # Lithuanian
             "aciu uz paraiska",
             "paraiska pateikta",
+            # Languages the night runs met with no entry (user, 2026-10-15:
+            # "farklı dillerdeki submit sonrası açıklamaları tanıyamıyor").
+            # Croatian / Serbian / Slovenian / Bosnian
+            "hvala na prijavi", "hvala na vasoj prijavi", "prijava je poslana",
+            "prijava je uspjesno poslana", "vasa prijava je zaprimljena",
+            "prijava je zaprimljena", "prijava je uspesno poslata", "prijava je oddana",
+            "hvala za prijavo", "vasa prijava je bila uspesno oddana",
+            # Hungarian
+            "koszonjuk jelentkezeset", "koszonjuk a jelentkezest", "jelentkezeset sikeresen",
+            "jelentkezesed sikeresen", "sikeres jelentkezes", "megkaptuk jelentkezeset",
+            # Romanian
+            "va multumim pentru aplicare", "multumim pentru aplicare", "aplicarea a fost trimisa",
+            "candidatura a fost trimisa", "aplicatia ta a fost trimisa", "am primit aplicatia",
+            # Slovak / Czech
+            "dakujeme za prihlasku", "dakujeme za vas zaujem", "vasa ziadost bola odoslana",
+            "vase odpoved byla odeslana", "dekujeme za odeslani", "reakce byla odeslana",
+            # Polish
+            "dziekujemy za przeslanie aplikacji", "twoja aplikacja zostala wyslana",
+            "dziekujemy za zgloszenie", "aplikacja zostala wyslana", "zgloszenie zostalo wyslane",
+            "dziekujemy za aplikowanie",
+            # Spanish / Portuguese
+            "tu candidatura ha sido enviada", "hemos recibido tu candidatura", "gracias por tu candidatura",
+            "gracias por postularte", "inscripcion realizada", "su candidatura ha sido enviada",
+            "a sua candidatura foi submetida", "recebemos a sua candidatura", "candidatura submetida com sucesso",
+            # Italian
+            "grazie per esserti candidato", "grazie per esserti candidata", "la tua candidatura e stata inviata",
+            "candidatura inviata con successo", "abbiamo ricevuto la sua candidatura",
+            # French
+            "votre candidature a bien ete envoyee", "votre candidature a bien ete transmise",
+            "votre candidature a bien ete enregistree", "votre candidature a ete envoyee",
+            "merci d avoir postule", "merci pour votre postulation",
+            # Dutch
+            "je sollicitatie is verstuurd", "uw sollicitatie is verzonden", "je sollicitatie is ontvangen",
+            "bedankt voor het solliciteren",
+            # German
+            "ihre bewerbung wurde versendet", "erfolgreich beworben", "deine bewerbung ist bei uns eingegangen",
+            "wir haben deine bewerbung erhalten", "ihre bewerbung wurde erfolgreich versendet",
+            "bewerbung erfolgreich abgeschickt", "vielen dank fur ihr interesse und ihre bewerbung",
+            # Nordic
+            "tak for din ansoegning", "vi har modtaget din ansogning", "tack for din ansokan",
+            "vi har tagit emot din ansokan", "takk for din soknad", "vi har mottatt soknaden din",
+            # English
+            "your application has been submitted", "we have successfully received your application",
+            "your application was successfully sent", "application complete", "thanks for submitting your application",
         )
     )
 
