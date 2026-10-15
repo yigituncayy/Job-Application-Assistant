@@ -92,6 +92,14 @@ class RepeatableSectionMixin(FormEngineConstants):
         if field.kind not in STRUCTURED_KINDS:
             return False
         label = normalize_text(field.label)
+        # A LEVEL LIST LABELLED "LANGUAGE" IS THE LEVEL. CVWarehouse names both
+        # boxes of a row "Idioma"; counted as two language boxes, row 2 took
+        # record 1 again (Turco twice, English never added).
+        options = {normalize_text(option) for option in field.options or []}
+        if options and not (options & cls._LANGUAGE_ONLY_NAMES) and not (
+            options & {normalize_text(a) for a in cls._language_option_aliases("English")}
+        ) and cls._is_language_proficiency_field(field):
+            return False
         if label in {
             "language", "languages", "language name", "spoken language",
             "language spoken", "sprache", "taal",
@@ -839,7 +847,7 @@ class RepeatableSectionMixin(FormEngineConstants):
                     const lab=id?document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(id)}"]`):null;
                     const wrap=el.closest('fieldset,[role="group"],[class*="field" i],[class*="form" i],div');
                     const t=norm([lab?.innerText,el.getAttribute('aria-label'),wrap?.querySelector('label')?.innerText].filter(Boolean).join(' '));
-                    return /(^|\b)language(\b|$)|proficiency/.test(t);
+                    return /(?:language|idioma|lingua|linguistic|langue|sprache|sprachkenntnis|taal|jezyk|nyelv|limba|jazyk|kieli|sprog|sprak|yabanci dil)|(?:proficiency|nivel|niveau|livello|poziom|szint|uroven|seviye|fluen)/.test(t);
                   });
                   if(!anchors.length) return false;
                   let roots=[];
@@ -847,7 +855,10 @@ class RepeatableSectionMixin(FormEngineConstants):
                     let node=anchor.parentElement;
                     for(let depth=0;node&&depth<7;depth++,node=node.parentElement){
                       const t=norm((node.innerText||'').slice(0,2200));
-                      if(/language/.test(t)&&/proficiency/.test(t)) roots.push(node);
+                      // "Aptidões Linguísticas" (CVWarehouse): two "Idioma" selects and no level word.
+                      if(/(?:language|idioma|lingua|linguistic|langue|sprache|taal|jezyk|nyelv|limba|jazyk|kieli|sprog|sprak|yabanci dil)/.test(t)
+                         &&(/(?:proficiency|level|nivel|niveau|livello|poziom|szint|uroven|seviye|fluen)/.test(t)
+                            ||node.querySelectorAll('select,[role="combobox"]').length>=2)) roots.push(node);
                     }
                   }
                   roots=[...new Set(roots)].sort((a,b)=>a.querySelectorAll('*').length-b.querySelectorAll('*').length);
@@ -855,10 +866,10 @@ class RepeatableSectionMixin(FormEngineConstants):
                     const buttons=[...root.querySelectorAll('button,[role="button"]')].filter(visible);
                     let best=null,bestScore=-1;
                     for(const btn of buttons){
-                      const text=norm([btn.innerText,btn.getAttribute('aria-label'),btn.getAttribute('title'),btn.getAttribute('data-testid')].filter(Boolean).join(' '));
+                      const text=norm([btn.innerText,btn.getAttribute('aria-label'),btn.getAttribute('title'),btn.getAttribute('data-testid'),btn.getAttribute('data-button')].filter(Boolean).join(' '));
                       if(/remove|delete|minus|trash|close|clear/.test(text)) continue;
                       let score=0;
-                      if(/add.{0,18}language|language.{0,18}add/.test(text)) score+=30;
+                      if(/add.{0,18}language|language.{0,18}add|add-language|add new item|adicionar|anadir|agregar|hinzufugen|ajouter|aggiungi|toevoegen|dodaj|hozzaad|ekle/.test(text)) score+=30;
                       if(text==='+'||/\badd\b/.test(text)) score+=18;
                       const raw=clean(btn.innerText||btn.getAttribute('aria-label')||btn.getAttribute('title')||'');
                       if(raw==='+'||raw==='＋') score+=25;
@@ -894,6 +905,11 @@ class RepeatableSectionMixin(FormEngineConstants):
             after = len([item for item in refreshed if self._is_language_name_field(item)])
             if after > before:
                 print(f"      [COLLECTION] language row added: {before} -> {after}")
+                # The row map is cached by DOM signature; a cloned row can
+                # leave it unchanged, and every new row read as row 1 (Turco
+                # three times on CVWarehouse).
+                self._repeat_row_cache = None
+                self._last_dom_signature = None
                 self._agent_live_option_cache.clear()
                 return True
         except Exception:
