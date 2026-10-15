@@ -918,7 +918,8 @@ class ValidationMixin(FormEngineConstants):
                           // "Please select one option: *" heads a ticked group;
                           // read as a message it blocked Submit under the
                           // form's first label. Messages do not end in ":"/"*"/"?".
-                          if(/[:?*]\s*$/.test(text) || /(^|[\s_-])label/i.test(String(el.className||''))) continue;
+                          // Lever ends its required question in "✱" (U+2731).
+                          if(/[:?*✱＊]\s*$/.test(text) || /(^|[\s_-])label/i.test(String(el.className||''))) continue;
                           // A permanent "(required)" decoration is not a
                           // validation message. Personio prints
                           // "(erforderlich)" inside the LABEL of every
