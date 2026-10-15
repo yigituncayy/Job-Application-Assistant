@@ -24,6 +24,7 @@ application.
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from pathlib import Path
@@ -420,12 +421,88 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 + ", ".join(post_submit_issues[:12]),
                 code="hard_required_fields_remaining",
             )
+        # A SUBMIT STILL IN FLIGHT IS NOT A SUBMIT THAT FAILED. Recruitee,
+        # skeeled, softgarden: the button spins while an invisible CAPTCHA
+        # runs or its challenge opens after the click; the page was re-read
+        # meanwhile and Submit pressed twice more ("üçüncü kez ... ilerleme
+        # yok" on nine jobs in one night).
+        held = _hold_while_submit_in_flight(adapter, action, submit_before)
+        if held is not None:
+            return held
         # No concrete validation blocker was rendered. Re-enter once so
         # conditional fields/navigation can hydrate, but do not blindly
         # click Submit in a tight loop.
         return restart('gönderim sonrası sayfa yeniden okunacak')
 
     return carry_on()
+
+
+_BUSY_JS = r"""el => {
+  const t = String(el.innerText || el.value || '').trim();
+  const cls = String(el.className || '') + ' ' + String(el.parentElement && el.parentElement.className || '');
+  return Boolean(el.disabled || el.getAttribute('aria-busy') === 'true' || el.getAttribute('aria-disabled') === 'true'
+    || /\b(loading|spinner|busy|is-submitting|submitting|pending)\b/i.test(cls)
+    || el.querySelector('[class*="spinner" i],[class*="loading" i],[role="progressbar"],svg animate,svg animateTransform')
+    || (t && !/[\p{L}\p{N}]/u.test(t)));
+}"""
+
+
+def _visible_captcha_challenge(page) -> str:
+    """A CAPTCHA challenge frame that is open on screen right now."""
+    for frame in list(getattr(page, "frames", []) or []):
+        url = str(getattr(frame, "url", "") or "")
+        if not re.search(r"recaptcha/(?:api2|enterprise)/bframe|hcaptcha\.com/.*frame=challenge|challenges\.cloudflare\.com|/captcha", url, re.I):
+            continue
+        try:
+            box = frame.frame_element().bounding_box()
+        except Exception:  # noqa: BLE001
+            box = None
+        if box and box.get("width", 0) > 120 and box.get("height", 0) > 120:
+            return url[:120]
+    return ""
+
+
+def _hold_while_submit_in_flight(adapter: Any, action: Any, submit_before: Any):
+    """Wait out a submit that is still working; a challenge goes to the person."""
+    deadline = time.monotonic() + 45.0
+    waited = False
+    while time.monotonic() < deadline:
+        challenge = _visible_captcha_challenge(adapter.page)
+        if challenge:
+            obs.event("apply.captcha_after_submit", frame=challenge)
+            print("      [SUBMIT] gönderimden sonra CAPTCHA açıldı; tekrar basılmıyor")
+            raise ManualCheckpoint(
+                "Gönderimden sonra CAPTCHA açıldı; çözüp gönder.",
+                code="captcha", recoverable=False,
+            )
+        try:
+            busy = bool(action.count()) and bool(action.evaluate(_BUSY_JS))
+        except Exception:  # noqa: BLE001
+            busy = False
+        if not busy:
+            break
+        if not waited:
+            print("      [SUBMIT] gönderim düğmesi hâlâ çalışıyor; sonuç bekleniyor (tekrar basılmıyor)")
+            obs.event("apply.submit_in_flight")
+            waited = True
+        adapter.page.wait_for_timeout(1500)
+        evidence = adapter.success_evidence(before=submit_before, submitted=True)
+        if evidence.confirmed:
+            return SubmissionResult(
+                "SUBMITTED",
+                "Başvuru gönderildi (düğme işini bitirince doğrulandı).",
+                confirmation=evidence.confirmation,
+                metadata={"success_score": evidence.score, "success_reasons": evidence.reasons},
+            )
+    if waited:
+        # Still spinning after 45 s, or it stopped with no answer: pressing
+        # again risks a second application. Unknown is checked by hand.
+        return SubmissionResult(
+            "UNCONFIRMED",
+            "Gönderim düğmesi uzun süre çalıştı; sonuç belirsiz, tekrar basılmadı.",
+            metadata={"success_reasons": ["submit_in_flight"]},
+        )
+    return None
 
 
 _ERROR_DIALOG_RX = (
