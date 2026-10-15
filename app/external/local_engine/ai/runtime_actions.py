@@ -408,8 +408,24 @@ class FieldActionMixin:
         # answered every free-text box in one plain sentence.
         from .cascade import PROFESSIONAL_TEXT_CASCADE_ROLES
 
-        cascade_roles = PROFESSIONAL_TEXT_CASCADE_ROLES if prose_brief else TEXT_CASCADE_ROLES
+        cascade_roles = list(PROFESSIONAL_TEXT_CASCADE_ROLES if prose_brief else TEXT_CASCADE_ROLES)
+        # A PER-MINUTE LIMIT IS A PAUSE, NOT AN OUTAGE. Groq's free tier is
+        # 8000 tokens a minute and a field packet is ~5000: the second field
+        # in a minute got "retry_after=16s" and the cascade walked to NVIDIA
+        # (10 s) and Gemini (20 s timeouts). A fast route with a short wait is
+        # put at the end of the line and tried once more after its wait.
+        short_waits: dict[str, float] = {}
+        requeued: set[str] = set()
+        retry_now: set[str] = set()
         for role in cascade_roles:
+            if role in short_waits:
+                retry_now.add(role)
+                pause = short_waits.pop(role) - time.monotonic()
+                if pause > 0:
+                    if time.monotonic() + pause > cascade_deadline:
+                        continue
+                    self.log(f"[FORM-AGENT] {role} dakikalık limit; {pause:.0f} sn beklenip yeniden deneniyor")
+                    time.sleep(pause)
             route = str(self.config.routing.get(role, role) or "").strip()
             if not route:
                 continue
@@ -423,8 +439,9 @@ class FieldActionMixin:
             if "replace_me" in str(getattr(model, "base_url", "") or "").casefold():
                 continue
             identity = provider_identity(model)
-            if identity in attempted_providers:
+            if identity in attempted_providers and role not in retry_now:
                 continue
+            retry_now.discard(role)
             attempted_providers.add(identity)
             if time.monotonic() >= cascade_deadline:
                 self.log(
@@ -752,6 +769,15 @@ class FieldActionMixin:
                     getattr(exc, "retry_after_seconds", 0.0) or 0.0
                 )
                 retry_note = f" retry_after={retry_after:.1f}s" if retry_after else ""
+                if (
+                    str(getattr(exc, "category", "")) == "rate_limited"
+                    and 0 < retry_after <= 15
+                    and role not in requeued
+                    and not bool(getattr(exc, "from_cooldown", False))
+                ):
+                    requeued.add(role)
+                    short_waits[role] = time.monotonic() + retry_after + 0.5
+                    cascade_roles.append(role)
                 if role == "compound":
                     self.log(
                         "[AI-COMPOUND] phase=failure "
