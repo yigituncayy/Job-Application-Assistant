@@ -793,6 +793,10 @@ _DOLLAR_CURRENCIES: frozenset[str] = frozenset({
 })
 
 
+#: ISO codes that are also ordinary words ("try", "all", "top", "mad"...).
+_WORDLIKE_CODES = frozenset({"try", "all", "cop", "mad", "top", "bob", "pen", "gel", "dop", "sos", "bam", "lei", "cup", "kes", "mur"})
+
+
 def currency_in_question(text: str, *, local_currency: str = "") -> str:
     """The currency a question explicitly asks for, or "" when it names none.
 
@@ -816,6 +820,13 @@ def currency_in_question(text: str, *, local_currency: str = "") -> str:
                 hit = marker in raw
             else:
                 hit = re.search(rf"(?:^|\s){re.escape(marker)}(?:$|\s)", probe) is not None
+                # A CODE THAT IS ALSO A WORD COUNTS ONLY AS A CODE. "Please
+                # try to ..." beside Cantor Fitzgerald's (New York) salary box
+                # read as Turkish lira: 2,750,000 TRY went to a US employer.
+                if hit and marker in _WORDLIKE_CODES and not re.search(
+                    rf"(?<![A-Za-z]){re.escape(marker.upper())}(?![A-Za-z])", str(text or "")
+                ):
+                    hit = False
             if hit and len(marker) > len(best_marker):
                 best_code, best_marker = code, marker
     if best_code:
@@ -829,6 +840,9 @@ def currency_in_question(text: str, *, local_currency: str = "") -> str:
     # known list so an ordinary three-letter word cannot be mistaken for one.
     for token in re.findall(r"\b[A-Za-z]{3}\b", str(text or "")):
         code = token.upper()
+        # A bare code is written in capitals; "try", "all", "top" are words.
+        if token != code and code.casefold() in _WORDLIKE_CODES:
+            continue
         # "All fields are required" is not Albanian lek. A broad ATS helper
         # context otherwise converts Germany's 44,000 EUR into 4,400,000 ALL.
         if code == "ALL" and not re.search(
@@ -908,7 +922,11 @@ def advert_pay_country(location: str, page_text: str, *, role: str = "") -> str:
         if len(found) > len(listed):
             listed = found
     home = country_of(location)
-    if len(listed) < 2 or (home and home not in listed):
+    # THE APPLICANT'S OWN SEARCH LOCATION DECIDES (user, 2026-10-15). Power
+    # Digital's "Spain (Remote)" lists twelve hiring countries; the richest,
+    # Canada, priced the Spanish role at 80000. A known home country is the
+    # salary country; the best-paid listed one only stands in when none is.
+    if home or len(listed) < 2:
         return ""
 
     def in_eur(country: str) -> int:
