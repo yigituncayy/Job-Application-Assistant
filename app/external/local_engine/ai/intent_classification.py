@@ -228,6 +228,13 @@ def _classify_intent(
     own = _text(label)
     text = _text(label, context)
 
+    # TIME LIVED OUTSIDE A COUNTRY IS A RECORD, AND HIS IS ALL OF IT. Canadian
+    # Nuclear Labs asked "Have you resided outside Canada for six months or
+    # more in the last five years?" and the model answered No for an
+    # applicant who has always lived in Türkiye.
+    if re.search(r"\b(resided|reside|lived|living|live|residence|stayed)\b.{0,30}\boutside( of)?\b", own):
+        return "RESIDED_OUTSIDE"
+
     # A SIGNED DATE BOX FIRST. Astreya's NDA ends "please include these items:
     # Signature: Candidate Name: Date:"; the box labelled "Date:" took the
     # agreement's consent meaning and was answered "No".

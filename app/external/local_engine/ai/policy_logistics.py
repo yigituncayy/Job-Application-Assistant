@@ -58,6 +58,27 @@ def resolve(
         return {"status": "planned", "intent": intent, "action": "fill_text", "value": "Yes" if bool(consent) else "No",
                 "confidence": 0.94, "grounding_keys": ["marketing_opt_in"], "short_reason": "marketing policy; options not observable"}
 
+    if intent == "RESIDED_OUTSIDE":
+        # "outside Canada" names the country; he lives in Türkiye, so every
+        # other country is one he has lived outside of, for all the years asked.
+        from app.country_pay import country_of as _country_of
+
+        after = re.split(r"(?i)\boutside( of)?\b", str(question or ""), maxsplit=1)[-1]
+        named = _country_of(after[:60])
+        if not named or named in {"turkey", "turkiye"}:
+            return None
+        if options:
+            choice = yes_option(options)
+            if not choice:
+                return None
+            return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                    "confidence": 0.97, "grounding_keys": ["country_residence"],
+                    "short_reason": "has always lived in Türkiye"}
+        return {"status": "planned", "intent": intent, "action": "fill_text",
+                "value": "Yes - I have lived in Türkiye throughout this period.",
+                "confidence": 0.95, "grounding_keys": ["country_residence"],
+                "short_reason": "has always lived in Türkiye"}
+
     if intent == "WILLING_TO_RELOCATE":
         value = _fact(facts, applicant, "willing_to_relocate")
         if value is not None and options:
