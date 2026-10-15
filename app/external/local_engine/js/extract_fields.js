@@ -1990,6 +1990,13 @@
                     )
                   );
                 if (stepperPair) continue;
+                // A WIZARD'S STEP LIST IS NOT A QUESTION. LHH lists "Carica il
+                // tuo Curriculum / Aggiungi i tuoi dati personali / ..." as
+                // job-apply-steps-nav-button-* under "Hai già un account LHH?";
+                // read as a radio question it blocked Continua forever.
+                if (controls.every(control => /(^|[-_\s])steps?([-_\s]|$)|stepper|wizard/i.test(
+                  `${control.getAttribute('data-testid') || ''} ${control.id || ''} ${control.getAttribute('data-step') !== null ? 'step' : ''}`
+                ))) continue;
                 const stateful = controls.some(control =>
                   control.hasAttribute('aria-pressed')
                   || control.hasAttribute('aria-checked')
