@@ -732,8 +732,12 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
         # Allow a prefix/substring relationship ("Istanbul" vs "Istanbulkart"),
         # which is a real near-miss rather than an unrelated entry.
         normalized_option = normalize_text(option)
+        # From the START of a word only: "voluntary" sits inside
+        # "involuntary", and a fuzzy score then chose "Involuntary
+        # termination" as the applicant's reason for leaving a job.
         return any(
-            token in normalized_option or normalized_option in token
+            re.search(r"(?<![^\W\d_])" + re.escape(token), normalized_option)
+            or normalized_option in token
             for token in wanted_tokens
         )
 

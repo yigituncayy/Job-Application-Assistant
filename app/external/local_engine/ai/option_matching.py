@@ -65,7 +65,11 @@ def _match_any(options: list[str], candidates: Iterable[str]) -> str | None:
                 return original
             # Never let tiny tokens such as "No" match the "No" prefix of
             # "Not disclosed". Containment is only safe for substantive labels.
-            if len(n) >= 4 and len(opt_n) >= 4 and (n in opt_n or opt_n in n):
+            # Word-start containment: "voluntary" is not in "involuntary".
+            if len(n) >= 4 and len(opt_n) >= 4 and (
+                re.search(r"(?<![^\W\d_])" + re.escape(n), opt_n)
+                or re.search(r"(?<![^\W\d_])" + re.escape(opt_n), n)
+            ):
                 if not compatible(n, opt_n):
                     continue
                 return original
