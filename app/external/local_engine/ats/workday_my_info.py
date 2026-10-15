@@ -251,8 +251,17 @@ def press_next(page: Page, committed: dict[str, str]) -> bool:
         if not button.count() or not button.is_enabled(timeout=800):
             return False
         button.click(timeout=6_000)
-        page.wait_for_timeout(1_800)
-        moved = not page.locator(SIGNATURE).first.count()
+        # Jabil took longer than 1.8 s: "sayfa değişmedi" was reported, the
+        # step DID move, and the shared pass answered My Experience instead of
+        # its module (Turkish became Ukrainian). Wait for the page to say.
+        moved = False
+        for _ in range(20):
+            page.wait_for_timeout(500)
+            if not page.locator(SIGNATURE).first.count():
+                moved = True
+                break
+            if page.locator(ERROR_MESSAGE).first.count():
+                break
         obs.event(
             "workday.next_pressed" if moved else "workday.next_did_not_move",
             level="INFO" if moved else "WARNING",
