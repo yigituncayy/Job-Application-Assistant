@@ -1902,7 +1902,8 @@ class PhoneNumberMixin(FormEngineConstants):
                   pattern: node.getAttribute('pattern') || '',
                   maxLength: Number(node.maxLength || 0),
                   minLength: Number(node.minLength || 0),
-                  value: node.value || ''
+                  value: node.value || '',
+                  autocomplete: (node.getAttribute('autocomplete') || '').toLowerCase()
                 })
                 """
             ) or {}
@@ -1965,7 +1966,16 @@ class PhoneNumberMixin(FormEngineConstants):
             # above was a whole number, not a bare code.
             or bool(re.fullmatch(r"\+\s*\d{1,4}", str(state.get("value") or "").strip()))
         )
-        if wants_international:
+        # THE BOX SAYS NATIONAL. OpenText (Phenom) marks Primary Phone
+        # autocomplete="tel-national" and refused "+905301234566" with
+        # "Please enter in a valid format" until the job was dropped.
+        national_box = str(state.get("autocomplete") or "") == "tel-national"
+        if national_box and not (
+            str(state.get("placeholder") or "").strip().startswith("+")
+            or pattern.lstrip("^").startswith(("+", r"\+"))
+        ):
+            ordered = [local, local_zero, international_digits]
+        elif wants_international:
             ordered = [international, international_digits, local_zero]
         elif split:
             ordered = (
