@@ -263,7 +263,22 @@
    * the page would report zero forward actions while showing one. */
   NS.actionText = (el) => {
     if (!el) return '';
-    const sources = [el.innerText, el.value];
+    /* A STATE MESSAGE PAINTED AT OPACITY 0 IS NOT THE CAPTION. HR4
+     * (CanadaOne) keeps "Success!" / "Error!" inside its POST button at
+     * opacity 0; innerText read "POST SUCCESS! ERROR!" and no vocabulary knew
+     * the button. Drop transparent children before reading. */
+    let own = el.innerText;
+    try {
+      const faded = [...el.querySelectorAll('*')].filter(n => getComputedStyle(n).opacity === '0' && (n.textContent || '').trim());
+      if (faded.length) {
+        const clone = el.cloneNode(true);
+        const all = [...el.querySelectorAll('*')];
+        const cloneAll = [...clone.querySelectorAll('*')];
+        faded.forEach(n => { const i = all.indexOf(n); if (i >= 0 && cloneAll[i]) cloneAll[i].textContent = ''; });
+        own = clone.textContent;
+      }
+    } catch (_) {}
+    const sources = [own, el.value];
     if (el.getAttribute) {
       sources.push(el.getAttribute('aria-label'), el.getAttribute('title'));
     }

@@ -452,6 +452,9 @@
                 const text = clean(value);
                 if (!text) return '';
                 if (/^(required|verplicht|erforderlich|obligatoire|obbligatorio|obrigatorio|requerido|wymagane|\*)$/i.test(text)) return '';
+                // A widget's type is not its question: HR4 labels every list
+                // aria-label="custom selector"; Province read as that name.
+                if (/^(custom selector|custom select|dropdown|select|selector|combobox|select an option|please select\.*)$/i.test(text)) return '';
                 // A link's call to action names nothing (jobposting.pro: the motivation
                 // box took "click here!" from the privacy line beside it).
                 if (/^(click here|here|read more|more info|cliquez ici|ici|hier klicken|klicken sie hier|haga clic aqu[ií]|clicca qui)[!.]?$/i.test(text)) return '';
@@ -594,7 +597,10 @@
               const listboxTriggerRows = new Map();
               const listRowsFor = node => {
                 if (listboxTriggerRows.has(node)) return listboxTriggerRows.get(node);
-                if (node?.tagName !== 'INPUT' || !node.readOnly) return [];
+                // HR4 (CanadaOne) does not mark its box readonly but gives it
+                // data-value like its .opt[data-value] rows: the same select.
+                // Read as text it took "Istanbul", the form refused to post.
+                if (node?.tagName !== 'INPUT' || !(node.readOnly || node.hasAttribute('data-value'))) return [];
                 let root = node.parentElement;
                 for (let depth = 0; root && depth < 5; depth += 1, root = root.parentElement) {
                   // The widget's own filter box is part of the list, not a
@@ -948,7 +954,7 @@
                 // containing the other, which keeps the visible "Email*" over
                 // the bare "Email" and with it the required asterisk.
                 const ownName = clean(node.getAttribute('aria-label'));
-                const genericName = /^(input|text|field|value|search|select|choose|option|combobox|listbox|dropdown|picker)$/i;
+                const genericName = /^(input|text|field|value|search|select|choose|option|combobox|listbox|dropdown|picker|custom selector|custom select|selector)$/i;
                 const ownIsSpecific = ownName.length >= 3 && !genericName.test(ownName);
                 const agreesWithOwn = text => {
                   if (!ownIsSpecific) return true;
@@ -1484,6 +1490,17 @@
                   || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(_rawValue);
                 const _displayText = clean(node?.innerText || node?.textContent || '');
                 const _preferDisplay = (_tagName === 'button' || _opaque) && _displayText;
+                // A row-list box (HR4 .cust-sel-input) holds its choice in
+                // data-value; text typed into it is not a choice. Its empty
+                // data-value read past to the typed "Istanbul" as answered.
+                const _ownRows = (_tagName === 'input' && node.hasAttribute?.('data-value') && !node.readOnly)
+                  ? (listRowsFor(node) || []) : [];
+                if (_ownRows.length) {
+                  const code = clean(node.getAttribute('data-value'));
+                  if (!code) return '';
+                  const row = _ownRows.find(r => clean(r.getAttribute('data-value')) === code);
+                  return row ? rowText(row) : code;
+                }
                 const direct = clean(
                   node?.getAttribute?.('aria-valuetext')
                   || node?.getAttribute?.('data-value')
