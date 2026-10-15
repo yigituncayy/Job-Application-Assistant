@@ -101,6 +101,16 @@ def resolve(
         # a Budapest role; the old rule took one county (Szabolcs) and could
         # have ticked all twenty. The site of this job, and a willingness to
         # move, is what the applicant prefers.
+        # A PLURAL QUESTION TAKES EVERY SITE (user, 2026-10-15): Revolut's
+        # "Preferred work locations" multi-select got only "Madrid".
+        every_site = plural_location_value(question, options, kind)
+        if every_site:
+            return {
+                "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
+                "action": "select_option", "value": every_site,
+                "confidence": 0.99, "grounding_keys": ["preferences.locations"],
+                "short_reason": "plural location question; accept every offered site",
+            }
         job_location = job.get("location", "") if isinstance(job, dict) else getattr(job, "location", "")
         job_city = normalize_text(str(job_location or "").split(",")[0])
         job_city = job_city.split("(")[0].strip()

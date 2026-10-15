@@ -1245,9 +1245,32 @@ class RepeatableSectionMixin(FormEngineConstants):
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "handle_structured_history.answered_schools")
                 answered_schools = 0
-            if (
-                known_schools and all(name and (name in body or name in typed_values) for name in known_schools)
-            ) or self._repeat_rows_shown("education") >= len(education_rows) or answered_schools >= len(education_rows):
+            # THE SECTION'S OWN BOX DECIDES. Revolut asks "the university you
+            # graduated from" as a screening question AND has an empty
+            # "Education  + Add" section; the answered question counted as the
+            # education row and Add was never pressed. When the section's Add
+            # is on the page, only the text inside that section counts.
+            section_text = ""
+            try:
+                self._scope = self._select_scope()
+                if self._mark_section_add_button("education"):
+                    section_text = normalize_text(str(self._scope.locator(
+                        '[data-eaa-repeat-add="education"]'
+                    ).first.evaluate(
+                        "el => { let n = el.parentElement; for (let i = 0; n && i < 4; i++, n = n.parentElement) {"
+                        " if ((n.innerText || '').length > 60) return n.innerText; } return el.parentElement ? el.parentElement.innerText : ''; }"
+                    ) or ""))
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "handle_structured_history.education_section")
+                section_text = ""
+            if section_text:
+                in_section = all(name and name in section_text for name in known_schools)
+                skip_education = in_section or self._repeat_rows_shown("education") >= len(education_rows)
+            else:
+                skip_education = (
+                    known_schools and all(name and (name in body or name in typed_values) for name in known_schools)
+                ) or self._repeat_rows_shown("education") >= len(education_rows) or answered_schools >= len(education_rows)
+            if skip_education:
                 self._repeatable_expand_attempts["education"] = education_limit
             else:
                 try:

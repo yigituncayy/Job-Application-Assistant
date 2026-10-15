@@ -773,7 +773,11 @@ class FieldStateMixin(FormEngineConstants):
         """Authoritative fast verification immediately after a fill operation."""
         if field.kind == "file":
             return self._file_evidence_present(field, expected)
-        if field.kind in {"select", "combobox"} and getattr(field, "multiple", False):
+        if field.kind in {"select", "combobox"} and (
+            getattr(field, "multiple", False) or "||" in str(expected or "")
+        ):
+            # "A||B" is several answers whatever the markup says (Revolut's
+            # button-input locations picker is not flagged multiple).
             return self._multi_select_matches(field, expected)
         if field.kind in {"select", "combobox", "text"} and self._chip_input_holds(field, expected):
             return True
