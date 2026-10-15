@@ -120,6 +120,23 @@ class ChoiceWriterMixin(FormEngineConstants):
                         return
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_fill_checkbox.labelledby")
+        # A sticky footer can sit over the box (Workday's Back/Next bar over
+        # "I have read and consent"): the forced click lands on the bar. Bring
+        # the box to the middle of the viewport when something else is on top.
+        try:
+            target.evaluate(
+                """el => {
+                  const r = el.getBoundingClientRect();
+                  const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                  const label = (el.id && document.querySelector(
+                    `label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`)) || el.closest('label');
+                  const mine = top && (top === el || el.contains(top) || top.contains(el)
+                    || (label && label.contains(top)) || el.parentElement?.contains(top));
+                  if (!mine) el.scrollIntoView({block: 'center', inline: 'nearest'});
+                }"""
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_fill_checkbox.unocclude")
         try:
             target.click(force=True)
             return
