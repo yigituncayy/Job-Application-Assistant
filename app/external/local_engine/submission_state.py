@@ -225,7 +225,7 @@ class SubmissionSuccessDetector:
             "candidatura a fost trimisa", "aplicatia ta a fost trimisa", "am primit aplicatia",
             # Slovak / Czech
             "dakujeme za prihlasku", "dakujeme za vas zaujem", "vasa ziadost bola odoslana",
-            "vase odpoved byla odeslana", "dekujeme za odeslani", "reakce byla odeslana",
+            "vase odpoved byla odeslana", "dekujeme za odeslani", "reakce byla odeslana", "formular byl uspesne odeslan", "formular byl odeslan",
             # Polish
             "dziekujemy za przeslanie aplikacji", "twoja aplikacja zostala wyslana",
             "dziekujemy za zgloszenie", "aplikacja zostala wyslana", "zgloszenie zostalo wyslane",

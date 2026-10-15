@@ -2776,11 +2776,12 @@
                 // word "Immediately", the picker discarded it, and a required
                 // field stopped the run. Its own class and its wrapper say
                 // date, and typing an ISO date into it works.
-                const datePickerRx = /(^|[\s_-])(date|datepicker|date-?picker|date-?box|calendar)([\s_-]|$)|react-datepicker|flatpickr|air-datepicker|\bdatepicker\b/i;
+                const datePickerRx = /(^|[\s_-])(date|datepicker|date-?picker|date-?box|calendar)([\s_-]|$)|react-datepicker|flatpickr|air-datepicker|\bdatepicker\b|hasdatepicker/i;  // jQuery UI marks its input hasDatepicker (Notino)
                 const datePlaceholderRx = /(^|\b)(pick (a )?date|select (a )?date|choose (a )?date|tarih se[cç]|datum (aus)?w[aä]hlen|s[eé]lectionner une date|seleccionar fecha|scegli una data|dd\s*[.\/-]\s*mm\s*[.\/-]\s*yyyy|mm\s*[.\/-]\s*dd\s*[.\/-]\s*yyyy|yyyy\s*[.\/-]\s*mm\s*[.\/-]\s*dd)(\b|$)/i;
                 const looksLikeDateWidget = (() => {
                   if (node.tagName !== 'INPUT') return false;
                   if (datePlaceholderRx.test(clean(node.getAttribute('placeholder')))) return true;
+                  if (/^date$/i.test(node.getAttribute('data-cf') || node.getAttribute('data-type') || '')) return true;
                   const classes = [
                     node.getAttribute('class'),
                     node.parentElement?.getAttribute?.('class'),

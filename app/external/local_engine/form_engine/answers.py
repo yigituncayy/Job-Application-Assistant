@@ -619,6 +619,17 @@ class AnswerSelectionMixin(FormEngineConstants):
                 "only contain", "invalid number", "numero de telefono", "teléfono"
             )):
                 return False
+            # THE ENGINE'S OWN LOCAL NUMBER IS ITS ANSWER. It writes a bare
+            # national number only after it placed the dial beside it; the
+            # neighbour check could not see Notino's select2 "TR (+90)" and the
+            # filled phone blocked Submit as unanswered.
+            if (
+                expected_answer
+                and not str(expected_answer).lstrip().startswith("+")
+                and self._phone_digits(current) == self._phone_digits(str(expected_answer))
+                and bool(field.valid)
+            ):
+                return True
             if expected_answer:
                 allow_local = False
                 try:
