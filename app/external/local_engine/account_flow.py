@@ -121,7 +121,7 @@ class AccountFlowManager:
         r"\bnot an? (?:user|member|registered)\b", r"\bcreate here\b",
         r"\bdon'?t have an account\b", r"\bno account yet\b", r"\bnoch kein (?:konto|account|profil)\b",
         # Nordic
-        r"\bopret\b.{0,24}\b(?:profil|bruger|konto)", r"\bskapa\b.{0,24}\b(?:konto|profil)",
+        r"\bopret\b.{0,24}\b(?:profil|bruger|konto)", r"\bny bruger\b", r"\btilmeld dig\b", r"\bregistrer dig\b", r"\bskapa\b.{0,24}\b(?:konto|profil)",
         r"\bopprett\b.{0,24}\b(?:profil|bruker|konto)", r"\bluo\b.{0,24}\b(?:tili|profiili)",
         # German
         r"konto\b.{0,24}\berstellen", r"erstellen\b.{0,24}\bkonto",
@@ -226,6 +226,8 @@ class AccountFlowManager:
         "wrong email address or password", "wrong email or password",
         "account might be locked", "incorrect email address or password",
         "falsche e mail adresse oder", "e mail adresse oder passwort",
+        # SCR (Danish): "Ugyldigt logonforsøg." -- no account yet.
+        "ugyldigt logonforsog", "ugyldigt logonforsøg", "forkert adgangskode",
     )
 
     ACCOUNT_EXISTS_MARKERS = (
