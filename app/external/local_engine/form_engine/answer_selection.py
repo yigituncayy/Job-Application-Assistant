@@ -827,7 +827,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         # "URL pessoal" stopped as "profile fact missing"; the applicant's
         # public page is his LinkedIn.
         if not profile_answer and protected_semantic in {"website", "social_profile"} and field.required:
-            profile_answer = str((engine.profile_data or {}).get("linkedin_url") or "").strip() or None
+            profile_answer = str((dict(getattr(engine.answer_engine.profile, "personal", {}) or {})).get("linkedin_url") or "").strip() or None
         # A VOLUNTARY SURVEY IS NOT VOLUNTEERED INTO. Greenhouse's optional
         # "What is your gender identity?" sits under "Demographic Survey";
         # answering it from the profile turned the site's "I consent to ...
