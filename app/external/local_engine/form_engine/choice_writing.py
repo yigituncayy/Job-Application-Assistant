@@ -139,6 +139,16 @@ class ChoiceWriterMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_fill_checkbox.unocclude")
         try:
             target.click(force=True)
+            # A wrapper painted over the box takes a forced click (Formie's
+            # .fui-checkbox div on Royal A-ware's privacy box): nothing
+            # toggled. The input's own click() is what the box listens to.
+            try:
+                self.page.wait_for_timeout(120)
+                if target.evaluate("el => el.matches('input[type=\"checkbox\"]')") and target.is_checked() != yes:
+                    target.evaluate("el => el.click()")
+                    self.page.wait_for_timeout(120)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_fill_checkbox.own_click")
             return
         except Exception as click_error:
             # A checkbox the page never means the applicant to click.  Ashby
