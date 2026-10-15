@@ -203,7 +203,9 @@ def resolve(
         foreign_licence = re.search(
             r"(?i)\b(canad\w*|ontario|british columbia|alberta|quebec|qu[eé]bec|manitoba|saskatchewan|nova scotia|"
             r"new brunswick|provincial|u\.?s\.?|american|state[- ]issued|uk|british|dvla)\b.{0,40}\b(driv|licen[cs]e|permit)"
-            r"|\bclass\s*(5|g|g2|d)\b|\bg2?\s+licen[cs]e\b",
+            r"|\bclass\s*(5|g|g2|d)\b|\bg2?\s+licen[cs]e\b"
+            # "a drivers license for the country in which you are applying"
+            r"|licen[cs]e\b.{0,40}\b(country|province|state)\b.{0,25}\b(apply|applying|position|job|role|located)",
             str(question or ""),
         )
         if value is not None and foreign_licence:
