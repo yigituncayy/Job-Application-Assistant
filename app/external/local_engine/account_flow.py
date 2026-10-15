@@ -1086,6 +1086,9 @@ class AccountFlowManager:
                     if(marketing.test(text)&&!future.test(text)) want=false;
                     if(future.test(text)) want=true;
                     if(required&&legal.test(text)&&!(want===false&&!box.required)) want=true;  // a newsletter that mentions personal data is still a newsletter
+                    // A bare "I Agree" names its consent in its own id (Workday
+                    // createAccountCheckbox, Accenture): the account consent.
+                    if(want===null&&required&&/create.?account|accept.?terms|terms.?(and|&).?conditions|privacy/i.test(`${box.id||''} ${box.name||''} ${box.getAttribute?.('data-automation-id')||''}`)) want=true;
                     if(want===null||stateOf(box)===want) continue;
                     const before=stateOf(box);
                     try{box.click();}catch(_){}
