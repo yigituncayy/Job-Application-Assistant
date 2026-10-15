@@ -226,6 +226,21 @@
                   applicationScore = score;
                 }
               }
+              // THE FORM'S TAIL BELONGS TO THE APPLICATION. rexx (ACP) wins with
+              // div#application_elements; the required "Ich akzeptiere die
+              // elektronische Speicherung meiner Daten" box and Senden sit
+              // after it in the same <form>, were never extracted, and every
+              // Senden was refused. A few controls outside the chosen root but
+              // inside its own form (no password) widen the root to the form.
+              if (applicationRoot && applicationRoot.tagName !== 'FORM') {
+                const form = applicationRoot.closest('form');
+                if (form && form !== applicationRoot && !form.querySelector('input[type="password"]')) {
+                  const outside = [...form.querySelectorAll(controlSelector)]
+                    .filter(node => rawVisible(node) || node.matches('input[type="checkbox"],input[type="radio"]'))
+                    .filter(node => !applicationRoot.contains(node));
+                  if (outside.length && outside.length <= 8) applicationRoot = form;
+                }
+              }
               if (applicationRoot) applicationRoot.setAttribute('data-eaa-application-root', '1');
               const excludedRegion = node => {
                 if (!node) return true;
