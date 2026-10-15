@@ -346,6 +346,29 @@ def select_dial_code(page: Page, selector: str, dial: str, names) -> str:
     return ""
 
 
+_SOURCE_ROW_RANK = (
+    re.compile(r"\b(?:jobs?|posting|job ad|advert|career)\b"),
+    re.compile(r"\b(?:corporate|company|official) page\b"),
+)
+
+
+def _best_containing(rows: list[str]) -> str:
+    """One row that says the word; several are ranked, not refused.
+
+    Apex's search for "LinkedIn" leaves "LinkedIn corporate page" and "Saw on
+    personal LinkedIn feed" -- no plain "LinkedIn". The job was found through
+    LinkedIn's job listings, so a row naming jobs/posting wins, then the
+    company page, then the first row.
+    """
+    if len(rows) <= 1:
+        return rows[0] if rows else ""
+    for rank in _SOURCE_ROW_RANK:
+        hits = [row for row in rows if rank.search(row)]
+        if hits:
+            return hits[0]
+    return rows[0]
+
+
 def search_prompt_for(page: Page, selector: str, term: str) -> str:
     """Type ``term``, press Enter, and return the chip Workday commits, or "".
 
@@ -385,7 +408,7 @@ def search_prompt_for(page: Page, selector: str, term: str) -> str:
         rows = [_norm(row).split(":")[-1].strip() for row in _rows(page)]
         exact = [row for row in rows if row == wanted]
         containing = [row for row in rows if wanted in row]
-        pick = exact[0] if exact else (containing[0] if len(set(containing)) == 1 else "")
+        pick = exact[0] if exact else _best_containing(list(dict.fromkeys(containing)))
         if pick and _click_row(page, pick):
             page.wait_for_timeout(250)
             if wanted in _norm(chip()):
