@@ -2375,6 +2375,20 @@ class AccountFlowManager:
                 return True
 
         # STEP 2 - NO ACCOUNT HERE, SO MAKE ONE.
+        # ONE NEW ACCOUNT PER SITE PER JOB. Swift (Workday) was "created" five
+        # times in a row: the sign-in never took (unverified, or an older
+        # password), so every pass registered again. A second creation on the
+        # same host is a wall, not progress.
+        _host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        _created = getattr(self, "_created_hosts", None)
+        if not isinstance(_created, set):
+            _created = self._created_hosts = set()
+        if _host and _host in _created:
+            obs.event("account.create_loop", host=_host)
+            raise ManualCheckpoint(
+                "Hesap bu ilanda zaten açıldı ama giriş tutmuyor (e-posta doğrulaması ya da eski parola); döngü durduruldu.",
+                code="account_wall_loop", recoverable=False,
+            )
         # The failed login's own error dialog ("User not found. Please create
         # a profile", Salling/SAP) owns the page: the "Create here" link
         # behind it is inert until the dialog is closed.
@@ -2533,6 +2547,8 @@ class AccountFlowManager:
                 getattr(self, "_login_attempted_hosts", set()).discard(
                     (urlsplit(str(self.page.url or "")).hostname or "").casefold())
                 print("      -> hesap oluşturuldu; aynı parola ile giriş yapılıyor")
+                self.__dict__.setdefault("_created_hosts", set()).add(
+                    (urlsplit(str(self.page.url or "")).hostname or "").casefold())
                 # Some SuccessFactors tenants return to Sign In after creation.
                 if self._login_form_visible():
                     if self._login_with_stored(credentials):
