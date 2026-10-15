@@ -215,7 +215,11 @@ def resolve(
         if not reason:
             return None
         if options:
-            choice = _match_any(options, (reason, "Relocation", "Relocating", "Moving", "Career change", "Career growth", "Other"))
+            # SuccessFactors (Lincoln Electric) offers a category list --
+            # Voluntary / Involuntary: leaving for growth or abroad is the
+            # applicant's own choice; nothing in the record says otherwise.
+            choice = _match_any(options, (reason, "Relocation", "Relocating", "Moving", "Career change", "Career growth",
+                                          "Voluntary", "Resigned", "Resignation", "Personal reasons", "Other"))
             if not choice:
                 return None
             return {"status":"planned","intent":intent,"action":"select_option","value":choice,
