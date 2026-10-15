@@ -681,6 +681,9 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     if own in {
         "school", "school university", "university", "college",
         "educational institution", "institution name", "school name",
+        # BambooHR "College/University" took the degree from its neighbour.
+        "college university", "university college", "college or university",
+        "university or college",
     } or core in {
         "school institution name", "school institution", "institution name", "school name",
         "name of school", "name of institution", "university name", "school university name",

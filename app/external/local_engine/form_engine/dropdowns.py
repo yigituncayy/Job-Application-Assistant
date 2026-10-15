@@ -1285,6 +1285,16 @@ class DropdownMixin(FormEngineConstants):
                     node.getAttribute?.('data-value'),node.getAttribute?.('data-selected-value')
                   ].map(norm).filter(Boolean);
                   if(values.some(matches)) return accept(clicked||wanted);
+                  // A BUTTON-SHAPED SELECT SHOWS ITS CHOICE AS ITS OWN TEXT.
+                  // BambooHR (Fabric) keeps the hidden <select>'s option text
+                  // empty and writes "Turkey" into the button (aria-label
+                  // "Country Turkey"): the committed row was read as a failure
+                  // and the next strategy picked Rwanda.
+                  if(node.tagName==='BUTTON' || role==='button'){
+                    const own=norm(node.innerText||node.textContent);
+                    if(own && own!==norm(before) && matches(own)) return accept(clicked||wanted);
+                    if(own && !clicked && matches(own)) return accept(wanted);
+                  }
                   const controlsId=node.getAttribute?.('aria-controls')||node.getAttribute?.('aria-owns')||'';
                   const owned=controlsId ? document.getElementById(controlsId) : null;
                   const selected=owned?.querySelector?.('[aria-selected="true"],[data-state="checked"],[data-selected="true"]');

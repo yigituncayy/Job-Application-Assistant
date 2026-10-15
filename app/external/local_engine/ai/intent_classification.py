@@ -763,6 +763,9 @@ def _classify_intent(
     if own in {
         "school", "school university", "university", "college",
         "educational institution", "institution name", "school name",
+        # BambooHR "College/University" took the degree from its neighbour.
+        "college university", "university college", "college or university",
+        "university or college",
     } or _contains_any(own, ("university or school", "school or university")):
         return "EDUCATION_SCHOOL"
     if _contains_any(own, ("degree name", "name of degree", "degree programme", "degree program")):
