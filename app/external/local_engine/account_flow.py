@@ -182,6 +182,11 @@ class AccountFlowManager:
     LOGIN_PATTERNS = (
         r"^sign in$", r"^log in$", r"^login$", r"anmelden", r"einloggen",
         r"se connecter", r"accedi", r"iniciar sesion", r"iniciar sesión", r"inloggen",
+        # emagine: "Sign in with email" under the password box; unmatched, the
+        # stored password was never submitted and Sign up said "exists".
+        r"^(?:sign|log) ?in with (?:e-?mail|password|email address)$", r"^sign in now$",
+        r"^log p[aå]$", r"^logga in$", r"^logg inn$", r"^kirjaudu(?: sis[aä][aä]n)?$",
+        r"^zaloguj(?: si[eę])?$", r"^p[rř]ihl[aá]sit(?: se)?$", r"^bejelentkez[eé]s$", r"^giri[sş] yap$",
     )
 
     #: The button that SUBMITS the registration form. Kept tighter than
@@ -2061,6 +2066,15 @@ class AccountFlowManager:
         """
         if not self._advance_email_step(str(credentials.get("email") or "")):
             return False
+        # The password step can arrive late (emagine's Angular step: ~4 s);
+        # read too early, an existing account was taken for none and Sign up
+        # answered "An account with this email already exists".
+        for _ in range(12):
+            if self._login_form_visible() or self._registration_form_visible():
+                break
+            if any(marker in self._text() for marker in self.AUTH_FAILURE_MARKERS):
+                break
+            self.page.wait_for_timeout(500)
         if self._login_form_visible():
             return self._login_with_stored(credentials)
         if any(marker in self._text() for marker in self.AUTH_FAILURE_MARKERS):
