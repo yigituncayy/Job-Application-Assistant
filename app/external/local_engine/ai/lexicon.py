@@ -375,7 +375,7 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
      r"\bstunden\w* (?:pro|je|in der|die) woche|wochenstunden|wochenarbeitszeit"
      r"|\bwochentliche\w* (?:arbeits)?(?:zeit|stunden)"),
     ("START_AVAILABILITY",
-     r"ei?ntrittstermin|ei?ntrittsdatum|arbeitsbeginn|starttermin|\bab wann\b|\bverfugbar ab"
+     r"ei?ntrittstermin|ei?ntrittsdatum|einsatztermin|einsatzbeginn|arbeitsbeginn|starttermin|\bab wann\b|\bverfugbar ab"
      r"|fruhestmoglich|^verfugbarkeit$|\bwann (?:konnen|konnten|wurden) sie (?:\w+ ){0,4}"
      r"(?:beginnen|anfangen|starten|eintreten)"),
     ("WEEKEND_WORK",
