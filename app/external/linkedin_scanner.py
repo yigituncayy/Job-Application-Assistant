@@ -1525,9 +1525,12 @@ class ExternalLinkedInScanner:
                     # finished (Ctrl+C / closed tab -> LOCAL_SKIPPED) looked
                     # like the list jumping 2-3 jobs after every skip.
                     row = self.db.get_job(job_id)
+                    rest = self.db.resting(row)
                     print(
                         f"[SKIP-ONCEKI] {row['status']} "
-                        f"({str(row['updated_at'] or '')[:10]}) — {card.get('title') or job_id}"
+                        f"({str(row['updated_at'] or '')[:10]})"
+                        + (f" hata beklemesi {rest[:10]} tarihine kadar" if rest else "")
+                        + f" — {card.get('title') or job_id}"
                     )
                     # AN APPLIED JOB STILL ON THE LIST GETS ITS X NOW. A dismiss
                     # that failed after the submit (Client Server, Limrun) or an

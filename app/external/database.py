@@ -44,8 +44,9 @@ class ExternalDatabase:
         # Coğrafi ret konum değişmeden kalkmaz; ilan bir daha kuyruğa girmez.
         "LOCAL_LOCATION_BLOCKED",
         # The site's own certificate is broken: retrying tomorrow meets the same wall.
-        # CAPTCHA_PENDING is NOT terminal either (user, 2026-10-14): the form
-        # is filled again and the tab left open on the next scan.
+        # CAPTCHA_PENDING IS terminal (user, 2026-10-15): the person ticks the
+        # CAPTCHA and sends the left-open tab; showing it again duplicated it.
+        "CAPTCHA_PENDING",
         "LOCAL_UNREACHABLE",
         # Submit was pressed and the success screen was not proven: a second
         # run applied to Nitor Energy again (2026-10-14). Unknown is checked
@@ -55,6 +56,16 @@ class ExternalDatabase:
         "EMAIL_SENT", "EMAIL_SKIPPED",
         "MANUAL_REVIEW",
         "SKIPPED",
+    }
+
+    # A JOB THAT FAILED RESTS FOR A WEEK (user, 2026-10-15): the same
+    # BambooHR/Lever forms came back every scan and failed the same way.
+    # The scanner overwrites the status (URL_RESOLVING) on every pass, so the
+    # rest is its own column, set once by the failure and read before anything.
+    FAILURE_COOLDOWN_DAYS = 7
+    FAILURE_STATUSES = {
+        "LOCAL_FAILED", "LOCAL_SKIPPED", "LOCAL_MANUAL_REQUIRED", "LOCAL_TIMEOUT",
+        "LOCAL_ACCOUNT_REQUIRED", "LOCAL_EMAIL_ONLY",
     }
 
     def __init__(self, path: str | Path) -> None:
@@ -138,6 +149,9 @@ class ExternalDatabase:
                 ON external_jobs(ats);
             """
         )
+        columns = {str(r[1]) for r in self.conn.execute("PRAGMA table_info(external_jobs)")}
+        if "retry_after" not in columns:
+            self.conn.execute("ALTER TABLE external_jobs ADD COLUMN retry_after TEXT")
         self.conn.commit()
 
     def upsert_job(self, job: ExternalJob, *, status: str | None = None) -> None:
@@ -199,7 +213,15 @@ class ExternalDatabase:
 
     def should_skip(self, linkedin_job_id: str) -> bool:
         row = self.get_job(linkedin_job_id)
-        return bool(row and str(row["status"]) in self.TERMINAL_STATUSES)
+        return bool(row and (str(row["status"]) in self.TERMINAL_STATUSES or self.resting(row)))
+
+    def resting(self, row: Any) -> str:
+        """The date a failed job may be tried again, if that is still ahead."""
+        try:
+            until = str(row["retry_after"] or "")
+        except (IndexError, KeyError):
+            return ""
+        return until if until and until > utc_now() else ""
 
     def set_status(self, linkedin_job_id: str, status: str, error: str | None = None) -> None:
         now = utc_now()
@@ -214,6 +236,13 @@ class ExternalDatabase:
             """,
             (status, error, now, applied_at, status, linkedin_job_id),
         )
+        if status in self.FAILURE_STATUSES:
+            from datetime import timedelta
+            until = (datetime.now(timezone.utc) + timedelta(days=self.FAILURE_COOLDOWN_DAYS)).replace(microsecond=0).isoformat()
+            self.conn.execute(
+                "UPDATE external_jobs SET retry_after=? WHERE linkedin_job_id=?",
+                (until, linkedin_job_id),
+            )
         self.conn.commit()
         # _run_one has more than a dozen exit points, but every terminal
         # outcome passes through here. Logging once at this choke point gives
