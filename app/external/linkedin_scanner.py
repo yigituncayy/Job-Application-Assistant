@@ -282,6 +282,28 @@ class ExternalLinkedInScanner:
         obs.event("linkedin.filters_locked", filters=self.locked_search["filters"], url=str(url)[:400])
         print(f"[FİLTRE] kilitlendi: {self.locked_search['filters']}")
 
+    def prefer_newest(self) -> bool:
+        """Re-sort the locked search by date once every result has been seen.
+
+        Ordered by relevance, a new posting lands anywhere in the list, so
+        the end-of-results rescan of page 1 found only processed cards: on
+        2026-10-15 the run sat from 16:03 to 20:31 without one new job.
+        Sorted newest first, whatever was posted since sits at the top.
+        True when the sort changed.
+        """
+        lock = getattr(self, "locked_search", None)
+        if not lock:
+            return False
+        pairs = [(k, v) for k, v in lock["pairs"] if k != "sortBy"]
+        if ("sortBy", "DD") in lock["pairs"]:
+            return False
+        pairs.append(("sortBy", "DD"))
+        lock["pairs"] = pairs
+        lock["filters"] = self.filter_state(self.locked_url(0))
+        obs.event("linkedin.sort_newest", filters=lock["filters"])
+        print("[FİLTRE] tüm sonuçlar görüldü; arama artık en yeni ilanlar önce sıralanıyor (sortBy=DD).")
+        return True
+
     def locked_url(self, start: int = 0) -> str:
         lock = getattr(self, "locked_search", None)
         if not lock:
