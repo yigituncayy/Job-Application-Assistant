@@ -2424,6 +2424,11 @@
                 // Hidden inputs inside an OPEN dropzone are upload controls.
                 // Inputs inside an unopened method/panel are not active yet.
                 if (type === 'file') {
+                  // A TEMPLATE IS CLONED, NEVER POSTED. Taleo CWS v2 keeps
+                  // name="resume_template"/"attachment_template" beside the
+                  // real input; the CV set on the template went nowhere and
+                  // "Add Resume / Required field" held Next (CNL).
+                  if (/_template$/i.test(node.getAttribute('name') || '')) continue;
                   let hiddenPanel = false;
                   for (let owner = node.parentElement; owner; owner = owner.parentElement) {
                     const style = getComputedStyle(owner);

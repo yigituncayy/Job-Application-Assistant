@@ -822,6 +822,34 @@ class FileUploadMixin(FormEngineConstants):
                 continue
         return False
 
+    def _upload_taleo_cws_resume(self) -> int:
+        """Taleo CWS v2: "Add Resume" opens an editor; the file goes in, Save commits.
+
+        Canadian Nuclear Laboratories: the resume input sits in a collapsed
+        editor (height 0) behind "Add Resume", with Browse and its own Save.
+        Without the editor the step answered "Required field" to every Next.
+        """
+        trigger = self.page.locator("a.oracletaleocwsv2-add-resume-trigger:visible").first
+        if not trigger.count():
+            return 0
+        resume = getattr(getattr(self, "files", None), "resume", None)
+        if not resume or not Path(str(resume)).exists():
+            return 0
+        trigger.click(timeout=4_000)
+        self.page.wait_for_timeout(700)
+        box = self.page.locator('input[type="file"][name="resume"]').first
+        if not box.count():
+            return 0
+        box.set_input_files(str(resume), timeout=8_000)
+        self.page.wait_for_timeout(1_200)
+        save = self.page.locator("a.oracletaleocwsv2-save-edit-trigger:visible").first
+        if save.count():
+            save.click(timeout=4_000)
+            self.page.wait_for_timeout(1_500)
+        print(f"      [DOCUMENTS-FIRST] Taleo özgeçmiş eklendi: {Path(str(resume)).name}")
+        obs.event("upload.taleo_cws_resume", file=Path(str(resume)).name)
+        return 1
+
     def documents_first_pass(
         self, fields: list[DetectedField] | None = None
     ) -> int:
@@ -868,6 +896,10 @@ class FileUploadMixin(FormEngineConstants):
             uploaded += int(self._upload_through_frame_inputs() or 0)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "documents_first_pass.frames")
+        try:
+            uploaded += int(self._upload_taleo_cws_resume() or 0)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "documents_first_pass.taleo")
         # THE CARD BEFORE THE CRAWL. SuccessFactors (KUKA) paid 5.7 s in the
         # hydration crawl and 7.5 s in the widget rescue -- both failing --
         # before this structured path attached CV and cover letter in 1.5 s.
