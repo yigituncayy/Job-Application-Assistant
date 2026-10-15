@@ -408,6 +408,31 @@ def require_entry(run: Any) -> PhaseResult:
     # aynı cümleyi bulur.
     adapter.check_location_blocked(allow_dead_end=True)
 
+    # A SERVER HICCUP ASKS FOR A REFRESH. Jabil's Workday answered "Something
+    # went wrong. Please refresh the page and then try again." and the job
+    # was dropped as having no entry. One reload per page, then re-read.
+    try:
+        body = str(adapter.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 4000)") or "")
+    except Exception:  # noqa: BLE001
+        body = ""
+    if re.search(r"(?i)something went wrong|please refresh the page|bitte laden sie die seite neu|"
+                 r"une erreur (?:s'est produite|est survenue)|se produjo un error|si [eè] verificato un errore|"
+                 r"er is iets misgegaan|coś poszło nie tak|bir hata olu[sş]tu", body):
+        reloaded = getattr(adapter, "_refresh_retried_urls", None)
+        if not isinstance(reloaded, set):
+            reloaded = adapter._refresh_retried_urls = set()
+        here = str(adapter.page.url or "")
+        if here not in reloaded:
+            reloaded.add(here)
+            print("      [ENTRY] sayfa 'yenileyin' hatası verdi; bir kez yenilenip yeniden okunuyor")
+            obs.event("entry.refresh_retry", url=here[:200])
+            try:
+                adapter.page.reload(wait_until="domcontentloaded", timeout=45_000)
+                adapter.page.wait_for_timeout(2500)
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "entry.refresh_retry")
+            return restart("sayfa yenilendi")
+
     # What the page DID offer is the only useful thing to say here, and the
     # refusals are usually the answer: a page whose every apply-shaped control
     # is a third-party login has no entry we are willing to take.
