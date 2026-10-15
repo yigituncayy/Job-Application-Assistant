@@ -280,7 +280,11 @@ class FormEngineConstants:
               button.innerText||button.value||button.getAttribute('aria-label')
               ||button.getAttribute('title')||''
             ).replace(/[\uE000-\uF8FF]/g,'').trim();  // icon-font glyph (SuccessFactors " Add")
-            if(!addRx.test(own)) continue;
+            // An icon-only "+" (CVWarehouse: title-less <i>, data-button="add-…")
+            // is the same Add.
+            const plus=/^[+＋]$/.test(own)
+              || /(^|[-_ ])add([-_ ]|$)/i.test(button.getAttribute('data-button')||button.getAttribute('data-action')||'');
+            if(!addRx.test(own) && !plus) continue;
             // A button that names its own section decides immediately.
             const ownNorm=norm(own);
             if(wantedRx.test(ownNorm) && !forbiddenRx.test(ownNorm)){
