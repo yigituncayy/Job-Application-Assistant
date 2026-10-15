@@ -204,6 +204,8 @@ def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", s
         return "third_party_channel"
     if aw.is_completed_state(label):
         return "already_done"
+    if aw.is_decoy(label):
+        return "decoy"
     if _BACK.search(label) and not (aw.is_next(label) or aw.is_submit(label)):
         return "back"
     if _ADD.search(label):

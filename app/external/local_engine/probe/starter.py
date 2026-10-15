@@ -173,6 +173,12 @@ def refuse_reason(text: str, href: str = "") -> str:
         return "already_done"
     if href and _BAD_HREF.search(href):
         return "leaves_application"
+    # THE SITE'S HOME LINK IS NOT A WAY IN. HR4's logo is <a href="/"
+    # aria-label="HR4 CanadaOne Auto - Apply Careers">: pressed from a filled
+    # application, it left for the login page (CanadaOne).
+    home_path = re.sub(r"^[a-z]+://[^/]+", "", str(href or "").strip(), flags=re.I).split("?")[0].split("#")[0]
+    if href and not re.match(r"\s*#", str(href)) and re.fullmatch(r"(/?|\./|/[a-z]{2}(-[a-z]{2})?/?)", home_path, re.I):
+        return "home_link"
     return ""
 
 

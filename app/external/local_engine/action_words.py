@@ -159,7 +159,7 @@ SUBMIT_WORDS: tuple[str, ...] = (
 #: click LAST, never when deciding whether the page has an unambiguous final
 #: button -- treating one as a submit would send an unfinished application.
 WEAK_FINAL_WORDS: tuple[str, ...] = (
-    "complete", "done", "apply", "apply now", "fertig", "abgeschlossen",
+    "complete", "done", "apply", "apply now", "fertig", "abgeschlossen", "post",  # HR4 (CanadaOne) ends its application in "POST"
     # "Apply" in German, for the same last-click ranking. Heidelberg's modal
     # ended in "Bewerben", scored as a bare type=submit, and lost to an icon.
     "bewerben", "jetzt bewerben",
@@ -249,6 +249,9 @@ APPLY_STEM_WORDS: tuple[str, ...] = (
 #: seconds without filling a single field.
 DECOY_ACTION_WORDS: tuple[str, ...] = (
     "use my last application", "use my previous application",
+    # A chat launcher is never the form's button (HR4 "Open Intercom Messenger"
+    # outscored "POST" under the CanadaOne form).
+    "intercom", "open messenger", "live chat", "chat with us", "open chat",
     "use last application", "use previous application",
     "back to job posting", "return to job posting", "back to job description",
     "back to search", "back to results", "return to search",
