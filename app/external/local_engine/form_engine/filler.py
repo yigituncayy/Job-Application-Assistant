@@ -349,7 +349,13 @@ class FormFillMixin(FormEngineConstants):
             # prevents title/honorific controls from selecting Doctor/Mr/Ms from
             # model priors when the profile has no explicit value.
             semantic = self._semantic_profile_kind(field)
-            if (
+            # A fax or pager number he does not have is left empty: Dayforce
+            # (Buckland) got "No pager" in Pager and refused the character.
+            no_device = (
+                not field.required
+                and re.fullmatch(r"(?i)\s*(fax|fax number|pager|pager number|telefax|faks)\s*\*?\s*", str(field.label or ""))
+            )
+            if no_device or (
                 not field.required
                 and semantic in {"honorific", "middle_name"}
                 and self._deterministic_profile_answer(field) is None

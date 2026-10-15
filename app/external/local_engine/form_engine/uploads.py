@@ -822,6 +822,43 @@ class FileUploadMixin(FormEngineConstants):
                 continue
         return False
 
+    _UPLOAD_TRIGGER_JS = r"""el => {
+      if (getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 2) return false;
+      document.querySelectorAll('[data-eaa-upload-trigger]').forEach(n => n.removeAttribute('data-eaa-upload-trigger'));
+      for (let box = el.parentElement, d = 0; box && d < 4; d++, box = box.parentElement) {
+        if (box.querySelectorAll('input[type=file]').length > 1) break;
+        const t = [...box.querySelectorAll('a,button,[role=button],label')].find(n =>
+          n.getBoundingClientRect().width > 4 && /upload|choose|browse|attach|select file|add file/i.test(n.innerText || ''));
+        if (t) { t.setAttribute('data-eaa-upload-trigger', '1'); return true; }
+      }
+      return false;
+    }"""
+
+    def _set_files_through_trigger(self, target, path) -> None:
+        """Set a file the way the page listens for it.
+
+        A HIDDEN INPUT WITH ITS OWN TRIGGER LISTENS THROUGH THE TRIGGER. HR4
+        (CanadaOne): input.upload-input.hide beside "Upload Resume"; a file
+        set on the input stayed in its FileList (read as "verified") and was
+        never posted. The OS chooser opened by the trigger is what the page
+        handles -- inside expect_file_chooser, so no window is left open.
+        """
+        try:
+            marked = bool(target.evaluate(self._UPLOAD_TRIGGER_JS))
+        except Exception:  # noqa: BLE001
+            marked = False
+        if marked:
+            trigger = self._scope.locator('[data-eaa-upload-trigger="1"]').first
+            try:
+                with self.page.expect_file_chooser(timeout=5_000) as chooser:
+                    trigger.click(timeout=3_000)
+                chooser.value.set_files(str(path))
+                self.page.wait_for_timeout(2_500)
+                return
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_set_files_through_trigger")
+        target.set_input_files(str(path), timeout=2200)
+
     def _upload_taleo_cws_resume(self) -> int:
         """Taleo CWS v2: "Add Resume" opens an editor; the file goes in, Save commits.
 
@@ -1298,7 +1335,7 @@ class FileUploadMixin(FormEngineConstants):
                 if not loc.count():
                     continue
                 self._begin_upload_watch()
-                loc.set_input_files(str(resume), timeout=2200)
+                self._set_files_through_trigger(loc, resume)
                 self._note_consumed_upload(loc, resume)
                 if self._upload_watch:
                     # A parser: its answer lands seconds later, over whatever
