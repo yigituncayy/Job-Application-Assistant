@@ -1633,6 +1633,7 @@ class DropdownMixin(FormEngineConstants):
         )
         if editable:
             for term in terms[:8]:
+                self._check_field_clock()
                 self._check_cancelled()
                 candidate = self._input_candidate_for_type(term, str(state.get("type") or ""))
                 if not candidate:
@@ -1713,6 +1714,7 @@ class DropdownMixin(FormEngineConstants):
             search = self._nearest_dropdown_search_input(target)
         if search is not None:
             for term in terms[:8]:
+                self._check_field_clock()
                 self._check_cancelled()
                 # KEYSTROKES, THEN THE SERVER'S ANSWER. select2 searches on
                 # keyup: fill() changed the box and the list stayed on its
@@ -1739,6 +1741,7 @@ class DropdownMixin(FormEngineConstants):
         # 3) Keyboard typeahead on non-editable controls. Re-open/reset between
         # terms so strings never concatenate into nonsense.
         for term in terms[:6]:
+            self._check_field_clock()
             self._check_cancelled()
             try:
                 target.click(force=True, timeout=700)
@@ -1794,6 +1797,7 @@ class DropdownMixin(FormEngineConstants):
                     ratios.append(i / max(1, len(opts) - 1))
                     break
         for term in terms:
+            self._check_field_clock()
             normalized = normalize_text(term)
             alpha = next((ch for ch in normalized if 'a' <= ch <= 'z'), '')
             if alpha:

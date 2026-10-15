@@ -13,6 +13,7 @@ from ..ai.form_agent_v2 import classify_intent
 from ..exceptions import ManualCheckpoint
 from ..exceptions import SkipCurrentJob
 from ..models import DetectedField
+from .common import _FieldUnrecoverable
 from ..utils import normalize_text
 from dataclasses import replace
 import re
@@ -93,10 +94,24 @@ class FormFillMixin(FormEngineConstants):
             spent = self.__dict__.setdefault("_field_seconds", {})
             spent[current[0]] = spent.get(current[0], 0.0) + time.monotonic() - current[1]
 
+    #: One field may not hold the form longer than this, in any mode. A SAP
+    #: ComboBox write ran 187 s inside ONE turn and the run looked frozen.
+    DEFAULT_FIELD_TIME_BUDGET = 90.0
+
+    def _field_budget_seconds(self) -> float:
+        return float(getattr(self, "field_time_budget_seconds", 0) or 0) or self.DEFAULT_FIELD_TIME_BUDGET
+
+    def _check_field_clock(self) -> None:
+        """Inside a turn: a write past the field's budget stops trying."""
+        turn = getattr(self, "_budget_turn", None)
+        if turn is None:
+            return
+        spent = self.__dict__.get("_field_seconds", {}).get(turn[0], 0.0) + time.monotonic() - turn[1]
+        if spent > self._field_budget_seconds():
+            raise _FieldUnrecoverable(f"alan süresi aşıldı ({spent:.0f} sn)")
+
     def _field_over_budget(self, field: DetectedField) -> bool:
-        budget = float(getattr(self, "field_time_budget_seconds", 0) or 0)
-        if budget <= 0:
-            return False
+        budget = self._field_budget_seconds()
         key = self._operation_key(field)
         spent = self.__dict__.setdefault("_field_seconds", {}).get(key, 0.0)
         if spent > budget:
