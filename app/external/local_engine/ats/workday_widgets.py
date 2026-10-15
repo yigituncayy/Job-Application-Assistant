@@ -42,7 +42,7 @@ _MAX_POPUP_SCROLLS = 40
 #: in pieces and the step hook can fire before the phone block exists.
 _CONTROL_TIMEOUT_MS = 4_000
 
-_ROWS_JS = """() => {
+_ROWS_JS = """(scope) => {
   const clean = v => String(v || '').split(/\\s+/).join(' ').trim();
   const vis = el => {
     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
@@ -50,7 +50,8 @@ _ROWS_JS = """() => {
       && s.visibility !== 'hidden';
   };
   const out = [];
-  document.querySelectorAll(
+  const root = (scope && document.querySelector(scope)) || document;
+  root.querySelectorAll(
     '[role="option"],[data-automation-id*="promptOption" i],'
     + '[data-automation-id*="menuItem" i]'
   ).forEach(el => {
@@ -107,9 +108,9 @@ def _scroll_popup(page: Page) -> bool:
         return False
 
 
-def _rows(page: Page) -> list[str]:
+def _rows(page: Page, scope: str = "") -> list[str]:
     try:
-        return [str(x) for x in (page.evaluate(_ROWS_JS) or [])]
+        return [str(x) for x in (page.evaluate(_ROWS_JS, scope) or [])]
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "workday_widgets.rows")
         return []
@@ -133,7 +134,7 @@ def _norm(value: str) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip().casefold()
 
 
-def _click_row(page: Page, wanted: str) -> bool:
+def _click_row(page: Page, wanted: str, scope: str = "") -> bool:
     """A REAL click. Workday ignores the synthetic one on these widgets.
 
     SEVERAL ROWS MAY SAY THE SAME THING. Fielmann's source search for
@@ -146,7 +147,7 @@ def _click_row(page: Page, wanted: str) -> bool:
     target = _norm(wanted)
     for selector in ('[role="option"]', '[data-automation-id*="promptOption" i]', '[data-automation-id*="menuItem" i]'):
         try:
-            rows = page.locator(selector)
+            rows = page.locator(f"{scope} {selector}" if scope else selector)
             matches = rows.evaluate_all(r"""(nodes,wanted)=>nodes.flatMap((el,i)=>{
               const r=el.getBoundingClientRect(),s=getComputedStyle(el);
               const text=(el.innerText||'').replace(/\s+/g,' ').trim().toLowerCase().split(':').pop().trim();
@@ -212,6 +213,25 @@ def listbox_text(page: Page, selector: str) -> str:
         return ""
 
 
+def _own_popup(page: Page, button) -> str:
+    """CSS selector of the list this button controls, once it is painted."""
+    try:
+        ident = str(button.get_attribute("aria-controls", timeout=800) or "").split()
+    except Exception:  # noqa: BLE001
+        ident = []
+    if len(ident) != 1:
+        return ""
+    selector = '[id="' + ident[0].replace('"', '') + '"]'
+    for _ in range(10):
+        try:
+            if page.locator(selector).first.is_visible(timeout=200):
+                return selector
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_widgets.own_popup")
+        page.wait_for_timeout(100)
+    return ""
+
+
 def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), choose=None) -> bool:
     """Answer a `<button aria-haspopup="listbox">` chooser.
 
@@ -242,13 +262,18 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "workday_widgets.open_listbox")
         return False
+    # THE ROWS OF THIS BUTTON'S OWN LIST. Opening the next proficiency box
+    # while the previous list was still closing read and clicked the old
+    # list's rows: Magna's Turkish row got "Basic", English "Fluent" and the
+    # wrong row was ticked. aria-controls names the list this button opened.
+    scope = _own_popup(page, button)
 
     row = ""
     deadline = _POPUP_TIMEOUT_MS
     scrolls = 0
     words = [_norm(word) for word in _choices(containing)]
     while deadline > 0 and not row:
-        shown_rows = [_norm(item).split(":")[-1].strip() for item in _rows(page)]
+        shown_rows = [_norm(item).split(":")[-1].strip() for item in _rows(page, scope)]
         shown = set(shown_rows)
         row = next((choice for choice in choices if _norm(choice) in shown), "")
         if not row and words:
@@ -283,7 +308,7 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "workday_widgets.listbox_escape")
         return False
-    if not _click_row(page, row):
+    if not _click_row(page, row, scope):
         return False
     try:
         committed = _norm(page.locator(selector).first.inner_text(timeout=1_500))
