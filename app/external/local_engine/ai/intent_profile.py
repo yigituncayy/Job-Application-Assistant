@@ -49,7 +49,7 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
         return "PROFILE_EMAIL"
     if k == "tel" or re.search(
         r"(^|\b)(phone|phone number|telephone|mobile|gsm|cellulare|"
-        r"numero di cellulare|numero di telefono|telefon|telefonnummer|handy|handynummer|mobil|"
+        r"numero di cellulare|numero di telefono|telefon|telefonnummer|handy|handynummer|mobil|telemovel|telemóvel|telefone|celular|móvil|movil|"
         r"mobilnummer|mobiltelefon|mobilfunknummer|rufnummer)(\b|$)", own,
     ):
         return "PROFILE_PHONE"
