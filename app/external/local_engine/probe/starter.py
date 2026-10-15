@@ -82,7 +82,17 @@ _SCAN_JS = (
           text,
           href,
           index: out.length,
-          chrome: Boolean(E.closestDeep(el, 'nav,header,footer,[role="navigation"],[class*="menu" i],[class*="nav" i]')),
+          // The page's own wrapper is not chrome: Thinkproject's <body
+          // class="langid_eng menuid_0"> made every control "menu" and
+          // "Apply now!" scored 73, so no job on that platform was opened.
+          chrome: (() => {
+            const hit = E.closestDeep(el, 'nav,header,footer,[role="navigation"],[class*="menu" i],[class*="nav" i]');
+            if (!hit) return false;
+            if (/^(BODY|HTML|MAIN)$/.test(hit.tagName)) return false;
+            if (/^(nav|header|footer)$/i.test(hit.tagName) || hit.getAttribute('role') === 'navigation') return true;
+            return /(^|[\s_-])(menu|nav|navbar|navigation|menubar|topnav|mainnav)($|[\s_-])/i.test(String(hit.className || ''))
+              || /(^|[\s_-])(menu|nav)[a-z]*($|[\s])/i.test(String(hit.className || '')) && !/\d/.test(String(hit.className || ''));
+          })(),
           content: Boolean(E.closestDeep(el, 'main,[role="main"],[class*="job" i],[class*="career" i],[class*="vacan" i]')),
           wide: rect.width > 120,
           onscreen: rect.top > 40 && rect.top < innerHeight * 1.4,
