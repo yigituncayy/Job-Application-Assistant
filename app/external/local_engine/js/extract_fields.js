@@ -674,6 +674,17 @@
                       || clean(zone.id);
                     if (named && named.length <= 80) return named;
                   }
+                  // THE CARD'S FIRST LINE NAMES THE SLOT. onlyfy wraps every
+                  // input in the same "Click to upload or drag and drop" label;
+                  // the slot's name ("Certificates", "Cover letter/application
+                  // documents") is the first line of the card holding only it.
+                  // All five read "CV / Resume" and every one received the CV.
+                  const genericUpload = /^(click to upload|drag (and|&) drop|upload( a)? file|choose file|browse|datei (hochladen|auswählen)|hochladen|t[eé]l[eé]charger|subir|carica|uploaden|prześlij)/i;
+                  for (let box = node.parentElement, d = 0; box && d < 6; box = box.parentElement, d += 1) {
+                    if (box.querySelectorAll('input[type="file"]').length !== 1) break;
+                    const first = clean(String(box.innerText || '').split('\n').map(s => s.trim()).find(Boolean) || '');
+                    if (first && !genericUpload.test(first) && first.length <= 80 && !/^(png|jpg|pdf|doc|max)/i.test(first)) return first;
+                  }
                 }
                 // A DATE PICKER'S PAINTED BOX HAS NO ID. flatpickr turns the
                 // original <input id> into type=hidden and inserts the visible
@@ -2914,7 +2925,12 @@
                     const placeholderShown = /placeholder/i.test(String(node.getAttribute('class') || ''))
                       || ['title', 'data-none-selected-text', 'placeholder', 'data-placeholder']
                         .some(attr => clean(backingNative.getAttribute(attr)) && clean(backingNative.getAttribute(attr)) === clean(shown));
-                    value = native || (placeholderShown ? '' : shown);
+                    // RADIX SAYS "NOTHING CHOSEN" ON THE TRIGGER. onlyfy's
+                    // Salutation button carries data-placeholder while its
+                    // hidden <select> sits on its first row "Mr": read as Mr,
+                    // the required box was never opened and Send was refused.
+                    const radixEmpty = node.hasAttribute('data-placeholder');
+                    value = radixEmpty ? '' : (native || (placeholderShown ? '' : shown));
                     options = [...backingNative.options]
                       .filter(option => clean(option.value) && !option.disabled && !isPlaceholder(option.text))
                       .map(option => clean(option.text));
