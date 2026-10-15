@@ -949,7 +949,15 @@ class AnswerSelectionMixin(FormEngineConstants):
         values = [v for v in values if v and not cls._PLACEHOLDER_RX.match(v)]
         if len(values) < 2:
             return False
-        hits = sum(1 for v in values if v in cls._PHONE_TYPE_WORDS)
+        # Workday (Alfa): "Personal Landline" / "Personal Mobile/Cell" -- a
+        # device word with an owner word around it is still a device type.
+        def device(value: str) -> bool:
+            if value in cls._PHONE_TYPE_WORDS:
+                return True
+            words = set(value.split())
+            return bool(words & {"mobile", "cell", "landline", "telephone", "voip", "fax", "pager", "mobil", "festnetz"}) \
+                and len(words) <= 4
+        hits = sum(1 for v in values if device(v))
         return hits >= 2 and hits >= (len(values) + 1) // 2
 
     @staticmethod
