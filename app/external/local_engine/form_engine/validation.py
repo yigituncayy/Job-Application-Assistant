@@ -140,6 +140,14 @@ class ValidationMixin(FormEngineConstants):
         for field in fields:
             if self._is_explicit_blank_field(field):
                 continue
+            # A LIST'S FILTER BOX IS NOT A QUESTION. COMSOL's "Filter by
+            # Discipline" narrows the rows of the question below it and
+            # blocked Submit as unanswered.
+            if not field.required and re.match(
+                r"(?i)^\s*(filter|search|sort)(\s+by)?\b|^\s*(suche|filtern|filtrer|filtrar|buscar|cerca)\b",
+                str(field.label or ""),
+            ):
+                continue
             op_key = self._operation_key(field)
             expected = getattr(self, "_completed_operations", {}).get(op_key)
             if expected is not None:
