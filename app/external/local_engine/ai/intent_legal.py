@@ -768,7 +768,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "SALUTATION"
     if has("valid passport", "passport valid", "hold a passport", "have a passport", "passport number", "pasaport", "reisepass", "passeport", "passaporto", "pasaporte"):
         return "PASSPORT"
-    if has("driver license", "driver's license", "drivers license", "drivers licence", "driver licence", "driving licence", "driving license", "driving permit", "fuhrerschein", "führerschein", "rijbewijs", "ehliyet"):
+    if has("driver license", "driver's license", "drivers license", "drivers licence", "driver's licence", "g license", "g licence", "g2 license", "class 5 licen", "class 5 driver", "driver licence", "driving licence", "driving license", "driving permit", "fuhrerschein", "führerschein", "rijbewijs", "ehliyet"):
         return "DRIVER_LICENSE"
     if has("remote work", "work remotely", "hybrid work", "on-site", "on site", "onsite", "present on site", "be present on site", "work from office", "days per week in our office", "office days", "five days a week"):
         return "WORK_MODE"
