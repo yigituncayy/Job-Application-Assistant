@@ -1132,8 +1132,24 @@ class RepeatableSectionMixin(FormEngineConstants):
                         if f.required and not f.answered
                         and abs(f.top - float((commit.bounding_box() or {}).get("y", 0))) < 700
                     ]
+                    # AN EMPTY EDITOR HAS NOTHING TO COMMIT. ITSync (Zoho) names
+                    # its row button "Add More": with the record's one degree
+                    # already saved, the blank row left open was "committed"
+                    # every step, a new blank row opened, seven times over.
+                    label = str(commit.inner_text(timeout=800) or "").strip()
+                    if not unresolved and re.match(r"(?i)^\s*(\+\s*)?add\b", label):
+                        try:
+                            empty = bool(commit.evaluate(
+                                "el => { for (let n = el.parentElement, d = 0; n && d < 8; d++, n = n.parentElement) {"
+                                "  const c = [...n.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea')];"
+                                "  if (c.length >= 2) return c.every(x => !String(x.value || '').trim() || x.selectedIndex === 0); }"
+                                " return false; }"
+                            ))
+                        except Exception:  # noqa: BLE001
+                            empty = False
+                        if empty:
+                            unresolved = [None]  # type: ignore[list-item]
                     if not unresolved:
-                        label = str(commit.inner_text(timeout=800) or "").strip()
                         commit.click(timeout=3_000)
                         self.page.wait_for_timeout(1_200)
                         print(f"      [HISTORY-EDITOR] doldurulan satır kaydedildi: {label}")
