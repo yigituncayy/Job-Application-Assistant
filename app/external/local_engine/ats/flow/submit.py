@@ -204,6 +204,14 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             code="third_party_login", recoverable=False,
         )
     if repeated_click(adapter, str(run.action_label or "")):
+        # A BOT CHECK HOLDS THE BUTTON, NOT A LOOP. Husky's Next stood still
+        # three times behind Cloudflare Turnstile ("Turnstile widget not yet
+        # rendered"); that is the person's step, like any CAPTCHA.
+        if _captcha_widget_on_page(adapter.page):
+            raise ManualCheckpoint(
+                f"CAPTCHA/bot doğrulaması '{run.action_label}' düğmesini tutuyor; çözüp devam et.",
+                code="captcha", recoverable=False,
+            )
         raise ManualCheckpoint(
             f"Aynı düğme aynı sayfada üçüncü kez: {run.action_label}; ilerleme yok",
             code="action_loop", recoverable=False,
@@ -445,6 +453,18 @@ _BUSY_JS = r"""el => {
     || el.querySelector('[class*="spinner" i],[class*="loading" i],[role="progressbar"],svg animate,svg animateTransform')
     || (t && !/[\p{L}\p{N}]/u.test(t)));
 }"""
+
+
+def _captcha_widget_on_page(page) -> bool:
+    """Is a CAPTCHA / bot-check widget mounted anywhere on the page?"""
+    try:
+        return bool(page.evaluate(
+            r"""() => !!document.querySelector(
+              '.cf-turnstile,[data-sitekey],.g-recaptcha,.h-captcha,iframe[src*="challenges.cloudflare.com"],'
+              + 'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="/captcha"]')"""
+        ))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _visible_captcha_challenge(page) -> str:
