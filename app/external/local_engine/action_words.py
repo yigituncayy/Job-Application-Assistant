@@ -356,6 +356,9 @@ COMPLETED_STATE_WORDS: tuple[str, ...] = (
     # German
     "gesendet", "versendet", "abgeschickt", "eingereicht", "beworben",
     "bewerbung gesendet", "bewerbung eingereicht",
+    # Sana Kliniken: after Senden the button reads "Status in Prüfung".
+    "status in prüfung", "status in prufung", "in prüfung", "in prufung",
+    "under review", "in review", "application under review", "status: submitted",
     # Dutch
     "verzonden", "verstuurd", "gesolliciteerd", "sollicitatie verzonden",
     # French
