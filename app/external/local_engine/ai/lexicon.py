@@ -79,6 +79,15 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "localitate", "stad", "kaupunki", "linn", "pilseta", "miestas",
         "sehir", "ilce", "πολη", "град"
     )),
+    # The field of study in every form language; Italian "Indirizzo di studi"
+    # read as a street address ("indirizzo") and blocked Impresoft.
+    ("EDUCATION_DISCIPLINE", (
+        "indirizzo di studi", "indirizzo di studio", "corso di laurea", "facolta",
+        "area de estudio", "campo de estudio", "carrera universitaria", "especialidad",
+        "area de formacao", "area de estudo", "curso superior", "domaine d etudes",
+        "domaine d etude", "filiere", "studierichting", "kierunek studiow", "obor studia",
+        "szak", "bolum", "universite bolumu"
+    )),
     ("PROFILE_STREET_ADDRESS", (
         "strasse", "anschrift", "adresse", "direccion", "indirizzo",
         "morada", "endereco", "adres", "ulica", "cim", "adresa",
