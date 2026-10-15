@@ -733,11 +733,19 @@ class FieldStateMixin(FormEngineConstants):
     (node, wanted) => {
       // A chip input (mat-chip-input, a tag box) empties itself after every
       // pick; its answer is the chip it leaves beside it.
+      const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const w = norm(wanted);
+      // A Workday prompt's answer is its selectedItem chip, worded by the
+      // tenant: "White" is held as "l. White (Canada)" (McKesson).
+      if (node.getAttribute('data-uxi-widget-type') === 'selectinput') {
+        const box = node.closest('[data-automation-id="multiSelectContainer"]') || node.parentElement?.parentElement;
+        const rx = new RegExp('(^|[^\\p{L}])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^\\p{L}]|$)', 'u');
+        return !!box && [...box.querySelectorAll('[data-automation-id="selectedItem"]')]
+          .some(chip => w && rx.test(norm(chip.innerText || chip.getAttribute('title'))));
+      }
       const chipInput = node.matches('[class*="chip-input" i],[class*="tag-input" i],[class*="tagify" i]')
         || !!node.closest('[class*="chip-grid" i],[class*="chip-list" i],[class*="tags-input" i]');
       if (!chipInput) return false;
-      const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
-      const w = norm(wanted);
       let box = node.parentElement;
       for (let d = 0; box && d < 6; d++, box = box.parentElement) {
         const chips = box.querySelectorAll('[class*="chip" i]:not(input),[role="row"],[role="tab"],[class*="tag" i]:not(input)');
