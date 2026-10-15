@@ -841,7 +841,7 @@ def _classify_intent(
         return "PASSPORT"
 
     if _contains_any(text, (
-        "driver license", "driver's license", "drivers license", "drivers licence", "driver licence", "driving licence", "driving license", "driving permit",
+        "driver license", "driver's license", "drivers license", "drivers licence", "driver's licence", "g license", "g licence", "g2 license", "class 5 licen", "class 5 driver", "driver licence", "driving licence", "driving license", "driving permit",
         "fuhrerschein", "führerschein", "rijbewijs", "ehliyet",
     )):
         return "DRIVER_LICENSE"

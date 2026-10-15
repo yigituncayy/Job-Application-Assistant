@@ -61,7 +61,22 @@ def resolve(
     if intent == "WILLING_TO_RELOCATE":
         value = _fact(facts, applicant, "willing_to_relocate")
         if value is not None and options:
-            choice = yes_option(options) if bool(value) else no_option(options)
+            # A "Yes" THAT SAYS WHERE HE LIVES IS A FALSE ADDRESS. FortisBC
+            # offered "Yes I live in the area" / "Yes I am willing to relocate";
+            # the first Yes was picked for an applicant in Istanbul. Rows that
+            # claim local residence are never his; the relocation row is.
+            local_rx = re.compile(
+                r"(?i)\b(live|living|reside|residing|based|located|local)\b.{0,25}\b(area|here|nearby|locally|city|region|commut)"
+                r"|\balready\b.{0,20}\b(live|in the area|local)|\bi am local\b"
+            )
+            relocate_rx = re.compile(r"(?i)relocat|move|moving|willing")
+            honest = [o for o in options if not local_rx.search(str(o))]
+            choice = None
+            if bool(value):
+                choice = next((o for o in honest if relocate_rx.search(str(o)) and not re.match(r"(?i)\s*no\b", str(o))), None)
+                choice = choice or yes_option(honest)
+            else:
+                choice = no_option(honest)
             if choice:
                 return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
                         "confidence": 0.98, "grounding_keys": ["willing_to_relocate"], "short_reason": "relocation preference"}

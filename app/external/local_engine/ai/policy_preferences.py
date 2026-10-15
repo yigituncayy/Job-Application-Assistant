@@ -196,6 +196,26 @@ def resolve(
                     "grounding_keys": ["driving_license_classes"],
                     "short_reason": "driver-license classes profile fact"}
         value = _fact(facts, applicant, "driving_license")
+        # A LICENCE OF ANOTHER COUNTRY IS NOT HIS. FortisBC asked "Do you have
+        # a valid class Canadian driver's license?" and the Turkish licence
+        # answered Yes. A question naming a North American / UK licence (or a
+        # provincial class) is answered No; a bare "driver's license" stays Yes.
+        foreign_licence = re.search(
+            r"(?i)\b(canad\w*|ontario|british columbia|alberta|quebec|qu[eé]bec|manitoba|saskatchewan|nova scotia|"
+            r"new brunswick|provincial|u\.?s\.?|american|state[- ]issued|uk|british|dvla)\b.{0,40}\b(driv|licen[cs]e|permit)"
+            r"|\bclass\s*(5|g|g2|d)\b|\bg2?\s+licen[cs]e\b",
+            str(question or ""),
+        )
+        if value is not None and foreign_licence:
+            if options:
+                choice = no_option(options)
+                if choice:
+                    return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                            "confidence": 0.97, "grounding_keys": ["driving_license"],
+                            "short_reason": "licence held is Turkish, not the one named"}
+            return {"status": "planned", "intent": intent, "action": "fill_text", "value": "No",
+                    "confidence": 0.95, "grounding_keys": ["driving_license"],
+                    "short_reason": "licence held is Turkish, not the one named"}
         if value is not None:
             enabled = bool(value) if not isinstance(value, str) else normalize_text(value) in {"yes","true","1","evet","var"}
             if options:
