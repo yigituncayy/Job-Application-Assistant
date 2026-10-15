@@ -206,6 +206,11 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
     # Spanish / Portuguese
     "solicitar", "postular", "postularme", "inscribirme", "me interesa",
     "estoy interesado", "candidatar", "candidatar-se", "candidatura",
+    # Personio es / sapo.pt: "Solicitar este puesto de trabajo", "Candidatar-me".
+    "solicitar este puesto", "solicitar este puesto de trabajo", "solicitar empleo",
+    "aplicar", "aplicar ahora", "postularse", "postular ahora", "inscribirse",
+    "candidatar-me", "candidatar me", "candidate-se", "candidatar-se a esta vaga",
+    "enviar candidatura", "quero candidatar-me",
     "tenho interesse", "estou interessado",
     # Nordics
     "ansok", "ansök", "ansok nu", "ansök nu", "sok", "søk", "sok stillingen",
