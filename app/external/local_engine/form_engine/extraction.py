@@ -414,6 +414,10 @@ class FieldExtractionMixin(FormEngineConstants):
                     const type=String(el.getAttribute?.('type')||'').toLowerCase();
                     const role=String(el.getAttribute?.('role')||'').toLowerCase();
                     let value=clean(el.value||el.getAttribute?.('aria-valuetext')||el.getAttribute?.('data-value')||'');
+                    // A contenteditable has no .value (AFAS ProseMirror "Motivatie":
+                    // the refreshed cache said '' over a written letter).
+                    const editable=String(el.getAttribute?.('contenteditable')||'').toLowerCase();
+                    if(!value && (editable==='true'||role==='textbox')) value=clean(el.innerText||el.textContent||'');
                     if(type==='checkbox'||role==='checkbox') value=(el.checked||el.getAttribute?.('aria-checked')==='true')?'Yes':'No';
                     if(type==='file' && el.files?.length) value=[...el.files].map(f=>f.name).join(', ');
                     let valid=true; try{valid=typeof el.checkValidity==='function'?el.checkValidity():el.getAttribute?.('aria-invalid')!=='true';}catch(_){}
