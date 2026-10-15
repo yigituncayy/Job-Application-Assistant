@@ -247,6 +247,10 @@ class SubmissionSuccessDetector:
             # Nordic
             "tak for din ansoegning", "vi har modtaget din ansogning", "tack for din ansokan",
             "vi har tagit emot din ansokan", "takk for din soknad", "vi har mottatt soknaden din",
+            # rexx (q.beyond Riga): "The application submission is complete!"
+            "application submission is complete", "submission is complete",
+            "bewerbung ist abgeschlossen", "bewerbung wurde erfolgreich abgeschlossen",
+            "ubermittlung ihrer bewerbung ist abgeschlossen",
             # English
             "your application has been submitted", "we have successfully received your application",
             "your application was successfully sent", "application complete", "thanks for submitting your application",
