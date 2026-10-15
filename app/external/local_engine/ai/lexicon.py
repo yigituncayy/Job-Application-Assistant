@@ -161,6 +161,9 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
     )),
     ("START_AVAILABILITY", (
         "fruhestens", "wann konnen sie", "wann konntest du", "wann kannst du", "wann konnten sie", "verfugbar ab", "eintrittsdatum", "starttermin", "ab wann",
+        # CANCOM (rexx) "Frühester Eintritt (TT.MM.JJJJ)": over 24 characters
+        # with the date mask, only the lexicon reads it; a model wrote 01.08.2026.
+        "fruhester eintritt", "fruhestmoglicher eintritt", "eintrittstermin", "eintritt ab",
         "fruhestens anfangen", "date de disponibilite", "disponibilite",
         "fecha de incorporacion", "disponibilidad", "data di inizio",
         "disponibilita", "data de inicio", "beschikbaar vanaf", "startdatum",
