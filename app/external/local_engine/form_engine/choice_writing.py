@@ -722,6 +722,23 @@ class ChoiceWriterMixin(FormEngineConstants):
         # row again adds a duplicate chip (Sanofi skills, six copies).
         if self._chip_input_holds(field, answer):
             return
+        # A WORKDAY PROMPT TAKES A CHIP, NOT TEXT. McKesson's Voluntary
+        # Disclosures "Race/Ethnicity" (data-uxi-widget-type=selectinput):
+        # "White" was typed, no row was committed, the box emptied and the
+        # step stood still. The Workday search path chips the row.
+        try:
+            prompt = target.evaluate(
+                "el => el.getAttribute('data-uxi-widget-type') === 'selectinput' && el.id ? el.id : ''"
+            )
+        except Exception:  # noqa: BLE001
+            prompt = ""
+        if prompt and "||" not in str(answer):
+            from ..ats import workday_widgets
+
+            chip = workday_widgets.search_prompt_for(self.page, f'[id="{prompt}"]', str(answer))
+            if chip:
+                return
+            raise RuntimeError(f"Workday prompt did not take the row: {field.label}")
         owned_result = self._select_owned_button_listbox(target, answer)
         if owned_result is not None:
             if owned_result:

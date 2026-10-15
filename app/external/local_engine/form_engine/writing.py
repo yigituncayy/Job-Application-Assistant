@@ -212,6 +212,15 @@ class FieldWriterMixin(FormEngineConstants):
                 )
                 target = recovered
 
+        if field.kind == "text":
+            # A Workday prompt (selectinput) read as text still takes a chip.
+            try:
+                is_prompt = bool(target.evaluate("el => el.getAttribute('data-uxi-widget-type') === 'selectinput'"))
+            except Exception:  # noqa: BLE001
+                is_prompt = False
+            if is_prompt:
+                self._fill_combobox(target, field, answer)
+                return
         if field.kind in {"text", "email", "tel", "url", "password", "textarea", "number", "date"}:
             self._fill_textual(target, field, answer)
             return
