@@ -3620,6 +3620,30 @@ class LocalFallbackProcessor:
                             except Exception as _obs_exc:  # noqa: BLE001
                                 obs.swallowed(_obs_exc, "_run_one.verification_watch")
                         try:
+                          if self._nobody_watching():
+                            # MODE 3 HAS NOBODY TO PRESS ENTER. The console
+                            # hold below clamps to >=300 s and re-arms forever:
+                            # an unresolved e-mail link sat 196 s on the prompt
+                            # until the job budget cut it. Read the mailbox and
+                            # the page for a bounded time, then leave the job.
+                            limit = float(self.local_cfg.get("manual_security_wait_seconds", 150) or 150)
+                            deadline = time.monotonic() + min(limit, 300.0)
+                            cleared = False
+                            print(f"[GÖZETİMSİZ] doğrulama {int(min(limit, 300))} sn boyunca e-postadan/sayfadan bekleniyor; insan beklenmiyor.")
+                            while time.monotonic() < deadline:
+                                self._check_hot_skip()
+                                if watch is not None and watch.poll():
+                                    cleared = True
+                                    break
+                                try:
+                                    if not has_security_challenge(page):
+                                        cleared = True
+                                        break
+                                    page.wait_for_timeout(3000)
+                                except Exception as _obs_exc:  # noqa: BLE001
+                                    obs.swallowed(_obs_exc, "unattended.security_wait")
+                                    break
+                          else:
                             # The console belongs to this prompt: the pause
                             # poll drained ENTER/:skip here as well.
                             with self._console_prompt():
