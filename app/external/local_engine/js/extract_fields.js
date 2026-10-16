@@ -337,7 +337,13 @@
                 const strong=/\b(resume|curriculum vitae|cover letter|cover note|work experience|education|application questions?|candidate information)\b/i.test(text)
                   || !!owner.querySelector('input[type="file"]')
                   || [...owner.querySelectorAll('button,input[type="submit"],[role="button"]')]
-                    .some(action => sendsApplicationText(action.innerText || action.value || action.getAttribute('aria-label') || ''));
+                    .some(action => sendsApplicationText(action.innerText || action.value || action.getAttribute('aria-label') || ''))
+                  // Scripps' pre-apply box (name, email, consent, a marketing
+                  // opt-in) ends in "Continue to Application": its opt-in's
+                  // "marketing ... unsubscribe" is not what the box is.
+                  || [...owner.querySelectorAll('button,input[type="submit"],[role="button"],a')]
+                    .some(action => /\b(?:continue|proceed|start|begin)\b[^.]{0,20}\bapplication\b/i
+                      .test(clean(action.innerText || action.value || action.getAttribute('aria-label') || '')));
                 return (badRootRx.test(text) || signsIn(owner)) && !strong;
               };
               const visibleMemo = new Map();
@@ -451,9 +457,16 @@
                 // instead of using <label for=>. Walk backwards through a few
                 // DOM levels and capture the nearest visible text block.
                 let current = node;
+                // A QUESTION'S DESCRIPTION IS NOT THE QUESTION. Ashby draws
+                // title, description, Yes/No; the Yes/No group was labelled
+                // "We may provide immigration and sponsorship support..." and
+                // answered No, flipping the sponsorship Yes beside it (OpenAI).
+                const describes = el => /(?:^|[-_\s])(?:description|desc|helper|help|hint|subtitle|instructions?)(?:[-_\s]|$)/i
+                  .test(String(el.className || ''));
                 for (let depth = 0; current && depth < 5; depth += 1) {
                   let sibling = current.previousElementSibling;
                   let checked = 0;
+                  let described = '';
                   while (sibling && checked < 5) {
                     checked += 1;
                     if (visible(sibling)) {
@@ -461,10 +474,14 @@
                         'input:not([type="hidden"]), textarea, select, [role="combobox"], [role="radio"], [role="checkbox"]'
                       ));
                       const text = clean(sibling.innerText || sibling.textContent || '');
-                      if (text && !hasControl && text.length <= 2200) return text;
+                      if (text && !hasControl && text.length <= 2200) {
+                        if (described || !describes(sibling)) return text;
+                        described = text;
+                      } else if (described) return described;
                     }
                     sibling = sibling.previousElementSibling;
                   }
+                  if (described) return described;
                   if (current === stopContainer) break;
                   current = current.parentElement;
                   if (current === stopContainer?.parentElement) break;
