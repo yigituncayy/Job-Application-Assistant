@@ -97,8 +97,13 @@ _CENSUS_JS = (
         .filter(el => E.live(el, 0, 0, S) && E.actionText(el))
         .filter(el => !E.closestDeep(el, 'nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]'));
       const authActs = bodyActs.filter(el => authActRx.test(E.actionText(el)) || ssoRx.test(E.actionText(el)));
+      // Closing the panel or going back to the list is not another way on:
+      // Stema's "Accedi o registrati" drawer had Close and the page's own
+      // "Tutte le opportunita" beside its two account buttons.
+      const leaveRx = /^(?:close|\u00d7|x|chiudi|schlie(?:\u00df|ss)en|fermer|cerrar|sluiten|kapat|zamknij|back|zur\u00fcck|zuruck|indietro|volver|retour|terug|geri|tutte le opportunit|all (?:jobs|opportunities|openings)|alle (?:jobs|stellen)|toutes les offres|todas las ofertas)/i;
+      const otherActs = bodyActs.filter(el => !authActs.includes(el) && !leaveRx.test(E.actionText(el)));
       const authOnly = authActs.length >= 1 && controls.length <= 3 && files === 0
-        && bodyActs.length - authActs.length <= 1;
+        && otherActs.length <= 1;
       const transitionRx = /^(?:next(?:\s+step)?|continue|save\s*(?:and|&)\s*(?:continue|next)|proceed|review(?:\s+application)?|submit(?:\s+(?:application|answers?|responses?))?|submit\s+(?:my|your|this)\s+application|send(?:\s+(?:my|your|this))?\s+application|finish|confirm\s+and\s+submit|complete(?:\s+(?:application|profile))?|complete\s+and\s+submit|finali[sz]e\s+application|done)$/i;
       // "Create account and send application" carries the application
       // forward too; the anchored list above only knows bare labels.
