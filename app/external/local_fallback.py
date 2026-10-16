@@ -3287,22 +3287,32 @@ class LocalFallbackProcessor:
                                 .length;
                               if (fields > 2) return '';
                               // A mailto link whose own block speaks of an application.
+                              const privacyAddr = addr => /^(gdpr|privacy|datenschutz|data\.?protection|dataprotection|dpo|dsb|dsgvo|no-?reply|unsubscribe|legal|compliance)/i.test(String(addr).split('@')[0]);
+                              const privacyText = /datenschutz|privacy|gdpr|dsgvo|data protection|protection des donn|protezione dei dati|protecci[oó]n de datos|gegevensbescherming|avg/i;
                               const apply = /\b(cv|resume|résumé|lebenslauf|curriculum|apply|application|applications|candidat\w*|bewerb\w*|sollicit\w*|aplikac\w*|ba[sş]vur\w*|candidatura|postuler|candidature)\b/i;
                               for (const a of document.querySelectorAll('a[href^="mailto:"]')) {
                                 const r = a.getBoundingClientRect();
                                 if (r.width < 2 || r.height < 2 || a.closest('header,nav,footer')) continue;
                                 const addr = decodeURIComponent((a.getAttribute('href') || '').slice(7).split('?')[0]).trim();
                                 if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(addr)) continue;
+                                // THE PRIVACY OFFICE IS NOT THE RECRUITER. Michael Page's
+                                // "gdpr@michaelpage.com" under its data-protection note
+                                // made a form page "e-mail application only" while the
+                                // form was still loading.
+                                if (privacyAddr(addr)) continue;
                                 let el = a;
                                 for (let i = 0; i < 4 && el.parentElement; i++) {
                                   el = el.parentElement;
                                   const text = (el.innerText || '');
                                   if (text.length > 900) break;
+                                  if (privacyText.test(text)) break;
                                   if (apply.test(text)) return addr;
                                 }
                               }
-                              const m = t.match(/(?:send|e-?mail|submit|forward|inviare|invia|envoyer|envoyez|senden|schicken|enviar|envie|stuur|g[oö]nder)[^.\n]{0,160}?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i)
+                              const privacyHit = m0 => !m0 || privacyAddr(m0[1]) || privacyText.test(m0[0]);
+                              const m1 = t.match(/(?:send|e-?mail|submit|forward|inviare|invia|envoyer|envoyez|senden|schicken|enviar|envie|stuur|g[oö]nder)[^.\n]{0,160}?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i)
                                 || t.match(/([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})[^.\n]{0,80}?(?:cv|resume|candidatura|candidature|bewerbung|application|sollicitatie)/i);
+                              const m = !privacyHit(m1) ? m1 : null;
                               return m ? m[1] : '';
                             }""") or ""
                         except Exception:  # noqa: BLE001
