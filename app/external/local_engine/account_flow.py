@@ -2531,6 +2531,36 @@ class AccountFlowManager:
         print(f"      [ACCOUNT] giriş {'başarılı' if signed_in else 'olmadı'}")
         return bool(signed_in)
 
+    def pick_google_account(self) -> bool:
+        """On Google's account chooser, click the applicant's own account row.
+
+        Google Careers (and Primetag's Google sign-in) send Apply through
+        accounts.google.com/.../accountchooser; the browser is already signed
+        in, so the row is the whole step -- no password is typed here. Any
+        other account, or a row that is not there, leaves the page alone.
+        """
+        url = str(self.page.url or "")
+        host = (urlsplit(url).hostname or "").casefold()
+        if host != "accounts.google.com" or "accountchooser" not in url.casefold():
+            return False
+        email = str(self.profile.personal.get("email") or "").strip().casefold()
+        if not email or '"' in email:
+            return False
+        try:
+            row = self.page.locator(
+                f'[data-identifier="{email}" i], [data-email="{email}" i]'
+            ).first
+            if not row.count() or not row.is_visible():
+                return False
+            row.click(timeout=5_000)
+            self.page.wait_for_load_state("domcontentloaded", timeout=20_000)
+            self.page.wait_for_timeout(2_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "pick_google_account")
+            return False
+        print("      [ACCOUNT] Google hesap seçicisinde başvuranın hesabı seçildi")
+        return True
+
     def sign_in_if_known(self) -> bool:
         """A portal that already holds an account is signed into, not joined.
 
