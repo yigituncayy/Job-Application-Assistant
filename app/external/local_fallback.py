@@ -1460,6 +1460,12 @@ class LocalFallbackProcessor:
             str(getattr(field, "kind", "") or "").casefold(),
             tuple(normalize_text(str(item)) for item in (getattr(field, "options", None) or [])),
             normalize_text(str(getattr(field, "error", "") or "")),
+            # ONE LABEL, SEVERAL ROWS. Red Bull's education and experience
+            # editors each have a "Beschreibung"; keyed by label alone the
+            # education text was reused for the Contoso job. A text box's
+            # card (its context) is part of its question.
+            normalize_text(str(getattr(field, "context_text", "") or ""))[:160]
+            if str(getattr(field, "kind", "") or "").casefold() in {"text", "textarea"} else "",
         )
         return memo, key
 
