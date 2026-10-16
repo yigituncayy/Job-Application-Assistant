@@ -736,6 +736,27 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 f"Sertifika kaydı yok, zorunlu alan: {label_text}", code="record_missing", recoverable=True,
             )
 
+    # ...AND HOLDING ONE IS THE SAME RECORD. Altia's "Do you have any current
+    # certificate related to the position?" went to the model, which answered
+    # "Yes, I hold a B.Sc. ..." -- a degree is not a certificate, and the
+    # profile holds none. With no certification on record the answer is No.
+    if re.match(r"\s*(?:do|does|are|is|have|has|did)\b", label_text, re.I) and re.search(
+        r"\b(?:certificat\w*|certified|zertifi\w*|certifica\w*|sertifika\w*)\b", label_text, re.I,
+    ) and not re.search(
+        r"good conduct|criminal|police|birth|medical|health|vaccin|residen|driv|f[uü]hrerschein|ehliyet"
+        r"|tax|employment certificate|work certificate|arbeitszeugnis|degree|diploma",
+        label_text, re.I,
+    ) and field.kind in {"select", "combobox", "radio", "text", "textarea"}:
+        certs = [c for c in list((getattr(engine, "profile_data", None) or {}).get("certifications") or []) if c]
+        if not certs:
+            options = [str(o) for o in list(field.options or []) if str(o).strip()]
+            if options:
+                no_row = next((o for o in options if re.fullmatch(r"\s*(?:no|nein|non|nee|hay[iı]r)\s*\.?\s*", o, re.I)), None)
+                if no_row:
+                    return AnswerDecision(field, no_row, {"source": "PROFILE_RECORD", "intent": "CERTIFICATION"}, False)
+            elif field.kind in {"text", "textarea"}:
+                return AnswerDecision(field, "No", {"source": "PROFILE_RECORD", "intent": "CERTIFICATION"}, False)
+
     # An optional second address line holds what the first could not; the
     # applicant's address fits one line ("Kadikoy, Istanbul, Türkiye" was
     # written into SuccessFactors' "2nd address Line").
