@@ -34,6 +34,11 @@ def plural_location_value(question: str, options: list[str], kind: str) -> str |
     options = [str(x) for x in list(options or []) if str(x).strip()]
     if len(options) < 2:
         return None
+    # ...and a single-choice control answers it the other way: Spotify's
+    # (Lever) "any of the following office locations" is one <select>; both
+    # sites were written to it, nothing committed, and the form stopped.
+    if _norm_kind(kind) in {"select", "radio"}:
+        return None
     plural = _norm_kind(kind) in {"checkbox_group", "multiselect"} or _contains_any(
         normalize_text(question), (
             "locations", "all that apply", "select all", "which locations",
