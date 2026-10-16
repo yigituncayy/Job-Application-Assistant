@@ -836,12 +836,16 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "settore professionale", "area professionale",
     ):
         return "AREA_OF_INTEREST"
-    if has("non compete", "non-compete", "noncompete", "restrictive covenant", "employment agreement with another employer"):
+    if has("non compete", "non-compete", "noncompete", "no-compete", "no compete", "non-competition",
+           "non competition", "wettbewerbsverbot", "konkurrenzklausel", "non concorrenza", "non-concurrence",
+           "restrictive covenant", "employment agreement with another employer"):
         return "NON_COMPETE"
     if has(
         "are you currently an employee", "currently an employee of",
         "are you an employee of", "current employee of",
         "are you currently a r&d employee", "are you currently a r d employee",
+        "internal candidate", "internal applicant", "currently employed by", "currently employed at",
+        "currently work for", "currently working for",
     ):
         return "CURRENT_TARGET_EMPLOYEE"
     if refers_to_prior_employment(own):

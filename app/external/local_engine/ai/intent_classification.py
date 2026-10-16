@@ -159,6 +159,10 @@ def _consent_intent(text: str) -> str:
         # Polish GDPR wording (Cloudica/elevato): "... for the purposes of
         # future recruitment processes"; the model skipped it as optional.
         "future recruitment", "future recruiting", "przyszlych rekrutacji",
+        # Sony / EirGrid (2026-10-16): "considered for other roles",
+        # "considered for similar future positions".
+        "considered for other roles", "considered for other positions",
+        "similar future positions", "future positions", "similar positions",
         "przyszłych rekrutacji", "przyszlych procesow rekrutacyjnych",
     )):
         return "FUTURE_OPPORTUNITIES_CONSENT"
@@ -187,6 +191,13 @@ def _consent_intent(text: str) -> str:
         "conditions generales", "conditions d utilisation",
         "privacy beleid", "privacyverklaring", "datenschutzerklarung", "datenschutzerklärung",
         "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin",
+        # 2026-10-16 night run: intive, Stema, Akademiska Hus, Honeywell
+        # stopped on these required boxes once the models were out of quota.
+        "processing your personal data", "processing of your personal data",
+        "processing of personal data", "personal data provided",
+        "privacy information", "termini e condizioni", "accetto i termini",
+        "trattamento dei dati", "tratamiento de datos", "samtycker", "information hanteras",
+        "behandling av personuppgifter", "behandling af personoplysninger",
     )) and not _contains_any(text, ("marketing", "newsletter", "future opportunities", "talent pool")):
         return "APPLICATION_PRIVACY_CONSENT"
     # The applicant's own attestation: "I hereby declare that the foregoing
@@ -618,7 +629,9 @@ def _classify_intent(
         # A tick box's sentence is its consent whatever its length: Oracle's
         # "I agree to receive Recruiting Campaigns" (39 chars) fell to the AI,
         # which ticked it against marketing_opt_in=false.
-        if len(own) > 120 or _norm_kind(kind) == "checkbox":
+        # A Yes/No question is a consent too: Sony's radio "Do you wish to be
+        # considered for other roles?" reached a model with no quota left.
+        if len(own) > 120 or _norm_kind(kind) in {"checkbox", "radio", "select"}:
             consent = _consent_intent(own)
             if consent:
                 return consent

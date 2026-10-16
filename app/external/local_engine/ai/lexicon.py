@@ -146,7 +146,7 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "palkkatoive", "fizetesi igeny", "asteptari salariale",
         "asteptarile salariale", "μισθολογικες", "brutto jahresgehalt",
         "gehaltsvorstellung", "gehaltswunsch", "pretentions salariales",
-        "salaire souhaite", "expectativa salarial", "pretension salarial",
+        "salaire souhaite", "expectativa salarial", "expectativas salariales", "pretension salarial",
         "aspettativa retributiva", "retribuzione desiderata",
         "salarisindicatie", "salariswens", "oczekiwania finansowe",
         "wynagrodzenie", "platove ocekavani", "mzdove ocakavanie",
