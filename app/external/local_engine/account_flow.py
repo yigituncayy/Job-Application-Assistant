@@ -2503,6 +2503,7 @@ class AccountFlowManager:
                 return bool(signed_in)
             link = find_clickable(self.page, (
                 r"please sign in", r"please log ?in", r"sign in here", r"log ?in here",
+                r"^\s*(?:log ?in|sign ?in)\s+to\s+apply\s*$",
                 r"hier ein(?:loggen)?$", *self.LOGIN_PATTERNS,
             ))
             if link is None:
@@ -2539,6 +2540,14 @@ class AccountFlowManager:
         if not self.registry.known(str(self.page.url or "")):
             return False
         shape = self._form_shape()
+        # ...or where the form itself offers the member's way in: GetHired
+        # (Dawson) "Already a GetHired.com member? Login to Apply" under a
+        # guest form that answers a known e-mail with an image CAPTCHA.
+        member_way = find_clickable(self.page, (
+            r"^\s*(?:log ?in|sign ?in)\s+to\s+apply\s*$", r"^\s*apply\s+as\s+(?:a\s+)?member\s*$",
+        ))
+        if member_way is not None and not int(shape.get("password_count") or 0):
+            return self.sign_in_via_page_link("bu portalda hesap kayıtlı (üye girişi)")
         if not int(shape.get("new_password_count") or 0) and not self._registration_form_visible():
             return False
         return self.sign_in_via_page_link("bu portalda hesap kayıtlı")

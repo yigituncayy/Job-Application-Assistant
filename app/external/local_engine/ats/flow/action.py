@@ -350,7 +350,15 @@ _NOTICE_MODAL_JS = r"""() => {
   const yes = /^(i have read|i've read|read|ok|okay|close|dismiss|continue|understood|schlie(ß|ss)en|verstanden|gelesen|accept|akzeptieren|agree|zustimmen|got it|done|fertig|kapat|tamam|sluiten|fermer|cerrar|chiudi|×|x)\b/i;
   const buttons = [...box.querySelectorAll('button,[role=button],a,input[type=button],input[type=submit]')]
     .filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
-  const pick = buttons.find(el => yes.test(said(el)) && !/cancel|abbrechen|vazge/i.test(said(el)))
+  // A Yes/No dialog that asks to SAVE or CONFIRM the step is answered Yes
+  // (UltiPro after Submit: "You've made changes to your documents. Would you
+  // like to save these changes to your presence?"). One that asks to discard,
+  // delete, withdraw or leave is never answered here.
+  const ask = String(box.innerText || '');
+  const confirmSave = /would you like to save|save (?:these|your|the) changes|are you sure you want to (?:submit|continue|proceed|send)/i.test(ask)
+    && !/discard|delete|remove|withdraw|leave|lose|cancel (?:your|the|this) application/i.test(ask);
+  const yesBtn = confirmSave ? buttons.find(el => /^(yes|ja|oui|s[ií]|evet|ok|save)$/i.test(said(el))) : null;
+  const pick = yesBtn || buttons.find(el => yes.test(said(el)) && !/cancel|abbrechen|vazge/i.test(said(el)))
     || buttons.find(el => /close/i.test(el.className || '') || /close/i.test(el.getAttribute('aria-label') || ''));
   if (!pick) return '';
   pick.setAttribute('data-eaa-notice-close', '1');
