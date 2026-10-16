@@ -2957,6 +2957,11 @@
                 else if (dateHintRx.test(semanticHint)) kind = 'date';
                 else if (type === 'date' || type === 'month') kind = 'date';
                 else if (looksLikeDateWidget) kind = 'date';
+                // A DATE BOUNDED BY DATES. HRworks (HEM) draws "Frühester
+                // Eintrittstermin" as type=text min="1900-01-01" max="2100-01-01"
+                // beside a calendar button; read as a number it refused every
+                // answer and the required start date stayed empty.
+                else if (['min', 'max'].some(name => /^\s*\d{4}-\d{2}-\d{2}/.test(node.getAttribute(name) || ''))) kind = 'date';
 
                 // Postal/ZIP codes are identifiers, not quantities. Keep them
                 // string-like even when the site uses inputmode=numeric or a
