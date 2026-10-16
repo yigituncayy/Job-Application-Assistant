@@ -2793,6 +2793,19 @@ class AccountFlowManager:
                 if self._continue_with_email(credentials):
                     return True
             obs.event("account.create_loop", host=_host)
+            # An older account with another password is the person's to reset
+            # (F5, Vantage: "You may have entered the wrong email address or
+            # password"); say so instead of a generic loop.
+            try:
+                said = str(self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 5000)") or "")
+            except Exception:  # noqa: BLE001
+                said = ""
+            if re.search(r"wrong (?:email address or )?password|incorrect password|might be locked|password (?:is )?(?:incorrect|wrong)"
+                         r"|password errata|credenziali non valide|falsches passwort|contrase\u00f1a incorrecta|mot de passe incorrect", said, re.I):
+                raise ManualCheckpoint(
+                    f"{_host}: bu e-postayla eski bir hesap var ve kayıtlı parola tutmuyor; parolayı sitede sen sıfırla.",
+                    code="account_password_mismatch", recoverable=False,
+                )
             raise ManualCheckpoint(
                 "Hesap bu ilanda zaten açıldı ama giriş tutmuyor (e-posta doğrulaması ya da eski parola); döngü durduruldu.",
                 code="account_wall_loop", recoverable=False,
