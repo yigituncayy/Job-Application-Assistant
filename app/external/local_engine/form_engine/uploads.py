@@ -971,6 +971,13 @@ class FileUploadMixin(FormEngineConstants):
             answer = self._file_answer(field)
             if not answer:
                 continue
+            # ONE COPY OF A DOCUMENT. Vodafone (Eightfold) offers "Additional
+            # Documents 1/2/3"; each read as the letter's slot and the same
+            # cover letter went in three times. An optional slot does not take
+            # a file this pass already put somewhere else.
+            sent = self.__dict__.setdefault("_documents_first_sent", set())
+            if not field.required and str(answer) in sent:
+                continue
             try:
                 if self._file_evidence_present(field, answer):
                     continue
@@ -979,6 +986,7 @@ class FileUploadMixin(FormEngineConstants):
                 obs.swallowed(_obs_exc, "documents_first_pass.fill")
                 continue
             uploaded += 1
+            self.__dict__.setdefault("_documents_first_sent", set()).add(str(answer))
             # A parser answers late: the next document goes in after its
             # result, or the parse lands on top of it (rexx put the CV over
             # the cover letter already uploaded).
