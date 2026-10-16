@@ -737,6 +737,36 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 f"Sertifika kaydı yok, zorunlu alan: {label_text}", code="record_missing", recoverable=True,
             )
 
+    # A DISTRICT LIST IS ANSWERED BY THE DISTRICT. Taleo's "Region" under
+    # Türkiye / Istanbul lists Adalar, Avcilar, ... Kadikoy; its value is in
+    # the record (personal.district), and "Not Specified" is refused.
+    if field.kind in {"select", "combobox"} and re.fullmatch(
+        r"\s*(?:region|district|county|borough|ilce|il\u00e7e|bezirk|arrondissement|distrito)\s*\*?\s*",
+        str(field.label or ""), re.I,
+    ):
+        personal = dict((getattr(engine, "profile_data", None) or {}).get("personal") or {})
+        district = str(personal.get("district") or "").strip()
+        if district:
+            row = next((o for o in list(field.options or [])
+                        if normalize_text(str(o)) == normalize_text(district)), None)
+            if row:
+                return AnswerDecision(field, row, {"source": "PROFILE_RECORD", "intent": "PROFILE_DISTRICT"}, False)
+
+    # A LONE "I DO NOT WANT TO UPLOAD" RADIO IS THE OTHER HALF OF A PAIR.
+    # Taleo names "I want to upload a resume." and "I do not want to upload a
+    # resume." as two one-row groups (different names, one choice); each was
+    # answered in turn and the pair flipped forever (Scripps). Documents go
+    # first, so the refusing half is never chosen.
+    options_now = [str(o) for o in list(field.options or []) if str(o).strip()]
+    if field.kind == "radio" and len(options_now) == 1 and re.search(
+        r"\b(?:do not|don't|dont|not|no|without)\b[^.]{0,30}\b(?:upload|attach|provide|submit|add)\w*\b[^.]{0,30}"
+        r"\b(?:resume|cv|curriculum|cover letter|document)",
+        options_now[0], re.I,
+    ):
+        _skip(ignored_optional, field, "belge yuklememe secenegi secilmez")
+        engine._mark_deliberate_blank(field)
+        return None
+
     # ...AND HOLDING ONE IS THE SAME RECORD. Altia's "Do you have any current
     # certificate related to the position?" went to the model, which answered
     # "Yes, I hold a B.Sc. ..." -- a degree is not a certificate, and the

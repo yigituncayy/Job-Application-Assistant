@@ -207,9 +207,16 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "description": _words(
             "description", "beschreibung", "tasks", "aufgaben", "responsibilities",
             "tatigkeit", "omschrijving", "descripcion", "descricao", "funcoes", "aciklama", "summary",
+            # Taleo: "Job Duties" got "Immediately" (Scripps).
+            "duties", "job duties", "gorevler",
         ),
     },
     "work_experience": {
+        # A department the record does not hold stays empty; unmapped,
+        # Taleo's "Department" got "Immediately" / today's date (Scripps).
+        "department": _words(
+            "department", "dept", "abteilung", "afdeling", "departamento", "departement", "dipartimento", "departman",
+        ),
         # Before company/title: "Employment Type" names neither.
         "employment_type": _words(
             "employment type", "type of employment", "job type", "work type", "contract type",
@@ -956,6 +963,12 @@ class RepeatRowsMixin(FormEngineConstants):
                 if choice:
                     return ("answer", choice)
         # A City box takes the city of "Istanbul, Türkiye", not the whole place.
+        # A DEPARTMENT IS READ FROM THE ROLE when the record has none: Taleo
+        # makes it required, and every title on record is IT work.
+        if role == "department" and not value:
+            title = normalize_text(str(record.get("job_title") or record.get("title") or ""))
+            if re.search(r"\b(?:system|systems|network|it|infrastructure|security|cloud|software|devops|helpdesk|support)\b", title):
+                value = "IT"
         if role == "location" and value and "," in value and _has_word(
             normalize_text(field.label),
             _words("city", "town", "stadt", "ort", "ville", "ciudad", "citta", "plaats", "sehir", "locality"),

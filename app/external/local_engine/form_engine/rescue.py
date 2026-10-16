@@ -1160,6 +1160,16 @@ class FieldRescueMixin(FormEngineConstants):
                 self._free_text_rescue_completed.add(rescue_id)
                 continue
 
+            # AN OPTIONAL "IF YES..." BOX FOLLOWS ITS QUESTION. Scripps' "If
+            # yes, in what capacity?" sat under "employed by Scripps? No"; the
+            # filler skipped it and this rescue wrote two sentences into it.
+            if not bool(row.get("required", True)) and re.match(
+                r"(?i)\s*(?:if\s+(?:yes|so|no|applicable|other|selected)|wenn\s+ja|falls\s+ja|si\s+oui|en caso afirmativo|indien ja)\b",
+                prompt,
+            ):
+                self._free_text_rescue_completed.add(rescue_id)
+                continue
+
             self._free_text_rescue_attempts[rescue_id] = attempts + 1
 
             field = DetectedField(

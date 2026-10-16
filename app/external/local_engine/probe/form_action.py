@@ -129,8 +129,12 @@ _SCAN_JS = (
         const chrome = E.closestDeep(el, 'nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]');
         // A challenge widget draws its own button inside the form
         // (catch-talents: Friendly Captcha "Click to start verification").
-        const security = Boolean(E.closestDeep(el,
-          '[class*="captcha" i],[id*="captcha" i],[data-sitekey],.cf-turnstile,.h-captcha,.g-recaptcha'));
+        // ...but a region guarded BY a captcha is not the widget: Scripps
+        // wraps its whole form in #xc-recaptcha-form-guarded-region and its
+        // own "Continue to Application" was refused (a "Similar Jobs" Apply won).
+        const guard = E.closestDeep(el,
+          '[class*="captcha" i],[id*="captcha" i],[data-sitekey],.cf-turnstile,.h-captcha,.g-recaptcha');
+        const security = Boolean(guard) && !E.containsDeep(guard, owner);
         const chromeOwnsForm = chrome && E.containsDeep(chrome, owner);
         el.setAttribute('data-eaa-form-action', String(rows.length));
         rows.push({
@@ -290,6 +294,14 @@ def find_form_action(page: Any) -> tuple[Any, str, list[dict[str, Any]]]:
     if not usable:
         return None, "", scan
     best = usable[0]
+    # THE SAME CAPTION TWICE IS ONE BUTTON, DRAWN TWICE. Scripps repeats
+    # "Continue to Application" under the advert; the tie left no owner and
+    # a "Similar Jobs" card's "Apply" was pressed. The nearer copy is the form's.
+    same = [r for r in usable if aw.unecho(str(r.get("text") or "")).strip().casefold()
+            == aw.unecho(str(best.get("text") or "")).strip().casefold()]
+    if len(same) > 1:
+        best = min(same, key=lambda r: (int(r.get("distance") or 0), int(r.get("top") or 0)))
+        usable = [best] + [r for r in usable if r not in same]
     if len(usable) > 1 and best["score"] - usable[1]["score"] < CLEAR_LEAD:
         return None, "", scan
     locator = best["scope"].locator(f'[data-eaa-form-action="{best["index"]}"]').first

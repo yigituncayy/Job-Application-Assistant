@@ -173,6 +173,10 @@ def _consent_intent(text: str) -> str:
         # Capgemini (SuccessFactors): "sharing communications about
         # recruitment events and webinars" -- ticked by the model.
         "webinar", "webinars", "recruitment events", "hiring events", "career events",
+        # Taleo (Scripps), ticked by default: "Send an email notification
+        # whenever a new position matching this profile is posted."
+        "email notification whenever", "new position matching", "positions matching my profile",
+        "notify me of new", "notify me when new", "job posting notification",
     )):
         return "MARKETING_CONSENT"
 
