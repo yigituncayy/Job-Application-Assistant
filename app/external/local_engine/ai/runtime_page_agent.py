@@ -17,6 +17,7 @@ refused. The agent never presses Submit: when nothing else blocks it answers
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -53,6 +54,7 @@ PAGE_AGENT_SYSTEM_PROMPT = (
     "required value is not there, pick the closest truthful option or return "
     "manual_required.\n"
     "8. Never touch CAPTCHA, login, password or account-creation controls.\n"
+    "9. Never click upload / file buttons: documents are uploaded by the engine.\n"
     "Output ONLY JSON: {\"action\": \"click|fill|select_option|press_key|"
     "scroll|wait|done|manual_required\", \"element_id\": \"\", \"value\": \"\", "
     "\"option_text\": \"\", \"key\": \"\", \"reason\": \"<= 15 words\"}"
@@ -80,6 +82,12 @@ _SCHEMA = {
 }
 
 #: Keys each browser action may carry into parse_action (it rejects others).
+_UPLOAD_RX = re.compile(
+    r"upload|hochlad|datei ausw|wähle eine datei|browse|choose file|select file|attach|"
+    r"télécharg|carica|subir|caricare|bestand kiezen|dosya",
+    re.I,
+)
+
 _ACTION_FIELDS = {
     "click": ("element_id",),
     "fill": ("element_id", "value"),
@@ -217,6 +225,13 @@ class PageAgentMixin:
             if name in {"done", "manual_required"}:
                 result.outcome = name
                 break
+            # FILES ARE THE ENGINE'S. A click on "Upload" opens the operating
+            # system's file dialog, which nothing here can answer (Deel).
+            if name == "click" and _UPLOAD_RX.search(target):
+                history.append({"step": str(step), "did": f"click {target}"[:160],
+                                "result": "refused: uploads are done by the engine, not by clicks"})
+                previous = None
+                continue
             if name not in _ACTION_FIELDS:
                 history.append({"step": str(step), "did": f"invalid action {name}", "result": "refused"})
                 continue
@@ -250,6 +265,19 @@ class PageAgentMixin:
                                 "result": f"refused: {execution.error}"[:160]})
                 previous = None
                 continue
+            # THE AGENT'S ANSWER IS THE OPERATOR'S ANSWER. Michael Page wanted
+            # digits in "Gewünschte Mindestvergütung"; the agent typed them,
+            # the engine resumed, disagreed with the live value and wrote its
+            # "70,000 EUR gross" back. A field the agent wrote is locked like
+            # a field the person fixed by hand.
+            if name in {"fill", "select_option"} and ref is not None and getattr(ref, "detected", None) is not None:
+                try:
+                    written = str(raw.get("value") or raw.get("option_text") or "")
+                    key = form._operation_key(ref.detected)
+                    form._manual_locked_operations[key] = written
+                    form._completed_operations[key] = written
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "page_agent.lock_answer")
             result.steps.append(did[:160])
             history.append({"step": str(step), "did": did[:160], "result": "?"})
             previous = observation

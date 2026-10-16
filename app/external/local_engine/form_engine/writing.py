@@ -33,6 +33,7 @@ class FieldWriterMixin(FormEngineConstants):
         # ;"); Next was pressed three times against it. A comma reads the same.
         if field.kind == "textarea" and ";" in answer:
             answer = re.sub(r"\s*;\s*", ", ", answer)
+        answer = self._fit_to_pattern(field, answer)
         limit = self._text_length_limit(field)
         if limit <= 0 or len(answer) <= limit:
             return answer
@@ -71,6 +72,42 @@ class FieldWriterMixin(FormEngineConstants):
         fitted = head.rstrip()
         print(f"      [MAXLENGTH] {str(field.label)[:44]}: {len(answer)} -> {len(fitted)} karakter (sınır {limit})")
         return fitted
+
+    def _fit_to_pattern(self, field: DetectedField, answer: str) -> str:
+        """The control's own ``pattern`` decides the answer's shape.
+
+        Michael Page's salary box carries pattern="^[0-9]*$" ("Only numeric
+        values accepted"); "70,000 EUR gross" was refused, Jetzt bewerben was
+        pressed three times and the job was left as LOOP. A value the pattern
+        refuses is reduced to its number when the number fits; otherwise it is
+        written as it was (the page's message then reaches the agent).
+        """
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            pattern = str(target.evaluate("n => n.getAttribute('pattern') || ''") or "") if target.count() else ""
+        except Exception:  # noqa: BLE001
+            pattern = ""
+        if not pattern or not answer:
+            return answer
+        try:
+            rx = re.compile(r"^(?:" + pattern.strip().lstrip("^").rstrip("$") + r")$")
+        except re.error:
+            return answer
+        if rx.match(answer):
+            return answer
+        found = re.search(r"\d[\d.,'  ]*", answer)
+        if not found:
+            return answer
+        number = found.group(0).strip()
+        candidates = [re.sub(r"\D", "", number)]
+        # "70.000,50" / "70,000.50": the integer part alone, separators gone.
+        whole = re.split(r"[.,](?=\d{1,2}$)", number)[0]
+        candidates.append(re.sub(r"\D", "", whole))
+        for candidate in candidates:
+            if candidate and rx.match(candidate):
+                print(f"      [PATTERN] {str(field.label)[:44]}: {answer!r} -> {candidate!r} (pattern {pattern[:30]})")
+                return candidate
+        return answer
 
     def _text_length_limit(self, field: DetectedField) -> int:
         """The box's character limit: its ``maxlength`` or the one it prints."""
