@@ -175,7 +175,7 @@ class PageAgentMixin:
         # (Capgemini, HAVI, DZ Bank, Technogym); the model could not type into
         # the site's keyword box, which the extractor rightly skips as site
         # furniture. The title is typed there and the matching posting opened.
-        if job_title and trigger == "application_entry_not_found":
+        if job_title and trigger in {"application_entry_not_found", "action_not_found"}:
             if self._search_posting_by_title(page, job_title):
                 result.progressed = True
                 result.outcome = "searched"
@@ -330,7 +330,8 @@ class PageAgentMixin:
       const boxRx = /keyword|search|such|cerca|buscar|zoek|recherche|szukaj|haku/i;
       const box = [...document.querySelectorAll('input[type=text],input[type=search],input:not([type])')]
         .filter(shown).find(el => boxRx.test([el.name, el.id, el.placeholder, el.getAttribute('aria-label'),
-          el.closest('label,div,td')?.innerText?.slice(0, 80)].join(' ')));
+          el.closest('label,div,td')?.innerText?.slice(0, 80), el.closest('tr')?.innerText?.slice(0, 80),
+          el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.innerText : ''].join(' ')));
       if (!box) return '';
       box.setAttribute('data-eaa-site-search', '1');
       return 'ok';
@@ -366,6 +367,16 @@ class PageAgentMixin:
             box.press("Enter", timeout=2000)
             page.wait_for_timeout(3500)
             hit = str(page.evaluate(self._RESULT_JS, job_title) or "")
+            if not hit:
+                # Enter did not run it (SuccessFactors' classic search): the
+                # page's own search button does.
+                button = page.locator(
+                    "button, input[type=submit], input[type=button], a[role=button]"
+                ).filter(has_text=re.compile(r"^\s*(search jobs|search|suchen|jobs suchen|cerca|buscar|zoeken|rechercher|szukaj)\s*$", re.I)).first
+                if button.count():
+                    button.click(timeout=3000)
+                    page.wait_for_timeout(3500)
+                    hit = str(page.evaluate(self._RESULT_JS, job_title) or "")
             if not hit:
                 return False
             page.locator('[data-eaa-search-hit="1"]').first.click(timeout=5000)
