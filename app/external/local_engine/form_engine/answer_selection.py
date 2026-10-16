@@ -649,6 +649,18 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             print(f"      [UPLOAD-NOTE] yükleme talimatı kutusu: {field.label[:70]} -> {instruction}")
             return AnswerDecision(field, instruction, {"source": "POLICY", "intent": "UPLOAD_INSTRUCTION"}, False)
 
+    # A TICK BOX NAMED AFTER A LIST QUESTION IS THAT LIST'S ROW. Workday
+    # (Maersk) briefly draws a picker's rows as checkboxes labelled with the
+    # question ("Please specify your Gender"); "Male" was written into one
+    # and the step stopped. The list itself holds the answer.
+    if field.kind == "checkbox" and any(
+        other is not field and other.kind in {"select", "combobox", "radio"}
+        and normalize_text(str(other.label or "")) == normalize_text(str(field.label or ""))
+        for other in (fields or [])
+    ):
+        _skip(ignored_optional, field, "liste sorusunun satiri")
+        return None
+
     # A CAPTCHA BOX IS NEVER ANSWERED. Manpower (HU) labelled it "CAPTCHA";
     # the policy typed "No" into it twice before the security hold noticed.
     # Left empty, the security gate owns it (captcha_policy).
