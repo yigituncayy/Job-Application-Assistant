@@ -315,6 +315,11 @@ NON_APPLICATION_WORDS: tuple[str, ...] = (
     "subscribe", "abonnieren", "s'abonner", "abonneren", "suscribirse",
     "iscriviti", "newsletter", "job alert", "job alerts", "jobalarm",
     "bültene", "bultene", "abone ol",
+    # Checking on an application already made. Amazon's header "Application
+    # status" was pressed as the advert's Apply and the run ended on its
+    # check_application_status page.
+    "application status", "check status", "track application",
+    "my applications", "bewerbungsstatus",
     # Browsing the site rather than applying
     "browse", "durchsuchen", "parcourir", "sfoglia", "bladeren",
     "gözat", "gozat", "keşfet", "kesfet",

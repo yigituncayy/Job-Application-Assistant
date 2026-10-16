@@ -967,6 +967,8 @@ _DEGREE_TOKEN_LEVELS: dict[str, int] = {
     "bachelor": 2, "bakkalaureus": 2, "lic": 2, "licence": 2, "licenciado": 2,
     "licenciatura": 2, "lisans": 2, "eng": 2, "llb": 2, "bs": 2,
     "grado": 2,
+    # Canada/US level lists: "Undergraduate/Bachelor's Degree" (Oak Valley).
+    "undergraduate": 2,
     # Below a bachelor
     "associate": 1, "aas": 1, "hnd": 1, "foundation": 1, "onlisans": 1,
     "fachschule": 1,
@@ -1053,6 +1055,10 @@ def _held_degree_level(facts: dict[str, Any], applicant: dict[str, Any]) -> int:
             f"{row.get('degree') or ''} {row.get('description') or ''}"
         )
         level = _option_degree_level(str(row.get("degree") or "")) or 0
+        # "B.Sc. in Computer Engineering": the abbreviation leads the title.
+        lead = re.match(r"\s*([A-Za-z.\s]{2,12}?)(?:\s+(?:in|of)\b|,|$)", str(row.get("degree") or ""))
+        if lead:
+            level = max(level, _option_degree_level(lead.group(1)) or 0)
         for word, word_level in _DEGREE_LEVEL_WORDS:
             if word in blob:
                 level = max(level, word_level)

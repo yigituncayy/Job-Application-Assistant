@@ -54,6 +54,8 @@ def is_account_wall(census: dict[str, Any], url: str, mixed_surface: bool) -> bo
     account_words = bool(census.get("account_words"))
     if passwords > 0 and account_words:
         return True
+    if census.get("auth_only"):
+        return True
     authentication_surface = (
         bool(_AUTH_URL_RX.search(str(url or "")))
         or int(census.get("sso_actions") or 0) > 0
@@ -92,6 +94,7 @@ class PageState:
     transitions: int = 0
     shadow_fields: int = 0
     account_words: bool = False
+    auth_only: bool = False
     mixed_surface: bool = False
     #: The open modal that owns the page, by its own name; "" when none.
     #: Every count above was taken inside it (probe/census.py).
@@ -150,6 +153,7 @@ class PageState:
                 "password_count": self.passwords,
                 "account_words": self.account_words,
                 "sso_actions": self.sso_actions,
+                "auth_only": self.auth_only,
                 "strong_application_markers": self.strong_markers,
                 "file_count": self.files,
                 "field_count": self.fields,
@@ -257,6 +261,7 @@ def observe(
         shadow_fields=int(census["shadow_fields"]),
         account_words=bool(census["account_words"]),
         sso_actions=int(census["sso_actions"]),
+        auth_only=bool(census.get("auth_only")),
         dialog=str(census.get("dialog") or ""),
         mixed_surface=mixed_application_surface(adapter.page),
         starter_clicked=bool(starter_clicked),

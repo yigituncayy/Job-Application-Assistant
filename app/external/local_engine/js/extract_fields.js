@@ -269,6 +269,30 @@
                   if (outside.length && outside.length <= 8) applicationRoot = form;
                 }
               }
+              // ONE APPLICATION, SEVERAL <form>s. UltiPro draws Contact
+              // Information, Work Experience, Education and Skills as sibling
+              // forms; the work-history form won, the climb stopped at 120
+              // controls (MNP: 50 skill lists), and the required Address,
+              // City and Postal Code were never extracted -- "Save and
+              // continue" was pressed three times into them. A visible sibling
+              // form holding required boxes, no password and no login,
+              // newsletter or search words is part of the application.
+              if (applicationRoot) {
+                const siblings = [...document.querySelectorAll('form')].filter(form =>
+                  !form.contains(applicationRoot) && !applicationRoot.contains(form)
+                  && rawVisible(form) && inSurface(form)
+                  && !form.querySelector('input[type="password"]')
+                  && !form.closest('header,nav,footer,[role="banner"],[role="navigation"],[role="contentinfo"],[role="search"]')
+                  && !signsIn(form)
+                  && !badRootRx.test(plain(form.innerText || '').slice(0, 3000))
+                  && [...form.querySelectorAll(controlSelector)].some(node => rawVisible(node)
+                    && (node.required || node.getAttribute('aria-required') === 'true')));
+                for (const form of siblings) {
+                  let node = applicationRoot.parentElement;
+                  for (let depth = 0; node && depth < 14 && !node.contains(form); depth += 1) node = node.parentElement;
+                  if (node && node.contains(form) && !node.matches('body,html') && inSurface(node)) applicationRoot = node;
+                }
+              }
               if (applicationRoot) applicationRoot.setAttribute('data-eaa-application-root', '1');
               const excludedRegion = node => {
                 if (!node) return true;

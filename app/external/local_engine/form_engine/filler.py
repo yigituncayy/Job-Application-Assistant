@@ -362,6 +362,15 @@ class FormFillMixin(FormEngineConstants):
             ):
                 ignored_optional.add(field.fingerprint)
                 self._deferred_operations.add(self._operation_key(field))
+                # Left blank means blank: a value someone else put there
+                # (the site's CV parser) is not his.
+                if semantic == "middle_name" and str(field.value or "").strip():
+                    try:
+                        self._scope.locator(f'[data-eaa-field="{field.key}"]').first.fill("", timeout=3_000)
+                        print(f"      [ORDERED] optional identity cleared: {field.label} ({field.value})")
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "filler.clear_middle_name")
+                    continue
                 print(f"      [ORDERED] optional identity left blank: {field.label}")
                 continue
             # The second and third address lines hold no profile fact: Oracle's

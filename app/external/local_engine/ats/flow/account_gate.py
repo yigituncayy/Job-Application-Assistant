@@ -48,7 +48,26 @@ def applies(run: Any) -> bool:
         # requires the page to hold no application at all, so a careers page
         # with a Sign in link in its header still does not reach AccountFlow.
         or run.state.account_gate
+        # The account's own form, whatever its button says: UltiPro's
+        # "Almost there! Please provide your name to set up your account"
+        # holds names, a phone and "Create account" -- no password, and the
+        # button counted as a way forward, so the page read as an application
+        # and "Create account" was refused as a decoy (Germain). A small,
+        # application-free page AccountFlow recognises as registration is its.
+        or _small_registration_step(run)
     )
+
+
+def _small_registration_step(run: Any) -> bool:
+    flow = getattr(run.adapter, "account_flow", None)
+    state = run.state
+    if flow is None or state.mixed_surface or state.files or state.fields > 8:
+        return False
+    try:
+        return bool(flow._registration_form_visible())
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "account_gate.small_registration_step")
+        return False
 
 
 def execute(run: Any) -> PhaseResult:
@@ -112,6 +131,7 @@ def execute(run: Any) -> PhaseResult:
     structural_account_gate = False
     should_structural_account_probe = bool(
         account_state or run.state.passwords > 0 or run.state.account_gate
+        or _small_registration_step(run)
     ) and not mixed_surface
     if should_structural_account_probe:
         _account_probe_t0 = time.perf_counter()

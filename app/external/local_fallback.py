@@ -3237,6 +3237,16 @@ class LocalFallbackProcessor:
                             print(f"[EMAIL-APPLY] ilan yalnız e-postayla başvuru kabul ediyor ({mail_apply}); kaydedildi, geçiliyor.")
                             obs.event("job.email_apply_only", address=str(mail_apply)[:120])
                             return False
+                        # A CLOSED POSTING DRAWN LATE. ADP (Stewart McKelvey)
+                        # renders "We are no longer accepting applications for
+                        # this position." after the landing check had read an
+                        # empty shell; the run looked for Apply twice.
+                        closed_late = self._landing_reports_closed_posting(page)
+                        if closed_late:
+                            self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"posting closed: {closed_late[:120]}")
+                            obs.event("job.posting_closed", url=str(page.url)[:200], phrase=closed_late[:160])
+                            print(f"      ! İlan kapanmış: {closed_late}")
+                            return False
 
                     # A LATE COOKIE WALL BLOCKS EVERY WRITE. Jobylon (Sectra) put
                     # "We use cookies" over the form after the CV upload; First
