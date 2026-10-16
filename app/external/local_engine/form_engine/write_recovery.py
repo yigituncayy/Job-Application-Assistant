@@ -447,6 +447,13 @@ class WriteRecoveryMixin(FormEngineConstants):
                     # Re-read the field fresh: the DOM may have shifted, or a
                     # dependent control may have appeared/disappeared.
                     refreshed = self._verify_field(field)
+                    # A list question is not re-found as a tick box (Maersk:
+                    # Gender's retry landed on the privacy checkbox below it).
+                    shapes = ({"select", "combobox", "radio", "multiselect"}, {"checkbox", "checkbox_group"})
+                    if refreshed is not None and any(
+                        field.kind in a and refreshed.kind in b for a, b in (shapes, shapes[::-1])
+                    ):
+                        refreshed = None
                     if refreshed is not None:
                         target_field = refreshed
                     self.scroll_to_field(target_field.key)
@@ -678,6 +685,15 @@ class WriteRecoveryMixin(FormEngineConstants):
             if len(exact) == 1:
                 match = exact[0]
         if match is None:
+            return None
+        # THE SAME QUESTION HAS THE SAME SHAPE. Maersk's Workday re-rendered
+        # after Nationality; "Please specify your Gender" (a list) was found
+        # again as the privacy CHECKBOX below it, and "Male" was written there.
+        choice_kinds = {"select", "combobox", "radio", "multiselect"}
+        tick_kinds = {"checkbox", "checkbox_group"}
+        if (field.kind in choice_kinds and match.kind in tick_kinds) or (
+            field.kind in tick_kinds and match.kind in choice_kinds
+        ):
             return None
         # The key may well be the same one: extraction re-stamps
         # data-eaa-field on the NEW node, and that is exactly the recovery.

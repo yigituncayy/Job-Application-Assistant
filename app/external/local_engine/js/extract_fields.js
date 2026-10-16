@@ -296,6 +296,12 @@
               if (applicationRoot) applicationRoot.setAttribute('data-eaa-application-root', '1');
               const excludedRegion = node => {
                 if (!node) return true;
+                // AN OPEN PICKER'S ROWS ARE NOT QUESTIONS. Workday's
+                // Nationality prompt draws its rows as checkboxes while open;
+                // read mid-pick they became two "Please specify your Gender"
+                // tick boxes and "Male" was written into one (Maersk).
+                if (node.matches?.('input[type="checkbox"],input[type="radio"]')
+                    && node.closest?.('[role="listbox"],[data-automation-widget="wd-popup"],[data-automation-id="activeListContainer"],[data-automation-id="promptOption"]')) return true;
                 if (node.closest?.('footer,[role="contentinfo"]')) return true;
                 // SITE CHROME IS NOT THE APPLICATION. ALPLA's step 1 keeps its
                 // Dropzone input outside the form, the root fell back to
