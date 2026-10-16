@@ -2091,6 +2091,15 @@
                   handledControls.add(control);
                   control.setAttribute('data-eaa-choice-group', key);
                 });
+                // THE GROUP'S POSTING INPUT IS NOT A SECOND QUESTION. Ashby's
+                // Yes/No buttons keep a hidden checkbox that is checked only
+                // for Yes; read as its own required field, every "No" answer
+                // stayed unanswered and Submit was held (Epidemic Sound, OpenAI).
+                if (stateful) {
+                  for (const companion of parent.querySelectorAll('input[type="checkbox"],input[type="radio"]')) {
+                    if (!controls.some(control => control.contains(companion))) handledControls.add(companion);
+                  }
+                }
                 rows.push({
                   key,
                   kind: 'radio',
