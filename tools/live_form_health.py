@@ -77,6 +77,12 @@ def main() -> None:
     with sync_playwright() as pw:
         browser = pw.chromium.connect_over_cdp(args.endpoint, timeout=10000)
         context = browser.contexts[0]
+        # The engine's own guard: a chooser no upload asked for is closed
+        # before Windows draws it (an unwrapped click left "Open" up).
+        from app.browser import _guard_file_chooser
+        context.on("page", _guard_file_chooser)
+        for open_page in context.pages:
+            _guard_file_chooser(open_page)
         pages = [page for page in context.pages if args.host in page.url]
         if args.tab is not None and 0 <= args.tab < len(pages):
             pages = [pages[args.tab]]
