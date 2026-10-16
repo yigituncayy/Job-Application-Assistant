@@ -47,7 +47,7 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     action_t0 = time.perf_counter()
     action = adapter._fast_post_form_action()
     owner, owner_label, owner_scan = _form_owner_action(adapter)
-    action = _prefer_form_owner(adapter, action, owner, owner_label)
+    action = _prefer_form_owner(adapter, action, owner, owner_label, owner_scan)
     fast_action_ms = int((time.perf_counter() - action_t0) * 1000)
     if action is not None:
         print(f"[PERF] post-form action FAST: {fast_action_ms}ms target={adapter._action_label(action)}")
@@ -250,7 +250,7 @@ def _form_owner_action(adapter: Any) -> tuple[Any, str, list[dict[str, Any]]]:
         return None, "", []
 
 
-def _prefer_form_owner(adapter: Any, vocab: Any, owner: Any, owner_label: str) -> Any:
+def _prefer_form_owner(adapter: Any, vocab: Any, owner: Any, owner_label: str, owner_scan: list | None = None) -> Any:
     """Vocabulary and structure agree almost always; decide when they do not.
 
     Measured on 17 live forms: the same control on every healthy page. Where
@@ -276,9 +276,19 @@ def _prefer_form_owner(adapter: Any, vocab: Any, owner: Any, owner_label: str) -
         obs.event("action.form_owner", label=owner_label[:120], reason="vocabulary_empty")
         return owner
     try:
-        in_form = vocab.get_attribute("data-eaa-form-action") is not None
+        vocab_index = vocab.get_attribute("data-eaa-form-action")
+        in_form = vocab_index is not None
     except Exception:  # noqa: BLE001
-        in_form = True
+        vocab_index, in_form = None, True
+    # Under the fields is not enough: Scripps' "Similar Jobs" cards ("Apply")
+    # sit below the form too. A vocabulary pick FARTHER from the filled fields
+    # than the form's own button belongs to something else on the page.
+    if in_form and vocab_index is not None:
+        rows = {str(r.get("index")): r for r in (owner_scan or [])}
+        mine = rows.get(str(vocab_index))
+        best = next((r for r in (owner_scan or []) if r.get("text") == owner_label and not r.get("refused")), None)
+        if mine is not None and best is not None and int(mine.get("distance") or 0) > int(best.get("distance") or 0):
+            in_form = False
     if in_form:
         return vocab
     print(

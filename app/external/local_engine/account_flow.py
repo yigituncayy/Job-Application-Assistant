@@ -573,6 +573,10 @@ class AccountFlowManager:
         # SuccessFactors' Sign In dialog: "Valid Email" is <input id=username>.
         'input[id="username" i]:not([type="password"])',
         'input[name="username" i]:not([type="password"])',
+        # Taleo: "User Name" is dialogTemplate-dialogForm-userName; left empty,
+        # registration failed "You must enter a user name" (Scripps, Cognizant).
+        'input[id$="username" i]:not([type="password"])',
+        'input[name$="username" i]:not([type="password"])',
         'input[name*="email" i]',
         'input[id*="email" i]',
         'input[data-automation-id*="email" i]',
@@ -2531,6 +2535,43 @@ class AccountFlowManager:
         print(f"      [ACCOUNT] giriş {'başarılı' if signed_in else 'olmadı'}")
         return bool(signed_in)
 
+    def _accept_agreement_page(self, click_and_wait: Callable | None = None) -> bool:
+        """Press "I Accept" on a page that is only an Accept/Decline agreement."""
+        try:
+            if self.page.locator('input[type="password"]:visible, input[type="email"]:visible').count():
+                return False
+            accept = self.page.locator(
+                'button:visible, input[type="button"]:visible, input[type="submit"]:visible, a[role="button"]:visible'
+            ).filter(has_text=re.compile(r"^\s*(?:i\s+)?(?:accept|agree)\s*$", re.I))
+            if not accept.count():
+                accept = self.page.locator(
+                    'input[type="button"]:visible, input[type="submit"]:visible'
+                ).and_(self.page.locator('[value="I Accept" i], [value="Accept" i], [value="I Agree" i], [value="Agree" i]'))
+            decline = self.page.locator(
+                'button:visible, input[type="button"]:visible, input[type="submit"]:visible, a:visible'
+            ).filter(has_text=re.compile(r"^\s*(?:i\s+)?(?:decline|disagree|do not accept)\s*$", re.I))
+            if not decline.count():
+                decline = self.page.locator(
+                    '[value="I Decline" i], [value="Decline" i], [value="I Disagree" i]'
+                )
+            if accept.count() != 1 or not decline.count():
+                return False
+            body = str(self.page.evaluate(
+                "() => (document.body && document.body.innerText || '').slice(0, 3000)") or "")
+            if not re.search(r"(?i)privacy|agreement|terms|consent|datenschutz|confidential", body):
+                return False
+            target = accept.first
+            if click_and_wait is not None:
+                click_and_wait(target, "privacy agreement accept")
+            else:
+                target.click(timeout=5_000)
+                self.page.wait_for_timeout(1_500)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_accept_agreement_page")
+            return False
+        print("      [ACCOUNT] gizlilik sözleşmesi sayfası kabul edildi")
+        return True
+
     def pick_google_account(self) -> bool:
         """On Google's account chooser, click the applicant's own account row.
 
@@ -2614,6 +2655,12 @@ class AccountFlowManager:
             else:
                 safe_click(guest)
                 self.page.wait_for_timeout(500)
+            return True
+
+        # AN AGREEMENT PAGE IS NOT A LOGIN. Taleo serves its Privacy Agreement
+        # ("I Accept" / "I Decline") at accessmanagement/login.jsf; with no
+        # login or registration box the gate gave up (Scripps).
+        if self._accept_agreement_page(click_and_wait):
             return True
 
         auto_create = bool(self.config.get("runtime", "auto_create_mandatory_accounts", True))

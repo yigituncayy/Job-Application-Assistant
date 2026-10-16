@@ -43,6 +43,8 @@ class ValidationMixin(FormEngineConstants):
                     break
 
         for field in fields:
+            if self._split_radio_half_answered(field, fields):
+                continue
             if field.kind == "file":
                 try:
                     expected_file = self._file_answer(field)
@@ -120,6 +122,25 @@ class ValidationMixin(FormEngineConstants):
                 unresolved.append(field)
         return unresolved
 
+    @staticmethod
+    def _split_radio_half_answered(field, fields) -> bool:
+        """ONE QUESTION SPLIT INTO ONE-ROW RADIO GROUPS.
+
+        Taleo's "Resume Upload Selection" is two radios with different names;
+        choosing one leaves the other empty and "invalid", and it blocked Next
+        as unanswered (Scripps). The empty half of an answered pair is answered.
+        """
+        def single(f) -> bool:
+            return f.kind == "radio" and len([o for o in (f.options or []) if str(o).strip()]) == 1
+        if field.required or not single(field) or str(field.value or "").strip():
+            return False
+        label = str(field.label or "").strip().casefold()
+        return bool(label) and any(
+            other is not field and single(other) and str(other.value or "").strip()
+            and str(other.label or "").strip().casefold() == label
+            for other in fields
+        )
+
     def application_coverage_issues(self) -> list[str]:
         """Return unanswered real application questions before Next/Submit.
 
@@ -139,6 +160,8 @@ class ValidationMixin(FormEngineConstants):
         problems: list[str] = []
         for field in fields:
             if self._is_explicit_blank_field(field):
+                continue
+            if self._split_radio_half_answered(field, fields):
                 continue
             # A LIST'S FILTER BOX IS NOT A QUESTION. COMSOL's "Filter by
             # Discipline" narrows the rows of the question below it and
@@ -931,6 +954,11 @@ class ValidationMixin(FormEngineConstants):
                         const text=clean(el.innerText||el.textContent||'');
                         if(text && reqText.test(text)){
                           if(instructionRx.test(text)) continue;
+                          // A CONDITIONAL INSTRUCTION IS NOT A FAULT. Taleo's
+                          // "If you are currently employed with this employer,
+                          // please enter the text ..." held a finished Work
+                          // Experience page as "Current Job" missing (Scripps).
+                          if(/^if\s+(?:you|your|the|this)\b/i.test(text)) continue;
                           // A message is short. Jabil's Polish terms paragraph
                           // ("Ten system oraz wymagane informacje ...", 2 kB in
                           // an aria-live region) said "wymagane" = required.

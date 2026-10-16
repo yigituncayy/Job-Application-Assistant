@@ -1475,6 +1475,10 @@ class FieldExtractionMixin(FormEngineConstants):
             "country region of residence": "Country of Residence",
             "state": "Province / State", "province": "Province / State",
             "state province": "Province / State", "province state": "Province / State",
+            # Taleo's Place of Residence is Country / State/Province / Region;
+            # renamed "Province / State", Region was answered "Not Specified"
+            # and the page refused it ("select ALL possible values").
+            "region": "Region", "district": "District", "county": "County",
             "city": "City", "city town": "City", "town city": "City",
             "postal code": "Postal Code", "zip code": "Postal Code",
         }

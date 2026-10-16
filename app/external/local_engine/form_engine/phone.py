@@ -1903,7 +1903,15 @@ class PhoneNumberMixin(FormEngineConstants):
                   maxLength: Number(node.maxLength || 0),
                   minLength: Number(node.minLength || 0),
                   value: node.value || '',
-                  autocomplete: (node.getAttribute('autocomplete') || '').toLowerCase()
+                  autocomplete: (node.getAttribute('autocomplete') || '').toLowerCase(),
+                  hint: (() => {
+                    let n = node.parentElement;
+                    for (let d = 0; n && d < 3; d += 1, n = n.parentElement) {
+                      const t = (n.innerText || '').slice(0, 600);
+                      if (/[9X#]{3}\)?[ .-][9X#]{3}[ .-][9X#]{4}/i.test(t)) return t;
+                    }
+                    return '';
+                  })()
                 })
                 """
             ) or {}
@@ -1994,6 +2002,19 @@ class PhoneNumberMixin(FormEngineConstants):
                 ordered.insert(0, international)
         else:
             ordered = [international, international_digits, local_zero]
+
+        # THE PAGE'S WRITTEN MASK WINS. Taleo (Scripps) says "Please input
+        # with area code using the following format: 999-999-9999" and
+        # refuses anything else ("The value does not match the pattern").
+        mask = re.search(r"\(?[9X#]{3}\)?[ .-]?[9X#]{3}[ .-][9X#]{4}",
+                         str(state.get("hint") or "") + " " + str(state.get("placeholder") or ""), re.I)
+        if mask:
+            slots = len(re.findall(r"[9X#]", mask.group(0), re.I))
+            digits = re.sub(r"\D", "", local)
+            if len(digits) == slots:
+                it = iter(digits)
+                masked = "".join(next(it) if re.match(r"[9X#]", ch, re.I) else ch for ch in mask.group(0))
+                ordered.insert(0, masked)
 
         result: list[str] = []
         for value in ordered:

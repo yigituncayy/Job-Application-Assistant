@@ -649,7 +649,11 @@ class FormFillMixin(FormEngineConstants):
             # One applicant has one website, one e-mail, one phone: a profile
             # fact in a third box of the same name is the list growing.
             meta = dict(chosen_meta or {})
-            identity = str(meta.get("intent") or "").startswith("PROFILE_") or "PROFILE" in str(meta.get("source") or "")
+            # A history row's value is per record: "IT" as the Department of
+            # three jobs is three answers, not a growing list (Taleo, Scripps).
+            identity = (
+                str(meta.get("intent") or "").startswith("PROFILE_") or "PROFILE" in str(meta.get("source") or "")
+            ) and str(meta.get("intent") or "") != "HISTORY_ROW"
             limit = 2 if identity else 8
             if count >= limit and field.kind not in {"radio", "checkbox", "checkbox_group", "file"}:
                 ignored_optional.add(field.fingerprint)

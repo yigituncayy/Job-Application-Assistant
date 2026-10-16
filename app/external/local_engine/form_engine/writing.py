@@ -660,7 +660,11 @@ class FieldWriterMixin(FormEngineConstants):
 
     def _fill_textual(self, target: Locator, field: DetectedField, answer: str) -> None:
         value = answer
-        if field.kind == "tel":
+        # Taleo draws its phone boxes as type=text: the number is still a
+        # phone number, and the page's mask (999-999-9999) still applies.
+        if field.kind == "tel" or (
+            field.kind == "text" and self._operation_key(field) == "phone:number"
+        ):
             candidates = self._phone_candidates_for_target(target, answer)
             op_key = self._operation_key(field)
             candidate_index = min(

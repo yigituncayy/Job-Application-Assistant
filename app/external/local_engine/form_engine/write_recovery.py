@@ -1,5 +1,6 @@
 """Repair failed writes and restore collateral changes to completed fields."""
 from __future__ import annotations
+import re
 
 from .... import obs
 from ..models import DetectedField
@@ -144,6 +145,13 @@ class WriteRecoveryMixin(FormEngineConstants):
             # loop. Uploads are tracked by _file_upload_receipts, which
             # is the path that actually knows a slot is filled.
             if kind == "file":
+                continue
+            # THE SAME NUMBER IN THE PAGE'S MASK IS NOT DAMAGE. Taleo wants
+            # "530-123-4567"; the guard put the bare digits back, and the
+            # page refused them ("does not match the pattern 999-999-9999").
+            live_digits = re.sub(r"\D", "", live)
+            if len(live_digits) >= 7 and live_digits == re.sub(r"\D", "", str(expected)) \
+                    and re.fullmatch(r"[\d\s().+-]+", live.strip()):
                 continue
             if self._answer_guard_repairs.get(key, 0) >= 1:
                 continue

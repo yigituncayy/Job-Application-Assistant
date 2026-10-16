@@ -2945,7 +2945,9 @@
                 else if (
                   type === 'number'
                   || ['numeric','decimal'].includes(norm(node.getAttribute('inputmode')))
-                  || Boolean(node.getAttribute('min') || node.getAttribute('max') || node.getAttribute('step'))
+                  // Only a NUMBER bounds a number: Scripps' schema-form puts
+                  // step="any" on every text box, and First Name became numeric.
+                  || ['min', 'max', 'step'].some(name => /^\s*-?\d/.test(node.getAttribute(name) || ''))
                   || (() => {
                       const pattern = clean(node.getAttribute('pattern')) || '';
                       if (!pattern) return false;
