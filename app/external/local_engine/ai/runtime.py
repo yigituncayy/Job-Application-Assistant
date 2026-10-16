@@ -66,9 +66,10 @@ from .runtime_actions import FieldActionMixin
 from .runtime_answers import FieldAnswerMixin
 from .runtime_learning import AnswerLearningMixin
 from .runtime_recovery import PageRecoveryMixin
+from .runtime_page_agent import PageAgentMixin
 
 
-class RecoveryCoordinator(FormAuditMixin, FieldActionMixin, FieldAnswerMixin, AnswerLearningMixin, PageRecoveryMixin):
+class RecoveryCoordinator(FormAuditMixin, FieldActionMixin, FieldAnswerMixin, AnswerLearningMixin, PageRecoveryMixin, PageAgentMixin):
     """Owns AI recovery and its shared state for one External process."""
 
     def __init__(

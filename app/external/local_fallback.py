@@ -1043,6 +1043,27 @@ class LocalFallbackProcessor:
                 "ai_preflight_blocked",
                 "action_not_found",
             }
+            # THE PAGE AGENT WORKS THE PAGE IN STEPS. One model call per
+            # round judged at once could not open an incomplete card, fill
+            # its editor and save it; the agent re-reads the page after every
+            # step and hands back once the page changed. The single-shot
+            # rounds below remain for when no route could run it.
+            runner = getattr(self._ai, "run_page_agent", None)
+            if callable(runner) and trigger not in {"captcha", "third_party_login"}:
+                self._check_hot_skip()
+                agent = runner(
+                    page, form,
+                    job_id=str(job_id),
+                    ats=str(getattr(job, "ats_name", "") or ""),
+                    stage=str(getattr(adapter, "stage", "") or ""),
+                    trigger=trigger,
+                    failure_message=message,
+                    known_facts=self._ai_known_facts(),
+                )
+                if agent.progressed:
+                    return True
+                if agent.outcome not in {"no_model", "disabled", "budget"}:
+                    return False
             for round_no in range(1, active_rounds + 1):
                 self._check_hot_skip()
                 request = RecoveryRequest(
