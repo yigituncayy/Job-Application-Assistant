@@ -2542,17 +2542,18 @@ class AccountFlowManager:
                 return False
             accept = self.page.locator(
                 'button:visible, input[type="button"]:visible, input[type="submit"]:visible, a[role="button"]:visible'
-            ).filter(has_text=re.compile(r"^\s*(?:i\s+)?(?:accept|agree)\s*$", re.I))
+            ).filter(has_text=re.compile(r"^\s*(?:i\s+)?(?:accept|agree|confirm)\s*$", re.I))
             if not accept.count():
                 accept = self.page.locator(
                     'input[type="button"]:visible, input[type="submit"]:visible'
-                ).and_(self.page.locator('[value="I Accept" i], [value="Accept" i], [value="I Agree" i], [value="Agree" i]'))
+                ).and_(self.page.locator('[value="I Accept" i], [value="Accept" i], [value="I Agree" i], [value="Agree" i], [value="I Confirm" i]'))
             decline = self.page.locator(
                 'button:visible, input[type="button"]:visible, input[type="submit"]:visible, a:visible'
-            ).filter(has_text=re.compile(r"^\s*(?:i\s+)?(?:decline|disagree|do not accept)\s*$", re.I))
+            ).filter(has_text=re.compile(r"^\s*(?:(?:i\s+)?(?:decline|disagree|do not accept)|back to home)\s*$", re.I))
             if not decline.count():
+                # Taleo (Cognizant): "I Confirm" beside "Back to Home".
                 decline = self.page.locator(
-                    '[value="I Decline" i], [value="Decline" i], [value="I Disagree" i]'
+                    '[value="I Decline" i], [value="Decline" i], [value="I Disagree" i], [value="Back to Home" i]'
                 )
             if accept.count() != 1 or not decline.count():
                 return False

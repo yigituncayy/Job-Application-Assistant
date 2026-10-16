@@ -470,6 +470,10 @@ def require_entry(run: Any) -> PhaseResult:
     account_flow = getattr(adapter, "account_flow", None)
     if account_flow is not None and account_flow.pick_google_account():
         return restart("Google hesabı seçildi")
+    # Taleo's privacy statement before the application (Cognizant: "I Confirm"
+    # / "Back to Home") is the way in, not a dead end.
+    if account_flow is not None and account_flow._accept_agreement_page(adapter.click_and_wait):
+        return restart("gizlilik sözleşmesi kabul edildi")
 
     for row in (run.state.refused_entries if run.state else [])[:4]:
         print(f"      [ENTRY-VETO] {row['refused']}: {row['text'][:60]}")
