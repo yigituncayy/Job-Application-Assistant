@@ -315,6 +315,23 @@ class FormFillMixin(FormEngineConstants):
             ]
 
             dep_state, dep_parent = self._agent_dependency_state(fields, field)
+            # A STARRED FOLLOW-UP WHOSE CONDITION IS OFF STILL WANTS TEXT.
+            # Shopware's required "Wenn Ja:" under a permit question answered
+            # "Nein" held the final gate empty; the site refuses it empty too.
+            # It is answered "not applicable" in the page's language.
+            if (
+                dep_state == "inactive" and field.required
+                and field.kind in {"text", "textarea"} and not str(field.value or "").strip()
+            ):
+                german = re.search(r"\b(wenn|falls|bitte|welche|ja|nein)\b", f"{field.label} {getattr(dep_parent, 'label', '')}", re.I)
+                filler_text = "Entfällt" if german else "N/A"
+                try:
+                    self.fill_field(field, filler_text)
+                    self._completed_operations[self._operation_key(field)] = filler_text
+                    print(f"      [FORM-AGENT] koşulu kapalı zorunlu takip sorusu: {field.label[:60]} = {filler_text}")
+                    continue
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "fill_visible_form.inactive_required")
             if dep_state == "inactive":
                 ignored_optional.add(field.fingerprint)
                 self._deferred_operations.add(self._operation_key(field))
