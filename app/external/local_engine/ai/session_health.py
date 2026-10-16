@@ -87,6 +87,40 @@ def job_ai_usage() -> tuple[int, float, str]:
     return int(_job_calls[0]), float(_job_calls[1]), _job_block
 
 
+def _rotate_model(model) -> bool:
+    """Move ``model`` to a same-key fallback that is not out. Caller holds _lock.
+
+    The bucket is the model: when the group names the model (Gemini: the id
+    itself; independent routes: "<prefix>:<id>") it follows the new id.
+    """
+    fallbacks = tuple(getattr(model, "fallback_models", ()) or ())
+    if not fallbacks:
+        return False
+    current = str(model.model or "")
+    group = str(model.rate_limit_group or "")
+    original = getattr(model, "_primary_model", "") or current
+    candidates = [original, *fallbacks]
+    for candidate in candidates:
+        if candidate == current:
+            continue
+        new_group = group[: -len(current)] + candidate if group.endswith(current) else candidate
+        probe_key = f"{str(model.base_url or '').strip().rstrip('/').casefold()}|{new_group.strip().casefold()}"
+        if probe_key in _disabled or probe_key in _dead:
+            continue
+        try:
+            object.__setattr__(model, "model", candidate)
+            object.__setattr__(model, "rate_limit_group", new_group)
+        except Exception:  # noqa: BLE001 - an immutable config cannot rotate
+            return False
+        _rotations.append((current, candidate))
+        print(f"[AI-HEALTH] {current} kotada/kapalı; aynı anahtarla {candidate} modeline geçildi", flush=True)
+        return True
+    return False
+
+
+_rotations: list[tuple[str, str]] = []
+
+
 def rate_limited_for_run(model) -> bool:
     if model is None:
         return False
@@ -95,7 +129,10 @@ def rate_limited_for_run(model) -> bool:
     with _lock:
         _load()
         key = _key(model)
-        return key in _disabled or key in _dead
+        if key in _disabled or key in _dead:
+            # Another model on the same key may still have quota.
+            return not _rotate_model(model)
+        return False
 
 
 def remember_rate_limit(model, seconds: float) -> None:
@@ -239,6 +276,16 @@ def startup_health_check(
             remember_rate_limit(model, seconds if seconds > 0 else _DEFAULT_STARTUP_LIMIT_SECONDS)
         elif state == "dead":
             disable_for_run(model, detail)
+        # Out on this model is not out on the key: walk the same-key
+        # fallbacks (ModelConfig.fallback_models) until one answers.
+        for _ in range(len(getattr(model, "fallback_models", ()) or ())):
+            if state not in {"limited", "dead"} or rate_limited_for_run(model):
+                break
+            state, detail, seconds = _probe_outcome(model, time_budget)
+            if state == "limited":
+                remember_rate_limit(model, seconds if seconds > 0 else _DEFAULT_STARTUP_LIMIT_SECONDS)
+            elif state == "dead":
+                disable_for_run(model, detail)
         for role in roles_for_key.get(key, []):
             states[role] = state
         if state != "ok":
