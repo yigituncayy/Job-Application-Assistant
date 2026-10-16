@@ -69,7 +69,7 @@ _CENSUS_JS = (
       }
       const body = E.deepText(9000, S || undefined).toLowerCase();
       const accountWords =
-        /\b(sign in|sign up|signup|log in|login|create (?:an )?account|register account|account password|forgot password|have an account|anmelden|registrieren|konto erstellen|se connecter|inloggen|kay[iı]t ol)\b/
+        /\b(sign in|sign up|signup|log in|login|create (?:an )?account|register account|account password|forgot password|have an account|anmelden|registrieren|konto erstellen|se connecter|inloggen|kay[iı]t ol|accedi|registrati|iscriviti|crea (?:un )?account|zaloguj|zarejestruj|logga in|log ind|opret konto|acceder|reg[ií]strate|registrarse|crear cuenta|cr[ée]er un compte)\b/
           .test(body);
       // A MODERN AUTH WALL HAS NO PASSWORD BOX ON IT.
       //
@@ -92,7 +92,7 @@ _CENSUS_JS = (
       // one now.]": no password, no auth URL, no SSO -- read as no wall, the
       // run ended on application_entry_not_found. The shape is the signal:
       // every action in the page body is a way into an account.
-      const authActRx = /^(?:sign ?in|log ?in|login|sign ?up|register|create\b.{0,24}|join\b.{0,16}|anmelden|registrieren|einloggen|se connecter|s'inscrire|inloggen|registreren|iniciar sesi[oó]n|reg[ií]strate|giri[sş] yap|kay[iı]t ol)\.?$/i;
+      const authActRx = /^(?:sign ?in|log ?in|login|sign ?up|register|create\b.{0,24}|join\b.{0,16}|anmelden|registrieren|einloggen|se connecter|s'inscrire|inloggen|registreren|iniciar sesi[oó]n|reg[ií]strate|registrarse|acceder|giri[sş] yap|kay[iı]t ol|accedi|registrati|iscriviti|entrar|registar|zaloguj(?: si[eę])?|zarejestruj(?: si[eę])?|logga in|registrera|log ind|opret(?: konto)?|connexion|cr[ée]er un compte)\.?$/i;
       const bodyActs = E.deepQueryAll(ACTIONS)
         .filter(el => E.live(el, 0, 0, S) && E.actionText(el))
         .filter(el => !E.closestDeep(el, 'nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]'));
