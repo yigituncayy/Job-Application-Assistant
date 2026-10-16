@@ -19,6 +19,11 @@
       "Greece",
       "Bulgaria"
     ],
+    "search_rotation": {
+      "enabled": true,
+      "time_window": "r604800",
+      "keywords": ["system administrator", "network engineer", "IT support", "systems engineer", "infrastructure engineer", "cloud engineer", "devops engineer", "technical support engineer", "IT specialist", "security engineer", "site reliability engineer", "linux administrator", "IT administrator", "help desk", "data center technician", "network administrator", "IT operations", "service desk", "azure engineer", "microsoft 365"]
+    },
     "shortlist_runtime_disabled": true,
     "unattended": {
       "job_budget_seconds": 420,
