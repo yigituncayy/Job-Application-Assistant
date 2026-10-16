@@ -123,10 +123,31 @@ EXTERNAL_PROTOCOL_GUARD = r"""
 })();
 """
 
+def _swallow_file_chooser(chooser: Any) -> None:
+    """A chooser nobody asked for is closed before Windows draws it.
+
+    Ashby's file card opened the OS "Open" dialog on a click that was not
+    wrapped in expect_file_chooser; the window stayed over the browser and
+    the run stood still. While any listener is attached, Playwright intercepts
+    the dialog, so an unclaimed one never appears; the engine's own uploads
+    still receive theirs through expect_file_chooser.
+    """
+    obs.event("file.chooser_suppressed", url=str(getattr(chooser.page, "url", ""))[:200])
+
+
+def _guard_file_chooser(page: Any) -> None:
+    try:
+        page.on("filechooser", _swallow_file_chooser)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_guard_file_chooser")
+
+
 def _prepare_context(context: BrowserContext) -> BrowserContext:
     context.add_init_script(FOCUS_TRACKER)
     context.add_init_script(EXTERNAL_PROTOCOL_GUARD)
+    context.on("page", _guard_file_chooser)
     for page in list(context.pages):
+        _guard_file_chooser(page)
         try:
             page.evaluate(FOCUS_TRACKER)
             page.evaluate(EXTERNAL_PROTOCOL_GUARD)
