@@ -36,6 +36,25 @@ class FieldWriterMixin(FormEngineConstants):
         limit = self._text_length_limit(field)
         if limit <= 0 or len(answer) <= limit:
             return answer
+        # A SHORT BOX TAKES THE SAME WORDS ABBREVIATED, not a cut word. Taleo's
+        # Job Title holds 25: "System & Network Assistant Specialist" became
+        # "System & Network Asst. Spec." rather than "...Assistan".
+        if field.kind == "text" and len(answer) <= limit * 2 and "." not in answer.rstrip("."):
+            short = answer
+            for long_word, abbr in (
+                ("Assistant", "Asst."), ("Specialist", "Spec."), ("Engineering", "Eng."),
+                ("Engineer", "Eng."), ("Security", "Sec."), ("Network", "Netw."),
+                ("Management", "Mgmt."), ("Manager", "Mgr."), ("Administrator", "Admin."),
+                ("Infrastructure", "Infra."), ("Information", "Info."), ("Technology", "Tech."),
+                ("Software", "SW"), ("System", "Sys."), (" and ", " & "),
+            ):
+                if len(short) <= limit:
+                    break
+                short = short.replace(long_word, abbr)
+            if len(short) <= limit:
+                print(f"      [MAXLENGTH] {str(field.label)[:44]}: {answer!r} -> {short!r} (sınır {limit})")
+                return short
+            answer = short
         head = answer[:limit]
         cut = max(head.rfind(mark) for mark in (". ", "! ", "? ", ".\n", "!\n", "?\n"))
         if cut >= limit // 2:
@@ -98,6 +117,22 @@ class FieldWriterMixin(FormEngineConstants):
             limit = int(target.evaluate(self._WRITTEN_LIMIT_JS) or 0) if target.count() else 0
         except Exception:  # noqa: BLE001
             limit = 0
+        if not limit:
+            # THE PAGE'S ERROR LIST NAMES THE BOX. Taleo: 'The value in the
+            # field "Job Title" exceeds the maximum length allowed (25).'
+            try:
+                body = str(self.page.evaluate(
+                    "() => (document.body && document.body.innerText || '').slice(0, 20000)") or "")
+            except Exception:  # noqa: BLE001
+                body = ""
+            own = re.sub(r"[\s.*:]+$", "", str(field.label or "")).strip().casefold()
+            for quoted, number in re.findall(
+                r'field\s+["\u201c]([^"\u201d]{1,80})["\u201d][^.\n]{0,40}?max\w*\s+length[^\d\n]{0,20}(\d{1,5})',
+                body, re.I,
+            ):
+                if own and quoted.strip().casefold() == own:
+                    limit = int(number)
+                    break
         if limit:
             memory[name] = limit
             return limit

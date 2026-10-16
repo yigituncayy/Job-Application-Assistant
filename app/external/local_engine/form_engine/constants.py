@@ -107,7 +107,9 @@ class FormEngineConstants:
     _PLACEHOLDER_RX = re.compile(
         r"^[\s\-–—_:*]*("
         r"select( one| an option)?|choose( one| an option)?|please select|"
-        r"pick( one)?|no selection|none selected|--+|"
+        # Taleo starts every select on "Not Specified"; read as an answer, five
+        # mandatory diversity questions were never asked (Scripps).
+        r"pick( one)?|no selection|none selected|not specified|--+|"
         # JazzHR's questionnaire selects sit on "-- No answer --" and its
         # citizenship select on "No answer". Both counted as real answers, so
         # four required questions were never asked and the coverage gate
