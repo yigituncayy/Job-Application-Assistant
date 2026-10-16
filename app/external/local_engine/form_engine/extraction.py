@@ -184,10 +184,19 @@ class FieldExtractionMixin(FormEngineConstants):
                   }
                   const owner=el.closest?.('label');
                   if(owner) labels.push(owner.innerText||owner.textContent||'');
-                  if(!labels.length && root.querySelectorAll){
+                  // A DRAWN SELECT'S OWN TEXT IS ITS VALUE, NOT ITS NAME. Red
+                  // Bull's cosmos-select dial box shows "+90" in a span of its
+                  // own shadow root; picked as the nearest text it became the
+                  // label, and the refreshed value equal to it read as empty.
+                  // With nothing else inside, the label is looked for beside
+                  // the host ("Telefonnummer").
+                  const ownShown=clean(el.innerText||el.textContent||'');
+                  for(const scope of [root, root.host ? root.host.getRootNode?.() : null]){
+                  if(labels.length || !scope || !scope.querySelectorAll) continue;
+                  if(true){
                     try{
                       const r=el.getBoundingClientRect();
-                      const nearby=[...root.querySelectorAll(
+                      const nearby=[...scope.querySelectorAll(
                         'label,legend,[class*="label" i],p,span'
                       )].slice(0,240).map(node=>{
                         const q=node.getBoundingClientRect();
@@ -197,13 +206,15 @@ class FieldExtractionMixin(FormEngineConstants):
                         const centerY=Math.abs((r.top+r.bottom-q.top-q.bottom)/2);
                         const leftGap=r.left-q.right;
                         const sameRow=centerY<=26 && leftGap>=-12 && leftGap<=360;
-                        const valid=text && text.length<=150
+                        const valid=text && text.length<=150 && text!==ownShown
+                          && !node.contains(el) && !(el.contains?.(node)) && !(root.host && node.contains(root.host))
                           && (sameRow || (above>=-4 && above<=100 && overlapX>20));
                         return {text,valid,score:sameRow ? centerY*3+Math.abs(leftGap)
                           : 500+Math.abs(above)};
                       }).filter(item=>item.valid).sort((a,b)=>a.score-b.score);
                       if(nearby[0]) labels.push(nearby[0].text);
                     }catch(_){}
+                  }
                   }
                   // A LIGHTNING CHECKBOX'S WORDS LIVE OUTSIDE ITS SHADOW ROOT.
                   // Adecco's consents are <lightning-input> boxes with an empty
@@ -421,7 +432,8 @@ class FieldExtractionMixin(FormEngineConstants):
                     if(type==='checkbox'||role==='checkbox') value=(el.checked||el.getAttribute?.('aria-checked')==='true')?'Yes':'No';
                     if(type==='file' && el.files?.length) value=[...el.files].map(f=>f.name).join(', ');
                     let valid=true; try{valid=typeof el.checkValidity==='function'?el.checkValidity():el.getAttribute?.('aria-invalid')!=='true';}catch(_){}
-                    return {value,valid,error:valid?'':clean(el.validationMessage||''),top:r.top};
+                    const shown=(role==='combobox'||el.tagName==='BUTTON')?clean(el.innerText||el.textContent||''):'';
+                    return {value,shown,valid,error:valid?'':clean(el.validationMessage||''),top:r.top};
                   });
                 }
                 """,
@@ -434,9 +446,24 @@ class FieldExtractionMixin(FormEngineConstants):
             return None
         refreshed: list[DetectedField] = []
         for field, state in zip(cached, states):
+            value = str(state.get("value") or "")
+            # A DRAWN COMBOBOX HAS NO .value. Red Bull's cosmos-select shows
+            # its chosen "+90" as text only; the refresh read '' and the
+            # answered dial code held Submit as unanswered. The text it
+            # painted when first read (the site default, kept as the label)
+            # and a placeholder ("– –", "Bitte wählen") are not answers.
+            shown = str(state.get("shown") or "")
+            if (
+                not value and shown and field.kind == "combobox"
+                and re.search(r"\w", shown)
+                and normalize_text(shown) != normalize_text(field.label)
+                and not self._PLACEHOLDER_RX.search(shown)
+                and not self._DROPDOWN_PLACEHOLDER_RX.search(shown)
+            ):
+                value = shown
             refreshed.append(replace(
                 field,
-                value=str(state.get("value") or ""),
+                value=value,
                 valid=bool(state.get("valid", True)),
                 error=str(state.get("error") or ""),
                 top=float(state.get("top", field.top) or field.top or 0.0),

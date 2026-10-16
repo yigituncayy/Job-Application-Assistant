@@ -856,7 +856,10 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "NATIONALITY"
     if has("phone country", "country code", "dial code", "calling code", "phone code"):
         return "PHONE_COUNTRY_CODE"
-    if has("commutable distance", "commuting distance", "within commute", "commute to", "able to commute", "can you commute"):
+    # "COMMUTE OR RELOCATE" IS A RELOCATION QUESTION: either path is a Yes.
+    # Read as today's commute from Istanbul it answered No (Red Bull Austria).
+    if has("commutable distance", "commuting distance", "within commute", "commute to", "able to commute", "can you commute") \
+            and not has("relocat", "umzuziehen", "umziehen", "umzug", "trasferir", "verhuiz", "demenag"):
         return "COMMUTABLE_DISTANCE"
     # "DO YOU RESIDE WITHIN 50KM OF A LONG VIEW OFFICE?" is the same fact:
     # where the applicant lives now, measured against the office. It matched

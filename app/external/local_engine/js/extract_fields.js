@@ -1697,9 +1697,15 @@
                   // question's own block, with the control three wrappers down
                   // inside a widget -- out of reach of `container`. The block
                   // owns this control alone, so its label speaks for it.
+                  // A label FOR another control is that control's marker: Red
+                  // Bull's Anhänge section opens with the CV's required
+                  // label[for=cv-input-additionals], and the optional
+                  // "zusätzliche Unterlagen" box below read as required.
                   const block = ownBlockFor(node);
-                  if (block && block !== container
-                      && classMarked(block.querySelector?.('label,legend'))) return true;
+                  const blockLabel = block?.querySelector?.('label,legend');
+                  const labelsOther = Boolean(blockLabel?.htmlFor) && blockLabel.htmlFor !== node?.id;
+                  if (block && block !== container && !labelsOther
+                      && classMarked(blockLabel)) return true;
                   // A choice option's own block is its <li>; the question's
                   // label sits beside the whole group (Oracle pills:
                   // label.input-row__label--required + ul[role=radiogroup]).
