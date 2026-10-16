@@ -2714,6 +2714,8 @@ class LocalFallbackProcessor:
             # the time after; unattended, the first repeat ends it.
             stuck_key: tuple | None = None
             stuck_repeats = 0
+            # Stuck keys the page agent has already been given; one try each.
+            ai_rescued: set[tuple] = set()
             max_idle_manual_rounds = max(
                 1, int(self.local_cfg.get("manual_idle_rounds_before_skip", 3))
             )
@@ -3367,6 +3369,39 @@ class LocalFallbackProcessor:
                         )
                         stuck_repeats = stuck_repeats + 1 if key == stuck_key else 1
                         stuck_key = key
+                        # A STUCK PAGE GOES TO THE PAGE AGENT BEFORE IT IS LEFT.
+                        # Unattended, the first repeat ended the job, and a
+                        # button pressed three times was terminal: 64 of 255
+                        # jobs (2026-10-16) were left as LOOP with the agent --
+                        # which re-reads the live page, its warnings ("Message
+                        # cannot be longer than 1000 characters", "Es fehlen
+                        # Informationen") and its controls -- never called.
+                        # One bounded try per stuck state; progress resets it.
+                        rescue_now = (stuck_repeats >= 2 or checkpoint_code == "action_loop")
+                        if (
+                            rescue_now
+                            and key not in ai_rescued
+                            and checkpoint_code not in {"third_party_login", "captcha"}
+                        ):
+                            ai_rescued.add(key)
+                            if self._ai_recover(
+                                page, adapter, job, job_id,
+                                trigger=checkpoint_code,
+                                status="MANUAL_CHECKPOINT",
+                                message=str(exc),
+                                attempts=max_technical,
+                                exception_name=type(exc).__name__,
+                            ):
+                                print(f"[AI] {checkpoint_code} takılması sayfa ajanıyla çözüldü; ilan devam ediyor.")
+                                obs.event("job.stuck_rescued", code=checkpoint_code)
+                                stuck_repeats = 0
+                                stuck_key = None
+                                technical_attempt = 0
+                                try:
+                                    adapter._last_click_count = 0
+                                except Exception as _obs_exc:  # noqa: BLE001
+                                    obs.swallowed(_obs_exc, "_run_one.reset_click_count")
+                                continue
                         if stuck_repeats >= 2:
                             obs.event(
                                 "job.stuck_checkpoint", level="WARNING", code=checkpoint_code,

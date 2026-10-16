@@ -811,14 +811,20 @@ class OpenAICompatibleProvider:
         began = time.monotonic()
         outcome = "ok"
         try:
-            return self._complete_timed(
+            result = self._complete_timed(
                 messages, difficult=difficult, json_schema=json_schema,
                 max_tokens=max_tokens, has_image=has_image,
                 time_budget_seconds=time_budget_seconds,
                 cancel_event=cancel_event, temperature=temperature,
             )
+            from .session_health import note_route_outcome
+            note_route_outcome(self.config, ok=True)
+            return result
         except BaseException as exc:
             outcome = type(exc).__name__
+            if isinstance(exc, ProviderInvalidResponse):
+                from .session_health import note_route_outcome
+                note_route_outcome(self.config, ok=False)
             raise
         finally:
             elapsed = time.monotonic() - began

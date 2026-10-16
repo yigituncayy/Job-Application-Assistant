@@ -91,10 +91,16 @@ class FieldWriterMixin(FormEngineConstants):
       // The limit the page only SAYS: Kuehne+Nagel (Phenom) prints "should NOT
       // be longer than 199 characters" under a textarea with no maxlength, and
       // Submit was pressed three times against it.
-      let box = el.parentElement, text = '';
-      for (let d = 0; box && d < 3; d += 1, box = box.parentElement) {
-        if (box.querySelectorAll('input,textarea,select').length > 1) break;
-        text = box.innerText || '';
+      // The climb crosses shadow roots: Red Bull's cosmos-textarea says
+      // "Message cannot be longer than 1000 characters." beside its host, in
+      // the light DOM, and the 1,300-character letter held Absenden.
+      const up = n => n.parentElement || ((n.getRootNode && n.getRootNode().host) || null);
+      let box = up(el), text = '';
+      for (let d = 0; box && d < 4; d += 1, box = up(box)) {
+        const hosted = [...box.querySelectorAll('*')].filter(n => n.shadowRoot
+          && n.shadowRoot.querySelector('input,textarea,select')).length;
+        if (box.querySelectorAll('input,textarea,select').length + hosted > 1) break;
+        text = box.innerText || text;
       }
       const m = [...text.matchAll(/(?:longer than|more than|maximum(?: of)?|max\.?|at most|up to|no more than|höchstens|maximal|en fazla)\s*(\d{2,5})\s*(?:characters|chars|zeichen|karakter|caractères|caracteres|tekens)/gi)];
       return m.length ? Math.min(...m.map(x => Number(x[1]))) : 0;

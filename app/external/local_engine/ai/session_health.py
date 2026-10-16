@@ -150,6 +150,28 @@ def remember_rate_limit(model, seconds: float) -> None:
             pass  # In-memory suppression still works when persistence fails.
 
 
+#: Malformed replies in a row, per route. A route that answers every call with
+#: an unparseable body (nvidia: 36 of 99 supervisor calls, 2026-10-16) is
+#: asked again on every page and each time costs a timeout; three in a row
+#: take it out for the rest of the run.
+_INVALID_STREAK_LIMIT = 3
+_invalid_streak: dict[str, int] = {}
+
+
+def note_route_outcome(model, *, ok: bool) -> None:
+    if model is None:
+        return
+    with _lock:
+        key = _key(model)
+        if ok:
+            _invalid_streak.pop(key, None)
+            return
+        _invalid_streak[key] = _invalid_streak.get(key, 0) + 1
+        if _invalid_streak[key] >= _INVALID_STREAK_LIMIT and key not in _dead:
+            _dead[key] = "invalid responses"
+            print(f"[AI-HEALTH] {getattr(model, 'name', key)} üst üste {_INVALID_STREAK_LIMIT} bozuk cevap verdi; bu çalışmada kapatıldı", flush=True)
+
+
 def disable_for_run(model, reason: str) -> None:
     """Take a route out of this process without persisting anything."""
     with _lock:

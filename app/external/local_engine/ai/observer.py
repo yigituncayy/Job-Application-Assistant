@@ -461,6 +461,20 @@ PAGE_PROBE_JS = deep_script(r"""
     // "Continue" buttons in different containers are two real targets, and
     // dropping one can remove the only actionable control.
     if (seen.has(node)) continue;
+    // SITE FURNITURE IS NOT A STEP. Header/footer links (Jobs, FAQs, AGB,
+    // Impressum) filled the agent's 20 slots before Absenden was listed.
+    if (!S && node.closest?.('nav, header, footer, [role=navigation], [role=banner], [role=contentinfo]')) continue;
+    // A WRAPPER HOLDING REAL BUTTONS IS NOT ONE. Red Bull's card toolbar is a
+    // [tabindex] box around Bearbeiten + Löschen; listed as "Bearbeiten
+    // Löschen" it was a target whose click lands between the two.
+    if (!node.matches('button, a[href], input')
+        && E.deepQueryAll('button, a[href], [role=button]').some(inner => inner !== node && E.containsDeep(node, inner))) continue;
+    // ONE BUTTON, ONE ENTRY. A web component's host, its shadow <button> and
+    // the wrapper role=button are one control; listed three times each, Red
+    // Bull's Bearbeiten/Löschen pairs filled the 40-action cap before the
+    // form's own buttons were reached.
+    if ([...seen].some(other => E.actionText(other) === text
+        && (E.containsDeep(other, node) || E.containsDeep(node, other)))) continue;
     seen.add(node);
     let selector = '';
     const existing = node.getAttribute('data-eaa-action');
@@ -470,22 +484,66 @@ PAGE_PROBE_JS = deep_script(r"""
       node.setAttribute('data-eaa-action', id);
       selector = `[data-eaa-action="${id}"]`;
     }
+    // WHICH CARD THE BUTTON BELONGS TO: the nearest wrapper that says more
+    // than the button ("B.Sc. in Computer Engineering ... Anadolu").
+    let context = '';
+    const up = n => n.parentElement || ((n.getRootNode && n.getRootNode().host) || null);
+    for (let box = up(node), d = 0; box && d < 7 && !context; d += 1, box = up(box)) {
+      let said = clean(box.innerText);
+      if (said.length >= 600) break;
+      // Other buttons' words are furniture, not a card's name.
+      for (const inner of E.deepQueryWithin(box, 'button, a[href], [role=button]')) {
+        const word = E.actionText(inner);
+        if (word) said = said.split(word).join(' ');
+      }
+      said = clean(said);
+      if (said.length >= 8) context = said.slice(0, 70);
+    }
     actions.push({
       text,
+      context,
       role: node.tagName.toLowerCase() === 'a' ? 'link' : 'button',
       enabled: E.enabled(node),
       selector,
     });
   }
 
+  // THE PAGE'S OWN WARNINGS, WITH WHAT THEY ARE ABOUT. Red Bull draws
+  // "Es fehlen Informationen. Klicke auf Bearbeiten" under three CV-parsed
+  // cards and "Message cannot be longer than 1000 characters." under the
+  // letter, in ValidationMessage_* boxes: neither error nor invalid, so the
+  // agent saw no warning at all and answered manual_required. A warning is
+  // also read by its words, and carries the card/question it sits under so
+  // the agent knows WHICH "Bearbeiten" to press.
   const messages = [];
-  for (const node of E.deepQueryAll(
-    '[role="alert"], [aria-live="assertive"], [class*="error"], [class*="invalid"]'
-  )) {
-    if (messages.length >= MSG_CAP) break;
-    if (!E.live(node, 0, 0, S)) continue;
+  const WARN_RX = /\b(required|missing|invalid|cannot|must|not allowed|too long|longer than|at most|maximum|please (?:enter|select|fill|complete|correct)|fehlen|fehlt|erforderlich|ungültig|darf nicht|muss|bitte (?:geben|wählen|füllen)|obligatoire|invalide|requis|obbligatorio|non valido|obligatorio|inválido|verplicht|ongeldig|wymagane|nieprawidłow|zorunlu|geçersiz)\b/i;
+  const ownerOf = node => {
+    let box = node.parentElement;
+    for (let d = 0; box && d < 5; d += 1, box = box.parentElement) {
+      const t = clean(box.innerText);
+      if (t.length > clean(node.innerText).length + 3) {
+        const head = t.replace(clean(node.innerText), '').trim().slice(0, 70);
+        if (head) return head;
+      }
+    }
+    return '';
+  };
+  const pushMessage = node => {
+    if (messages.length >= MSG_CAP) return;
+    if (!E.live(node, 0, 0, S)) return;
     const text = clean(node.innerText);
-    if (text && text.length <= 200 && !messages.includes(text)) messages.push(text);
+    if (!text || text.length > 200) return;
+    const owner = ownerOf(node);
+    const entry = owner ? `${text} [under: ${owner}]` : text;
+    if (!messages.includes(entry)) messages.push(entry);
+  };
+  for (const node of E.deepQueryAll(
+    '[role="alert"], [aria-live="assertive"], [class*="error" i], [class*="invalid" i], '
+    + '[class*="validation" i], [class*="warning" i], [class*="feedback" i], [class*="danger" i]'
+  )) {
+    if (node.childElementCount > 4) continue;
+    if (!WARN_RX.test(clean(node.innerText)) && !node.matches('[role="alert"],[class*="error" i]')) continue;
+    pushMessage(node);
   }
 
   const dialogs = [];
@@ -807,6 +865,7 @@ class PageObserver:
                     element_id=element_id,
                     role=str(entry.get("role") or "button"),
                     text=text,
+                    context=scrub(str(entry.get("context") or ""), limit=70),
                     enabled=ref.enabled,
                     frame=ref.frame,
                     restricted=(

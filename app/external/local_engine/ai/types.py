@@ -289,6 +289,9 @@ class ObservedAction:
     #: executor remains authoritative; this just lets a router avoid
     #: proposing something that is already guaranteed to be refused.
     restricted: str = ""
+    #: What the control sits in (its card or question), so two "Edit"
+    #: buttons are two different targets to the model.
+    context: str = ""
 
     def to_payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -297,6 +300,8 @@ class ObservedAction:
             "text": self.text,
             "enabled": self.enabled,
         }
+        if self.context:
+            payload["in"] = self.context
         if self.restricted:
             payload["restricted"] = self.restricted
         return payload

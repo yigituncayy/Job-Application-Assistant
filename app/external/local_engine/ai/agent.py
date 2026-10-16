@@ -334,6 +334,22 @@ class RecoveryAgent:
                 continue
 
             outcome = self._apply(decision, before, context, result, incident_id)
+            # THE FAST MODEL'S "MANUAL" IS A SECOND OPINION'S QUESTION. On
+            # Red Bull it read a page with three "Es fehlen Informationen --
+            # click Bearbeiten" warnings and answered manual_required; that
+            # ended the incident with the stronger model never asked. A
+            # control outcome from the first route goes one step up.
+            if (
+                outcome is RecoveryOutcome.MANUAL_REQUIRED
+                and not state.manual_escalated
+            ):
+                state.manual_escalated = True
+                state.parse_failed = True
+                next_task = self.router.next_after_failure(state, incident_id=incident_id)
+                if next_task is not None and next_task is not task:
+                    result.notes.append(f"{route.role} said manual_required; escalating to {next_task.value}")
+                    task = next_task
+                    continue
             if outcome is not None:
                 result.outcome = outcome
                 break
