@@ -272,13 +272,27 @@ class FormFillMixin(FormEngineConstants):
                     f.kind == "tel" or self._is_phone_dial_field_runtime(f) for f in fields
                 ):
                     completion.dial_rechecked = True
-                    self._phone_country_ready = False
+                    # A DIAL THAT SHOWS +90 IS NOT RE-PICKED. Vodafone
+                    # (Eightfold) clears the number whenever its country is
+                    # chosen again; this last look re-chose Türkiye under a
+                    # finished phone and the required number was empty at Next.
+                    dials = [f for f in fields if f.kind in {"select", "combobox"}
+                             and self._is_phone_dial_field_runtime(f)]
                     try:
-                        if self._ensure_phone_country_selector():
-                            print("      [PHONE-DIAL] widget sıfırlanmıştı; +90 yeniden seçildi")
-                            continue
+                        dial_ok = bool(dials) and all(self._dial_control_shows_turkey(d) for d in dials)
                     except Exception as _obs_exc:  # noqa: BLE001
-                        obs.swallowed(_obs_exc, "fill_visible_form.dial_recheck")
+                        obs.swallowed(_obs_exc, "fill_visible_form.dial_shows")
+                        dial_ok = False
+                    if not dial_ok:
+                        self._phone_country_ready = False
+                        try:
+                            if self._ensure_phone_country_selector():
+                                print("      [PHONE-DIAL] widget sıfırlanmıştı; +90 yeniden seçildi")
+                            # Re-read either way: choosing a country can clear
+                            # the number beside it, and the rescan writes it.
+                            continue
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "fill_visible_form.dial_recheck")
                 return filled
 
             field = pending[0]
