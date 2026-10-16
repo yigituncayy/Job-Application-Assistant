@@ -182,6 +182,18 @@ def _consent_intent(text: str) -> str:
         "verarbeitung meiner personenbezogenen daten", "kvkk", "kisisel verilerin", "kişisel verilerin",
     )) and not _contains_any(text, ("marketing", "newsletter", "future opportunities", "talent pool")):
         return "APPLICATION_PRIVACY_CONSENT"
+    # The applicant's own attestation: "I hereby declare that the foregoing
+    # information is true and complete..." (Husky) went to a quota-less model
+    # and the required box stopped the application.
+    if _contains_any(text, (
+        "true and complete", "true and correct", "true complete and correct",
+        "true accurate and complete", "accurate and complete", "complete and accurate",
+        "hereby declare", "hereby certify", "hereby confirm that the information",
+        "certify that the information", "information provided is true",
+        "information i have provided is", "false statement", "falsification",
+        "wahrheitsgemass", "wahrheitsgemaess", "naar waarheid",
+    )):
+        return "APPLICATION_PRIVACY_CONSENT"
     return ""
 
 
