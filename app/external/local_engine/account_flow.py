@@ -1431,8 +1431,99 @@ class AccountFlowManager:
         print(f"      [ACCOUNT] portal en az {wanted} karakter istiyor; kayıtlı parola tekrarlanarak uzatıldı ve bu site için kasaya yazıldı")
         obs.event("account.password_lengthened", host=str(self.page.url)[:80], length=wanted)
 
+    #: A consent that counts the clicks on its own links. Dayforce: "I agree
+    #: ... I clicked the links above and reviewed these documents" -- ticked
+    #: without opening them, Next answered "You must click on the links to
+    #: review the policy statement and the terms and conditions".
+    _POLICY_LINKS_JS = r"""
+    () => {
+      const E = window.__EAA;
+      // The box can live in a shadow root (Dayforce <evr-checkbox>).
+      const up = n => n && (n.parentElement || (n.getRootNode && n.getRootNode().host) || null);
+      for (const el of E.deepQueryAll('[data-eaa-policy-link],[data-eaa-policy-box]')) {
+        el.removeAttribute('data-eaa-policy-link'); el.removeAttribute('data-eaa-policy-box');
+      }
+      const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+      const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const demands = /click(?:ed)?\s+(?:on\s+)?the\s+links?|(?:open|opened|read)\s+the\s+links?|reviewed\s+(?:these|the)\s+documents|links?\s+(?:above|below)\s+(?:and|to)\s+review/i;
+      const policy = /privacy|terms|policy|conditions|datenschutz|nutzungsbedingungen|confidentialit|privacidad|t[eé]rminos/i;
+      const boxes = E.deepQueryAll('input[type=checkbox],[role=checkbox]')
+        .filter(b => shown(b) || shown(up(b) || b));
+      let found = 0;
+      for (const box of boxes) {
+        let scope = up(box), text = '';
+        for (let d = 0; scope && d < 7; d++, scope = up(scope)) {
+          text = clean(scope.innerText);
+          if (demands.test(text) || text.length > 1200) break;
+        }
+        if (!demands.test(text)) continue;
+        let area = up(box), links = [];
+        for (let d = 0; area && d < 9; d++, area = up(area)) {
+          links = [...area.querySelectorAll('a[href]')].filter(a => shown(a) && policy.test(clean(a.innerText) + ' ' + a.getAttribute('href')));
+          if (links.length) break;
+        }
+        if (!links.length) continue;
+        box.setAttribute('data-eaa-policy-box', '1');
+        for (const a of links) { a.setAttribute('data-eaa-policy-link', String(found)); found++; }
+        break;
+      }
+      return found;
+    }
+    """
+
+    def _review_required_policy_links(self) -> bool:
+        """Open the policy links a consent demands, then let the policy tick it."""
+        try:
+            count = int(self.page.evaluate(deep_script(self._POLICY_LINKS_JS)) or 0)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "account.policy_links.scan")
+            return False
+        if not count or getattr(self, "_policy_links_reviewed", "") == str(self.page.url):
+            return False
+        self._policy_links_reviewed = str(self.page.url)
+        context = self.page.context
+        for index in range(min(count, 4)):
+            link = self.page.locator(f'[data-eaa-policy-link="{index}"]').first
+            before_pages = set(context.pages)
+            before_url = str(self.page.url)
+            try:
+                link.click(timeout=4_000)
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "account.policy_links.click")
+                continue
+            self.page.wait_for_timeout(1_200)
+            for extra in [p for p in context.pages if p not in before_pages]:
+                try:
+                    extra.close()
+                except Exception as exc:  # noqa: BLE001
+                    obs.swallowed(exc, "account.policy_links.close")
+            if str(self.page.url) != before_url:
+                try:
+                    self.page.go_back(wait_until="domcontentloaded", timeout=15_000)
+                    self.page.wait_for_timeout(800)
+                except Exception as exc:  # noqa: BLE001
+                    obs.swallowed(exc, "account.policy_links.back")
+            try:
+                self.page.bring_to_front()
+            except Exception:  # noqa: BLE001
+                pass
+        # The tick has to come AFTER the links: clear it so the checkbox
+        # policy sets it again.
+        try:
+            box = self.page.locator('[data-eaa-policy-box="1"]').first
+            if box.count() and (box.is_checked() if box.evaluate("e => e.type === 'checkbox'") else
+                                box.get_attribute("aria-checked") == "true"):
+                box.click(timeout=3_000, force=True)
+                self.page.wait_for_timeout(200)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "account.policy_links.untick")
+        print(f"      [ACCOUNT-GATE] onay kutusu bağlantıların açılmasını istiyor; {count} politika bağlantısı açılıp kapatıldı")
+        obs.event("account.policy_links_reviewed", count=count)
+        return True
+
     def _fill_registration(self, credentials: dict[str, str]) -> None:
         self._fit_password_policy(credentials)
+        self._review_required_policy_links()
         # One semantic account-form engine for every ATS. CSS/name selectors are
         # only fallbacks; labels/data-automation attributes are the primary truth.
         self._fill_semantic_registration_fields(credentials)
@@ -2619,6 +2710,18 @@ class AccountFlowManager:
                     recoverable=True,
                 )
 
+            # ACCOUNT-RECOVERY QUESTIONS ARE SECRETS, NOT PROFILE FACTS.
+            # Dayforce follows "Create Your Account" with "Security Questions"
+            # (pick three, answer each). No record holds those answers and an
+            # invented one is a credential nobody can recall later.
+            if re.search(r"\bsecurity questions?\b|\bsicherheitsfragen?\b|\bquestions? de s[eé]curit[eé]\b",
+                         self._text()) and not int(self._form_shape().get("password_count") or 0):
+                obs.event("account.security_questions", url=str(self.page.url)[:200])
+                raise ManualCheckpoint(
+                    "Hesap kurtarma güvenlik soruları istiyor; cevaplar kayıtlı değil, uydurulmaz.",
+                    code="account_security_questions",
+                    recoverable=False,
+                )
             submit = find_clickable(self.page, self.SUBMIT_CREATE_PATTERNS, prefer_bottom=True)
             if submit is None:
                 # The form's own submit, whatever it says ("Continue" on
