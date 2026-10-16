@@ -139,6 +139,9 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # -- money & timing -------------------------------------------------------
     ("SALARY_EXPECTATION", (
         "gross income", "expected income", "income expectation",
+        # Altia (Spain, English form): "What are your economic expectations in EUR?"
+        "economic expectation", "economic expectations", "financial expectations",
+        "expectativas economicas", "pretensiones economicas", "aspettative economiche",
         "desired income", "gross salary",
         "palkkatoive", "fizetesi igeny", "asteptari salariale",
         "asteptarile salariale", "μισθολογικες", "brutto jahresgehalt",

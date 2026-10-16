@@ -290,6 +290,10 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         probe = normalize_text(f"{question} {context}")
     if not probe or _NOT_ABOUT_APPLICANT_RX.search(probe):
         return None
+    # "Are you a third-country national (out of the EU)?" asks whether he LACKS
+    # the standing; "No" here would be the EU claim. Not a standing question.
+    if re.search(r"\b(?:third country national|non eu (?:citizen|national)|non eea (?:citizen|national))", normalize_text(question)):
+        return None
     # "What is your country of citizenship?" wants a country typed into a box.
     # It asserts nothing, so it is not this module's question.
     # ...but a yes/no question is not a naming one: Miniclip's "Are you legally
