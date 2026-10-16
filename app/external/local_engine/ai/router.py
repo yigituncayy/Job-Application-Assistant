@@ -121,6 +121,8 @@ class RouterState:
     #: Whether the most recent provider failure was hard (auth/missing model)
     #: rather than transient. Incident-local; never persisted.
     last_failure_hard: bool = False
+    #: The first route's manual_required was taken one step up already.
+    manual_escalated: bool = False
     unavailable_roles: set[str] = field(default_factory=set)
 
 

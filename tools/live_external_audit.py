@@ -30,6 +30,8 @@ def main() -> None:
     parser.add_argument("--endpoint", default="http://127.0.0.1:9331")
     parser.add_argument("--linkedin", action="store_true")
     parser.add_argument("--inspect", action="store_true")
+    parser.add_argument("--unattended", action="store_true",
+                        help="Run as mode 3: no prompt waits, stuck states end or go to the page agent.")
     args = parser.parse_args()
     obs.setup("external")
     config = _deep_merge(json.loads((ROOT / "config.json").read_text(encoding="utf-8")),
@@ -110,6 +112,12 @@ def main() -> None:
                 print(page.locator("body").inner_text()[:15000])
                 return
             processor = LocalFallbackProcessor(context, db, config, ROOT)
+            if args.unattended:
+                from app.external import unattended
+                guard = unattended.Guard(config, folder / "unattended", cdp_endpoint=args.endpoint)
+                unattended.install(guard)
+                processor.unattended = guard
+                guard.start(cancel_event=processor._hot_skip_event)
             FormEngine.fill_visible_form = observed_fill
             print("[LIVE-RESULT]", processor._run_one(row, page=page), flush=True)
             if not page.is_closed():
