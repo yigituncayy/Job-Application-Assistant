@@ -1879,6 +1879,30 @@ class LocalFallbackProcessor:
             if self._nobody_watching():
                 self._unattended_session_check()
 
+    def _extend_job_budget(self, seconds: float, *, reason: str) -> None:
+        """A job the page agent is moving forward keeps its clock running longer.
+
+        Howmet (Oracle) was rescued twice -- a broken language row deleted, a
+        new one filled -- and then cut at 480 s one step from Submit. Progress
+        the agent proved earns time, at most twice per job.
+        """
+        used = int(getattr(self, "_job_budget_extensions", 0) or 0)
+        if used >= 2:
+            return
+        self._job_budget_extensions = used + 1
+        if getattr(self, "_job_budget_started", 0.0):
+            self._job_budget_started = float(self._job_budget_started) + seconds
+        guard = self.unattended
+        job = getattr(guard, "job", None) if guard is not None else None
+        if job is not None:
+            try:
+                job.started = float(job.started) + seconds
+                job.novelty_at = time.monotonic()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_extend_job_budget")
+        print(f"[JOB-BUDGET] +{int(seconds)} sn: {reason}")
+        obs.event("job.time_budget_extended", seconds=int(seconds), reason=reason[:160])
+
     def _nobody_watching(self) -> bool:
         """Mode 3: no prompt waits for a person, a repeated wall ends the job."""
         guard = self.unattended
@@ -2523,6 +2547,7 @@ class LocalFallbackProcessor:
         obs.set_current(job_id=job_id, ats=str(row["ats"] or "") or "unknown")
         job_started_at = time.time()
         self._job_budget_started = job_started_at
+        self._job_budget_extensions = 0
         obs.event(
             "job.start",
             title=str(row["title"] or ""),
@@ -3433,6 +3458,7 @@ class LocalFallbackProcessor:
                             ):
                                 print(f"[AI] {checkpoint_code} takılması sayfa ajanıyla çözüldü; ilan devam ediyor.")
                                 obs.event("job.stuck_rescued", code=checkpoint_code)
+                                self._extend_job_budget(180, reason=f"ajan {checkpoint_code} takılmasını çözdü")
                                 stuck_repeats = 0
                                 stuck_key = None
                                 technical_attempt = 0
