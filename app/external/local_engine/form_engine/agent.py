@@ -862,6 +862,15 @@ class FieldAgentMixin(FormEngineConstants):
         yes_tokens = {"yes", "evet", "ja", "oui", "si", "tak", "ano", "da", "sim", "checked", "true", "1"}
         no_tokens = {"no", "hayir", "nein", "non", "nie", "nee", "nej", "nu", "nao", "false", "0"}
         other_tokens = ("other", "not listed", "andere", "anders", "autre", "otro", "altro", "diger")
+        # A YES/NO CONDITION NEEDS A YES/NO PARENT. Vodafone's "please let us
+        # know if you require any reasonable adjustments ... If yes please
+        # confirm what these are" asks its own question; bound to "What is your
+        # gender? = Male" it was skipped and the required box blocked Next.
+        if condition in {"PARENT_YES", "PARENT_NO"} and not (
+            raw in yes_tokens or raw in no_tokens
+            or raw.split(" ")[0] in yes_tokens | no_tokens
+        ):
+            return "active", None
         if condition == "OTHER_SELECTED":
             active = any(token in raw for token in other_tokens)
         elif condition == "PARENT_YES":

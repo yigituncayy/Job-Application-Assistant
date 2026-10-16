@@ -781,7 +781,15 @@ class FieldWriterMixin(FormEngineConstants):
                     # Replaying the same DOM value is a no-op for some controlled
                     # inputs. Make the repair an actual edit before filling it.
                     target.fill("")
-                target.fill(value)
+                if field.kind == "tel":
+                    # A PHONE WIDGET KEEPS ITS OWN STATE. Vodafone (Eightfold)
+                    # took fill()'s value into the box, then the next field's
+                    # re-render drew the component's empty number over it;
+                    # real keys reach the component (measured: typed survives).
+                    target.fill("")
+                    target.press_sequentially(value, delay=20)
+                else:
+                    target.fill(value)
                 # fill() fires input/change but no key event; a widget that
                 # reads its value on keyup (Recruiterflow's intl-tel-input:
                 # "Phone number is required" over a full box) never saw it.
