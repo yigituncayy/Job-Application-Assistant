@@ -205,7 +205,12 @@ class ExternalDatabase:
         if not url:
             return ""
         hit = self.conn.execute(
-            "SELECT linkedin_job_id FROM external_jobs WHERE linkedin_job_id<>? AND status IN ('LOCAL_SUBMITTED','SHORTLIST_APPLIED')"
+            # A form left complete at its CAPTCHA, or sent without proof, is
+            # the same application too: Revolut lists one position under two
+            # LinkedIn ids, and the second filled the CAPTCHA_PENDING form
+            # again from the top.
+            "SELECT linkedin_job_id FROM external_jobs WHERE linkedin_job_id<>? AND status IN "
+            "('LOCAL_SUBMITTED','SHORTLIST_APPLIED','CAPTCHA_PENDING','LOCAL_UNCONFIRMED','ALREADY_APPLIED')"
             " AND (external_url=? OR external_url LIKE ? OR final_url=? OR final_url LIKE ?) LIMIT 1",
             (linkedin_job_id, url, url + "?%", url, url + "?%"),
         ).fetchone()
