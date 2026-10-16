@@ -378,6 +378,13 @@ class LocalFallbackProcessor:
         try:
             page.goto(url, wait_until="commit", timeout=budget_ms)
         except Exception as exc:  # noqa: BLE001
+            # A CLICK TRACKER CARRIES THE POSTING. Rady's LinkedIn link was
+            # ad.doubleclick.net/...;?https://jobs.rchsd.org/job/...; the
+            # tracker aborted (ERR_ABORTED) and the job was LOCAL_FAILED.
+            inner = re.search(r"[?&;](?:[A-Za-z_]+=)?(https?://[^\s]+)$", url)
+            if inner and "ERR_" in str(exc) and inner.group(1) != url:
+                print(f"[NAV] izleme linki açılmadı; içindeki ilan adresine gidiliyor: {inner.group(1)[:80]}")
+                return self._goto_live(page, inner.group(1))
             # A socket that dropped for a second is not a dead site: SCYTALYS
             # failed on ERR_SOCKET_NOT_CONNECTED and the job was lost. One retry.
             if not re.search(r"ERR_(?:SOCKET_NOT_CONNECTED|CONNECTION_RESET|NETWORK_CHANGED|INTERNET_DISCONNECTED|CONNECTION_CLOSED|TIMED_OUT)", str(exc)):

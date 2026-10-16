@@ -350,6 +350,12 @@ def require_entry(run: Any) -> PhaseResult:
             step=run.step, label=label, url=str(adapter.page.url),
         )
         if repeated_click(adapter, label):
+            # "Drop us a message at apply@companion.energy - Click to copy
+            # email": the way in is a mailbox, the button only copies it.
+            address = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", str(label or ""))
+            if address:
+                from ...exceptions import SkipCurrentJob
+                raise SkipCurrentJob(f"Email application only: {address.group(0)}")
             raise ManualCheckpoint(
                 f"Aynı giriş düğmesi sayfayı değiştirmiyor: {label}",
                 code="action_loop", recoverable=False,
