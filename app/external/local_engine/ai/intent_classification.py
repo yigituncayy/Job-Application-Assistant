@@ -118,6 +118,9 @@ _OTHER_PARTY_RX = re.compile(
 _READ_ACK_RX = re.compile(
     r"^(?:yes,?\s+)?(?:i\s+(?:have\s+)?(?:read\s+and\s+(?:understood|understand|accept(?:ed)?|agree)"
     r"|read\s*(?:&|and)\s*understood|acknowledge(?:\s+(?:this|the\s+above))?|understand(?:\s+(?:this|the\s+above))?)"
+    # OpenAI: "I confirm I have read the above."
+    r"|i\s+confirm\s+(?:that\s+)?i\s+have\s+read(?:\s+and\s+(?:understood|understand|accept(?:ed)?|agree))?"
+    r"(?:\s+(?:the|this)\s+above)?"
     r"|read\s+and\s+understood|gelesen\s+und\s+verstanden|ich\s+habe\s+(?:es\s+)?gelesen\s+und\s+verstanden"
     r"|gelezen\s+en\s+begrepen|lu\s+et\s+compris|j\s*ai\s+lu\s+et\s+compris|leido\s+y\s+entendido"
     r"|letto\s+e\s+compreso|lido\s+e\s+compreendido|okudum(?:\s+ve)?\s+anladim|okudum\s+anladim)"
