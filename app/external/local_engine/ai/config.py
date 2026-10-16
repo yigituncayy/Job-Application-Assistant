@@ -95,6 +95,12 @@ class ModelConfig:
     reasoning_effort_patch: str = ""
     connect_timeout: float = 8.0
     read_timeout: float = 40.0
+    #: Other models on the SAME key, each metered on its own bucket. When the
+    #: current one is out of quota the route moves to the next instead of
+    #: closing (session_health.rate_limited_for_run). Measured 2026-10-16:
+    #: gemini-3.7-flash at its daily cap while 3.6/3.5/3-preview answered in
+    #: ~3 s on the same key, and the run lost every AI field.
+    fallback_models: tuple[str, ...] = ()
 
     @property
     def api_key(self) -> str:
@@ -280,6 +286,14 @@ def _as_bool(value: Any, default: bool) -> bool:
     return bool(value) if isinstance(value, bool) else default
 
 
+def _env_models(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    """A comma list from the environment, else ``default``."""
+    raw = str(os.environ.get(name) or "").strip()
+    if not raw:
+        return tuple(default)
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
 def _env_enabled(name: str, default: bool = True) -> bool:
     raw = os.environ.get(name)
     if raw is None:
@@ -314,6 +328,9 @@ class IndependentRoute:
     #: GLM. It exists because a route that spends its whole completion budget
     #: thinking returns an empty string, and an empty string costs a route.
     reasoning_effort: str = ""
+    #: Same key, separately metered models, tried in order when ``model`` is
+    #: out of quota or too slow (see ModelConfig.fallback_models).
+    fallback_models: tuple[str, ...] = ()
 
     @property
     def key_env(self) -> str:
@@ -355,7 +372,10 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # 410 (retired), gpt-oss-20b and deepseek-v4-pro both exceed a 45s
         # read, nemotron-nano-3 is 404. This one returns valid JSON in ~5.9s.
         # A catalogue is not a menu of things that work; it is a list of ids.
-        model="nvidia/nemotron-3-super-120b-a12b",
+        # gpt-oss-20b answered in 4 s on 2026-10-16 while nemotron timed out
+        # at 20 s on every field; nemotron stays as the same-key fallback.
+        model="openai/gpt-oss-20b",
+        fallback_models=("nvidia/nemotron-3-super-120b-a12b",),
         max_completion_tokens=1100,
         supports_reasoning=True,
         # Prose answers in ~10 s; one took 33 s and came back cut-off JSON
@@ -551,6 +571,7 @@ def _inject_independent_routes(config: "AIConfig") -> None:
                 timeout_seconds=route.timeout_seconds,
                 connect_timeout=10.0,
                 read_timeout=route.read_timeout,
+                fallback_models=_env_models(f"{route.env_prefix}_FALLBACK_MODELS", route.fallback_models),
             )
         config.routing[route.role] = route.model_key
 
@@ -746,6 +767,10 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
                 response_mode="strict_json_schema",
                 connect_timeout=10.0,
                 read_timeout=25.0,
+                fallback_models=_env_models(
+                    "GEMINI_FALLBACK_MODELS",
+                    ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-flash-latest"),
+                ),
             )
             config.routing["gemini"] = key
 
@@ -756,7 +781,7 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
     if "gemini_lite" not in config.routing and os.environ.get("GEMINI_API_KEY", ""):
         key = "google_gemini_flash_lite"
         lite_model = (
-            str(os.environ.get("GEMINI_LITE_MODEL") or "gemini-3.1-flash-lite")
+            str(os.environ.get("GEMINI_LITE_MODEL") or "gemini-3.5-flash-lite")
             .strip()
         )
         if key not in config.models:
@@ -788,6 +813,10 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
                 response_mode="strict_json_schema",
                 connect_timeout=(strong.connect_timeout if strong is not None else 10.0),
                 read_timeout=(strong.read_timeout if strong is not None else 25.0),
+                fallback_models=_env_models(
+                    "GEMINI_LITE_FALLBACK_MODELS",
+                    ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview"),
+                ),
             )
         config.routing["gemini_lite"] = key
 
