@@ -170,6 +170,18 @@ class PageAgentMixin:
         if not isinstance(used, dict):
             used = self._page_agent_calls_by_job = {}
         facts = sanitize_known_facts(dict(known_facts or {}))
+        # A CAREER ROOT IS SEARCHED WITHOUT A MODEL. SuccessFactors links from
+        # LinkedIn landed on careers?company=X with the posting id gone
+        # (Capgemini, HAVI, DZ Bank, Technogym); the model could not type into
+        # the site's keyword box, which the extractor rightly skips as site
+        # furniture. The title is typed there and the matching posting opened.
+        if job_title and trigger == "application_entry_not_found":
+            if self._search_posting_by_title(page, job_title):
+                result.progressed = True
+                result.outcome = "searched"
+                result.steps.append(f"searched '{job_title[:60]}'")
+                print(f"      [PAGE-AGENT] ilan başlığıyla arandı ve açıldı: {job_title[:60]}", flush=True)
+                return result
         history: list[dict[str, str]] = []
         start_shape: tuple | None = None
         quiet_steps = 0
@@ -309,6 +321,60 @@ class PageAgentMixin:
         print(f"      [PAGE-AGENT] bitti: {result.outcome or 'steps'}; ilerleme={'evet' if result.progressed else 'hayır'} "
               f"({len(result.steps)} adım, {result.calls} çağrı)", flush=True)
         return result
+
+    _SEARCH_JS = r"""
+    (title) => {
+      const norm = v => String(v || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+      const shown = el => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+      const boxRx = /keyword|search|such|cerca|buscar|zoek|recherche|szukaj|haku/i;
+      const box = [...document.querySelectorAll('input[type=text],input[type=search],input:not([type])')]
+        .filter(shown).find(el => boxRx.test([el.name, el.id, el.placeholder, el.getAttribute('aria-label'),
+          el.closest('label,div,td')?.innerText?.slice(0, 80)].join(' ')));
+      if (!box) return '';
+      box.setAttribute('data-eaa-site-search', '1');
+      return 'ok';
+    }
+    """
+
+    _RESULT_JS = r"""
+    (title) => {
+      const norm = v => String(v || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+      const want = norm(title).split(' ').filter(w => w.length > 1);
+      const shown = el => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+      let best = null, bestScore = 0;
+      for (const a of document.querySelectorAll('a[href]')) {
+        if (!shown(a)) continue;
+        const words = new Set(norm(a.innerText).split(' '));
+        if (!words.size) continue;
+        const hit = want.filter(w => words.has(w)).length / Math.max(1, want.length);
+        if (hit > bestScore) { best = a; bestScore = hit; }
+      }
+      if (!best || bestScore < 0.75) return '';
+      best.setAttribute('data-eaa-search-hit', '1');
+      return best.innerText.trim().slice(0, 120);
+    }
+    """
+
+    def _search_posting_by_title(self, page: Any, job_title: str) -> bool:
+        try:
+            if not page.evaluate(self._SEARCH_JS, job_title):
+                return False
+            box = page.locator('[data-eaa-site-search="1"]').first
+            box.fill(job_title[:80], timeout=3000)
+            box.press("Enter", timeout=2000)
+            page.wait_for_timeout(3500)
+            hit = str(page.evaluate(self._RESULT_JS, job_title) or "")
+            if not hit:
+                return False
+            page.locator('[data-eaa-search-hit="1"]').first.click(timeout=5000)
+            page.wait_for_timeout(3000)
+            obs.event("ai.page_agent_site_search", title=job_title[:120], hit=hit[:120])
+            return True
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "page_agent.search_posting_by_title")
+            return False
 
     def _page_agent_decide(
         self, payload: dict[str, Any], job_id: str, used: dict[str, int], result: PageAgentResult,
