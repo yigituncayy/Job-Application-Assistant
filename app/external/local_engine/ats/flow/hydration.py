@@ -59,6 +59,12 @@ def applies(run: Any) -> bool:
 def execute(run: Any) -> PhaseResult:
     """Build this step's field queue, activating lazy widgets if it is empty."""
     adapter = run.adapter
+    # A STEP IS READ ONCE IT STOPS GROWING. UltiPro (Germain) swaps its
+    # "Save and continue" view in place: read at once, the next view held
+    # only the start-date boxes, the fill wrote nothing, the gate saw no
+    # blank, and Submit was reached over five empty required questions.
+    if int(getattr(run, "step", 1) or 1) > 1:
+        _settle_after_upload(adapter, budget_s=3.0, interval_ms=250)
     # Some ATS pages render the personal-information controls only after
     # a lazy "Upload Resume" widget is activated (or after hydration a
     # moment after navigation).  Handle that before declaring the page
@@ -170,7 +176,7 @@ def execute(run: Any) -> PhaseResult:
     return carry_on()
 
 
-def _settle_after_upload(adapter, budget_s: float = 8.0) -> None:
+def _settle_after_upload(adapter, budget_s: float = 8.0, interval_ms: int = 400) -> None:
     """Wait for load + a stable control count after an upload that may navigate."""
     page = adapter.page
     try:
@@ -188,4 +194,4 @@ def _settle_after_upload(adapter, budget_s: float = 8.0) -> None:
             count = -1
         stable = stable + 1 if count == last and count >= 0 else 0
         last = count
-        page.wait_for_timeout(400)
+        page.wait_for_timeout(interval_ms)

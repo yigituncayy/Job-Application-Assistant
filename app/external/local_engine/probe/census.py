@@ -36,6 +36,9 @@ EMPTY_CENSUS: dict[str, Any] = {
     "account_gate": False,
     "account_words": False,
     "sso_actions": 0,
+    #: Every action in the page body asks for an account (sign in / create /
+    #: SSO): the page itself is the account step, whatever it is called.
+    "auth_only": False,
     "shadow_fields": 0,
     #: How the open modal names itself; "" when no modal owns the page.
     "dialog": "",
@@ -84,6 +87,18 @@ _CENSUS_JS = (
         .filter(el => E.live(el, 0, 0, S))
         .filter(el => ssoRx.test(E.actionText(el)))
         .length;
+      // THE PAGE ONLY OFFERS AN ACCOUNT. Dayforce's flowSelection step is
+      // "Already Have an Account? [Sign In]  Don't have an account? [Create
+      // one now.]": no password, no auth URL, no SSO -- read as no wall, the
+      // run ended on application_entry_not_found. The shape is the signal:
+      // every action in the page body is a way into an account.
+      const authActRx = /^(?:sign ?in|log ?in|login|sign ?up|register|create\b.{0,24}|join\b.{0,16}|anmelden|registrieren|einloggen|se connecter|s'inscrire|inloggen|registreren|iniciar sesi[oó]n|reg[ií]strate|giri[sş] yap|kay[iı]t ol)\.?$/i;
+      const bodyActs = E.deepQueryAll(ACTIONS)
+        .filter(el => E.live(el, 0, 0, S) && E.actionText(el))
+        .filter(el => !E.closestDeep(el, 'nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]'));
+      const authActs = bodyActs.filter(el => authActRx.test(E.actionText(el)) || ssoRx.test(E.actionText(el)));
+      const authOnly = authActs.length >= 1 && controls.length <= 3 && files === 0
+        && bodyActs.length - authActs.length <= 1;
       const transitionRx = /^(?:next(?:\s+step)?|continue|save\s*(?:and|&)\s*(?:continue|next)|proceed|review(?:\s+application)?|submit(?:\s+(?:application|answers?|responses?))?|submit\s+(?:my|your|this)\s+application|send(?:\s+(?:my|your|this))?\s+application|finish|confirm\s+and\s+submit|complete(?:\s+(?:application|profile))?|complete\s+and\s+submit|finali[sz]e\s+application|done)$/i;
       // "Create account and send application" carries the application
       // forward too; the anchored list above only knows bare labels.
@@ -106,6 +121,7 @@ _CENSUS_JS = (
         account_gate: passwords > 0 && accountWords,
         account_words: accountWords,
         sso_actions: ssoActions,
+        auth_only: authOnly,
         shadow_fields: shadow,
         dialog: S ? E.surfaceLabel(S) : '',
       };

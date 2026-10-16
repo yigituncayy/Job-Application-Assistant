@@ -170,6 +170,15 @@ class AnswerSelectionMixin(FormEngineConstants):
             wanted = str(self._deterministic_profile_answer(field) or "")
             shown = re.sub(r"\s+", " ", str(field.value or "")).strip()
             return bool(wanted) and shown != re.sub(r"\s+", " ", wanted).strip()
+        # A MIDDLE NAME HE DOES NOT HAVE. UltiPro's CV parser put the surname
+        # in "Middle" (Germain: Yigit / Tuncay / Tuncay) and it was sent.
+        if (
+            field.kind in {"text", ""} and not field.required
+            and self._semantic_profile_kind(field) == "middle_name"
+            and str(field.value or "").strip()
+            and not str(self._deterministic_profile_answer(field) or "").strip()
+        ):
+            return True
         # A SIGNATURE/DATE BOX WITHOUT A DATE IS UNSIGNED: Astreya's "Date:"
         # kept a model's "No" across every pass.
         if field.kind in {"text", "textarea", ""} and not re.search(r"\b(19|20)\d{2}\b", str(field.value or "")):
@@ -967,8 +976,15 @@ class AnswerSelectionMixin(FormEngineConstants):
             if value in cls._PHONE_TYPE_WORDS:
                 return True
             words = set(w for w in re.split(r"[^\w]+", value) if w)
-            return bool(words & {"mobile", "cell", "landline", "telephone", "voip", "fax", "pager", "mobil", "festnetz"}) \
-                and len(words) <= 4
+            if bool(words & {"mobile", "cell", "landline", "telephone", "voip", "fax", "pager", "mobil", "festnetz"}) \
+                    and len(words) <= 4:
+                return True
+            # BMO (Workday): "Business Primary / Personal Secondary" -- owner
+            # and rank words only, no device word, still a phone TYPE.
+            return bool(words) and len(words) <= 3 and words <= {
+                "business", "personal", "home", "work", "office", "private", "primary",
+                "secondary", "main", "other", "daytime", "evening", "alternate",
+            }
         hits = sum(1 for v in values if device(v))
         return hits >= 2 and hits >= (len(values) + 1) // 2
 
@@ -1315,7 +1331,8 @@ class AnswerSelectionMixin(FormEngineConstants):
             return "gender"
         if re.search(r"(^|\b)(title|honorific|salutation)(\b|$)", label):
             return "honorific"
-        if re.search(r"(^|\b)(middle name)(\b|$)", label):
+        # UltiPro captions the box "Middle" alone.
+        if re.search(r"(^|\b)(middle name|middle initial)(\b|$)", label) or re.fullmatch(r"middle\s*\*?", label):
             return "middle_name"
         if re.search(r"(^|\b)(preferred name)(\b|$)", label):
             return "preferred_name"
@@ -1450,9 +1467,14 @@ class AnswerSelectionMixin(FormEngineConstants):
                 or ""
             ).strip(),
             # Return the site's own option: US lists commonly say Cell.
+            # No device on offer (BMO: Business/Personal x Primary/Secondary):
+            # the applicant's own number is personal and primary.
             "phone_type": next((str(option) for alias in (
                 "mobile", "cell", "cell phone", "cellular", "mobile phone", "mobil", "cep",
-            ) for option in field.options if normalize_text(str(option)) == alias), "Mobile"),
+                "personal mobile", "personal primary", "personal", "home", "primary",
+            ) for option in field.options if normalize_text(str(option)) == alias), next(
+                (str(option) for option in field.options
+                 if re.search(r"\b(mobile|cell)\b", normalize_text(str(option)))), "Mobile")),
             "gender": str(personal.get("gender") or personal.get("sex") or "").strip(),
             "honorific": str(personal.get("honorific") or personal.get("title") or "").strip(),
             "professional_title": str(personal.get("current_position_title") or personal.get("current_job_title") or "").strip(),

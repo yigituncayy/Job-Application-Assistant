@@ -62,6 +62,13 @@ def execute(run: Any) -> PhaseResult:
         print("      -> structured work/education history advanced (before fill)")
         adapter.mark_progress()
         return restart("iş/eğitim geçmişi satırı eklendi; form yeniden okunacak")
+    # A text-only notice laid over the form (UltiPro "Accessibility Note" /
+    # "Dismiss Note") makes everything behind it inert: MNP filled 0 fields
+    # and pressed "Save and continue" three times. It is closed first.
+    from .action import _close_notice_modal
+
+    if _close_notice_modal(adapter):
+        run.fields_before = None
     _fill_t0 = time.perf_counter()
     filled = adapter.form.fill_visible_form(initial_fields=run.fields_before)
     fill_ms = int((time.perf_counter()-_fill_t0)*1000)

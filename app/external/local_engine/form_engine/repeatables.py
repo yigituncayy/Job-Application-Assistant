@@ -974,8 +974,19 @@ class RepeatableSectionMixin(FormEngineConstants):
         if (!/^(cancel|abbrechen|annuler|cancelar|annuleren)$/i.test(said(cancel)) || !shown(cancel)) continue;
         let box = cancel.parentElement;
         for (let d = 0; box && d < 3; d++, box = box.parentElement) {
+          // The PAGE's Cancel is not an editor's. UltiPro ends its whole
+          // profile form in "Save and continue | Cancel"; climbing from that
+          // Cancel found the section "Add" buttons, and each "commit" opened
+          // a new blank row (Germain: an empty Education row, a junk skill).
+          if ([...box.querySelectorAll('button,[role="button"],input[type="submit"]')]
+              .some(b => b !== cancel && shown(b)
+                && /^(save\s*(?:and|&)\s*(?:continue|next)|continue|next|submit|apply|send|review)\b/i.test(said(b) || b.value || ''))) break;
           const commit = [...box.querySelectorAll('button,[role="button"]')]
-            .find(b => b !== cancel && shown(b) && commitRx.test(said(b)));
+            .find(b => b !== cancel && shown(b) && commitRx.test(said(b))
+              // An icon that only says "Add ..." to a screen reader opens a
+              // NEW row (UltiPro's Work Experience "+"): pressed as the
+              // commit, it opened 13 blank editors over 11 steps (Germain).
+              && !(/^add\b/i.test(said(b)) && !String(b.innerText || '').trim()));
           if (!commit) continue;
           let editor = box;
           for (let k = 0; editor && k < 6; k++, editor = editor.parentElement) {
@@ -1273,8 +1284,13 @@ class RepeatableSectionMixin(FormEngineConstants):
                     section_text = normalize_text(str(self._scope.locator(
                         '[data-eaa-repeat-add="education"]'
                     ).first.evaluate(
-                        "el => { let n = el.parentElement; for (let i = 0; n && i < 4; i++, n = n.parentElement) {"
-                        " if ((n.innerText || '').length > 60) return n.innerText; } return el.parentElement ? el.parentElement.innerText : ''; }"
+                        # A row being EDITED holds its school in input.value,
+                        # which innerText leaves out (UltiPro: "Anadolu
+                        # University" in School Name, a blank row added anyway).
+                        "el => { const withValues = n => (n.innerText || '') + ' ' + [...n.querySelectorAll('input:not([type=hidden]),textarea,select')]"
+                        " .map(i => i.tagName === 'SELECT' ? (i.selectedOptions[0] ? i.selectedOptions[0].text : '') : (i.value || '')).join(' ');"
+                        " let n = el.parentElement; for (let i = 0; n && i < 4; i++, n = n.parentElement) {"
+                        " if ((n.innerText || '').length > 60) return withValues(n); } return el.parentElement ? withValues(el.parentElement) : ''; }"
                     ) or ""))
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "handle_structured_history.education_section")

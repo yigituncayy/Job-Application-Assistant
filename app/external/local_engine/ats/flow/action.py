@@ -347,7 +347,7 @@ _NOTICE_MODAL_JS = r"""() => {
   // Only a notice: nothing to fill inside it.
   if (box.querySelector('input:not([type=hidden]),select,textarea,[contenteditable=true]')) return '';
   const said = el => String(el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-  const yes = /^(i have read|i've read|read|ok|okay|close|schlie(ß|ss)en|verstanden|gelesen|accept|akzeptieren|agree|zustimmen|got it|done|fertig|kapat|tamam|sluiten|fermer|cerrar|chiudi|×|x)\b/i;
+  const yes = /^(i have read|i've read|read|ok|okay|close|dismiss|continue|understood|schlie(ß|ss)en|verstanden|gelesen|accept|akzeptieren|agree|zustimmen|got it|done|fertig|kapat|tamam|sluiten|fermer|cerrar|chiudi|×|x)\b/i;
   const buttons = [...box.querySelectorAll('button,[role=button],a,input[type=button],input[type=submit]')]
     .filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
   const pick = buttons.find(el => yes.test(said(el)) && !/cancel|abbrechen|vazge/i.test(said(el)))

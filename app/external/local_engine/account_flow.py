@@ -341,9 +341,14 @@ class AccountFlowManager:
                     ].filter(Boolean).join(' '));
                     return t==='email' || /email|e-mail|mail address/.test(hint);
                   });
+                  // The visible caption names the box too: SuccessFactors'
+                  // fbclc_fName and UltiPro's "First name" are captioned only
+                  // by <label for>, and the "Almost there" name step read as
+                  // no account form at all.
                   const hintOf=el=>clean([
                     el.name,el.id,el.placeholder,el.getAttribute('autocomplete'),
-                    el.getAttribute('aria-label'),el.closest('label')?.innerText
+                    el.getAttribute('aria-label'),el.closest('label')?.innerText,
+                    ...[...(el.labels||[])].map(x=>x.innerText)
                   ].filter(Boolean).join(' '));
                   const first=controls.some(el=>/first.?name|given.?name|fore.?names?|vorname|prenom|prénom/.test(hintOf(el)));
                   const last=controls.some(el=>/last.?name|family.?name|surname|nachname|nom de famille/.test(hintOf(el)));
@@ -2059,7 +2064,7 @@ class AccountFlowManager:
                 '[class*="sign-up" i],[class*="signup" i],[class*="register" i],'
                 '[data-testid*="signup" i],[data-testid*="sign-up" i],[data-testid*="register" i],[onclick]'
             ),
-        )
+        ) or self._create_by_context()
         if create_button is not None:
             try:
                 said = (create_button.inner_text(timeout=1_000) or "").strip()
@@ -2110,6 +2115,47 @@ class AccountFlowManager:
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "account._open_registration_form.href")
         return self._registration_form_visible()
+
+    #: The sentence AROUND a control that says it registers: "Don't have an
+    #: account? [Create one now.]" (Dayforce), "New here? [Start]", "Not
+    #: registered yet? [Click here]". The control's own words are free.
+    _CREATE_CONTEXT_JS = r"""
+    () => {
+      const E = window.__EAA;
+      for (const el of E.deepQueryAll('[data-eaa-create-ctx]')) el.removeAttribute('data-eaa-create-ctx');
+      const S = E.surface();
+      const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+      const asks = /(?:don'?t|do not|doesn'?t)\s+have\s+an?\s+(?:account|profile|login)|no\s+account|not\s+(?:yet\s+)?(?:a\s+)?(?:registered|member|user)|new\s+(?:here|user|candidate|applicant|to\s+\w+)|first\s+time\s+(?:here|applying|user)|noch\s+kein|pas\s+(?:encore\s+)?de\s+compte|no\s+tienes\s+(?:una\s+)?cuenta|hesab[iı]n[iı]z\s+yok/i;
+      const login = /^(?:sign ?in|log ?in|login|anmelden|einloggen|se connecter|inloggen)\b/i;
+      for (const el of E.deepQueryAll('a,button,[role="button"],[role="link"]')) {
+        if (!E.live(el, 0, 0, S)) continue;
+        const own = clean(E.actionText(el));
+        if (!own || own.length > 40 || login.test(own)) continue;
+        let box = el.parentElement;
+        for (let d = 0; box && d < 3; d++, box = box.parentElement) {
+          const text = clean(box.innerText);
+          if (text.length > 220) break;
+          if (asks.test(text.replace(own, ' '))) {
+            el.setAttribute('data-eaa-create-ctx', '1');
+            return own;
+          }
+        }
+      }
+      return '';
+    }
+    """
+
+    def _create_by_context(self):
+        """The control a "no account yet?" sentence points at, or None."""
+        try:
+            said = str(self.page.evaluate(deep_script(self._CREATE_CONTEXT_JS)) or "")
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "account._create_by_context")
+            return None
+        if not said:
+            return None
+        obs.event("account.create_by_context", label=said[:60])
+        return self.page.locator('[data-eaa-create-ctx="1"]').first
 
     def _follow_link_target(self, locator) -> bool:
         """Open the page an anchor names, without clicking it. False if none."""
