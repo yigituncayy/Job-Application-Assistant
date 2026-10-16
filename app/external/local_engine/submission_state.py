@@ -137,6 +137,9 @@ class SubmissionSuccessDetector:
             # fur die Ubersendung Ihrer Bewerbungsunterlagen".
             "wir haben ihre bewerbungsdaten erhalten",
             "ubersendung ihrer bewerbungsunterlagen",
+            # rexx (Hamburg Port Authority): "Du hast deine Daten erfolgreich hochgeladen".
+            "daten erfolgreich hochgeladen",
+            "deine daten erfolgreich",
             # join.com in German: "Bewerbung gesendet / Du hast dich bei <Firma>
             # beworben." Three submitted applications on 2026-09-13 scored 65
             # on the /apply/success URL alone, were stored LOCAL_UNCONFIRMED
