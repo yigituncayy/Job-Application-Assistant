@@ -14,7 +14,10 @@ from .country_names import turkiye_js
 from .account_registry import AccountRegistry
 from .credential_vault import CredentialVault
 from .email_code import fetch_verification_code, fetch_verification_link, remember_opened
-from .dom_utils import find_clickable, has_security_challenge, page_text, safe_click
+from .dom_utils import (
+    _active_captcha_dom, _captcha_solution_present, find_clickable, has_security_challenge,
+    page_text, safe_click,
+)
 from .probe import control_census, deep_script
 from .exceptions import ManualCheckpoint
 from .utils import find_option, normalize_text
@@ -240,6 +243,26 @@ class AccountFlowManager:
         # SCR (Danish): "Ugyldigt logonforsøg." -- no account yet.
         "ugyldigt logonforsog", "ugyldigt logonforsøg", "forkert adgangskode",
     )
+
+    #: The SHAPE of a rejected sign-in, in any wording: a failure word near a
+    #: credential word. A phrase list never ends -- SuccessFactors said
+    #: "Invalid email address or password", no listed phrase matched, and the
+    #: failed login was recorded as login_ok.
+    AUTH_FAILURE_RX = re.compile(
+        r"\b(?:invalid|incorrect|wrong|unknown|not recogni[sz]ed|did not match|does not match"
+        r"|ungultig\w*|ungültig\w*|falsch\w*|invalide|incorrecte?s?|erron[eé]\w*|incorrect[oa]s?"
+        r"|non valid[eio]|errat[eoai]|ongeldig\w*|onjuist\w*|nieprawidłow\w*|hatal[ıi]|yanl[ıi][sş])"
+        r"\W+(?:\w+\W+){0,5}?(?:password|passwort|kennwort|mot de passe|contrase[nñ]a|senha|wachtwoord"
+        r"|hasło|haslo|şifre|sifre|parola|credentials|anmeldedaten|zugangsdaten)\b"
+        r"|\b(?:password|passwort|credentials|login|log in|sign in)\W+(?:\w+\W+){0,2}?"
+        r"(?:invalid|incorrect|wrong|failed|ungültig|falsch)\b",
+        re.I,
+    )
+
+    def _auth_failed(self, text: str | None = None) -> bool:
+        text = self._text() if text is None else text
+        return any(marker in text for marker in self.AUTH_FAILURE_MARKERS) or bool(
+            self.AUTH_FAILURE_RX.search(text))
 
     ACCOUNT_EXISTS_MARKERS = (
         "account already exists", "already registered", "already have an account",
@@ -1060,7 +1083,9 @@ class AccountFlowManager:
                   const visible=el=>{if(!el)return false;const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
                   const legal=/(privacy|terms|data processing|personal data|consent|privacy statement|datenschutz|nutzungsbedingungen|creat\w*\s+(?:an?\s+|this\s+|my\s+)?account)/;  // Workday createAccountCheckbox: "I agree to creat(e|ing) this account"
                   const strongLegal=/(i\s+(?:have\s+)?(?:read|agree|accept|consent)|i\s+confirm|privacy statement|privacy policy|terms of use|terms and conditions)/;
-                  const marketing=/(notification|job posting notification|newsletter|marketing|promotional|job alerts|email updates|sms)/;
+                  // E.S. Fox (SuccessFactors) "Hear more about career opportunities"
+                  // (fbclc_campaignEmailEnabled) came ticked and stayed ticked.
+                  const marketing=/(notification|job posting notification|newsletter|marketing|promotional|job alerts|email updates|sms|hear (?:more )?(?:about|from)|keep me (?:informed|updated|posted)|stay (?:informed|in touch|up to date)|subscribe|campaign|news and|latest news)/;
                   const future=/(future job|future role|other suitable role|other suitable position|talent pool|talent community|contacted regarding other)/;
                   const stateOf=el=>!!(el?.checked||el?.getAttribute?.('aria-checked')==='true'||['checked','on','true','selected'].includes(norm(el?.getAttribute?.('data-state')||'')));
                   const textFor=el=>{
@@ -1090,6 +1115,7 @@ class AccountFlowManager:
                     const required=!!box.required||box.getAttribute?.('aria-required')==='true'||/\*/.test(text)||strongLegal.test(text)||/\b(agree|consent|accept|einverstanden|zustimm|akkoord|acepto)\w*/.test(text);  // Workday: "I hereby provide my consent and agree to proceeding..."
                     let want=null;
                     if(marketing.test(text)&&!future.test(text)) want=false;
+                    if(want===null&&!box.required&&/campaign|marketing|newsletter|opt.?in|promo/i.test(`${box.id||''} ${box.name||''}`)) want=false;
                     if(future.test(text)) want=true;
                     if(required&&legal.test(text)&&!(want===false&&!box.required)) want=true;  // a newsletter that mentions personal data is still a newsletter
                     // A bare "I Agree" names its consent in its own id (Workday
@@ -2044,7 +2070,15 @@ class AccountFlowManager:
                 click_and_wait(create_button, "create account")
             else:
                 safe_click(create_button, timeout=5_000)
-            if self._wait_for_registration_form(9.0):
+            if self._wait_for_registration_form(4.0):
+                return True
+            # A LINK'S ADDRESS IS ITS DESTINATION. SuccessFactors (E.S. Fox,
+            # Deloitte) swallows every click after a failed sign-in: the
+            # "Create an account" anchor was pressed, no navigation, no
+            # dialog, for 9 s -- twice -- and the job stopped with
+            # account_create_action_not_found. Opening its href is the same
+            # way in.
+            if self._follow_link_target(create_button) and self._wait_for_registration_form(8.0):
                 return True
             if self._advance_email_step(str(credentials.get("email") or "")):
                 if self._wait_for_registration_form(5.0):
@@ -2065,16 +2099,38 @@ class AccountFlowManager:
                 if not link.is_visible():
                     continue
                 print("      -> hesap oluşturma: kayıt adresine giden bağlantı açılıyor")
-                if click_and_wait is not None:
-                    click_and_wait(link, "create account (href)")
-                else:
-                    safe_click(link, timeout=5_000)
+                if not self._follow_link_target(link):
+                    if click_and_wait is not None:
+                        click_and_wait(link, "create account (href)")
+                    else:
+                        safe_click(link, timeout=5_000)
                 if self._wait_for_registration_form(6.0):
                     return True
                 break
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "account._open_registration_form.href")
         return self._registration_form_visible()
+
+    def _follow_link_target(self, locator) -> bool:
+        """Open the page an anchor names, without clicking it. False if none."""
+        try:
+            href = str(locator.evaluate(
+                "el => { const a = el.closest('a[href]'); return a ? a.href : ''; }"
+            ) or "")
+        except Exception:  # noqa: BLE001 - detached: nothing to follow
+            return False
+        if not href.casefold().startswith(("http://", "https://")):
+            return False
+        current = str(self.page.url or "").split("#", 1)[0]
+        if href.split("#", 1)[0] == current:
+            return False
+        try:
+            self.page.goto(href, wait_until="domcontentloaded", timeout=30_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "account._follow_link_target")
+            return False
+        obs.event("account.link_followed", url=href[:200])
+        return True
 
     def _continue_with_email(self, credentials: dict[str, str]) -> bool:
         """STEP 1 on a passwordless wall: try to log in with the stored account.
@@ -2093,12 +2149,12 @@ class AccountFlowManager:
         for _ in range(12):
             if self._login_form_visible() or self._registration_form_visible():
                 break
-            if any(marker in self._text() for marker in self.AUTH_FAILURE_MARKERS):
+            if self._auth_failed():
                 break
             self.page.wait_for_timeout(500)
         if self._login_form_visible():
             return self._login_with_stored(credentials)
-        if any(marker in self._text() for marker in self.AUTH_FAILURE_MARKERS):
+        if self._auth_failed():
             print("      -> bu e-posta ile hesap yok; hesap oluşturmaya geçiliyor")
             return False
         # A registration step is handled by the caller's fill/submit loop.
@@ -2136,14 +2192,26 @@ class AccountFlowManager:
             try:
                 if str(self.page.url or "") != before_url or not self._login_form_visible():
                     break
-                if any(marker in self._text() for marker in self.AUTH_FAILURE_MARKERS):
+                if self._auth_failed():
                     break
             except Exception as _obs_exc:  # noqa: BLE001 - mid-navigation
                 obs.swallowed(_obs_exc, "_login_with_stored.wait")
                 break
 
+        if str(self.page.url or "") != before_url:
+            # The new page is not read before it exists: E.S. Fox's failed
+            # sign-in navigated, the half-loaded page had no login form, and
+            # "login_ok" was recorded over "Invalid email address or password".
+            try:
+                self.page.wait_for_load_state("domcontentloaded", timeout=8_000)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_login_with_stored.settle")
+            for _ in range(6):
+                self.page.wait_for_timeout(500)
+                if self._login_form_visible() or self._auth_failed():
+                    break
         post = self._text()
-        if any(marker in post for marker in self.AUTH_FAILURE_MARKERS):
+        if self._auth_failed(post):
             print("      -> kayıtlı parola bu sitede geçmedi; hesap oluşturmaya geçiliyor")
             return False
         # A password box still on screen is a login that did not happen.
@@ -2359,6 +2427,7 @@ class AccountFlowManager:
         return self._registration_form_visible()
 
     def handle_if_needed(self, click_and_wait: Callable | None = None) -> bool:
+        self.registry.observe(str(self.page.url or ""))
         if not self._looks_like_account_gate():
             return False
 
@@ -2531,6 +2600,17 @@ class AccountFlowManager:
                     recoverable=True,
                 )
 
+            # A BOT CHECK ON THE ACCOUNT FORM IS THE PERSON'S. E.S. Fox's
+            # SuccessFactors registration carries reCAPTCHA: Create Account was
+            # pressed three times into "Please confirm that you are not a
+            # robot" and the job ended as a validation failure.
+            if _active_captcha_dom(self.page) and not _captcha_solution_present(self.page):
+                obs.event("account.registration_captcha", url=str(self.page.url)[:200])
+                raise ManualCheckpoint(
+                    "Hesap kayıt formunda CAPTCHA var; form dolu, CAPTCHA + Create Account sende.",
+                    code="account_captcha",
+                    recoverable=False,
+                )
             # The mail that finishes this account is sent by THIS click, so the
             # mailbox is only ever read for something newer than it.
             created_at = self._account_created_at = time.time()

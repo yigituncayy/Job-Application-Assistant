@@ -20,7 +20,14 @@ from urllib.parse import parse_qs, urlsplit
 from ... import obs
 
 #: Query parameters that name the tenant on a shared host.
-_TENANT_PARAMS = ("company", "tenant", "companyid", "site")
+_TENANT_PARAMS = ("company", "tenant", "companyid", "site", "cid")
+
+#: Shared hosts that name the tenant in the PATH: UltiPro
+#: (/MNP5000MNPL/JobBoard/...), Dayforce (/en-US/westerkirk/...), Workday's
+#: myworkdaysite (/recruiting/magna/...). Each tenant has its own accounts;
+#: keyed by host alone, MNP's account made Germain's portal "known".
+_PATH_TENANT_HOSTS = ("ultipro.", "dayforcehcm.com", "myworkdaysite.com")
+_PATH_NOISE = {"recruiting", "jobs", "careers", "career", "candidate", "en", "fr", "de"}
 
 
 def site_key(url: str) -> str:
@@ -33,12 +40,35 @@ def site_key(url: str) -> str:
         values = query.get(name)
         if values and str(values[0]).strip():
             return f"{host}?{name}={str(values[0]).strip().casefold()}"
+    if any(mark in host for mark in _PATH_TENANT_HOSTS):
+        for segment in parts.path.split("/"):
+            seg = segment.strip().casefold()
+            if not seg or seg in _PATH_NOISE or (len(seg) == 5 and seg[2] == "-"):
+                continue
+            return f"{host}?path={seg}"
     return host
 
 
 class AccountRegistry:
     def __init__(self, db_path: str | Path) -> None:
         self.path = Path(db_path)
+        #: host -> the tenant key last seen on it. SuccessFactors names the
+        #: tenant on the careers page and drops it on the sign-in page
+        #: (career?_s.crb=...): recorded there, E.S. Fox's account became
+        #: "career17.sapsf.com login_ok" for every employer on that host.
+        self._tenant_of: dict[str, str] = {}
+
+    def _key(self, url: str) -> str:
+        key = site_key(url)
+        host = key.split("?", 1)[0]
+        if "?" in key:
+            self._tenant_of[host] = key
+            return key
+        return self._tenant_of.get(host, key)
+
+    def observe(self, url: str) -> None:
+        """Remember the tenant a page names, for its tenant-less next page."""
+        self._key(url)
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.path), timeout=5)
@@ -50,7 +80,7 @@ class AccountRegistry:
         return conn
 
     def record(self, url: str, email: str, status: str) -> None:
-        key = site_key(url)
+        key = self._key(url)
         if not key:
             return
         now = time.time()
@@ -68,7 +98,7 @@ class AccountRegistry:
 
     def known(self, url: str) -> str:
         """The recorded status for this portal, or ""."""
-        key = site_key(url)
+        key = self._key(url)
         if not key:
             return ""
         try:
