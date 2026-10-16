@@ -9,7 +9,7 @@ from ..probe.vendor_frames import app_frames
 
 from .... import obs
 from ..models import DetectedField
-from ..utils import normalize_text
+from ..utils import find_option, normalize_text
 import re
 from .common import (
     Scope,
@@ -182,6 +182,27 @@ class ValidationMixin(FormEngineConstants):
                         continue
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "application_coverage_issues.dependency")
+            # AN OPTIONAL PLACE THE LIST DOES NOT OFFER IS LEFT BLANK. UltiPro
+            # (Germain) asks an optional "Country" from eight North American
+            # rows; there is no Türkiye to pick, nothing true to choose, and
+            # the gate blocked Submit waiting for an AI pass that could only
+            # invent one.
+            if not field.required and not has_error and field.kind in {"select", "combobox"} and field.options:
+                rows = [normalize_text(str(o)) for o in field.options]
+                own_country = any(r.startswith(("tur", "tür", "tyr")) for r in rows)
+                country_box = bool(re.fullmatch(
+                    r"(country|country of residence|country/region|country or region|nationality|citizenship)\s*\*?",
+                    normalize_text(str(field.label or "")),
+                ))
+                missing = False
+                if country_box:
+                    missing = not own_country
+                elif self._semantic_profile_kind(field) in {"state", "city"}:
+                    wanted = str(self._deterministic_profile_answer(field) or "").strip()
+                    missing = bool(wanted) and not own_country and not find_option(wanted, list(field.options))
+                if missing:
+                    unresolved_ops.discard(op_key)
+                    continue
             unresolved_question = (
                 op_key in unresolved_ops
                 or (

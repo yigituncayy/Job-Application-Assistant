@@ -154,6 +154,12 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         obs.event("submit_gate.lazy_region", label=str(label)[:80])
         return restart("gönderimden önce geç yüklenen form bölgesi yüklendi; adım yeniden okunuyor")
     if submit_like:
+        # The final gate reads a page that has stopped changing. UltiPro
+        # (Germain) drew Submit before its question block: read at once the
+        # gate found no blank and five required questions went out empty.
+        from .hydration import _settle_after_upload
+
+        _settle_after_upload(adapter, budget_s=3.0, interval_ms=300)
         last_dom_issues = adapter.form.hard_required_dom_issues()
         last_dom_issues.extend(adapter.form.application_coverage_issues())
         last_dom_issues = list(dict.fromkeys(x for x in last_dom_issues if x))

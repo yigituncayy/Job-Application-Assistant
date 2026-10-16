@@ -1063,6 +1063,19 @@ class RepeatableSectionMixin(FormEngineConstants):
             body = normalize_text(self.page.locator("body").inner_text(timeout=1200))
         except Exception:
             body = ""
+        # A row being edited names its employer/school in input.value, which
+        # innerText leaves out: UltiPro's School Name held "Anadolu
+        # University", the page "had no school", and "Add Education" was
+        # pressed on every pass (a blank "Other" row above the real one).
+        try:
+            body += " " + normalize_text(str(self.page.evaluate(
+                "() => [...document.querySelectorAll('input:not([type=hidden]):not([type=password]),textarea,select')]"
+                ".filter(e => e.getClientRects().length)"
+                ".map(e => e.tagName === 'SELECT' ? (e.selectedOptions[0] ? e.selectedOptions[0].text : '') : (e.value || ''))"
+                ".join(' ')"
+            ) or ""))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "handle_structured_history.values")
         # A SUMMARY HUB IS FILLED SECTION BY SECTION. CoreHR (Maynooth) shows
         # every part of the application read-only with "View/Change Details
         # for <section>" links; the hub itself has only Apply, and Apply was
@@ -1231,6 +1244,7 @@ class RepeatableSectionMixin(FormEngineConstants):
                     btn = loc.nth(i)
                     if btn.is_visible() and btn.is_enabled():
                         btn.click()
+                        print(f"      [COLLECTION] {reveal_key}: bölüm boş göründü, satır açıldı")
                         reveals[reveal_key] = int(reveals.get(reveal_key, 0) or 0) + 1
                         self.page.wait_for_timeout(450)
                         return True
@@ -1297,7 +1311,24 @@ class RepeatableSectionMixin(FormEngineConstants):
                 section_text = ""
             if section_text:
                 in_section = all(name and name in section_text for name in known_schools)
-                skip_education = in_section or self._repeat_rows_shown("education") >= len(education_rows)
+                # A school box that belongs to an education ROW and already
+                # names the school is that row (UltiPro: the section header
+                # held "Education +" only, the filled row sat below it, and a
+                # blank "Other" row was added above Anadolu).
+                try:
+                    row_schools = sum(
+                        1 for item in self.extract_fields()
+                        if str(item.value or "").strip()
+                        and normalize_text(str(item.value)) in known_schools
+                        and self._editor_kind(item) == "education"
+                    )
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "handle_structured_history.row_schools")
+                    row_schools = 0
+                skip_education = (
+                    in_section or row_schools >= len(education_rows)
+                    or self._repeat_rows_shown("education") >= len(education_rows)
+                )
             else:
                 skip_education = (
                     known_schools and all(name and (name in body or name in typed_values) for name in known_schools)
