@@ -564,7 +564,8 @@ def _rating_ladder(engine: FormEngine, field: DetectedField) -> tuple[str, str] 
 
 #: "Did you answer without AI?" -- a statement about how the answers were made.
 _AI_ATTESTATION_RX = re.compile(
-    r"without (?:the )?(?:use of |using )?(?:any )?(?:ai|a\.i\.|chatgpt|generative|gpt)\b"
+    # Husky: "...reflects my own work ... without the use of Artificial Intelligence (AI)".
+    r"without (?:the )?(?:use of |using )?(?:any )?(?:ai|a\.i\.|artificial intelligence|chatgpt|generative|gpt)\b"
     r"|(?:not|never) (?:use[ds]?|using) (?:any )?(?:ai|chatgpt|generative ai|gpt)\b"
     r"|ai[- ]generated (?:responses?|answers?|content)"
     r"|(?:yourself|your own words).{0,60}\b(?:ai|chatgpt)\b",

@@ -195,7 +195,8 @@ def _consent_intent(text: str) -> str:
         "certify that the information", "information provided is true",
         "information i have provided is", "false statement", "falsification",
         "wahrheitsgemass", "wahrheitsgemaess", "naar waarheid",
-    )):
+    )) and not re.search(r"\b(?:ai|artificial intelligence|chatgpt|gpt|generative)\b", text):
+        # A statement about AI use is the applicant's own (answer_selection).
         return "APPLICATION_PRIVACY_CONSENT"
     return ""
 
