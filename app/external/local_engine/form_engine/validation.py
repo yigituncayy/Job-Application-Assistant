@@ -119,8 +119,26 @@ class ValidationMixin(FormEngineConstants):
                             )
             has_error = bool(str(field.error or "").strip()) or not field.valid
             if not answered and (field.required or has_error):
+                if self._inactive_followup(field, fields):
+                    continue
                 unresolved.append(field)
         return unresolved
+
+    def _inactive_followup(self, field, fields) -> bool:
+        """A follow-up whose condition is off is not a question, starred or not.
+
+        Shopware's required "Wenn Ja" sits under a permit question answered
+        "Nein"; the filler skipped it as inactive and this audit then held
+        Submit for it, twice, until the job was left. Only a rendered error
+        message overrules the dependency.
+        """
+        if str(field.error or "").strip():
+            return False
+        try:
+            return self._agent_dependency_state(fields, field)[0] == "inactive"
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_inactive_followup")
+            return False
 
     @staticmethod
     def _split_radio_half_answered(field, fields) -> bool:
@@ -198,13 +216,9 @@ class ValidationMixin(FormEngineConstants):
             # A FOLLOW-UP WHOSE CONDITION IS OFF IS NOT A QUESTION. Rippling's
             # 'If "Czech" is selected ...' under "English" was skipped by the
             # filler and then blocked Submit here as unanswered.
-            if not field.required and not str(field.error or "").strip():
-                try:
-                    if self._agent_dependency_state(fields, field)[0] == "inactive":
-                        unresolved_ops.discard(op_key)
-                        continue
-                except Exception as _obs_exc:  # noqa: BLE001
-                    obs.swallowed(_obs_exc, "application_coverage_issues.dependency")
+            if self._inactive_followup(field, fields):
+                unresolved_ops.discard(op_key)
+                continue
             # AN OPTIONAL PLACE THE LIST DOES NOT OFFER IS LEFT BLANK. UltiPro
             # (Germain) asks an optional "Country" from eight North American
             # rows; there is no Türkiye to pick, nothing true to choose, and
