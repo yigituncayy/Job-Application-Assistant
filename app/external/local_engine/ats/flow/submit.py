@@ -382,6 +382,9 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                     "success_reasons": evidence.reasons,
                 },
             )
+        verified = _complete_by_email_link(adapter, submit_before)
+        if verified is not None:
+            return verified
         # A final-submit click that leads to a closed confirmation popup
         # or a convincing state transition should not leave the whole
         # job hanging forever.  Preserve lower confidence in metadata.
@@ -453,6 +456,54 @@ _BUSY_JS = r"""el => {
     || el.querySelector('[class*="spinner" i],[class*="loading" i],[role="progressbar"],svg animate,svg animateTransform')
     || (t && !/[\p{L}\p{N}]/u.test(t)));
 }"""
+
+
+_VERIFY_TO_COMPLETE_RX = re.compile(
+    r"(verify|confirm|verifica|confirma|best[a\u00e4]tige|v[e\u00e9]rifie|bevestig|potwierd)\w*"
+    r"[^.]{0,60}(e-?mail|correo|mail|adresse|address)"
+    r"|(click|haz clic|klicke?|cliquez|klik)[^.]{0,80}(link|enlace|lien)[^.]{0,80}"
+    r"(complete|completar|abschlie|finalis|compl[e\u00e9]ter|afronden|voltooi)",
+    re.I,
+)
+
+
+def _complete_by_email_link(adapter: Any, submit_before: Any) -> SubmissionResult | None:
+    """A sent form that waits for its e-mail link is finished from the inbox.
+
+    Teamtailor (SCI Serviclients) answered "Enviar solicitud" with "Verifica
+    tu correo electronico ... haz clic en el enlace ... para completar tu
+    solicitud"; the run stored UNCONFIRMED and the application was never
+    completed. The mailbox reader that opens account links opens this one.
+    """
+    try:
+        text = str(adapter.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 4000)") or "")
+    except Exception:  # noqa: BLE001
+        return None
+    if not _VERIFY_TO_COMPLETE_RX.search(text):
+        return None
+    flow = getattr(adapter, "account_flow", None)
+    if flow is None:
+        return None
+    print("      [MAILBOX] gönderim e-posta bağlantısıyla tamamlanıyor; gelen kutusu okunuyor")
+    obs.event("apply.verify_by_email", url=str(getattr(adapter.page, "url", ""))[:200])
+    try:
+        opened = bool(flow.resolve_email_verification(timeout_seconds=120))
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "submit._complete_by_email_link")
+        opened = False
+    if not opened:
+        return SubmissionResult(
+            "UNCONFIRMED",
+            "Gönderildi; e-posta doğrulama bağlantısı gelmedi (gelen kutusunda tıklanmalı).",
+            metadata={"success_reasons": ["awaiting_email_verification"]},
+        )
+    evidence = adapter.wait_for_submission_outcome(submit_before, timeout_seconds=12.0)
+    return SubmissionResult(
+        "SUBMITTED",
+        "Başvuru gönderildi ve e-posta bağlantısıyla tamamlandı.",
+        confirmation=getattr(evidence, "confirmation", None),
+        metadata={"success_reasons": ["email_link_opened", *list(getattr(evidence, "reasons", []) or [])]},
+    )
 
 
 def _captcha_widget_on_page(page) -> bool:
