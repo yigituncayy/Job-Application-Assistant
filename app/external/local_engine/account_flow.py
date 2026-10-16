@@ -2600,6 +2600,14 @@ class AccountFlowManager:
             obs.swallowed(exc, "pick_google_account")
             return False
         print("      [ACCOUNT] Google hesap seçicisinde başvuranın hesabı seçildi")
+        # The browser's Google session has expired: Google wants the account
+        # password, which is never typed here. Say so once instead of
+        # "filling" the sign-in page (it ticked "Show password").
+        if "/challenge/" in str(self.page.url or ""):
+            raise ManualCheckpoint(
+                "Google oturumu parola istiyor; tarayıcıda Google hesabına bir kez giriş yapılmalı.",
+                code="sso_password_required", recoverable=False,
+            )
         return True
 
     def sign_in_if_known(self) -> bool:
