@@ -151,8 +151,8 @@ class PageAgentMixin:
     #: routes tried per step (a timeout chain of 20 s routes is time AND
     #: quota). A step costs ~2-3k input tokens.
     PAGE_AGENT_JOB_CALLS = 8
-    PAGE_AGENT_RUN_CALLS = 60
-    PAGE_AGENT_ROUTES_PER_STEP = 3
+    PAGE_AGENT_RUN_CALLS = 400
+    PAGE_AGENT_ROUTES_PER_STEP = 5
 
     def run_page_agent(
         self,

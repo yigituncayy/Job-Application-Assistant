@@ -828,7 +828,7 @@ class OpenAICompatibleProvider:
             return result
         except BaseException as exc:
             outcome = type(exc).__name__
-            if isinstance(exc, ProviderInvalidResponse):
+            if isinstance(exc, (ProviderInvalidResponse, ProviderTimeout)):
                 from .session_health import note_route_outcome
                 note_route_outcome(self.config, ok=False)
             raise
