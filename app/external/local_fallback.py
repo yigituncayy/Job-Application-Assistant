@@ -3241,6 +3241,26 @@ class LocalFallbackProcessor:
                         # renders "We are no longer accepting applications for
                         # this position." after the landing check had read an
                         # empty shell; the run looked for Apply twice.
+                        # THE ADVERT SAYS IT IS DONE. Service Global (Iron
+                        # Systems) signed in with the mailed code and showed
+                        # the job with "✓APPLIED" where Apply had been; the
+                        # run looked for a registration form.
+                        try:
+                            applied_badge = bool(page.evaluate(r"""() => {
+                              const said = e => String(e.innerText || e.value || '').replace(/[\s✓✔]+/g, ' ').trim();
+                              const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+                              const els = [...document.querySelectorAll('button,a,[role=button],span,div,input[type=button],input[type=submit]')].filter(shown);
+                              const done = els.some(e => /^(applied|already applied|application submitted|you(?:'ve| have) applied)$/i.test(said(e)) && e.children.length <= 2);
+                              const apply = els.some(e => (e.matches('button,a,[role=button],input') && /^(apply|apply now|apply for this job)$/i.test(said(e))));
+                              return done && !apply;
+                            }"""))
+                        except Exception:  # noqa: BLE001
+                            applied_badge = False
+                        if applied_badge:
+                            self.tracking_db.set_status(job_id, "ALREADY_APPLIED", "site: job shows Applied")
+                            obs.event("job.already_applied", url=str(page.url)[:200], stage="entry_failure")
+                            print("      ! Site bu ilana zaten başvurulmuş diyor (Applied); ilan geçiliyor.")
+                            return False
                         closed_late = self._landing_reports_closed_posting(page)
                         if closed_late:
                             self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"posting closed: {closed_late[:120]}")
