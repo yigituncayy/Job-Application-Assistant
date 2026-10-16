@@ -127,6 +127,13 @@ _LIVES_RX = re.compile(
     r"(?:live|reside|am based|woon|wohne|habite|reside|vivo|moro|abito)\s+(?:in|en|em|a|au|im)\b"
 )
 
+#: "Where are you currently located?" asks for a place, not a yes/no on one
+#: (OpenAI/Ashby: read as residence, no country, the location box went to a human).
+_WHERE_RX = re.compile(
+    r"^\W*(?:where|in which|which (?:country|city|location)|what (?:country|city|location)"
+    r"|wo |ou |o\u00f9 |donde|d\u00f3nde|onde|dove|nerede)\b"
+)
+
 #: Needing the permit rather than holding it.
 _NEED_RX = re.compile(
     r"\b(?:require\w*|requiring|need|needs|needed|necessary|necessit\w*|obtain"
@@ -321,7 +328,7 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     if _CITIZEN_RX.search(probe) and not _WILLINGNESS_RX.search(probe):
         return LegalClaim(CITIZENSHIP, country, _CITIZEN_RX.search(probe).group(0), question)
     lives = _LIVES_RX.search(probe)
-    if lives and not _WILLINGNESS_RX.search(probe):
+    if lives and not _WILLINGNESS_RX.search(probe) and not (_WHERE_RX.search(probe) and not country):
         return LegalClaim(CURRENT_RESIDENCE, country, lives.group(0)[:120], question)
     return None
 

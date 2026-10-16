@@ -583,6 +583,11 @@ def _classify_intent(
     # "Please choose one of the options below:" is 37 characters of furniture,
     # not an explicit label: it says nothing that could be borrowed FROM, and
     # the guard was keeping the UKG disability dropdown at UNKNOWN.
+    # "Where are you currently located?" is a place to type, not a yes/no on
+    # one; at 32 characters it never reached the location rules below and the
+    # Ashby search box went to a human (OpenAI).
+    if re.match(r"^\W*where (?:are you|do you)\b[^?]{0,30}\b(?:located|based|live|living|reside|residing)\b", own):
+        return "CURRENT_LOCATION"
     if len(own) >= 24 and not label_is_chooser_furniture:
         if _is_read_acknowledgement(own):
             return "APPLICATION_PRIVACY_CONSENT"
