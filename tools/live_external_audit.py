@@ -88,6 +88,11 @@ def main() -> None:
     with sync_playwright() as pw:
         browser = pw.chromium.connect_over_cdp(args.endpoint, timeout=10000)
         context = browser.contexts[0]
+        # The engine's own guard: an unasked file chooser never reaches Windows.
+        from app.browser import _guard_file_chooser
+        context.on("page", _guard_file_chooser)
+        for open_page in context.pages:
+            _guard_file_chooser(open_page)
         page = context.new_page()
         page.bring_to_front()
         print(f"[LIVE-START] {args.job_id}", flush=True)

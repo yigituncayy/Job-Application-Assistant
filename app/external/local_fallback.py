@@ -2768,6 +2768,9 @@ class LocalFallbackProcessor:
             # not free: it costs a pass and it is exactly what triggers the
             # widget side effects the answer guard then has to repair.
             carried_receipts: dict[str, str] = {}
+            # Answers the page agent wrote: locked against the engine's own
+            # answer for the rest of this job, across adapter rebuilds.
+            carried_locks: dict[str, str] = {}
             carried_form_started = False
             carried_submission_attempted = False
             while True:
@@ -2777,6 +2780,12 @@ class LocalFallbackProcessor:
                 adapter = build_adapter(page, job, memory_db, profile, app_config, self.debug)
                 adapter._application_form_started = carried_form_started
                 adapter._submission_attempted = carried_submission_attempted
+                if carried_locks:
+                    try:
+                        adapter.form._manual_locked_operations.update(carried_locks)
+                        adapter.form._completed_operations.update(carried_locks)
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "carry_locks")
                 if carried_receipts:
                     try:
                         adapter.form._completed_operations.update(carried_receipts)
@@ -2886,6 +2895,9 @@ class LocalFallbackProcessor:
                         try:
                             carried_receipts.update(
                                 dict(adapter.form._completed_operations or {})
+                            )
+                            carried_locks.update(
+                                dict(getattr(adapter.form, "_manual_locked_operations", {}) or {})
                             )
                         except Exception as _obs_exc:  # noqa: BLE001
                             obs.swallowed(_obs_exc, "save_receipts")
