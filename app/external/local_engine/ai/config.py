@@ -542,6 +542,15 @@ def _inject_independent_routes(config: "AIConfig") -> None:
         ).strip()
         if not model_id:
             continue
+        # OPENROUTER NEVER SPENDS THE BALANCE. The credit is there only to lift
+        # the free pool's daily limit (user, 2026-10-16); a paid model id here
+        # -- an env override, a typo -- would bill it. Free ids end ":free".
+        fallbacks = _env_models(f"{route.env_prefix}_FALLBACK_MODELS", route.fallback_models)
+        if route.role == "openrouter":
+            fallbacks = tuple(m for m in fallbacks if m.endswith(":free"))
+            if not model_id.endswith(":free"):
+                print(f"[AI] OpenRouter modeli ücretsiz değil ({model_id}); rota kapalı, bakiye harcanmaz.")
+                continue
         base_url = str(
             os.environ.get(f"{route.env_prefix}_BASE_URL") or route.base_url
         ).strip().rstrip("/")
@@ -571,7 +580,7 @@ def _inject_independent_routes(config: "AIConfig") -> None:
                 timeout_seconds=route.timeout_seconds,
                 connect_timeout=10.0,
                 read_timeout=route.read_timeout,
-                fallback_models=_env_models(f"{route.env_prefix}_FALLBACK_MODELS", route.fallback_models),
+                fallback_models=fallbacks,
             )
         config.routing[route.role] = route.model_key
 
