@@ -227,6 +227,13 @@ class AccountFlowManager:
         # join.com: "Wir haben Ihnen einen sicheren Anmeldelink gesendet".
         "anmeldelink", "prufen sie ihren posteingang", "check your inbox", "magic link",
         "sign in link", "login link", "we sent you a link", "we ve sent you a link",
+        # Stema (IT): "Tutto fatto! Controlla la tua email! Ti e stato inviato un
+        # link per creare il tuo account"; the wall was left waiting with the
+        # link in the inbox. Teamtailor (ES): "Verifica tu correo electronico".
+        "controlla la tua email", "controlla la tua casella", "ti e stato inviato un link",
+        "verifica tu correo", "revisa tu correo", "te hemos enviado un correo",
+        "consultez votre boite", "verifique seu e mail", "sprawdz swoja skrzynke",
+        "kontrollera din e post", "tjek din e mail",
     )
 
     AUTH_FAILURE_MARKERS = (
