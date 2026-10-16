@@ -126,6 +126,8 @@ SUBMIT_WORDS: tuple[str, ...] = (
     # Italian
     "invia", "invia candidatura", "inviare", "invia la candidatura", "completa",
     "conferma e invia", "termina",
+    # reteinformaticalavoro (ACTION ICT): "Invia ora la tua candidatura".
+    "invia ora la tua candidatura", "invia la tua candidatura", "invia ora",
     # Spanish
     "enviar", "enviar solicitud", "enviar candidatura", "enviar aplicacion",
     "enviar aplicación", "finalizar", "completar",
@@ -222,6 +224,8 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
     "søk på stillingen", "sok pa stillingen",
     # Polish / Czech / Slovak / Hungarian / Romanian
     "aplikuj", "aplikuj teraz", "zaaplikuj", "reagovat", "odpovedet na inzerat",
+    # jobs.cz (RENOMIA): "Mám zájem" / "Poslat CV" open the reply form.
+    "mám zájem", "mam zajem", "poslat cv", "odpovědět", "odpovedet",
     "jelentkezem", "jelentkezes", "jelentkezés", "aplica", "aplica acum",
     # Greek / Bulgarian / Croatian
     "υποβολη αιτησης", "υποβολή αίτησης", "kandidiraj", "prijavi se",
