@@ -3284,7 +3284,7 @@ class LocalFallbackProcessor:
                     # recruiting@enginsoft.com"; the run looked for an Apply
                     # button three times. The job is recorded with its address
                     # and left at once.
-                    if checkpoint_code in {"application_entry_not_found", "account_create_action_not_found"}:
+                    if checkpoint_code in {"application_entry_not_found", "account_create_action_not_found", "action_not_found"}:
                         try:
                             mail_apply = page.evaluate(r"""() => {
                               const t = (document.body && document.body.innerText || '').slice(0, 30000);
@@ -3346,7 +3346,12 @@ class LocalFallbackProcessor:
                               const els = [...document.querySelectorAll('button,a,[role=button],span,div,input[type=button],input[type=submit]')].filter(shown);
                               const done = els.some(e => /^(applied|already applied|application submitted|you(?:'ve| have) applied)$/i.test(said(e)) && e.children.length <= 2);
                               const apply = els.some(e => (e.matches('button,a,[role=button],input') && /^(apply|apply now|apply for this job)$/i.test(said(e))));
-                              return done && !apply;
+                              // THE SITE SAYS SO IN A SENTENCE. Workday: "You applied for this
+                              // job on October 16, 2026." -- LinkedIn lists one requisition under
+                              // several ids, and the second one looked for a Submit that was gone.
+                              const pageSaid = (document.body && document.body.innerText || '').slice(0, 8000);
+                              const sentence = /you applied for this job on|you(?:'ve| have) already applied|already applied for this|application (?:has been )?(?:already )?submitted on|bereits (?:auf diese stelle )?beworben|sie haben sich am .{0,20} beworben|ya (?:te has postulado|has aplicado)|hai gi\u00e0 (?:inviato|presentato) (?:la tua )?candidatura|vous avez d\u00e9j\u00e0 postul\u00e9/i.test(pageSaid);
+                              return (done && !apply) || sentence;
                             }"""))
                         except Exception:  # noqa: BLE001
                             applied_badge = False
