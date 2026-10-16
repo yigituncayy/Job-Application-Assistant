@@ -44,7 +44,7 @@
   const SLOTTED = new WeakSet();
 
   const clean = (value) => String(value == null ? '' : value)
-    .replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
+    .replace(/ /g, ' ').replace(/[\uE000-\uF8FF]/g, ' ').replace(/\s+/g, ' ').trim();
   NS.clean = clean;
 
   /* One copy of a label that says itself twice. Oracle's Next button reads

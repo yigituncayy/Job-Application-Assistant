@@ -1,5 +1,8 @@
 (vocab) => {
-              const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+              // ICON-FONT GLYPHS ARE NOT WORDS. Poolar labels its boxes with
+              // Font Awesome characters (U+F007 user, U+F0E0 envelope): "\uf0e0 Mail"
+              // was no e-mail field and the name boxes had no name at all.
+              const clean = value => String(value || '').replace(/[\uE000-\uF8FF]/g, ' ').replace(/\s+/g, ' ').trim();
               const norm = value => clean(value).toLowerCase();
               // A TYPING BOX NOBODY CAN SEE IS NOT A QUESTION. Workable puts
               // <input name="city" aria-hidden="true" tabindex="-1"> and

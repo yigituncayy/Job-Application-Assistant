@@ -94,6 +94,13 @@ _UPLOAD_RX = re.compile(
     re.I,
 )
 
+_SEND_RX = re.compile(
+    r"\b(submit|send|senden|absenden|abschicken|einreichen|enviar|envoyer|soumettre|inviare|"
+    r"invia|verzenden|versturen|indienen|wy\u015blij|g\u00f6nder|apply now|jetzt bewerben|"
+    r"bewerbung (?:ab)?senden|candidati ora|postuler|finish application|complete application)\b",
+    re.I,
+)
+
 _ACTION_FIELDS = {
     "click": ("element_id",),
     "fill": ("element_id", "value"),
@@ -248,6 +255,14 @@ class PageAgentMixin:
                 break
             # FILES ARE THE ENGINE'S. A click on "Upload" opens the operating
             # system's file dialog, which nothing here can answer (Deel).
+            # THE SEND IS THE ENGINE'S. Poolar's "Upload + Send" and HPA's
+            # "Senden" were pressed by the agent past every submit gate; the
+            # agent answers done and the engine presses it after its checks.
+            if name == "click" and _SEND_RX.search(target.split(" (in:")[0]):
+                history.append({"step": str(step), "did": f"click {target}"[:160],
+                                "result": "refused: submitting is done by the engine; answer done"})
+                previous = None
+                continue
             if name == "click" and _UPLOAD_RX.search(target):
                 history.append({"step": str(step), "did": f"click {target}"[:160],
                                 "result": "refused: uploads are done by the engine, not by clicks"})
