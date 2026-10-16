@@ -24,7 +24,10 @@ class FormEngineConstants:
     _OTHER_OWNER_RX = re.compile(
         r"\b(company|employer|organi[sz]ation|firm|school|university|institution|college|"
         r"reference|referee|supervisor|manager|emergency|recruiter|arbeitgeber|firma|"
-        r"unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren)"
+        r"unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren|"
+        # The person who referred you (RENOMIA, Czech: "pracovni e-mail osoby,
+        # ktera Vas doporucila" got the applicant's own e-mail).
+        r"referr|referred|recommended by|doporu|empfohlen|consigliat|recomend|aanbevolen|polecon|tavsiye)"
     )
 
     #: A number that is not a phone. ``type=tel`` only asks for the numeric
