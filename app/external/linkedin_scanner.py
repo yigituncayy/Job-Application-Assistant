@@ -294,6 +294,21 @@ class ExternalLinkedInScanner:
         lock = getattr(self, "locked_search", None)
         if not lock:
             return False
+        if getattr(self, "_sort_unsupported", False):
+            # THE NEW RESULTS PAGE DROPS sortBy. /jobs/search-results/ served
+            # the locked search without it, the drift guard adopted that, and
+            # every 180 s the same relevance page 1 was re-read: "İşlenen:0"
+            # forever (2026-10-16). The date filter it does keep narrows the
+            # list to what was posted since, which is what the sort was for.
+            if ("f_TPR", "r86400") in lock["pairs"]:
+                return False
+            pairs = [(k, v) for k, v in lock["pairs"] if k != "f_TPR"]
+            pairs.append(("f_TPR", "r86400"))
+            lock["pairs"] = pairs
+            lock["filters"] = self.filter_state(self.locked_url(0))
+            obs.event("linkedin.recent_window", filters=lock["filters"])
+            print("[FİLTRE] LinkedIn sıralamayı kabul etmiyor; tüm sonuçlar görüldü, arama son 24 saatin ilanlarına daraltıldı (f_TPR=r86400).")
+            return True
         pairs = [(k, v) for k, v in lock["pairs"] if k != "sortBy"]
         if ("sortBy", "DD") in lock["pairs"]:
             return False
@@ -353,6 +368,8 @@ class ExternalLinkedInScanner:
             # Adopted, or every card would reload the page again: a loop.
             obs.event("linkedin.filter_drift_unrepaired", level="WARNING", now=after, locked=locked)
             print(f"[FİLTRE] LinkedIn kilitli adresi kendisi değiştirdi; sunduğu hali kabul edildi: {after}")
+            if locked.get("sortBy") and not after.get("sortBy"):
+                self._sort_unsupported = True
             lock["filters"] = after
             lock["pairs"] = [(k, v) for k, v in parse_qsl(urlsplit(self.page.url).query, keep_blank_values=True)
                              if k.casefold() not in self._VOLATILE_SEARCH_KEYS]
