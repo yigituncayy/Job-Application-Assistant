@@ -55,6 +55,9 @@ PAGE_AGENT_SYSTEM_PROMPT = (
     "manual_required.\n"
     "8. Never touch CAPTCHA, login, password or account-creation controls.\n"
     "9. Never click upload / file buttons: documents are uploaded by the engine.\n"
+    "10. If the page is the company's job search / list instead of the "
+    "posting, type the job's title into its keyword box, run the search and "
+    "open the posting whose title matches job.title; then return done.\n"
     "Output ONLY JSON: {\"action\": \"click|fill|select_option|press_key|"
     "scroll|wait|done|manual_required\", \"element_id\": \"\", \"value\": \"\", "
     "\"option_text\": \"\", \"key\": \"\", \"reason\": \"<= 15 words\"}"
@@ -153,6 +156,8 @@ class PageAgentMixin:
         failure_message: str,
         known_facts: dict[str, Any] | None = None,
         max_steps: int = 8,
+        job_title: str = "",
+        company: str = "",
     ) -> PageAgentResult:
         result = PageAgentResult()
         if not getattr(self, "enabled", False):
@@ -202,6 +207,7 @@ class PageAgentMixin:
                     break
             payload = {
                 "goal": "Clear what blocks this application page so the engine can submit it.",
+                "job": {"title": job_title[:120], "company": company[:80]},
                 "engine_stuck_on": f"{trigger}: {failure_message}"[:300],
                 "history": history[-6:],
                 "page": observation.to_payload(),

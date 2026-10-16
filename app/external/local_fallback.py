@@ -1059,6 +1059,8 @@ class LocalFallbackProcessor:
                     trigger=trigger,
                     failure_message=message,
                     known_facts=self._ai_known_facts(),
+                    job_title=str(getattr(job, "title", "") or ""),
+                    company=str(getattr(job, "company", "") or ""),
                 )
                 if agent.progressed:
                     return True
