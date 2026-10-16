@@ -32,7 +32,7 @@ class ExternalRunner:
         try:
             with sync_playwright() as playwright:
                 session=launch_browser(playwright,self.config,self.project_root)
-                page=session.context.pages[-1] if session.context.pages else session.context.new_page()
+                page=self._live_page(session.context)
                 if bool(self.config.get("local_fallback", {}).get("enabled", True)):
                     from .local_fallback import LocalFallbackProcessor
                     processor=LocalFallbackProcessor(
@@ -47,6 +47,10 @@ class ExternalRunner:
                 if source_mode not in {"linkedin_scan", "open_tabs", "ask"}:
                     source_mode = "linkedin_scan"
                 source_mode = self._cli_mode() or self._ask_source_mode()
+                # The tab is chosen AFTER the menu: the operator closes the
+                # blank tabs while it waits, and the one picked at launch was
+                # often among them (TargetClosedError on the first goto).
+                page = self._live_page(session.context)
 
                 if source_mode == "unattended":
                     return self._hand_off_unattended(page, db, bridge, session)
@@ -133,7 +137,7 @@ class ExternalRunner:
                         processor.unattended = guard
                         guard.cancel_event = processor._hot_skip_event
                         guard.cdp_endpoint = session.endpoint.rstrip("/")
-                    page=session.context.pages[-1] if session.context.pages else session.context.new_page()
+                    page=self._live_page(session.context)
                     scanner.reattach(
                         page, processor.process_job if processor is not None else None,
                     )
@@ -153,6 +157,35 @@ class ExternalRunner:
                 bridge.close()
             if session is not None: session.close()
             db.close()
+
+    @staticmethod
+    def _live_page(context):
+        """A tab that is still open, preferring the operator's own page.
+
+        A closed tab can still be listed until the event queue is pumped, so
+        each candidate is asked to answer; a blank/new-tab page is used only
+        when no real page is open, and a new tab only when none is left.
+        """
+        def alive(p) -> bool:
+            try:
+                if p.is_closed():
+                    return False
+                p.evaluate("1")
+                return True
+            except Exception:  # noqa: BLE001 - closed or detached
+                return False
+
+        pages = [p for p in list(context.pages) if alive(p)]
+        blank = lambda p: str(p.url or "").split(":", 1)[0] in {"about", "chrome", "brave", "edge"} or not p.url
+        real = [p for p in pages if not blank(p)]
+        page = (real or pages or [None])[-1]
+        if page is None:
+            page = context.new_page()
+        try:
+            page.bring_to_front()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "runner.live_page.front")
+        return page
 
     def _hand_off_unattended(self, page, db, bridge, session) -> int:
         """Mode 3: the operator sets the search once; a supervised child runs it."""
@@ -194,7 +227,7 @@ class ExternalRunner:
                 if not url:
                     print("[GÖZETİMSİZ] kayıtlı LinkedIn araması yok; çalışma başlatılamıyor.")
                     return 2
-                page = session.context.pages[-1] if session.context.pages else session.context.new_page()
+                page = self._live_page(session.context)
                 scanner = ExternalLinkedInScanner(
                     page, db, None, self.config, self.project_root, local_handler=processor.process_job,
                 )
@@ -232,7 +265,7 @@ class ExternalRunner:
                             guard.captcha_tabs = []
                         else:
                             print(f"\n[GÖZETİMSİZ] tarama hatası ({type(exc).__name__}); arama sayfasına dönülüyor ({recoveries}).")
-                        page = session.context.pages[-1] if session.context.pages else session.context.new_page()
+                        page = self._live_page(session.context)
                         scanner.reattach(page, processor.process_job if processor is not None else None)
                         time.sleep(5)
                 guard.stop_reason = guard.stop_reason or "arama sonuçları bitti"
