@@ -294,6 +294,8 @@ class ExternalLinkedInScanner:
         lock = getattr(self, "locked_search", None)
         if not lock:
             return False
+        if self._rotate_search(lock):
+            return True
         if getattr(self, "_sort_unsupported", False):
             # THE NEW RESULTS PAGE DROPS sortBy. /jobs/search-results/ served
             # the locked search without it, the drift guard adopted that, and
@@ -317,6 +319,50 @@ class ExternalLinkedInScanner:
         lock["filters"] = self.filter_state(self.locked_url(0))
         obs.event("linkedin.sort_newest", filters=lock["filters"])
         print("[FİLTRE] tüm sonuçlar görüldü; arama artık en yeni ilanlar önce sıralanıyor (sortBy=DD).")
+        return True
+
+    #: The roles the applicant's record fits (IT infrastructure, 3 years).
+    #: Overridden by external.search_rotation.keywords in external_config.json.
+    DEFAULT_ROTATION_KEYWORDS = (
+        "system administrator", "network engineer", "IT support", "systems engineer",
+        "infrastructure engineer", "cloud engineer", "devops engineer",
+        "technical support engineer", "IT specialist", "security engineer",
+        "site reliability engineer", "linux administrator", "IT administrator",
+        "help desk", "data center technician", "network administrator",
+        "IT operations", "service desk", "azure engineer", "microsoft 365",
+    )
+
+    def _rotate_search(self, lock: dict) -> bool:
+        """ONE SEARCH RUNS OUT; THE NIGHT DOES NOT.
+
+        LinkedIn shows about a thousand results per search and its new results
+        page drops sortBy, so a finished search re-read the same seen cards
+        every 180 s (2026-10-16, "İşlenen:0" all night). When every result has
+        been seen, the next role keyword runs over the operator's own location
+        and filters, limited to the past week so each pass brings fresh posts.
+        The list cycles: a keyword seen again a few hours later shows that
+        week's new adverts, and the database skips everything handled before.
+        """
+        cfg = dict(dict(self.config.get("external", {}) or {}).get("search_rotation", {}) or {})
+        if cfg.get("enabled") is False:
+            return False
+        words = [str(w).strip() for w in (cfg.get("keywords") or self.DEFAULT_ROTATION_KEYWORDS) if str(w).strip()]
+        if not words:
+            return False
+        window = str(cfg.get("time_window") or "r604800")
+        index = int(getattr(self, "_rotation_index", -1)) + 1
+        self._rotation_index = index
+        keyword = words[index % len(words)]
+        pairs = [(k, v) for k, v in lock["pairs"] if k not in {"keywords", "sortBy", "f_TPR"}]
+        pairs.append(("keywords", keyword))
+        if window:
+            pairs.append(("f_TPR", window))
+        lock["pairs"] = pairs
+        lock["filters"] = self.filter_state(self.locked_url(0))
+        obs.event("linkedin.search_rotated", keyword=keyword, round=index // len(words) + 1,
+                  filters=lock["filters"])
+        print(f"[FİLTRE] arama bitti; sıradaki rol aranıyor: '{keyword}' "
+              f"({index % len(words) + 1}/{len(words)}, tur {index // len(words) + 1}, son 1 hafta)")
         return True
 
     def locked_url(self, start: int = 0) -> str:
