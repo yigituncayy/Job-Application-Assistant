@@ -1,0 +1,301 @@
+"""A page agent that works a stuck page step by step until it can hand back.
+
+The recovery agent made ONE model call per incident and judged it at once: on
+Red Bull it clicked a card's "Bearbeiten", the editor that opened was not yet
+"progress", and the incident ended -- three rounds, three lone clicks, the job
+left as LOOP. Most stuck pages need a short chain instead: open the incomplete
+card, complete what it asks, save it, then let the engine press Submit.
+
+Each step re-reads the live page (warnings with the card they sit under,
+fields with values, buttons with their card), shows the model what every
+earlier step changed, and executes one action through the same ActionExecutor
+every AI action uses -- so final submit, account and security controls stay
+refused. The agent never presses Submit: when nothing else blocks it answers
+``done`` and the deterministic engine resumes on the changed page.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from .... import obs
+from .cascade import DIFFICULT_ROLES, PROFESSIONAL_TEXT_CASCADE_ROLES
+from .executor import ActionExecutor, ExecutionRefused, ExecutorPolicy, parse_action
+from .observer import ObserverLimits, PageObserver, sanitize_known_facts
+from .provider import ProviderError
+from .session_health import rate_limited_for_run
+
+PAGE_AGENT_SYSTEM_PROMPT = (
+    "You operate a browser to finish a job application that the automated "
+    "form engine got stuck on. Each turn you receive the CURRENT page: "
+    "'validation' (the page's own warnings; '[under: X]' names the card or "
+    "question X it belongs to), 'fields' (with current values), 'actions' "
+    "(buttons; 'in' names the card a button sits in), the applicant's known "
+    "facts, and the history of your previous steps with what each changed. "
+    "Return ONE next step.\n"
+    "How to work:\n"
+    "1. Fix what the warnings say, one at a time, starting with the first.\n"
+    "2. A card reported incomplete ('missing information, click Edit') -> "
+    "click the Edit button whose 'in' matches that card; in the editor that "
+    "opens, fill the empty required fields from the known facts, then click "
+    "the editor's Save / Speichern / Übernehmen / OK.\n"
+    "3. A typed value with a suggestion list under it -> click the row that "
+    "matches the value.\n"
+    "4. A length limit -> fill a shorter text with the same meaning.\n"
+    "5. A step whose result says 'nothing changed' must not be repeated; try "
+    "a different control.\n"
+    "6. Never press the application's final submit/send button. When no "
+    "warning you can fix remains, return done: the engine submits.\n"
+    "7. Never invent facts about the applicant. Use known_facts; when a "
+    "required value is not there, pick the closest truthful option or return "
+    "manual_required.\n"
+    "8. Never touch CAPTCHA, login, password or account-creation controls.\n"
+    "Output ONLY JSON: {\"action\": \"click|fill|select_option|press_key|"
+    "scroll|wait|done|manual_required\", \"element_id\": \"\", \"value\": \"\", "
+    "\"option_text\": \"\", \"key\": \"\", \"reason\": \"<= 15 words\"}"
+)
+
+_SCHEMA = {
+    "name": "page_agent_step",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["action", "element_id", "value", "option_text", "key", "reason"],
+        "properties": {
+            "action": {"type": "string", "enum": [
+                "click", "fill", "select_option", "press_key", "scroll",
+                "wait", "done", "manual_required",
+            ]},
+            "element_id": {"type": "string"},
+            "value": {"type": "string"},
+            "option_text": {"type": "string"},
+            "key": {"type": "string"},
+            "reason": {"type": "string"},
+        },
+    },
+}
+
+#: Keys each browser action may carry into parse_action (it rejects others).
+_ACTION_FIELDS = {
+    "click": ("element_id",),
+    "fill": ("element_id", "value"),
+    "select_option": ("element_id", "option_text", "value"),
+    "press_key": ("element_id", "key"),
+    "scroll": ("element_id",),
+    "wait": (),
+}
+
+
+@dataclass(slots=True)
+class PageAgentResult:
+    progressed: bool = False
+    outcome: str = ""
+    steps: list[str] = field(default_factory=list)
+    calls: int = 0
+
+
+def _shape(observation: Any) -> tuple:
+    fp = observation.fingerprint
+    return (fp.url_path, fp.body_hash, fp.field_count, fp.unanswered_required,
+            fp.error_signature, fp.state_signature)
+
+
+def _describe_change(before: Any, after: Any) -> str:
+    """What one step did to the page, in words the model can use."""
+    b, a = before.fingerprint, after.fingerprint
+    parts: list[str] = []
+    if a.url_path != b.url_path:
+        parts.append("page navigated")
+    if a.field_count != b.field_count:
+        parts.append(f"fields {b.field_count}->{a.field_count}")
+    if a.unanswered_required != b.unanswered_required:
+        parts.append(f"unanswered required {b.unanswered_required}->{a.unanswered_required}")
+    if len(after.validation_messages) != len(before.validation_messages) or a.error_signature != b.error_signature:
+        parts.append(f"warnings {len(before.validation_messages)}->{len(after.validation_messages)}")
+    if not parts and (a.body_hash != b.body_hash or a.state_signature != b.state_signature):
+        parts.append("page content changed")
+    return ", ".join(parts) or "nothing changed"
+
+
+class PageAgentMixin:
+    """RecoveryCoordinator's multi-step page agent."""
+
+    #: Model calls one job may spend on page-agent steps, across incidents.
+    PAGE_AGENT_JOB_CALLS = 14
+
+    def run_page_agent(
+        self,
+        page: Any,
+        form: Any,
+        *,
+        job_id: str,
+        ats: str,
+        stage: str,
+        trigger: str,
+        failure_message: str,
+        known_facts: dict[str, Any] | None = None,
+        max_steps: int = 8,
+    ) -> PageAgentResult:
+        result = PageAgentResult()
+        if not getattr(self, "enabled", False):
+            result.outcome = "disabled"
+            return result
+        used = getattr(self, "_page_agent_calls_by_job", None)
+        if not isinstance(used, dict):
+            used = self._page_agent_calls_by_job = {}
+        facts = sanitize_known_facts(dict(known_facts or {}))
+        history: list[dict[str, str]] = []
+        start_shape: tuple | None = None
+        quiet_steps = 0
+        previous = None
+        for step in range(1, max_steps + 1):
+            if used.get(job_id, 0) >= self.PAGE_AGENT_JOB_CALLS:
+                result.outcome = "budget"
+                break
+            try:
+                observer = PageObserver(
+                    page, form=form,
+                    limits=ObserverLimits(
+                        max_input_chars=14_000, max_fields=30, max_actions=30,
+                        max_options=12, max_events=4,
+                    ),
+                )
+                observation = observer.observe(
+                    ats=ats, stage=stage, result_code=trigger,
+                    failure_message=failure_message, profile_facts=facts,
+                    unresolved_only=False,
+                )
+            except Exception as exc:  # noqa: BLE001
+                result.outcome = f"observe_failed:{type(exc).__name__}"
+                break
+            if start_shape is None:
+                start_shape = _shape(observation)
+            if previous is not None and history:
+                history[-1]["result"] = _describe_change(previous, observation)
+                quiet_steps = quiet_steps + 1 if history[-1]["result"] == "nothing changed" else 0
+                if quiet_steps >= 3:
+                    result.outcome = "stalled"
+                    break
+            payload = {
+                "goal": "Clear what blocks this application page so the engine can submit it.",
+                "engine_stuck_on": f"{trigger}: {failure_message}"[:300],
+                "history": history[-6:],
+                "page": observation.to_payload(),
+            }
+            decision = self._page_agent_decide(payload, job_id, used, result)
+            if decision is None:
+                result.outcome = result.outcome or "no_model"
+                break
+            name = str(decision.get("action") or "").strip().casefold()
+            reason = str(decision.get("reason") or "")[:120]
+            target = ""
+            ref = observer.registry.get(str(decision.get("element_id") or ""))
+            if ref is not None:
+                context = ""
+                for item in observation.actions:
+                    if item.element_id == ref.element_id:
+                        context = item.context
+                target = f"{ref.label}" + (f" (in: {context})" if context else "")
+            print(f"      [PAGE-AGENT] adım {step}: {name} {target[:80]!r} — {reason}", flush=True)
+            obs.event("ai.page_agent_step", step=step, action=name, target=target[:120], reason=reason)
+            if name in {"done", "manual_required"}:
+                result.outcome = name
+                break
+            if name not in _ACTION_FIELDS:
+                history.append({"step": str(step), "did": f"invalid action {name}", "result": "refused"})
+                continue
+            raw: dict[str, Any] = {"action": name, "observation_id": observation.observation_id}
+            for key in _ACTION_FIELDS[name]:
+                value = str(decision.get(key) or "")
+                if value:
+                    raw[key] = value
+            if name == "wait":
+                raw["milliseconds"] = 1500
+            did = f"{name} {target}".strip() + (f" = {raw.get('value') or raw.get('option_text')}" if raw.get("value") or raw.get("option_text") else "")
+            executor = ActionExecutor(
+                page, observer.registry, form=form,
+                policy=ExecutorPolicy(
+                    allow_visual_click=False,
+                    allow_final_submit_click=False,
+                    allow_account_sensitive_actions=False,
+                    settle_ms=700,
+                ),
+                viewport=observation.viewport,
+            )
+            try:
+                action = parse_action(raw)
+                execution = executor.execute(action, confidence=0.9)
+            except ExecutionRefused as exc:
+                history.append({"step": str(step), "did": did[:160], "result": f"refused: {exc}"[:160]})
+                previous = None
+                continue
+            if execution.refused or not execution.executed:
+                history.append({"step": str(step), "did": did[:160],
+                                "result": f"refused: {execution.error}"[:160]})
+                previous = None
+                continue
+            result.steps.append(did[:160])
+            history.append({"step": str(step), "did": did[:160], "result": "?"})
+            previous = observation
+            try:
+                page.wait_for_timeout(500)
+            except Exception:  # noqa: BLE001
+                break
+        # Progress is the page itself: anything the steps changed is handed
+        # back for the engine to read from the first step.
+        if start_shape is not None and result.steps:
+            try:
+                final = PageObserver(page, form=form, limits=ObserverLimits(max_input_chars=6_000)).observe(
+                    ats=ats, stage=stage, unresolved_only=False,
+                )
+                result.progressed = _shape(final) != start_shape
+            except Exception:  # noqa: BLE001
+                result.progressed = True
+        obs.event("ai.page_agent_end", outcome=result.outcome, progressed=result.progressed,
+                  steps=len(result.steps), calls=result.calls)
+        print(f"      [PAGE-AGENT] bitti: {result.outcome or 'steps'}; ilerleme={'evet' if result.progressed else 'hayır'} "
+              f"({len(result.steps)} adım, {result.calls} çağrı)", flush=True)
+        return result
+
+    def _page_agent_decide(
+        self, payload: dict[str, Any], job_id: str, used: dict[str, int], result: PageAgentResult,
+    ) -> dict[str, Any] | None:
+        """One step from the strongest route that answers."""
+        factory = self._provider_factory()
+        messages = [
+            {"role": "system", "content": PAGE_AGENT_SYSTEM_PROMPT},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+        ]
+        for role in PROFESSIONAL_TEXT_CASCADE_ROLES:
+            model = self.config.model_for(role)
+            if model is None:
+                continue
+            if self._transport is None and rate_limited_for_run(model):
+                continue
+            began = time.monotonic()
+            try:
+                provider = factory(self.config.routing.get(role, role), model)
+                response = provider.complete(
+                    messages,
+                    difficult=(role in DIFFICULT_ROLES),
+                    json_schema=_SCHEMA if model.response_mode == "strict_json_schema" else None,
+                    max_tokens=500,
+                )
+                used[job_id] = used.get(job_id, 0) + 1
+                result.calls += 1
+                data = response.json()
+                if isinstance(data, dict) and data.get("action"):
+                    return data
+            except ProviderError as exc:
+                self.log(f"[PAGE-AGENT] {role} unavailable: {getattr(exc, 'category', type(exc).__name__)} "
+                         f"({time.monotonic() - began:.1f}s)")
+                continue
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"[PAGE-AGENT] {role} failed: {type(exc).__name__}: {exc}")
+                continue
+        result.outcome = "no_model"
+        return None
