@@ -723,8 +723,17 @@ def _job_is_turkiye(job: dict[str, Any] | None) -> bool:
         if _contains_any(location, non_tr_markers):
             return False
     if not location:
+        # ONLY THE ROLE'S OWN PLACE. With no location, a bare "Istanbul" in
+        # the text read as a Türkiye role -- and the page text can be the form
+        # holding the applicant's own address (Maersk/Workday: "Do you have the
+        # Right to work in the country where the job is located?" -> Yes for
+        # Denmark). The text must place the ROLE there.
         description = _text(str(job.get("description") or "")[:1200])
-        return _contains_any(description, tr_markers)
+        return bool(re.search(
+            r"\b(?:based|located|position|office|role|job|work(?:ing)?|location)\s+(?:is\s+)?(?:in|at)\s+"
+            r"(?:istanbul|ankara|izmir|bursa|kocaeli|gebze|turkiye|turkey)\b",
+            description,
+        ))
     return False
 
 
