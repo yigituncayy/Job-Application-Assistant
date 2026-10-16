@@ -1805,7 +1805,7 @@ class AccountFlowManager:
         re.I,
     )
 
-    def _verify_unverified_account(self) -> bool:
+    def _verify_unverified_account(self, *, force: bool = False) -> bool:
         """A created but unverified account is finished from the inbox.
 
         Workday (Relativity, Accenture, Leonardo, Logicalis, F5) answered the
@@ -1820,7 +1820,9 @@ class AccountFlowManager:
             text = str(self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 6000)") or "")
         except Exception:  # noqa: BLE001
             return False
-        if not self._UNVERIFIED_RX.search(text):
+        # A second creation on the same tenant is itself the sign: Leonardo
+        # (Italian Workday) showed no message by the time the page was read.
+        if not force and not self._UNVERIFIED_RX.search(text):
             return False
         print("      -> hesap doğrulanmamış; doğrulama bağlantısı gelen kutusunda aranıyor")
         obs.event("account.unverified", host=str(urlsplit(str(self.page.url or "")).hostname or ""))
@@ -2785,7 +2787,7 @@ class AccountFlowManager:
         if _host and _host in _created and not _completion_step:
             # The second pass is where Workday shows why the first sign-in
             # failed: "Verify your account before you sign in".
-            if self._verify_unverified_account():
+            if self._verify_unverified_account(force=True):
                 if self._login_form_visible() and self._login_with_stored(credentials):
                     return True
                 if self._continue_with_email(credentials):
