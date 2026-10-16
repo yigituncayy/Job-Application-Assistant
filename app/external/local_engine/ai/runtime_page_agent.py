@@ -124,8 +124,14 @@ def _describe_change(before: Any, after: Any) -> str:
 class PageAgentMixin:
     """RecoveryCoordinator's multi-step page agent."""
 
-    #: Model calls one job may spend on page-agent steps, across incidents.
-    PAGE_AGENT_JOB_CALLS = 14
+    #: TOKENS ARE A NIGHT'S BUDGET, NOT A PAGE'S. Free routes ran dry by
+    #: 13:30 on 2026-10-16 and every later field answer went blind. The agent
+    #: is bounded three ways: calls per job, calls per run (process), and
+    #: routes tried per step (a timeout chain of 20 s routes is time AND
+    #: quota). A step costs ~2-3k input tokens.
+    PAGE_AGENT_JOB_CALLS = 8
+    PAGE_AGENT_RUN_CALLS = 60
+    PAGE_AGENT_ROUTES_PER_STEP = 3
 
     def run_page_agent(
         self,
@@ -156,12 +162,18 @@ class PageAgentMixin:
             if used.get(job_id, 0) >= self.PAGE_AGENT_JOB_CALLS:
                 result.outcome = "budget"
                 break
+            if sum(used.values()) >= self.PAGE_AGENT_RUN_CALLS:
+                if not getattr(self, "_page_agent_run_cap_told", False):
+                    self._page_agent_run_cap_told = True
+                    print(f"      [PAGE-AGENT] bu çalışmanın {self.PAGE_AGENT_RUN_CALLS} çağrılık bütçesi doldu; ajan kapandı", flush=True)
+                result.outcome = "budget"
+                break
             try:
                 observer = PageObserver(
                     page, form=form,
                     limits=ObserverLimits(
-                        max_input_chars=14_000, max_fields=30, max_actions=30,
-                        max_options=12, max_events=4,
+                        max_input_chars=9_000, max_fields=24, max_actions=26,
+                        max_options=8, max_events=4,
                     ),
                 )
                 observation = observer.observe(
@@ -270,12 +282,16 @@ class PageAgentMixin:
             {"role": "system", "content": PAGE_AGENT_SYSTEM_PROMPT},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
         ]
+        tried = 0
         for role in PROFESSIONAL_TEXT_CASCADE_ROLES:
             model = self.config.model_for(role)
             if model is None:
                 continue
             if self._transport is None and rate_limited_for_run(model):
                 continue
+            if tried >= self.PAGE_AGENT_ROUTES_PER_STEP:
+                break
+            tried += 1
             began = time.monotonic()
             try:
                 provider = factory(self.config.routing.get(role, role), model)
@@ -283,7 +299,7 @@ class PageAgentMixin:
                     messages,
                     difficult=(role in DIFFICULT_ROLES),
                     json_schema=_SCHEMA if model.response_mode == "strict_json_schema" else None,
-                    max_tokens=500,
+                    max_tokens=300,
                 )
                 used[job_id] = used.get(job_id, 0) + 1
                 result.calls += 1
