@@ -1793,6 +1793,67 @@ class AccountFlowManager:
         # to wait for any more.
         return bool(getattr(self, "_waiting_for_code", False)) and not self._verification_step_visible()
 
+    _UNVERIFIED_RX = re.compile(
+        r"verify your account before|account (?:is )?not (?:yet )?verified|request a verification email"
+        r"|verifica(?:re)? (?:il tuo|tu) (?:account|cuenta)|konto (?:noch )?nicht (?:best\u00e4tigt|verifiziert)"
+        r"|confirmez votre compte|bevestig (?:je|uw) account",
+        re.I,
+    )
+    _RESEND_RX = re.compile(
+        r"resend (?:account )?verification|resend (?:the )?(?:email|link)|send (?:the )?verification (?:email|again)"
+        r"|request a verification email|erneut senden|reinvia|reenviar|renvoyer|opnieuw verzenden",
+        re.I,
+    )
+
+    def _verify_unverified_account(self) -> bool:
+        """A created but unverified account is finished from the inbox.
+
+        Workday (Relativity, Accenture, Leonardo, Logicalis, F5) answered the
+        stored sign-in with "Verify your account before you sign in or request
+        a verification email": the account existed, the link was never
+        opened, and every later job on the tenant stopped on
+        account_wall_loop -- 18 jobs on 2026-10-16. The inbox is read for the
+        tenant's link; when none is waiting, the page's own "Resend Account
+        Verification" asks for a new one and the inbox is read again.
+        """
+        try:
+            text = str(self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 6000)") or "")
+        except Exception:  # noqa: BLE001
+            return False
+        if not self._UNVERIFIED_RX.search(text):
+            return False
+        print("      -> hesap doğrulanmamış; doğrulama bağlantısı gelen kutusunda aranıyor")
+        obs.event("account.unverified", host=str(urlsplit(str(self.page.url or "")).hostname or ""))
+        try:
+            if self.resolve_email_verification(timeout_seconds=30.0):
+                return True
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_verify_unverified_account.inbox")
+        try:
+            resend = self.page.locator("a, button, [role=button]").filter(has_text=self._RESEND_RX).first
+            if not resend.count():
+                return False
+            resend.click(timeout=4000)
+            self.page.wait_for_timeout(2500)
+            print("      -> doğrulama e-postası yeniden istendi")
+            # Workday asks for the address again in a small dialog.
+            try:
+                box = self.page.locator('input[type="email"]:visible, input[data-automation-id*="email" i]:visible').first
+                if box.count() and not str(box.input_value(timeout=500) or "").strip():
+                    box.fill(str(self.profile.personal.get("email") or ""), timeout=2000)
+                send = self.page.locator("button:visible").filter(
+                    has_text=re.compile(r"^\s*(submit|send|resend|ok|continue|senden|invia|enviar|envoyer)\s*$", re.I)
+                ).first
+                if send.count():
+                    send.click(timeout=3000)
+                    self.page.wait_for_timeout(2000)
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "_verify_unverified_account.resend_dialog")
+            return bool(self.resolve_email_verification(timeout_seconds=150.0))
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_verify_unverified_account.resend")
+            return False
+
     def resolve_email_verification(self, *, timeout_seconds: float = 90.0) -> bool:
         """Answer a "check your e-mail" page from the applicant's own mailbox.
 
@@ -2700,6 +2761,8 @@ class AccountFlowManager:
                 tried_login = True
                 if self._login_with_stored(credentials):
                     return True
+                if self._verify_unverified_account() and self._login_with_stored(credentials):
+                    return True
             elif self._continue_with_email(credentials):
                 return True
 
@@ -2720,6 +2783,13 @@ class AccountFlowManager:
         except Exception:  # noqa: BLE001
             _completion_step = False
         if _host and _host in _created and not _completion_step:
+            # The second pass is where Workday shows why the first sign-in
+            # failed: "Verify your account before you sign in".
+            if self._verify_unverified_account():
+                if self._login_form_visible() and self._login_with_stored(credentials):
+                    return True
+                if self._continue_with_email(credentials):
+                    return True
             obs.event("account.create_loop", host=_host)
             raise ManualCheckpoint(
                 "Hesap bu ilanda zaten açıldı ama giriş tutmuyor (e-posta doğrulaması ya da eski parola); döngü durduruldu.",
