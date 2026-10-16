@@ -365,9 +365,14 @@ _NOTICE_MODAL_JS = r"""() => {
   // like to save these changes to your presence?"). One that asks to discard,
   // delete, withdraw or leave is never answered here.
   const ask = String(box.innerText || '');
-  const confirmSave = /would you like to save|save (?:these|your|the) changes|are you sure you want to (?:submit|continue|proceed|send)/i.test(ask)
+  // The same question in any language: HEM (HRworks) asks "Bewerbung
+  // absenden? ... Möchten Sie Ihre Bewerbung nun absenden?" with Ja / Nein,
+  // and the run stopped on "no reliable Submit button" with it open.
+  const sendAsk = /(absenden|abschicken|senden|submit|send|envoyer|soumettre|enviar|inviare|versturen|verzenden|gönder)[^.!?]{0,60}\?/i.test(ask)
+    || /(möchten sie|wollen sie|willst du|möchtest du|do you want|would you like|voulez-vous|desea|vuoi|wilt u)[^?]{0,80}(absenden|abschicken|senden|submit|send|envoyer|enviar|inviare|versturen|verzenden)/i.test(ask);
+  const confirmSave = (/would you like to save|save (?:these|your|the) changes|are you sure you want to (?:submit|continue|proceed|send)/i.test(ask) || sendAsk)
     && !/discard|delete|remove|withdraw|leave|lose|cancel (?:your|the|this) application/i.test(ask);
-  const yesBtn = confirmSave ? buttons.find(el => /^(yes|ja|oui|s[ií]|evet|ok|save)$/i.test(said(el))) : null;
+  const yesBtn = confirmSave ? buttons.find(el => /^(yes|ja|oui|s[ií]|evet|ok|save|absenden|senden|submit|send|confirm|bestätigen)$/i.test(said(el))) : null;
   const pick = yesBtn || buttons.find(el => yes.test(said(el)) && !/cancel|abbrechen|vazge/i.test(said(el)))
     || buttons.find(el => /close/i.test(el.className || '') || /close/i.test(el.getAttribute('aria-label') || ''));
   if (!pick) return '';

@@ -198,7 +198,12 @@ class FieldRescueMixin(FormEngineConstants):
                           const row=(overlapY>0 || centerY<=24) && leftGap>=-12 && leftGap<=380;
                           const above=r.top-o.q.bottom;
                           const overlapX=Math.min(r.right,o.q.right)-Math.max(r.left,o.q.left);
-                          return row || (above>=-3 && above<=110 && overlapX>Math.min(30,r.width*.2));
+                          // A LABEL OVER AN ICONED INPUT-GROUP starts left of the box: HEM's narrow
+                          // "E-Mail:" overlapped its envelope-prefixed box by 11 px, the wider
+                          // "Vorname :" two rows up by 31, and the first name was written into
+                          // the e-mail after every field. Left-aligned just above counts too.
+                          const leftAligned=o.q.left<=r.left+4 && r.left-o.q.left<=80;
+                          return row || (above>=-3 && above<=110 && (overlapX>Math.min(30,r.width*.2) || leftAligned));
                         })
                         .map(o=>{
                           const overlapY=Math.min(r.bottom,o.q.bottom)-Math.max(r.top,o.q.top);
@@ -583,7 +588,12 @@ class FieldRescueMixin(FormEngineConstants):
                           const row=(overlapY>0 || centerY<=24) && leftGap>=-12 && leftGap<=380;
                           const above=r.top-o.q.bottom;
                           const overlapX=Math.min(r.right,o.q.right)-Math.max(r.left,o.q.left);
-                          return row || (above>=-3 && above<=110 && overlapX>Math.min(30,r.width*.2));
+                          // A LABEL OVER AN ICONED INPUT-GROUP starts left of the box: HEM's narrow
+                          // "E-Mail:" overlapped its envelope-prefixed box by 11 px, the wider
+                          // "Vorname :" two rows up by 31, and the first name was written into
+                          // the e-mail after every field. Left-aligned just above counts too.
+                          const leftAligned=o.q.left<=r.left+4 && r.left-o.q.left<=80;
+                          return row || (above>=-3 && above<=110 && (overlapX>Math.min(30,r.width*.2) || leftAligned));
                         })
                         .map(o=>{
                           const overlapY=Math.min(r.bottom,o.q.bottom)-Math.max(r.top,o.q.top);
