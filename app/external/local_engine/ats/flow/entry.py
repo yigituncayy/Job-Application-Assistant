@@ -460,6 +460,10 @@ def require_entry(run: Any) -> PhaseResult:
     from .action import _close_notice_modal
     if _close_notice_modal(adapter):
         return restart("açık bilgi penceresi kapatıldı")
+    # Apply went to Google's account chooser (Google Careers, Primetag).
+    account_flow = getattr(adapter, "account_flow", None)
+    if account_flow is not None and account_flow.pick_google_account():
+        return restart("Google hesabı seçildi")
 
     for row in (run.state.refused_entries if run.state else [])[:4]:
         print(f"      [ENTRY-VETO] {row['refused']}: {row['text'][:60]}")
