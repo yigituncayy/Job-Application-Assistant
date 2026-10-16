@@ -675,8 +675,14 @@ class OpenAICompatibleProvider:
         # json_validate_failed at 120 tokens and succeeds at 300, because the
         # JSON is simply cut off mid-object. Raise a too-small ceiling rather
         # than letting the request be spent on a guaranteed rejection.
-        if self.config.supports_reasoning:
-            budget = max(budget, 320)
+        # A whole-page observation on the difficult effort thinks longer: the
+        # supervisor (260) and page agent (300) got HTTP 200 with content=""
+        # from nvidia's gpt-oss-20b in 36 of 99 calls (2026-10-16) -- the
+        # budget was spent reasoning, the layer above saw invalid_response.
+        # Only used tokens are billed, so the ceiling costs nothing unused.
+        reasoner = self.config.supports_reasoning or "gpt-oss" in str(self.config.model or "").casefold()
+        if reasoner:
+            budget = max(budget, 1000 if difficult else 320)
         payload[
             "max_tokens" if uses_max_tokens else "max_completion_tokens"
         ] = budget
