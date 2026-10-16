@@ -200,7 +200,18 @@
                 // "I agree to receive marketing communications" cost the whole
                 // form 55 and section 1's list won -- every application
                 // question below it was never extracted.
-                const applicationProof = submitAction && (hasUpload || documentWords);
+                // AN APPLICANT'S NAME AND E-MAIL WITHOUT A PASSWORD IS THE APPLICATION.
+                // Remitly's "Apply Now" box (First Name / Last Name / Email,
+                // then Workday) also offers "career marketing and job alert
+                // emails"; the opt-in made it a newsletter box, it lost 55 and
+                // the extractor returned nothing -- three required fields empty.
+                const said = node => [node.name, node.id, node.getAttribute('autocomplete'),
+                  node.getAttribute('aria-label'), node.getAttribute('placeholder')].join(' ');
+                const identityForm = !root.querySelector('input[type="password"]')
+                  && controls.some(node => /first.?name|given.?name|vorname|prenom|nombre/i.test(said(node)))
+                  && controls.some(node => /last.?name|surname|family.?name|nachname|apellido|cognome/i.test(said(node)))
+                  && controls.some(node => node.matches('input[type="email"]') || /e-?mail|uname/i.test(said(node)));
+                const applicationProof = (submitAction && (hasUpload || documentWords)) || identityForm;
                 if (badRootRx.test(text) && !sendsApplication && !applicationProof) score -= 55;
                 else if (signsIn(root) && !sendsApplication) score -= 55;
                 if (root.closest('footer,[role="contentinfo"]')) score -= 100;
