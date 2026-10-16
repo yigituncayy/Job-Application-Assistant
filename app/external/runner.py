@@ -369,7 +369,9 @@ class ExternalRunner:
             print(f"\nSon sonuç sayfası. Program açık kalacak; {wait} sn sonra aynı filtreler yeniden taranacak. Ctrl+C ile durdur.")
             # New postings must come first, or the rescan only re-reads seen cards.
             prefer=getattr(scanner,"prefer_newest",None)
-            if callable(prefer): prefer()
+            # A NEW SEARCH IS NOT A WAIT. The rotation hands over the next
+            # role's results at once; only the same search waits for new posts.
+            if callable(prefer) and prefer(): wait=5
             self._wait(scanner,wait); scanner.reset_to_first_results_page()
 
     def _process_shortlist_page(self,bridge,db):
