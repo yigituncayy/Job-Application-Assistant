@@ -168,8 +168,10 @@ def note_route_outcome(model, *, ok: bool) -> None:
             return
         _invalid_streak[key] = _invalid_streak.get(key, 0) + 1
         if _invalid_streak[key] >= _INVALID_STREAK_LIMIT and key not in _dead:
-            _dead[key] = "invalid responses"
-            print(f"[AI-HEALTH] {getattr(model, 'name', key)} üst üste {_INVALID_STREAK_LIMIT} bozuk cevap verdi; bu çalışmada kapatıldı", flush=True)
+            _dead[key] = "invalid responses or timeouts"
+            # The next separately metered model on the same key takes over
+            # (rate_limited_for_run rotates into fallback_models).
+            print(f"[AI-HEALTH] {getattr(model, 'name', key)} üst üste {_INVALID_STREAK_LIMIT} bozuk cevap/zaman aşımı; bu model kapatıldı, yedek modele geçilecek", flush=True)
 
 
 def disable_for_run(model, reason: str) -> None:

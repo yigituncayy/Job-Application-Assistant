@@ -375,7 +375,16 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # gpt-oss-20b answered in 4 s on 2026-10-16 while nemotron timed out
         # at 20 s on every field; nemotron stays as the same-key fallback.
         model="openai/gpt-oss-20b",
-        fallback_models=("nvidia/nemotron-3-super-120b-a12b",),
+        # EVERY FREE MODEL ON THE KEY IS A SPARE. Each NVIDIA model is metered
+        # on its own; tools/ai_discover.py found these answering a JSON ping
+        # on 2026-10-17 (0.8-4.8 s). When one is out, the next one takes over.
+        fallback_models=(
+            "nvidia/nemotron-3-super-120b-a12b",
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "stepfun-ai/step-5-preview",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            "poolside/laguna-xs-2.1",
+        ),
         max_completion_tokens=1100,
         supports_reasoning=True,
         # Prose answers in ~10 s; one took 33 s and came back cut-off JSON
@@ -521,9 +530,18 @@ def _inject_groq_extra_routes(config: "AIConfig") -> None:
             continue
         model_id = str(os.environ.get(f"{role.upper()}_MODEL") or model_id).strip()
         if key not in config.models:
+            # Reasoning parameters belong to GPT-OSS only: allam-2-7b answered
+            # HTTP 400 "reasoning_effort" when it inherited heavy's settings.
+            reasoner = model_id.startswith("openai/gpt-oss")
             config.models[key] = replace(
                 template, name=key, model=model_id, rate_limit_group=model_id,
                 response_mode=response_mode or template.response_mode,
+                supports_reasoning=template.supports_reasoning and reasoner,
+                reasoning_effort=template.reasoning_effort if reasoner else "",
+                reasoning_effort_normal=template.reasoning_effort_normal if reasoner else "",
+                reasoning_effort_difficult=template.reasoning_effort_difficult if reasoner else "",
+                reasoning_format=template.reasoning_format if reasoner else "",
+                fallback_models=template.fallback_models if reasoner else (),
             )
         config.routing[role] = key
 
@@ -778,7 +796,9 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
                 read_timeout=25.0,
                 fallback_models=_env_models(
                     "GEMINI_FALLBACK_MODELS",
-                    ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-flash-latest"),
+                    ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-flash-latest",
+                     # Separately metered spares found by tools/ai_discover.py (2026-10-17).
+                     "gemini-robotics-er-2-preview", "gemma-4-31b-it"),
                 ),
             )
             config.routing["gemini"] = key
