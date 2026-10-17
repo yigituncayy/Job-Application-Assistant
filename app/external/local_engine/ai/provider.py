@@ -506,6 +506,9 @@ class OpenAICompatibleProvider:
 
     #: Models (origin|id) that refuse response_format json_object.
     _json_object_refused: set[str] = set()
+    #: Models that answer 400 to any reasoning parameter (Gemma on Google's
+    #: endpoint rejects reasoning_effort="low": every spare call was a 400).
+    _reasoning_refused: set[str] = set()
 
     @property
     def _json_object_key(self) -> str:
@@ -800,6 +803,9 @@ class OpenAICompatibleProvider:
                     payload["reasoning_effort"] = effort
                 if self.config.reasoning_format:
                     payload["reasoning_format"] = self.config.reasoning_format
+        if self._json_object_key in self._reasoning_refused:
+            for name in ("reasoning_effort", "reasoning_format", "thinking"):
+                payload.pop(name, None)
         return payload
 
     @staticmethod
@@ -1035,12 +1041,18 @@ class OpenAICompatibleProvider:
                 # 2026-10-17: 80 NVIDIA calls died on "'response_format' with
                 # type 'json_object' requires a JSON schema". Learn it once
                 # per model and ask again in the shape it takes.
-                if (
-                    "response_format" in str(exc)
-                    and self._json_object_key not in self._json_object_refused
-                    and remaining_time() > 0
+                learned = None
+                if "response_format" in str(exc) and self._json_object_key not in self._json_object_refused:
+                    learned = self._json_object_refused
+                elif (
+                    any(name in payload for name in ("reasoning_effort", "reasoning_format", "thinking"))
+                    and self._json_object_key not in self._reasoning_refused
+                    # A 400 about the answer itself is not about the parameter.
+                    and not re.search(r"json|schema|validat|token|context|length", str(exc), re.I)
                 ):
-                    self._json_object_refused.add(self._json_object_key)
+                    learned = self._reasoning_refused
+                if learned is not None and remaining_time() > 0:
+                    learned.add(self._json_object_key)
                     payload = self.build_payload(
                         messages, difficult=difficult, json_schema=json_schema,
                         max_tokens=max_tokens, temperature=temperature,
