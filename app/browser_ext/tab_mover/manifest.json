@@ -3,6 +3,12 @@
   "name": "EAA tab mover",
   "version": "1.0",
   "description": "Moves tabs the engine leaves at a CAPTCHA into their own window.",
-  "permissions": ["tabs", "storage"],
-  "background": {"service_worker": "worker.js"}
+  "permissions": [
+    "tabs",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA86zmoHB85tKL6+ZxkraKFLCkZfGwPizk4R8yKCPOQsAb6G+yqGHDCtqKcdeG3BejynmHptdVYyOvzDkfk1yFwVukjseuNxzlso7gK4mF0EIMSlluP0jje0kS7mdPGljAm5E3Dm4BETBCPKTK9HhC0AVLaK5OPR/zeP1e0IWNDaUafSLgDQ6DlgeejZAVH9cbDxkUl4SSeMeMvyVhapy9xLL9Ijq8XMoWMmimp1LA2ddRbTBTuTsi3Ht78Fxt2j6V46ReA4m/OTpZm5KbPsPfUxlxN7K2XFu/q1WWD3VMak5qXfP4rOqCY5191Wm9/LudQT28ULRTg3BFkGFb4tagkQIDAQAB"
 }

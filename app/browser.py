@@ -192,6 +192,8 @@ def _choose_debug_port(preferred: int) -> tuple[int, bool]:
 
 
 TAB_MOVER_DIR = Path(__file__).resolve().parent / "browser_ext" / "tab_mover"
+#: Fixed by the "key" in its manifest.json.
+TAB_MOVER_ID = "nnhoknheekaenaojceeafgiplkacnond"
 
 
 def move_to_captcha_window(page: Any) -> str:
@@ -199,23 +201,27 @@ def move_to_captcha_window(page: Any) -> str:
 
     The user (2026-10-17): forms waiting at a CAPTCHA go to a separate
     window, the way a tab dragged out by its title becomes one. CDP has no
-    tab move; the bundled extension's chrome.windows/tabs API does it, called
-    in its service worker. A browser started without the extension returns
+    tab move; the bundled extension's chrome.windows/tabs API does it. Its
+    page is opened for the call (the MV3 worker sleeps after 30 s idle and
+    then is not listed). A browser started without the extension answers
     "no-extension" and the tab simply stays where it is.
     """
+    helper = None
     try:
-        context = page.context
-        workers = [w for w in context.service_workers if w.url.endswith("/worker.js")]
-        for worker in workers:
-            try:
-                if worker.evaluate("() => typeof self.eaaMoveToCaptchaWindow === 'function'"):
-                    return str(worker.evaluate("u => self.eaaMoveToCaptchaWindow(u)", str(page.url)))
-            except Exception as _obs_exc:  # noqa: BLE001 - another extension's worker
-                obs.swallowed(_obs_exc, "move_to_captcha_window.worker")
-        return "no-extension"
+        helper = page.context.new_page()
+        helper.goto(f"chrome-extension://{TAB_MOVER_ID}/mover.html", timeout=5_000)
+        if not helper.evaluate("() => typeof globalThis.eaaMoveToCaptchaWindow === 'function'"):
+            return "no-extension"
+        return str(helper.evaluate("u => globalThis.eaaMoveToCaptchaWindow(u)", str(page.url)))
     except Exception as exc:  # noqa: BLE001 - a tab that stays put is still open
         obs.swallowed(exc, "move_to_captcha_window")
-        return "error"
+        return "no-extension"
+    finally:
+        if helper is not None:
+            try:
+                helper.close()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "move_to_captcha_window.close")
 
 
 def _launch_brave_debug(
