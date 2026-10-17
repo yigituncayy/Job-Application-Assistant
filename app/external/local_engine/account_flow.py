@@ -285,6 +285,10 @@ class AccountFlowManager:
         "e mail adresse ist bereits",
         # Frequentis: "Es gibt Personen mit diesen Informationen im System."
         "es gibt personen mit diesen informationen",
+        # Taleo (Agnico Eagle): "This user name cannot be used to create a new
+        # candidate record. If you have already used our system as a candidate
+        # or a referrer, please log in".
+        "cannot be used to create a new candidate", "already used our system",
     )
 
     def __init__(self, page: Page, profile, config, vault: CredentialVault) -> None:
