@@ -107,7 +107,9 @@ class ModelConfig:
         """Resolved at call time from the environment, never cached."""
         if not self.api_key_env:
             return ""
-        return os.environ.get(self.api_key_env, "")
+        # A key pasted with its placeholder marks ("<key>", quotes) was sent
+        # as-is and answered 401 (Cohere, 2026-10-17).
+        return os.environ.get(self.api_key_env, "").strip().strip("<>\"' ")
 
     @property
     def key_available(self) -> bool:
