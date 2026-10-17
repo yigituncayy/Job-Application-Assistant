@@ -694,6 +694,18 @@ class Guard:
             tmp = path.with_suffix(".tmp")
             tmp.write_text(text, encoding="utf-8")
             tmp.replace(path)
+            # THE MORNING LIST. Every form left complete at a CAPTCHA, one
+            # clickable page (data/captcha_panel.html), kept current all night.
+            try:
+                import importlib.util
+                spec = importlib.util.spec_from_file_location(
+                    "captcha_panel", Path(__file__).resolve().parents[2] / "tools" / "captcha_panel.py")
+                if spec and spec.loader:
+                    panel = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(panel)
+                    panel.write_panel()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "unattended.captcha_panel")
             summary = Counter(r.get("outcome") for r in records)
             (self.run_dir / "summary.json").write_text(json.dumps({
                 "started": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.started)),
