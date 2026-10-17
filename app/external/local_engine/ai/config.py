@@ -374,16 +374,25 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # A catalogue is not a menu of things that work; it is a list of ids.
         # gpt-oss-20b answered in 4 s on 2026-10-16 while nemotron timed out
         # at 20 s on every field; nemotron stays as the same-key fallback.
-        model="openai/gpt-oss-20b",
+        # 2026-10-17 field probe (visa/years/degree, tools + scratch probe):
+        # nemotron-3.5-super-vl 3/3 in 1.9 s is the fastest correct model on the
+        # key, gpt-oss-20b 3/3 in 5.3 s follows.
+        model="nvidia/nemotron-3.5-super-vl-120b-a12b",
         # EVERY FREE MODEL ON THE KEY IS A SPARE. Each NVIDIA model is metered
-        # on its own; tools/ai_discover.py found these answering a JSON ping
-        # on 2026-10-17 (0.8-4.8 s). When one is out, the next one takes over.
+        # on its own; when one is out of quota, answers garbage or times out
+        # three times, the next one takes over (session_health rotation).
+        # Order: correct-and-fast first, weak and slow last.
         fallback_models=(
-            "nvidia/nemotron-3-super-120b-a12b",
-            "nvidia/nemotron-3.5-lightning-30b-a3b",
-            "stepfun-ai/step-5-preview",
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-            "poolside/laguna-xs-2.1",
+            "openai/gpt-oss-20b",                       # 3/3, 5.3 s
+            "stepfun-ai/step-5-preview",                # 3/3, 5.5 s
+            "google/diffusiongemma-26b-a4b-it",         # 3/3, 0.5 s
+            "meta/llama-3.2-11b-vision-instruct",       # 3/3, 0.8 s (small)
+            "nvidia/nemotron-3-super-120b-a12b",        # 3/3, 13.8 s
+            "poolside/laguna-xs-2.1",                   # 3/3, 26.7 s
+            "nvidia/nemotron-3.5-lightning-30b-a3b",    # 1/3 -- last resort
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",  # 503s seen
+            "deepseek-ai/deepseek-v4.1-flash",          # timed out 2026-10-17
+            "google/gemma-4-31b-it",                    # timed out 2026-10-17
         ),
         max_completion_tokens=1100,
         supports_reasoning=True,
