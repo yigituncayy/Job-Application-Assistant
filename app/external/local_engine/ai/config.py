@@ -821,6 +821,10 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
                     "GEMINI_FALLBACK_MODELS",
                     ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-flash-latest",
                      # Separately metered spares found by tools/ai_discover.py (2026-10-17).
+                     # AI Studio meters each MODEL separately per project, so every
+                     # text model on the key is more daily capacity.
+                     "gemini-3.8-flash", "gemini-omni-flash-preview", "gemini-omni-1.1-flash",
+                     "gemini-4-argon", "gemini-pro-latest", "gemini-3.1-pro-preview",
                      "gemini-robotics-er-2-preview", "gemma-4-31b-it"),
                 ),
             )
@@ -867,7 +871,8 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
                 read_timeout=(strong.read_timeout if strong is not None else 25.0),
                 fallback_models=_env_models(
                     "GEMINI_LITE_FALLBACK_MODELS",
-                    ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview"),
+                    ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview",
+                     "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-flash-latest"),
                 ),
             )
         config.routing["gemini_lite"] = key
