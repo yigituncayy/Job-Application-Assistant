@@ -3776,10 +3776,38 @@ class LocalFallbackProcessor:
                             adapter.form.fill_visible_form()
                         except Exception as _obs_exc:  # noqa: BLE001 - a half-filled form is still left open
                             obs.swallowed(_obs_exc, "captcha_leave_open.fill")
-                        try:
-                            missing = [str(x) for x in (adapter.form.hard_required_dom_issues() or [])]
-                        except Exception as _obs_exc:  # noqa: BLE001
-                            obs.swallowed(_obs_exc, "captcha_leave_open.gate")
+
+                        def leave_gaps() -> list[str]:
+                            # THE SAME GATE AS SUBMIT. Only the DOM's required
+                            # marks were asked here, so a form with unanswered
+                            # questions the Submit gate would have refused was
+                            # left at its CAPTCHA as "complete" (i4m.be, user
+                            # 2026-10-17: "göndermeden önce de bi kontrol").
+                            gaps: list[str] = []
+                            for probe_name in ("hard_required_dom_issues", "application_coverage_issues"):
+                                try:
+                                    gaps += [str(x) for x in (getattr(adapter.form, probe_name)() or [])]
+                                except Exception as _obs_exc:  # noqa: BLE001
+                                    obs.swallowed(_obs_exc, f"captcha_leave_open.{probe_name}")
+                            return list(dict.fromkeys(g for g in gaps if g.strip()))
+
+                        missing = leave_gaps()
+                        if missing:
+                            # One page-agent pass on what is left (it never
+                            # presses send), then the deterministic fill again.
+                            print(f"[SECURITY-HOLD] CAPTCHA öncesi kontrol: eksik {', '.join(missing[:6])}; AI sayfa ajanı deneniyor")
+                            try:
+                                self._ai_recover(
+                                    page, adapter, job, job_id,
+                                    trigger="required_fields_remaining",
+                                    status="CAPTCHA_HOLD",
+                                    message="CAPTCHA'dan önce cevaplanmamış alanlar: " + ", ".join(missing[:8]),
+                                    attempts=2,
+                                )
+                                adapter.form.fill_visible_form()
+                            except Exception as _obs_exc:  # noqa: BLE001
+                                obs.swallowed(_obs_exc, "captcha_leave_open.audit")
+                            missing = leave_gaps()
                         status = "CAPTCHA_PENDING" if not missing else "LOCAL_MANUAL_REQUIRED"
                         note = "form tamam; CAPTCHA + gönder sende" if not missing else (
                             "eksik: " + ", ".join(missing[:6]))

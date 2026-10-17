@@ -559,7 +559,9 @@ class MultiSelectMixin(FormEngineConstants):
                 hidden = not target.is_visible(timeout=200)
             except Exception:  # noqa: BLE001
                 hidden = False
-            if hidden:
+            if hidden and labels and all(self._sync_painted_select(field, label) for label in labels):
+                pass  # the site's painted list wrote its own hidden select
+            elif hidden:
                 target.evaluate(r'''(el, labels) => {
               const want = labels.map(v => String(v).replace(/\s+/g, ' ').trim().toLowerCase());
               for (const o of el.options) o.selected = want.includes(String(o.text).replace(/\s+/g, ' ').trim().toLowerCase());
