@@ -191,6 +191,33 @@ def _choose_debug_port(preferred: int) -> tuple[int, bool]:
     raise RuntimeError(f"{preferred}-{preferred + 19} aralığında boş debug portu bulunamadı")
 
 
+TAB_MOVER_DIR = Path(__file__).resolve().parent / "browser_ext" / "tab_mover"
+
+
+def move_to_captcha_window(page: Any) -> str:
+    """Put ``page``'s tab in the browser's CAPTCHA window, keeping its state.
+
+    The user (2026-10-17): forms waiting at a CAPTCHA go to a separate
+    window, the way a tab dragged out by its title becomes one. CDP has no
+    tab move; the bundled extension's chrome.windows/tabs API does it, called
+    in its service worker. A browser started without the extension returns
+    "no-extension" and the tab simply stays where it is.
+    """
+    try:
+        context = page.context
+        workers = [w for w in context.service_workers if w.url.endswith("/worker.js")]
+        for worker in workers:
+            try:
+                if worker.evaluate("() => typeof self.eaaMoveToCaptchaWindow === 'function'"):
+                    return str(worker.evaluate("u => self.eaaMoveToCaptchaWindow(u)", str(page.url)))
+            except Exception as _obs_exc:  # noqa: BLE001 - another extension's worker
+                obs.swallowed(_obs_exc, "move_to_captcha_window.worker")
+        return "no-extension"
+    except Exception as exc:  # noqa: BLE001 - a tab that stays put is still open
+        obs.swallowed(exc, "move_to_captcha_window")
+        return "error"
+
+
 def _launch_brave_debug(
     executable: Path,
     profile_dir: Path,
@@ -207,6 +234,8 @@ def _launch_brave_debug(
         "--no-default-browser-check",
         "--disable-background-mode",
         "--start-maximized",
+        # Moves a tab left at a CAPTCHA into its own window (CDP cannot).
+        f"--load-extension={TAB_MOVER_DIR}",
         start_url,
     ]
     creationflags = 0
