@@ -501,6 +501,20 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         read_timeout=25.0,
     ),
     IndependentRoute(
+        role="cohere",
+        model_key="cohere_trial",
+        env_prefix="COHERE",
+        # Cohere's OpenAI-compatible endpoint. Trial keys: ~20 calls/min and
+        # ~1000/month, so it sits near the end of every cascade. Field probe
+        # 2026-10-17: command-a-plus 2/2 (3.5 s), aya-vision-32b 2/2.
+        base_url="https://api.cohere.ai/compatibility/v1",
+        model="command-a-plus-05-2026",
+        fallback_models=("c4ai-aya-vision-32b", "command-a-03-2025", "command-r-plus-08-2024"),
+        max_completion_tokens=900,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+    ),
+    IndependentRoute(
         role="github_models",
         model_key="github_models_free",
         env_prefix="GITHUB_MODELS",
