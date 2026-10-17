@@ -583,6 +583,14 @@ class ValidationMixin(FormEngineConstants):
                       const visible=el=>{
                         if(!el) return false;
                         const r=el.getBoundingClientRect(), st=getComputedStyle(el);
+                        // A readonly decoy a few pixels wide (autofill trap,
+                        // ApplyToEducation id="username" class="dummy") is
+                        // not a field; extract_fields drops it the same way.
+                        if(el.readOnly && /^(input|textarea)$/i.test(el.tagName)
+                           && /^(|text|email|tel|search|url)$/i.test(el.type||'')
+                           && (r.width<=4 || r.height<=4)) return false;
+                        // A readonly textarea is text to read (terms), not a field.
+                        if(el.readOnly && /^textarea$/i.test(el.tagName)) return false;
                         return r.width>0 && r.height>0
                           && st.clip!=='rect(0px, 0px, 0px, 0px)'
                           && st.clipPath!=='inset(50%)'
