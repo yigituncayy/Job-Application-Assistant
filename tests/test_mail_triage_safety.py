@@ -12,7 +12,7 @@ def test_live_hyundai_receipt_is_not_rejection():
         "If your qualifications match our needs, we will contact you to learn more about your fit in this position."
     ))
     result = analyze(mail)
-    assert result.category == "UPDATE"
+    assert result.category == "RECEIVED"
     assert not should_review(mail, result)
 
 
@@ -21,21 +21,22 @@ def test_live_seneca_screening_is_an_action():
         "Thank you for applying for the Systems Administrator II / SOC Helpdesk position! "
         "When you are ready, please click the button below: Start Screening"
     ))
-    assert analyze(mail).category == "ACTION"
+    assert analyze(mail).category == "ASSESSMENT"
 
 
 def test_live_micro1_recorded_interview_is_not_a_meeting():
     assert analyze(MailMessage(uid=3, body=(
         "This is a final reminder to complete your AI interview. Start interview"
-    ))).category == "ACTION"
+    ))).category in ("ASSESSMENT", "INCOMPLETE")
 
 
 def test_ai_cannot_hide_rule_invitation_or_lower_its_priority():
     result = MailReviewer.merge(Triage(category="INTERVIEW", score=92), {
-        "category": "UPDATE", "confidence": .99, "importance": 20,
+        "category": "RECEIVED", "confidence": .99, "importance": 20,
         "summary": "No action", "action": "",
     })
-    assert result.category == "REVIEW" and result.score >= 92
+    assert result.category == "INTERVIEW" and result.score >= 92
+    assert "ai_category_refused:RECEIVED" in result.signals
     result = MailReviewer.merge(Triage(category="MEETING", score=100), {
         "category": "MEETING", "confidence": .99, "importance": 60,
     })

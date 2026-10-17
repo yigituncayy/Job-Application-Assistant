@@ -273,13 +273,8 @@ class MailTriage:
                 # machine with no API key would re-download its inbox forever.
                 if wants_ai and ai_wanted and (triage.source == "rules" or triage.ai_error):
                     triage.ai_pending = True
-                if wants_ai and ai_wanted and triage.source == "rules":
-                    if triage.category not in {"MEETING", "INTERVIEW", "OFFER", "ACTION"}:
-                        triage.category = "REVIEW"
-                    triage.score = max(65, triage.score)
-                    triage.signals.append("needs_human_review")
-                    triage.summary = "AI incelemesi tamamlanmadı; önemli bir talep olabilir."
-                    triage.action = "Orijinal e-postayı kontrol et"
+                # The rule verdict stands when the model did not answer; only
+                # the summary is owed, and ai_pending above brings it back.
                 item = TriagedMail(mail=mail, triage=triage)
                 self.db.save(item)
                 report.items.append(item)

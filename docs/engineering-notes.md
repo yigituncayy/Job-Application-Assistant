@@ -602,6 +602,42 @@ rules.
 That single change took the mailbox from 121 above the threshold to 59, and
 RECRUITER from 71 to 9.
 
+### The 2026-10 rewrite: an order, not a vote
+
+Read against 4236 real mails (60 days, `tools/mail_corpus.py`), the voting
+engine had filed 1904 as OTHER and 464 as REVIEW, and the same "Thanks for
+applying" receipt landed in six categories depending on which stray word its
+footer carried. Three findings drove the rewrite:
+
+* **LinkedIn says what each mail is.** Every link carries the template
+  name (`urn:li:page:email_jobs_application_rejected_01`). 603 rejections
+  had no rejection wording in their text part at all and were OTHER.
+  `sources.linkedin_category` reads the template; no words are involved.
+* **A line break is not a sentence break.** Plain-text mail is wrapped at
+  ~76 columns; "mit anderen\nBewerbern fortzusetzen" was two sentences and
+  neither was a rejection. `evidence.sentences` joins wrapped lines.
+* **Receipts are made of hypotheticals.** "If your profile matches we will
+  invite you", "to make sure you don't miss our invitation", "if you have
+  questions, please reply". `rules._actual` drops conditional and
+  do-not-reply sentences before any invitation, test or request is looked
+  for; a person writing from their own server keeps them ("if you are
+  still interested, please send me an email" is the request).
+
+`rules._decide` asks questions in a fixed order and the first true answer
+wins: offer, rejection, invitation, test, nag, regret, request, person,
+status, receipt, listing, newsletter, unknown. Categories now say what the
+applicant does with the mail: RECEIVED / STATUS / INCOMPLETE / REJECTION are
+the application's state, ACCOUNT is the machine's (codes, passwords, consent),
+JOB_ALERT and NEWSLETTER are the boards. The model only sees REVIEW and the
+mails that ask something (`ai_review.SETTLED`), and may never demote one of
+those to a settled category. The window shows the categories as shelves and
+`applications.build` folds every employer into one row with its latest stage,
+so 1900 receipts are 400 lines of "who has my application".
+
+Result on the same mailbox: REVIEW 464 -> 43, the attention band 121 -> 54
+rows over 60 days, and on the live 14-day run 7 mails worth opening out of
+1095.
+
 ### Running it
 
 ```

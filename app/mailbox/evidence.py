@@ -7,10 +7,10 @@ from __future__ import annotations
 import re
 import unicodedata
 
-# v4: job-relatedness gate + outcome. Every stored verdict predates both,
-# so bumping this re-triages the mailbox instead of leaving half of it on
-# rules that no longer exist.
-RULES_VERSION = "stale-narrowed-v10"
+# Bumping this re-triages the mailbox instead of leaving half of it on rules
+# that no longer exist. ordered-categories-v1: the 2026-10 rewrite (LinkedIn
+# templates, RECEIVED/STATUS/INCOMPLETE/ACCOUNT/JOB_ALERT/NEWSLETTER).
+RULES_VERSION = "ordered-categories-v1"
 
 
 def normalized(text: str) -> str:
@@ -59,6 +59,26 @@ REQUEST = re.compile(
 def sentences(body: str) -> list[str]:
     # Remove URLs, not the surrounding instruction or the linked button text.
     text = re.sub(r"https?://\S+", "", body)
+    # Plain-text mail is hard-wrapped at ~76 columns, so a line break is not a
+    # sentence break: "den Auswahlprozess mit anderen\nBewerbern fortzusetzen"
+    # split into two halves and neither half was a rejection. A single break
+    # after an unfinished line joins; a blank line or ended sentence splits.
+    # Only a long line is a wrapped one; "Dear Yigit" on its own stays apart.
+    lines = text.splitlines()
+    joined: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        previous = joined[-1] if joined else ""
+        if (
+            stripped and previous
+            and len(previous) >= 45
+            and previous[-1:] not in ".!?:;"
+            and (stripped[:1].isalnum() or stripped[:1] in "(\"'")
+        ):
+            joined[-1] = previous + " " + stripped
+        else:
+            joined.append(stripped)
+    text = "\n".join(joined)
     return [" ".join(s.split()) for s in re.split(r"(?<=[.!?])\s+|[\r\n]+", text) if s.strip()]
 
 
