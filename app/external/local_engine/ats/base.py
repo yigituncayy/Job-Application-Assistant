@@ -195,6 +195,21 @@ class ATSAdapter(ABC):
 
     def supervisor_state(self) -> dict:
         """Return page-supervisor state without making AI a runtime dependency."""
+        # A PAGE THAT IS ALREADY A FORM NEEDS NO MODEL TO SAY SO. The model
+        # was asked on every page change (228 calls, ~12 min of a 3.6 h run,
+        # 2026-10-17; user: "her sayfa değiştiğinde AI çağırılamaz"). It
+        # stays for pages the structure cannot read: no form, unknown CTA.
+        try:
+            if self.application_form_already_open(3):
+                return {
+                    "page_type": "application_form",
+                    "next_action": "run_form",
+                    "target_text": "",
+                    "confidence": 1.0,
+                    "deterministic": True,
+                }
+        except Exception as _obs_exc:  # noqa: BLE001 - the model still answers
+            print(f"[AI-SUPERVISOR] structural form check failed: {type(_obs_exc).__name__}")
         callback = getattr(self, "page_supervisor", None)
         if callable(callback):
             try:
