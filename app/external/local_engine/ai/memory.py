@@ -792,6 +792,32 @@ class AIRepairMemory:
         self.conn.commit()
         return feedback_id
 
+    def accepted_field_answers(
+        self,
+        *,
+        canonical_question_key: str,
+        options_signature: str,
+        limit: int = 20,
+    ) -> list[sqlite3.Row]:
+        """Answers that went out in a SUBMITTED application for this question.
+
+        Only rows the recorder itself marked reusable (choice fields, not
+        identity, salary, prose or demographics) and proven by a submission
+        or a person's correction; the same option set, any site.
+        """
+        return list(
+            self.conn.execute(
+                """
+                SELECT answer, host, created_at FROM field_feedback
+                WHERE canonical_question_key=? AND options_signature=?
+                  AND status='ACCEPTED' AND reusable=1 AND answer<>''
+                  AND evidence_level IN ('SUBMISSION','MANUAL_CONFIRMED')
+                ORDER BY created_at DESC LIMIT ?
+                """,
+                (canonical_question_key, options_signature, max(1, min(50, int(limit)))),
+            )
+        )
+
     def rejected_field_answers(
         self,
         *,
