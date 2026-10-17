@@ -1943,20 +1943,61 @@ class LocalFallbackProcessor:
             if self.unattended is not None:
                 self.unattended.touch(budget=False)
 
+    @staticmethod
+    def _url_key(url: str) -> str:
+        from urllib.parse import urlsplit
+        parts = urlsplit(str(url or ""))
+        return f"{parts.netloc.casefold()}{parts.path.rstrip('/')}"
+
+    def _captcha_pending_urls(self) -> set[str]:
+        try:
+            rows = self.tracking_db.conn.execute(
+                "select final_url, external_url from external_jobs where status='CAPTCHA_PENDING'"
+            ).fetchall()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_captcha_pending_urls")
+            return set()
+        keys = {self._url_key(u) for row in rows for u in row if u}
+        # The exact page each form was left on (unattended.keep_captcha_tab).
+        try:
+            import json as _json
+            store = Path(__file__).resolve().parents[2] / "data" / "captcha_tabs.json"
+            if store.exists():
+                pending = {str(r[0]) for r in self.tracking_db.conn.execute(
+                    "select linkedin_job_id from external_jobs where status='CAPTCHA_PENDING'").fetchall()}
+                for job, url in dict(_json.loads(store.read_text(encoding="utf-8"))).items():
+                    if job in pending and url:
+                        keys.add(self._url_key(url))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_captcha_pending_urls.store")
+        return keys
+
     def _unattended_tab_hygiene(self) -> None:
         """Close what earlier jobs left behind, except the CAPTCHA tabs kept for the person."""
         guard = self.unattended
         kept = {id(t.get("page")) for t in guard.captcha_tabs if t.get("open")}
+        # A FILLED FORM WAITING FOR ITS CAPTCHA OUTLIVES THE PROCESS THAT FILLED
+        # IT. captcha_tabs lives in memory; after the supervisor restarted the
+        # child (or a new run began) every complete form waiting for the
+        # person's click was closed here as "artık sekme" -- 104 jobs were left
+        # CAPTCHA_PENDING with nothing open. A tab on a CAPTCHA_PENDING job's
+        # page is the person's, whoever opened it.
+        waiting = self._captcha_pending_urls()
         for candidate in [p for p in list(self.context.pages) if not p.is_closed()]:
             try:
                 if id(candidate) in kept or "linkedin.com/" in str(candidate.url or "").casefold():
+                    continue
+                if self._url_key(str(candidate.url or "")) in waiting:
+                    kept.add(id(candidate))
                     continue
                 url = str(candidate.url)[:90]
                 candidate.close()
                 print(f"[GÖZETİMSİZ] artık sekme kapatıldı: {url}")
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "unattended.tab_hygiene")
-        pages = [p for p in list(self.context.pages) if not p.is_closed()]
+        # The CAPTCHA tabs are not counted against the cap: they are the
+        # morning's work, not clutter.
+        pages = [p for p in list(self.context.pages) if not p.is_closed() and id(p) not in kept]
         cap = int(guard.s.get("max_open_tabs") or 0)
         if cap and len(pages) > cap:
             for tab in [t for t in guard.captcha_tabs if t.get("open")][:len(pages) - cap]:
