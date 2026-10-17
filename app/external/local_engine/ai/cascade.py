@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from .budget import (
     ROLE_CLOUDFLARE,
+    ROLE_COHERE,
     ROLE_COMPOUND,
     ROLE_FAST,
     ROLE_GEMINI,
@@ -99,6 +100,7 @@ TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_SAMBANOVA,     # SambaNova (key-gated)
     ROLE_GROQ_SMALL,    # Groq gpt-oss-20b -- its own token bucket
     ROLE_GITHUB,        # GitHub Models (key-gated)
+    ROLE_COHERE,        # Cohere trial (key-gated) -- small monthly quota
     ROLE_GEMINI,        # Google
     ROLE_ZAI,           # Z.ai GLM Flash (key-gated)
     ROLE_OPENROUTER,    # OpenRouter -- the same nemotron as NVIDIA, ~9 s
@@ -122,6 +124,7 @@ PROFESSIONAL_TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_SAMBANOVA,     # SambaNova (key-gated)
     ROLE_GROQ_SMALL,    # Groq gpt-oss-20b
     ROLE_GITHUB,        # GitHub Models (key-gated)
+    ROLE_COHERE,        # Cohere trial (key-gated) -- small monthly quota
     ROLE_GEMINI,        # Google
     ROLE_ZAI,           # Z.ai (key-gated)
     ROLE_OPENROUTER,    # OpenRouter -- NVIDIA's model, 13-26 s on prose
