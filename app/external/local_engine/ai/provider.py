@@ -504,6 +504,13 @@ class OpenAICompatibleProvider:
         ).strip().casefold()
         return f"{origin}|{group}" if origin else group
 
+    #: Models (origin|id) that refuse response_format json_object.
+    _json_object_refused: set[str] = set()
+
+    @property
+    def _json_object_key(self) -> str:
+        return f"{str(self.config.base_url or '').strip().rstrip('/').casefold()}|{str(self.config.model or '').casefold()}"
+
     #: Outages in a row per API origin; each one doubles the next cooldown.
     _outage_strikes: dict[str, int] = {}
     MAX_OUTAGE_COOLDOWN_SECONDS = 900.0
@@ -588,8 +595,10 @@ class OpenAICompatibleProvider:
             return wait
         if wait <= 0:
             wait = self.default_rate_limit_cooldown_seconds
-        wait = min(wait, self.max_rate_limit_cooldown_seconds)
+        # The run remembers the provider's own reset (Gemini daily quota:
+        # "retry in 19h"); only the in-process wait is capped.
         remember_rate_limit(self.config, wait)
+        wait = min(wait, self.max_rate_limit_cooldown_seconds)
         key = self._cooldown_key
         if key:
             until = self._monotonic() + wait
@@ -701,11 +710,21 @@ class OpenAICompatibleProvider:
         mode = self.config.response_mode
         # GPT-OSS on Groq and Gemini's OpenAI compatibility endpoint both
         # support structured output. Other models safely degrade to JSON mode.
+        # Gemma on the Gemini endpoint answers a json_schema with HTTP 500
+        # (measured 2026-10-17), which starts the whole origin's outage cooldown.
+        if is_gemini and model_id.startswith("gemma-"):
+            is_gemini = False
         if mode == RESPONSE_MODE_STRICT_SCHEMA and json_schema and (is_gpt_oss or is_gemini):
             payload["response_format"] = {
                 "type": "json_schema",
                 "json_schema": json_schema,
             }
+        elif mode and self._json_object_key in self._json_object_refused:
+            # This model answered 400 to json_object ("requires a JSON
+            # schema", NVIDIA's step/diffusion spares): a schema if the call
+            # has one, otherwise the prompt alone asks for JSON.
+            if json_schema:
+                payload["response_format"] = {"type": "json_schema", "json_schema": json_schema}
         elif mode:
             payload["response_format"] = {"type": "json_object"}
 
@@ -956,7 +975,10 @@ class OpenAICompatibleProvider:
                 last_error = exc
                 if retry_affordable():
                     continue
-                if remaining_time() > 0:
+                # A slow MODEL is not a dead server: with same-key spares the
+                # timeout counts against this model only (three in a row
+                # rotate it, session_health) and the origin stays open.
+                if remaining_time() > 0 and not getattr(self.config, "fallback_models", ()):
                     self._note_outage(exc)
                 raise
             except ProviderError as exc:
@@ -1006,6 +1028,25 @@ class OpenAICompatibleProvider:
                     # A model that is merely missing costs nothing to ask
                     # again, so only a real outage earns the cooldown.
                     self._note_outage(exc)
+                raise
+            except ProviderBadRequest as exc:
+                exc.attempts = attempts
+                exc.retries = attempts - 1
+                # 2026-10-17: 80 NVIDIA calls died on "'response_format' with
+                # type 'json_object' requires a JSON schema". Learn it once
+                # per model and ask again in the shape it takes.
+                if (
+                    "response_format" in str(exc)
+                    and self._json_object_key not in self._json_object_refused
+                    and remaining_time() > 0
+                ):
+                    self._json_object_refused.add(self._json_object_key)
+                    payload = self.build_payload(
+                        messages, difficult=difficult, json_schema=json_schema,
+                        max_tokens=max_tokens, temperature=temperature,
+                    )
+                    body = json.dumps(payload).encode("utf-8")
+                    continue
                 raise
             except ProviderError as exc:
                 exc.attempts = attempts
@@ -1217,6 +1258,9 @@ class OpenAICompatibleProvider:
             content = json.dumps(content, ensure_ascii=False)
         if not isinstance(content, str):
             raise ProviderInvalidResponse("message content was not text")
+        # Reasoning text some models put in the content (Gemma on Google's
+        # endpoint: "<thought>...</thought>", deepseek/qwen: "<think>").
+        content = re.sub(r"(?is)<(thought|think)>.*?(</\1>|\Z)", "", content).strip()
 
         raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
 

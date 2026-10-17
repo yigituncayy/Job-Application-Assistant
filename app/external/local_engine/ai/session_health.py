@@ -87,6 +87,21 @@ def job_ai_usage() -> tuple[int, float, str]:
     return int(_job_calls[0]), float(_job_calls[1]), _job_block
 
 
+def _is_out(key: str) -> bool:
+    """Out now. A limit ENDS at its reset: 2026-10-17 every Gemini model took
+    a per-minute 429 in the startup probe (900 s default reset) and stayed
+    off for the whole 2.5 h run, with the cascade answering
+    PROVIDER_UNAVAILABLE 269 times. Caller holds _lock."""
+    if key in _dead:
+        return True
+    if key in _disabled:
+        if _resets.get(key, 0) > time.time():
+            return True
+        _disabled.discard(key)
+        _resets.pop(key, None)
+    return False
+
+
 def _rotate_model(model) -> bool:
     """Move ``model`` to a same-key fallback that is not out. Caller holds _lock.
 
@@ -98,14 +113,15 @@ def _rotate_model(model) -> bool:
         return False
     current = str(model.model or "")
     group = str(model.rate_limit_group or "")
-    original = getattr(model, "_primary_model", "") or current
+    # ModelConfig has slots: the primary is remembered here, per config object.
+    original = _primaries.setdefault(id(model), current)
     candidates = [original, *fallbacks]
     for candidate in candidates:
         if candidate == current:
             continue
         new_group = group[: -len(current)] + candidate if group.endswith(current) else candidate
         probe_key = f"{str(model.base_url or '').strip().rstrip('/').casefold()}|{new_group.strip().casefold()}"
-        if probe_key in _disabled or probe_key in _dead:
+        if _is_out(probe_key):
             continue
         try:
             object.__setattr__(model, "model", candidate)
@@ -119,6 +135,7 @@ def _rotate_model(model) -> bool:
 
 
 _rotations: list[tuple[str, str]] = []
+_primaries: dict[int, str] = {}
 
 
 def rate_limited_for_run(model) -> bool:
@@ -129,9 +146,23 @@ def rate_limited_for_run(model) -> bool:
     with _lock:
         _load()
         key = _key(model)
-        if key in _disabled or key in _dead:
+        if _is_out(key):
             # Another model on the same key may still have quota.
             return not _rotate_model(model)
+        # Back to the primary as soon as its own limit has passed: the
+        # fallbacks are spares, ordered weakest last.
+        primary = _primaries.get(id(model), "")
+        if primary and primary != str(model.model or ""):
+            group = str(model.rate_limit_group or "")
+            current = str(model.model or "")
+            new_group = group[: -len(current)] + primary if group.endswith(current) else primary
+            origin = str(model.base_url or "").strip().rstrip("/").casefold()
+            if not _is_out(f"{origin}|{new_group.strip().casefold()}"):
+                try:
+                    object.__setattr__(model, "model", primary)
+                    object.__setattr__(model, "rate_limit_group", new_group)
+                except Exception:  # noqa: BLE001
+                    pass
         return False
 
 
@@ -156,6 +187,7 @@ def remember_rate_limit(model, seconds: float) -> None:
 #: take it out for the rest of the run.
 _INVALID_STREAK_LIMIT = 3
 _invalid_streak: dict[str, int] = {}
+_INVALID_COOLDOWN_SECONDS = 1200.0
 
 
 def note_route_outcome(model, *, ok: bool) -> None:
@@ -167,11 +199,15 @@ def note_route_outcome(model, *, ok: bool) -> None:
             _invalid_streak.pop(key, None)
             return
         _invalid_streak[key] = _invalid_streak.get(key, 0) + 1
-        if _invalid_streak[key] >= _INVALID_STREAK_LIMIT and key not in _dead:
-            _dead[key] = "invalid responses or timeouts"
+        if _invalid_streak[key] >= _INVALID_STREAK_LIMIT and not _is_out(key):
+            # Out for a while, not for the run: a slow hour at the provider
+            # is weather (nvidia timed out all morning, answered after).
+            _invalid_streak.pop(key, None)
+            _disabled.add(key)
+            _resets[key] = max(_resets.get(key, 0), time.time() + _INVALID_COOLDOWN_SECONDS)
             # The next separately metered model on the same key takes over
             # (rate_limited_for_run rotates into fallback_models).
-            print(f"[AI-HEALTH] {getattr(model, 'name', key)} üst üste {_INVALID_STREAK_LIMIT} bozuk cevap/zaman aşımı; bu model kapatıldı, yedek modele geçilecek", flush=True)
+            print(f"[AI-HEALTH] {getattr(model, 'name', key)} ({getattr(model, 'model', '')}) üst üste {_INVALID_STREAK_LIMIT} bozuk cevap/zaman aşımı; 20 dk kapalı, yedek modele geçilecek", flush=True)
 
 
 def disable_for_run(model, reason: str) -> None:
