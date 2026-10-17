@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from .models import MailMessage, Triage, TriagedMail
+from .models import LEGACY_CATEGORY, MailMessage, Triage, TriagedMail
 from .evidence import RULES_VERSION
 from .. import obs
 
@@ -311,7 +311,7 @@ def row_to_item(row: sqlite3.Row) -> TriagedMail:
         snippet=row["snippet"],
     )
     triage = Triage(
-        category=row["category"],
+        category=LEGACY_CATEGORY.get(row["category"], row["category"]),
         score=row["score"],
         signals=[part for part in (row["signals"] or "").split(",") if part],
         summary=row["summary"],

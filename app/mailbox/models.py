@@ -18,30 +18,46 @@ from typing import Any
 #: behaviour, not documentation.
 CATEGORY_ORDER = (
     "MEETING",      # a calendar invite or a confirmed meeting time
-    "INTERVIEW",    # they want to meet / please pick a slot
     "OFFER",        # an offer or a contract
-    "ACTION",       # assessment, form, missing document, deadline
-    "REVIEW",       # uncertain; must remain visible
-    "RECRUITER",    # a human wrote and expects an answer
-    "UPDATE",       # received / in review / moved on, nothing to do
+    "INTERVIEW",    # they want to meet / please pick a slot
+    "ASSESSMENT",   # a test, a coding challenge, a recorded/AI interview to take
+    "ACTION",       # documents, a form, a question to answer
+    "RECRUITER",    # a person wrote and expects an answer
+    "REVIEW",       # job mail the rules could not read; must remain visible
+    "INCOMPLETE",   # an application left half way; the portal is nagging
+    "STATUS",       # viewed / in review / moved on, no decision
+    "RECEIVED",     # receipt: the application arrived
     "REJECTION",    # closed, negative
-    "AUTOMATED",    # a code or a link the machine consumes; no human work
-    "ALERT",        # job alerts, newsletters, marketing
-    "OTHER",
+    "ACCOUNT",      # a code, a password link, an account notice
+    "JOB_ALERT",    # job listings and digests
+    "NEWSLETTER",   # career marketing, events, social notifications
+    "OTHER",        # not about a job at all
 )
 
 CATEGORY_LABEL_TR = {
-    "MEETING": "GORUSME DAVETI",
-    "INTERVIEW": "MULAKAT TALEBI",
+    "MEETING": "GORUSME (SAATLI)",
     "OFFER": "TEKLIF",
+    "INTERVIEW": "MULAKAT DAVETI",
+    "ASSESSMENT": "TEST / ODEV",
     "ACTION": "ISLEM GEREKIYOR",
-    "REVIEW": "KONTROL GEREKIYOR",
-    "RECRUITER": "ISE ALIMCI YAZMIS",
-    "UPDATE": "DURUM BILGISI",
+    "RECRUITER": "IK MESAJI",
+    "REVIEW": "BELIRSIZ",
+    "INCOMPLETE": "YARIM BASVURU",
+    "STATUS": "DURUM",
+    "RECEIVED": "BASVURU ALINDI",
     "REJECTION": "RED",
-    "AUTOMATED": "OTOMATIK",
-    "ALERT": "IS ILANI / BULTEN",
-    "OTHER": "DIGER",
+    "ACCOUNT": "HESAP / KOD",
+    "JOB_ALERT": "ILAN ONERISI",
+    "NEWSLETTER": "BULTEN / REKLAM",
+    "OTHER": "IS DISI",
+}
+
+#: Verdicts written by the engine before the 2026-10 rewrite, read back from
+#: the store until the next run re-triages them.
+LEGACY_CATEGORY = {
+    "UPDATE": "RECEIVED",
+    "AUTOMATED": "ACCOUNT",
+    "ALERT": "JOB_ALERT",
 }
 
 #: What happened to the application, in one word. The category says what the
@@ -51,10 +67,13 @@ OUTCOME_BY_CATEGORY = {
     "MEETING": "ILERI",
     "INTERVIEW": "ILERI",
     "OFFER": "ILERI",
+    "ASSESSMENT": "ILERI",
     "ACTION": "SENDE",
+    "RECRUITER": "SENDE",
+    "INCOMPLETE": "SENDE",
     "REVIEW": "BEKLEMEDE",
-    "RECRUITER": "BEKLEMEDE",
-    "UPDATE": "BEKLEMEDE",
+    "STATUS": "BEKLEMEDE",
+    "RECEIVED": "BEKLEMEDE",
     "REJECTION": "RED",
 }
 
@@ -159,6 +178,10 @@ class Triage:
     #: run re-reads it, because otherwise the mail is filed as "already seen"
     #: and never gets the summary it was owed.
     ai_pending: bool = False
+    #: Working state for the summary, not stored: the request sentences the
+    #: evidence pass found, and whether a person (not a system) wrote it.
+    requests: list[str] = field(default_factory=list)
+    person: bool = False
 
     @property
     def rank(self) -> tuple[int, int]:

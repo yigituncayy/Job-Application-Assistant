@@ -36,12 +36,13 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from app import obs  # noqa: E402
+from app.mailbox import applications as applications_module  # noqa: E402
 from app.mailbox import report as report_module  # noqa: E402
 from app.mailbox.database import MailDatabase, row_to_item  # noqa: E402
 from app.mailbox.imap_client import MailboxError, credentials  # noqa: E402
 from app.mailbox.models import (  # noqa: E402
     CATEGORY_LABEL_TR,
-    OUTCOME_LABEL_TR,
+    CATEGORY_ORDER,
     TriagedMail,
 )
 from app.mailbox.triage import MailTriage, load_config  # noqa: E402
@@ -60,16 +61,35 @@ CONFIG_PATH = _ROOT / "mail_config.json"
 DB_PATH = _ROOT / "data" / "mail_triage.db"
 
 #: Filter entries: (label, predicate over a TriagedMail).
-FILTERS: tuple[tuple[str, str], ...] = (
-    ("Bakmaya deger", "important"),
-    ("Reddedilenler", "rejected"),
-    ("Ilerleyenler", "advanced"),
-    ("Kontrol gerekiyor", "review"),
-    ("Hepsi", "all"),
-    ("Gorusmeler", "meetings"),
-    ("Islem gerekenler", "todo"),
-    ("Okunmamislar", "unread"),
-    ("Gizlenenler", "hidden"),
+#: The sidebar, top to bottom. "Onemli" is the morning view; "Basvurular"
+#: folds the thousands of receipts and rejections into one row per employer;
+#: every category then has its own shelf, so nothing is hidden and nothing is
+#: in the way.
+VIEWS: tuple[tuple[str, str], ...] = (
+    ("important", "ONEMLI"),
+    ("applications", "BASVURULAR (sirket)"),
+    *((key, CATEGORY_LABEL_TR[key]) for key in CATEGORY_ORDER if key != "OTHER"),
+    ("OTHER", CATEGORY_LABEL_TR["OTHER"]),
+    ("unread", "OKUNMAMIS"),
+    ("all", "HEPSI"),
+)
+
+MAIL_COLUMNS = (
+    ("score", "Skor", 50, "center"),
+    ("category", "Kategori", 130, "w"),
+    ("company", "Sirket", 170, "w"),
+    ("subject", "Konu", 420, "w"),
+    ("when", "Geldi", 90, "center"),
+    ("meeting", "Gorusme", 110, "w"),
+)
+
+APP_COLUMNS = (
+    ("stage", "Durum", 110, "w"),
+    ("company", "Sirket", 240, "w"),
+    ("count", "Mail", 50, "center"),
+    ("roles", "Rol", 360, "w"),
+    ("last", "Son", 90, "center"),
+    ("unread", "Okunmamis", 80, "center"),
 )
 
 
@@ -110,6 +130,8 @@ class MailWindow(tk.Toplevel):
         self.min_score = int(self.config_data.get("report", {}).get("min_score", 55))
         self.items: list[TriagedMail] = []
         self.rows: dict[str, TriagedMail] = {}
+        self.app_rows: dict[str, applications_module.Application] = {}
+        self.applications: list[applications_module.Application] = []
         self._results: queue.Queue = queue.Queue()
         self._progress: queue.Queue = queue.Queue()
         self._busy = False
@@ -191,37 +213,35 @@ class MailWindow(tk.Toplevel):
         self.cards = ttk.Frame(self, style="T.TFrame", padding=(18, 0, 18, 10))
         self.cards.pack(fill="x")
 
-        bar = ttk.Frame(self, style="T.TFrame", padding=(18, 0, 18, 8))
-        bar.pack(fill="x")
-        ttk.Label(bar, text="Goster:", style="Dim.TLabel").pack(side="left")
-        self.filter_var = tk.StringVar(value=FILTERS[0][0])
-        picker = ttk.Combobox(bar, textvariable=self.filter_var, state="readonly",
-                              width=18, style="T.TCombobox",
-                              values=[label for label, _ in FILTERS])
-        picker.pack(side="left", padx=(6, 14))
-        picker.bind("<<ComboboxSelected>>", lambda _e: self._fill_table())
+        main = ttk.Frame(self, style="T.TFrame", padding=(18, 0, 18, 0))
+        main.pack(fill="both", expand=True)
 
+        side = ttk.Frame(main, style="T.TFrame")
+        side.pack(side="left", fill="y", padx=(0, 12))
+        self.view = "important"
+        self.sidebar = tk.Listbox(
+            side, width=26, bg=PANEL, fg=TEXT, bd=0, highlightthickness=0,
+            selectbackground="#1e3a5f", selectforeground=TEXT, activestyle="none",
+            font=("Segoe UI", 10), exportselection=False,
+        )
+        self.sidebar.pack(fill="y", expand=True)
+        self.sidebar.bind("<<ListboxSelect>>", self._on_view)
+
+        body = ttk.Frame(main, style="T.TFrame")
+        body.pack(side="left", fill="both", expand=True)
+
+        bar = ttk.Frame(body, style="T.TFrame", padding=(0, 0, 0, 8))
+        bar.pack(fill="x")
         ttk.Label(bar, text="Ara:", style="Dim.TLabel").pack(side="left")
         self.search_var = tk.StringVar()
-        entry = ttk.Entry(bar, textvariable=self.search_var, width=32, style="T.TEntry")
+        entry = ttk.Entry(bar, textvariable=self.search_var, width=36, style="T.TEntry")
         entry.pack(side="left", padx=(6, 14))
         entry.bind("<KeyRelease>", lambda _e: self._fill_table())
-
         self.count_label = ttk.Label(bar, text="", style="Dim.TLabel")
         self.count_label.pack(side="right")
 
-        body = ttk.Frame(self, style="T.TFrame", padding=(18, 0, 18, 0))
-        body.pack(fill="both", expand=True)
-
-        self.tree = self._tree(body, (
-            ("score", "Skor", 55, "center"),
-            ("outcome", "Sonuc", 90, "w"),
-            ("category", "Kategori", 130, "w"),
-            ("sender", "Gonderen", 200, "w"),
-            ("subject", "Konu", 420, "w"),
-            ("when", "Geldi", 95, "center"),
-            ("meeting", "Gorusme", 120, "w"),
-        ))
+        self.tree = self._tree(body, MAIL_COLUMNS)
+        self._columns = MAIL_COLUMNS
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
         self.tree.bind("<Double-1>", lambda _e: self._open_in_gmail())
 
@@ -266,6 +286,16 @@ class MailWindow(tk.Toplevel):
         for index, (_, item) in enumerate(rows):
             tree.move(item, "", index)
 
+    def _set_columns(self, columns: tuple[tuple[str, str, int, str], ...]) -> None:
+        if columns is self._columns:
+            return
+        self._columns = columns
+        self.tree.configure(columns=[key for key, _, _, _ in columns])
+        for key, heading, width, anchor in columns:
+            self.tree.heading(key, text=heading, anchor=anchor,
+                              command=lambda k=key, t=self.tree: self._sort(t, k))
+            self.tree.column(key, width=width, anchor=anchor, stretch=(anchor == "w"))
+
     def _build_detail(self, parent: tk.Misc) -> tk.Text:
         holder = ttk.Frame(parent, style="T.TFrame", padding=(0, 10, 0, 0))
         holder.pack(fill="x")
@@ -305,7 +335,9 @@ class MailWindow(tk.Toplevel):
         finally:
             db.close()
         self.items.sort(key=lambda item: item.sort_key)
+        self.applications = applications_module.build(self.items)
         self._fill_cards()
+        self._fill_sidebar()
         self._fill_table()
         if not self.items:
             self._say(
@@ -315,45 +347,84 @@ class MailWindow(tk.Toplevel):
         else:
             self._say(f"{len(self.items)} e-posta son {days} gunden okundu.")
 
+    def _matches(self, item: TriagedMail, needle: str) -> bool:
+        if not needle:
+            return True
+        mail, triage = item.mail, item.triage
+        hay = f"{mail.subject} {mail.from_name} {mail.from_email} {triage.summary} {triage.company}"
+        return needle in hay.casefold()
+
     def _visible(self) -> list[TriagedMail]:
-        mode = dict((label, key) for label, key in FILTERS).get(
-            self.filter_var.get(), "important"
-        )
+        view = self.view
         needle = self.search_var.get().strip().casefold()
         out: list[TriagedMail] = []
         for item in self.items:
             triage, mail = item.triage, item.mail
-            # Not about a job: never ranked, never shown, not even under
-            # "Hepsi". The user asked for these not to be considered at all.
-            if triage.off_topic:
-                continue
-            if mode == "rejected" and triage.outcome != "RED":
-                continue
-            if mode == "advanced" and triage.outcome != "ILERI":
-                continue
-            if mode == "important" and triage.score < self.min_score:
-                continue
-            if mode == "review" and triage.category != "REVIEW" and "needs_human_review" not in triage.signals:
-                continue
-            if mode == "hidden" and triage.score >= self.min_score:
-                continue
-            if mode == "meetings" and triage.meeting_at is None and not triage.missed:
-                continue
-            if mode == "todo" and triage.category not in ("ACTION", "INTERVIEW", "OFFER", "RECRUITER", "REVIEW"):
-                continue
-            if mode == "unread" and mail.seen:
-                continue
-            if needle:
-                hay = f"{mail.subject} {mail.from_name} {mail.from_email} {triage.summary}"
-                if needle not in hay.casefold():
+            if view == "OTHER":
+                if not triage.off_topic and triage.category != "OTHER":
                     continue
-            out.append(item)
+            elif triage.off_topic:
+                # Not about a job: only on its own shelf.
+                continue
+            elif view == "important":
+                if triage.score < self.min_score and not triage.missed:
+                    continue
+            elif view == "unread":
+                if mail.seen:
+                    continue
+            elif view in CATEGORY_LABEL_TR and triage.category != view:
+                continue
+            if self._matches(item, needle):
+                out.append(item)
         return out
+
+    def _counts(self) -> dict[str, int]:
+        counts = {key: 0 for key, _ in VIEWS}
+        for item in self.items:
+            triage = item.triage
+            if triage.off_topic or triage.category == "OTHER":
+                counts["OTHER"] += 1
+                continue
+            counts["all"] += 1
+            counts[triage.category] = counts.get(triage.category, 0) + 1
+            if triage.score >= self.min_score or triage.missed:
+                counts["important"] += 1
+            if not item.mail.seen:
+                counts["unread"] += 1
+        counts["applications"] = len(self.applications)
+        return counts
+
+    def _fill_sidebar(self) -> None:
+        counts = self._counts()
+        self.sidebar.delete(0, "end")
+        for index, (key, label) in enumerate(VIEWS):
+            count = counts.get(key, 0)
+            self.sidebar.insert("end", f"  {label}   ({count})")
+            if count == 0 and key not in ("important", "applications", "all"):
+                self.sidebar.itemconfigure(index, foreground=DIM)
+            if key in ("MEETING", "OFFER", "INTERVIEW", "ASSESSMENT") and count:
+                self.sidebar.itemconfigure(index, foreground=BAD)
+        keys = [key for key, _ in VIEWS]
+        position = keys.index(self.view) if self.view in keys else 0
+        self.sidebar.selection_clear(0, "end")
+        self.sidebar.selection_set(position)
+
+    def _on_view(self, _event: object = None) -> None:
+        selection = self.sidebar.curselection()
+        if not selection:
+            return
+        self.view = VIEWS[selection[0]][0]
+        self._fill_table()
 
     def _fill_table(self) -> None:
         for row in self.tree.get_children(""):
             self.tree.delete(row)
         self.rows.clear()
+        self.app_rows.clear()
+        if self.view == "applications":
+            self._fill_applications()
+            return
+        self._set_columns(MAIL_COLUMNS)
         folded = report_module.collapse_duplicates(self._visible())
         for item, repeats in folded:
             triage, mail = item.triage, item.mail
@@ -371,15 +442,35 @@ class MailWindow(tk.Toplevel):
                 meeting = "son: " + triage.deadline.strftime("%d.%m")
             row_id = self.tree.insert("", "end", values=(
                 triage.score,
-                OUTCOME_LABEL_TR.get(triage.outcome, ""),
                 label,
-                (mail.from_name or mail.from_email)[:34],
+                (triage.company or mail.from_name or mail.from_email)[:34],
                 subject[:110],
                 mail.date.strftime("%d.%m %H:%M") if mail.date else "",
                 meeting,
             ), tags=(self._tone(item),))
             self.rows[row_id] = item
         self.count_label.configure(text=f"{len(folded)} satir")
+
+    def _fill_applications(self) -> None:
+        self._set_columns(APP_COLUMNS)
+        needle = self.search_var.get().strip().casefold()
+        shown = 0
+        for app in self.applications:
+            if needle and needle not in f"{app.company} {' '.join(app.roles)}".casefold():
+                continue
+            tone = {"OFFER": "hot", "MEETING": "hot", "INTERVIEW": "hot", "ASSESSMENT": "warm",
+                    "ACTION": "warm", "RECRUITER": "warm", "REJECTION": "dim"}.get(app.stage, "cool")
+            row_id = self.tree.insert("", "end", values=(
+                app.stage_label,
+                app.company[:40],
+                len(app.mails),
+                ", ".join(app.roles)[:90],
+                app.last_at.strftime("%d.%m %H:%M") if app.last_at else "",
+                app.unread or "",
+            ), tags=(tone,))
+            self.app_rows[row_id] = app
+            shown += 1
+        self.count_label.configure(text=f"{shown} sirket")
 
     @staticmethod
     def _tone(item: TriagedMail) -> str:
@@ -426,9 +517,39 @@ class MailWindow(tk.Toplevel):
 
     def _selected(self) -> TriagedMail | None:
         selection = self.tree.selection()
-        return self.rows.get(selection[0]) if selection else None
+        if not selection:
+            return None
+        app = self.app_rows.get(selection[0])
+        if app is not None:
+            return app.latest
+        return self.rows.get(selection[0])
+
+    def _show_application(self, app: "applications_module.Application") -> None:
+        text = self.detail
+        text.configure(state="normal")
+        text.delete("1.0", "end")
+        text.insert("end", f"{app.company}\n", "h")
+        text.insert("end", f"Durum: {app.stage_label}   |   {len(app.mails)} e-posta\n", "dim")
+        if app.roles:
+            text.insert("end", "Rol: ", "h")
+            text.insert("end", ", ".join(app.roles) + "\n")
+        text.insert("end", "\nZAMAN CIZELGESI (yeniden eskiye)\n", "h")
+        for item in app.mails:
+            mail, triage = item.mail, item.triage
+            when = mail.date.strftime("%d.%m %H:%M") if mail.date else "?"
+            label = CATEGORY_LABEL_TR.get(triage.category, triage.category)
+            unread = "" if mail.seen else " *"
+            text.insert("end", f"  {when}  {label:<16} {mail.subject[:90]}{unread}\n", "body")
+        text.insert("end", "\n(Gmail'de ac: en son e-postayi acar)", "dim")
+        text.configure(state="disabled")
 
     def _on_select(self, _event: object = None) -> None:
+        selection = self.tree.selection()
+        app = self.app_rows.get(selection[0]) if selection else None
+        if app is not None:
+            self.link_button.configure(state="disabled")
+            self._show_application(app)
+            return
         item = self._selected()
         self.link_button.configure(
             state="normal" if item and item.triage.meeting_link else "disabled"
