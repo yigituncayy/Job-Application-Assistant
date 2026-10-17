@@ -248,12 +248,22 @@ class LocalFallbackProcessor:
         if page is not None:
             ordered.append(page)
         ordered.extend(candidate for candidate in pages if candidate is not page)
+        # FORMS WAITING AT THEIR CAPTCHA ARE NOT THIS JOB'S. Every LOOP/TIMEOUT
+        # abort closed all non-LinkedIn tabs, the filled CAPTCHA window with
+        # them: by morning no form was left to tick (2026-10-17).
+        try:
+            waiting = self._captcha_pending_urls()
+        except Exception:  # noqa: BLE001
+            waiting = set()
+        kept = {id(t.get("page")) for t in getattr(self.unattended, "captcha_tabs", []) or [] if t.get("open")}
         for candidate in ordered:
             try:
                 if candidate is None or candidate.is_closed():
                     continue
                 url = str(candidate.url or '').casefold()
                 if 'linkedin.com/' in url:
+                    continue
+                if candidate is not page and (id(candidate) in kept or self._url_key(str(candidate.url or '')) in waiting):
                     continue
                 try:
                     candidate.close(run_before_unload=False)
@@ -1997,13 +2007,18 @@ class LocalFallbackProcessor:
                 obs.swallowed(_obs_exc, "unattended.tab_hygiene")
         # The CAPTCHA tabs are not counted against the cap: they are the
         # morning's work, not clutter.
-        pages = [p for p in list(self.context.pages) if not p.is_closed() and id(p) not in kept]
+        # The cap trims the OTHER tabs, oldest first. It used to close CAPTCHA
+        # tabs to make room for ordinary ones -- silently: every filled form
+        # moved to the CAPTCHA window was gone by morning (2026-10-17).
+        pages = [p for p in list(self.context.pages) if not p.is_closed() and id(p) not in kept
+                 and "linkedin.com/" not in str(p.url or "").casefold()]
         cap = int(guard.s.get("max_open_tabs") or 0)
         if cap and len(pages) > cap:
-            for tab in [t for t in guard.captcha_tabs if t.get("open")][:len(pages) - cap]:
-                tab["open"] = False
+            for extra in pages[:len(pages) - cap]:
                 try:
-                    tab["page"].close()
+                    url = str(extra.url)[:90]
+                    extra.close()
+                    print(f"[GÖZETİMSİZ] sekme sınırı; kapatıldı: {url}")
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "unattended.tab_cap")
 
