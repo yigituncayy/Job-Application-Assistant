@@ -228,6 +228,13 @@ class ExternalDatabase:
             return ""
         return until if until and until > utc_now() else ""
 
+    def rest_for(self, linkedin_job_id: str, *, hours: float) -> None:
+        """Offer the job again after ``hours`` (replaces the failure cooldown)."""
+        from datetime import timedelta
+        until = (datetime.now(timezone.utc) + timedelta(hours=hours)).replace(microsecond=0).isoformat()
+        self.conn.execute("UPDATE external_jobs SET retry_after=? WHERE linkedin_job_id=?", (until, linkedin_job_id))
+        self.conn.commit()
+
     def set_status(self, linkedin_job_id: str, status: str, error: str | None = None) -> None:
         now = utc_now()
         applied_at = now if status in {"SHORTLIST_APPLIED", "LOCAL_SUBMITTED"} else None

@@ -2723,6 +2723,19 @@ class LocalFallbackProcessor:
             page.wait_for_timeout(250)
             job.external_url = page.url
 
+            # THE SITE IS DOWN FOR MAINTENANCE, NOT WITHOUT A FORM. Workday's
+            # weekend window sends every tenant to
+            # community.workday.com/maintenance-page; four jobs were recorded
+            # NO_APPLY_BUTTON and rested for 7 days (2026-10-17). A few hours.
+            if re.search(r"maintenance[-_]?page|/maintenance(?:[/?#]|$)", str(page.url or ""), re.I):
+                note = f"site bakımda, 3 saat sonra tekrar: {str(page.url)[:120]}"
+                self.tracking_db.set_status(str(job_id), "LOCAL_SKIPPED", note)
+                self.tracking_db.rest_for(str(job_id), hours=3)
+                memory_db.set_job_status(job_id, "LOCAL_SKIPPED", note)
+                print(f"[SKIP] {note}")
+                obs.event("job.site_maintenance", url=str(page.url)[:200])
+                return False
+
             # The listing check above uses the client's name; some employers
             # only identify themselves on the application page itself. micro1
             # is the reported case: its wordmark sits in the top-left corner
