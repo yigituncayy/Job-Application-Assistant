@@ -28,6 +28,16 @@
                 // consent dialog marks the whole app root aria-hidden.)
                 const own = node.getBoundingClientRect();
                 if (own.right + window.scrollX <= 0 || own.bottom + window.scrollY <= 0) return true;
+                // A readonly box a few pixels wide is an autofill decoy
+                // (ApplyToEducation: <input id="username" class="dummy"
+                // readonly>, CSS width 1px): it held the "Create an account"
+                // step as an unanswered required "Email Address*".
+                if (node.readOnly && own.width > 0 && (own.width <= 4 || own.height <= 4)) return true;
+                // A readonly TEXTAREA is text to read (Simplication's "Terms &
+                // Conditions" box holds the terms): typed into, its text was
+                // wiped and the step held as unanswered. Widgets that paint a
+                // choice into a readonly box are inputs, not textareas.
+                if (tag === 'textarea' && node.readOnly) return true;
                 for (let cur = node.parentElement, depth = 0; cur && depth < 6; cur = cur.parentElement, depth++) {
                   const box = cur.getBoundingClientRect();
                   if ((box.width <= 2 || box.height <= 2)
