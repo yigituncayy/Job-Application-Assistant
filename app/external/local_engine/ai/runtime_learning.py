@@ -117,6 +117,71 @@ class AnswerLearningMixin:
                 obs.swallowed(_obs_exc, "rejected_for")
         return result[-5:]
 
+    def reusable_accepted_answer(self, field: Any, question: str = "") -> str | None:
+        """THE ANSWER BANK: a choice already sent in a submitted application.
+
+        field_feedback held 909 submission-proven, reusable answers and nothing
+        read them -- only REJECTED rows were consulted. When the models are out
+        of quota (most of the night of 2026-10-16) the same question went
+        unanswered again. The most frequent proven answer for the same
+        question and the same option set is used, unless it was ever rejected.
+        """
+        if self.memory is None:
+            return None
+        options = list(getattr(field, "options", []) or [])
+        kind = str(getattr(field, "kind", "") or "").casefold()
+        if not options or kind in {"password", "file", "textarea", "text", "email", "tel", "url", "number", "date"}:
+            return None
+        try:
+            from collections import Counter
+            from ..utils import options_signature
+
+            label = str(question or getattr(field, "label", "") or "")
+            # A STATUS IS READ, NEVER REMEMBERED. "Are you based in ?" was stored
+            # with Yes after the page dropped the country from the label; reused
+            # on another country's question it would be a false claim. Location,
+            # legal standing and eligibility go through legal_claim, and a label
+            # with a hole in it is not a question to copy an answer into.
+            import re as _re
+            if _re.search(r"\s[?:]\s*$|\(\s*\)|\[\s*\]", label) or _re.search(
+                r"based in|located in|live in|living in|reside|relocat|commut|authori[sz]|eligib|permit|visa|"
+                r"sponsor|citizen|nationalit|right to work|legally|work in (?:the )?(?:country|eu|uk|us)|"
+                r"wohn|aufenthalt|arbeitserlaubnis|staatsangeh|residen|cittadinanz|permesso|nacionalidad",
+                label, _re.I,
+            ):
+                return None
+            try:
+                from .legal_claim import read_legal_claim
+                if read_legal_claim(label) is not None:
+                    return None
+            except Exception:  # noqa: BLE001
+                pass
+            canonical = self._intent_bucket(field, label).split("|")[-1]
+            rows = self.memory.accepted_field_answers(
+                canonical_question_key=canonical, options_signature=options_signature(options)
+            )
+            if not rows:
+                return None
+            rejected = {
+                str(r["answer"] or "").strip().casefold()
+                for r in self.memory.rejected_field_answers(canonical_question_key=canonical, limit=20)
+            }
+            votes = Counter(
+                str(r["answer"] or "").strip() for r in rows
+                if str(r["answer"] or "").strip() and str(r["answer"] or "").strip().casefold() not in rejected
+            )
+            if not votes:
+                return None
+            answer, count = votes.most_common(1)[0]
+            # The answer must still be one of this control's options.
+            from ..utils import find_option
+            if find_option(answer, options) is None:
+                return None
+            return answer
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"[AI-LEARN] answer bank lookup skipped: {type(exc).__name__}")
+            return None
+
     def record_accepted_answer(
         self,
         field: Any,

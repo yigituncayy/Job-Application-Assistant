@@ -1501,6 +1501,18 @@ class LocalFallbackProcessor:
             self._ai.last_answer_meta = dict(meta)
             print(f"      [AI-MEMO] {str(getattr(field, 'label', ''))[:70]}: bu ilanda zaten soruldu; model yeniden çağrılmadı")
             return dict(plan) if isinstance(plan, dict) else plan
+        banked = None
+        bank = getattr(self._ai, "reusable_accepted_answer", None)
+        if callable(bank):
+            banked = bank(field)
+        if banked:
+            print(f"      [ANSWER-BANK] {str(getattr(field, 'label', ''))[:70]}: gönderilmiş başvurulardan '{banked[:40]}' (AI çağrılmadı)")
+            obs.event("ai.answer_bank_hit", label=str(getattr(field, "label", ""))[:120], answer=banked[:80])
+            plan = {"status": "planned", "intent": "ANSWER_BANK", "action": "select_option",
+                    "value": banked, "confidence": 0.9, "grounding_keys": ["answer_bank"],
+                    "short_reason": "same question and options answered in a submitted application"}
+            memo[key] = (dict(plan), {"source": "ANSWER_BANK"})
+            return plan
         plan = self._ai_resolve_field_action_uncached(field, form_state, job, job_id, page)
         if isinstance(plan, dict) and self._ai_answer_on_list(field, plan.get("value")):
             memo[key] = (dict(plan), dict(getattr(self._ai, "last_answer_meta", {}) or {}))
