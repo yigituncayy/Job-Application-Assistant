@@ -1472,6 +1472,12 @@ class FieldExtractionMixin(FormEngineConstants):
                         f" {x}" in padded for x in ("extension", "ext ", "durchwahl", "dahili", "poste")
                     ):
                         return ""
+                    # "phonetic spelling" of a name starts with "phone":
+                    # Vision33's pronunciation question took the number.
+                    if value == "Phone Number" and " phonetic" in padded and not re.search(
+                        r" (?:tele)?phone(?: number| no|number)? ", padded
+                    ):
+                        continue
                     return value
             if kind == "email":
                 return "Email"

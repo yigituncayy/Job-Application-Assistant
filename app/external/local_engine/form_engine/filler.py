@@ -293,6 +293,13 @@ class FormFillMixin(FormEngineConstants):
                             continue
                         except Exception as _obs_exc:  # noqa: BLE001
                             obs.swallowed(_obs_exc, "fill_visible_form.dial_recheck")
+                # WHAT THE PERSON SEES MATCHES WHAT WAS WRITTEN. Whatever path
+                # set a hidden <select> (profile date parts, range lists), its
+                # painted list is brought level once the page is done.
+                try:
+                    self._sync_all_painted_selects(fields)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "fill_visible_form.painted_sweep")
                 return filled
 
             field = pending[0]

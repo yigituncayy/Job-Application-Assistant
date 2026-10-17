@@ -109,6 +109,157 @@ class FieldWriterMixin(FormEngineConstants):
                 return candidate
         return answer
 
+    _PAINTED_SELECT_JS = r"""
+    ({key, wanted}) => {
+      // A HIDDEN <select> WITH ITS OWN PAINTED LIST. OTYS (i4m.be) keeps the
+      // real select in div.select_hider and draws div.option[value] rows above
+      // it; the native value was set, the painted list still read "Selecteer
+      // een optie" and the person saw an empty form. The painted row whose
+      // value is the chosen option is the control to press.
+      const node = document.querySelector(`[data-eaa-field="${(window.__eaaEsc||CSS.escape)(key)}"]`);
+      if (!node || node.tagName !== 'SELECT') return '';
+      const norm = v => String(v || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+      const option = [...node.options].find(o => norm(o.text) === norm(wanted));
+      if (!option) return '';
+      const values = new Set([...node.options].map(o => String(o.value)).filter(Boolean));
+      let box = node.parentElement;
+      for (let d = 0; box && d < 4; d += 1, box = box.parentElement) {
+        const rows = [...box.querySelectorAll('[value],[data-value]')]
+          .filter(r => !node.contains(r) && r !== node && r.tagName !== 'OPTION' && r.tagName !== 'INPUT');
+        const hits = rows.filter(r => values.has(String(r.getAttribute('value') ?? r.getAttribute('data-value'))));
+        if (hits.length >= Math.min(2, values.size)) {
+          // THE OPTION PANEL, NOT THE CHIP. A chosen chip carries the same
+          // value as its row and comes first in the DOM; taken as the row it
+          // was clicked -- its x removes the choice -- and the check read the
+          // chip's own text away. The panel is the parent holding most rows.
+          const counts = new Map();
+          hits.forEach(r => counts.set(r.parentElement, (counts.get(r.parentElement) || 0) + 1));
+          const panel = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+          const row = hits.find(r => r.parentElement === panel
+            && String(r.getAttribute('value') ?? r.getAttribute('data-value')) === String(option.value));
+          if (!row) return '';
+          // What the person SEES decides, not the row's class: OTYS marks the
+          // row "selected" from the hidden select while its label still says
+          // "Selecteer een optie" (Month/Year stayed blank).
+          // A closed panel's rows are not rendered text, so the box's own
+          // innerText is the chips/label the person sees; an open panel's
+          // rows are taken out first. Removing [value] nodes also removed the
+          // chips (they carry value too) and a shown choice was clicked again
+          // -- a toggle that UNSELECTED it on multi lists.
+          // The shown label/chips are the box's text OUTSIDE the option
+          // panel and the hidden select, read from its text nodes: innerText
+          // depends on the panel being open (open, OTYS hides the label and
+          // the shown "English" read as nothing -- clicked again).
+          const shown = [];
+          const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+          for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+            if (panel.contains(t) || node.parentElement.contains(t)) continue;
+            shown.push(t.textContent);
+          }
+          const seen = norm(shown.join(' '));
+          const want = norm(option.text);
+          if (want && ` ${seen} `.includes(` ${want} `)) return 'synced';
+          box.setAttribute('data-eaa-painted-box', key);
+          row.setAttribute('data-eaa-painted-row', key);
+          return 'click';
+        }
+      }
+      return '';
+    }
+    """
+
+    def _sync_painted_select(self, field: DetectedField, choice: str) -> bool:
+        """Choose in the site's painted list; True when the hidden select now holds it."""
+        try:
+            verdict = str(self._scope.evaluate(self._PAINTED_SELECT_JS, {"key": field.key, "wanted": choice}) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_sync_painted_select.probe")
+            return False
+        if verdict == "synced":
+            return self._hidden_select_holds(field, choice)
+        if verdict != "click":
+            return False
+        key = str(field.key)
+        try:
+            # A list left open by the previous field covers this one.
+            self.page.keyboard.press("Escape")
+            self.page.wait_for_timeout(120)
+            row = self._scope.locator(f'[data-eaa-painted-row="{key}"]').first
+
+            def press(locator) -> None:
+                # A real click first; a sticky header or the widget's own
+                # overlay can take it, and these lists listen to the DOM
+                # events themselves, so the same events are then sent there.
+                locator.evaluate("e => e.scrollIntoView({block: 'center'})")
+                try:
+                    locator.click(timeout=1500)
+                except Exception:  # noqa: BLE001
+                    locator.evaluate(
+                        "e => ['mousedown','mouseup','click'].forEach(t => "
+                        "e.dispatchEvent(new MouseEvent(t, {bubbles: true, cancelable: true, view: window})))"
+                    )
+
+            if not row.is_visible(timeout=300):
+                box = self._scope.locator(f'[data-eaa-painted-box="{key}"]').first
+                # The opener is the first VISIBLE part of the widget.
+                opener = box.locator(":scope > *:visible").first
+                press(opener if opener.count() else box)
+                self.page.wait_for_timeout(300)
+            press(row)
+            self.page.wait_for_timeout(200)
+            self.page.keyboard.press("Escape")
+        except Exception as exc:  # noqa: BLE001
+            print(f"      [PAINTED-SELECT] {str(field.label)[:50]}: çizili liste seçilemedi ({type(exc).__name__}: {str(exc).splitlines()[0][:80]} | {[l.strip()[:90] for l in str(exc).splitlines() if 'intercept' in l or 'visible' in l or 'locator(' in l][:3]})")
+            obs.swallowed(exc, "_sync_painted_select.click")
+            return False
+        held = self._hidden_select_holds(field, choice)
+        print(f"      [PAINTED-SELECT] {str(field.label)[:50]}: çizili listeden seçildi -> {choice[:40]}"
+              + ("" if held else " (gizli select tutmadı; doğrudan yazılacak)"))
+        return held
+
+    def _sync_all_painted_selects(self, fields: list[DetectedField]) -> int:
+        """Every hidden select that holds a value shows it in its painted list."""
+        done = 0
+        for field in fields:
+            if field.kind != "select":
+                continue
+            try:
+                target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+                if not target.count() or target.is_visible(timeout=150):
+                    continue
+                chosen = [str(t) for t in target.evaluate(
+                    "e => [...e.selectedOptions].filter(o => o.value).map(o => o.text)") or []]
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_sync_all_painted_selects.read")
+                continue
+            # A multi list's row TOGGLES: pressing a row the hidden select
+            # already holds takes the choice away (OTYS Availability ended
+            # empty). The record is the select; only single lists are drawn.
+            if len(chosen) > 1 or target.evaluate("e => e.multiple"):
+                continue
+            for label in chosen:
+                verdict = ""
+                try:
+                    verdict = str(self._scope.evaluate(self._PAINTED_SELECT_JS, {"key": field.key, "wanted": label}) or "")
+                except Exception:  # noqa: BLE001
+                    verdict = ""
+                if verdict == "click" and self._sync_painted_select(field, label):
+                    done += 1
+        return done
+
+    def _hidden_select_holds(self, field: DetectedField, choice: str) -> bool:
+        try:
+            return bool(self._scope.evaluate(
+                r"""({key, wanted}) => {
+                  const n = document.querySelector(`[data-eaa-field="${(window.__eaaEsc||CSS.escape)(key)}"]`);
+                  const norm = v => String(v || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+                  return Boolean(n && n.tagName === 'SELECT' && [...n.selectedOptions].some(o => norm(o.text) === norm(wanted)));
+                }""",
+                {"key": field.key, "wanted": choice},
+            ))
+        except Exception:  # noqa: BLE001
+            return False
+
     def _text_length_limit(self, field: DetectedField) -> int:
         """The box's character limit: its ``maxlength`` or the one it prints."""
         if field.kind not in {"text", "textarea"}:
@@ -363,6 +514,14 @@ class FieldWriterMixin(FormEngineConstants):
             self._fill_checkbox(target, answer, field)
             return
         if field.kind == "select" and self._fill_range(target, field, answer):
+            # A range list (day/month/year) under a painted list (OTYS) too.
+            try:
+                if not target.is_visible(timeout=200):
+                    chosen = str(target.evaluate("e => e.selectedOptions[0] ? e.selectedOptions[0].text : ''") or "")
+                    if chosen:
+                        self._sync_painted_select(field, chosen)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "fill_range.painted")
             return
         if field.kind == "select":
             live_options = list(field.options or [])
@@ -417,6 +576,11 @@ class FieldWriterMixin(FormEngineConstants):
             except Exception:
                 target_visible = False
 
+            # The painted list goes FIRST: pressed like a person would, the
+            # site writes its own hidden select; pre-setting the select made
+            # OTYS treat the click as a toggle and the list stayed blank.
+            if not target_visible and self._sync_painted_select(field, choice):
+                return
             try:
                 if not target_visible:
                     raise RuntimeError("hidden native select; using direct assignment")

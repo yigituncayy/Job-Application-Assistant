@@ -929,6 +929,24 @@
                 if (node.tagName === 'TEXTAREA' && placeholderName && placeholderName.split(/\s+/).length >= 3) {
                   return placeholderName;
                 }
+                // THE "OTHER" BOX OF A CHOICE GROUP. BambooHR draws
+                // <input name="..._other" placeholder="Please Specify"> right
+                // after the radio group; geometry named it after the option
+                // above ("International Student") and it was answered "Yes".
+                // It is the group's question, asked for the Other option.
+                if (node.matches?.('input:not([type]),input[type="text"]')
+                    && (/(^|[-_.\[])other\]?$/i.test(String(node.name || node.id || ''))
+                      || /^(please )?(specify|explain|describe)\b|^(bitte )?angeben|^pr[ée]cise[zr]|^especifique|^specificare|^belirtin/i.test(String(node.getAttribute('placeholder') || '').trim()))) {
+                  let hop = node;
+                  for (let i = 0; i < 5 && hop && !hop.previousElementSibling; i++) hop = hop.parentElement;
+                  const group = hop?.previousElementSibling;
+                  const choices = group ? [...group.querySelectorAll('input[type="radio"],input[type="checkbox"]')] : [];
+                  const lastText = choices.length ? clean(choices[choices.length - 1].closest('label')?.innerText || '') : '';
+                  if (choices.length >= 2 && /^(other|others|autre|andere|sonstige|otro|otra|altro|outro|inne|diğer|overig)\b/i.test(lastText)) {
+                    const ask = clean(group.querySelector('legend,[role="radiogroup"] label,label:not(:has(input))')?.innerText || '').replace(/\s*\*\s*$/, '');
+                    if (ask) return `${ask.replace(/[?:]+/g, '').trim().slice(0, 300)} - ${lastText}, please specify`;
+                  }
+                }
                 if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities|school(?: name)?|institution|university|college|field of study|major|degree|discipline|summary|first name|last name|given name|family name|middle name|surname|vorname|nachname|prénom|prenom|nom|zip(?: code)?|postal code|post ?code|postleitzahl|plz|code postal|city|town|state|province|street(?: address)?)$/i.test(placeholderName)) {
                   return placeholderName;
                 }
