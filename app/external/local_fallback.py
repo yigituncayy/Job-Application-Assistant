@@ -3446,6 +3446,25 @@ class LocalFallbackProcessor:
                             continue
 
                     skip_blind_retries = False
+                    # A BLOCKER NO RETRY CAN CLEAR ENDS THE JOB AT ONCE. A national
+                    # ID the record does not hold (Codice Fiscale, place of birth,
+                    # personnummer), a missing record or an old password on the
+                    # tenant: the repeat, the second full pass and the page agent
+                    # cost ~107 s each and changed nothing (2026-10-16, 15 jobs).
+                    # Unattended only; a person watching still gets the prompt.
+                    if self._nobody_watching() and checkpoint_code in {
+                        "sensitive_fact_manual", "record_missing", "account_password_mismatch",
+                    }:
+                        capture = self.debug.capture(
+                            page, job=job, stage=f"hopeless_{checkpoint_code}", error=exc,
+                            extra={"early_exit": True},
+                        )
+                        reason = f"çözülemez engel ({checkpoint_code}): {exc}"
+                        self.tracking_db.set_status(job_id, "LOCAL_MANUAL_REQUIRED", reason)
+                        memory_db.set_job_status(job_id, "LOCAL_MANUAL_REQUIRED", reason)
+                        obs.event("job.early_exit", code=checkpoint_code)
+                        print(f"[STUCK] {reason} — tekrar denenmeden bırakılıyor. Debug: {capture}")
+                        return False
                     if checkpoint_code not in SECURITY_CHECKPOINT_CODES:
                         try:
                             ident = self._page_identity(page, adapter)
