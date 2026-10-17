@@ -3813,6 +3813,10 @@ class LocalFallbackProcessor:
                             "eksik: " + ", ".join(missing[:6]))
                         self.tracking_db.set_status(job_id, status, note)
                         self._keep_job_tab_open = True
+                        if not missing:
+                            from ..browser import move_to_captcha_window
+                            moved = move_to_captcha_window(page)
+                            print(f"[SECURITY-HOLD] CAPTCHA sekmesi ayrı pencereye: {moved}")
                         if self.unattended is not None and not missing:
                             oldest = self.unattended.keep_captcha_tab(job_id, str(page.url), page)
                             if oldest is not None:

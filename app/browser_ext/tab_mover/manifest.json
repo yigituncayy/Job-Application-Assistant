@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "EAA tab mover",
+  "version": "1.0",
+  "description": "Moves tabs the engine leaves at a CAPTCHA into their own window.",
+  "permissions": ["tabs", "storage"],
+  "background": {"service_worker": "worker.js"}
+}
