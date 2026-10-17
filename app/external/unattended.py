@@ -63,7 +63,7 @@ DEFAULTS: dict[str, Any] = {
     "idle_heartbeat_timeout_seconds": 900,
     "hang_exit_seconds": 120,
     "email_verification_wait_seconds": 150,
-    "max_open_captcha_tabs": 8,
+    "max_open_captcha_tabs": 40,
     "max_open_tabs": 12,
     "consecutive_failure_limit": 5,
     "ats_cooldown_failures": 3,
@@ -568,6 +568,16 @@ class Guard:
     def keep_captcha_tab(self, job_id: str, url: str, page: Any) -> Any:
         """Remember a tab left for the person; return the oldest one to close."""
         self.captcha_tabs.append({"job_id": job_id, "url": url, "page": page, "open": True})
+        # The page it was left on, on disk: a restarted run must not close it.
+        try:
+            from pathlib import Path as _P
+            store = _P(__file__).resolve().parents[2] / "data" / "captcha_tabs.json"
+            known = json.loads(store.read_text(encoding="utf-8")) if store.exists() else {}
+            current = str(getattr(page, "url", "") or url or "")
+            known[str(job_id)] = current
+            store.write_text(json.dumps(known, ensure_ascii=False, indent=0), encoding="utf-8")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "keep_captcha_tab.persist")
         open_tabs = [t for t in self.captcha_tabs if t["open"]]
         if len(open_tabs) <= int(self.s["max_open_captcha_tabs"] or 0):
             return None
