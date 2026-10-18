@@ -1021,6 +1021,19 @@ class ValidationMixin(FormEngineConstants):
                             const boxes=[...decorated.querySelectorAll('input[type="checkbox"],input[type="radio"]')];
                             if(boxes.some(x=>x.checked)) continue;
                           }else if(owner && clean(owner.value||'')) continue;
+                          // An upload whose block lists the attached file is
+                          // answered: Personio empties its input after each
+                          // upload, and its "Bitte laden Sie Ihren Lebenslauf
+                          // hoch ... erforderlich" instruction blocked Submit
+                          // with Candidate_CV.pdf on screen (LeitWerk).
+                          if(owner && owner.type==='file'
+                             && /[^\s]+\.(pdf|docx?|rtf|odt)\b/i.test(clean(decorated.innerText||''))) continue;
+                          // ...and the instruction above the upload owns no
+                          // control: its section holds the inputs and the files.
+                          if(!owner && (a=>{for(let d=0;a&&d<3;d+=1,a=a.parentElement){
+                               if(a.querySelector('input[type="file"]'))
+                                 return /[^\s]+\.(pdf|docx?|rtf|odt)\b/i.test(clean(a.innerText||''));}
+                             return false;})(el.parentElement)) continue;
                           // react-select holds its answer beside the input
                           // (Greenhouse keeps "This field is required." under a
                           // chosen "No" until the submit re-validates).
