@@ -912,6 +912,16 @@ class FileUploadMixin(FormEngineConstants):
         # its second page ("Application folder"); the pass had already run on
         # the method chooser before it, and the CV was never attached.
         page_key = str(getattr(self.page, "url", "") or "").split("#")[0]
+        # ...and once per SET OF UPLOAD CONTROLS: a wizard's "Uploads" step
+        # keeps the first step's URL (Frisius MC, BWI), so a URL-only key
+        # skipped the only step that asked for the CV.
+        try:
+            page_key += "|" + str(self.page.evaluate(
+                "() => [...document.querySelectorAll('input[type=file]')]"
+                ".map(e => e.name || e.id || '?').join(',')"
+            ) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "documents_first_pass.key")
         done = getattr(self, "_documents_first_done", None)
         if not isinstance(done, set):
             done = self._documents_first_done = set()
