@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -403,6 +404,11 @@ class Database:
         provenance: dict[str, Any] | None = None,
         reuse_context: dict[str, Any] | None = None,
     ) -> None:
+        # A CONTROL'S OWN BUTTON WORD IS NEVER AN ANSWER. Google Careers'
+        # chip tooltip "Remove" was written into Skills once, remembered,
+        # and replayed on every later page.
+        if re.fullmatch(r"\s*(remove|delete|edit|clear|browse|upload|add|cancel|close|x|×)\s*", str(answer or ""), re.I):
+            return
         now = utc_now()
         status_value = str(status or "PENDING").upper()
         evidence_value = str(evidence_level or "UNVERIFIED").upper()

@@ -523,6 +523,12 @@
                 const text = clean(value);
                 if (!text) return '';
                 if (/^(required|verplicht|erforderlich|obligatoire|obbligatorio|obrigatorio|requerido|wymagane|\*)$/i.test(text)) return '';
+                // A VALIDATION MESSAGE IS NOT THE QUESTION. Google Careers prints
+                // "The answer is required" under each radio group; the trimmed
+                // "The answer is" named both legal questions and the legal
+                // reader never saw "Are you legally eligible to work...".
+                if (/^(the )?(answer|field|selection|value|response|this field|this question)( is| must be)?( required| mandatory)?\.?$/i.test(text)
+                    || /(is|are) required\.?$/i.test(text) && text.split(/\s+/).length <= 6) return '';
                 // A widget's type is not its question: HR4 labels every list
                 // aria-label="custom selector"; Province read as that name.
                 if (/^(custom selector|custom select|dropdown|select|selector|combobox|select an option|please select\.*)$/i.test(text)) return '';
@@ -868,6 +874,19 @@
                   .filter(Boolean)
                   .join(' ');
                 if (labelled) return labelled;
+                // MATERIAL NAMES ITSELF "LABEL VALUE". Google Careers' select
+                // says aria-labelledby="c310 c311": its floating label
+                // ("Country / Region") and its value, both inside the anchor.
+                // Both were dropped as value displays and the field took the
+                // helper text above it ("Enter a valid major") -- a country
+                // list answered with "Computer Engineering".
+                if (labelledIds.length >= 2) {
+                  const first = document.getElementById(labelledIds[0]);
+                  if (first && node.contains(first) && first !== node) {
+                    const own = usableLabelText(first.innerText, true);
+                    if (own) return own;
+                  }
+                }
                 // A select2 search box is named by its selection span's
                 // aria-labelledby ("1193-label": "Titel vor dem Namen"). Unread,
                 // the nearest captions named it: the prefix-title box became
@@ -1113,6 +1132,18 @@
                   (controls || []).map(control => clean(optionText(control))).filter(Boolean)
                 );
 
+                // THE GROUP'S OWN ARIA NAME FIRST. Google Careers' radiogroup is
+                // the controls' common ancestor and says aria-label="Are you
+                // legally eligible to work in the country of employment?"; the
+                // geometric read took the validation line above the options.
+                const ariaOwner = common?.closest?.('[role="radiogroup"]');
+                if (ariaOwner) {
+                  const ariaName = usableLabelText(
+                    clean(ariaOwner.getAttribute('aria-labelledby')).split(' ').filter(Boolean)
+                      .map(id => clean(document.getElementById(id)?.innerText)).filter(Boolean).join(' ')
+                    || ariaOwner.getAttribute('aria-label'), true);
+                  if (ariaName && !optionLabels.has(ariaName) && ariaName.length <= 700) return ariaName;
+                }
                 const direct = usableLabelText(groupLabelFor(common));
                 if (direct && !optionLabels.has(direct) && direct.length <= 180) {
                   return direct;

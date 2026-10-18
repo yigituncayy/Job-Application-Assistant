@@ -998,6 +998,13 @@ def _degree_tokens(text: str) -> list[str]:
     return [token for token in re.split(r"[^a-z0-9]+", normalized) if token]
 
 
+_DEGREE_SUBJECT_WORDS = frozenset({
+    "of", "in", "and", "science", "sciences", "arts", "art", "engineering", "technology",
+    "applied", "business", "administration", "fine", "education", "laws", "law",
+    "commerce", "computer", "information", "nursing", "music", "architecture", "public",
+})
+
+
 def _option_degree_level(option: str) -> int | None:
     """The highest level an option CLAIMS, or None if it names no degree.
 
@@ -1038,6 +1045,11 @@ def _option_degree_level(option: str) -> int | None:
             # Ignore pure qualifiers that decorate a real token: "(FH)",
             # "(TU)", "hons". Anything else makes the option unreadable.
             if token in {"fh", "tu", "hons", "honours", "univ", "at", "de", "degree", "s"}:
+                continue
+            # "Bachelor of Science": the field decorates the level. Unread,
+            # Google's whole list was unreadable but "Associate Degree", and
+            # a B.Sc. holder was entered as an associate (2026-10-18).
+            if token in _DEGREE_SUBJECT_WORDS:
                 continue
             return None
         levels.append(level)
@@ -1101,13 +1113,34 @@ def degree_option(
         if "".join(_degree_tokens(value)) in own:
             return value
 
-    best, best_level = "", 0
+    # Among rows of the same level, the one naming the record's own field:
+    # "B.Sc." is a Bachelor of SCIENCE, not of Arts (Google lists Arts first).
+    record = " ".join(
+        f"{row.get('degree') or ''} {row.get('major') or ''} {row.get('field') or ''} {row.get('description') or ''}"
+        for row in list(facts.get("education") or applicant.get("education") or []) if isinstance(row, dict)
+    )
+    blob = set(re.findall(r"[a-z]+", normalize_text(record)))
+    abbrev = {"sc": "science", "eng": "engineering", "ba": "arts", "ma": "arts", "bs": "science", "ms": "science"}
+    blob |= {abbrev[t] for t in list(blob) if t in abbrev}
+    lead = re.match(r"\s*([A-Za-z.\s]{2,12}?)(?:\s+(?:in|of)\b|,|$)", record)
+    if lead:
+        letters = "".join(_degree_tokens(lead.group(1)))
+        for key, word in (("sc", "science"), ("eng", "engineering")):
+            if key in letters:
+                blob.add(word)
+
+    def fit(value: str) -> int:
+        words = set(re.findall(r"[a-z]+", normalize_text(value))) & _DEGREE_SUBJECT_WORDS
+        return len((words - {"of", "in", "and"}) & blob)
+
+    best, best_level, best_fit = "", 0, -1
     for value in values:
         level = _option_degree_level(value)
         if level is None or level > held:
             continue
-        if level > best_level:
-            best, best_level = value, level
+        score = fit(value)
+        if level > best_level or (level == best_level and score > best_fit):
+            best, best_level, best_fit = value, level, score
     return best
 
 

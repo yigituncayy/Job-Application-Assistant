@@ -588,6 +588,23 @@ class DropdownMixin(FormEngineConstants):
                 }
                 if(focusedList && !focusedList.contains(control) && visible(focusedList)) root=focusedList;
               }
+              // THE LISTBOX IN THE CONTROL'S OWN WRAPPER. Google Careers'
+              // Material autocomplete names its helper text (<p>) in
+              // aria-controls; the real <ul role=listbox> is the sibling of the
+              // input's label inside the same field wrapper. The proximity read
+              // took the Address country list as "Major" rows (Afghanistan...).
+              // Exactly one listbox in the nearest wrapper that holds one.
+              if(!root){
+                let up=control.parentElement;
+                for(let d=0; up && d<5 && !root; d++, up=up.parentElement){
+                  // The field's own wrapper ends where another field begins.
+                  if([...up.querySelectorAll('input:not([type="hidden"]),select,textarea')]
+                      .some(x=>x!==control && !x.closest('[role="listbox"]'))) break;
+                  const lists=[...up.querySelectorAll('[role="listbox"]')].filter(el=>!el.contains(control));
+                  if(lists.length===1) root=lists[0];
+                  else if(lists.length>1) break;
+                }
+              }
               if(!root){
                 // No name for its list: accept the nearest option container
                 // that TOUCHES the control. A header menu matching the same

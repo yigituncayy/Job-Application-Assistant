@@ -144,6 +144,21 @@ def resolve(
                 "confidence": 0.99, "grounding_keys": ["preferences.locations"],
                 "short_reason": "plural location question; accept every offered site",
             }
+        # A placeholder row is not a place (Google Careers: "Location option
+        # unspecified." first, above Eemshaven and Groningen).
+        real = [o for o in options if not re.search(
+            r"unspecified|not specified|^\W*(select|choose|please|none|--)", normalize_text(o))] or list(options)
+        # The job's own site, on a short list too.
+        if job_city:
+            at_job = [o for o in real if job_city in normalize_text(o)]
+            if at_job:
+                return {
+                    "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
+                    "action": "select_option", "value": at_job[0],
+                    "confidence": 0.98, "grounding_keys": ["job.location"],
+                    "short_reason": "single-choice location; the job's own site",
+                }
+        options = real
         city = normalize_text(str(_fact(facts, applicant, "city") or ""))
         home = normalize_text(residence or "")
         best = ""
