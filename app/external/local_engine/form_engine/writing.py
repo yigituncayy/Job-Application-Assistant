@@ -533,8 +533,16 @@ class FieldWriterMixin(FormEngineConstants):
             # A RADIX TRIGGER IGNORES ITS HIDDEN <select>. onlyfy's Salutation
             # kept data-placeholder after the mirror write and the same write
             # was repeated three times; the painted list is clicked instead.
+            # A ROLE=COMBOBOX THAT STILL SHOWS NOTHING did not take it either:
+            # Lindner's React list kept an empty box over salutation="0", the
+            # form re-rendered the select back and Anrede/Land were "damaged"
+            # after every field.
             try:
-                still_placeholder = bool(target.evaluate("el => el.hasAttribute('data-placeholder')"))
+                still_placeholder = bool(target.evaluate(
+                    "el => el.hasAttribute('data-placeholder') || ("
+                    "el.getAttribute('role') === 'combobox' && el.tagName !== 'INPUT'"
+                    " && el.tagName !== 'BUTTON' && !(el.innerText || '').trim())"
+                ))
             except Exception:  # noqa: BLE001
                 still_placeholder = False
             if not still_placeholder:
@@ -1043,7 +1051,28 @@ class FieldWriterMixin(FormEngineConstants):
                     # re-render drew the component's empty number over it;
                     # real keys reach the component (measured: typed survives).
                     target.fill("")
+                    # react-international-phone (Lindner) puts its "+49 "
+                    # back on fill(""); typed after it, "+90..." lost its plus
+                    # and became "+49 905 301234567". Real keys clear it.
+                    if str(target.input_value() or "").strip():
+                        target.press("Control+A")
+                        target.press("Backspace")
                     target.press_sequentially(value, delay=20)
+                    # A BOX THAT READS EVERY NUMBER AS INTERNATIONAL
+                    # (react-international-phone, Lindner) turned the
+                    # national 5301234566 into "+53 01234567" (Cuba): when
+                    # the box shows a "+CC" we did not type, the number goes
+                    # in again with its own +90.
+                    shown = str(target.input_value() or "").strip()
+                    if (
+                        shown.startswith("+") and not str(value).strip().startswith("+")
+                        and not re.sub(r"\D", "", shown).startswith("90")
+                    ):
+                        international = self._format_phone_for_widget(answer, split_prefix=False)
+                        target.press("Control+A")
+                        target.press("Backspace")
+                        target.press_sequentially(international, delay=20)
+                        print(f"      [PHONE] kutu numarayi {shown[:6]}... okudu; {international} yazildi")
                 else:
                     target.fill(value)
                 # fill() fires input/change but no key event; a widget that
