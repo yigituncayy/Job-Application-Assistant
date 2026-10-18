@@ -129,7 +129,17 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     submit_like = run.form_started and (
         hard_submit or (apply_like and run.qualified_form and bool(answer_bearing_before))
     )
-    if hard_submit and not run.form_started:
+    # A REVIEW PAGE AFTER A RE-ANALYSIS IS STILL THIS APPLICATION. Hamburg
+    # Wasser's "Überprüfen & Abschicken" led to a summary with only
+    # "Bewerbung einreichen"; the recovery restarted the run there, so
+    # form_started was False although every answer had been written.
+    wrote_this_job = any(
+        str(value or "").strip()
+        for value in dict(getattr(adapter.form, "_completed_operations", {}) or {}).values()
+    )
+    if hard_submit and not run.form_started and wrote_this_job:
+        submit_like = True
+    elif hard_submit and not run.form_started:
         raise ManualCheckpoint(
             "Başvuru formu işlenmeden final gönderim yapılamaz.",
             code="submit_before_application_form",
