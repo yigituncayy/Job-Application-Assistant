@@ -681,6 +681,13 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
         for option in options:
             if canonical_country_option(option) == wanted_country:
                 return option
+        # A LIST OF ISO CODES (Randstad: AD, AE, AF ...) is matched by code.
+        if wanted_country == "turkiye":
+            for option in options:
+                if normalize_text(option) in {"tr", "tur", "792"}:
+                    return option
+        if sum(1 for o in options if re.fullmatch(r"[A-Z]{2,3}", str(o).strip())) >= max(5, len(options) // 2):
+            return None
 
     # A CITY IS THE ROW THAT NAMES IT, NOT ONE THAT CONTAINS ITS NAME.
     # "Istanbul" scored above threshold against "5030 Istanbul Pl Washington,
@@ -737,7 +744,9 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
         # termination" as the applicant's reason for leaving a job.
         return any(
             re.search(r"(?<![^\W\d_])" + re.escape(token), normalized_option)
-            or normalized_option in token
+            # A two-letter row inside a word is no near-miss: "ki" sits in
+            # "turkiye" and Randstad's Country became Kiribati (KE: Kenya).
+            or (len(normalized_option) >= 4 and normalized_option in token)
             for token in wanted_tokens
         )
 
