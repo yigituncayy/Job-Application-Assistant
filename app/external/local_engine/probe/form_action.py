@@ -71,6 +71,17 @@ _SCAN_JS = (
       let lastBottom = -Infinity;
       for (const a of anchors) {
         const r = a.getBoundingClientRect();
+        // A GROUP'S BOX CAN HOLD THE WHOLE STEP. Lindner's consent radios
+        // were keyed on a container that also held "Zum Datencheck", so the
+        // button never sat "below the last field". Such a box ends where its
+        // own choices end.
+        const own = a.querySelectorAll ? [...a.querySelectorAll(
+          'input:not([type="hidden"]),textarea,select,[role="radio"],[role="checkbox"],label'
+        )].filter((x) => E.visible(x)) : [];
+        if (own.length && a.querySelector && a.querySelector('button,[role="button"],input[type="submit"]')) {
+          for (const x of own) lastBottom = Math.max(lastBottom, x.getBoundingClientRect().bottom);
+          continue;
+        }
         lastBottom = Math.max(lastBottom, r.bottom);
       }
       const ownerChain = chainOf(owner);
