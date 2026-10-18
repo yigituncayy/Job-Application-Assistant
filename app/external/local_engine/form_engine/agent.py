@@ -274,12 +274,19 @@ class FieldAgentMixin(FormEngineConstants):
                     # Red Bull names every list "listbox" -- "How did you
                     # hear about this job?" got the previous Yes/No.
                     try:
-                        owned = [str(x).strip() for x in (self._own_popup_option_texts(target) or []) if str(x).strip()]
+                        raw_owned = self._own_popup_option_texts(target)
                     except Exception as _obs_exc:  # noqa: BLE001
                         obs.swallowed(_obs_exc, "_discover_live_options.own_popup")
-                        owned = []
+                        raw_owned = None
+                    owned = [str(x).strip() for x in (raw_owned or []) if str(x).strip()]
                     if owned:
                         return owned
+                    # ITS OWN LIST IS EMPTY: that is the answer (a search box
+                    # awaiting input). The page-wide read took Google Careers'
+                    # chip row ("Remove" tooltips, an added location) as the
+                    # rows of an empty search list and answered "Remove".
+                    if raw_owned is not None:
+                        return []
                     try:
                         rows = self._scope.evaluate(
                             deep_script(self._LIVE_ROWS_JS), target_meta,

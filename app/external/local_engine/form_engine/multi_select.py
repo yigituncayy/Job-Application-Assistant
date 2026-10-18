@@ -116,7 +116,10 @@ node => {
     // [class*=tag] below and would read as ONE chip holding every tag.
     + '.react-tagsinput-tag,.bootstrap-tagsinput .tag,tag.tagify__tag,'
     // Tally: pills without a remove button.
-    + '[class*="selected-option-pill" i]';
+    + '[class*="selected-option-pill" i],'
+    // Material (Google Careers) chip grid: row > [label cell][remove cell];
+    // the remove cell's tooltip says "Remove" and is not a chip.
+    + '[role="grid"] [role="row"] > [role="gridcell"]:first-child';
   const CHIPS = '[class*="multi-value" i],[class*="multiValue" i],.select2-selection__choice,'
     + '[class*="chip" i],[class*="pill" i],[class*="token" i],[class*="tag" i]';
   const REMOVE = 'button,[role="button"],[aria-label*="remove" i],[aria-label*="delete" i],'

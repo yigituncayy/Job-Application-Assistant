@@ -321,6 +321,9 @@ class SubmissionSuccessDetector:
             "grazie per la candidatura",
             "sollicitatie ontvangen",
             "solicitud enviada",
+            # Google Careers lands on its dashboard: "<title> Updated 1 second
+            # ago Submitted" -- only a just-sent application reads that fresh.
+            "second ago submitted", "seconds ago submitted",
         )
     )
 
