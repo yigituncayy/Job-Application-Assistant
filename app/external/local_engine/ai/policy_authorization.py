@@ -1,6 +1,8 @@
 """Deterministic authorization answers. None declines an answer; UNHANDLED delegates to the next policy."""
 from __future__ import annotations
 
+import re
+
 from .... import obs
 from .intent_legal import (
     _claims_free_movement,
@@ -214,6 +216,21 @@ def resolve(
         lives_there = legal_truth(
             read_legal_claim(question), facts=facts, applicant=applicant, job=job,
         )
+        if lives_there is None and options and _match_any(options, ("Yes", "Ja", "Oui", "Si", "Sim", "Evet")) \
+                and _match_any(options, ("No", "Nein", "Non", "Nao", "Hayir")):
+            # A YES/NO WITH NO PLACE IN IT ("Are you based in ?", "Are you
+            # located in (Country)?" -- the template's blank) asks about the
+            # role's place. Reboot Monkey: 18 applications said "Yes" for a
+            # Danish/Swedish/Dutch site.
+            place = normalize_text(str(job.get("location") or "") if isinstance(job, dict) else str(getattr(job, "location", "") or ""))
+            at_home = bool(re.search(r"\b(turkiye|turkey|istanbul)\b", place))
+            choice = _match_any(options, ("Yes", "Ja", "Oui", "Si", "Sim", "Evet") if at_home
+                                else ("No", "Nein", "Non", "Nao", "Hayir"))
+            if choice:
+                return {"status": "planned", "intent": intent, "action": "select_option",
+                        "value": choice, "confidence": 0.97,
+                        "grounding_keys": ["country_residence", "job.location"],
+                        "short_reason": "unnamed place = the role's place; the applicant lives in Türkiye"}
         if lives_there is None:
             # "Where do you currently reside?" over a country list asks for
             # the country itself: the applicant's own row answers it.
