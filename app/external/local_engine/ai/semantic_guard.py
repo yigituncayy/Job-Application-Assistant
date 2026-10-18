@@ -97,8 +97,14 @@ def semantic_compatible(intent: str, answer: str, options: list[str] | None = No
         # Per option: ten joined sites are one long answer, not an instruction.
         # Orbital's "Ubicaciones" plan (10 sites, 150 chars) was refused here
         # and the field model ticked one box.
+        # A part that IS one of the live rows is never an instruction: Zoi's
+        # sites carry their street address ("Figueres (Spain) (Carrer Sant
+        # Joan Baptista, 2, ...)", 90+ chars) and the every-site plan died here.
+        own_rows = {normalize_text(o) for o in options}
         for part in (value.split("||") if "||" in value else [value]):
             part = part.strip()
+            if normalize_text(part) in own_rows:
+                continue
             if len(part) > 80 or any(token in normalize_text(part) for token in instruction_tokens):
                 return False
 
