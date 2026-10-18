@@ -390,6 +390,12 @@ class Guard:
         now = time.monotonic()
         budget = float(self.s["job_budget_seconds"] or 0)
         stall = float(self.s["stall_seconds"] or 0)
+        # A FORM THAT KEEPS MOVING EARNS TIME. Workday/SuccessFactors/Amazon
+        # applications run 7-10 steps; 9 of them died at 300 s mid-form in one
+        # night while every step was progressing. Each new step beyond the
+        # third adds 40 s, at most 300 s more.
+        if budget:
+            budget += min(300.0, 40.0 * max(0, len({(k[0], k[2]) for k in job.forms}) - 3))
         if budget and now - job.started > budget:
             return ("TIMEOUT", f"ilan {int(budget)} sn bütçesini aştı")
         if stall and now - job.novelty_at > stall:
