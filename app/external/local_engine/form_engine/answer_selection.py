@@ -825,6 +825,28 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             engine._mark_deliberate_blank(field)
             return None
 
+    # A SKILLS BOX TAKES SKILLS. Allgeier's one-line "Skills hinzufügen" got a
+    # model's paragraph ("I have worked as a System & Network Assistant...").
+    # The recorded skills, short, comma-separated.
+    if field.kind == "text" and "?" not in str(field.label or "") and re.fullmatch(
+        r"\s*(?:add |key |your |technical )?(?:skills?|f(?:ä|ae|a)higkeiten|kenntnisse|kompetenzen|"
+        r"competenze|comp(?:é|e)tences|vaardigheden|habilidades|yetenekler|beceriler)"
+        r"(?:\s+(?:hinzuf(?:ü|ue|u)gen|eingeben|add|ekle|toevoegen|ajouter|aggiungi))?\s*(?:\(optional\))?\s*\*?\s*",
+        str(field.label or ""), re.I,
+    ):
+        names = {
+            "microsoft_365": "Microsoft 365", "active_directory": "Active Directory",
+            "windows_server": "Windows Server", "dns": "DNS", "dhcp": "DHCP", "linux": "Linux",
+            "vmware": "VMware", "proxmox": "Proxmox", "networking": "Networking", "firewalls": "Firewalls",
+            "azure": "Azure", "help_desk": "IT Support", "monitoring": "Monitoring",
+            "backup_recovery": "Backup & Recovery", "powershell": "PowerShell", "python": "Python",
+            "terraform": "Terraform",
+        }
+        skills = dict((getattr(engine, "profile_data", None) or {}).get("skills_years") or {})
+        listed = [names.get(key, key.replace("_", " ").title()) for key in skills][:10]
+        if listed:
+            return AnswerDecision(field, ", ".join(listed), {"source": "PROFILE_RECORD", "intent": "SKILLS_LIST"}, False)
+
     # A ROW OF THE UPLOADED-FILES TABLE NAMES ITS FILE. Schwarz Digits lists
     # each attached file with its own "Kategorie" select; the model answered
     # "Anschreiben" once and the memo gave the CV row the same.
