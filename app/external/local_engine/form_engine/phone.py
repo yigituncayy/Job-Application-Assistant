@@ -1904,6 +1904,15 @@ class PhoneNumberMixin(FormEngineConstants):
                   minLength: Number(node.minLength || 0),
                   value: node.value || '',
                   autocomplete: (node.getAttribute('autocomplete') || '').toLowerCase(),
+                  // "Telefonnummer (bitte nur Ziffern eintragen)": the label says
+                  // what the box accepts (Computacenter refused "+90...").
+                  digitsOnly: (() => {
+                    const named = [node.getAttribute('aria-label'), node.placeholder,
+                      ...[...(node.labels || [])].map(l => l.innerText)].join(' ');
+                    let near = '';
+                    for (let n = node.parentElement, d = 0; n && d < 2; d += 1, n = n.parentElement) near += ' ' + (n.innerText || '').slice(0, 300);
+                    return /nur ziffern|only digits|digits only|numbers only|only numbers|numeric only|solo n[uú]meros|s[oó]lo d[ií]gitos|uniquement des chiffres|chiffres uniquement|alleen cijfers|tylko cyfry|sadece rakam|solo cifre/i.test(named + ' ' + near);
+                  })(),
                   hint: (() => {
                     let n = node.parentElement;
                     for (let d = 0; n && d < 3; d += 1, n = n.parentElement) {
@@ -1978,7 +1987,14 @@ class PhoneNumberMixin(FormEngineConstants):
         # autocomplete="tel-national" and refused "+905301234566" with
         # "Please enter in a valid format" until the job was dropped.
         national_box = str(state.get("autocomplete") or "") == "tel-national"
-        if national_box and not (
+        if state.get("digitsOnly"):
+            # Digits only: with a dial control beside it the national number,
+            # alone the international one in digits ("0090...", then "90...").
+            ordered = (
+                [re.sub(r"\D", "", local), re.sub(r"\D", "", local_zero)]
+                if split else ["00" + international_digits, international_digits]
+            )
+        elif national_box and not (
             str(state.get("placeholder") or "").strip().startswith("+")
             or pattern.lstrip("^").startswith(("+", r"\+"))
         ):
