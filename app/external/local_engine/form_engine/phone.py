@@ -1925,6 +1925,15 @@ class PhoneNumberMixin(FormEngineConstants):
                   autocomplete: (node.getAttribute('autocomplete') || '').toLowerCase(),
                   // "Telefonnummer (bitte nur Ziffern eintragen)": the label says
                   // what the box accepts (Computacenter refused "+90...").
+                  // "Telefonnummer ohne "0" / "+" zu Beginn (z.B. 170123456789)"
+                  // (Schwarz Digits): country code and number, digits, no lead.
+                  noLead: (() => {
+                    const named = [node.getAttribute('aria-label'), node.placeholder,
+                      ...[...(node.labels || [])].map(l => l.innerText)].join(' ');
+                    let near = '';
+                    for (let n = node.parentElement, d = 0; n && d < 2; d += 1, n = n.parentElement) near += ' ' + (n.innerText || '').slice(0, 300);
+                    return /ohne\s*["„“']?0["“”']?\s*(?:\/|oder|und)\s*["„“']?\+|without\s+(?:a\s+)?(?:leading\s+)?(?:0|zero)\s*(?:or|\/)\s*\+|no leading (?:0|zero) or \+/i.test(named + ' ' + near);
+                  })(),
                   digitsOnly: (() => {
                     const named = [node.getAttribute('aria-label'), node.placeholder,
                       ...[...(node.labels || [])].map(l => l.innerText)].join(' ');
@@ -2006,7 +2015,9 @@ class PhoneNumberMixin(FormEngineConstants):
         # autocomplete="tel-national" and refused "+905301234566" with
         # "Please enter in a valid format" until the job was dropped.
         national_box = str(state.get("autocomplete") or "") == "tel-national"
-        if state.get("digitsOnly"):
+        if state.get("noLead"):
+            ordered = [international_digits, re.sub(r"\D", "", local)]
+        elif state.get("digitsOnly"):
             # Digits only: with a dial control beside it the national number,
             # alone the international one in digits ("0090...", then "90...").
             ordered = (
