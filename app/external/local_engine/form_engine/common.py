@@ -453,6 +453,16 @@ def _same_calendar_date(current: str, expected: str) -> bool:
         first, second, year = (int(part) for part in swapped.groups())
         if first <= 12 and second <= 12:
             candidates.append((year, first, second))
+    # A TWO-DIGIT YEAR is the picker's own format (jQuery UI "dd-mm-y"):
+    # UniCredit showed "15-01-00" for 2000-01-15 and the birth date was
+    # reported unwritten. The century is the one we wrote.
+    short = re.fullmatch(r"\s*(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2})\s*", str(current or ""))
+    if short and want[0]:
+        first, second, yy = (int(part) for part in short.groups())
+        if yy == want[0] % 100:
+            candidates.append((want[0], second, first))
+            if first <= 12:
+                candidates.append((want[0], first, second))
     for candidate in candidates:
         if all(
             left == 0 or right == 0 or left == right
