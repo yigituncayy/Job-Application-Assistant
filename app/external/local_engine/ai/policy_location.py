@@ -259,6 +259,19 @@ def resolve(
                     "grounding_keys": ["country_residence" if intent == "RESIDENCE_COUNTRY" else "country_citizenship"],
                     "short_reason": "profile country is a visible option",
                 }
+            # A LIST OF DEMONYMS ("Afghan, Albanian, Algerian ...", Ericsson)
+            # names nationalities, not countries; its first 100 rows stop
+            # before T and "Turkey" matched nothing twice. Its row is Turkish.
+            if intent != "RESIDENCE_COUNTRY" and len(options) >= 20:
+                heads = [str(o).strip().split(" ")[0] for o in options if str(o).strip()]
+                demonyms = sum(1 for h in heads if re.search(r"(?:an|ese|ish|ian|ic|i|ch)$", h, re.I))
+                if demonyms >= 0.6 * len(heads) and "turk" in normalize_text(str(value)).replace("ü", "u"):
+                    return {
+                        "status": "planned", "intent": intent, "action": "select_option",
+                        "value": "Turkish", "confidence": 0.97,
+                        "grounding_keys": ["country_citizenship"],
+                        "short_reason": "nationality list of demonyms; Türkiye is 'Turkish'",
+                    }
             fallback = other_option(options)
             if fallback:
                 return {
