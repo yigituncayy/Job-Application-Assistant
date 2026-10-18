@@ -76,6 +76,16 @@ def classify_intent(
             head_intent = _classify_intent(head, context, kind=kind, options=options)
         if head_intent in _LEGAL_FAMILY and head_intent != intent:
             intent = head_intent
+    # THE FIRST SENTENCE ASKS, THE LAST ONE INVITES. Saab: "Please provide us
+    # with your desired gross annual salary. ... You may also include any
+    # additional comments" was ADDITIONAL_INFORMATION and 2900 was typed.
+    if intent in {"ADDITIONAL_INFORMATION", "UNKNOWN"}:
+        first = re.split(r"(?<=[.!?])\s+", str(label or "").strip())[0]
+        if first and first != str(label or "").strip() and re.search(
+            r"\b(salary|compensation|gehalt|gehaltsvorstellung|salaire|salario|stipendio|wynagrodzeni\w*|loon)\b",
+            normalize_text(first),
+        ):
+            intent = "SALARY_EXPECTATION"
     # ...AND AN AGE QUESTION AFTER A LEGAL PREAMBLE IS AN AGE QUESTION.
     # Accenture: "...confirm that they are legally entitled to work. Are you
     # at least 18 years of age?" was WORK_AUTHORIZATION and three
