@@ -120,7 +120,7 @@ _LIVES_RX = re.compile(
     r"\b(?:live|living|reside|residing|based|domiciled|located|wohnen|wohnhaft"
     r"|habitez|vivez|vives|vive|mora|oturuyor\w*|ikamet)\b"
     r"|\b(?:do you|are you|etes vous|sind sie|esta|estas|voce|vives)\b[^?]{0,20}?"
-    r"\b(?:live in|living in|reside in|residing in|based in|resident of|resident in)\b"
+    r"\b(?:live in|living in|reside in|residing in|based in|located in|resident of|resident in)\b"
     # A tick box states it in the first person: "Ik woon in Nederland",
     # "I live in the UK", "Ich wohne in Deutschland", "J'habite en France".
     r"|\b(?:i|ik|ich|je|j|yo|eu|io)\s+(?:\w+\s+){0,2}?"
