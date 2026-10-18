@@ -285,6 +285,54 @@ def select_behavioral_evidence(knowledge: Any, question: str, *, max_stories: in
     return out
 
 
+# Capitalised words a question uses that are not products.
+_NOT_PRODUCTS = frozenset("""
+please describe tell us about your you we our the a an and or of for with in on at to from
+what which how why when where who whose have has had do does did are is was were can could
+would will should may might must give provide share list explain walk briefly following
+example examples experience experiences knowledge level skills tools tool saas paas iaas
+it ict yes no i me my mr ms dr if as by be any all some other others etc e g ie
+company role position team job work working project projects system systems
+""".split())
+
+
+def unrecorded_products(knowledge: Any, question: str) -> list[str]:
+    """Named products/tools in the question that no record mentions.
+
+    One topical match used to silence the "never claim it" rule: "Slack, Jira,
+    Confluence, Okta" matched a SharePoint record on a generic concept, and the
+    model wrote that he configured Okta SSO at NORTHWIND.
+    """
+    if not isinstance(knowledge, dict):
+        return []
+    text = str(question or "")
+    names: list[str] = []
+    for match in re.finditer(r"(?<![\w.])([A-Z][A-Za-z0-9+#]*(?:[ .-][A-Z0-9][A-Za-z0-9+#]*)*)", text):
+        name = match.group(1).strip(" .-")
+        start = match.start(1)
+        before = text[:start].rstrip()
+        # The first word of a sentence is capitalised by grammar alone.
+        if (not before or before[-1] in ".?!:\n") and " " not in name and not re.search(r"[A-Z].*[A-Z]|\d", name):
+            if not before or before[-1] != ":":
+                continue
+        if _words(name) in _NOT_PRODUCTS or len(name) < 3:
+            continue
+        names.append(name)
+    if not names:
+        return []
+    corpus = " " + _words(json.dumps(
+        {key: knowledge.get(key) for key in ("evidence", "behavioral")}, ensure_ascii=False,
+    )) + " "
+    missing: list[str] = []
+    for name in names:
+        key = _words(name)
+        # "VMware ESXi" is recorded as VMware and ESXi apart.
+        parts = [part for part in key.split() if len(part) >= 3 and part not in _NOT_PRODUCTS] or [key]
+        if key and not any(f" {part} " in corpus for part in parts) and name not in missing:
+            missing.append(name)
+    return missing
+
+
 def select_career_evidence(
     knowledge: Any, question: str, job: dict[str, Any] | None = None,
     *, max_chars: int = 2900, max_items: int = 4,
@@ -328,6 +376,16 @@ def select_career_evidence(
     ):
         return []
     result: list[dict[str, Any]] = list(behavioral)
+    unrecorded = unrecorded_products(knowledge, question)
+    if unrecorded and has_question_match:
+        result.append({
+            "type": "answer_rule",
+            "rule": f"No record mentions {', '.join(unrecorded)}. Say plainly that I have not used "
+                    f"{'it' if len(unrecorded) == 1 else 'them'} in production; never claim configuring, "
+                    "administering or using them. Answer from what the records DO show (the named tools they "
+                    "mention, and the closest real experience as transferable).",
+        })
+        max_items += 1
     if not has_question_match and not behavioral:
         # NO RECORD NAMES WHAT WAS ASKED. "Describe your experience with Slack,
         # Jira, Okta" matched nothing, the closest records were sent anyway and
