@@ -1010,6 +1010,10 @@ class FileUploadMixin(FormEngineConstants):
 
         if not cards_first:
             uploaded += self._upload_documents_through_cards()
+        try:
+            uploaded += int(self._typed_document_list() or 0)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "documents_first_pass.typed_list")
         uploaded += self._free_cover_slot_holding_resume()
         uploaded += self._letter_through_category_input(self.extract_fields())
         if uploaded:
@@ -1079,6 +1083,130 @@ class FileUploadMixin(FormEngineConstants):
         except Exception as _obs_exc:  # noqa: BLE001 - unknown: keep the old order
             obs.swallowed(_obs_exc, "_native_file_input_present")
             return True
+
+    _DOC_TYPE_RX = {
+        "resume": r"lebenslauf|resume|r(?:é|e)sum(?:é|e)|\bcv\b|curriculum|ozgecmis",
+        "cover": r"anschreiben|cover letter|motivation|lettre de motivation|carta de presentaci|sollicitatiebrief|on yaz",
+        "reference": r"^(?:arbeits)?zeugnis(?:se)?$|^nachweis|reference|referenz|certificate of employment",
+    }
+
+    def _typed_document_list(self) -> int:
+        """One drop zone, a TYPE select per uploaded file (concludis / BWI).
+
+        "Folgende Dokumente sind erforderlich: Anschreiben, Lebenslauf,
+        Zeugnis". The CV went in, its type was set, and Weiter answered with
+        the same list three times. Every required type gets its own file --
+        cover letter, CV, the profile's reference document for Zeugnis -- and
+        every row's type select is set.
+        """
+        try:
+            info = self._scope.evaluate(
+                r"""
+                (rx) => {
+                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  const cv=new RegExp(rx.resume,'i'), cover=new RegExp(rx.cover,'i');
+                  const selects=[...document.querySelectorAll('select')].filter(s=>{
+                    const t=[...s.options].map(o=>clean(o.text));
+                    return t.some(x=>cv.test(x)) && t.some(x=>cover.test(x));
+                  });
+                  const input=document.querySelector('input[type="file"][multiple]');
+                  if(!selects.length || !input) return null;
+                  selects.forEach((s,i)=>s.setAttribute('data-eaa-doctype', String(i)));
+                  input.setAttribute('data-eaa-doctype-input','1');
+                  const options=[...selects[0].options].filter(o=>o.value).map(o=>clean(o.text));
+                  // The page's own list of what it requires.
+                  const required=[...document.querySelectorAll('li')]
+                    .map(li=>clean(li.innerText)).filter(t=>options.includes(t));
+                  const rows=selects.map(s=>{
+                    const row=s.closest('[class*="file-row" i],[class*="filerow" i],[class*="file-item" i],tr,li') || s.parentElement?.parentElement?.parentElement;
+                    return {chosen: s.value ? clean(s.options[s.selectedIndex].text) : '',
+                            file: clean((row||s.parentElement).innerText).split('(')[0].trim()};
+                  });
+                  return {options, required, rows};
+                }
+                """,
+                self._DOC_TYPE_RX,
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_typed_document_list.scan")
+            return 0
+        if not info:
+            return 0
+        options = [str(o) for o in info.get("options") or []]
+
+        def type_of(kind: str) -> str:
+            rx = re.compile(self._DOC_TYPE_RX[kind], re.I)
+            return next((o for o in options if rx.search(o)), "")
+
+        def kind_of(type_name: str) -> str:
+            for kind in ("resume", "cover", "reference"):
+                if re.search(self._DOC_TYPE_RX[kind], type_name, re.I):
+                    return kind
+            return ""
+
+        wanted = [t for t in (info.get("required") or []) if kind_of(t)] or [
+            t for t in (type_of("resume"), type_of("cover")) if t
+        ]
+        files = {
+            "resume": Path(str(self.files.resume)),
+            "cover": self._pdf_twin(Path(str(getattr(self.files, "cover_letter_file", "") or ""))) if getattr(self.files, "cover_letter_file", None) else None,
+            "reference": self._profile_file("reference_file"),
+        }
+        done = 0
+        rows = list(info.get("rows") or [])
+        # A row whose type is empty takes the type its file name says. The
+        # page shortens long names ("Candidate_Arbeitszeugn[...].pdf").
+        for index, row in enumerate(rows):
+            if row.get("chosen"):
+                continue
+            name = str(row.get("file") or "")
+            for kind, path in files.items():
+                if path and Path(str(path)).stem[:18] in name and type_of(kind):
+                    self._scope.locator(f'[data-eaa-doctype="{index}"]').first.select_option(label=type_of(kind))
+                    row["chosen"] = type_of(kind)
+                    done += 1
+                    break
+        have = {str(r.get("chosen") or "") for r in rows}
+        for type_name in wanted:
+            if type_name in have:
+                continue
+            kind = kind_of(type_name)
+            path = files.get(kind)
+            if not path or not Path(str(path)).exists():
+                print(f"      [DOC-TYPES] {type_name}: dosya yok, eklenmedi")
+                continue
+            before = len(rows)
+            try:
+                # The drop zone re-renders after each file: mark it again.
+                self._scope.evaluate("""() => { const i=document.querySelector('input[type="file"][multiple]');
+                  if(i) i.setAttribute('data-eaa-doctype-input','1'); }""")
+                self._scope.locator('[data-eaa-doctype-input="1"]').first.set_input_files(str(path), timeout=5_000)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_typed_document_list.upload")
+                continue
+            new_index = None
+            # A 2 MB scan takes its time to arrive as a row.
+            for _ in range(50):
+                self.page.wait_for_timeout(400)
+                count = int(self._scope.evaluate(
+                    """(rx) => { const cv=new RegExp(rx.resume,'i'), cover=new RegExp(rx.cover,'i');
+                      const s=[...document.querySelectorAll('select')].filter(s=>{const t=[...s.options].map(o=>o.text);
+                        return t.some(x=>cv.test(x)) && t.some(x=>cover.test(x));});
+                      s.forEach((x,i)=>x.setAttribute('data-eaa-doctype', String(i))); return s.length; }""",
+                    self._DOC_TYPE_RX,
+                ) or 0)
+                if count > before:
+                    new_index = count - 1
+                    break
+            if new_index is None:
+                print(f"      [DOC-TYPES] {type_name}: {Path(str(path)).name} yüklendi ama satır görünmedi")
+                continue
+            self._scope.locator(f'[data-eaa-doctype="{new_index}"]').first.select_option(label=type_name)
+            rows.append({"chosen": type_name, "file": Path(str(path)).name})
+            have.add(type_name)
+            done += 1
+            print(f"      [DOC-TYPES] {type_name}: {Path(str(path)).name}")
+        return done
 
     def _upload_into_shared_dropzone(self, document: Path) -> bool:
         """The cover letter into the one box that takes every document.
