@@ -1027,12 +1027,12 @@ class ValidationMixin(FormEngineConstants):
                           // hoch ... erforderlich" instruction blocked Submit
                           // with Candidate_CV.pdf on screen (LeitWerk).
                           if(owner && owner.type==='file'
-                             && /[^\s]+\.(pdf|docx?|rtf|odt)\b/i.test(clean(decorated.innerText||''))) continue;
+                             && /[^\s]+\.(?:[pP][dD][fF]|[dD][oO][cC][xX]?|[rR][tT][fF]|[oO][dD][tT])(?![a-z0-9])/.test(clean(decorated.innerText||''))) continue;
                           // ...and the instruction above the upload owns no
                           // control: its section holds the inputs and the files.
                           if(!owner && (a=>{for(let d=0;a&&d<3;d+=1,a=a.parentElement){
                                if(a.querySelector('input[type="file"]'))
-                                 return /[^\s]+\.(pdf|docx?|rtf|odt)\b/i.test(clean(a.innerText||''));}
+                                 return /[^\s]+\.(?:[pP][dD][fF]|[dD][oO][cC][xX]?|[rR][tT][fF]|[oO][dD][tT])(?![a-z0-9])/.test(clean(a.innerText||''));}
                              return false;})(el.parentElement)) continue;
                           // react-select holds its answer beside the input
                           // (Greenhouse keeps "This field is required." under a
@@ -1065,7 +1065,8 @@ class ValidationMixin(FormEngineConstants):
                       // will eventually explain the problem.
                       const resumeRx=/(resume|curriculum vitae|lebenslauf|özgeçmiş|ozgecmis|\bcv\b)/i;
                       const uploadRx=/(upload|choose|attach|browse|drag\s*&?\s*drop|click to upload)/i;
-                      const fileNameRx=/[^\s]+\.(pdf|docx?|rtf)\b/i;
+                      // "Candidate_CV.pdfRemove" (UniCredit): the chip's button is glued to the name.
+                      const fileNameRx=/[^\s]+\.(?:[pP][dD][fF]|[dD][oO][cC][xX]?|[rR][tT][fF]|[oO][dD][tT])(?![a-z0-9])/;
                       // A FILENAME IS NOT ALWAYS TEXT.
                       //
                       // innerText never contains an input's value, and Infoniqa
