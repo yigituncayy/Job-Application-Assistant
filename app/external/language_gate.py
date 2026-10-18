@@ -1,0 +1,52 @@
+"""Is this job's text English?
+
+User rule (2026-10-18): an application whose form/advert is not in English is
+skipped -- the employer is hiring locally and the run only loses time there.
+Read by function words, which every advert is full of whatever its subject:
+"the/and/you/with" against "und/der/wir/Sie", "de/het/en", "et/les/vous"...
+A German title with "(m/w/d)" over an English advert is English.
+"""
+from __future__ import annotations
+
+import re
+
+_STOPWORDS: dict[str, frozenset[str]] = {
+    "en": frozenset("the and you with for our are your will this that have from who what we to of in is on as be an or".split()),
+    "de": frozenset("und der die das wir sie ihr ihre mit für fur bei eine einen einer ist sind auf von zu den dem des nicht auch oder als wie unsere unser du dich dein deine".split()),
+    "nl": frozenset("de het een en van je jij wij we ons onze met voor zijn bij als ook niet naar dat die wat jouw".split()),
+    "fr": frozenset("le la les et des une un vous nous pour avec dans sur est sont notre nos votre vos du au aux qui que ce".split()),
+    "es": frozenset("el la los las y de del un una para con en por que es son nuestro nuestra tu tus su sus se como".split()),
+    "it": frozenset("il lo la gli le e di del della per con un una che sono è nostro nostra tuo tua siamo nel nella".split()),
+    "pt": frozenset("o a os as e de do da dos das um uma para com em por que é são nosso nossa você seu sua".split()),
+    "pl": frozenset("i w z na do jest się oraz dla od nie to jak że lub przez nasz nasza twoje".split()),
+    "sv": frozenset("och att det som en ett för med på är vi du dig vår våra av till inte har".split()),
+    "da": frozenset("og at det som en et for med på er vi du dig vores af til ikke har".split()),
+    "tr": frozenset("ve bir bu ile için olarak olan en da de çok gibi biz siz sizin bizim veya".split()),
+    "cs": frozenset("a v na se je pro s z do že jako nebo jsme naše náš vaše".split()),
+}
+
+_WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
+
+
+def text_language(text: str) -> tuple[str, float]:
+    """(language, English share of the counted function words)."""
+    words = [w.casefold() for w in _WORD.findall(str(text or ""))]
+    counts = {lang: 0 for lang in _STOPWORDS}
+    for word in words:
+        for lang, stops in _STOPWORDS.items():
+            if word in stops:
+                counts[lang] += 1
+    total = sum(counts.values())
+    if total < 25:
+        return "", 1.0
+    best = max(counts, key=counts.get)
+    return best, counts["en"] / max(1, counts[best])
+
+
+def non_english(text: str) -> str:
+    """The advert's language code when it is clearly not English, else ''."""
+    best, en_share = text_language(text)
+    if not best or best == "en":
+        return ""
+    # Function words overlap ("de", "en", "a", "for"): only a clear margin.
+    return best if en_share < 0.6 else ""
