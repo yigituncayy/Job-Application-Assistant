@@ -573,7 +573,13 @@ class FieldStateMixin(FormEngineConstants):
                   const explicitValue=clean(
                     node.getAttribute?.('aria-valuetext')
                     ||node.getAttribute?.('data-value')
-                    ||node.getAttribute?.('data-selected-value')||''
+                    ||node.getAttribute?.('data-selected-value')
+                    // A flag-only picker button names its country in title
+                    // (react-international-phone: title="Turkey"); read
+                    // empty, Türkiye was picked again and wiped the number.
+                    ||(role==='combobox' && tag==='button' && !clean(node.innerText)
+                       ? node.getAttribute?.('title') : '')
+                    ||''
                   );
                   const clickReceipt=clean(
                     node.getAttribute?.('data-eaa-selection-receipt')||''

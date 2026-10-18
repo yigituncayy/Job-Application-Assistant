@@ -470,7 +470,16 @@ class PhoneNumberMixin(FormEngineConstants):
                         || dial90(selected.text)
                       );
                     }
-                    if(el.querySelector?.('select,[role="listbox"]')) return false;
+                    if(el.querySelector?.('select,[role="listbox"],ul,ol')) return false;
+                    // A ROW OF THE PICKER'S LIST IS NOT ITS CHOICE.
+                    // react-international-phone keeps every country as
+                    // li[data-country]; the "tr" row read as a +90 prefix
+                    // under the German flag and the bare number became +53.
+                    if(el.closest?.('[role="listbox"],[role="option"],ul,ol')
+                       && el.getAttribute?.('aria-selected')!=='true') return false;
+                    // A flag button that names ANOTHER country is decisive.
+                    const own=clean(el.getAttribute?.('data-country'));
+                    if(own && el.matches?.('button,[role="combobox"]')) return /^tr$/i.test(own);
                     const attrs=[
                       el.innerText, el.textContent, el.value,
                       el.getAttribute?.('aria-label'), el.getAttribute?.('title'),
@@ -586,6 +595,16 @@ class PhoneNumberMixin(FormEngineConstants):
           if (String(el.tagName || '').toLowerCase() === 'select') {
             const option = el.options ? el.options[el.selectedIndex] : null;
             return Boolean(option && good(option.text || option.value, option.value));
+          }
+          // A FLAG-ONLY BUTTON says its country in attributes:
+          // react-international-phone (Lindner) has title="Turkey"
+          // data-country="tr" and no text, so Türkiye was picked again on
+          // every pass and each pick wiped the number.
+          {
+            const code = clean(el.getAttribute && el.getAttribute('data-country'));
+            if (code) return /^tr$/i.test(code);
+            const title = clean(el.getAttribute && el.getAttribute('title'));
+            if (title && !clean(el.innerText) && isTurkiye(title, '')) return true;
           }
           // A painted box over a hidden <select> (dselect, select2, chosen,
           // bootstrap-select): the select is what the form posts.
