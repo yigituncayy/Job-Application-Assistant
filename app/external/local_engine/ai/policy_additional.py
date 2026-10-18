@@ -201,6 +201,18 @@ def resolve(
         # "B1" first for German, so an A1 record answered B1 on every CEFR
         # dropdown (measured with the live profile: Deutschkenntnisse -> B1).
         lang_key = language_key(question)
+        # "THE LOCAL LANGUAGE OF THE COUNTRY WHERE THIS POSITION IS BASED"
+        # names no language; the role's country does (medmix, Valencia ->
+        # Spanish). "Türkiye" had been typed into the box.
+        if not lang_key and re.search(r"local language|language of the country|landessprache|lokale sprache",
+                                      normalize_text(question)):
+            place = normalize_text(str(job.get("location") or "") if isinstance(job, dict) else "")
+            for words, code in ((r"spain|espana", "spanish"), (r"germany|deutschland|austria", "german"),
+                                (r"netherlands|nederland|belgium", "dutch"), (r"france", "french"),
+                                (r"italy|italia", "italian"), (r"portugal", "portuguese"), (r"poland|polska", "polish")):
+                if re.search(rf"\b({words})\b", place):
+                    lang_key = code
+                    break
         key = f"{lang_key}_level" if lang_key else ""
         level = str(_fact(facts, applicant, key) or "") if lang_key else ""
         cefr = str(_fact(facts, applicant, f"{lang_key}_cefr") or "") if lang_key else ""
