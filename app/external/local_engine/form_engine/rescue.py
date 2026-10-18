@@ -340,7 +340,7 @@ class FieldRescueMixin(FormEngineConstants):
                     // ONE BOX FOR BOTH IS THE FULL NAME. Ashby's "First and Last
                     // name." matched "last name" here and this rescue wrote
                     // "Tuncay" over the full name after every field.
-                    else if(/\b(first (and|&|\/) last name|first name (and|&|\/) (last name|surname)|name (and|&|\/) surname|vor(?:name)?-? ?(?:und|&) ?nachname|nome e cognome|nombre y apellidos?|volledige naam|voornaam (?:\+|en|&) ?achternaam|vollst(?:a|ä)ndiger name|nom complet|nombre completo|nome completo|ad soyad)\b/.test(hint)) semantic='full_name';
+                    else if(/\b(full ?name|first (and|&|\/) last name|first name (and|&|\/) (last name|surname)|name (and|&|\/) surname|vor(?:name)?-? ?(?:und|&) ?nachname|nome e cognome|nombre y apellidos?|volledige naam|voornaam (?:\+|en|&) ?achternaam|vollst(?:a|ä)ndiger name|nom complet|nombre completo|nome completo|ad soyad)\b/.test(hint)) semantic='full_name';
                     else if(ac==='given-name' || /\b(first name|given name|forenames?|firstname|givenname|imie|imię|vorname|voornaam|prenom)\b/.test(hint)) semantic='first_name';
                     else if(ac==='family-name' || /\b(last name|surname|family name|lastname|familyname|nazwisko|nachname|achternaam|cognome|apellido)\b/.test(hint)) semantic='last_name';
                     else if(ac==='name' || /\b(full name|fullname|applicant name|candidate name|imie i nazwisko|imię i nazwisko)\b/.test(hint)) semantic='full_name';
