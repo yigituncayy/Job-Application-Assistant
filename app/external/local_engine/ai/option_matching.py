@@ -805,7 +805,11 @@ _SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
       "autochtone", "premieres nations"),
      ("indigenous",)),
     (("veteran",), ("veteran_status",)),
-    (("disability", "disabled", "handicap"), ("disability_status",)),
+    # German forms ask "Schwerbehinderung/Gleichstellung" (Hamburg Wasser):
+    # the recorded "No" answers it, not a human.
+    (("disability", "disabled", "handicap", "schwerbehinderung", "behinderung",
+      "gleichstellung", "schwerbehindert", "beperking", "discapacidad", "disabilita",
+      "engellilik", "engelli"), ("disability_status",)),
     (("criminal", "conviction", "convicted", "felony", "misdemeanor",
       "misdemeanour", "adli sicil"), ("criminal_record",)),
     (("politically exposed", "government official"),

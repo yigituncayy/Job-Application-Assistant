@@ -47,6 +47,17 @@ _LEGEND_PLURAL = re.compile(
 )
 
 
+#: A label ending in its required marker, or the field's own error naming it
+#: mandatory. "(not required)" / "optional" never match.
+_REQUIRED_MARK_RX = re.compile(
+    r"(?:[(\[]\s*(?:required|pflichtfeld|erforderlich|obligatoire|obbligatorio|obligatorio|"
+    r"verplicht|zorunlu)\s*[)\]]\s*$)"
+    r"|(?:\b(?:ist ein pflichtfeld|is a required field|is required|est obligatoire|"
+    r"es obligatorio|is verplicht)\b)",
+    re.I | re.M,
+)
+
+
 #: What a site says when a box is EMPTY, in the locales this engine meets. It
 #: is never the question: a field labelled "This field is required." asks
 #: nothing, and a model handed that as the prompt has no way to answer it.
@@ -1093,6 +1104,14 @@ class FieldExtractionMixin(FormEngineConstants):
         )
         for index, row in enumerate(rows):
             required = bool(row.get("required"))
+            # THE LABEL AND THE FIELD'S OWN ERROR SAY "REQUIRED" TOO. Hamburg
+            # Wasser's "Schwerbehinderung/Gleichstellung (Pflichtfeld)" had no
+            # required attribute; skipped as optional, the page answered "ist
+            # ein Pflichtfeld" and Submit was pressed three times.
+            if not required and _REQUIRED_MARK_RX.search(
+                f"{row.get('label', '')}\n{row.get('error', '')}"
+            ):
+                required = True
             context = str(row.get("context_text", ""))
             kind = str(row.get("kind", "text"))
             semantic_hint = str(row.get("semantic_hint", ""))
