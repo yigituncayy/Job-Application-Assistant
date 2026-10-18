@@ -300,6 +300,12 @@ class FormFillMixin(FormEngineConstants):
                     self._sync_all_painted_selects(fields)
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "fill_visible_form.painted_sweep")
+                # A wizard's documents step shares the first step's URL, so
+                # the once-per-page documents pass never saw it (BWI).
+                try:
+                    filled += int(self._typed_document_list() or 0)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "fill_visible_form.typed_documents")
                 return filled
 
             field = pending[0]
