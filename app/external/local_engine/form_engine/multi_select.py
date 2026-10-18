@@ -651,7 +651,12 @@ class MultiSelectMixin(FormEngineConstants):
             # THE ANSWER IS THE WHOLE LIST. A chip no answer names (a resumed
             # draft, a CV parser) comes off; the rows are the record.
             rows = [find_option(item, options) or item for item in wanted] if options else list(wanted)
-            for chip in list(chips):
+            # A SKILLS BOX KEEPS WHAT THE CV PARSE ADDED: those chips are the
+            # applicant's own skills (Google Careers: 37 removals tried, each
+            # failed, for a list that was true).
+            keep_extra = bool(re.search(r"skill|kompetenz|f(?:ä|a)higkeit|competen|comp(?:é|e)tence|habilidad|yetenek|beceri",
+                                        str(field.label or ""), re.I))
+            for chip in ([] if keep_extra else list(chips)):
                 if any(self._chip_holds([chip], row) for row in rows):
                     continue
                 self._check_cancelled()

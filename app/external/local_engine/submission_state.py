@@ -34,6 +34,10 @@ class SubmissionSuccessDetector:
     STRONG_TEXT = tuple(
         normalize_text(x)
         for x in (
+            # Google Careers lands on its dashboard: "<title> Updated 1 second
+            # ago Submitted" -- only a just-sent application reads that fresh.
+            "second ago submitted", "seconds ago submitted",
+
             # CV/resume-centric confirmations.
             #
             # Skeeled answers a finished application with "CV SUBMITTED / Your
@@ -321,9 +325,6 @@ class SubmissionSuccessDetector:
             "grazie per la candidatura",
             "sollicitatie ontvangen",
             "solicitud enviada",
-            # Google Careers lands on its dashboard: "<title> Updated 1 second
-            # ago Submitted" -- only a just-sent application reads that fresh.
-            "second ago submitted", "seconds ago submitted",
         )
     )
 
