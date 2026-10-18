@@ -689,6 +689,10 @@ def _active_captcha_dom(page: Page) -> bool:
         # "Enter the number", and the model typed "3" into it.
         'input[name*="captcha" i]:not([type="hidden"]), '
         'input[id*="captcha" i]:not([type="hidden"]), '
+        # ep group's jCaptcha draws "6 + 6 =" on a canvas beside
+        # <input class="jCaptcha">; unseen, Submit was pressed three times.
+        'input[class*="captcha" i]:not([type="hidden"]), '
+        'canvas[class*="captcha" i], [class*="captcha" i] canvas, '
         'img[src*="captcha" i], img[alt*="captcha" i], img[id*="captcha" i]'
     )
     # Challenge vendors frequently mount the interactive control inside a
