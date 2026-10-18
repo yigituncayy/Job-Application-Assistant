@@ -97,7 +97,7 @@ def skill_checklist_value(question: str, options: list[str], kind: str) -> str |
 # former employer - keep their own owners and are never read here.
 _EXPERIENCE_ASK = re.compile(
     r"^(do|does|have|has|are|would|can)\s+you\s+(have|possess|got|ever)?\s*"
-    r"(any\s+|prior\s+|previous\s+|practical\s+|hands\s+on\s+|professional\s+|proven\s+|solid\s+|direct\s+)*"
+    r"(any\s+|prior\s+|previous\s+|practical\s+|hands\s+on\s+|professional\s+|proven\s+|solid\s+|direct\s+|working\s+|relevant\s+|real\s+)*"
     r"(experience|exposure|familiarity|knowledge|worked\s+with|used|managed|administered|supported|"
     r"familiar\s+with|comfortable\s+(with|using|working))\b"
 )
@@ -126,4 +126,31 @@ def experience_question_yes(question: str, options: list[str], kind: str) -> str
     if read_legal_claim(question) is not None:
         return None
     yes = [row for row in rows if _YES_ROW.match(normalize_text(row))]
-    return yes[0] if len(yes) == 1 else None
+    if len(yes) == 1:
+        return yes[0]
+    # GRADED YES ROWS: "Yes, basic-level / Yes, advanced-level working
+    # experience" (electrogrup, DNS/DHCP). The owner runs these systems in
+    # production, so the strongest rung up to "advanced" is his answer;
+    # "expert" is not claimed while an intermediate/advanced rung exists. Rows that carry
+    # numbers (years) are records and stay with their owner.
+    graded = [(_yes_rung(normalize_text(row)), row) for row in yes if not re.search(r"\d", row)]
+    graded = [(rung, row) for rung, row in graded if rung is not None]
+    if len(graded) != len(yes) or len(graded) < 2:
+        return None
+    below_expert = [item for item in graded if item[0] in (2, 3)]
+    return max(below_expert or graded, key=lambda item: item[0])[1]
+
+
+_RUNGS = (
+    (4, r"expert|guru|specialist|mastery"),
+    (3, r"advanced|extensive|strong|deep|in depth|senior|fortgeschritten|ileri|avanzad\w*|avance\w*"),
+    (2, r"intermediate|moderate|good|solid|mittel\w*|orta|intermedi\w*"),
+    (1, r"basic|beginner|limited|some|elementary|entry|junior|grundkenntnis\w*|temel|basico|basique|base"),
+)
+
+
+def _yes_rung(row: str) -> int | None:
+    for rung, words in _RUNGS:
+        if re.search(rf"\b({words})\b", row):
+            return rung
+    return None
