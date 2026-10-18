@@ -277,6 +277,24 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # if it's needed" -- the note after it read as "need + visa" and the
     # applicant claimed a Spanish work authorization. The asked sentence is
     # read first; the rest only when it asserts nothing.
+    # ...AND A PREAMBLE IS NOT THE QUESTION. Accenture: "...we have to confirm
+    # that they are legally entitled to work. Are you at least 18 years of
+    # age?" read as a right-to-work question; three applications said they
+    # were under 18. A complete asked sentence that claims nothing settles it.
+    asked = [s.strip() for s in re.split(r"(?<=[.!?])\s+", question) if s.strip().endswith("?")]
+    if asked and len(re.split(r"(?<=[.!?])\s+", question.strip())) > 1:
+        last = asked[-1]
+        words = normalize_text(last).split()
+        head = read_legal_claim(last)
+        if head is not None:
+            return LegalClaim(head.topic, head.country, head.evidence, question)
+        if (
+            len(words) >= 5
+            and not re.search(r"\b(it|this|that|so|one|them|these|above)\s*\?$", last, re.I)
+            and read_legal_claim(last) is None
+            and not any(read_legal_claim(s) for s in asked[:-1])
+        ):
+            return None
     sentences = [s.strip() for s in re.split(r"(?<=\?)\s+", question) if s.strip()]
     if len(sentences) > 1:
         for sentence in sentences:

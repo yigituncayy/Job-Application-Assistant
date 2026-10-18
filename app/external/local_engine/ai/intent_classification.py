@@ -76,6 +76,14 @@ def classify_intent(
             head_intent = _classify_intent(head, context, kind=kind, options=options)
         if head_intent in _LEGAL_FAMILY and head_intent != intent:
             intent = head_intent
+    # ...AND AN AGE QUESTION AFTER A LEGAL PREAMBLE IS AN AGE QUESTION.
+    # Accenture: "...confirm that they are legally entitled to work. Are you
+    # at least 18 years of age?" was WORK_AUTHORIZATION and three
+    # applications said No (under 18).
+    if intent in _LEGAL_FAMILY:
+        asked = [s for s in re.split(r"(?<=[.!?])\s+", str(label or "")) if s.strip().endswith("?")]
+        if asked and _LEGAL_AGE_RX.search(normalize_text(asked[-1])):
+            intent = "LEGAL_AGE"
     # A LANGUAGE NAMED OVER A LEVEL SCALE IS A LEVEL QUESTION, in whatever
     # language the form asks it ("¿Cuál es tu nivel de inglés?").
     if intent == "UNKNOWN" and options and language_key(label) and options_form_level_scale(options):
