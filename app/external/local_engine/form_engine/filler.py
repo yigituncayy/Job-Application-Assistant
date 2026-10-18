@@ -306,6 +306,12 @@ class FormFillMixin(FormEngineConstants):
                     filled += int(self._typed_document_list() or 0)
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "fill_visible_form.typed_documents")
+                # Upload frames load after the form, and the once-per-page
+                # documents pass can run on the same-URL landing (Dunea).
+                try:
+                    filled += int(self._upload_through_frame_inputs() or 0)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "fill_visible_form.frame_documents")
                 return filled
 
             field = pending[0]

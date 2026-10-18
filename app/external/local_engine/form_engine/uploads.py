@@ -1327,7 +1327,7 @@ class FileUploadMixin(FormEngineConstants):
                 obs.swallowed(_obs_exc, "_upload_through_frame_inputs.probe")
                 continue
             text = normalize_text(host_text)
-            if re.search(r"\b(anschreiben|bewerbungsschreiben|sollicitatiebrief|motivation\w*|cover(?:ing)? letter|lettre de motivation)\b", text):
+            if re.search(r"\b(anschreiben|bewerbungsschreiben|sollicitatiebrief|motivation\w*|motivatie\w*|cover(?:ing)? letter|lettre de motivation)\b", text):
                 slot = "cover"
             elif re.search(r"\b(lebenslauf|resume|curriculum|cv|ozgecmis)\b", text):
                 slot = "resume"
@@ -1337,7 +1337,19 @@ class FileUploadMixin(FormEngineConstants):
             if not document or not Path(str(document)).exists():
                 continue
             name = Path(str(document)).name
-            if self._file_upload_receipts.get(slot) == name:
+            # ONE RECEIPT PER FRAME, not per slot. Dunea (cxsForm) has a
+            # "fill the form from your CV" frame AND the required "CV *"
+            # frame; the parse upload's receipt blocked the required one.
+            try:
+                frame_id = str(frame.frame_element().get_attribute("id") or frame.url)
+            except Exception:  # noqa: BLE001
+                frame_id = str(frame.url)
+            receipt = f"{slot}@{frame_id}"
+            if self._file_upload_receipts.get(receipt) == name:
+                continue
+            compact = lambda value: re.sub(r"[^a-z0-9]", "", normalize_text(value))
+            if compact(Path(name).stem)[:20] and compact(Path(name).stem)[:20] in compact(host_text):
+                self._file_upload_receipts[receipt] = name
                 continue
             try:
                 inputs.set_input_files(str(document), timeout=8_000)
@@ -1348,7 +1360,6 @@ class FileUploadMixin(FormEngineConstants):
             # names it in the frame that HOLDS the upload frame, not in the
             # top document, and strips the separators ("YigitTuncayCV.pdf"):
             # both uploads were attached while this waited 16 s each.
-            compact = lambda value: re.sub(r"[^a-z0-9]", "", normalize_text(value))
             stem = compact(Path(name).stem)[:20]
             holders = [self.page.main_frame]
             try:
@@ -1376,6 +1387,7 @@ class FileUploadMixin(FormEngineConstants):
                 print(f"      ! [DOCUMENTS-FIRST] iframe upload not confirmed: {host_text[:50]}")
                 continue
             self._file_upload_receipts[slot] = name
+            self._file_upload_receipts[receipt] = name
             uploaded += 1
             print(f"      [DOCUMENTS-FIRST] iframe {host_text[:40]}: {name}")
             obs.event("file.documents_first", slot=slot, label=host_text[:120], via="iframe")

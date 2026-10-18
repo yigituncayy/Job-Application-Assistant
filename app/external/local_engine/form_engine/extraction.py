@@ -1478,6 +1478,10 @@ class FieldExtractionMixin(FormEngineConstants):
                   "volledige naam", "voornaam achternaam", "vollstandiger name",
                   "vollständiger name", "nom complet", "prenom nom", "nombre completo",
                   "nome completo", "ad soyad"), "Full Name"),
+                # The Dutch surname particle ("van", "de") is not the surname:
+                # Dunea's name="last_name_prefix" (Tussenvoegsel) got "Tuncay".
+                (("tussenvoegsel", "voorvoegsel", "last name prefix", "lastname prefix",
+                  "name prefix", "middle name", "middlename"), "Middle Name"),
                 (("firstname", "first name", "givenname", "given name", "forename", "fore name", "fname",
                   "imie", "imię", "vorname", "prenom", "prénom"), "First Name"),
                 (("lastname", "last name", "surname", "familyname", "family name",
