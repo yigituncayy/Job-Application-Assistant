@@ -1084,7 +1084,7 @@ class PhoneNumberMixin(FormEngineConstants):
             live = self._scope.evaluate(
                 r"""
                 () => [...document.querySelectorAll(
-                  'input[type="tel"],input[name*="phone" i],input[id*="phone" i]'
+                  'input[type="tel"],input[name*="phone" i],input[id*="phone" i],input[autocomplete^="tel"],input[name="tel" i],input[id="tel" i]'
                 )].map(el => String(el.value || ''))
                 """
             )
@@ -1125,7 +1125,7 @@ class PhoneNumberMixin(FormEngineConstants):
                 r"""
                 (wanted) => {
                   const nodes = [...document.querySelectorAll(
-                    'input[type="tel"],input[name*="phone" i],input[id*="phone" i]'
+                    'input[type="tel"],input[name*="phone" i],input[id*="phone" i],input[autocomplete^="tel"],input[name="tel" i],input[id="tel" i]'
                   )];
                   let done = 0;
                   for (const el of nodes) {
@@ -1156,7 +1156,7 @@ class PhoneNumberMixin(FormEngineConstants):
             live = self._scope.evaluate(
                 r"""
                 () => [...document.querySelectorAll(
-                  'input[type="tel"],input[name*="phone" i],input[id*="phone" i]'
+                  'input[type="tel"],input[name*="phone" i],input[id*="phone" i],input[autocomplete^="tel"],input[name="tel" i],input[id="tel" i]'
                 )].map(el => String(el.value || ''))
                 """
             )
