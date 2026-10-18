@@ -1328,10 +1328,19 @@ class FileUploadMixin(FormEngineConstants):
                 inputs = frame.locator('input[type="file"]')
                 if inputs.count() != 1:
                     continue
+                # The nearest text can be the button's own caption ("Bestand
+                # kiezen", Dunea); climb to the text that names the document,
+                # and read the frame's own label= parameter first (cxsForm).
                 host_text = str(frame.frame_element().evaluate(
-                    "el => { for (let n = el.parentElement, i = 0; n && i < 4; n = n.parentElement, i++) {"
+                    "el => { const rx = /(lebenslauf|resume|curriculum|\\bcv\\b|anschreiben|motivat|cover|letter|brief|ozgecmis)/i;"
+                    " let label = ''; try { label = new URL(el.src, location.href).searchParams.get('label') || ''; } catch (e) {}"
+                    " let first = '';"
+                    " for (let n = el.parentElement, i = 0; n && i < 6; n = n.parentElement, i++) {"
                     " const t = (n.innerText || '').replace(/\\s+/g, ' ').trim();"
-                    " if (t) return t.slice(0, 300); } return ''; }"
+                    " if (t && !first) first = t;"
+                    " if (t && rx.test(t)) return (label + ' ' + t).trim().slice(0, 300);"
+                    " if (n.querySelectorAll('iframe').length > 1) break; }"
+                    " return (label + ' ' + first).trim().slice(0, 300); }"
                 ) or "")
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_upload_through_frame_inputs.probe")
