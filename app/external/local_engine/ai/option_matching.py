@@ -101,6 +101,8 @@ _LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
         # "Verhandlungssicher" in English and Hungarian (Randstad traffit):
         # the business rung, above "Conversational level".
         "Negotiation level", "Negotiation", "Tárgyalási szint", "Tárgyalóképes",
+        # Descriptive scales (IQVIA): "Ability to conduct business in the language."
+        "Ability to conduct business in the language", "conduct business",
         "Flytande", "Flydende", "Flytende", "Sujuva",
     )),
     ("advanced", (
@@ -344,8 +346,27 @@ def language_level_option(
     # not, so nothing above `start` is ever considered -- and "none" is a
     # claim too: a documented level never answers "no knowledge".
     readable: dict[str, str] = {}
+    native_rx = re.compile(
+        r"\b(native|bilingual|mother tongue|muttersprach\w*|madrelingua|nativo|bilingue|"
+        r"lengua materna|langue maternelle|moedertaal|anadil|modersmal|tvasprakig|morsmal)\b"
+    )
     for option in options:
+        # A ROW THAT ALSO SAYS "NATIVE" CLAIMS NATIVE. "Fluent / Native
+        # Speaker" and "Fluent/bilingual" were taken for a C1 speaker (J&J,
+        # Huawei) because their first word is on his rung.
+        if rung != "native" and native_rx.search(normalize_text(option)):
+            continue
         readable.setdefault(_as_scale_spells_it(option), option)
+    # ON ONE RUNG, THE SMALLER CLAIM. Solvay offers "3.0--Professional
+    # proficiency" and "4.0--Fluent proficiency"; both read as C1 and the
+    # fluent one won. Business/professional working use is what C1 documents.
+    if rung == "professional":
+        working = [k for k in readable if re.search(
+            r"\b(professional|proficient|business|working|verhandlungssicher|negotiation)\b", normalize_text(k))]
+        if working:
+            readable = {k: v for k, v in readable.items() if k in working or not re.search(
+                r"\b(fluent|fliessend|flie\w*end|flytande|flydende|flytende|courant|fluido|fluente|vloeiend)\b",
+                normalize_text(k))}
     for name, words in _LANGUAGE_LEVEL_RUNGS[start:]:
         if name == "none" and rung != "none":
             break
