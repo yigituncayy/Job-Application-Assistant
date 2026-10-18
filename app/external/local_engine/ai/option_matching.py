@@ -1301,6 +1301,12 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
     # monthly market habit: 9100 for a yearly figure.
     if re.search(r"(?i)\bp\.\s?a\.?(?![a-z])|\bper\s+annum\b|\bbrutto\s?/\s?jahr\b", str(question or "")):
         return int(annual), "annual"
+    # "Desired target salary PLN/year" (Paessler) got the monthly 9800: the
+    # slash form normalizes to "pln year" and named no period.
+    if re.search(r"(?i)/\s?(?:yr|year|jahr|annum|rok|an|ano|ano)\b", str(question or "")):
+        return int(annual), "annual"
+    if re.search(r"(?i)/\s?(?:mo|month|monat|mies|mois|mes)\b", str(question or "")):
+        return _monthly_from_annual(annual, currency), "monthly"
     # In the form's own language: Fielmann de-DE's "Gehaltswunsch
     # (brutto/monatlich)" received the annual 44000 while the en-US twin of
     # the same question got the monthly 3650.

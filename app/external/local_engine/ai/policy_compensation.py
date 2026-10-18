@@ -11,6 +11,8 @@ from app.country_pay import published_band as _published_band
 from app.country_pay import currency_in_question as _currency_in_question
 from app.country_pay import round_for_period as _round_for_period
 from .option_matching import (
+    no_option,
+    yes_option,
     _fact,
     _match_any,
     _role_country_hint,
@@ -71,6 +73,16 @@ def resolve(
                 "grounding_keys": ["currently_employed"],
                 "short_reason": "no current employment record"}
 
+    if intent == "SALARY_EXPECTATION" and options and yes_option(options) and no_option(options) and re.search(
+        r"\b(band|range|bracket|posted|advertised|published|spanne)\b", normalize_text(question)
+    ) and re.search(r"\b(meet|match|fit|within|okay|ok|acceptable|align|comfortable|agree)\w*", normalize_text(question)):
+        # "Does the advertised salary band meet your expectations?" (Wise,
+        # Tallinn) went to a model that answered No. The applicant applies
+        # at the posted terms.
+        return {"status": "planned", "intent": intent, "action": "select_option",
+                "value": yes_option(options), "confidence": 0.97,
+                "grounding_keys": ["salary_policy"],
+                "short_reason": "the applicant accepts the posted salary band"}
     if intent == "SALARY_EXPECTATION":
         # Salary country belongs to the advertised role, never to applicant
         # address/citizenship text that may be present in a broad form context.
