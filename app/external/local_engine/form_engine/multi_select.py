@@ -80,6 +80,10 @@ node => {
     const v = clean(node.value);
     if (/\b(all available|all locations|alle standorte|todas las|toutes les)\b/i.test(v)) return ['__ALL__'];
     if (v && v.includes(',')) return v.split(',').map(clean).filter(Boolean);
+    // ONE choice has no comma (Revolut shows "Dubai"): read as none, the
+    // engine pressed the same row again and un-ticked it, location by location.
+    const blank = /^(select|choose|please|seç|wähl|sélection|selecciona)/i;
+    if (v && v.length < 80 && !blank.test(v)) return [v];
   }
   // bootstrap-select draws no chips: its button names the <select> it paints
   // (data-id) and that select holds the answer. Unread, a ticked "B2" was
@@ -168,6 +172,43 @@ class MultiSelectMixin(FormEngineConstants):
             return bool(target.evaluate(MULTI_SELECT_JS))
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_is_multi_select")
+            return False
+
+    _SELECT_ALL_JS = r"""
+    (el) => {
+      const rx = /^(select all|all|alle(s)? (auswählen|wählen)|tout sélectionner|tout selectionner|seleccionar todo|selecionar tudo|seleziona tutto|hepsini seç|tümünü seç|alles selecteren)$/i;
+      const owned = (el.getAttribute('aria-controls') || el.getAttribute('aria-owns') || '').split(/\s+/)
+        .map(id => id && document.getElementById(id)).filter(Boolean);
+      const lists = owned.length ? owned : [...document.querySelectorAll('[role=listbox][aria-multiselectable="true"]')]
+        .filter(l => l.getBoundingClientRect().height > 0);
+      for (const list of lists) {
+        let box = list;
+        for (let i = 0; box && i < 4; i++, box = box.parentElement) {
+          const hit = [...box.querySelectorAll('input[type=checkbox],[role=checkbox],[role=option],button,label')]
+            .find(n => rx.test(String(n.getAttribute('aria-label') || n.innerText || '').trim()));
+          if (hit) { hit.setAttribute('data-eaa-select-all', '1'); return true; }
+        }
+      }
+      return false;
+    }
+    """
+
+    def _press_select_all(self, target: Locator) -> bool:
+        """Tick the list's own "Select all"; True when every row then reads selected."""
+        try:
+            self._open_multi_select_fresh(target)
+            if not target.evaluate(self._SELECT_ALL_JS):
+                return False
+            self._scope.locator('[data-eaa-select-all="1"]').first.click(timeout=2000)
+            self.page.wait_for_timeout(400)
+            done = bool(self.page.evaluate(
+                """() => { const rows = [...document.querySelectorAll('[role=listbox][aria-multiselectable="true"] [role=option]')];
+                  return rows.length > 0 && rows.every(r => r.getAttribute('aria-selected') === 'true'); }"""
+            ))
+            self._close_multi_select_menu(target)
+            return done or "__ALL__" in self._multi_select_chips(target)
+        except Exception as _obs_exc:  # noqa: BLE001 - row by row still works
+            obs.swallowed(_obs_exc, "_press_select_all")
             return False
 
     def _multi_select_chips(self, target: Locator) -> list[str]:
@@ -546,6 +587,14 @@ class MultiSelectMixin(FormEngineConstants):
                 obs.swallowed(_obs_exc, "_fill_multi_select.open_rows")
         wanted = self._split_listed_answer(wanted, options)
         chips = self._multi_select_chips(target)
+        # EVERY ROW WANTED AND THE LIST OFFERS "SELECT ALL": one press.
+        if (
+            not is_select and len(options) >= 2
+            and all(find_option(option, wanted) for option in options)
+            and self._press_select_all(target)
+        ):
+            print(f"      [MULTI-SELECT] {field.label[:50]}: 'Select all' ile {len(options)} şık seçildi")
+            return
 
         if is_select:
             labels = list(chips)

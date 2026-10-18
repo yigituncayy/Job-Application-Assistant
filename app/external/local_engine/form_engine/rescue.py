@@ -448,7 +448,27 @@ class FieldRescueMixin(FormEngineConstants):
                         country_ok = False
                     if not country_ok and not getattr(self, "_phone_country_ready", False):
                         country_ok = self._answer_dial_field_first()
-                    if not country_ok and phone:
+                    # A DIAL CONTROL BESIDE THE BOX OWNS THE COUNTRY. Revolut's
+                    # "+90" button sits next to the number; written before
+                    # that button was set, the box got "+905301234566" and the
+                    # site rejected it once the dial said +90 too.
+                    dial_beside = False
+                    try:
+                        dial_beside = bool(loc.evaluate(
+                            """el => { let c = el.parentElement;
+                              for (let i = 0; c && i < 6; i++, c = c.parentElement) {
+                                const d = [...c.querySelectorAll('[data-eaa-phone-trigger],select,[aria-haspopup="listbox"],button,input[type=button]')]
+                                  .find(x => x !== el && /country code|dial|calling code|phone country|ländervorwahl|indicatif|prefijo/i
+                                    .test((x.getAttribute('aria-label') || '') + ' ' + (x.getAttribute('name') || ''))
+                                    || x.hasAttribute('data-eaa-phone-trigger'));
+                                if (d) return true;
+                              } return false; }"""
+                        ))
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_rescue_core_contact_fields.dial_beside")
+                    if not country_ok and phone and dial_beside:
+                        fill_value = phone.lstrip('0')
+                    elif not country_ok and phone:
                         fill_value = f"+{phone_cc}{phone.lstrip('0')}"
                     elif country_ok:
                         # The writer's own format choice: a box that keeps
