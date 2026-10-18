@@ -1349,7 +1349,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         if re.search(r"(^|\b)(title|honorific|salutation)(\b|$)", label):
             return "honorific"
         # UltiPro captions the box "Middle" alone.
-        if re.search(r"(^|\b)(middle name|middle initial)(\b|$)", label) or re.fullmatch(r"middle\s*\*?", label):
+        if re.search(r"(^|\b)(middle name|middle initial|tussenvoegsel|voorvoegsel|name prefix)(\b|$)", label) or re.fullmatch(r"middle\s*\*?", label):
             return "middle_name"
         if re.search(r"(^|\b)(preferred name)(\b|$)", label):
             return "preferred_name"
