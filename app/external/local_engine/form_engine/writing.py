@@ -33,6 +33,7 @@ class FieldWriterMixin(FormEngineConstants):
         # ;"); Next was pressed three times against it. A comma reads the same.
         if field.kind == "textarea" and ";" in answer:
             answer = re.sub(r"\s*;\s*", ", ", answer)
+        answer = self._plain_prose(answer)
         answer = self._fit_to_pattern(field, answer)
         limit = self._text_length_limit(field)
         if limit <= 0 or len(answer) <= limit:
@@ -72,6 +73,49 @@ class FieldWriterMixin(FormEngineConstants):
         fitted = head.rstrip()
         print(f"      [MAXLENGTH] {str(field.label)[:44]}: {len(answer)} -> {len(fitted)} karakter (sınır {limit})")
         return fitted
+
+    def _plain_prose(self, answer: str) -> str:
+        """Typographic characters out, and only the applicant's own number in.
+
+        Computacenter refused a model's "E\u2011Mail" (non-breaking hyphen):
+        its box allows letters, digits and common punctuation only. The same
+        sentence gave "+90 595 098 73 736" as the phone: a number the model
+        made up. A phone-shaped run of 9+ digits that is not the applicant's
+        own number is replaced by it.
+        """
+        text = str(answer or "")
+        text = re.sub("[\u2010\u2011\u2012\u2212]", "-", text)
+        text = re.sub("[\u00a0\u202f\u2009\u200a\u2007]", " ", text)
+        text = text.replace("\u200b", "")
+        try:
+            personal = dict(getattr(self.answer_engine.profile, "personal", {}) or {})
+        except Exception:  # noqa: BLE001
+            personal = {}
+        own = re.sub(r"\D+", "", str(personal.get("phone") or "")).lstrip("0")
+        cc = re.sub(r"\D+", "", str(personal.get("phone_country_code") or "+90")) or "90"
+        if len(own) >= 9:
+            shown = f"+{cc} {own[:3]} {own[3:6]} {own[6:8]} {own[8:]}".strip()
+
+            def fix(match: re.Match) -> str:
+                digits = re.sub(r"\D+", "", match.group(0))
+                core = digits[len(cc):] if digits.startswith(cc) else digits
+                core = core.lstrip("0")
+                if digits.startswith("00"):
+                    core = digits[2 + len(cc):] if digits[2:].startswith(cc) else digits[2:]
+                return match.group(0) if core == own else shown
+
+            phone_word = re.compile(r"(phone|tel|mobil|handy|whatsapp|call|erreichbar|reach|contact|kontakt|gsm|cell)", re.I)
+
+            def maybe(m: re.Match) -> str:
+                said = m.group(0).lstrip()
+                if len(re.sub(r"\D+", "", said)) < 9:
+                    return m.group(0)
+                if not (said.startswith(("+", "00")) or phone_word.search(text[max(0, m.start() - 40):m.start()])):
+                    return m.group(0)
+                return fix(m)
+
+            text = re.sub(r"(?<![\w/])(?:\+|00)?\d[\d ().-]{7,}\d(?![\w/])", maybe, text)
+        return text
 
     def _fit_to_pattern(self, field: DetectedField, answer: str) -> str:
         """The control's own ``pattern`` decides the answer's shape.
