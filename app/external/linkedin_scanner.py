@@ -17,7 +17,7 @@ from playwright.sync_api import BrowserContext, Page
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
 from .job_filters import blocked_title_word
-from .language_gate import non_english
+from .language_gate import non_english, text_language
 from .local_engine.exceptions import HotSkip
 from .local_engine.location_block import LOCATION_BLOCK_STATUS
 from .models import ExternalJob
@@ -1731,7 +1731,16 @@ class ExternalLinkedInScanner:
                     continue
                 # AN ADVERT NOT WRITTEN IN ENGLISH HIRES LOCALLY (user,
                 # 2026-10-18): skipped before the employer's site is opened.
-                advert_language = non_english(self._advert_text())
+                # The description mounts after the panel header (measured:
+                # "card select fast" 1 s, advert still empty): read until the
+                # text is long enough to tell, at most ~3 s.
+                advert_language = ""
+                for _ in range(8):
+                    advert = self._advert_text()
+                    if text_language(advert)[0]:
+                        advert_language = non_english(advert)
+                        break
+                    self.page.wait_for_timeout(400)
                 if advert_language:
                     self.db.set_status(job_id,"LANGUAGE_SKIPPED",f"Advert language: {advert_language}")
                     stats.processed+=1

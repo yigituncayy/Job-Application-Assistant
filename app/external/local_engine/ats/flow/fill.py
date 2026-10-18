@@ -18,6 +18,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from ..... import obs
+from ...exceptions import SkipCurrentJob
 from .outcome import PhaseResult, carry_on, restart
 
 NAME = "fill"
@@ -44,6 +46,10 @@ def _history_editor_waiting(form: Any) -> bool:
 
 def execute(run: Any) -> PhaseResult:
     adapter = run.adapter
+    # A FORM NOT WRITTEN IN ENGLISH HIRES LOCALLY (user, 2026-10-18). The
+    # LinkedIn advert is checked first; a form that turns out German/Dutch/...
+    # on the employer's own site is dropped here, before anything is typed.
+    _skip_non_english_form(adapter)
     # A portal that already holds the applicant's account is signed into
     # before its registration-shaped form is filled (account_registry).
     flow = getattr(adapter, "account_flow", None)
@@ -114,3 +120,17 @@ def execute(run: Any) -> PhaseResult:
         return restart("iş/eğitim geçmişi satırı kaydedildi")
 
     return carry_on()
+
+
+def _skip_non_english_form(adapter: Any) -> None:
+    try:
+        from ....language_gate import non_english
+        from ...dom_utils import page_text
+        text = page_text(adapter.page, limit=20_000)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "fill.form_language")
+        return
+    language = non_english(text)
+    if language:
+        obs.event("job.language_skipped", language=language, url=str(adapter.page.url or "")[:200])
+        raise SkipCurrentJob(f"Form dili İngilizce değil ({language}); yerel alım, atlandı")
