@@ -216,6 +216,16 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             f"Aynı düğme aynı sayfada üçüncü kez: {run.action_label}; ilerleme yok",
             code="action_loop", recoverable=False,
         )
+    if run.submit_like and _is_recruitee(adapter.page):
+        # RECRUITEE'S SEND IS THE PERSON'S. Its invisible CAPTCHA opens only
+        # after Send; pressed by the engine, the button spun forever and the
+        # challenge never came back for the person (user, 2026-10-18: 21 such
+        # forms, none sent). The filled form waits at Send like any CAPTCHA.
+        obs.event("apply.recruitee_left_for_person", url=str(adapter.page.url)[:200])
+        raise ManualCheckpoint(
+            "Recruitee: gönderim CAPTCHA'sı Submit'ten sonra açılıyor; form dolu, Submit + CAPTCHA sende.",
+            code="captcha", recoverable=False,
+        )
     adapter._capture_before_transition(run.action_label, step, final=run.submit_like)
     waited_from = time.monotonic()
     decision = _operator_review(adapter, run)
@@ -504,6 +514,28 @@ def _complete_by_email_link(adapter: Any, submit_before: Any) -> SubmissionResul
         confirmation=getattr(evidence, "confirmation", None),
         metadata={"success_reasons": ["email_link_opened", *list(getattr(evidence, "reasons", []) or [])]},
     )
+
+
+_RECRUITEE_JS = r"""
+() => {
+  if (/(^|\.)recruitee\.com$/i.test(location.hostname)) return true;
+  // Career sites on their own domain: the /o/<offer>/c/new apply path plus
+  // the vendor's own assets or "Hiring with recruitee" footer.
+  const assets = [...document.querySelectorAll('script[src],link[href],img[src],a[href]')]
+    .some(e => /recruitee/i.test(e.getAttribute('src') || e.getAttribute('href') || ''));
+  const footer = /hiring with\s*(tellent\s*)?recruitee/i.test(document.body ? document.body.innerText.slice(-3000) : '');
+  return /^\/o\/[^/]+\/c\/new/.test(location.pathname) && (assets || footer) || footer;
+}
+"""
+
+
+def _is_recruitee(page) -> bool:
+    """The page is a Recruitee apply form, whatever its domain."""
+    try:
+        return bool(page.evaluate(_RECRUITEE_JS))
+    except Exception as _obs_exc:  # noqa: BLE001 - unknown: press as before
+        obs.swallowed(_obs_exc, "submit._is_recruitee")
+        return False
 
 
 def _captcha_widget_on_page(page) -> bool:
