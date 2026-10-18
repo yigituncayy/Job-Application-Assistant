@@ -136,7 +136,7 @@ def asks_for_career_example(question: str) -> bool:
 #: Questions phrased as "give me a real example" in any language.
 _STORY_CUE = re.compile(
     r"\b(tell (?:me|us) (?:about|of)|describe (?:a|an|one|the) (?:time|situation|case|moment|occasion|project|example|process|problem|issue|incident|instance)|"
-    r"give (?:me |us )?(?:an |a |one )?(?:example|instance)|share (?:an |a |one )?(?:example|experience|situation|story)|"
+    r"give (?:me |us )?(?:an |a |one )?(?:short |brief |concrete |specific |real )?(?:example|instance)|exempel|share (?:an |a |one )?(?:example|experience|situation|story)|"
     r"walk (?:me|us) through|a time (?:when|you|where)|an example of|example of a time|have you ever|"
     r"what did you (?:do|miss|learn|change)|how did you (?:handle|resolve|solve|fix|deal|approach|manage|get)|"
     r"something you (?:built|broke|fixed|got wrong|improved|automated)|"
@@ -196,6 +196,10 @@ _BEHAVIOR_RX: dict[str, str] = {
                          r"guid\w* (?:junior|technicians|colleagues|others)|juniors?|escalation point",
     "migration": r"migrat\w*|moving (?:workloads|services|data)|on premises to (?:the )?cloud|to the cloud|cut ?over|tasi\w*|umzug",
     "failure": r"fail\w*|unsuccessful|did not work|didn t work",
+    # Draftit (sv): "Har du drivit krav eller tagit produktbeslut ...?" got an
+    # invented Exchange-to-M365 decision with "30 % faster e-mail".
+    "requirements_decisions": r"requirements?|product decisions?|technical decisions?|(?:drove|driven|drive|made|make|took|take) (?:a |the )?(?:technical |product |key )?decisions?|"
+                              r"evaluat\w* (?:vendors?|tools?|solutions?|options?)|compar\w* (?:vendors?|tools?|solutions?)|chose|choose|selected|krav|produktbeslut|anforderung\w*|entscheidung\w*",
 }
 _BEHAVIOR_COMPILED = {name: re.compile(r"\b(?:" + rx + r")\b") for name, rx in _BEHAVIOR_RX.items()}
 #: Asked about the applicant himself or a record: answered even without a story cue.
