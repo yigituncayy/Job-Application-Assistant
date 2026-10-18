@@ -66,6 +66,8 @@ SKILL_ALIASES: dict[str, tuple[str, ...]] = {
     "active_directory": ("active directory", "entra id", "azure active directory"),
     "azure": ("microsoft azure", "azure"),
     "windows_server": ("windows server", "windows administration", "windows systems"),
+    "dns": ("dns",),
+    "dhcp": ("dhcp",),
     "linux": ("linux", "ubuntu", "debian", "red hat", "rhel", "centos"),
     "vmware": ("vmware", "vsphere", "vcenter", "esxi"),
     "proxmox": ("proxmox",),

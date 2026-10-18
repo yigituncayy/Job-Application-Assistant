@@ -232,7 +232,7 @@ def resolve(
         skills=dict(facts.get("skills_years") or applicant.get("skills_years") or {})
         aliases={
             "microsoft 365":"microsoft_365","office 365":"microsoft_365","active directory":"active_directory",
-            "windows server":"windows_server","linux":"linux","vmware":"vmware","proxmox":"proxmox",
+            "windows server":"windows_server","dns":"dns","dhcp":"dhcp","linux":"linux","vmware":"vmware","proxmox":"proxmox",
             "network":"networking","networking":"networking","firewall":"firewalls","azure":"azure",
             "help desk":"help_desk","helpdesk":"help_desk","support":"help_desk","powershell":"powershell",
             "python":"python","terraform":"terraform","monitoring":"monitoring","backup":"backup_recovery",
