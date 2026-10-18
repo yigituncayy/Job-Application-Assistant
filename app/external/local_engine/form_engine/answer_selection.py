@@ -995,6 +995,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                             f"karşılığı seçildi: {escape_row}"
                         )
                         visible_profile_choice = escape_row
+                if visible_profile_choice is None and protected_semantic not in {"phone", "country", "nationality"}:
+                    # A COUNTRY LIST ASKS FOR THE COUNTRY, whatever its label.
+                    # Google Careers' "Address" is a country picker (Afghanistan,
+                    # Åland Islands, ...): "Istanbul, Turkey" matched no row and
+                    # the job stopped. The applicant's country row answers it.
+                    from ..country_names import is_turkiye_option
+                    rows = [str(row) for row in (field.options or [])]
+                    turkey_rows = [row for row in rows if is_turkiye_option(row)]
+                    if len(rows) >= 30 and turkey_rows and re.search(r"turk|türk", str(profile_answer), re.I):
+                        visible_profile_choice = turkey_rows[0]
+                        print(f"      [PROFILE-FIRST] {field.label[:60]}: ülke listesi; {visible_profile_choice} seçildi")
                 if visible_profile_choice is None and protected_semantic == "phone":
                     # THE PHONE LABEL ON THE DIAL BUTTON. Teamtailor's
                     # intl-tel-input took "Telefone" for its flag button

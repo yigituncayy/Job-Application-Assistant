@@ -26,6 +26,10 @@ NEXT_WORDS: tuple[str, ...] = (
     "next", "next step", "continue", "continue application", "save and continue",
     "save & continue", "save and next", "proceed", "review", "review application",
     "complete profile", "go to next", "forward",
+    # Google Careers: the profile page's only way on (9 jobs LOOPed on
+    # action_not_found, 2026-10-18).
+    "submit profile & continue", "submit profile and continue",
+    "submit & continue", "submit and continue",
     # German
     "weiter", "weiter zur bewerbung", "fortfahren", "nächster schritt",
     "nachster schritt", "speichern und weiter", "weiter zum nächsten schritt",

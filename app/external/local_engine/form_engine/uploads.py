@@ -644,7 +644,9 @@ class FileUploadMixin(FormEngineConstants):
             triggers = self._scope.evaluate(
                 r"""
                 (cfg) => {
-                  const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
+                  // Accents are not meaning: Google's "Browse for résumé" never
+                  // matched /resume/ and its CV was never attached (9 jobs).
+                  const clean=v=>String(v||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim();
                   const visible=el=>{
                     if(!el) return false;
                     const r=el.getBoundingClientRect(), s=getComputedStyle(el);
