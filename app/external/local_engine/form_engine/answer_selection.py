@@ -779,6 +779,25 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         engine._mark_deliberate_blank(field)
         return None
 
+    # A LIST OF LICENCES AND CERTIFICATES IS A RECORD, not a skills checklist.
+    # BCAA's "Do you hold any licences and certifications?" (General Insurance
+    # Level 1-3, CPA, PMP ...) got "General Insurance Level 3" from a model;
+    # the profile holds none. Only a "none" row, or nothing.
+    if field.kind in {"checkbox_group", "multiselect", "select", "combobox"} and re.search(
+        r"\b(?:licen[cs]\w*|certif\w*|zertifi\w*|sertifika\w*)\b", label_text, re.I,
+    ) and len([o for o in list(field.options or []) if str(o).strip()]) >= 3:
+        certs = [c for c in list((getattr(engine, "profile_data", None) or {}).get("certifications") or []) if c]
+        if not certs:
+            none_row = next((o for o in field.options or [] if re.match(
+                r"\s*(?:none|no(?:ne)? of the above|not applicable|n/?a|keine|aucun|ninguno|nessun|geen|hicbiri|i (?:do not|don't) (?:hold|have))\b",
+                str(o), re.I)), None)
+            if none_row:
+                return AnswerDecision(field, none_row, {"source": "PROFILE_RECORD", "intent": "CERTIFICATION"}, False)
+            if not field.required:
+                _skip(ignored_optional, field, "kayitli sertifika/lisans yok")
+                engine._mark_deliberate_blank(field)
+                return None
+
     # ...AND HOLDING ONE IS THE SAME RECORD. Altia's "Do you have any current
     # certificate related to the position?" went to the model, which answered
     # "Yes, I hold a B.Sc. ..." -- a degree is not a certificate, and the
