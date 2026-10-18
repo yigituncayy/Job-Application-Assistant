@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from .option_matching import (
+    _LANGUAGE_LEVEL_ALIASES,
     MIN_REPORTED_EXPERIENCE_YEARS,
     _fact,
     _match_any,
@@ -217,6 +218,17 @@ def resolve(
                 return {"status":"planned","intent":intent,"action":"select_option","value":choice,
                         "confidence":0.995,"grounding_keys":[f"{lang_key}_level"],"short_reason":"documented language level"}
             return None
+        # A TEXT BOX THAT ASKS FOR THE LEVEL GETS THE LEVEL. Nestlé's
+        # "What is your English proficiency level?" received "Yes".
+        q_norm = normalize_text(question)
+        if re.search(r"\b(level|proficiency|niveau|nivel|livello|seviye\w*|how (well|good)|rate)\b", q_norm) \
+                and not re.match(r"\s*(do|are|can|is|have|sprechen|sprichst|haben|hast|bist)\b", q_norm):
+            words = {"native": "Native", "professional": "Professional working proficiency",
+                     "advanced": "Advanced", "intermediate": "Intermediate", "basic": "Basic"}
+            rung_word = words.get(_LANGUAGE_LEVEL_ALIASES.get(level, ""), str(raw or "").strip())
+            text = f"{cefr.upper()} ({rung_word})" if cefr else rung_word
+            return {"status":"planned","intent":intent,"action":"fill_text","value":text,
+                    "confidence":0.98,"grounding_keys":[f"{lang_key}_level"],"short_reason":"documented language level written out"}
         return {"status":"planned","intent":intent,"action":"fill_text","value":"Yes" if fluent else "No",
                 "confidence":0.98,"grounding_keys":[f"{lang_key}_level"],"short_reason":"documented language level"}
 
