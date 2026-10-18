@@ -385,6 +385,19 @@ class ConsentMixin(FormEngineConstants):
                           el?.getAttribute?.('aria-label'),
                           el?.getAttribute?.('title')
                         ].filter(Boolean).join(' '));
+                        // A BOX CAPTIONED ONLY "Yes" ANSWERS THE SENTENCE ABOVE IT.
+                        // Kering: "By submitting my application, I declare to
+                        // have read ... the Recruitment Privacy Policy." over a
+                        // required "Yes" box; read as "Yes" it was never ticked.
+                        if(local && /^(yes|ja|oui|si|sí|evet|tak|i agree|agree|ok)\.?$/i.test(local)){
+                          let ctx='';
+                          for(let n=el.closest?.('label')||el, d=0; n && d<5 && !ctx; d++, n=n.parentElement){
+                            let p=n.previousElementSibling;
+                            while(p && !clean(p.innerText||'')) p=p.previousElementSibling;
+                            if(p) ctx=clean(p.innerText||'').slice(-600);
+                          }
+                          if(ctx) return (ctx+' '+local).slice(0,1800);
+                        }
                         if(local) return local.slice(0,1800);
                         const nearest=wrapper?.querySelector?.(
                           'label,[class*="label" i],[class*="text" i],p,span'
