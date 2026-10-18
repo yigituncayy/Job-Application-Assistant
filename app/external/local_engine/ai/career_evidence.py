@@ -119,6 +119,172 @@ def asks_for_career_example(question: str) -> bool:
     return bool(explicit) or not bool(motivation)
 
 
+# ---------------------------------------------------------------------------
+# BEHAVIOURAL QUESTIONS
+#
+# "Tell us about something you got wrong at work", "a time you had to get
+# something done through external people", "when you're juggling a lot at
+# once..." matched no TOPIC above, so no record was selected and the model
+# wrote a story of its own: an outage the applicant never caused, an SSL
+# expiry that never happened, a PIM rollout and certifications he does not
+# hold (mined from 813 live questions, 2026-10-18). The question is now read
+# for the COMPETENCY it tests and answered from career_knowledge["behavioral"]:
+# stories assembled only from documented evidence, plus explicit rules for
+# the competencies with no documented example.
+# ---------------------------------------------------------------------------
+
+#: Questions phrased as "give me a real example" in any language.
+_STORY_CUE = re.compile(
+    r"\b(tell (?:me|us) (?:about|of)|describe (?:a|an|one|the) (?:time|situation|case|moment|occasion|project|example|process|problem|issue|incident|instance)|"
+    r"give (?:me |us )?(?:an |a |one )?(?:example|instance)|share (?:an |a |one )?(?:example|experience|situation|story)|"
+    r"walk (?:me|us) through|a time (?:when|you|where)|an example of|example of a time|have you ever|"
+    r"what did you (?:do|miss|learn|change)|how did you (?:handle|resolve|solve|fix|deal|approach|manage|get)|"
+    r"something you (?:built|broke|fixed|got wrong|improved|automated)|"
+    r"erzahl\w*|beschreib\w*|schilder\w*|beispiel|vertel\w*|beschrijf\w*|voorbeeld|decri\w*|exemple|"
+    r"describe(?! you)|cuent\w*|describa\w*|describir|ejemplo|racconta\w*|descriv\w*|esempio|opowiedz|opisz|przyklad|anlat\w*|ornek\w*|"
+    r"berata|kerro|kuvaile|esimerk\w*)\b"
+)
+
+_BEHAVIOR_RX: dict[str, str] = {
+    "problem_solving": r"(?:difficult|complex|challenging|tough|hardest|tricky|messy) (?:technical )?(?:problem|issue|bug|situation|case)|problem solving|"
+                       r"solved|resolv\w*|troubleshoot\w*|root cause|debug\w*|most complex issue|challenge\w*|herausforderung\w*|"
+                       r"cause (?:was|wasn t|was not) (?:not )?obvious|didn t work as expected|did not work as expected|"
+                       r"uitdaging\w*|schwierig\w*|probleem|probleme|problema|zorluk\w*|sorun\w*",
+    "incident_response": r"incident\w*|outage\w*|disruption|downtime|went down|production (?:issue|problem|failure)|under pressure|"
+                         r"critical (?:issue|situation|failure)|emergenc\w*|storung\w*|ausfall\w*|storing\w*|kesinti\w*|ariza\w*|crisis",
+    "ownership_initiative": r"without (?:being|anyone|somebody) ask\w*|ohne dass dich jemand|nobody (?:clearly )?own\w*|took (?:ownership|responsibility|the initiative)|"
+                            r"ownership|initiative|above and beyond|proactiv\w*|eigeninitiative|inisiyatif\w*|went beyond",
+    "process_improvement": r"improv\w*|made (?:it )?better|besser gemacht|streamlin\w*|efficien\w*|inefficien\w*|optimi[sz]\w*|"
+                           r"verbesser\w*|verbeter\w*|amelior\w*|mejor\w*|iyilestir\w*",
+    "automation": r"automat\w*|script\w*|powershell|infrastructure as code|terraform|ansible|otomasyon\w*",
+    "external_coordination": r"external (?:people|parties|party|partners?|teams?|vendors?|companies)|suppliers?|vendors?|contractors?|"
+                             r"(?:service |internet |cloud )?providers?|third part\w*|government|lieferant\w*|dienstleister\w*|"
+                             r"leverancier\w*|fournisseur\w*|proveedor\w*|tedarikci\w*",
+    "cross_team_collaboration": r"team ?work|collaborat\w*|cross functional|other teams?|another team|colleagues?|zusammenarbeit|"
+                                r"samenwerk\w*|ekip\w*|takim\w*",
+    "stakeholder_communication": r"non technical|explain\w* (?:a )?(?:technical|complex)|stakeholders?|business users?|"
+                                 r"translat\w* (?:their )?requirements|requirements from|communicat\w* (?:with|to)",
+    "customer_service": r"customers?|end users?|user support|support (?:experience|request)|service desk|help ?desk|good service|"
+                        r"tickets?|kundenservice|klant\w*|musteri\w*",
+    "prioritization_workload": r"priorit\w*|juggl\w*|multiple (?:tasks|things|projects|requests|deadlines|responsibilities)|"
+                               r"(?:a )?lot at once|nothing (?:slips|falls)|slip\w*|deadlines?|time management|workload|competing",
+    "learning_new_tech": r"learn\w* (?:a )?new|quickly learn\w*|pick(?:ed)? up|unfamiliar|self taught|new technolog\w*|"
+                         r"einarbeit\w*|ogren\w*|stay (?:up|current)|keep up",
+    "security_mindset": r"secur\w*|harden\w*|least privilege|vulnerab\w*|complian\w*|phishing|guvenlik|sicherheit",
+    "cost_efficiency": r"cost\w*|budget\w*|saving\w*|licen[cs]\w*|spend\w*|kosten|maliyet\w*",
+    "large_project": r"most (?:complex|impressive|challenging|relevant|significant|interesting) (?:project|thing)|"
+                     r"(?:technology|it|infrastructure) project|project you (?:have )?(?:implemented|contributed)|significantly contributed|"
+                     r"(?:biggest|largest|key|recent|interesting) projects?|proud\w*|achievement\w*|accomplish\w*|stolz|"
+                     r"project you (?:worked|led|are)",
+    "mistake_learning": r"mistakes?|got (?:something )?wrong|went wrong|error you made|you missed|fehler|lessons?|learned from|"
+                        r"do differently|hata\w*|vergissing|erreur\w*",
+    "conflict_tension": r"conflict\w*|disagree\w*|difficult (?:colleague|person|customer|user|stakeholder|manager|client)|"
+                        r"push ?back|tension|konflikt\w*|meinungsverschieden\w*|anlasmazlik|catisma\w*",
+    "attention_to_detail": r"attention to detail|detail oriented|double check\w*|accuracy|precis\w*|carefully",
+    "documentation_knowledge_sharing": r"documentation|document\w* (?:your|the) work|knowledge (?:base|sharing|transfer)|wiki|handover|dokumentation",
+    "hardware_datacenter": r"hardware|data ?cent\w*|racks?|firmware|physical servers?|datacenter",
+    "ai_usage": r"\bai\b|artificial intelligence|chatgpt|copilot|claude|gemini|llm|generative|vibe coding|yapay zeka",
+    "outside_work_project": r"outside (?:of )?(?:your |my |the )?(?:job|work)|side projects?|personal projects?|home ?lab|hobby|spare time|"
+                            r"built broken or fixed",
+    # Self-assessment and record-type questions (no story cue needed).
+    "strengths": r"strengths?|starken|guclu yon\w*|sterke punten|good fit|best fit|great fit|why should we (?:take|hire|choose) you|warum sollen wir",
+    "weaknesses": r"weakness\w*|schwache\w*|zayif yon\w*|zwakke|areas? (?:for|of) improvement|development areas?",
+    "three_words": r"(?:three|3) words|colleagues .{0,40}describe you|describe yourself in|drei worter|drie woorden|uc kelime",
+    "good_service": r"good service|great service|service mean\w*",
+    "certifications": r"certif\w*|zertifi\w*|sertifika\w*|certyfikat\w*",
+    "leadership_people": r"lead (?:a|the) team|led (?:a|the) team|managed (?:a|the) team|people management|mentor\w*|supervis\w*|fuhrung\w*|"
+                         r"guid\w* (?:junior|technicians|colleagues|others)|juniors?|escalation point",
+    "migration": r"migrat\w*|moving (?:workloads|services|data)|on premises to (?:the )?cloud|to the cloud|cut ?over|tasi\w*|umzug",
+    "failure": r"fail\w*|unsuccessful|did not work|didn t work",
+}
+_BEHAVIOR_COMPILED = {name: re.compile(r"\b(?:" + rx + r")\b") for name, rx in _BEHAVIOR_RX.items()}
+#: Asked about the applicant himself or a record: answered even without a story cue.
+_SELF_KINDS = {"strengths", "weaknesses", "three_words", "good_service", "certifications"}
+#: Subject areas, not behaviours: "a project involving security" is a project question.
+_TOPIC_KINDS = {"security_mindset", "cost_efficiency", "hardware_datacenter", "automation", "ai_usage", "migration"}
+_STORY_CONTEXT = {"Anadolu University": "academic", "Personal project": "personal"}
+
+
+def behavioral_competencies(question: str) -> set[str]:
+    """The competencies a question tests ({} for a non-behavioural question)."""
+    q = _words(question)
+    found = {name for name, rx in _BEHAVIOR_COMPILED.items() if rx.search(q)}
+    if found & _SELF_KINDS:
+        return found
+    return found if _STORY_CUE.search(q) else set()
+
+
+def select_behavioral_evidence(knowledge: Any, question: str, *, max_stories: int = 2) -> list[dict[str, Any]]:
+    """Stories, rules and self-assessment for a behavioural question."""
+    if not isinstance(knowledge, dict) or not isinstance(knowledge.get("behavioral"), dict):
+        return []
+    wanted = behavioral_competencies(question)
+    if not wanted:
+        return []
+    layer = knowledge["behavioral"]
+    # A question about the applicant himself ("three words", "good service",
+    # "your strengths") gets no war story unless it also asks for an example.
+    story_asked = bool(_STORY_CUE.search(_words(question)))
+    # Rare competencies decide: "disagree with a colleague" is a conflict
+    # question first, a teamwork question second.
+    counts: dict[str, int] = {}
+    for story in layer.get("stories") or []:
+        for name in (story.get("competencies") or []) if isinstance(story, dict) else []:
+            counts[name] = counts.get(name, 0) + 1
+    scope = question_scope(question)
+    out: list[dict[str, Any]] = []
+    ranked = []
+    for index, story in enumerate(layer.get("stories") or []):
+        if not isinstance(story, dict):
+            continue
+        context = _STORY_CONTEXT.get(str(story.get("employer") or ""), "professional")
+        if scope["contexts"] and context not in scope["contexts"]:
+            continue
+        if scope["employers"] and not any(name in _words(story.get("employer")) for name in scope["employers"]):
+            continue
+        overlap = sum((0.4 if name in _TOPIC_KINDS else 1.0) / counts.get(name, 1)
+                      for name in wanted & set(story.get("competencies") or []))
+        if overlap and (story_asked or not (wanted & _SELF_KINDS)):
+            # The question's own topic words break ties (a security question
+            # prefers the security story among equal competency matches).
+            topical = len(_concepts(question) & _concepts(" ".join(
+                str(story.get(k) or "") for k in ("situation", "action", "result"))))
+            ranked.append((-overlap, -topical, index, story, context))
+    ranked.sort(key=lambda row: row[:3])
+    for _, _, _, story, context in ranked[:max_stories]:
+        out.append({
+            "type": "behavioral_story", "id": story.get("id"), "employer": story.get("employer"),
+            "context": context, "situation": story.get("situation"), "task": story.get("task"),
+            "action": story.get("action"), "result": story.get("result"),
+            "claim_limits": story.get("claim_limits"),
+        })
+    gaps = layer.get("gaps") or {}
+    rules = [gaps[name] for name in sorted(wanted) if name in gaps]
+    assess = layer.get("self_assessment") or {}
+    self_facts = {}
+    if "strengths" in wanted:
+        self_facts["strengths"] = assess.get("strengths")
+    if "weaknesses" in wanted:
+        self_facts["weaknesses"] = assess.get("weaknesses")
+    if "three_words" in wanted:
+        self_facts["three_words"] = assess.get("three_words")
+    if "good_service" in wanted:
+        self_facts["good_service"] = assess.get("good_service")
+    if self_facts:
+        out.append({"type": "self_assessment", **{k: v for k, v in self_facts.items() if v}})
+    if rules or out:
+        out.insert(0, {
+            "type": "answer_rule",
+            "rule": (layer.get("rule") or "")
+            + " Use the first story; a second only if the question asks for more than one example. "
+            "Tell it as situation, what I did, what happened. Never add events, numbers or outcomes the story does not state. "
+            "If the question asks for a specific moment the stories do not contain, describe what I actually do and say plainly that "
+            "I have no single recorded incident for it; never invent one.",
+            **({"gap_rules": rules} if rules else {}),
+        })
+    return out
+
+
 def select_career_evidence(
     knowledge: Any, question: str, job: dict[str, Any] | None = None,
     *, max_chars: int = 2900, max_items: int = 4,
@@ -131,6 +297,11 @@ def select_career_evidence(
     """
     if not isinstance(knowledge, dict):
         return []
+    # A behavioural question is answered from the story layer first; the
+    # topical records below fill whatever budget is left.
+    behavioral = select_behavioral_evidence(knowledge, question)
+    if behavioral and not asks_for_career_example(question):
+        return behavioral
     if not asks_for_career_example(question):
         return []
     scope = question_scope(question)
@@ -148,13 +319,29 @@ def select_career_evidence(
     has_question_match = any(_score(row, question) for row in rows)
     # No unrelated first record fallback for availability, salary or a generic
     # question. Broad experience/behavioral prompts may use role-relevant facts.
+    if not has_question_match and behavioral:
+        return behavioral
     if not has_question_match and not re.search(
         r"\b(experience|background|example|project|achievement|challenge|"
         r"tell us about yourself|deneyim\w*|tecrube\w*|ornek\w*|"
         r"proje\w*|zorluk\w*|kendini tanit\w*|erfahrung\w*)\b", _words(question)
     ):
         return []
-    result: list[dict[str, Any]] = []
+    result: list[dict[str, Any]] = list(behavioral)
+    if not has_question_match and not behavioral:
+        # NO RECORD NAMES WHAT WAS ASKED. "Describe your experience with Slack,
+        # Jira, Okta" matched nothing, the closest records were sent anyway and
+        # the model wrote "I managed Slack, Jira and configured Okta".
+        result.append({
+            "type": "answer_rule",
+            "rule": "None of these records mentions the product, tool or topic the question names. Say plainly that I "
+                    "have not used it in production (or have no recorded example), then give the closest real "
+                    "experience from the records below as transferable experience. Never claim the named product.",
+        })
+        max_items += 1
+    if behavioral:
+        max_items += len(behavioral)
+        max_chars += 2600
     for _, row in ranked:
         if has_question_match and not _score(row, question):
             continue
