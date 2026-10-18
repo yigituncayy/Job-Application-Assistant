@@ -137,6 +137,11 @@ class SubmissionSuccessDetector:
             "bewerbung erfolgreich eingereicht",
             "bewerbung wurde eingereicht",
             "wir haben ihre bewerbung erhalten",
+            # Personio (LeitWerk): "Wir freuen uns uber Ihr Vertrauen und werden Ihre
+            # Bewerbung mit groser Sorgfalt prufen."
+            "werden ihre bewerbung mit grosser sorgfalt prufen",
+            "werden ihre bewerbung mit groer sorgfalt prufen",
+            "wir freuen uns uber ihr vertrauen und werden ihre bewerbung",
             # HRworks (HEM): "Wir haben Ihre Bewerbungsdaten erhalten ... vielen Dank
             # fur die Ubersendung Ihrer Bewerbungsunterlagen".
             "wir haben ihre bewerbungsdaten erhalten",
