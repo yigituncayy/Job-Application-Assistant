@@ -327,6 +327,11 @@ class Guard:
         elif name == "apply.submit_attempted":
             job.submit_attempted = True
             self._novel(("submit", job.last_url))
+        elif name == "apply.verify_by_email":
+            # The engine is reading the inbox (≤120 s) for the link that
+            # completes a SENT application (Praca.pl, onlyfy). The stall clock
+            # killed both mid-wait and they ended UNCONFIRMED.
+            job.novelty_at = time.monotonic() + 130
         elif name.startswith(("file.", "history.", "workday.", "account.", "entry.", "smartrecruiters.")) \
                 or name in {"field.committed_by_advance", "form.lazy_region_loaded", "form.late_mount"}:
             self._novel((name, _norm(record.get("label") or record.get("slot") or record.get("url") or "")))
