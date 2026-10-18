@@ -1452,7 +1452,13 @@ class FieldExtractionMixin(FormEngineConstants):
                   # Ashby's "First and Last name." is one box for both.
                   "first and last name", "first & last name", "first name and last name",
                   "first name and surname", "name and surname", "vor und nachname",
-                  "nome e cognome", "nombre y apellido"), "Full Name"),
+                  "nome e cognome", "nombre y apellido",
+                  # Meco (awsm): "Volledige naam (Voornaam + Achternaam)" is
+                  # one box; read as "Last Name" it got the surname alone and
+                  # the run looped on a value the site kept as "Yigit".
+                  "volledige naam", "voornaam achternaam", "vollstandiger name",
+                  "vollständiger name", "nom complet", "prenom nom", "nombre completo",
+                  "nome completo", "ad soyad"), "Full Name"),
                 (("firstname", "first name", "givenname", "given name", "forename", "fore name", "fname",
                   "imie", "imię", "vorname", "prenom", "prénom"), "First Name"),
                 (("lastname", "last name", "surname", "familyname", "family name",
