@@ -194,6 +194,17 @@ class FieldAgentMixin(FormEngineConstants):
         target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
         if not target.count():
             return list(field.options or [])
+        # A UI5 select lists its rows through its control; opening its popover
+        # inside a UI5 dialog and pressing Escape closed the dialog (Schwarz
+        # Digits). Read, never open.
+        try:
+            ui5 = target.evaluate(self._UI5_SELECT_JS, None)
+        except Exception:  # noqa: BLE001
+            ui5 = None
+        if ui5 and ui5.get("texts"):
+            rows = [t for t in ui5["texts"] if str(t).strip()]
+            self._agent_live_option_cache[cache_key] = rows
+            return rows
 
         options: list[str] = []
         # Native select/radio values are cheap and should not be opened.

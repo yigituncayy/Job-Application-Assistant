@@ -521,6 +521,14 @@ class FieldWriterMixin(FormEngineConstants):
             if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
                 self._finish_image_crop()
             return
+        # A UI5 sap.m.Select IS WRITTEN THROUGH ITS CONTROL. Schwarz Digits'
+        # apply dialog draws Geschlecht and each document's Kategorie as UI5
+        # selects; clicking their popover rows and the Escape after them
+        # closed the whole dialog, and the run looped on "Alan DOM'dan
+        # kayboldu".
+        if field.kind in {"select", "combobox"} and not getattr(field, "multiple", False) \
+                and self._write_ui5_select(target, answer):
+            return
         # A PAINTED BOX OVER A HIDDEN <select>: THE SELECT IS THE ANSWER.
         # hr-manager's phone prefix is a dselect button over a display:none
         # CountryCodeList; clicking "Turkey[+90]" in the painted list never
@@ -1131,6 +1139,55 @@ class FieldWriterMixin(FormEngineConstants):
         self._scope.evaluate("() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); setTimeout(() => resolve(true), 120); })")
         if widget_typed and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
             self._retype_date_in_local_order(target, value)
+
+    _UI5_SELECT_JS = r"""
+    (el, pick) => {
+      const core = window.sap && sap.ui && sap.ui.getCore && sap.ui.getCore();
+      if (!core) return null;
+      let control = null;
+      for (let n = el, i = 0; n && i < 6 && !control; i++, n = n.parentElement) {
+        const id = n.getAttribute && (n.getAttribute('data-sap-ui') || n.id);
+        const c = id ? core.byId(id) : null;
+        if (c && typeof c.getItems === 'function' && typeof c.setSelectedItem === 'function') control = c;
+      }
+      if (!control) return null;
+      const items = control.getItems();
+      const texts = items.map(i => String(i.getText() || '').trim());
+      if (pick === null) return {texts};
+      const index = texts.indexOf(pick);
+      if (index < 0) return {texts, ok: false};
+      control.setSelectedItem(items[index]);
+      control.fireChange({selectedItem: items[index]});
+      return {texts, ok: control.getSelectedItem() === items[index]};
+    }
+    """
+
+    def _write_ui5_select(self, target: Locator, answer: str) -> bool:
+        try:
+            probe = target.evaluate(self._UI5_SELECT_JS, None)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_write_ui5_select.probe")
+            return False
+        if not probe:
+            return False
+        texts = [t for t in list(probe.get("texts") or []) if str(t).strip()]
+        choice = find_option(str(answer or ""), texts)
+        if choice is None:
+            # "Lebenslauf *": the row carries its own required star.
+            stripped = {re.sub(r"\s*\*\s*$", "", t): t for t in texts}
+            hit = find_option(str(answer or ""), list(stripped))
+            choice = stripped.get(hit) if hit else None
+        if choice is None:
+            return False
+        try:
+            result = target.evaluate(self._UI5_SELECT_JS, choice)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_write_ui5_select.write")
+            return False
+        if result and result.get("ok"):
+            print(f"      [UI5-SELECT] {choice}")
+            return True
+        return False
 
     _BACKING_SELECT_JS = r"""
     (el, pick) => {

@@ -825,6 +825,14 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             engine._mark_deliberate_blank(field)
             return None
 
+    # A ROW OF THE UPLOADED-FILES TABLE NAMES ITS FILE. Schwarz Digits lists
+    # each attached file with its own "Kategorie" select; the model answered
+    # "Anschreiben" once and the memo gave the CV row the same.
+    if field.kind in {"select", "combobox"}:
+        row_kind = engine._document_row_category(field)
+        if row_kind:
+            return AnswerDecision(field, row_kind, {"source": "DOCUMENT_ROW", "intent": "DOCUMENT_CATEGORY"}, False)
+
     # THE DOCUMENT-TYPE LIST OF AN UPLOAD IS NOT A QUESTION. The upload writer
     # sets it before the file (_choose_document_category); answered again here
     # hr-manager's list was switched to "Other documents" after the CV.
