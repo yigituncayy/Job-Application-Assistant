@@ -517,7 +517,17 @@ class FieldStateMixin(FormEngineConstants):
                   }else if(kind==='combobox' || role==='combobox' || node.getAttribute?.('aria-haspopup')==='listbox'){
                     const ownedIds=clean(`${node.getAttribute?.('aria-controls')||''} ${node.getAttribute?.('aria-owns')||''}`).split(' ').filter(Boolean);
                     const roots=ownedIds.map(id=>document.getElementById(id)).filter(Boolean);
-                    let owner=node;
+                    let owner=node, climbed=null;
+                    // A value inside ANOTHER control's wrapper is not ours:
+                    // Lindner's Anrede climbed to a row that also held the
+                    // phone's dial picker and read ['Herr', 'Germany +49'].
+                    const foreign=el=>{
+                      for(let p=el;p&&!p.contains(node);p=p.parentElement){
+                        const c=p.querySelector?.('[role="combobox"],select,input:not([type="hidden"])');
+                        if(c&&c!==node) return true;
+                      }
+                      return false;
+                    };
                     for(let depth=0;owner&&depth<5;depth++,owner=owner.parentElement){
                       const explicit=owner.querySelector?.(
                         '[class*="single-value" i],[class*="singleValue" i],'
@@ -528,7 +538,7 @@ class FieldStateMixin(FormEngineConstants):
                       );
                       // A ticked consent box beside the picker is not its value
                       // (Manatal: Currency read back as ['EUREuro', 'on']).
-                      if(explicit && !explicit.matches('[role="checkbox"],[role="switch"],input')){ roots.push(owner); break; }
+                      if(explicit && !explicit.matches('[role="checkbox"],[role="switch"],input')){ roots.push(owner); climbed=owner; break; }
                     }
                     // SELECT2/CHOSEN MIRROR A HIDDEN NATIVE <select>, AND THAT
                     // SELECT IS THE ANSWER. Michael Page's Anrede showed "Herr"
@@ -549,6 +559,7 @@ class FieldStateMixin(FormEngineConstants):
                         +'[class*="multiValue" i],[data-testid*="multi-value" i]'
                       ).forEach(el=>{
                         if(el.closest?.('[role="option"]') && el.getAttribute?.('aria-selected')!=='true') return;
+                        if(root===climbed && foreign(el)) return;
                         // A value display says its own text. optionText climbs to
                         // the enclosing <label>: Paylocity's country read
                         // "Country Turkey" and never matched "Turkey".
