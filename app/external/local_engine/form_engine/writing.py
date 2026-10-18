@@ -1016,6 +1016,8 @@ class FieldWriterMixin(FormEngineConstants):
         # widget's own commit path -- same parse, same format, same events.
         if field.kind == "date" and self._set_date_via_widget_api(target, answer):
             return
+        if field.kind in {"date", "text"} and self._pick_litepicker_day(target, answer):
+            return
         if field.kind in {"date", "text"} and self._pick_labelled_calendar(target, answer):
             return
         if field.kind == "date" and str(
@@ -1292,6 +1294,66 @@ class FieldWriterMixin(FormEngineConstants):
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_set_date_via_widget_api.escape")
         print(f"      [DATE-API] {result.get('api')}: {result.get('value')}")
+        return True
+
+    # LITEPICKER keeps no instance on the input (Lindner: a React component
+    # owns it) and ignores typed text -- "15.01.2000" typed, the box stayed
+    # empty. Its own calendar is driven: year select, month arrows, the day
+    # cell whose data-time is the date.
+    _LITEPICKER_JS = r"""
+    async (el, [y, m, d]) => {
+      const sleep = t => new Promise(r => setTimeout(r, t));
+      const open = () => [...document.querySelectorAll('.litepicker')]
+        .find(x => x.style.display !== 'none' && x.getBoundingClientRect().height > 20);
+      if (!open()) { el.click(); await sleep(350); }
+      const lp = open();
+      if (!lp) return null;
+      const shown = () => {
+        const it = lp.querySelector('.day-item:not(.is-previous-month):not(.is-next-month)');
+        if (!it || !it.dataset.time) return null;
+        const t = new Date(+it.dataset.time);
+        return [t.getFullYear(), t.getMonth() + 1];
+      };
+      const ys = lp.querySelector('select.month-item-year');
+      if (ys && [...ys.options].some(o => o.value === String(y))) {
+        ys.value = String(y); ys.dispatchEvent(new Event('change', {bubbles: true})); await sleep(120);
+      }
+      const ms = lp.querySelector('select.month-item-name');
+      if (ms) { ms.value = String(m - 1); ms.dispatchEvent(new Event('change', {bubbles: true})); await sleep(120); }
+      for (let i = 0; i < 400; i++) {
+        const now = shown(); if (!now) break;
+        const diff = (y - now[0]) * 12 + (m - now[1]); if (diff === 0) break;
+        const btn = lp.querySelector(diff > 0 ? '.button-next-month' : '.button-previous-month');
+        if (!btn) break;
+        btn.click(); await sleep(40);
+      }
+      const day = [...lp.querySelectorAll('.day-item')].find(x => {
+        const t = new Date(+x.dataset.time);
+        return t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === d;
+      });
+      if (!day) return null;
+      day.click(); await sleep(250);
+      return String(el.value || '');
+    }
+    """
+
+    def _pick_litepicker_day(self, target: Locator, answer: str) -> bool:
+        parsed = _parse_history_date(str(answer or ""))
+        if not parsed or not parsed[1] or not parsed[2]:
+            return False
+        try:
+            has = bool(target.evaluate(
+                "el => typeof window.Litepicker === 'function' || !!document.querySelector('.litepicker')"
+            ))
+            if not has:
+                return False
+            value = target.evaluate(self._LITEPICKER_JS, list(parsed))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_pick_litepicker_day")
+            return False
+        if not str(value or "").strip():
+            return False
+        print(f"      [DATE-API] litepicker: {value}")
         return True
 
     _LABELLED_CALENDAR_JS = r"""
