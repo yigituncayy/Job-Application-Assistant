@@ -26,8 +26,8 @@
     },
     "shortlist_runtime_disabled": true,
     "unattended": {
-      "job_budget_seconds": 420,
-      "stall_seconds": 180,
+      "job_budget_seconds": 300,
+      "stall_seconds": 140,
       "same_write_limit": 6,
       "field_budget_seconds": 60,
       "ai_calls_per_job": 60,
