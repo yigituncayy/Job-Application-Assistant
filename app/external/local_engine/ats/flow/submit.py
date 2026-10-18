@@ -246,6 +246,23 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         vanished = not action.count()
     except Exception:  # noqa: BLE001 - cannot tell: press it as before
         vanished = False
+    # ...BUT A RE-RENDERED BUTTON IS STILL THE SAME BUTTON. LHH redraws its
+    # "CONTINUA" every few seconds; the stamped node was gone each time,
+    # every step restarted and the job ended as "same button three times".
+    # One visible, enabled control with the same words is that button.
+    label = str(run.action_label or "").strip()
+    if vanished and label and len(label) <= 60:
+        try:
+            twin = adapter.page.get_by_role(
+                "button", name=re.compile(r"^\s*" + re.escape(label) + r"\s*$", re.I),
+            )
+            live = [twin.nth(i) for i in range(min(twin.count(), 4))
+                    if twin.nth(i).is_visible() and twin.nth(i).is_enabled()]
+            if len(live) == 1:
+                action, vanished = live[0], False
+                print(f"      [submit] '{label[:40]}' yeniden çizilmiş; aynı düğme yeniden bulundu")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "submit.vanished_twin")
     if vanished:
         obs.event(
             "action.vanished_before_click",
