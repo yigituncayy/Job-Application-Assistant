@@ -2047,6 +2047,36 @@ class FileUploadMixin(FormEngineConstants):
             )
         return resolved
 
+    def _document_row_category(self, field: DetectedField) -> str | None:
+        """The document kind of the uploaded file named in this select's row."""
+        options = [str(o) for o in list(field.options or []) if str(o).strip()]
+        norm = {o: normalize_text(o) for o in options}
+        cv_rows = [o for o, n in norm.items() if re.search(r"\b(lebenslauf|resume|cv|curriculum|ozgecmis)\b", n)]
+        letter_rows = [o for o, n in norm.items() if re.search(r"\b(anschreiben|cover letter|motivation\w*|lettre)\b", n)]
+        if not cv_rows or not letter_rows or not field.key:
+            return None
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            row_text = str(target.evaluate(
+                """el => { const row = el.closest('tr,[role="row"],li');
+                  return row && !row.querySelector('input[type=file]') ? (row.innerText || '') : ''; }"""
+            ) or "") if target.count() else ""
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_document_row_category")
+            return None
+        if not row_text:
+            return None
+        compact = lambda value: re.sub(r"[^a-z0-9]", "", normalize_text(value))
+        row = compact(row_text)
+        resume = Path(str(self.files.resume)).stem if getattr(self.files, "resume", None) else ""
+        cover = getattr(self.files, "cover_letter_file", None)
+        cover_stem = Path(str(cover)).stem if cover else ""
+        if cover_stem and compact(cover_stem)[:18] and compact(cover_stem)[:18] in row:
+            return letter_rows[0]
+        if resume and compact(resume)[:18] and compact(resume)[:18] in row:
+            return cv_rows[0]
+        return None
+
     def _is_document_category_select(self, field: DetectedField) -> bool:
         """A <select> of document kinds sitting beside an upload input."""
         options = [normalize_text(str(o)) for o in list(field.options or [])]
