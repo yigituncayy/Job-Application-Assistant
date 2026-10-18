@@ -1200,6 +1200,7 @@ class FieldExtractionMixin(FormEngineConstants):
         with obs.timed("dom.extract_fields.repair", warn_ms=250):
             result = self._repair_name_pair_semantics(result)
             result = self._repair_option_semantics(result)
+            result = self._repair_compound_pair_labels(result)
             result = self._repair_split_date_semantics(result)
             result = self._repair_range_second_half(result)
             final = self._apply_persisted_file_evidence(result)
@@ -1267,6 +1268,31 @@ class FieldExtractionMixin(FormEngineConstants):
         field.fingerprint = stable_hash(
             field.fingerprint, "paired-first-name"
         )
+        return fields
+
+    #: "PLZ, Ort" over two boxes: the first box is the first word's.
+    _PAIR_LABEL_RX = re.compile(
+        r"^\s*(plz|postleitzahl|zip(?: code)?|postal code|postcode|code postal|cp|c\.p\.|cap|postcode)"
+        r"\s*[,/&+]\s*(ort|stadt|wohnort|city|town|ville|ciudad|localidad|citt[aà]|plaats|woonplaats)\s*\*?\s*$",
+        re.I,
+    )
+
+    @classmethod
+    def _repair_compound_pair_labels(cls, fields: list[DetectedField]) -> list[DetectedField]:
+        """Two boxes under one "PLZ, Ort" caption are Postal Code, then City.
+
+        BWI (concludis): both boxes were "PLZ, Ort" and both got 34000, so the
+        city said "34000" and the job stalled on the city check.
+        """
+        for index in range(len(fields) - 1):
+            first, second = fields[index], fields[index + 1]
+            if first.kind != "text" or second.kind != "text":
+                continue
+            if first.label != second.label or not cls._PAIR_LABEL_RX.match(str(first.label or "")):
+                continue
+            first.label, second.label = "Postal Code", "City"
+            first.fingerprint = stable_hash(first.fingerprint, "pair-postal")
+            second.fingerprint = stable_hash(second.fingerprint, "pair-city")
         return fields
 
     @staticmethod

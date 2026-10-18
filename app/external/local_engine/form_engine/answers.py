@@ -276,6 +276,23 @@ class AnswerSelectionMixin(FormEngineConstants):
         from .answer_selection import foreign_country_prefill
         if foreign_country_prefill(field):
             return True
+        # THE SITE'S HOME COUNTRY IS NOT THE APPLICANT'S. BWI's "Land" ships
+        # "Deutschland" selected with "Türkei" in the list; read as answered,
+        # a German address was sent for an applicant in Istanbul.
+        try:
+            from ..country_names import is_turkiye_option
+            from .answer_selection import _COUNTRY_FACT_INTENTS
+            if (
+                field.kind in {"select", "combobox"} and field.options
+                and str(field.value or "").strip()
+                and not is_turkiye_option(str(field.value))
+                and any(is_turkiye_option(str(o)) for o in field.options)
+                and classify_intent(field.label, field.context_text, kind=field.kind,
+                                    options=list(field.options or [])) in {"RESIDENCE_COUNTRY"}
+            ):
+                return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_should_correct_prefilled.home_country")
         # THE SITE'S TEMPLATE IS NOT THE APPLICANT'S ANSWER. jobposting.pro
         # ships "Describe your motivations" holding "Madam, Sir, I propose my
         # application for the job ..." as the box's own default text.

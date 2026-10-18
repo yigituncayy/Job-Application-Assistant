@@ -516,8 +516,23 @@ class GenericAdapter(ATSAdapter):
                         const text=strip(unecho(clean(el.innerText||el.value||el.getAttribute('aria-label')||el.getAttribute('title'))));
                         return (explicitFinalRx.test(text) || sends(text)) && (!badRx.test(text) || sends(text));
                       });
+                      // THE STEP BAR NAMES THE STEPS, IT DOES NOT TAKE THEM.
+                      // concludis (BWI) draws "Pers. Angaben > Dokumente > Fragen >
+                      // Absenden" above the form as links; "Absenden" scored as the
+                      // final send over the form's own "Weiter" and the page sat
+                      // still for 120 s, three jobs in a night.
+                      const fieldTops=[...root.querySelectorAll('input:not([type="hidden"]),select,textarea')]
+                        .filter(f=>{const r=f.getBoundingClientRect(); return r.width>4 && r.height>4;})
+                        .map(f=>f.getBoundingClientRect().top);
+                      const firstFieldTop=fieldTops.length ? Math.min(...fieldTops) : Infinity;
+                      const stepBar=el=>{
+                        const r=el.getBoundingClientRect();
+                        if(r.bottom>firstFieldTop) return false;
+                        return Boolean(el.closest('[class*="step" i],[class*="progress" i],[class*="wizard" i],[class*="breadcrumb" i],nav,[role="tablist"],ol'));
+                      };
                       let best=null, bestScore=-1, bestText='';
                       for(const el of els){
+                        if(stepBar(el)) continue;
                         const t=unecho(clean(el.innerText||el.value||el.getAttribute('aria-label')||el.getAttribute('title')));
                         const actionText=strip(t);
                         const typedSubmit=String(el.type||'').toLowerCase()==='submit'
