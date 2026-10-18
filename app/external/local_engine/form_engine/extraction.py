@@ -1498,6 +1498,13 @@ class FieldExtractionMixin(FormEngineConstants):
                 ):
                     if value == "Country" and any(x in base for x in ("phone", "dial", "calling", "prefix")):
                         continue
+                    # A LIST IS NOT A TYPED IDENTITY. UniCredit's "Preferred
+                    # language of your communication-emails" <select> (English
+                    # / Romanian) became "Email" and stopped the registration.
+                    if value in {"Email", "First Name", "Last Name", "Full Name"} and kind in {
+                        "select", "radio", "checkbox", "checkbox_group",
+                    }:
+                        continue
                     # An extension is not the number: Sanofi's "Phone
                     # Extension" was renamed Phone Number and took it.
                     if value == "Phone Number" and any(
