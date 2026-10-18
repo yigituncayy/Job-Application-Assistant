@@ -200,6 +200,10 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             # read and closed ("I have read the policy" / OK / Close), once.
             if _close_notice_modal(adapter):
                 return restart("açık bilgi penceresi kapatıldı")
+            # NOTHING TO PRESS AND A BARE "ACCESS DENIED" IS A WALL, not a
+            # missing button. StepStone's /application/redirection answered
+            # 18 jobs with it; half ended as LOOP after an AI round each.
+            adapter.check_location_blocked(allow_dead_end=True)
             _report_candidates(owner_scan, ai_click)
             raise ManualCheckpoint(
                 "Güvenilir Apply/Continue/Next/Submit butonu bulunamadı.",
