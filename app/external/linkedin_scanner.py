@@ -17,6 +17,7 @@ from playwright.sync_api import BrowserContext, Page
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
 from .job_filters import blocked_title_word
+from .language_gate import non_english
 from .local_engine.exceptions import HotSkip
 from .local_engine.location_block import LOCATION_BLOCK_STATUS
 from .models import ExternalJob
@@ -785,6 +786,27 @@ class ExternalLinkedInScanner:
                 )
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_select_job")
+
+    def _advert_text(self) -> str:
+        """The advert itself (About the job), for its language."""
+        try:
+            return str(self.page.evaluate(
+                r"""
+                () => {
+                    const pick = s => { const n = document.querySelector(s); return n && n.innerText ? n.innerText : ''; };
+                    const own = pick('#job-details') || pick('.jobs-description__content')
+                        || pick('[componentkey*="AboutTheJob" i]') || pick('[data-testid="expandable-text-box"]');
+                    if (own.trim()) return own.slice(0, 12000);
+                    const d = document.querySelector('[componentkey^="JobDetails"]');
+                    let n = d;
+                    while (n && n.parentElement && n.parentElement !== document.body
+                           && !n.parentElement.querySelector('[componentkey^="job-card-component-ref-"]')) n = n.parentElement;
+                    return n ? String(n.innerText || '').slice(0, 12000) : '';
+                }
+                """
+            ) or "")
+        except Exception:
+            return ""
 
     def _detail_text(self) -> str:
         try:
@@ -1706,6 +1728,14 @@ class ExternalLinkedInScanner:
                     self.db.set_status(job_id,"ALREADY_APPLIED")
                     stats.already_applied+=1;stats.processed+=1
                     print("Sonuç: ALREADY_APPLIED")
+                    continue
+                # AN ADVERT NOT WRITTEN IN ENGLISH HIRES LOCALLY (user,
+                # 2026-10-18): skipped before the employer's site is opened.
+                advert_language = non_english(self._advert_text())
+                if advert_language:
+                    self.db.set_status(job_id,"LANGUAGE_SKIPPED",f"Advert language: {advert_language}")
+                    stats.processed+=1
+                    print(f"Sonuç: LANGUAGE_SKIPPED — ilan dili {advert_language}")
                     continue
 
                 # External/Easy classification is based ONLY on the selected
