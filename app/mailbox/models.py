@@ -178,6 +178,9 @@ class Triage:
     #: run re-reads it, because otherwise the mail is filed as "already seen"
     #: and never gets the summary it was owed.
     ai_pending: bool = False
+    #: The applicant marked it handled in the window. Local only -- the
+    #: mailbox itself is never modified -- and survives every re-triage.
+    done: bool = False
     #: Working state for the summary, not stored: the request sentences the
     #: evidence pass found, and whether a person (not a system) wrote it.
     requests: list[str] = field(default_factory=list)
