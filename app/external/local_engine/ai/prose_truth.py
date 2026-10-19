@@ -43,7 +43,7 @@ _DEGREE = re.compile(r"\b(?:my |a |an )?(?:master s|masters|msc|m sc|mba|ph ?d|d
 _YEARS = re.compile(r"\b(\d{1,2})\s?\+?\s?(?:years?|yrs?)\b(?:\s+of)?\s+(?:\w+\s+){0,3}?(?:experience|expertise|working)")
 _LEAK = re.compile(
     r"\[[^\]\n]{3,}\]|\{\{?[^}]{3,}\}|(?<![\w])[a-z]+(?:_[a-z0-9]+)+\s*[:=]\s*\d|\bmanual_required\b|\bskip_optional\b|"
-    r"\bunknown_intent\b|(?:https?://|www\.)(?!(?:[a-z]{2,3}\.|www\.)?linkedin\.com)\S+",
+    r"\bunknown_intent\b|(?:https?://|www\.)(?!(?:[a-z]{2,3}\.|www\.)?linkedin\.com|(?:www\.)?github\.com/candidate-handle\b)\S+",
     re.I,
 )
 _CLICHE = re.compile(r"\bstrong candidate\b|\bfrom day one\b|\bperfect fit\b|\bideal candidate\b|\bhit the ground running\b")
