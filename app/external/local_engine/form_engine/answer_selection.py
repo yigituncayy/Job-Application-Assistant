@@ -1056,9 +1056,21 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     from ..country_names import is_turkiye_option
                     rows = [str(row) for row in (field.options or [])]
                     turkey_rows = [row for row in rows if is_turkiye_option(row)]
-                    if len(rows) >= 30 and turkey_rows and re.search(r"turk|türk", str(profile_answer), re.I):
+                    # SuccessFactors hands "Province / State" to the next
+                    # control: a country list answered "Istanbul" and stopped
+                    # (Aarhus, Amsterdam, Oeiras); the list is the country.
+                    if len(rows) >= 30 and turkey_rows and (
+                        re.search(r"turk|türk", str(profile_answer), re.I) or protected_semantic in {"city", "state"}
+                    ):
                         visible_profile_choice = turkey_rows[0]
                         print(f"      [PROFILE-FIRST] {field.label[:60]}: ülke listesi; {visible_profile_choice} seçildi")
+                    # ...and a gender list is the gender (Ericsson, 2026-10-19).
+                    genders = [row for row in rows if canonical_gender(row) in {"male", "female"}]
+                    if visible_profile_choice is None and len(genders) >= 2 and protected_semantic in {"city", "state"}:
+                        own = canonical_gender(str((dict(getattr(engine, "profile_data", {}) or {}).get("personal") or {}).get("gender") or ""))
+                        visible_profile_choice = next((row for row in genders if canonical_gender(row) == own), None) if own else None
+                        if visible_profile_choice:
+                            print(f"      [PROFILE-FIRST] {field.label[:60]}: cinsiyet listesi; {visible_profile_choice} seçildi")
                 if visible_profile_choice is None and protected_semantic == "phone":
                     # THE PHONE LABEL ON THE DIAL BUTTON. Teamtailor's
                     # intl-tel-input took "Telefone" for its flag button
