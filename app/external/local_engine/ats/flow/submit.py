@@ -216,6 +216,14 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             f"Aynı düğme aynı sayfada üçüncü kez: {run.action_label}; ilerleme yok",
             code="action_loop", recoverable=False,
         )
+    if run.submit_like and _is_lever(adapter.page):
+        # LEVER'S SEND IS THE PERSON'S TOO (user, 2026-10-19): its hCaptcha
+        # opens after Submit, like Recruitee's.
+        obs.event("apply.lever_left_for_person", url=str(adapter.page.url)[:200])
+        raise ManualCheckpoint(
+            "Lever: gönderim CAPTCHA'sı Submit'ten sonra açılıyor; form dolu, Submit + CAPTCHA sende.",
+            code="captcha", recoverable=False,
+        )
     if run.submit_like and _is_recruitee(adapter.page):
         # RECRUITEE'S SEND IS THE PERSON'S. Its invisible CAPTCHA opens only
         # after Send; pressed by the engine, the button spun forever and the
@@ -544,6 +552,13 @@ _RECRUITEE_JS = r"""
   return /^\/o\/[^/]+\/c\/new/.test(location.pathname) && (assets || footer) || footer;
 }
 """
+
+
+def _is_lever(page) -> bool:
+    """A Lever apply form (jobs.lever.co / jobs.eu.lever.co)."""
+    from urllib.parse import urlsplit
+    host = (urlsplit(str(getattr(page, "url", "") or "")).hostname or "").casefold()
+    return host == "lever.co" or host.endswith(".lever.co")
 
 
 def _is_recruitee(page) -> bool:

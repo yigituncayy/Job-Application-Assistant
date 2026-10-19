@@ -430,7 +430,12 @@ _EVIDENCE_LEAK_RX = re.compile(
     # into SmartRecruiters' message to the recruiter.
     r"|(?:\[[^\]\n]*[A-Za-z]{3,}[^\]\n]*\])"
     r"|(?:\{\{?\s*[A-Za-z_ ]{3,40}\s*\}?\})"
-    r"|(?:<\s*(?:company|employer|role|position|job title|name|industry)[^>]{0,30}>)",
+    r"|(?:<\s*(?:company|employer|role|position|job title|name|industry)[^>]{0,30}>)"
+    # AN INVENTED LINK IS THE SAME LEAK. The only page the applicant has is
+    # his LinkedIn; a model wrote "https://github.com/candidate-handle||
+    # https://portfolio.com/candidate-handle" into a links box (2026-10-19).
+    r"|(?:(?:https?://|www\.)(?!(?:[a-z]{2,3}\.|www\.)?linkedin\.com)[^\s|,;]+)"
+    r"|(?:(?<![A-Za-z0-9_.@])(?:github|gitlab|portfolio|behance|dribbble)\.(?:com|io|dev)/\S+)",
     re.I,
 )
 
