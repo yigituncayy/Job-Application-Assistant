@@ -332,7 +332,10 @@ def unrecorded_products(knowledge: Any, question: str) -> list[str]:
         key = _words(name)
         # "VMware ESXi" is recorded as VMware and ESXi apart.
         parts = [part for part in key.split() if len(part) >= 3 and part not in _NOT_PRODUCTS] or [key]
-        if key and not any(f" {part} " in corpus for part in parts) and name not in missing:
+        # A plural is the same product: "AI/LLMs" against the recorded "LLM"
+        # wrote "I have not used LLMs in production" (user, 2026-10-19).
+        if key and not any(f" {part} " in corpus or (part.endswith("s") and f" {part[:-1]} " in corpus)
+                           for part in parts) and name not in missing:
             missing.append(name)
     return missing
 
