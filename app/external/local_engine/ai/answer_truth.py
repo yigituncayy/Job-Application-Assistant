@@ -166,6 +166,9 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         if record in {"no", "false", "none"}:
             return "no", "no criminal record"
     if re.search(r"\b(?:driv\w*(?: s)? licen[cs]e|fuhrerschein|rijbewijs|permis de conduire)\b", q) and not negated:
+        # A licence of a named country is not his Turkish one.
+        if re.search(r"\b(?:canadian|american|us|u s|uk|british|eu|european|german|dutch|french|swiss|irish|australian|ontario|quebec|state)\b[^?]{0,25}\bdriv", q):
+            return "no", "the licence on record is Turkish"
         if prefs.get("driving_license") is True and not re.search(r"\b(?:c|ce|d|cdl|commercial|truck|forklift)\b", q):
             return "yes", "driving licence " + str(prefs.get("driving_license_classes") or "")
     if re.search(r"\b(?:valid )?passport\b", q) and not negated and facts.get("has_valid_passport") is True:
@@ -197,16 +200,28 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     lang = re.search(r"\b(?:speak|fluent|fluency|proficient|proficiency|command)\b.{0,30}\b(english|german|turkish|dutch|french|spanish|italian)\b|"
                      r"\b(english|german|turkish|dutch|french|spanish|italian)\b.{0,30}\b(?:fluent|fluency|proficien\w*|speaker|native)\b", q)
     if lang and not negated:
-        name = lang.group(1) or lang.group(2)
-        cefr = str(prefs.get(f"{name}_cefr") or "").upper()
-        rung = {"A1": 1, "A2": 2, "B1": 3, "B2": 4, "C1": 5, "C2": 6}.get(cefr)
-        if rung is None:
-            return ("no", f"no {name} on record") if name not in {"english", "turkish"} else None
+        # EVERY language the sentence asks for: "fluent in Dutch and English"
+        # is No with no Dutch, whatever the English.
+        names = list(dict.fromkeys(re.findall(r"\b(english|german|turkish|dutch|french|spanish|italian|swedish|danish|norwegian|finnish|polish|portuguese|czech)\b", q)))
         native = bool(re.search(r"\bnative\b|\bmother tongue\b", q))
-        if native:
-            return ("yes" if name == "turkish" else "no"), f"{name} {cefr}"
         need = 5 if re.search(r"\bfluen\w*|business|professional|full\b", q) else 3
-        return ("yes" if rung >= need else "no"), f"{name} {cefr}"
+        verdicts = []
+        for name in names:
+            cefr = str(prefs.get(f"{name}_cefr") or "").upper()
+            rung = {"A1": 1, "A2": 2, "B1": 3, "B2": 4, "C1": 5, "C2": 6}.get(cefr)
+            if rung is None:
+                if name in {"english", "turkish"}:
+                    return None
+                verdicts.append(("no", f"no {name} on record"))
+            elif native:
+                verdicts.append((("yes" if name == "turkish" else "no"), f"{name} {cefr}"))
+            else:
+                verdicts.append((("yes" if rung >= need else "no"), f"{name} {cefr}"))
+        if verdicts:
+            for verdict in verdicts:
+                if verdict[0] == "no":
+                    return verdict
+            return verdicts[0]
 
     # -- checks the applicant consents to ---------------------------------
     if _CHECKS.search(q) and re.search(r"\b(?:willing|consent|agree|undergo|submit|pass|able)\b", q) and not negated:
