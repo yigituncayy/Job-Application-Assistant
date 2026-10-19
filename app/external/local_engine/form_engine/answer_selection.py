@@ -124,6 +124,29 @@ def _offline_prose_answer(engine: FormEngine, field: DetectedField) -> str:
     return answer
 
 
+def _record_contradiction(engine: FormEngine, field: DetectedField, answer: str) -> str:
+    """The row (or Yes/No) the record gives when ``answer`` says the opposite, else ""."""
+    from ..ai.answer_truth import contradiction
+    from ..ai.option_matching import no_option, yes_option
+
+    try:
+        options = [str(o) for o in (field.options or [])]
+        verdict = contradiction(str(field.label or ""), options, str(answer), dict(getattr(engine, "profile_data", {}) or {}))
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_record_contradiction")
+        return ""
+    if verdict is None:
+        return ""
+    want, reason = verdict
+    row = (yes_option(options) if want == "yes" else no_option(options)) if options else ("Yes" if want == "yes" else "No")
+    if not row:
+        return ""
+    obs.event("answer.record_contradiction", level="WARNING", label=str(field.label or "")[:160],
+              value=str(answer)[:60], corrected=str(row)[:60], reason=reason[:160])
+    print(f"      [TRUTH-RECORD] {str(field.label or '')[:70]}: {str(answer)[:20]!r} kayda aykırı ({reason}); -> {row}")
+    return str(row)
+
+
 def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) -> str:
     """Name the untrue statement this answer would make, or "".
 
@@ -1608,6 +1631,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         chosen_meta["source"] = "TRUTH_GUARD"
         chosen_from_ai = False
         print(f"      [TRUTH-GUARD] corrected to {answer[:60]}")
+    # THE RECORD DECIDES A CLOSED QUESTION, WHOEVER ANSWERED IT (ai/answer_truth):
+    # "Do you have Linux experience?" went out No eighteen times with three
+    # years of Linux on record.
+    record_fix = _record_contradiction(engine, selected_field, str(answer))
+    if record_fix:
+        answer = record_fix
+        chosen_meta = dict(chosen_meta)
+        chosen_meta["source"] = "RECORD_TRUTH"
+        chosen_from_ai = False
     wanted_language = _wrong_language_prose(selected_field, str(answer))
     if wanted_language:
         obs.event("answer.wrong_language", level="WARNING", label=str(selected_field.label or "")[:160],
