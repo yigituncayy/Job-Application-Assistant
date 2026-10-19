@@ -270,6 +270,7 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "back to search", "back to results", "return to search",
     "search for all opportunities", "view all jobs", "all opportunities",
     "browse jobs", "similar jobs", "job alerts", "view openings", "view all openings",
+    "send me jobs", "email me jobs", "notify me", "create job alert",
     "sign in", "log in", "login", "sign up", "register", "create account",
     "save job", "save for later", "share", "share this job", "print",
     "refer a friend", "contact us", "apply later", "später bewerben",
@@ -328,6 +329,10 @@ NON_APPLICATION_WORDS: tuple[str, ...] = (
     "subscribe", "abonnieren", "s'abonner", "abonneren", "suscribirse",
     "iscriviti", "newsletter", "job alert", "job alerts", "jobalarm",
     "bültene", "bultene", "abone ol",
+    # isolvedhire's job-alert box (name, e-mail, ZIP, terms) was filled and
+    # "Send Me Jobs" pressed as the application (2026-10-19).
+    "send me jobs", "email me jobs", "e-mail me jobs", "send me similar jobs",
+    "notify me", "get job alerts", "create job alert", "create alert", "set up alert",
     # Checking on an application already made. Amazon's header "Application
     # status" was pressed as the advert's Apply and the run ended on its
     # check_application_status page.
