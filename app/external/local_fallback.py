@@ -89,6 +89,9 @@ def _failure_status(exc: BaseException) -> str:
     return "LOCAL_FAILED"
 
 
+#: Note of a CAPTCHA_PENDING job left on a registration page (not the form).
+ACCOUNT_CAPTCHA_NOTE = "kayıt sayfasında CAPTCHA"
+
 class LocalFallbackProcessor:
     """Isolated local ATS fallback for jobs Shortlist cannot handle.
 
@@ -1879,6 +1882,7 @@ class LocalFallbackProcessor:
         if skip:
             print(f"[GÖZETİMSİZ] ilan atlandı: {skip}")
             return False
+        self._resume_account_captchas()
         if self._nobody_watching():
             self._unattended_tab_hygiene()
         guard.job_started(job_id, row)
@@ -1981,6 +1985,36 @@ class LocalFallbackProcessor:
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_captcha_pending_urls.store")
         return keys
+
+    def _resume_account_captchas(self) -> None:
+        """Run again the jobs whose registration CAPTCHA the person has passed.
+
+        The kept tab still showing its password boxes is still waiting; one
+        that moved on (or was closed) means the account now exists, and the
+        browser holds its session: the job is run from the top and signs in.
+        """
+        guard = self.unattended
+        for tab in list(guard.captcha_tabs):
+            if not (tab.get("open") and tab.get("account")):
+                continue
+            page = tab.get("page")
+            try:
+                if page is not None and not page.is_closed():
+                    if self._url_key(str(page.url or "")) == self._url_key(tab.get("url", "")) and page.locator(
+                            "input[type=password]:visible").count():
+                        continue
+                    page.close()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "resume_account_captchas.page")
+            tab["open"] = False
+            job_id = str(tab.get("job_id") or "")
+            row = self.tracking_db.get_job(job_id)
+            if row is None or str(row["status"] or "") != "CAPTCHA_PENDING":
+                continue
+            print(f"[GÖZETİMSİZ] kayıt CAPTCHA'sı geçildi; başvuru yeniden dolduruluyor: {job_id}")
+            obs.event("unattended.account_captcha_resumed", job_id=job_id)
+            self.tracking_db.set_status(job_id, "LOCAL_PENDING", "hesap açıldı; başvuru yeniden")
+            self._process_job_unattended(job_id)
 
     def _unattended_tab_hygiene(self) -> None:
         """Close what earlier jobs left behind, except the CAPTCHA tabs kept for the person."""
@@ -3858,6 +3892,24 @@ class LocalFallbackProcessor:
                         status = "CAPTCHA_PENDING" if not missing else "LOCAL_MANUAL_REQUIRED"
                         note = "form tamam; CAPTCHA + gönder sende" if not missing else (
                             "eksik: " + ", ".join(missing[:6]))
+                        # A CAPTCHA ON THE REGISTRATION PAGE IS NOT THE
+                        # APPLICATION (user, 2026-10-19: SuccessFactors). The
+                        # person's tick only creates the account; the form
+                        # behind it was never filled. The tab is watched and
+                        # the job is run again once the account exists.
+                        account_page = False
+                        if not missing:
+                            try:
+                                account_page = bool(adapter.account_flow._registration_form_visible())
+                            except Exception as _obs_exc:  # noqa: BLE001
+                                obs.swallowed(_obs_exc, "captcha_leave_open.account_page")
+                        if account_page:
+                            note = f"{ACCOUNT_CAPTCHA_NOTE}; CAPTCHA'yı çöz + hesabı aç, başvuruyu program doldurur"
+                            try:
+                                flow = adapter.account_flow
+                                flow.registry.record(str(page.url), str(flow._credentials().get("email") or ""), "captcha_pending")
+                            except Exception as _obs_exc:  # noqa: BLE001
+                                obs.swallowed(_obs_exc, "captcha_leave_open.registry")
                         self.tracking_db.set_status(job_id, status, note)
                         self._keep_job_tab_open = True
                         if not missing:
@@ -3865,7 +3917,7 @@ class LocalFallbackProcessor:
                             moved = move_to_captcha_window(page)
                             print(f"[SECURITY-HOLD] CAPTCHA sekmesi ayrı pencereye: {moved}")
                         if self.unattended is not None and not missing:
-                            oldest = self.unattended.keep_captcha_tab(job_id, str(page.url), page)
+                            oldest = self.unattended.keep_captcha_tab(job_id, str(page.url), page, account=account_page)
                             if oldest is not None:
                                 try:
                                     oldest.close()
