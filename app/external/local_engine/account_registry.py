@@ -43,7 +43,7 @@ def site_key(url: str) -> str:
     if any(mark in host for mark in _PATH_TENANT_HOSTS):
         for segment in parts.path.split("/"):
             seg = segment.strip().casefold()
-            if not seg or seg in _PATH_NOISE or (len(seg) == 5 and seg[2] == "-"):
+            if not seg or seg in _PATH_NOISE or len(seg) == 2 or (len(seg) == 5 and seg[2] == "-"):
                 continue
             return f"{host}?path={seg}"
     return host
