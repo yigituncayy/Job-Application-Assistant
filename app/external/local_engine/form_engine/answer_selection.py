@@ -947,6 +947,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 field = prepared_profile_field
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "fill_visible_form")
+    # A LONE CHECKBOX IS NOT A GENDER QUESTION: IQVIA's Voluntary Disclosures
+    # box under "...on the basis of race, sex..." was given "Male" (2026-10-19).
+    if protected_semantic in {"gender", "sex"} and field.kind == "checkbox" and not field.options:
+        protected_semantic = ""
     if (
         protected_semantic in {"gender", "sex"}
         and field.options

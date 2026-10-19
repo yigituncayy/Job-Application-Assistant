@@ -204,6 +204,20 @@ def resolve(
     residence, citizenship,
 ):
     if intent in {"SENSITIVE_MANUAL", "VOLUNTARY_DEMOGRAPHICS"}:
+        # A LONE BOX UNDER AN EQUAL-OPPORTUNITY STATEMENT IS ITS ACKNOWLEDGEMENT,
+        # not a gender question. IQVIA's Workday Voluntary Disclosures box
+        # ("IQVIA does not discriminate ... race, sex ...") was given "Male",
+        # the write failed and the page stayed unfinished (2026-10-19).
+        if str(kind or "").casefold() == "checkbox" and not options and re.search(
+            r"does not discriminate|do not discriminate|equal (?:employment )?opportunity employer|"
+            r"no questions? (?:is|are) intended|i (?:have read|acknowledge|understand|confirm)",
+            normalize_text(question),
+        ):
+            return {
+                "status": "planned", "intent": intent, "action": "check",
+                "value": "Yes", "confidence": 0.99, "grounding_keys": [],
+                "short_reason": "acknowledgement of an equal-opportunity statement",
+            }
         consent_plan = _sensitive_data_consent_plan(intent, question, facts, applicant, options)
         if consent_plan:
             return consent_plan
