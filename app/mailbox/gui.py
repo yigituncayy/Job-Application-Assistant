@@ -71,6 +71,7 @@ VIEWS: tuple[tuple[str, str], ...] = (
     *((key, CATEGORY_LABEL_TR[key]) for key in CATEGORY_ORDER if key != "OTHER"),
     ("OTHER", CATEGORY_LABEL_TR["OTHER"]),
     ("unread", "OKUNMAMIS"),
+    ("done", "HALLEDILDI"),
     ("all", "HEPSI"),
 )
 
@@ -244,6 +245,7 @@ class MailWindow(tk.Toplevel):
         self._columns = MAIL_COLUMNS
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
         self.tree.bind("<Double-1>", lambda _e: self._open_in_gmail())
+        self.tree.bind("<Delete>", self._toggle_done)
 
         self.detail = self._build_detail(body)
 
@@ -307,7 +309,10 @@ class MailWindow(tk.Toplevel):
         self.link_button = ttk.Button(actions, text="Baglantiyi ac", style="T.TButton",
                                       command=self._open_link, state="disabled")
         self.link_button.pack(side="left", padx=6)
-        ttk.Label(actions, text="(satira cift tiklamak da Gmail'de acar)",
+        self.done_button = ttk.Button(actions, text="Hallettim", style="Go.TButton",
+                                      command=self._toggle_done)
+        self.done_button.pack(side="left", padx=6)
+        ttk.Label(actions, text="(cift tik: Gmail'de ac  |  Del: hallettim)",
                   style="Dim.TLabel").pack(side="left", padx=10)
 
         text = tk.Text(holder, height=14, bg=PANEL, fg=TEXT, bd=0,
@@ -360,7 +365,15 @@ class MailWindow(tk.Toplevel):
         out: list[TriagedMail] = []
         for item in self.items:
             triage, mail = item.triage, item.mail
-            if view == "OTHER":
+            if view == "done":
+                if not triage.done:
+                    continue
+            elif triage.done and view in ("important", "unread"):
+                # Handled is off the to-do lists; it stays on its shelf.
+                continue
+            if view == "done":
+                pass
+            elif view == "OTHER":
                 if not triage.off_topic and triage.category != "OTHER":
                     continue
             elif triage.off_topic:
@@ -387,6 +400,9 @@ class MailWindow(tk.Toplevel):
                 continue
             counts["all"] += 1
             counts[triage.category] = counts.get(triage.category, 0) + 1
+            if triage.done:
+                counts["done"] += 1
+                continue
             if triage.score >= self.min_score or triage.missed:
                 counts["important"] += 1
             if not item.mail.seen:
@@ -472,8 +488,51 @@ class MailWindow(tk.Toplevel):
             shown += 1
         self.count_label.configure(text=f"{shown} sirket")
 
+    def _toggle_done(self, _event: object = None) -> None:
+        """Mark the selected row handled, or bring it back when it already is.
+
+        A folded row ("+3 ayni konuda daha") stands for its whole thread and
+        an employer row for all of its mails, so all of them move together.
+        """
+        selection = self.tree.selection()
+        if not selection:
+            return
+        app = self.app_rows.get(selection[0])
+        if app is not None:
+            members = list(app.mails)
+        else:
+            item = self.rows.get(selection[0])
+            if item is None:
+                return
+            key = report_module._thread_key(item)
+            members = [other for other in self.items
+                       if other is item or report_module._thread_key(other) == key]
+        done = not all(member.triage.done for member in members)
+        try:
+            db = MailDatabase(DB_PATH)
+            try:
+                db.set_done([member.mail.message_id for member in members], done)
+            finally:
+                db.close()
+        except Exception as exc:  # noqa: BLE001
+            self._say(f"Kaydedilemedi: {type(exc).__name__}: {exc}")
+            return
+        for member in members:
+            member.triage.done = done
+        index = self.tree.index(selection[0])
+        self._fill_cards()
+        self._fill_sidebar()
+        self._fill_table()
+        children = self.tree.get_children("")
+        if children:
+            self.tree.selection_set(children[min(index, len(children) - 1)])
+            self.tree.see(children[min(index, len(children) - 1)])
+        self._say(f"{len(members)} e-posta {'halledildi' if done else 'geri alindi'}")
+
     @staticmethod
     def _tone(item: TriagedMail) -> str:
+        if item.triage.done:
+            return "dim"
         score = item.triage.score
         if item.triage.missed or score >= 85:
             return "hot"
@@ -486,7 +545,8 @@ class MailWindow(tk.Toplevel):
     def _fill_cards(self) -> None:
         for child in self.cards.winfo_children():
             child.destroy()
-        important = [i for i in self.items if i.triage.score >= self.min_score]
+        important = [i for i in self.items
+                     if i.triage.score >= self.min_score and not i.triage.done]
         missed = [i for i in self.items if i.triage.missed]
         now = datetime.now()
         soon = [
@@ -546,6 +606,9 @@ class MailWindow(tk.Toplevel):
     def _on_select(self, _event: object = None) -> None:
         selection = self.tree.selection()
         app = self.app_rows.get(selection[0]) if selection else None
+        row = self.rows.get(selection[0]) if selection else None
+        handled = all(i.triage.done for i in app.mails) if app else bool(row and row.triage.done)
+        self.done_button.configure(text="Geri al" if handled else "Hallettim")
         if app is not None:
             self.link_button.configure(state="disabled")
             self._show_application(app)

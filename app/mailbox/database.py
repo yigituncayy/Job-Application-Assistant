@@ -95,6 +95,7 @@ class MailDatabase:
             ("rules_version", "ALTER TABLE messages ADD COLUMN rules_version TEXT NOT NULL DEFAULT ''"),
             ("off_topic", "ALTER TABLE messages ADD COLUMN off_topic INTEGER NOT NULL DEFAULT 0"),
             ("outcome", "ALTER TABLE messages ADD COLUMN outcome TEXT NOT NULL DEFAULT ''"),
+            ("done_at", "ALTER TABLE messages ADD COLUMN done_at TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in have:
                 self.conn.execute(ddl)
@@ -233,6 +234,16 @@ class MailDatabase:
         self.conn.execute("UPDATE messages SET rules_version=? WHERE message_id=?", (RULES_VERSION, mail.message_id))
         self.conn.commit()
 
+    def set_done(self, message_ids: Iterable[str], done: bool = True) -> None:
+        """"Hallettim": the applicant dealt with it. Kept out of ``save`` on
+        purpose, so a re-triage never brings a handled mail back."""
+        stamp = utc_now() if done else ""
+        self.conn.executemany(
+            "UPDATE messages SET done_at=? WHERE message_id=?",
+            [(stamp, mid) for mid in message_ids if mid],
+        )
+        self.conn.commit()
+
     def mark_reported(self, message_ids: Iterable[str]) -> int:
         ids = [mid for mid in message_ids if mid]
         if not ids:
@@ -327,5 +338,6 @@ def row_to_item(row: sqlite3.Row) -> TriagedMail:
         outcome=row["outcome"] if "outcome" in row.keys() else "",
         ai_confidence=row["ai_confidence"],
         ai_pending=bool(row["ai_pending"]),
+        done=bool(row["done_at"]) if "done_at" in row.keys() else False,
     )
     return TriagedMail(mail=mail, triage=triage)
