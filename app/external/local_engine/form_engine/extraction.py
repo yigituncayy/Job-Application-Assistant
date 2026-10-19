@@ -1639,10 +1639,12 @@ class FieldExtractionMixin(FormEngineConstants):
         # Kapsch's Workday "Please select the answer that best describes your
         # veteran status" carried "federal and state laws" in its hint and
         # became "Province / State" = Istanbul (2026-10-19).
-        if (
-            hinted and kind in {"select", "combobox", "radio", "checkbox_group"}
-            and len(raw) > 60 and from_hint(raw) != hinted
-        ):
+        # Text too: Hyve's Workday "...compensation expectation ... in the
+        # currency of the country you are applying to" became "Country" and
+        # got "Turkey" typed into the salary box.
+        if hinted and len(raw) > 60 and (from_hint(raw) != hinted or re.search(
+            r"\b(?:salary|compensation|currency|expectation|pay|wage|years|experience|describe|explain|why)\b", raw_n,
+        )):
             hinted = ""
 
         if error_label:
