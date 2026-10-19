@@ -1,0 +1,274 @@
+"""The applicant's truth for closed (Yes/No) questions.
+
+ONE OWNER, EVERY PATH ASKS IT (user, 2026-10-19: "bir daha yanlış cevap
+vermesin"). Reboot Monkey's "Do you have Linux experience ?" went out as No in
+eighteen applications: the classifier read UNKNOWN, the site's preselected row
+counted as an answer, and nothing ever compared it with a record that holds
+three years of Linux. Policy, memory, a model, the answer bank and the site's
+own default all reach the same final gate in answer_selection; this module is
+what that gate (and the prefill check, and tools/answer_truth_audit.py) asks.
+
+It only speaks where the record decides the answer:
+  * experience with a technology the record names            -> Yes
+  * "N+ years of X" against skills_years / total years        -> Yes / No
+  * willingness / availability (shifts, travel, on-call, ...) -> Yes
+  * background check / drug test / references                 -> Yes
+  * degree level, student, 18+, driving licence, criminal ... -> the record
+  * English fluency -> Yes; another language by its CEFR rung
+Everything else (legal standing, which legal_claim owns; tools the record
+does not name; negated or compound questions) returns None: no verdict.
+"""
+from __future__ import annotations
+
+import json
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from ..utils import normalize_text
+
+_ROOT = Path(__file__).resolve().parents[2]
+
+#: Topic words too generic to prove experience with the thing asked about.
+_GENERIC = {
+    "access", "account", "achievement", "api", "architecture", "audit", "automation", "billing",
+    "branch", "capacity", "certificate", "cli", "cloud", "cluster", "configuration", "connectivity",
+    "contract", "cost", "customer", "database", "databases", "degree", "deployment", "design",
+    "document", "documentation", "education", "efficiency", "email", "export", "graduation",
+    "hardware", "identity", "incident", "installation", "inventory", "join", "license", "licenses",
+    "licensing", "log", "logs", "logging", "mail", "memory", "migration", "migrations", "mobile",
+    "monitoring", "network", "office", "optimization", "ownership", "password", "path", "payment",
+    "permissions", "pipeline", "port", "problem", "process", "procurement", "programming",
+    "project", "proposal", "provisioning", "recovery", "relocation", "remote", "report", "reporting",
+    "resource", "rules", "script", "scripting", "security", "server", "servers", "service",
+    "support", "system", "systems", "team", "testing", "tools", "training", "troubleshooting",
+    "user", "users", "web", "work", "ai", "c", "ad", "er", "ag", "ou", "ram", "gui", "ats",
+}
+
+#: Record keys -> the words a question uses for them.
+_SKILL_ALIASES = {
+    "microsoft_365": ("microsoft 365", "m365", "office 365", "o365", "exchange online", "sharepoint",
+                      "teams", "intune", "entra", "outlook", "exchange"),
+    "active_directory": ("active directory", "ad ds", "entra id", "azure ad", "group policy", "gpo", "ldap"),
+    "windows_server": ("windows server", "windows", "iis", "hyper-v", "hyper v", "rds"),
+    "dns": ("dns",), "dhcp": ("dhcp",),
+    "linux": ("linux", "ubuntu", "debian", "centos", "rhel", "red hat", "unix", "bash", "shell"),
+    "vmware": ("vmware", "esxi", "vsphere", "vcenter", "virtualization", "virtualisation"),
+    "proxmox": ("proxmox",),
+    "networking": ("networking", "network", "tcp ip", "tcp/ip", "lan", "wan", "vlan", "routing",
+                   "switching", "cisco", "wifi", "wi-fi", "wireless", "vpn", "cabling", "cable"),
+    "firewalls": ("firewall", "firewalls", "fortinet", "fortigate", "sophos", "pfsense", "palo alto"),
+    "azure": ("azure", "microsoft azure"),
+    "help_desk": ("help desk", "helpdesk", "service desk", "servicedesk", "it support", "technical support",
+                  "desktop support", "end user support", "1st level", "2nd level", "first line", "second line",
+                  "ticketing", "itil"),
+    "monitoring": ("zabbix", "grafana", "prometheus", "nagios", "prtg"),
+    "backup_recovery": ("backup", "veeam", "disaster recovery", "restore"),
+    "powershell": ("powershell",),
+    "python": ("python",),
+    "terraform": ("terraform", "infrastructure as code", "iac"),
+}
+
+_EXPERIENCE_ASK = re.compile(
+    r"\b(?:experience|experienced|familiar|familiarity|knowledge|knowledgeable|exposure|hands on|"
+    r"proficien\w*|worked (?:with|on|in)|used|work with|skilled|background in|expertise)\b"
+)
+_ASKS = re.compile(r"^(?:do|did|have|has|are|is|can|could|would|will)\b")
+_NEGATED = re.compile(
+    r"\b(?:not|never|unable|cannot|can t|don t|doesn t|without|any reason|prevent\w*|restrict\w*|"
+    r"objection\w*)\b"
+)
+_LEGAL = re.compile(
+    r"\b(?:authori[sz]\w*|sponsor\w*|visa|permit|citizen\w*|nationalit\w*|right to work|eligible to work|"
+    r"legally|residen\w*|reside|live in|living in|located in|based in|green card|clearance)\b"
+)
+_WILLING = re.compile(
+    r"^(?:are you|would you be|will you be|r u)\s+(?:also\s+)?(?:willing|able|comfortable|open|available|prepared|"
+    r"happy|ok|okay|flexible|ready)\b|^(?:can|could|will|would) you\s+(?:work|travel|commute|start|lift|be on call|"
+    r"participate|attend|accommodate|support|perform|handle|cover|join|relocate|go)\b"
+)
+_CHECKS = re.compile(r"\b(?:background|criminal record|drug|reference|credit)\s+(?:check|screen\w*|test\w*|verification)\b")
+
+
+@lru_cache(maxsize=1)
+def _knowledge_terms() -> frozenset[str]:
+    terms: set[str] = set()
+    try:
+        knowledge = json.loads((_ROOT / "career_knowledge.json").read_text(encoding="utf-8"))
+        for record in knowledge.get("evidence") or []:
+            for topic in record.get("topics") or []:
+                topic = normalize_text(str(topic))
+                if topic and topic not in _GENERIC and len(topic) >= 3:
+                    terms.add(topic)
+    except Exception:  # noqa: BLE001 - the record is optional here
+        pass
+    return frozenset(terms)
+
+
+def _profile(profile_data: Any) -> dict[str, Any]:
+    return dict(profile_data or {}) if isinstance(profile_data, dict) else {}
+
+
+def _skill_hits(question: str, profile_data: dict[str, Any]) -> list[tuple[str, int]]:
+    """(skill, years) the question names; years 0 for a knowledge-only term."""
+    padded = f" {question} "
+    hits: list[tuple[str, int]] = []
+    years = dict(profile_data.get("skills_years") or {})
+    for key, value in years.items():
+        words = _SKILL_ALIASES.get(key, (key.replace("_", " "),))
+        if any(f" {normalize_text(word)} " in padded for word in words):
+            hits.append((key, int(value or 0)))
+    if not hits:
+        for term in _knowledge_terms():
+            if f" {term} " in padded:
+                hits.append((term, 0))
+    return hits
+
+
+def _asked(label: str) -> str:
+    """The sentence actually asked: the last one ending in '?', else the label."""
+    text = re.sub(r"\s+", " ", str(label or "")).strip()
+    parts = [p for p in re.split(r"(?<=[.?!])\s+", text) if p.strip()]
+    asked = next((p for p in reversed(parts) if "?" in p), text)
+    asked = re.sub(r"[*:]+\s*$", "", asked)
+    return normalize_text(asked)
+
+
+def _years_asked(q: str) -> int | None:
+    m = re.search(r"\b(\d{1,2})\s*\+?\s*(?:or more\s+)?(?:years?|yrs?)\b", q) or re.search(
+        r"\b(?:at least|minimum(?: of)?|more than|over)\s+(\d{1,2})\s+(?:years?|yrs?)\b", q)
+    return int(m.group(1)) if m else None
+
+
+def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
+    """("yes"|"no", reason) where the record decides a closed question, else None."""
+    profile = _profile(profile_data)
+    personal = dict(profile.get("personal") or {})
+    prefs = dict(profile.get("preferences") or {})
+    facts = dict(profile.get("facts") or {})
+    q = _asked(label)
+    if not q or len(q) > 220:
+        return None
+    if _LEGAL.search(q):
+        return None  # legal standing has its own reader (legal_claim)
+    negated = bool(_NEGATED.search(q))
+
+    # -- record facts ------------------------------------------------------
+    if re.search(r"\b(?:under|younger than|below) (?:the age of )?(?:18|eighteen)\b", q) and _ASKS.match(q) and not negated:
+        return "no", "applicant is over 18"
+    if re.search(r"\b(?:18|eighteen)\b.{0,25}\b(?:years|older|age)\b|\bof legal age\b|\bover the age of\b", q) and not negated:
+        return "yes", "applicant is over 18"
+    if re.search(r"\b(?:currently|presently)\s+(?:a\s+)?(?:student|enrolled)\b|\bare you (?:a )?student\b", q) and not negated:
+        return "no", "graduated in 2025; not a student"
+    if re.search(r"\b(?:convicted|conviction|felony|criminal (?:record|offen\w+))\b", q) and not negated and not _CHECKS.search(q):
+        record = normalize_text(str(personal.get("criminal_record") or ""))
+        if record in {"no", "false", "none"}:
+            return "no", "no criminal record"
+    if re.search(r"\b(?:driv\w*(?: s)? licen[cs]e|fuhrerschein|rijbewijs|permis de conduire)\b", q) and not negated:
+        if prefs.get("driving_license") is True and not re.search(r"\b(?:c|ce|d|cdl|commercial|truck|forklift)\b", q):
+            return "yes", "driving licence " + str(prefs.get("driving_license_classes") or "")
+    if re.search(r"\b(?:valid )?passport\b", q) and not negated and facts.get("has_valid_passport") is True:
+        return "yes", "valid passport"
+    if re.search(r"\b(?:bachelor\w*|university degree|college degree|undergraduate degree|b ?sc|degree in (?:it|computer|information))\b", q) and not negated:
+        if re.search(r"\b(?:master|msc|mba|phd|doctor)\w*\b", q):
+            return "no", "highest degree is a bachelor's"
+        return "yes", "B.Sc. Computer Engineering, Anadolu University (2025)"
+    if re.search(r"\b(?:master\w*|msc|mba|ph ?d|doctorate)\b.{0,20}\bdegree\b|\bdo you have an? (?:master|msc|mba|phd)", q) and not negated:
+        return "no", "highest degree is a bachelor's"
+    if re.search(r"^(?:are|r) you (?:currently |presently )(?:employed|working)\b(?! (?:with|for|on|in|at|as|from) )|^are you (?:employed|working)$", q) and not negated:
+        employed = personal.get("currently_employed")
+        if isinstance(employed, bool):
+            return ("yes" if employed else "no"), "current employment from the record"
+    if not negated and (
+        re.search(r"\b(?:previously|ever|formerly)\b.{0,30}\b(?:work\w*|employ\w*)\b.{0,15}\b(?:for|at|by|with) (?:us|our|this)\b", q)
+        or re.search(r"^(?:have|did) you (?:ever |previously )?(?:been )?(?:employed|work\w*) (?:by|for|at|with) .{2,50}\b(?:before|previously|in the past)\b", q)
+        or re.search(r"\bpreviously been employed by\b|\bformer employee\b|\beerder (?:voor|bij) (?:ons|\w+) gewerkt\b|"
+                     r"\b(?:bereits|schon (?:einmal)?|fruher) (?:bei|fur) (?:uns|\w+) (?:gearbeitet|tatig|beschaftigt)\b", q)
+    ):
+        return "no", "never worked for this employer"
+    if re.search(r"\b(?:relative|related to|family member)\b.{0,40}\b(?:employ\w*|work\w*)\b", q) and not negated:
+        if personal.get("related_to_employee") is False:
+            return "no", "no relatives at the employer"
+    if re.search(r"\b(?:referred|referral|empfohlen|aanbevolen)\b.{0,70}\b(?:employee|employees|mitarbeiter\w*|medewerker\w*|staff)\b", q) and not negated and facts.get("referred_by_employee") is False:
+        return "no", "not referred"
+
+    # -- languages ---------------------------------------------------------
+    lang = re.search(r"\b(?:speak|fluent|fluency|proficient|proficiency|command)\b.{0,30}\b(english|german|turkish|dutch|french|spanish|italian)\b|"
+                     r"\b(english|german|turkish|dutch|french|spanish|italian)\b.{0,30}\b(?:fluent|fluency|proficien\w*|speaker|native)\b", q)
+    if lang and not negated:
+        name = lang.group(1) or lang.group(2)
+        cefr = str(prefs.get(f"{name}_cefr") or "").upper()
+        rung = {"A1": 1, "A2": 2, "B1": 3, "B2": 4, "C1": 5, "C2": 6}.get(cefr)
+        if rung is None:
+            return ("no", f"no {name} on record") if name not in {"english", "turkish"} else None
+        native = bool(re.search(r"\bnative\b|\bmother tongue\b", q))
+        if native:
+            return ("yes" if name == "turkish" else "no"), f"{name} {cefr}"
+        need = 5 if re.search(r"\bfluen\w*|business|professional|full\b", q) else 3
+        return ("yes" if rung >= need else "no"), f"{name} {cefr}"
+
+    # -- checks the applicant consents to ---------------------------------
+    if _CHECKS.search(q) and re.search(r"\b(?:willing|consent|agree|undergo|submit|pass|able)\b", q) and not negated:
+        return "yes", "consents to pre-employment checks"
+
+    # -- years of a skill --------------------------------------------------
+    hits = _skill_hits(q, profile)
+    asked_years = _years_asked(q)
+    if asked_years is not None and _ASKS.match(q) and not negated and re.search(r"\b(?:experience|years?)\b", q):
+        if hits:
+            have = max(y for _k, y in hits)
+            if have:
+                return ("yes" if have >= asked_years else "no"), f"{hits[0][0]}: {have} years on record"
+        elif re.search(r"\b(?:it|professional|work|relevant|industry|technical)\b.{0,20}\bexperience\b|\bexperience in (?:it|the field)\b", q):
+            total = int(prefs.get("total_years_experience") or 0)
+            if total:
+                return ("yes" if total >= asked_years else "no"), f"{total} years of IT experience"
+        return None
+
+    # -- experience with a named technology -------------------------------
+    if _ASKS.match(q) and _EXPERIENCE_ASK.search(q) and hits and not negated:
+        return "yes", "on record: " + ", ".join(k for k, _y in hits[:3])
+
+    # -- willingness / availability ---------------------------------------
+    if _WILLING.search(q) and not negated and prefs.get("work_stance_default_yes") is True:
+        return "yes", "work stance: willing (shifts, travel, on-call, relocation)"
+    if re.search(r"^(?:do you|are you)\b.{0,40}\b(?:shift|night|weekend|on call|on-call|overtime|travel|rotation|24 7)\b", q) and not negated:
+        if prefs.get("work_stance_default_yes") is True:
+            return "yes", "work stance: willing"
+    return None
+
+
+_YES_WORDS = re.compile(r"^(?:yes|ja|oui|si|sí|sim|tak|evet|true|y|da|ano|igen|kyllä|i do|i am|i have|i can|i will)\b")
+_NO_WORDS = re.compile(r"^(?:no|nein|non|nee|nie|hayir|hayır|false|n|nej|ne|i do not|i don t|i am not|i have not|i cannot)\b")
+
+
+def polarity(answer: str) -> str:
+    """'yes' / 'no' / '' for a written answer or an option row."""
+    text = normalize_text(str(answer or ""))
+    if _YES_WORDS.match(text):
+        return "yes"
+    if _NO_WORDS.match(text):
+        return "no"
+    return ""
+
+
+def contradiction(label: str, options: list[str], answer: str, profile_data: Any) -> tuple[str, str] | None:
+    """(expected, reason) when ``answer`` says the opposite of the record, else None.
+
+    Only for closed questions: a Yes/No list, or a short Yes/No text.
+    """
+    rows = [str(o) for o in (options or []) if str(o).strip()]
+    if rows:
+        polar = {polarity(r) for r in rows} - {""}
+        if polar != {"yes", "no"} or len(rows) > 4:
+            return None
+    elif len(str(answer or "")) > 12:
+        return None
+    said = polarity(answer)
+    if not said:
+        return None
+    verdict = expected_yes_no(label, profile_data)
+    if verdict is None or verdict[0] == said:
+        return None
+    return verdict

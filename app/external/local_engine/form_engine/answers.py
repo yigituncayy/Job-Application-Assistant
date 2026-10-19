@@ -313,6 +313,17 @@ class AnswerSelectionMixin(FormEngineConstants):
             and normalize_text(str(field.value or "")) == normalize_text(field.options[0])
         ):
             return True
+        # A CLOSED QUESTION THE RECORD ANSWERS IS NEVER INHERITED: Reboot
+        # Monkey's "Do you have Linux experience?" arrived on No and was sent
+        # as answered (ai/answer_truth).
+        if field.options and str(field.value or "").strip():
+            try:
+                from ..ai.answer_truth import contradiction
+                if contradiction(str(field.label or ""), [str(o) for o in field.options],
+                                 str(field.value or ""), dict(self.profile_data or {})):
+                    return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_should_correct_prefilled.record_truth")
         # Counters and salary inputs often ship with arbitrary UI defaults
         # (Micro1 showed 3 start-days, 1 hour/week and USD 1/hour). A non-empty
         # default is not applicant evidence. Correct only stable profile/policy
