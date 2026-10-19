@@ -1093,6 +1093,22 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                         if visible_profile_choice is not None:
                             print(f"      [PHONE-DIAL] {field.label[:50]}: telefon etiketi ülke kodu listesinde; "
                                   f"{visible_profile_choice} seçiliyor")
+                if visible_profile_choice is None and field.required and protected_semantic in {
+                    "country", "country_of_residence", "state",
+                }:
+                    # A REQUIRED ADDRESS LIST THAT ONLY HOLDS NORTH AMERICA IS
+                    # A RESIDENCE REQUIREMENT. UltiPro's Country (Canada /
+                    # United States) and State (50 states) have no truthful
+                    # row for Istanbul; each such job spent ~200 s looping
+                    # on it (2026-10-19). Dropped at once, like a geo block.
+                    na_rows = [str(r) for r in (field.options or []) if re.fullmatch(
+                        r"\s*(?:united states(?: of america)?|usa?|canada|alabama|alaska|arizona|california|"
+                        r"new york|texas|ontario|quebec|british columbia|alberta)\s*", str(r), re.I)]
+                    if len(na_rows) >= 2 or (protected_semantic != "state" and na_rows and len(real_rows) <= 4):
+                        raise LocationBlocked(
+                            f"Adres listesi yalnız ABD/Kanada kabul ediyor: {field.label[:60]} = {profile_answer}",
+                            phrase="residence list", kind="explicit",
+                        )
                 if visible_profile_choice is None:
                     if field.required:
                         raise ManualCheckpoint(
