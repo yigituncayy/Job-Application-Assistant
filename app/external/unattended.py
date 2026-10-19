@@ -576,9 +576,9 @@ class Guard:
         return "recover", sig
 
     # -- CAPTCHA tabs --------------------------------------------------------
-    def keep_captcha_tab(self, job_id: str, url: str, page: Any) -> Any:
+    def keep_captcha_tab(self, job_id: str, url: str, page: Any, *, account: bool = False) -> Any:
         """Remember a tab left for the person; return the oldest one to close."""
-        self.captcha_tabs.append({"job_id": job_id, "url": url, "page": page, "open": True})
+        self.captcha_tabs.append({"job_id": job_id, "url": url, "page": page, "open": True, "account": account})
         # The page it was left on, on disk: a restarted run must not close it.
         try:
             from pathlib import Path as _P
