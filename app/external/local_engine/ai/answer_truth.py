@@ -49,11 +49,11 @@ _GENERIC = {
 #: Record keys -> the words a question uses for them.
 _SKILL_ALIASES = {
     "microsoft_365": ("microsoft 365", "m365", "office 365", "o365", "exchange online", "sharepoint",
-                      "teams", "intune", "entra", "outlook", "exchange"),
-    "active_directory": ("active directory", "ad ds", "entra id", "azure ad", "group policy", "gpo", "ldap"),
-    "windows_server": ("windows server", "windows", "iis", "hyper-v", "hyper v", "rds"),
+                      "teams", "outlook", "exchange"),
+    "active_directory": ("active directory", "ad ds", "azure ad", "group policy", "gpo", "ldap"),
+    "windows_server": ("windows server", "windows", "iis"),
     "dns": ("dns",), "dhcp": ("dhcp",),
-    "linux": ("linux", "ubuntu", "debian", "centos", "rhel", "red hat", "unix", "bash", "shell"),
+    "linux": ("linux", "ubuntu", "unix", "bash"),
     "vmware": ("vmware", "esxi", "vsphere", "vcenter", "virtualization", "virtualisation"),
     "proxmox": ("proxmox",),
     "networking": ("networking", "network", "tcp ip", "tcp/ip", "lan", "wan", "vlan", "routing",
