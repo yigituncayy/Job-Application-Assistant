@@ -1635,6 +1635,15 @@ class FieldExtractionMixin(FormEngineConstants):
             }
         ):
             hinted = ""
+        # ...and a location word only from the HINT is not the question's own:
+        # Kapsch's Workday "Please select the answer that best describes your
+        # veteran status" carried "federal and state laws" in its hint and
+        # became "Province / State" = Istanbul (2026-10-19).
+        if (
+            hinted and kind in {"select", "combobox", "radio", "checkbox_group"}
+            and len(raw) > 60 and from_hint(raw) != hinted
+        ):
+            hinted = ""
 
         if error_label:
             repaired_error = FieldExtractionMixin._clean_label(error_label)
