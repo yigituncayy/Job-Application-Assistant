@@ -1003,6 +1003,8 @@ class ChoiceWriterMixin(FormEngineConstants):
                     target, answer=term, known_options=field.options, phone_dial=False
                 ):
                     print(f"      [FORM-AGENT] {field.label[:60]}: listede yok -> {term}")
+                    # The verifier expects the school; the row written is "Other".
+                    self.__dict__.setdefault("_substituted_rows", {})[str(field.key)] = term
                     return
         if intent in {"RESIDENCE_COUNTRY", "CITIZENSHIP_COUNTRY", "NATIONALITY"}:
             # The country may be on the control already; "Other" would replace it.

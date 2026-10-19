@@ -550,6 +550,13 @@ class WriteRecoveryMixin(FormEngineConstants):
                         if grid.get("status") == "already":
                             return
                     state = self._live_control_state(target_field)
+                    # "Anadolu University" is not listed and "Other" was chosen
+                    # (SpaceX/Cadence Greenhouse School): that row is the answer.
+                    substitute = normalize_text(str(getattr(self, "_substituted_rows", {}).get(str(target_field.key)) or ""))
+                    if substitute and substitute in {
+                        normalize_text(str(v)) for v in [state.get("value"), *list(state.get("selectedValues") or [])]
+                    }:
+                        return
                     raise RuntimeError(
                         "exact structured state did not commit: "
                         f"value={str(state.get('value') or '')[:100]} "
