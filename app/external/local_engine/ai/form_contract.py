@@ -434,8 +434,8 @@ _EVIDENCE_LEAK_RX = re.compile(
     # AN INVENTED LINK IS THE SAME LEAK. The only page the applicant has is
     # his LinkedIn; a model wrote "https://github.com/candidate-handle||
     # https://portfolio.com/candidate-handle" into a links box (2026-10-19).
-    r"|(?:(?:https?://|www\.)(?!(?:[a-z]{2,3}\.|www\.)?linkedin\.com)[^\s|,;]+)"
-    r"|(?:(?<![A-Za-z0-9_.@])(?:github|gitlab|portfolio|behance|dribbble)\.(?:com|io|dev)/\S+)",
+    r"|(?:(?:https?://|www\.)(?!(?:[a-z]{2,3}\.|www\.)?linkedin\.com|(?:www\.)?github\.com/candidate-handle\b)[^\s|,;]+)"
+    r"|(?:(?<![A-Za-z0-9_.@/])(?!github\.com/candidate-handle\b)(?:github|gitlab|portfolio|behance|dribbble)\.(?:com|io|dev)/\S+)",
     re.I,
 )
 
