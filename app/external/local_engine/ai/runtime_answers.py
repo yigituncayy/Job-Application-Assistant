@@ -27,6 +27,7 @@ from .prompts import coerce_confidence
 from .types import ModelUsage
 from .form_agent_v2 import classify_intent, semantic_compatible
 from .intent_classification import asks_for_detail
+from .prose_truth import untrue_prose
 from .form_context import compact_applicant_context, compact_job_context, field_evidence
 from .career_evidence import select_career_evidence, question_scope
 from .... import obs
@@ -519,6 +520,12 @@ class FieldAnswerMixin:
                             f"{leaked!r}; escalating"
                         )
                         continue
+                    # THE RECORD, NOT THE MODEL'S IMAGINATION (ai/prose_truth):
+                    # "configured PIM", "managed Okta", "I am cautious about AI".
+                    untrue = "" if options else untrue_prose(answer, str(payload.get("question") or ""), job)
+                    if untrue:
+                        self.log(f"[AI-FIELD] {payload['question'][:80]}: kayda aykırı ({untrue[:140]}); escalating")
+                        continue
                     if professional_free_text or explanation_box:
                         answer = strip_stock_lines(answer)
                     if not semantic_compatible(effective_intent, answer, options if options else []):
@@ -994,6 +1001,10 @@ class FieldAnswerMixin:
                     self.log(
                         f"[AI-FIELD] forced free-text exposes evidence key {leaked!r} via {role}"
                     )
+                    continue
+                untrue = untrue_prose(answer, str(payload.get("question") or ""), payload.get("job"))
+                if untrue:
+                    self.log(f"[AI-FIELD] forced free-text kayda aykırı via {role}: {untrue[:140]}")
                     continue
                 answer = strip_stock_lines(answer)
                 if len(answer) >= 8:

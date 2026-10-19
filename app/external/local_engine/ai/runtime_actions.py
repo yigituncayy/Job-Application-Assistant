@@ -11,6 +11,7 @@ from typing import Any
 from .cascade import RELAXED_GATE_ROLES, TEXT_CASCADE_ROLES
 from .observer import sanitize_known_facts
 from .provider import ProviderBadRequest, ProviderError, ProviderInvalidResponse
+from .prose_truth import untrue_prose
 from .form_contract import PROSE_TEMPERATURE, FORM_SYSTEM_PROMPT, compact_json, grounding_references, leaked_evidence_key, prose_box_brief, provider_identity, scalar_answer, strip_stock_lines
 from .intent_classification import asks_for_detail, open_question
 
@@ -694,6 +695,11 @@ class FieldActionMixin:
                 leaked = leaked_evidence_key(value) if action == "fill_text" and not options else ""
                 if leaked:
                     self.log(f"[FORM-AGENT] {role} answer exposes {leaked!r}; escalating")
+                    continue
+                untrue = untrue_prose(value, str(getattr(field, "label", "") or ""), job) if (
+                    action == "fill_text" and not options) else ""
+                if untrue:
+                    self.log(f"[FORM-AGENT] {role} answer kayda aykırı ({untrue[:140]}); escalating")
                     continue
                 # A BARE "NO" IS THE WRONG ANSWER TO A TOOL QUESTION (doctrine).
                 # Dustin's "Have you worked with Intune and Entra ID in your
