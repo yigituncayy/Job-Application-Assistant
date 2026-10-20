@@ -1279,6 +1279,10 @@ def asks_for_detail(question: str) -> bool:
         "please also detail", "please detail", "detail any", "describe",
         "explain", "elaborate", "tell us about", "transferable",
         "give examples", "provide examples", "provide details", "please list",
+        # Datacom: "How many years ...? Could you share some examples of ..."
+        # got a bare "3".
+        "share some examples", "share examples", "some examples", "for example",
+        "give an example", "provide an example",
         # "Please provide a brief explanation" does not contain "explain":
         # explanation is spelled with an n. The box that asked for it received
         # a bare "Yes" from the sponsorship policy, and the applicant read as

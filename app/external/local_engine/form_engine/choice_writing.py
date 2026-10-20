@@ -447,7 +447,11 @@ class ChoiceWriterMixin(FormEngineConstants):
                 // aria-labelledby a sibling <label>: options read '' and
                 // "Do you have the right to work...?" could not be answered.
                 const root = control.getRootNode?.() || document;
+                // Workable: "<question id> <option id>"; the group's own label
+                // is not part of the option.
+                const groupIds = new Set((control.closest?.('[role="radiogroup"],fieldset')?.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean));
                 const byIds = clean((control.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+                  .filter((id, i, all) => !(all.length > 1 && groupIds.has(id)))
                   .map(id => (root.getElementById ? root.getElementById(id) : document.getElementById(id)))
                   .filter(Boolean).map(n => n.innerText || n.textContent).join(' '));
                 if (byIds) return byIds;

@@ -424,7 +424,9 @@ class FieldStateMixin(FormEngineConstants):
                     }
                     const by=clean(el.getAttribute?.('aria-labelledby'));
                     if(by){
-                      const named=by.split(/\s+/).map(id=>document.getElementById(id))
+                      const groupIds=new Set((el.closest?.('[role="radiogroup"],fieldset')?.getAttribute('aria-labelledby')||'').split(/\s+/).filter(Boolean));
+                      const ids=by.split(/\s+/);
+                      const named=ids.filter(id=>!(ids.length>1 && groupIds.has(id))).map(id=>document.getElementById(id))
                         .filter(Boolean).map(n=>clean(n.innerText||n.textContent||''))
                         .filter(Boolean).join(' ');
                       if(named) return named;
