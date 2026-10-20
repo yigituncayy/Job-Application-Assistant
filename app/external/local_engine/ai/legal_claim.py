@@ -95,6 +95,8 @@ _TARGET_RX = re.compile(
 #: compound ("werkvergunning"), so word-class pairing cannot see it at all.
 _STANDALONE_RX = re.compile(
     r"\b(?:right to work|rights to work|right to live|right to reside|right to remain"
+    # Australia/NZ: "Do you have full working rights in Australia?"
+    r"|working rights|work rights|working right|work right"
     r"|work permit|work permits|working permit|residence permit|residency permit"
     r"|work authoriz\w*|work authoris\w*|employment authoriz\w*|employment authoris\w*"
     r"|authoriz\w* to work|authoris\w* to work|permission to work|legally able to work"
@@ -200,6 +202,7 @@ _EXTRA_ALIASES = {
     "united kingdom": ("uk", "u k", "britain"),
     "united states": ("u s a", "u s of a"),
     "ireland": ("republic of ireland",),
+    "australia": ("australian",),
 }
 
 

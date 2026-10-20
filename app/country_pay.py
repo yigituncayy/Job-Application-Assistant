@@ -97,6 +97,10 @@ COUNTRY_ANNUAL_SALARY: dict[str, tuple[int, str]] = {
     # The applicant's own figure for the US market: a junior/mid support and
     # systems role, asked for in the currency of the advert.
     "united states": (60_000, "USD"),
+    # Australia (user, 2026-10-20). Annual base salary in AUD, superannuation
+    # (12 %) on top -- Australian adverts quote "base + super" or a "package";
+    # a package question is answered by policy_compensation with super added.
+    "australia": (88_000, "AUD"),
 }
 
 
@@ -180,6 +184,16 @@ COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
         "newfoundland", "labrador", "prince edward island",
         "yukon", "nunavut", "northwest territories",
     ),
+    # "New South Wales" must outrank the United Kingdom's "wales": the longer
+    # alias wins, so the state names are listed whole.
+    "australia": (
+        "australia", "sydney", "melbourne", "brisbane", "perth", "adelaide",
+        "canberra", "hobart", "darwin", "gold coast", "sunshine coast",
+        "parramatta", "north sydney", "macquarie park", "geelong", "wollongong",
+        "townsville", "cairns", "toowoomba", "ballarat", "bendigo", "launceston",
+        "new south wales", "queensland", "western australia", "south australia",
+        "tasmania", "northern territory", "australian capital territory",
+    ),
     "united states": (
         "united states", "united states of america", "usa", "u s a", "us",
         "new york", "new york city", "brooklyn", "manhattan",
@@ -262,6 +276,12 @@ _WORK_MODE_ONLY = re.compile(
 )
 
 
+#: Australian state codes are three letters (NSW, VIC, QLD, TAS, ACT) and
+#: belong to no other country; WA/SA/NT clash with US and Canadian codes and
+#: are read only in front of "Australia" or by the city.
+_AU_STATE_CODES = {"NSW", "VIC", "QLD", "TAS", "ACT"}
+
+
 def region_code_country(location: str) -> str:
     """"Montreal, QC (On-site)" -> canada. "" when no code is present.
 
@@ -269,6 +289,8 @@ def region_code_country(location: str) -> str:
     Matched on the RAW text: the casefolded form the aliases use would make
     every "on" and "in" in a sentence a province.
     """
+    if re.search(r"(?:,|\s)\s*(?:NSW|VIC|QLD|TAS|ACT)(?![A-Za-z])", str(location or "")):
+        return "australia"
     for code in re.findall(r",\s*([A-Z]{2})(?![A-Za-z])", str(location or "")):
         if code in _CA_PROVINCE_CODES:
             return "canada"
@@ -319,6 +341,15 @@ ROLE_ANNUAL_SALARY: dict[str, dict[str, tuple[int, int]]] = {
         "security": (70_000, 85_000),
         "devops": (82_000, 95_000),
     },
+    # Australia, AUD base (super on top). SEEK/Hays/Robert Half 2026 bands for
+    # ~3 years, taken at the lower part like the rest of the table.
+    "australia": {
+        "help_desk": (65_000, 75_000),
+        "sysadmin": (82_000, 92_000),
+        "network": (85_000, 95_000),
+        "security": (88_000, 100_000),
+        "devops": (100_000, 115_000),
+    },
     "united states": {
         "help_desk": (45_000, 55_000),
         "sysadmin": (62_000, 75_000),
@@ -367,6 +398,12 @@ _CITY_MULTIPLIERS: dict[str, tuple[tuple[str, float], ...]] = {
          r"new york|nyc|manhattan|brooklyn|seattle|bellevue", 1.25),
         (r"boston|cambridge|washington,? ?d ?c|arlington|los angeles|"
          r"san diego|denver|austin|san mateo|irvine", 1.12),
+    ),
+    "australia": (
+        (r"sydney|north sydney|parramatta|macquarie park|melbourne", 1.05),
+        (r"canberra", 1.03),
+        (r"adelaide|hobart|launceston|darwin|townsville|cairns|toowoomba|"
+         r"ballarat|bendigo|geelong|wollongong", 0.95),
     ),
     "canada": (
         (r"toronto|vancouver|mississauga|burnaby|markham|north york|"
@@ -542,7 +579,8 @@ _BAND_PERIODS = {
     ),
 }
 _PERIOD_RE = "|".join(f"(?P<{k}>{v})" for k, v in _BAND_PERIODS.items())
-_DOLLAR_TOKENS = {"USD": (r"US\$", r"\$", r"\bUSD\b"), "CAD": (r"C\$", r"CAD\$", r"\$", r"\bCAD\b")}
+_DOLLAR_TOKENS = {"USD": (r"US\$", r"\$", r"\bUSD\b"), "CAD": (r"C\$", r"CAD\$", r"\$", r"\bCAD\b"),
+                  "AUD": (r"A\$", r"AU\$", r"AUD\$", r"\$", r"\bAUD\b")}
 # Local names too short or too common to stand for money on their own ("try",
 # "lei", "ft", "zl") are left out; the ISO code still tags the band.
 _WORD_MARKER_MIN = 4
@@ -740,6 +778,8 @@ EUR_RATES: dict[str, float] = {
     "BYN": 3.50,
     "GEL": 2.95,
     "MDL": 19.5,
+    "AUD": 1.66,
+    "NZD": 1.82,
 }
 
 #: Symbols and local names that identify a currency inside a question label.
@@ -748,6 +788,7 @@ _CURRENCY_MARKERS: dict[str, tuple[str, ...]] = {
     "EUR": ("eur", "euro", "euros", "€"),
     "USD": ("usd", "us dollar", "us dollars", "us$", "dollar", "dollars", "$"),
     "CAD": ("cad", "canadian dollar", "canadian dollars", "c$", "cad$"),
+    "AUD": ("aud", "australian dollar", "australian dollars", "a$", "au$", "aud$"),
     "GBP": ("gbp", "pound", "pounds", "sterling", "£"),
     "CHF": ("chf", "swiss franc", "franken"),
     "PLN": ("pln", "zloty", "zlotych", "zl", "zł"),

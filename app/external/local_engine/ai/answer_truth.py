@@ -88,7 +88,7 @@ _WILLING = re.compile(
     r"happy|ok|okay|flexible|ready)\b|^(?:can|could|will|would) you\s+(?:work|travel|commute|start|lift|be on call|"
     r"participate|attend|accommodate|support|perform|handle|cover|join|relocate|go)\b"
 )
-_CHECKS = re.compile(r"\b(?:background|criminal record|drug|reference|credit)\s+(?:check|screen\w*|test\w*|verification)\b")
+_CHECKS = re.compile(r"\b(?:background|criminal record|drug|reference|credit|police|national police|federal police)\s+(?:check|screen\w*|test\w*|verification)\b")
 
 
 @lru_cache(maxsize=1)
@@ -171,6 +171,14 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             return "no", "the licence on record is Turkish"
         if prefs.get("driving_license") is True and not re.search(r"\b(?:c|ce|d|cdl|commercial|truck|forklift)\b", q):
             return "yes", "driving licence " + str(prefs.get("driving_license_classes") or "")
+    # Australian checks a person HOLDS are records: none is held.
+    if re.search(r"\b(?:working with children|wwcc|blue card|ochre card|ndis worker screening)\b", q) and re.search(
+            r"^(?:do|have) you (?:currently )?(?:hold|have|possess)", q) and not negated:
+        return "no", "no Working With Children Check held"
+    if re.search(r"\b(?:aboriginal|torres strait|indigenous|first nations?)\b", q) and not negated:
+        own = normalize_text(str(personal.get("indigenous") or ""))
+        if own in {"no", "false"}:
+            return "no", "not Aboriginal or Torres Strait Islander (record)"
     if re.search(r"\b(?:valid )?passport\b", q) and not negated and facts.get("has_valid_passport") is True:
         return "yes", "valid passport"
     if re.search(r"\b(?:bachelor\w*|university degree|college degree|undergraduate degree|b ?sc|degree in (?:it|computer|information))\b", q) and not negated:
