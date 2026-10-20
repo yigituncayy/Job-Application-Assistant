@@ -308,7 +308,9 @@ def resolve(
         if not value:
             return None
         if options:
-            candidates = [value, city, role_location]
+            # Where he lives is never the role's place: KBR's "current location"
+            # list got "South Australia" from the advert.
+            candidates = [value, city] + ([role_location] if intent != "CURRENT_LOCATION" else [])
             # A country list answers with the role's country ("Lisbon, Portugal" -> "Portugal").
             if intent == "PREFERRED_LOCATION" and role_location and "," in role_location:
                 candidates.insert(1, role_location.split(",")[-1].strip())
@@ -323,6 +325,29 @@ def resolve(
             # Ashby's "Location" read one row before anything was typed; with
             # no match the policy stood down and a quota-less model left the
             # required field to a human. Typing the city searches the list.
+            # WHERE HE LIVES, ON A LIST OF THE EMPLOYER'S REGIONS. KBR asked
+            # "What is your current location?" with the Australian states only.
+            # An overseas/other row is the truth; a list of nothing but home
+            # regions is a residence requirement and the job ends at once.
+            if intent != "PREFERRED_LOCATION":
+                import re as _re
+                abroad = next((o for o in options if _re.search(
+                    r"(?i)overseas|outside (?:of )?(?:australia|the us|the uk|canada|the country)|international|abroad|"
+                    r"other (?:country|location)|not (?:in|listed)|elsewhere|^\s*other\s*$", str(o))), None)
+                if abroad:
+                    return {"status": "planned", "intent": intent, "action": "select_option", "value": abroad,
+                            "confidence": 0.95, "grounding_keys": ["city"], "short_reason": "lives abroad (Istanbul)"}
+                regions = [o for o in options if _re.fullmatch(
+                    r"(?i)\s*(?:new south wales|nsw|victoria|vic|queensland|qld|western australia|wa|south australia|sa|"
+                    r"tasmania|tas|northern territory|nt|australian capital territory|act|alabama|alaska|arizona|"
+                    r"california|texas|new york|florida|ontario|quebec|british columbia|alberta|england|scotland|wales|"
+                    r"northern ireland)\s*", str(o))]
+                if len(regions) >= 3 and len(regions) >= len([o for o in options if str(o).strip()]) - 1:
+                    from ..exceptions import LocationBlocked
+                    raise LocationBlocked(
+                        f"Konum listesi yalnız işverenin bölgelerini sunuyor: {str(question)[:60]}",
+                        phrase="residence list", kind="explicit",
+                    )
             if len(options) <= 2:
                 return {"status": "planned", "intent": intent, "action": "fill_text", "value": value,
                         "confidence": 0.93, "grounding_keys": ["city" if intent != "PREFERRED_LOCATION" else "job.location"],
