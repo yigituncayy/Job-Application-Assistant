@@ -171,7 +171,16 @@ def refuse_reason(text: str, href: str = "") -> str:
         return "site_furniture"
     if is_completed_state(text):
         return "already_done"
-    if href and _BAD_HREF.search(href):
+    # AN APPLY THAT GOES THROUGH THE SITE'S LOGIN AND COMES BACK IS THE WAY
+    # IN. ELMO's only "Apply" is /login/?redirectURL=<the form>; vetoed, the
+    # nav link "Application Disclosure" was pressed three times instead.
+    login_gate = bool(
+        href and is_apply_entry(text)
+        and re.search(r"/log-?in|/sign-?in", href, re.I)
+        and re.search(r"[?&](?:redirect\w*|return\w*|next|continue\w*|target)=", href, re.I)
+        and not re.search(r"/logout|/signout|/sign-out|/log-out|logout=|signout=", href, re.I)
+    )
+    if href and _BAD_HREF.search(href) and not login_gate:
         return "leaves_application"
     # THE SITE'S HOME LINK IS NOT A WAY IN. HR4's logo is <a href="/"
     # aria-label="HR4 CanadaOne Auto - Apply Careers">: pressed from a filled
