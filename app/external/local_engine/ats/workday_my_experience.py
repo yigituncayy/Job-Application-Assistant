@@ -1010,7 +1010,7 @@ _SKILL_CHIPS_JS = r"""() => [...document.querySelectorAll(
 def skills_from_profile(profile: dict) -> list[str]:
     years = dict(profile.get("skills_years") or {})
     ranked = sorted(years, key=lambda key: -float(years.get(key) or 0))
-    return [_SKILL_NAMES.get(key, key.replace("_", " ").title()) for key in ranked][:10]
+    return [_SKILL_NAMES.get(key, key.replace("_", " ").title()) for key in ranked][:6]
 
 
 def fill_skills(page: Page, skills: list[str]) -> int:
@@ -1045,7 +1045,7 @@ def fill_skills(page: Page, skills: list[str]) -> int:
             box.click(timeout=3_000)
             page.wait_for_timeout(200)
             box.fill("", timeout=1_000)
-            box.press_sequentially(skill, delay=35, timeout=4_000)
+            box.press_sequentially(skill, delay=20, timeout=4_000)
             box.press("Enter", timeout=1_000)
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "workday_my_experience.skill_type")
