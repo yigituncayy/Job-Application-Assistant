@@ -307,6 +307,23 @@ class FieldStateMixin(FormEngineConstants):
                   }else{
                     // A CKEditor textarea is hidden; the editor holds the text.
                     const cke = tag==='textarea' && node.id && window.CKEDITOR?.instances?.[node.id];
+                    // A CHECKBOX GROUP KEYED ON ITS FIELDSET (Teamtailor: a
+                    // menu of menuitemcheckbox rows over hidden checkboxes)
+                    // answers with its ticked rows; read as '' every write
+                    // "reverted" and the group was left for the gate.
+                    let groupText='';
+                    if(tag==='fieldset' || role==='group'){
+                      const ticked=[...node.querySelectorAll('[role="menuitemcheckbox"][aria-checked="true"],[role="checkbox"][aria-checked="true"]')]
+                        .map(el=>clean(el.innerText||el.textContent||'')).filter(Boolean);
+                      if(!ticked.length){
+                        for(const box of node.querySelectorAll('input[type="checkbox"]:checked')){
+                          const lab=box.id ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(box.id)}"]`) : box.closest('label');
+                          const t=clean(lab?.innerText||lab?.textContent||'');
+                          if(t) ticked.push(t);
+                        }
+                      }
+                      if(ticked.length) groupText=ticked.join('||');
+                    }
                     let ckeText='';
                     if(cke){
                       const box=document.createElement('div'); box.innerHTML=String(cke.getData()||'');
@@ -329,7 +346,7 @@ class FieldStateMixin(FormEngineConstants):
                     const displayText=clean(node.innerText||node.textContent||'');
                     const preferDisplay=(buttonLike||opaqueValue)&&displayText;
                     value=clean(
-                      ckeText
+                      groupText || ckeText
                       || (preferDisplay ? displayText : '')
                       || node.value
                       || node.getAttribute?.('aria-valuetext')
