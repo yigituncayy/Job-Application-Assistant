@@ -626,6 +626,12 @@ def _scale_level(row: str) -> int:
     level = _SCALE_LEVELS.get(text, 0)
     if level:
         return level
+    # A CEFR code is the row's level; the word beside it is the tenant's own
+    # gloss ("A2 - Intermediate", "A1 - Elementary" on Accenture) and read
+    # first it put German A2 on A1 and the longer word won.
+    cefr = re.search(r"\b([abc][12])\b", text)
+    if cefr:
+        return _SCALE_LEVELS[cefr.group(1)]
     for phrase in sorted(_SCALE_LEVELS, key=len, reverse=True):
         if phrase in text:
             return _SCALE_LEVELS[phrase]
