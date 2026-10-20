@@ -2392,7 +2392,7 @@ class AccountFlowManager:
                     said = " ".join(str(x or "") for x in (
                         row.inner_text(timeout=500), row.get_attribute("aria-label"), row.get_attribute("title"),
                     ))
-                    if re.search(rf"(?i)\b(?:sign ?in|log ?in|continue|apply|sign ?up)\b.{{0,20}}\b{name}\b", said):
+                    if re.search(rf"(?i)\b(?:sign ?in|log ?in|continue|sign ?up)\b.{{0,20}}\b{name}\b", said):
                         button = row
                         break
             except Exception as _obs_exc:  # noqa: BLE001
