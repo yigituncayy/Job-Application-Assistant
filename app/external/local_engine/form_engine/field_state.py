@@ -260,6 +260,7 @@ class FieldStateMixin(FormEngineConstants):
                   };
 
                   let value='';
+                  let groupText='';
                   if(type==='checkbox'){
                     value=node.checked ? 'Yes' : '';
                   }else if(type==='radio'){
@@ -311,7 +312,6 @@ class FieldStateMixin(FormEngineConstants):
                     // menu of menuitemcheckbox rows over hidden checkboxes)
                     // answers with its ticked rows; read as '' every write
                     // "reverted" and the group was left for the gate.
-                    let groupText='';
                     if(tag==='fieldset' || role==='group'){
                       const ticked=[...node.querySelectorAll('[role="menuitemcheckbox"][aria-checked="true"],[role="checkbox"][aria-checked="true"]')]
                         .map(el=>clean(el.innerText||el.textContent||'')).filter(Boolean);
@@ -465,6 +465,7 @@ class FieldStateMixin(FormEngineConstants):
                   };
                   const selectedValues=[];
                   const push=v=>{v=clean(v);if(v&&!selectedValues.includes(v))selectedValues.push(v);};
+                  if(groupText) groupText.split('||').forEach(push);
                   // V106 GROUP ANCHOR.
                   //
                   // A radio/choice/checkbox group keys its CONTAINER with

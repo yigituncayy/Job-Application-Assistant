@@ -32,7 +32,10 @@ _SKILL_WORDS = re.compile(
 _OWNED_ELSEWHERE = re.compile(
     r"\b(languages?|sprachen?|idiomas?|langues?|talen|diller|locations?|sites?|"
     r"offices?|cities|identify|identity|gender|race|ethnic\w*|veteran|disabilit\w*|"
-    r"pronouns?|sexual|citizen\w*|visa|sponsor\w*|authori[sz]\w*|clearance)\b"
+    r"pronouns?|sexual|citizen\w*|visa|sponsor\w*|authori[sz]\w*|clearance|"
+    # A sector list is where the applicant worked, not a tool (Rauland:
+    # Healthcare / Government / Telecommunications were all ticked).
+    r"environments|industr\w*|sectors?)\b"
 )
 _LEVEL_ROW = re.compile(
     r"\b(native|mother tongue|bilingual|fluent|advanced|intermediate|basic|beginner|elementary|"
