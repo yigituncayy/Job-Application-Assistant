@@ -98,6 +98,9 @@ class AccountFlowManager:
     GUEST_PATTERNS = (
         r"apply as guest", r"continue as guest", r"continue without (?:an )?account",
         r"apply manually", r"guest application",
+        # PageUp: "Upload resume / Apply with SEEK / Continue with application"
+        # -- the last one is the plain form, no account (ASC).
+        r"^\s*continue with (?:the |your |my )?application\s*$", r"^\s*continue to (?:the )?application\s*$",
         r"als gast", r"ohne konto", r"ohne account", r"manuell bewerben",
         r"candidati come utente guest", r"continua come ospite",
         r"postuler sans compte", r"continuer sans compte",
