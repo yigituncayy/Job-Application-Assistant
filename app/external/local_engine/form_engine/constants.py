@@ -16,6 +16,12 @@ from .common import (
 class FormEngineConstants:
     """The vocabularies and injected scripts the mixins share."""
 
+    #: (label, wanted answer) -> the row actually chosen in its place ("Anadolu
+    #: University" is not listed -> "Other"). Every check that compares the
+    #: live value with the wanted answer accepts that row (Greenhouse School:
+    #: the guard and coverage kept re-asking after "Other" was picked).
+    _SUBSTITUTED_ROWS: dict = {}
+
     #: A box whose label names ANOTHER owner (the employer, a school, a
     #: referee) is that owner's, never the applicant's contact field.
     #: Paylocity's work-history "Company Phone Number" / "Company Website" got
