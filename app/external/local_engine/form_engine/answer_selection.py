@@ -1440,6 +1440,28 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "ANSWER_GUARD_REUSE", "intent": ""}
             print(f"      [ANSWER-GUARD] önceki cevap yeniden yazılıyor: {field.label[:70]}")
 
+    # GPA IS GIVEN ONLY WHEN THE FORM DEMANDS IT (user, 2026-10-20: "gpa
+    # sadece zorunluysa 2.8", on a 4.0 scale). Optional boxes stay empty; a
+    # box on another scale (out of 5, 10, 100) is not converted.
+    if chosen is None and re.search(r"(?i)\bgpa\b|grade point average|cumulative grade", str(field.label or "")):
+        scale_other = re.search(r"(?i)out of (?:5|10|100)|/\s*(?:5|10|100)\b|\b(?:5|10|100)[- ]point", f"{field.label} {field.context_text or ''}")
+        if not field.required:
+            _skip(ignored_optional, field, "GPA opsiyonel; bos birakildi")
+            engine._mark_deliberate_blank(field)
+            return None
+        if not scale_other:
+            options = [str(o) for o in (field.options or []) if str(o).strip()]
+            gpa = "2.8"
+            if options:
+                def _holds(row: str) -> bool:
+                    nums = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", row)]
+                    return (len(nums) == 1 and abs(nums[0] - 2.8) < 1e-6) or (len(nums) >= 2 and nums[0] <= 2.8 <= nums[1])
+                gpa = next((row for row in options if _holds(row)), "")
+            if gpa:
+                chosen = (field, gpa)
+                chosen_meta = {"source": "PROFILE", "intent": "EDUCATION_GPA"}
+                print(f"      [GPA] zorunlu alan: {gpa}")
+
     # A CLEARANCE NOBODY GRANTED IS NOT HELD. Datacom's free-text "Do you
     # have a Baseline or NV1 Clearance?" waited for a rate-limited model and
     # stopped the run; the record holds no security clearance of any kind.
