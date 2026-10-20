@@ -50,7 +50,9 @@ from . import workday_widgets as widgets
 _CEFR_TO_RUNG = (
     ("c2", "Advanced"), ("c1", "Advanced"),
     ("b2", "Intermediate"), ("b1", "Intermediate"),
-    ("a2", "Beginner"), ("a1", "Beginner"),
+    # A2 is elementary, not beginner: a scale of Elementary / Limited Working /
+    # Professional / Native had nothing at "1" and German stayed blank (Astreya).
+    ("a2", "Elementary"), ("a1", "Beginner"),
 )
 _WORD_TO_RUNG = {
     "native": "Advanced", "fluent": "Advanced", "professional": "Advanced",
@@ -165,7 +167,7 @@ _SCALE_LEVELS = {
 }
 
 #: What the engine's own rung names weigh on that scale.
-_RUNG_LEVELS = {"advanced": 4, "intermediate": 3, "beginner": 1}
+_RUNG_LEVELS = {"advanced": 4, "intermediate": 3, "elementary": 2, "beginner": 1}
 
 _MONTHS = {
     "january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6,
