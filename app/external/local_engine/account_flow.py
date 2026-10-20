@@ -2380,7 +2380,7 @@ class AccountFlowManager:
         if not isinstance(tried, set):
             tried = self._sso_tried_hosts = set()
         portal = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
-        if not portal or portal in tried:
+        if not portal:
             return False
         email = str(self.profile.personal.get("email") or "").strip().casefold()
         for name, idp_rx in self.SSO_PROVIDERS:
@@ -2397,9 +2397,9 @@ class AccountFlowManager:
                         break
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "account.sso_find")
-            if button is None:
+            if button is None or (portal, name) in tried:
                 continue
-            tried.add(portal)
+            tried.add((portal, name))
             print(f"      -> hesap kapısı: {name} oturumuyla giriş deneniyor")
             obs.event("account.sso_start", provider=name, host=portal[:80])
             context = self.page.context
@@ -2410,7 +2410,8 @@ class AccountFlowManager:
                 obs.swallowed(_obs_exc, "account.sso_click")
                 continue
             deadline = time.monotonic() + 45
-            while time.monotonic() < deadline:
+            aborted = False
+            while time.monotonic() < deadline and not aborted:
                 self.page.wait_for_timeout(800)
                 pages = [pg for pg in context.pages if not pg.is_closed()]
                 idp_pages = [pg for pg in pages if re.search(idp_rx, str(pg.url or ""))]
@@ -2425,8 +2426,11 @@ class AccountFlowManager:
                                 self.page.go_back()
                         except Exception:  # noqa: BLE001
                             pass
-                        return False
+                        aborted = True
+                        break
                     self._sso_answer_idp(idp, name, email)
+                if aborted:
+                    break
                 here = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
                 popup_open = any(pg not in before and re.search(idp_rx, str(pg.url or "")) for pg in pages)
                 if here == portal and not popup_open and not re.search(idp_rx, str(self.page.url or "")):
@@ -2438,6 +2442,9 @@ class AccountFlowManager:
                         obs.event("account.sso_done", provider=name, host=portal[:80])
                         self.registry.record(self.page.url, email, "created")
                         return True
+            if aborted:
+                self.page.wait_for_timeout(1_500)
+                continue
             print(f"      ! {name} girişi portala dönmedi")
             obs.event("account.sso_timeout", level="WARNING", provider=name)
             return False
