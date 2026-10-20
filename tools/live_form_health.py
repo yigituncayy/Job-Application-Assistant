@@ -316,6 +316,7 @@ def main() -> None:
                 print("[FILL]", filled_count, flush=True)
                 capture("after")
                 print("[LIVE-REQUIRED]", form.hard_required_dom_issues(), flush=True)
+                print("[COVERAGE]", form.application_coverage_issues(), flush=True)
                 if args.history:
                     for round_no in range(10):
                         if not form.handle_structured_history():

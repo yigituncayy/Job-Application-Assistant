@@ -294,6 +294,20 @@ class MultiSelectMixin(FormEngineConstants):
         record = self._record_list_answer(field)
         if not record:
             return False
+        # ONLY LANGUAGE AND LOCATION LISTS ARE OWED WHOLE. A skills/sector
+        # list answered from the record (PROFILE_CHECKLIST) holds what the
+        # applicant has; the gate demanded every row -- Rauland's
+        # "environments" wanted Healthcare/Government/Telecom ticked -- and
+        # blocked Next on a true answer.
+        if not self._is_language_list_field(field):
+            options = list(field.options or [])
+            location = (
+                classify_intent(field.label, "", kind=field.kind, options=options) == "JOB_LOCATION_PREFERENCE"
+                or _is_job_location_preference(field.label)
+            )
+            written = getattr(self, "_completed_operations", {}).get(self._operation_key(field))
+            if not location and written:
+                return False
         try:
             if field.kind == "checkbox_group":
                 return not self._live_field_matches(field, record)
