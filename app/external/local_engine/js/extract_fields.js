@@ -2054,7 +2054,19 @@
                 const controls = entry.controls;
                 const spread = entry.ownCommon === false;
                 const container = spread ? entry.container : (commonAncestorFor(controls) || entry.container);
-                const options = controls.map(optionText).filter(Boolean);
+                let options = controls.map(optionText).filter(Boolean);
+                // THE QUESTION IS NOT PART OF THE OPTION. Workable names each
+                // role=radio by aria-labelledby="<question> <option>": options
+                // read "Pronouns He/Him" while the writer saw "He/Him", and
+                // no radio on the form could be chosen (Datacom).
+                const sharedIds = controls.map(c => (c.getAttribute('aria-labelledby') || '').split(/\s+/)[0]);
+                const sharedNode = sharedIds[0] && sharedIds.every(id => id === sharedIds[0]) && controls.length >= 2
+                  ? document.getElementById(sharedIds[0]) : null;
+                const question = sharedNode ? clean(sharedNode.innerText || sharedNode.textContent || '') : '';
+                if (question && options.length === controls.length
+                    && options.every(option => option.startsWith(question) && option.length > question.length)) {
+                  options = options.map(option => option.slice(question.length).trim());
+                }
                 if (!options.length || options.some(option => resumeRx.test(option))) continue;
                 controls.forEach(control => handledControls.add(control));
                 const selected = controls.find(control => control.matches('input')

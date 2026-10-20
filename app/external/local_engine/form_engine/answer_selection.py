@@ -103,6 +103,16 @@ def _offline_prose_answer(engine: FormEngine, field: DetectedField) -> str:
     try:
         if not engine._stance_or_open_question(field):
             return ""
+        # ONLY A MOTIVATION QUESTION IS ANSWERED BY THE COVER LETTER. Datacom
+        # "Have you built an Intune environment? Give examples" and "Describe
+        # your MSP experience" got its first paragraphs -- a wrong answer, not
+        # a fallback. A specific question waits for a model.
+        if not re.search(
+            r"(?i)\bwhy\b|motivat|interest(?:s|ed)? you|excite|attract|about yourself|tell us about you"
+            r"|cover letter|anything else|additional information|why do you want|what makes you",
+            str(field.label or ""),
+        ):
+            return ""
         intent = classify_intent(field.label, field.context_text, kind=field.kind, options=[])
         if read_legal_claim(str(field.label or "")) is not None or intent.startswith(("PROFILE_", "SALARY", "EDUCATION_", "WORK_HISTORY_")):
             return ""
