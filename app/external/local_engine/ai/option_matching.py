@@ -567,6 +567,8 @@ def not_applicable_option(options: list[str]) -> str | None:
         # stopped the application mid-form.
         "No state specified", "No state", "No province specified", "No province",
         "No region specified", "Not specified", "Outside US", "Outside the US",
+        # Peoplebank (Australia): "Other - Overseas" after the eight states.
+        "Other - Overseas", "Overseas", "Outside Australia", "International",
     )) or next(
         (o for o in options if re.match(r"\s*no (?:state|province|region|county)\b", str(o), re.I)),
         None,
@@ -828,7 +830,11 @@ _SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("veteran",), ("veteran_status",)),
     # German forms ask "Schwerbehinderung/Gleichstellung" (Hamburg Wasser):
     # the recorded "No" answers it, not a human.
+    # Perth Airport: "Are there any medical conditions, health issues or
+    # disabilities that may affect your ability to ... perform the inherent
+    # requirements of this role?" -- the recorded "No" answers it.
     (("disability", "disabled", "handicap", "schwerbehinderung", "behinderung",
+      "medical condition", "medical conditions", "health issue", "health issues", "health condition",
       "gleichstellung", "schwerbehindert", "beperking", "discapacidad", "disabilita",
       "engellilik", "engelli"), ("disability_status",)),
     (("criminal", "conviction", "convicted", "felony", "misdemeanor",

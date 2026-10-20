@@ -1004,7 +1004,8 @@ class AnswerSelectionMixin(FormEngineConstants):
             if value in cls._PHONE_TYPE_WORDS:
                 return True
             words = set(w for w in re.split(r"[^\w]+", value) if w)
-            if bool(words & {"mobile", "cell", "landline", "telephone", "voip", "fax", "pager", "mobil", "festnetz"}) \
+            # NVIDIA (Workday): "Home" / "Home Cellular".
+            if bool(words & {"mobile", "cell", "cellular", "landline", "telephone", "voip", "fax", "pager", "mobil", "festnetz"}) \
                     and len(words) <= 4:
                 return True
             # BMO (Workday): "Business Primary / Personal Secondary" -- owner
@@ -1503,7 +1504,7 @@ class AnswerSelectionMixin(FormEngineConstants):
                 "personal mobile", "personal primary", "personal", "home", "primary",
             ) for option in field.options if normalize_text(str(option)) == alias), next(
                 (str(option) for option in field.options
-                 if re.search(r"\b(mobile|cell)\b", normalize_text(str(option)))), "Mobile")),
+                 if re.search(r"\b(mobile|cell|cellular)\b", normalize_text(str(option)))), "Mobile")),
             "gender": str(personal.get("gender") or personal.get("sex") or "").strip(),
             "honorific": str(personal.get("honorific") or personal.get("title") or "").strip(),
             "professional_title": str(personal.get("current_position_title") or personal.get("current_job_title") or "").strip(),

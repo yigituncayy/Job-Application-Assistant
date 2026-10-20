@@ -755,8 +755,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         r"zertifikate?|qualifications? professionnelles?|certificaci[oó]n(?:es)?|sertifika)\b",
         label_text, re.I,
     ) and not re.search(r"driv|f[uü]hrerschein|ehliyet|permis de conduire", label_text, re.I) and not re.match(
-        r"\s*(?:do|does|are|is|have|has|did|will|can|would)\b", label_text, re.I,
-    ):
+        # "13) Could any restrictions from a former employer ... requiring a
+        # certification ...?" (Leidos, 4 jobs) is a question, not a cert list.
+        r"\s*(?:\d+\s*[).:-]\s*)?(?:do|does|are|is|have|has|did|will|can|could|would|may|should)\b", label_text, re.I,
+    ) and "?" not in label_text:
         certs = [c for c in list((getattr(engine, "profile_data", None) or {}).get("certifications") or []) if c]
         if not certs:
             if not field.required:
@@ -1131,7 +1133,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     # on it (2026-10-19). Dropped at once, like a geo block.
                     na_rows = [str(r) for r in (field.options or []) if re.fullmatch(
                         r"\s*(?:united states(?: of america)?|usa?|canada|alabama|alaska|arizona|california|"
-                        r"new york|texas|ontario|quebec|british columbia|alberta)\s*", str(r), re.I)]
+                        r"new york|texas|ontario|quebec|british columbia|alberta|"
+                        # Australia: a state list with no overseas row.
+                        r"australia|new south wales|queensland|victoria|tasmania|western australia|"
+                        r"south australia|northern territory|australian capital territory)\s*", str(r), re.I)]
                     if len(na_rows) >= 2 or (protected_semantic != "state" and na_rows and len(real_rows) <= 4):
                         raise LocationBlocked(
                             f"Adres listesi yalnız ABD/Kanada kabul ediyor: {field.label[:60]} = {profile_answer}",
