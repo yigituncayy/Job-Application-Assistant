@@ -156,6 +156,14 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     if re.search(r"\bi hereby (?:certify|declare|confirm)\b|\bdeclaration acceptance\b|\b(?:is|are) true and (?:correct|complete|accurate)\b", q) \
             and not re.search(r"\b(?:ai|artificial intelligence|chatgpt|without assistance)\b", q):
         return "yes", "the application's statements are true"
+    # CONFLICT-OF-INTEREST / AFFILIATION questions: nothing on record ties
+    # the applicant to anyone (Crown: "...representative of a junket operator
+    # or any known affiliation or relationship with..." stopped a run).
+    if re.search(r"^(?:are|have|do|is) (?:you|there)\b", q) and re.search(
+            r"\b(?:junket|politically exposed|conflict(?:s)? of interest|affiliation|close personal relationship"
+            r"|representative of|government official|public official|shareholding|financial interest)\b", q) \
+            and not re.search(r"\b(?:willing|able|prepared|happy|agree|consent)\b", q):
+        return "no", "no affiliation or conflict of interest on record"
     if len(q) > 220:
         return None
     if _LEGAL.search(q):
