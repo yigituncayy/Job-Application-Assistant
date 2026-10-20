@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any, TYPE_CHECKING
 from .... import obs
+from ..ai.intent_classification import asks_for_detail
 from ..ai.form_agent_v2 import (
     STRUCTURED_KINDS, classify_intent, semantic_compatible, not_applicable_option,
     _asks_whether_a_permit_is_needed, answer_claims_unheld_citizenship,
@@ -1438,6 +1439,20 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen = (field, str(row))
                 chosen_meta = {"source": "TRUTH_RECORD", "intent": "RECORD_YES_NO"}
                 print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: {row} ({verdict[1][:60]})")
+
+    # A CLEARANCE NOBODY GRANTED IS NOT HELD. Datacom's free-text "Do you
+    # have a Baseline or NV1 Clearance?" waited for a rate-limited model and
+    # stopped the run; the record holds no security clearance of any kind.
+    if chosen is None and field.kind in {"textarea", "text"} and not list(field.options or []):
+        held = re.match(
+            r"^\W*(?:do|does) you (?:currently )?(?:have|hold|possess) (?:an? |any |current |valid )*"
+            r"(.{2,70}?\bclearance)\s*\??\s*$",
+            str(field.label or "").strip(), re.I,
+        )
+        if held and not asks_for_detail(str(field.label or "")):
+            chosen = (field, f"No, I do not currently hold {held.group(1).strip()}.")
+            chosen_meta = {"source": "TRUTH_RECORD", "intent": "SECURITY_CLEARANCE_HELD"}
+            print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: clearance yok (kayıt)")
 
     # Form Agent v2 gets the whole ordered form but returns ONE action
     # for the current field only. Re-observation after the action reveals
