@@ -148,7 +148,15 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     prefs = dict(profile.get("preferences") or {})
     facts = dict(profile.get("facts") or {})
     q = _asked(label)
-    if not q or len(q) > 220:
+    if not q:
+        return None
+    # A truthfulness declaration is accepted: the application is true (Crown
+    # Resorts' "Declaration Acceptance I hereby certify ... true and correct"
+    # was locked as a salary question and left blank).
+    if re.search(r"\bi hereby (?:certify|declare|confirm)\b|\bdeclaration acceptance\b|\b(?:is|are) true and (?:correct|complete|accurate)\b", q) \
+            and not re.search(r"\b(?:ai|artificial intelligence|chatgpt|without assistance)\b", q):
+        return "yes", "the application's statements are true"
+    if len(q) > 220:
         return None
     if _LEGAL.search(q):
         return None  # legal standing has its own reader (legal_claim)
