@@ -305,6 +305,13 @@ class FieldStateMixin(FormEngineConstants):
                   }else if(type==='file'){
                     value=clean(node.files?.[0]?.name||'');
                   }else{
+                    // A CKEditor textarea is hidden; the editor holds the text.
+                    const cke = tag==='textarea' && node.id && window.CKEDITOR?.instances?.[node.id];
+                    let ckeText='';
+                    if(cke){
+                      const box=document.createElement('div'); box.innerHTML=String(cke.getData()||'');
+                      ckeText=clean(box.textContent||'');
+                    }
                     // A div[role=button][aria-haspopup] select (Hibob) shows its
                     // choice as its own text, exactly like a <button>.
                     const buttonLike = tag==='button'
@@ -322,7 +329,8 @@ class FieldStateMixin(FormEngineConstants):
                     const displayText=clean(node.innerText||node.textContent||'');
                     const preferDisplay=(buttonLike||opaqueValue)&&displayText;
                     value=clean(
-                      (preferDisplay ? displayText : '')
+                      ckeText
+                      || (preferDisplay ? displayText : '')
                       || node.value
                       || node.getAttribute?.('aria-valuetext')
                       || node.getAttribute?.('data-value')

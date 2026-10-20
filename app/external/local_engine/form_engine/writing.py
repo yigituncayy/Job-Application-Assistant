@@ -965,6 +965,32 @@ class FieldWriterMixin(FormEngineConstants):
 
     def _fill_textual(self, target: Locator, field: DetectedField, answer: str) -> None:
         value = answer
+        # A CKEDITOR TEXTAREA IS HIDDEN; THE EDITOR OWNS THE TEXT. ELMO's
+        # "What motivated you" box: fill() on the display:none textarea did
+        # nothing and the required question blocked Next. setData + the
+        # editor's change event reach the framework model (Angular ng-model).
+        if field.kind == "textarea":
+            try:
+                written = target.evaluate(
+                    """(node, text) => {
+                      const ed = node.id && window.CKEDITOR && window.CKEDITOR.instances[node.id];
+                      if (!ed) return false;
+                      const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+                      ed.setData(String(text).split(/\\n{2,}/).map(p => '<p>' + esc(p).replace(/\\n/g,'<br>') + '</p>').join(''));
+                      ed.updateElement();
+                      ed.fire('change');
+                      node.dispatchEvent(new Event('input', {bubbles: true}));
+                      node.dispatchEvent(new Event('change', {bubbles: true}));
+                      return true;
+                    }""",
+                    str(answer),
+                )
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "writing.ckeditor")
+                written = False
+            if written:
+                target.page.wait_for_timeout(150)
+                return
         # Taleo draws its phone boxes as type=text: the number is still a
         # phone number, and the page's mask (999-999-9999) still applies.
         if field.kind == "tel" or (
