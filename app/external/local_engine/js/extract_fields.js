@@ -528,7 +528,7 @@
                 // "The answer is" named both legal questions and the legal
                 // reader never saw "Are you legally eligible to work...".
                 if (/^(the )?(answer|field|selection|value|response|this field|this question)( is| must be)?( required| mandatory)?\.?$/i.test(text)
-                    || /(is|are) required\.?$/i.test(text) && text.split(/\s+/).length <= 6) return '';
+                    || /\b(is|are) required\.?$/i.test(text) && text.split(/\s+/).length <= 6) return '';
                 // A widget's type is not its question: HR4 labels every list
                 // aria-label="custom selector"; Province read as that name.
                 if (/^(custom selector|custom select|dropdown|select|selector|combobox|select an option|please select\.*)$/i.test(text)) return '';
@@ -3056,7 +3056,9 @@
                         .replace(/[0-9\[\]\-+.,{}()^$\s]/g, '');
                       return hasDigitToken && withoutDigitTokens.length === 0;
                     })()
-                  || numericErrorRx.test(preliminaryError)
+                  // "digits(0-9) are not allowed" (UCB First Name) forbids a number.
+                  || (numericErrorRx.test(preliminaryError)
+                      && !/(not allowed|not permitted|no (?:digits|numbers)|without (?:digits|numbers)|nicht erlaubt|non (?:autoris|consentit)|no se permiten)/i.test(preliminaryError))
                 ) kind = 'number';
 
                 let options = [];

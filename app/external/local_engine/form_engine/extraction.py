@@ -1710,8 +1710,16 @@ class FieldExtractionMixin(FormEngineConstants):
                 and kind in {"text", "email", "tel", "url", ""}
                 else ""
             )
-            if visible in strong_identity and visible != hinted:
+            if visible and visible != hinted and (visible in strong_identity or visible == "Middle Name"):
                 return visible
+            # A visible label naming ANOTHER field beats a copied name=: UCB's
+            # Phenom form gives "Current Job Title" name="lastName" and it was
+            # answered with the surname.
+            if raw and not generic_raw and not visible and re.search(
+                r"\b(?:title|employer|company|position|role|school|university|reference|secondary|"
+                r"local language|nationality|middle)\b", raw_n,
+            ):
+                return raw
             if generic_raw or hinted in strong_identity:
                 return hinted
 
