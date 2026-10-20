@@ -1640,6 +1640,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # "Do you have Linux experience?" went out No eighteen times with three
     # years of Linux on record.
     record_fix = _record_contradiction(engine, selected_field, str(answer))
+    if not record_fix:
+        try:
+            from ..ai.answer_truth import years_cap
+            record_fix = years_cap(str(selected_field.label or ""), str(selected_field.context_text or ""),
+                                   str(answer), dict(getattr(engine, "profile_data", {}) or {})) or ""
+            if record_fix:
+                print(f"      [TRUTH-RECORD] {str(selected_field.label or '')[:60]}: {answer} yıl kayıttan fazla; -> {record_fix}")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "years_cap")
     if record_fix:
         answer = record_fix
         chosen_meta = dict(chosen_meta)
