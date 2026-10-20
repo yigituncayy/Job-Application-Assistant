@@ -1986,6 +1986,42 @@ class LocalFallbackProcessor:
             obs.swallowed(_obs_exc, "_captcha_pending_urls.store")
         return keys
 
+    def _adopt_account_captcha_tabs(self) -> None:
+        """After a restart, find the registration CAPTCHA tabs again by their page.
+
+        captcha_tabs lives in memory; the tabs outlive the process. A job whose
+        note says it waits on a registration CAPTCHA is matched to the open tab
+        still on the page it was left on (data/captcha_tabs.json).
+        """
+        guard = self.unattended
+        if getattr(self, "_account_tabs_adopted", False):
+            return
+        self._account_tabs_adopted = True
+        try:
+            import json as _json
+            store = Path(__file__).resolve().parents[2] / "data" / "captcha_tabs.json"
+            left_on = dict(_json.loads(store.read_text(encoding="utf-8"))) if store.exists() else {}
+            rows = self.tracking_db.conn.execute(
+                "select linkedin_job_id from external_jobs where status='CAPTCHA_PENDING' and last_error like ?",
+                (f"%{ACCOUNT_CAPTCHA_NOTE}%",)).fetchall()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "adopt_account_captcha_tabs")
+            return
+        known = {str(t.get("job_id")) for t in guard.captcha_tabs}
+        for (job_id,) in rows:
+            job_id = str(job_id)
+            url = str(left_on.get(job_id) or "")
+            if not url or job_id in known:
+                continue
+            for candidate in list(self.context.pages):
+                try:
+                    if not candidate.is_closed() and self._url_key(str(candidate.url or "")) == self._url_key(url):
+                        guard.captcha_tabs.append({"job_id": job_id, "url": url, "page": candidate, "open": True, "account": True})
+                        print(f"[GÖZETİMSİZ] kayıt CAPTCHA sekmesi yeniden bulundu: {job_id}")
+                        break
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "adopt_account_captcha_tabs.page")
+
     def _resume_account_captchas(self) -> None:
         """Run again the jobs whose registration CAPTCHA the person has passed.
 
@@ -1994,6 +2030,7 @@ class LocalFallbackProcessor:
         browser holds its session: the job is run from the top and signs in.
         """
         guard = self.unattended
+        self._adopt_account_captcha_tabs()
         for tab in list(guard.captcha_tabs):
             if not (tab.get("open") and tab.get("account")):
                 continue
@@ -3900,7 +3937,12 @@ class LocalFallbackProcessor:
                         account_page = False
                         if not missing:
                             try:
-                                account_page = bool(adapter.account_flow._registration_form_visible())
+                                # A password box or a sign-up URL is the account page too:
+                                # DHL Avature /Register and key.work /profile/register
+                                # were left as plain CAPTCHA_PENDING and never resumed.
+                                account_page = bool(adapter.account_flow._registration_form_visible()) or bool(
+                                    page.locator("input[type=password]:visible").count()
+                                ) or bool(re.search(r"(?i)/(?:register|registration|sign-?up|create-?account)\b", str(page.url or "")))
                             except Exception as _obs_exc:  # noqa: BLE001
                                 obs.swallowed(_obs_exc, "captcha_leave_open.account_page")
                         if account_page:

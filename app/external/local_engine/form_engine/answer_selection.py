@@ -1079,21 +1079,26 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     from ..country_names import is_turkiye_option
                     rows = [str(row) for row in (field.options or [])]
                     turkey_rows = [row for row in rows if is_turkiye_option(row)]
-                    # SuccessFactors hands "Province / State" to the next
-                    # control: a country list answered "Istanbul" and stopped
-                    # (Aarhus, Amsterdam, Oeiras); the list is the country.
-                    if len(rows) >= 30 and turkey_rows and (
-                        re.search(r"turk|türk", str(profile_answer), re.I) or protected_semantic in {"city", "state"}
-                    ):
+                    if len(rows) >= 30 and turkey_rows and re.search(r"turk|türk", str(profile_answer), re.I):
                         visible_profile_choice = turkey_rows[0]
                         print(f"      [PROFILE-FIRST] {field.label[:60]}: ülke listesi; {visible_profile_choice} seçildi")
-                    # ...and a gender list is the gender (Ericsson, 2026-10-19).
+                    # A CITY/STATE BOX SHOWING ANOTHER CONTROL'S ROWS. SuccessFactors'
+                    # paginated State/Province picklist was read with the open gender
+                    # list (Ericsson), a country list (Aarhus, Oeiras) or a consent
+                    # list (Oerlikon). Those rows are not its answers -- writing "Male"
+                    # into State was worse than stopping. The rows are dropped and the
+                    # place is typed into the control's own search list.
                     genders = [row for row in rows if canonical_gender(row) in {"male", "female"}]
-                    if visible_profile_choice is None and len(genders) >= 2 and protected_semantic in {"city", "state"}:
-                        own = canonical_gender(str((dict(getattr(engine, "profile_data", {}) or {}).get("personal") or {}).get("gender") or ""))
-                        visible_profile_choice = next((row for row in genders if canonical_gender(row) == own), None) if own else None
-                        if visible_profile_choice:
-                            print(f"      [PROFILE-FIRST] {field.label[:60]}: cinsiyet listesi; {visible_profile_choice} seçildi")
+                    if visible_profile_choice is None and protected_semantic in {"city", "state"} and (
+                        len(genders) >= 2 or (len(rows) >= 30 and turkey_rows)
+                        # Oracle's City LOV after Türkiye lists localities from "1. AVSAR";
+                        # Istanbul is further down and only a search reaches it.
+                        or (protected_semantic == "city" and len(rows) >= 30)
+                        or (len(rows) <= 4 and not any(re.search(r"(?i)istanbul|turk|other|not applicable|n/a|outside", r) for r in rows))
+                    ):
+                        print(f"      [PROFILE-FIRST] {field.label[:60]}: okunan satırlar başka kontrolün; '{profile_answer}' yazılarak aranacak")
+                        field = replace(field, options=[])
+                        visible_profile_choice = str(profile_answer)
                 if visible_profile_choice is None and protected_semantic == "phone":
                     # THE PHONE LABEL ON THE DIAL BUTTON. Teamtailor's
                     # intl-tel-input took "Telefone" for its flag button
