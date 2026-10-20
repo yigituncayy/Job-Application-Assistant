@@ -1580,7 +1580,7 @@ class AccountFlowManager:
         r"^\s*onayla\s*$", r"^\s*best[aä]tigen\s*$", r"^\s*bevestigen\s*$",
     )
 
-    def _page_is_fillable_form(self) -> bool:
+    def _page_is_fillable_form(self, *, after_create: bool = False) -> bool:
         """The wall is behind us and what stands here is a form to fill.
 
         Measured on the live portal: after the mailed code, emagine shows
@@ -1594,6 +1594,16 @@ class AccountFlowManager:
             census = control_census(self.page)
         except Exception:
             return False
+        if after_create:
+            # A SIGN-UP PRE-STEP IS A FORM. Microsoft's "Create an account"
+            # opens "Please review before continuing": Country/region, the
+            # AI-insights choice and consents, then Submit -- no e-mail, no
+            # password, and every word on it says "account". The form engine
+            # answers it; the e-mail/password step that follows comes back here.
+            return (
+                int(census.get("field_count") or 0) >= 1
+                and int(census.get("password_count") or 0) == 0
+            )
         return (
             int(census.get("field_count") or 0) >= 2
             and int(census.get("password_count") or 0) == 0
@@ -2870,7 +2880,7 @@ class AccountFlowManager:
                     recoverable=False,
                 )
             if not self._open_registration_form(credentials, click_and_wait):
-                if self._page_is_fillable_form():
+                if self._page_is_fillable_form(after_create=True):
                     print("      -> hesap adımı bitti; sayfa form motoruna devrediliyor")
                     obs.event("account.handed_to_form_engine", url=str(self.page.url)[:200])
                     return True
