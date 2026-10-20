@@ -40,6 +40,10 @@ class FieldStateMixin(FormEngineConstants):
         """
         current = str(current or "").strip()
         expected = str(expected or "").strip()
+        substitute = FormEngineConstants._SUBSTITUTED_ROWS.get(
+            (normalize_text(field.label), normalize_text(expected)))
+        if substitute and current and normalize_text(current) == normalize_text(substitute):
+            return True
         # AN EMPTY TICK BOX IS A "NO". An unchecked checkbox reads '', so the
         # answer guard called Diehl's "Ich bin bereits bei der Diehl-Gruppe
         # tätig." damaged after every write and answered it again.
