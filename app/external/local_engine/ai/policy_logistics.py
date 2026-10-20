@@ -49,6 +49,12 @@ def resolve(
         consent = _fact(facts, applicant, "marketing_opt_in", "marketing_consent")
         if consent is None:
             consent = False
+        # A REQUIRED lone opt-in box is the price of applying (Serco); the
+        # user ticks it (2026-10-20). A Yes/No list keeps "No": it is answered.
+        if required and str(kind or "").casefold() == "checkbox" and len(list(options or [])) <= 1:
+            return {"status": "planned", "intent": intent, "action": "check", "value": "Yes",
+                    "confidence": 0.99, "grounding_keys": ["marketing_opt_in"],
+                    "short_reason": "required consent box; the application cannot go without it"}
         if options:
             choice = yes_option(options) if bool(consent) else no_option(options)
             if choice:
