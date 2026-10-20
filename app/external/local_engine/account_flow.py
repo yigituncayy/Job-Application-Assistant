@@ -2395,11 +2395,33 @@ class AccountFlowManager:
         self._fill_first(self.EMAIL_INPUTS, email)
         self._fill_first((self.ACCOUNT_PASSWORD_INPUT,), password)
         login = find_clickable(self.page, self.LOGIN_PATTERNS)
+        password_box = None
         if login is None:
-            return False
+            # A WORDLESS ARROW IS THE SIGN-IN TOO. Employment Hero's password
+            # step submits with an icon button inside the box ("->"); no label
+            # matched and the stored password sat there unsent. The form's own
+            # submit, else Enter in the password box, sends it.
+            try:
+                submit = self.page.locator(
+                    'form:has(input[type="password"]:visible) button[type="submit"]:visible, '
+                    'form:has(input[type="password"]:visible) input[type="submit"]:visible'
+                )
+                if submit.count() == 1:
+                    login = submit.first
+                else:
+                    box = self.page.locator(self.ACCOUNT_PASSWORD_INPUT).first
+                    if box.count() and box.is_visible():
+                        password_box = box
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_login_with_stored.wordless_submit")
+            if login is None and password_box is None:
+                return False
 
         before_url = str(self.page.url or "")
-        safe_click(login, timeout=5_000)
+        if login is not None:
+            safe_click(login, timeout=5_000)
+        else:
+            password_box.press("Enter", timeout=3_000)
         # A login is a server round trip: SuccessFactors took ~2 s, and the
         # fixed 750 ms read the still-open dialog as a failed sign-in.
         for _ in range(16):
