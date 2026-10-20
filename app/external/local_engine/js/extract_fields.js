@@ -61,6 +61,17 @@
                 return known;
               };
               const rawVisibleUncached = node => {
+                // CKEDITOR: the hidden textarea IS the question; the editor's
+                // chrome (toolbars, the iframe body) is not (ELMO: "Editor
+                // toolbars" was read as a required field, the textarea never).
+                if (node.closest?.('.cke, .cke_editable')) return false;
+                if (node.tagName === 'TEXTAREA' && node.id && window.CKEDITOR?.instances?.[node.id]) {
+                  const chrome = document.getElementById(`cke_${node.id}`);
+                  if (!chrome) return false;
+                  const box = chrome.getBoundingClientRect();
+                  const look = getComputedStyle(chrome);
+                  return box.width > 0 && box.height > 0 && look.display !== 'none' && look.visibility !== 'hidden';
+                }
                 const style = getComputedStyle(node);
                 const rect = node.getBoundingClientRect();
                 // A SELECT'S INVISIBLE SEARCH BOX IS STILL THE SELECT. Ant
@@ -759,6 +770,15 @@
               const selectToggleCarrier = new Map();
               const popupSelectLabel = new Map();
               const labelFor = (node, container) => {
+                // A CKEditor textarea is named by its question's <label>, not by
+                // the editor's voice label "Rich Text Editor, question_4".
+                if (node.tagName === 'TEXTAREA' && node.id && window.CKEDITOR?.instances?.[node.id]) {
+                  for (let up = node.parentElement, d = 0; up && d < 5; up = up.parentElement, d += 1) {
+                    const lab = [...up.querySelectorAll('label')].find(l => !l.closest('.cke'));
+                    const said = lab && usableLabelText(labelOwnText(lab));
+                    if (said) return said;
+                  }
+                }
                 // Its label was found when it was recognised; the nearest text
                 // can be a neighbour's error ("Error Phone is required" named
                 // Hibob's salary currency Phone Number and +90 was sought).
@@ -3202,6 +3222,13 @@
                 } else {
                   value = clean(node.value || node.innerText);
                   if (!value) value = committedChipsFor(node) || singleValueBeside(node);
+                  // CKEditor keeps HTML in its textarea; the answer is the text.
+                  const editor = node.tagName === 'TEXTAREA' && node.id && window.CKEDITOR?.instances?.[node.id];
+                  if (editor) {
+                    const box = document.createElement('div');
+                    box.innerHTML = String(editor.getData() || '');
+                    value = clean(box.textContent || '');
+                  }
                 }
 
                 const ariaInvalid = node.getAttribute('aria-invalid') === 'true';
