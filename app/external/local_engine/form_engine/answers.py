@@ -1454,6 +1454,15 @@ class AnswerSelectionMixin(FormEngineConstants):
         phone = re.sub(r"\D+", "", str(personal.get("phone") or ""))
         birth = str(personal.get("date_of_birth") or "").strip()
         date_part = str(getattr(field, "date_part", "") or "")
+        if birth and not date_part and field.options and field.kind in {"select", "combobox"}:
+            # "Date of birth: Day / Month" (PageUp): three lists the extractor
+            # did not mark as parts. The whole "15/01/2000" was matched against
+            # 1..31 and the Day list got "1"; Month got nothing.
+            words = normalize_text(str(field.label or "")).split()
+            date_part = next(
+                (name for name, vocab in self._DATE_SECTION_WORDS.items() if words and words[-1] in vocab),
+                "",
+            )
         if birth and date_part:
             # ONE PART OF A SPLIT DATE IS ONE OF THE SITE'S OWN OPTIONS.
             # reteinformaticalavoro's Mese list says "Lug" -- not "07", and not
