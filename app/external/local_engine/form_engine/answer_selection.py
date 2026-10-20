@@ -1644,6 +1644,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # THE RECORD DECIDES A CLOSED QUESTION, WHOEVER ANSWERED IT (ai/answer_truth):
     # "Do you have Linux experience?" went out No eighteen times with three
     # years of Linux on record.
+    # A DATE IS NOT A SKILL. HPE's education "To" date went into "Type to add
+    # skills" (01/01/2025) twice: a bare date only answers a box that asks
+    # for a date.
+    if re.fullmatch(r"\s*\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\s*|\s*\d{4}-\d{2}-\d{2}\s*", str(answer)) and not re.search(
+        r"(?i)date|datum|from|to\b|start|end|begin|until|since|birth|born|available|when|month|year|period|"
+        r"tarih|fecha|data|von|bis|desde|hasta|du\b|au\b|graduat|issued|expir|valid",
+        f"{selected_field.label} {str(selected_field.context_text or '')[:80]}",
+    ) and str(selected_field.kind or "") not in {"date"}:
+        print(f"      [SHAPE-GUARD] {str(selected_field.label or '')[:60]}: tarih cevabı bu alana ait değil ({answer}); atlandı")
+        return None
     record_fix = _record_contradiction(engine, selected_field, str(answer))
     if not record_fix:
         try:
