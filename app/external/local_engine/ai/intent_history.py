@@ -55,7 +55,9 @@ _FORMER_EMPLOYEE_MARKERS: tuple[str, ...] = (
     # Accenture/Avanade Workday: "At your current employer, are you currently
     # working on a project with Accenture or have you worked on a project with
     # Accenture in the past 24 months?" -- read as CURRENT_COMPANY, unanswered.
-    "working on a project with", "worked on a project with", "project with accenture",
+    "working on a project with", "worked on a project with",
+    # People First Bank: "Have you worked for Heritage Bank ... previously?"
+    "have you worked for",
 )
 
 
@@ -74,7 +76,9 @@ def asks_former_employee(text: str) -> bool:
         r"\b(us|our|here|this (?:company|organi[sz]ation|employer|firm)|the company|rehire|boomerang)\b", text
     )
     names_kind = re.search(
-        r"\b(similar|same|comparable|related|such|industry|sector|field|environment|role|position|capacity|type of)\b", text
+        r"\b(similar|same|comparable|related|such|industry|sector|field|environment|role|position|capacity|type of)\b"
+        # "Have you worked for a managed service provider?" names a kind.
+        r"|\b(?:worked|work|employed) (?:for|at|in|with) (?:a|an|any|other)\b", text
     )
     return bool(names_employer or not names_kind)
 
