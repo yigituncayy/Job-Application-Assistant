@@ -653,7 +653,10 @@ class ConsentMixin(FormEngineConstants):
                       for (const checkbox of document.querySelectorAll('input[type="checkbox"]')) {
                         const label = (checkbox.id ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(checkbox.id)}"]`) : null) || checkbox.closest('label');
                         const text = String(label?.innerText || checkbox.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-                        if (checkbox.checked && rx.test(text)) {
+                        // A required opt-in stays: the form cannot be sent without it.
+                        const required = checkbox.required || checkbox.getAttribute('aria-required') === 'true'
+                          || /\*\s*$|\(required\)/i.test(text);
+                        if (checkbox.checked && rx.test(text) && !required) {
                           checkbox.click();
                           changed++;
                         }
