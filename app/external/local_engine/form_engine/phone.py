@@ -1941,6 +1941,13 @@ class PhoneNumberMixin(FormEngineConstants):
                     for (let n = node.parentElement, d = 0; n && d < 2; d += 1, n = n.parentElement) near += ' ' + (n.innerText || '').slice(0, 300);
                     return /nur ziffern|only digits|digits only|numbers only|only numbers|numeric only|solo n[uú]meros|s[oó]lo d[ií]gitos|uniquement des chiffres|chiffres uniquement|alleen cijfers|tylko cyfry|sadece rakam|solo cifre/i.test(named + ' ' + near);
                   })(),
+                  // Serco (Phenom): "Please enter you country code and phone
+                  // number following this example format +country code000000000".
+                  plusLabel: (() => {
+                    const named = [node.getAttribute('aria-label'), node.placeholder,
+                      ...[...(node.labels || [])].map(l => l.innerText)].join(' ');
+                    return /\+\s*country\s*code|\+\s*countrycode|include (?:the |your )?country code|with (?:the |your )?country code|including (?:the )?country code|international format|\+\s*\(?\d{1,3}\)?\s*\d{6,}/i.test(named);
+                  })(),
                   hint: (() => {
                     let n = node.parentElement;
                     for (let d = 0; n && d < 3; d += 1, n = n.parentElement) {
@@ -2015,7 +2022,9 @@ class PhoneNumberMixin(FormEngineConstants):
         # autocomplete="tel-national" and refused "+905301234566" with
         # "Please enter in a valid format" until the job was dropped.
         national_box = str(state.get("autocomplete") or "") == "tel-national"
-        if state.get("noLead"):
+        if state.get("plusLabel") and not state.get("noLead"):
+            ordered = [international, international_digits, local_zero]
+        elif state.get("noLead"):
             ordered = [international_digits, re.sub(r"\D", "", local)]
         elif state.get("digitsOnly"):
             # Digits only: with a dial control beside it the national number,
