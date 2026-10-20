@@ -171,6 +171,10 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             return "no", "the licence on record is Turkish"
         if prefs.get("driving_license") is True and not re.search(r"\b(?:c|ce|d|cdl|commercial|truck|forklift)\b", q):
             return "yes", "driving licence " + str(prefs.get("driving_license_classes") or "")
+    # "Is there anything that may affect your ability to obtain these checks?"
+    # (MEGT: police / WWCC / reference checks) -- nothing on record does.
+    if re.search(r"\b(?:anything|any reason|any issue\w*)\b.{0,40}\b(?:affect|prevent|impact|stop)\w*\b.{0,40}\b(?:check|clearance|screening)\w*", q)             and personal.get("criminal_record") in (False, "No", "no", "none", "None"):
+        return "no", "no criminal record; nothing on record affects checks"
     # Australian checks a person HOLDS are records: none is held.
     if re.search(r"\b(?:working with children|wwcc|blue card|ochre card|ndis worker screening)\b", q) and re.search(
             r"^(?:do|have) you (?:currently )?(?:hold|have|possess)", q) and not negated:
@@ -193,7 +197,11 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             return ("yes" if employed else "no"), "current employment from the record"
     if not negated and (
         re.search(r"\b(?:previously|ever|formerly)\b.{0,30}\b(?:work\w*|employ\w*)\b.{0,15}\b(?:for|at|by|with) (?:us|our|this)\b", q)
-        or re.search(r"^(?:have|did) you (?:ever |previously )?(?:been )?(?:employed|work\w*) (?:by|for|at|with) .{2,50}\b(?:before|previously|in the past)\b", q)
+        # An EMPLOYER is worked for/at/by; "worked with Linux before" is a
+        # tool question and was answered No. A kind ("for a provider") or a
+        # skill the record names is not an employer either.
+        or (re.search(r"^(?:have|did) you (?:ever |previously )?(?:been )?(?:employed|work\w*) (?:by|for|at) (?!(?:a|an|any|other|similar)\b).{2,90}\b(?:before|previously|in the past)\b", q)
+            and not _skill_hits(q, dict(profile_data or {}) if isinstance(profile_data, dict) else {}))
         or re.search(r"\bpreviously been employed by\b|\bformer employee\b|\beerder (?:voor|bij) (?:ons|\w+) gewerkt\b|"
                      r"\b(?:bereits|schon (?:einmal)?|fruher) (?:bei|fur) (?:uns|\w+) (?:gearbeitet|tatig|beschaftigt)\b", q)
     ):

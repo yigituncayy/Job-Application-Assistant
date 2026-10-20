@@ -1419,6 +1419,26 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "ANSWER_GUARD_REUSE", "intent": ""}
             print(f"      [ANSWER-GUARD] önceki cevap yeniden yazılıyor: {field.label[:70]}")
 
+    # A YES/NO THE RECORD SETTLES NEEDS NO MODEL. The same rules the final
+    # truth gate enforces (answer_truth.expected_yes_no) answer first: with
+    # every route rate-limited, "Have you worked for People First Bank
+    # previously?" and the background-check question stopped two runs.
+    if chosen is None and field.kind in {"radio", "select", "combobox"} and field.options:
+        from ..ai.answer_truth import expected_yes_no
+        from ..ai.option_matching import no_option, yes_option
+        try:
+            verdict = expected_yes_no(str(field.label or ""), dict(getattr(engine, "profile_data", {}) or {}))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "choose_answer.truth_first")
+            verdict = None
+        if verdict is not None:
+            options = [str(o) for o in field.options]
+            row = yes_option(options) if verdict[0] == "yes" else no_option(options)
+            if row:
+                chosen = (field, str(row))
+                chosen_meta = {"source": "TRUTH_RECORD", "intent": "RECORD_YES_NO"}
+                print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: {row} ({verdict[1][:60]})")
+
     # Form Agent v2 gets the whole ordered form but returns ONE action
     # for the current field only. Re-observation after the action reveals
     # any conditional follow-up before the next decision.
