@@ -1951,9 +1951,17 @@
                 if (!choiceVisible(radio)) continue;
                 if (isMediaControl(radio)) continue;
                 const container = fieldContainer(radio);
-                const identity = radio.getAttribute('name')
+                // ONE RADIOGROUP IS ONE QUESTION, whatever the names say.
+                // Microsoft's AI-insights pair has name=...-choice-0 / -choice-1
+                // inside one role=radiogroup; read as two questions, one got
+                // "Yes" and the other "No" and each click undid the other.
+                const ownGroup = radio.closest('[role="radiogroup"]');
+                const sharedGroup = ownGroup
+                  && ownGroup.querySelectorAll('input[type="radio"]').length >= 2
+                  && new Set([...ownGroup.querySelectorAll('input[type="radio"]')].map(r => r.getAttribute('name') || '')).size > 1;
+                const identity = sharedGroup ? ownGroup : radio.getAttribute('name')
                   ? `name:${radio.getAttribute('name')}`
-                  : radio.closest('[role="radiogroup"]') || container;
+                  : ownGroup || container;
                 if (!radioGroups.has(identity)) radioGroups.set(identity, {container, controls: []});
                 radioGroups.get(identity).controls.push(radio);
               }

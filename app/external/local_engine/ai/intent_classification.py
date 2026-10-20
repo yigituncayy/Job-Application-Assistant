@@ -199,6 +199,10 @@ def _consent_intent(text: str) -> str:
         # whenever a new position matching this profile is posted."
         "email notification whenever", "new position matching", "positions matching my profile",
         "notify me of new", "notify me when new", "job posting notification",
+        # Microsoft sign-up: both ticked by the model as "communications".
+        "receive electronic communications", "electronic communications from",
+        "email notifications when new jobs", "new jobs open that match", "jobs open that match my profile",
+        "direct outreach from recruiters", "updates about events",
     )):
         return "MARKETING_CONSENT"
 
