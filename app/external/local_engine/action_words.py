@@ -271,6 +271,9 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "search for all opportunities", "view all jobs", "all opportunities",
     "browse jobs", "similar jobs", "job alerts", "view openings", "view all openings",
     "send me jobs", "email me jobs", "notify me", "create job alert",
+    # Supportwave: "looks like an annual figure ... Convert to monthly / Keep as
+    # entered". The engine already wrote the monthly figure; converting /12 wrecks it.
+    "convert to monthly", "convert to annual", "convert to yearly",
     "sign in", "log in", "login", "sign up", "register", "create account",
     "save job", "save for later", "share", "share this job", "print",
     "refer a friend", "contact us", "apply later", "später bewerben",

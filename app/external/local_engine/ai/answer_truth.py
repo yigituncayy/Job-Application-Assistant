@@ -287,3 +287,27 @@ def contradiction(label: str, options: list[str], answer: str, profile_data: Any
     if verdict is None or verdict[0] == said:
         return None
     return verdict
+
+
+def years_cap(label: str, context: str, answer: str, profile_data: Any) -> str | None:
+    """A years-of-experience number above the record, corrected; else None.
+
+    Supportwave's skills matrix ("Skill / Years Experience") went out with
+    Desktop = 8 for an applicant whose whole career is three years.
+    """
+    text = str(answer or "").strip()
+    if not re.fullmatch(r"\d{1,2}(?:[.,]\d)?\+?", text):
+        return None
+    where = normalize_text(f"{label} {str(context or '')[:400]}")
+    if not re.search(r"\byears?\b.{0,40}\bexperience\b|\bexperience\b.{0,40}\byears?\b|\byrs\b", where):
+        return None
+    profile = _profile(profile_data)
+    total = int(dict(profile.get("preferences") or {}).get("total_years_experience") or 0)
+    if not total:
+        return None
+    value = float(text.rstrip("+").replace(",", "."))
+    hits = _skill_hits(f" {normalize_text(label)} ", profile)
+    ceiling = max((y for _k, y in hits), default=0) or total
+    if value <= ceiling:
+        return None
+    return str(ceiling)
