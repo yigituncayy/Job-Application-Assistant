@@ -165,6 +165,14 @@ def resolve(
         band = _published_band(advert, currency, period)
         if band:
             amount = band[0]
+        # AN AUSTRALIAN PACKAGE INCLUDES SUPER. The table and a "+ super" band
+        # are base salary; a question asking the package / "including super"
+        # / total remuneration gets the 12 % superannuation on top.
+        if country == "australia" and re.search(
+            r"\b(?:incl\w*|plus|with)\s+(?:super|superannuation)\b|\bpackage\b|\btotal remuneration\b|\btrp\b",
+            normalize_text(question),
+        ) and not re.search(r"\b(?:excl\w*|excluding|before|plus)\s+(?:super|superannuation)\b|\bbase\b", normalize_text(question)):
+            amount = int(round(amount * 1.12 / (500 if period == "annual" else 1))) * (500 if period == "annual" else 1)
         if options:
             choice = _salary_range_option(options, amount)
             if choice:

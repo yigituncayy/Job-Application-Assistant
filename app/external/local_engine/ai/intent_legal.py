@@ -664,7 +664,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "related to or in a relationship with anyone who works", "family member close friend",
     ):
         return "SENSITIVE_MANUAL"
-    if has("gender", "race", "ethnicity", "veteran", "disability status", "voluntary self identification", "self-identification", "demographic", "sex", "pronoun", "self identify", "hispanic or latino") or asks_self_identification(own):
+    if has("gender", "race", "ethnicity", "veteran", "disability status", "voluntary self identification", "self-identification", "demographic", "sex", "pronoun", "self identify", "hispanic or latino", "aboriginal", "torres strait") or asks_self_identification(own):
         return "VOLUNTARY_DEMOGRAPHICS"
     if has(
         "vocational training in information technology", "vocational training in it",
