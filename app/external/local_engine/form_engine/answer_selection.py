@@ -487,6 +487,17 @@ _CHECKLIST_QUESTION_RX = re.compile(
 _CHECKLIST_NONE_RX = re.compile(r"^\s*(none|no(ne)? of (the|these) above|other|n/?a|not applicable|hi[cç]biri)\b", re.I)
 
 
+#: A practice a tick list names, and the tools in the record that are it.
+_CHECKLIST_TOOL_ALIASES = {
+    "virtualisation": ("vmware", "proxmox", "hyper-v", "esxi", "vsphere"),
+    "virtualization": ("vmware", "proxmox", "hyper-v", "esxi", "vsphere"),
+    "networking": ("network", "networks", "dns", "dhcp", "firewall"),
+    "monitoring": ("zabbix", "nagios", "grafana", "prometheus"),
+    "scripting": ("powershell", "python", "bash"),
+    "cloud": ("azure", "aws", "gcp"),
+}
+
+
 def _profile_checklist(engine: FormEngine, field: DetectedField) -> tuple[str, str] | None:
     """A "which of these have you used" list ticks every row the profile names.
 
@@ -514,16 +525,26 @@ def _profile_checklist(engine: FormEngine, field: DetectedField) -> tuple[str, s
             "technical_skills", "tools", "summary",
         ) if data.get(key)
     }
-    record = normalize_text(_json.dumps(evidence, ensure_ascii=False))
+    # skills_years keys are snake_case ("windows_server"): Rauland's
+    # "Windows Server" row was never ticked for an applicant with 3 years.
+    record = normalize_text(_json.dumps(evidence, ensure_ascii=False).replace("_", " "))
     if not record:
         return None
+
+    def named(term: str) -> bool:
+        return bool(term) and re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", record) is not None
+
     picked = []
     for option in field.options:
         text = str(option or "").strip()
         if not text or _CHECKLIST_NONE_RX.search(text):
             continue
         probe = normalize_text(text)
-        if probe and re.search(rf"(?<![a-z0-9]){re.escape(probe)}(?![a-z0-9])", record):
+        # A vendor prefix is not the thing ("Microsoft Azure" = Azure), and a
+        # practice is named by its tools (Virtualisation = VMware/Proxmox).
+        core = re.sub(r"^(?:microsoft|amazon|google|ibm|oracle|cisco)\s+", "", probe)
+        tools = _CHECKLIST_TOOL_ALIASES.get(core, ())
+        if named(probe) or (core != probe and named(core)) or any(named(t) for t in tools):
             picked.append(text)
     if not picked:
         return None
