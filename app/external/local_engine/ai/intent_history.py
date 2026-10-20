@@ -52,6 +52,10 @@ _FORMER_EMPLOYEE_MARKERS: tuple[str, ...] = (
     "have you been employed by", "past employment with",
     "waren sie bereits", "schon einmal bei uns", "frueher bei uns",
     "früher bei uns", "daha once calistiniz", "daha önce çalıştınız",
+    # Accenture/Avanade Workday: "At your current employer, are you currently
+    # working on a project with Accenture or have you worked on a project with
+    # Accenture in the past 24 months?" -- read as CURRENT_COMPANY, unanswered.
+    "working on a project with", "worked on a project with", "project with accenture",
 )
 
 
