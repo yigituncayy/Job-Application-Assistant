@@ -1717,7 +1717,7 @@ class FieldExtractionMixin(FormEngineConstants):
             # answered with the surname.
             if raw and not generic_raw and not visible and re.search(
                 r"\b(?:title|employer|company|position|role|school|university|reference|secondary|"
-                r"local language|nationality|middle)\b", raw_n,
+                r"local language|nationality|middle|preferred|nickname|known as)\b", raw_n,
             ):
                 return raw
             if generic_raw or hinted in strong_identity:

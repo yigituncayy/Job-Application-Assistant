@@ -309,8 +309,12 @@
                   && !form.closest('header,nav,footer,[role="banner"],[role="navigation"],[role="contentinfo"],[role="search"]')
                   && !signsIn(form)
                   && !badRootRx.test(plain(form.innerText || '').slice(0, 3000))
-                  && [...form.querySelectorAll(controlSelector)].some(node => rawVisible(node)
-                    && (node.required || node.getAttribute('aria-required') === 'true')));
+                  && ([...form.querySelectorAll(controlSelector)].some(node => rawVisible(node)
+                    && (node.required || node.getAttribute('aria-required') === 'true'))
+                    // Phenom (Serco): the CV upload won and the rjsf <form>
+                    // beside it -- Title, names, phone, address, country --
+                    // marks "required" only with a red "*" in its labels.
+                    || [...form.querySelectorAll(controlSelector)].filter(node => rawVisible(node)).length >= 4));
                 for (const form of siblings) {
                   let node = applicationRoot.parentElement;
                   for (let depth = 0; node && depth < 14 && !node.contains(form); depth += 1) node = node.parentElement;
@@ -373,7 +377,17 @@
                   // "marketing ... unsubscribe" is not what the box is.
                   || [...owner.querySelectorAll('button,input[type="submit"],[role="button"],a')]
                     .some(action => /\b(?:continue|proceed|start|begin)\b[^.]{0,20}\bapplication\b/i
-                      .test(clean(action.innerText || action.value || action.getAttribute('aria-label') || '')));
+                      .test(clean(action.innerText || action.value || action.getAttribute('aria-label') || '')))
+                  // Serco (Phenom): the rjsf <form> with Title, names, phone,
+                  // address and country ends in a required "consent to receive
+                  // ... marketing messages" box; read as a newsletter form, all
+                  // of it was dropped and 0 fields were answered.
+                  || (!owner.querySelector('input[type="password"]')
+                      && [...owner.querySelectorAll('input,select,textarea')].some(n => /first.?name|given.?name|vorname|prenom/i
+                        .test([n.name, n.id, n.getAttribute('autocomplete'), n.getAttribute('aria-label')].join(' ')))
+                      && [...owner.querySelectorAll('input,select,textarea')].some(n => /last.?name|surname|family.?name|nachname/i
+                        .test([n.name, n.id, n.getAttribute('autocomplete'), n.getAttribute('aria-label')].join(' ')))
+                      && [...owner.querySelectorAll(controlSelector)].filter(rawVisible).length >= 5);
                 return (badRootRx.test(text) || signsIn(owner)) && !strong;
               };
               const visibleMemo = new Map();
