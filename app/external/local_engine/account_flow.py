@@ -2367,6 +2367,100 @@ class AccountFlowManager:
         obs.event("account.link_followed", url=href[:200])
         return True
 
+    #: Providers whose session in this browser is the applicant's own; the
+    #: first one the wall offers is used. No password is ever typed there.
+    SSO_PROVIDERS = (
+        ("linkedin", r"linkedin\.com"),
+        ("google", r"accounts\.google\.com"),
+    )
+
+    def _sso_sign_in(self) -> bool:
+        """Sign in with the browser's LinkedIn/Google session; True once back."""
+        tried = getattr(self, "_sso_tried_hosts", None)
+        if not isinstance(tried, set):
+            tried = self._sso_tried_hosts = set()
+        portal = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        if not portal or portal in tried:
+            return False
+        email = str(self.profile.personal.get("email") or "").strip().casefold()
+        for name, idp_rx in self.SSO_PROVIDERS:
+            button = None
+            try:
+                rows = self.page.locator("button:visible, a:visible, [role=button]:visible")
+                for index in range(min(rows.count(), 80)):
+                    row = rows.nth(index)
+                    said = " ".join(str(x or "") for x in (
+                        row.inner_text(timeout=500), row.get_attribute("aria-label"), row.get_attribute("title"),
+                    ))
+                    if re.search(rf"(?i)\b(?:sign ?in|log ?in|continue|apply|sign ?up)\b.{{0,20}}\b{name}\b", said):
+                        button = row
+                        break
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "account.sso_find")
+            if button is None:
+                continue
+            tried.add(portal)
+            print(f"      -> hesap kapısı: {name} oturumuyla giriş deneniyor")
+            obs.event("account.sso_start", provider=name, host=portal[:80])
+            context = self.page.context
+            before = set(context.pages)
+            try:
+                button.click(timeout=5_000)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "account.sso_click")
+                continue
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                self.page.wait_for_timeout(800)
+                pages = [pg for pg in context.pages if not pg.is_closed()]
+                idp_pages = [pg for pg in pages if re.search(idp_rx, str(pg.url or ""))]
+                for idp in idp_pages:
+                    if idp.locator('input[type="password"]:visible').count():
+                        print(f"      ! {name} parola istiyor; oturum kapalı, SSO bırakılıyor")
+                        obs.event("account.sso_needs_password", level="WARNING", provider=name)
+                        try:
+                            if idp is not self.page:
+                                idp.close()
+                            else:
+                                self.page.go_back()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        return False
+                    self._sso_answer_idp(idp, name, email)
+                here = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+                popup_open = any(pg not in before and re.search(idp_rx, str(pg.url or "")) for pg in pages)
+                if here == portal and not popup_open and not re.search(idp_rx, str(self.page.url or "")):
+                    self.page.wait_for_timeout(2_000)
+                    if not self._login_form_visible() and not re.search(
+                        r"(?i)sign in using (?:linkedin|google)", self._text()
+                    ):
+                        print(f"      -> {name} ile giriş tamam")
+                        obs.event("account.sso_done", provider=name, host=portal[:80])
+                        self.registry.record(self.page.url, email, "created")
+                        return True
+            print(f"      ! {name} girişi portala dönmedi")
+            obs.event("account.sso_timeout", level="WARNING", provider=name)
+            return False
+        return False
+
+    def _sso_answer_idp(self, idp, name: str, email: str) -> None:
+        """Choose the applicant's account and approve the consent screen."""
+        try:
+            if name == "google":
+                chooser = idp.locator(f'[data-email="{email}" i], [data-identifier="{email}" i]')
+                if chooser.count():
+                    chooser.first.click(timeout=3_000)
+                    idp.wait_for_timeout(1_500)
+                    return
+            approve = idp.locator(
+                'button:visible, input[type="submit"]:visible, [role=button]:visible'
+            ).filter(has_text=re.compile(r"^\s*(?:allow|continue|devam|izin ver|accept|agree)\b", re.I))
+            if approve.count():
+                approve.first.click(timeout=3_000)
+                idp.wait_for_timeout(1_500)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "account.sso_idp")
+
     def _continue_with_email(self, credentials: dict[str, str]) -> bool:
         """STEP 1 on a passwordless wall: try to log in with the stored account.
 
@@ -2831,6 +2925,13 @@ class AccountFlowManager:
                 if self._verify_unverified_account() and self._login_with_stored(credentials):
                     return True
             elif self._continue_with_email(credentials):
+                return True
+
+        # STEP 1b - AN SSO-ONLY WALL IS SIGNED INTO WITH THE APPLICANT'S OWN
+        # LinkedIn / Google session (user, 2026-10-20: "google hesabı açık onla
+        # da girebilirsin"). Microsoft careers offers nothing else.
+        if not self._registration_form_visible() and not self._login_form_visible():
+            if self._sso_sign_in():
                 return True
 
         # STEP 2 - NO ACCOUNT HERE, SO MAKE ONE.
