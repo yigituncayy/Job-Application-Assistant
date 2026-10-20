@@ -2879,8 +2879,22 @@ class AccountFlowManager:
                     code="account_required",
                     recoverable=False,
                 )
+            # THE PRE-STEP ALREADY OPEN IS NOT OPENED AGAIN. Pressing "Create
+            # an account" a second time reset Microsoft's pre-step and cleared
+            # the Country the form engine had just chosen, every round.
+            try:
+                prestep_open = bool(self.page.evaluate("() => window.__eaaSignupPrestep === location.href"))
+            except Exception:  # noqa: BLE001
+                prestep_open = False
+            if prestep_open and self._page_is_fillable_form(after_create=True):
+                print("      -> kayıt ön adımı zaten açık; form motoruna devrediliyor")
+                return True
             if not self._open_registration_form(credentials, click_and_wait):
                 if self._page_is_fillable_form(after_create=True):
+                    try:
+                        self.page.evaluate("() => { window.__eaaSignupPrestep = location.href; }")
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "account.prestep_mark")
                     print("      -> hesap adımı bitti; sayfa form motoruna devrediliyor")
                     obs.event("account.handed_to_form_engine", url=str(self.page.url)[:200])
                     return True
