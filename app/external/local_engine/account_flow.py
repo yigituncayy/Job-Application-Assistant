@@ -2762,6 +2762,13 @@ class AccountFlowManager:
         # Continue, then the password step behind it) and ends in the same
         # stored credential.
         tried_login = False
+        # A PORTAL THAT ALREADY HOLDS THE ACCOUNT IS SIGNED INTO, NOT JOINED
+        # (user, 2026-10-20: "hala register olmaya çalışıyor"). Workday's
+        # "Apply Manually" lands on Create Account: DXC, Astreya, ArianeGroup
+        # and HR Hub were registered again on every advert.
+        if self._registration_form_visible() and self.registry.known(str(self.page.url or "")):
+            if self.sign_in_via_page_link("bu portalda hesap kayıtlı; kayıt yerine giriş"):
+                return True
         if not self._registration_form_visible():
             if self._login_form_visible():
                 tried_login = True

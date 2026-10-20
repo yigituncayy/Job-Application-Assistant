@@ -1642,6 +1642,11 @@ class FieldExtractionMixin(FormEngineConstants):
         # Text too: Hyve's Workday "...compensation expectation ... in the
         # currency of the country you are applying to" became "Country" and
         # got "Turkey" typed into the salary box.
+        # A STATUS IS NOT A PLACE: Amazon's "Immigration status in selected
+        # country/region:" became Province / State and was answered Istanbul.
+        if hinted and re.search(r"\b(?:status|immigration|visa|permit|authori[sz]\w*|sponsor\w*|citizenship)\b", raw_n) \
+                and hinted in {"Province / State", "City", "Country", "Country of Residence", "Address", "Postal Code"}:
+            hinted = ""
         if hinted and len(raw) > 60 and (from_hint(raw) != hinted or re.search(
             r"\b(?:salary|compensation|currency|expectation|pay|wage|years|experience|describe|explain|why)\b", raw_n,
         )):
