@@ -2159,6 +2159,13 @@ class AccountFlowManager:
             return False
         self.vault.mark_status(self.page.url, "created")
         self.registry.record(self.page.url, str(self._credentials().get("email") or ""), "created")
+        # A VERIFIED ACCOUNT EARNS ONE MORE SIGN-IN. The pre-verification
+        # attempt used the host's one try, so the sign-in after the link was
+        # skipped and HBF/SVHA/Raytheon (Workday) stopped as "login does not
+        # hold" with a freshly verified account.
+        tried = getattr(self, "_login_attempted_hosts", None)
+        if isinstance(tried, set):
+            tried.discard(host)
         print("      -> hesap doğrulandı; başvuruya link üzerinden devam ediliyor")
         obs.event("account.verified_by_link", url=str(self.page.url)[:200])
         return True
