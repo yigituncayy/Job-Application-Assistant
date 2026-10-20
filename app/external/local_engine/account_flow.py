@@ -2585,6 +2585,18 @@ class AccountFlowManager:
                 r"hier ein(?:loggen)?$", *self.LOGIN_PATTERNS,
             ))
             if link is None:
+                # Taleo's register.jsf has no way back to its login.jsf on the
+                # page (Cognizant: "this user name cannot be used to create a new
+                # candidate record" and the run looped on registration).
+                login_url = re.sub(r"(?i)/register(\.jsf|\.html?|\b)", r"/login\1", url, count=1)
+                if login_url != url:
+                    print(f"      [ACCOUNT] giriş bağlantısı yok; giriş sayfası açılıyor: {login_url[:90]}")
+                    self.page.goto(login_url, wait_until="domcontentloaded", timeout=30_000)
+                    self.page.wait_for_timeout(1500)
+                    if self._login_form_visible():
+                        signed_in = self._login_with_stored(self._credentials())
+                        print(f"      [ACCOUNT] giriş {'başarılı' if signed_in else 'olmadı'}")
+                        return bool(signed_in)
                 print("      [ACCOUNT] giriş bağlantısı bulunamadı")
                 return False
             try:
