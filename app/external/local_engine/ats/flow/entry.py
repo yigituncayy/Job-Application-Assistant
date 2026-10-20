@@ -46,6 +46,11 @@ def open_from_landing(run: Any) -> None:
     adapter = run.adapter
     if run.step != 1:
         return
+    # THE EMPLOYER'S OWN ADVERT DECIDES TOO. adesso's LinkedIn card read as
+    # English, its landing page is German ("sehr gute Deutschkenntnisse"):
+    # the engine pressed JETZT BEWERBEN three times for nothing.
+    from .fill import _skip_non_english_form
+    _skip_non_english_form(adapter)
 
     # MANUEL SEKME MODU: kullanıcı formu zaten açıp hazırlamış. Yeniden "Apply"
     # aramak hem gereksiz hem riskli -- sticky header'daki bir Apply formu
