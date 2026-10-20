@@ -324,6 +324,13 @@ class Guard:
             fp = (url.split("?")[0], record.get("unanswered_count"), labels)
             job.forms[fp] += 1
             self._novel(("f",) + fp)
+        elif name.startswith("workday.") and name.endswith("_filled"):
+            # Workday's own step handlers (My Information / My Experience)
+            # never emit form.detected, so a moving Workday form earned no
+            # time and Leidos/Accenture died at 300 s on the last step.
+            fp = (name, None, (str(job.last_url).split("?")[0],))
+            job.forms[fp] += 1
+            self._novel(("f",) + fp)
         elif name == "apply.submit_attempted":
             job.submit_attempted = True
             self._novel(("submit", job.last_url))
