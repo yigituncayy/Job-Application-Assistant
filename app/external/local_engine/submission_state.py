@@ -142,6 +142,10 @@ class SubmissionSuccessDetector:
             "werden ihre bewerbung mit grosser sorgfalt prufen",
             "werden ihre bewerbung mit groer sorgfalt prufen",
             "wir freuen uns uber ihr vertrauen und werden ihre bewerbung",
+            # Personio (MobiLab, en): "Thank you for your interest in one of our
+            # positions! We will be getting in touch soon."
+            "thank you for your interest in one of our positions",
+            "we will be getting in touch soon",
             # HRworks (HEM): "Wir haben Ihre Bewerbungsdaten erhalten ... vielen Dank
             # fur die Ubersendung Ihrer Bewerbungsunterlagen".
             "wir haben ihre bewerbungsdaten erhalten",
