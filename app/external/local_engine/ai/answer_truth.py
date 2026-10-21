@@ -164,6 +164,17 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             r"|representative of|government official|public official|shareholding|financial interest)\b", q) \
             and not re.search(r"\b(?:willing|able|prepared|happy|agree|consent)\b", q):
         return "no", "no affiliation or conflict of interest on record"
+    # Agreements and employer ties nothing on record holds (Verizon non-compete,
+    # Dell "does your current employer have a relationship with Dell", Raytheon
+    # "CURRENT U.S. federal government employee") -- stopped runs without AI.
+    if not re.search(r"\b(?:willing|able|prepared|happy|agree to|consent)\b", q):
+        if re.search(r"\b(?:non[ -]?compete|not to compete|non[ -]?solicit\w*|restrictive covenants?|non[ -]?disclosure agreement)\b", q):
+            return "no", "no non-compete or restrictive agreement on record"
+        if re.search(r"\b(?:federal|state|u ?s|current|present)\s+government employee\b|^government employee$", q):
+            return "no", "not a government employee"
+    if re.search(r"\bcurrent employer\b.{0,120}\b(?:relationship|contract|partner\w*|vendor|supplier)\b", q) \
+            and personal.get("currently_employed") is False:
+        return "no", "not currently employed"
     if len(q) > 220:
         return None
     if _LEGAL.search(q):

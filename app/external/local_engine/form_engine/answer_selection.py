@@ -1462,6 +1462,31 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen_meta = {"source": "PROFILE", "intent": "EDUCATION_GPA"}
                 print(f"      [GPA] zorunlu alan: {gpa}")
 
+    # A FREE-TEXT WORK-RIGHTS QUESTION IS STILL A LEGAL ONE: its single reader
+    # (legal_claim) decides, the box gets the sentence. The Lottery Corporation
+    # "Please describe your working rights in Australia?" waited for a model.
+    if chosen is None and field.kind in {"textarea", "text"} and not list(field.options or []):
+        from ..ai.legal_claim import RIGHT_TO_WORK, claim_country, legal_truth
+
+        claim = read_legal_claim(str(field.label or ""))
+        if claim is not None and claim.topic == RIGHT_TO_WORK:
+            job_dict = {
+                "location": str(getattr(engine.job, "location", "") or ""),
+                "title": str(getattr(engine.job, "title", "") or ""),
+                "company": str(getattr(engine.job, "company", "") or ""),
+            }
+            country = claim_country(claim, job_dict)
+            if country and country != "turkiye" and legal_truth(
+                claim, facts={}, applicant=dict(getattr(engine, "profile_data", {}) or {}), job=job_dict,
+            ) is False:
+                place = "Australia" if country == "australia" else country.replace("_", " ").title()
+                chosen = (field, (
+                    f"I do not currently hold working rights in {place}. I am a Turkish citizen based in "
+                    f"Istanbul and would need employer visa sponsorship to work there."
+                ))
+                chosen_meta = {"source": "LEGAL_CLAIM", "intent": "WORK_AUTHORIZATION"}
+                print(f"      [LEGAL-TEXT] {str(field.label or '')[:70]}: çalışma hakkı yok ({place})")
+
     # A CLEARANCE NOBODY GRANTED IS NOT HELD. Datacom's free-text "Do you
     # have a Baseline or NV1 Clearance?" waited for a rate-limited model and
     # stopped the run; the record holds no security clearance of any kind.
