@@ -239,7 +239,8 @@ class FieldStateMixin(FormEngineConstants):
                   const committedChip = el => {
                     const CHOSEN='[data-automation-id*="selectedItem" i],'
                       +'[class*="selectedItem" i],[class*="selected-item" i],'
-                      +'[class*="multiValue" i],[class*="selection-item" i]';
+                      +'[class*="multiValue" i],[class*="selection-item" i],'
+                      +'[class*="multi-select-pill" i] [class*="label" i]';
                     let owner=el;
                     for(let depth=0; depth<5 && owner; depth++, owner=owner.parentElement){
                       if(depth>0){
