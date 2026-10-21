@@ -240,7 +240,7 @@ class FieldStateMixin(FormEngineConstants):
                     const CHOSEN='[data-automation-id*="selectedItem" i],'
                       +'[class*="selectedItem" i],[class*="selected-item" i],'
                       +'[class*="multiValue" i],[class*="selection-item" i],'
-                      +'[class*="multi-select-pill" i] [class*="label" i]';
+                      +'[class*="multi-select-pill" i] [class*="label" i],[class*="multi-select-pill__value-text" i]';
                     let owner=el;
                     for(let depth=0; depth<5 && owner; depth++, owner=owner.parentElement){
                       if(depth>0){
