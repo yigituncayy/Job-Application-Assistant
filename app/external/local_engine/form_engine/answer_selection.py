@@ -194,6 +194,23 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
         label, context, answer, citizenship=_applicant_citizenship(engine),
     ):
         return "citizenship/passport the applicant does not hold"
+    # A STATUS LIST IS ANSWERED BY THE STATUS HE HAS. "Please select your
+    # residency status:" (People First Bank) holds no work/live verb, so no
+    # claim was read and "Working Visa" / "Permanent Resident" would pass.
+    # A row asserting residence, a visa or a permit he lacks is refused.
+    if re.search(
+        r"(?i)\b(?:residen(?:cy|tial|ce)|immigration|visa|citizenship|work(?:ing)? rights?|work authori[sz]ation)\s+status\b"
+        r"|\bstatus\b.{0,30}\b(?:australia|new zealand|canada|united states|united kingdom)\b",
+        label,
+    ):
+        said = normalize_text(answer)
+        negative = re.search(
+            r"\b(?:none|neither|not|no|non|other|require\w*|need\w*|sponsor\w*|without|tur\w*|t[uü]rk\w*)\b", said,
+        )
+        if not negative and re.search(
+            r"\b(?:citizen\w*|resident|residency|visa|permit|holder|eligible|authori[sz]ed|work rights|working rights)\b", said,
+        ):
+            return "a residency/visa status the applicant does not hold (status list)"
     # The mirror image: denying a permit he does need. "Do you require
     # sponsorship?" -> No is the same lie told backwards.
     if _asks_whether_a_permit_is_needed(label) and not answer_states_permit_need(answer):
