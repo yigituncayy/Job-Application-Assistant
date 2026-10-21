@@ -386,6 +386,15 @@ def answer_claims_unheld_citizenship(
         return False
     if _claims_free_movement(value):
         return True
+    # THE ROW ITSELF NAMES A CITIZENSHIP. People First Bank's "Please select
+    # your residency status:" carries no status words in the label; the model
+    # picked "Australian Citizen" and nothing stopped it (2026-10-20).
+    said = normalize_text(value)
+    if re.search(r"\bcitizen(?:ship)?\b|\bnational\b|\bpassport holder\b", said) and not re.search(
+            r"\b(?:not|non|no|none|neither|other than|without)\b", said):
+        named = required_citizenship_tokens(value)
+        if named and not citizenship_meets_requirement(named, citizenship):
+            return True
     if not is_affirmative_answer(value):
         return False
     # "Are you a third-country national (out of European Union)?" -> Yes says
