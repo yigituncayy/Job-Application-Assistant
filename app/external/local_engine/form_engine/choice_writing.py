@@ -365,6 +365,20 @@ class ChoiceWriterMixin(FormEngineConstants):
         const byFor = r.id ? root.querySelector?.(`label[for="${esc(r.id)}"]`) : null;
         return clean(byFor?.innerText || r.getAttribute('aria-label') || NS.closestDeep(r, 'label')?.innerText || r.getAttribute('data-answer') || '');
       };
+      // ARIA radios (Oracle CX "cx-select-pills": <button role=radio>) take
+      // the trusted click themselves; a scripted .click() left "Yes" selected
+      // after "No" was written (People First Bank).
+      if (!radios.length) {
+        const aria = NS.deepQueryAll(`[role="radio"][data-eaa-radio-group="${esc(key)}"]`)
+          .filter(el => !el.matches('input'));
+        const pick = aria.find(el => norm(el.getAttribute('aria-label') || el.innerText || el.textContent) === norm(wanted));
+        if (!pick) return {marked: false};
+        if (pick.getAttribute('aria-checked') === 'true') return {marked: true, checked: true};
+        const box = pick.getBoundingClientRect();
+        if (box.width < 2 || box.height < 2) return {marked: false};
+        pick.setAttribute('data-eaa-radio-pick', '1');
+        return {marked: true, checked: false};
+      }
       const chosen = radios.find(r => norm(textOf(r)) === norm(wanted));
       if (!chosen) return {marked: false};
       if (chosen.checked) return {marked: true, checked: true};
@@ -480,6 +494,10 @@ class ChoiceWriterMixin(FormEngineConstants):
               // clicked a second time: the trusted click above chose "LinkedIn
               // job listing" and this script's click took it back, every pass.
               if (chosen.matches('input[type="radio"]') && chosen.checked) {
+                return {ok:true, selected:optionText(chosen), options:controls.map(optionText)};
+              }
+              if (!chosen.matches('input') && chosen.getAttribute('role') === 'radio'
+                  && chosen.getAttribute('aria-checked') === 'true') {
                 return {ok:true, selected:optionText(chosen), options:controls.map(optionText)};
               }
               const chosenRoot = chosen.getRootNode?.() || document;
