@@ -111,7 +111,7 @@ node => {
     + '.search-choice > span,.choices__list--multiple .choices__item,.ts-control > .item,'
     + '.selectize-input > .item,.v-chip__content,'
     // Microsoft careers pills: <div class=...multi-select-pill><span class=...label>.
-    + '[class*="multi-select-pill" i] [class*="label" i],'
+    + '[class*="multi-select-pill" i] [class*="label" i],[class*="multi-select-pill__value-text" i],'
     // Vuetify v-select multiple without chips: "A1, A2" as plain spans.
     + '.v-select__selection-text,.v-autocomplete__selection-text,.v-combobox__selection-text,'
     // react-tagsinput / bootstrap-tagsinput / tagify: the box itself matches
