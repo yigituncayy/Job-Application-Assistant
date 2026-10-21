@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -250,7 +251,17 @@ class ExternalDatabase:
         )
         if status in self.FAILURE_STATUSES:
             from datetime import timedelta
-            until = (datetime.now(timezone.utc) + timedelta(days=self.FAILURE_COOLDOWN_DAYS)).replace(microsecond=0).isoformat()
+            # A FAILURE OF THE MOMENT RESTS ONE NIGHT, NOT A WEEK. Every model
+            # rate-limited (semantic_field_unknown), a slow page (TIMEOUT/LOOP
+            # without progress) or a hung call is not the form's verdict:
+            # 2026-10-21 night run lost 8 jobs that passed once AI was back.
+            transient = bool(re.search(
+                r"semantic_field_unknown|AI analizi gereken|bütçesini aştı|ilerleme yok|yanıt vermiyor"
+                r"|TIMEOUT|HUNG|no_model|rate.?limit",
+                str(error or ""), re.I,
+            ))
+            rest = timedelta(hours=10) if transient else timedelta(days=self.FAILURE_COOLDOWN_DAYS)
+            until = (datetime.now(timezone.utc) + rest).replace(microsecond=0).isoformat()
             self.conn.execute(
                 "UPDATE external_jobs SET retry_after=? WHERE linkedin_job_id=?",
                 (until, linkedin_job_id),
