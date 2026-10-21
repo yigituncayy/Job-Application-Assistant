@@ -1527,6 +1527,7 @@
               const CHOSEN_SEL = '[data-automation-id*="selectedItem" i],'
                 + '[class*="selectedItem" i],[class*="selected-item" i],'
                 + '[class*="multiValue" i],[class*="selection-item" i],'
+                + '[class*="multi-select-pill" i] [class*="label" i],'
                 + '.react-tagsinput-tag,.bootstrap-tagsinput .tag,tag.tagify__tag';
               // A CONTROL THAT TAKES SEVERAL ANSWERS SAYS SO IN ITS SHAPE.
               // Greenhouse "Please select all of your tools and competencies"
@@ -1552,6 +1553,8 @@
                     + '.selectize-control.multi,.ts-wrapper.multi,[data-type="select-multiple"],'
                     + '.MuiAutocomplete-root:has(.MuiAutocomplete-tag),.v-select--chips,.v-select--multiple'
                     + ',[class*="multi-select-selected-options" i]'
+                    // Microsoft careers: select-wrapper-multiple + pills.
+                    + ',[class*="select-wrapper-multiple" i]'
                   ));
                 } catch (_) { return false; }
               };
