@@ -1540,7 +1540,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # sadece zorunluysa 2.8", on a 4.0 scale). Optional boxes stay empty; a
     # box on another scale (out of 5, 10, 100) is not converted.
     if chosen is None and re.search(r"(?i)\bgpa\b|grade point average|cumulative grade", str(field.label or "")):
-        scale_other = re.search(r"(?i)out of (?:5|10|100)|/\s*(?:5|10|100)\b|\b(?:5|10|100)[- ]point", f"{field.label} {field.context_text or ''}")
+        scale_other = re.search(r"(?i)out of (?:5|10|100)|/\s*(?:5|10|100)\b|\b(?:5|10|100)[- ]point", str(field.label or ""))
         if not field.required:
             _skip(ignored_optional, field, "GPA opsiyonel; bos birakildi")
             engine._mark_deliberate_blank(field)
