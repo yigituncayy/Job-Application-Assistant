@@ -415,6 +415,9 @@ class ValidationMixin(FormEngineConstants):
                 const text=clean(el.innerText||el.textContent||'');
                 if(!text || !req.test(text)) continue;
                 if(instruction.test(text)) continue;
+                // A step legend ("Required fields", "* indicates a required
+                // field") is not a message (Amazon Work Eligibility).
+                if(/\brequired fields\s*\.?$|\b(?:indicates|denotes)\s+(?:a\s+)?required field/i.test(text)) continue;
                 // A section's instruction ("Please enter your home address."
                 // in Oracle's <legend>) is not a validation message.
                 if(el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i]')) continue;
@@ -952,7 +955,7 @@ class ValidationMixin(FormEngineConstants):
                           );
                           if(heading) label=heading;
                         }
-                        if(missing) problems.push(label || 'required field');
+                        if(missing){ problems.push(label || 'required field'); }
                       }
 
                       // Visible validation text catches required custom components
@@ -985,7 +988,7 @@ class ValidationMixin(FormEngineConstants):
                           // with "Required fields", ASX with "* Indicates a
                           // required field"; the finished Work Eligibility step
                           // stayed blocked on its own heading.
-                          if(/^[*\s]*(?:(?:indicates|denotes|marks)\s+(?:a\s+)?)?required fields?\.?$|\b(?:indicates|denotes)\s+(?:a\s+)?required field/i.test(text)) continue;
+                          if(/^[*\s]*(?:(?:indicates|denotes|marks)\s+(?:a\s+)?)?required fields?\.?$|\b(?:indicates|denotes)\s+(?:a\s+)?required field|\brequired fields\s*\.?$/i.test(text)) continue;
                           // A message is short. Jabil's Polish terms paragraph
                           // ("Ten system oraz wymagane informacje ...", 2 kB in
                           // an aria-live region) said "wymagane" = required.
