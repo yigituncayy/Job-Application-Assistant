@@ -150,6 +150,11 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     q = _asked(label)
     if not q:
         return None
+    # Drug use / clearance misconduct: nothing of the kind on record, and he
+    # has never held a clearance (Amazon AGSVA question was answered Yes).
+    if re.search(r"\b(?:illegal|illicit|recreational)\s+drugs?\b|\bdrug (?:use|abuse)\b|\bbreach\w*\b.{0,60}\bcode of conduct\b", q) \
+            and not re.search(r"\b(?:willing|consent|agree|undergo|test(?:ing)?)\b", q):
+        return "no", "no drug use or clearance misconduct on record"
     # A truthfulness declaration is accepted: the application is true (Crown
     # Resorts' "Declaration Acceptance I hereby certify ... true and correct"
     # was locked as a salary question and left blank).

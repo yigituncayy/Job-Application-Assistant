@@ -761,6 +761,24 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     chosen_from_ai = False
     chosen_meta: dict[str, Any] = {"source": "UNKNOWN", "intent": ""}
 
+    # A LABEL THAT IS ONLY THE CONTROL'S OWN OPTIONS ASKS NOTHING. Amazon's
+    # "Yes No Select an option" was the illegal-drugs clearance question,
+    # and "Yes" went out on two applications. With no question there is no
+    # answer: optional -> blank, required -> the applicant.
+    if field.options and field.kind in {"select", "combobox", "radio"}:
+        option_words = set(normalize_text(" ".join(str(o) for o in field.options)).split())
+        label_words = normalize_text(str(field.label or "")).split()
+        filler = {"select", "an", "a", "option", "choose", "please", "one", "pick"}
+        if label_words and all(w in option_words or w in filler for w in label_words):
+            if not field.required:
+                _skip(ignored_optional, field, "etiketsiz secim (yalniz secenekler)")
+                engine._mark_deliberate_blank(field)
+                return None
+            raise ManualCheckpoint(
+                f"Sorusu okunamayan zorunlu seçim: {field.label}",
+                code="unlabeled_choice", recoverable=False,
+            )
+
     # AN UPLOAD INSTRUCTION IS NOT A QUESTION. Eye-Able's required text box
     # "Abschlusszeugnis bitte unter 'Andere' hochladen" was answered by a
     # model with "I have uploaded my B.Sc. degree certificate" -- untrue.

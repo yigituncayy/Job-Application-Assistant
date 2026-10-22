@@ -770,6 +770,20 @@
               const selectToggleCarrier = new Map();
               const popupSelectLabel = new Map();
               const labelFor = (node, container) => {
+                // A SELECT2 LIST IS NAMED BY ITS SELECTION BOX. Amazon wraps the
+                // hidden <select> AND the widget in <label for="dropDownValues">,
+                // whose text is the options ("Yes No Select an option"); the real
+                // question sits behind the box's aria-labelledby. Read as
+                // "Yes No", the illegal-drugs clearance question was answered Yes.
+                if (node.tagName === 'SELECT' || node.classList?.contains('select2-selection')) {
+                  const box = node.classList?.contains('select2-selection')
+                    ? node
+                    : node.parentElement?.querySelector?.('.select2-selection[aria-labelledby]');
+                  const ids = String(box?.getAttribute?.('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+                  const said = ids.map(id => document.getElementById(id)).filter(Boolean)
+                    .map(el => clean(el.innerText || el.textContent || '')).filter(Boolean).join(' ');
+                  if (said && !/^select2-/.test(ids[0] || '')) return said;
+                }
                 // A CKEditor textarea is named by its question's <label>, not by
                 // the editor's voice label "Rich Text Editor, question_4".
                 if (node.tagName === 'TEXTAREA' && node.id && window.CKEDITOR?.instances?.[node.id]) {
