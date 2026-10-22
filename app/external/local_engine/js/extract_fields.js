@@ -3074,6 +3074,11 @@
                 else if (node.tagName === 'INPUT' && type === 'tel'
                   && /^\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2}|(dd|tt|jj)[./-](mm)[./-](yy|jj|aa)+)\s*$/i.test(node.getAttribute('placeholder') || '')) kind = 'date';
                 else if (node.tagName === 'INPUT' && type === 'tel') kind = 'tel';
+                // A DATE PICKER THAT CALLS ITSELF A COMBOBOX IS A DATE. Amazon's
+                // "Please give the date of application." is role=combobox,
+                // aria-haspopup=dialog, placeholder "YYYY-MM": matched as a
+                // list, the month calendar's labels were its options.
+                else if (looksLikeDateWidget && node.getAttribute('aria-haspopup') === 'dialog') kind = 'text';
                 else if (role === 'combobox' || hasListbox || listRows.length || siblingSelect || widgetSelect || comboWidget || valueHelp) kind = 'combobox';
                 else if (type === 'checkbox' || role === 'checkbox') kind = 'checkbox';
 

@@ -647,11 +647,14 @@ class FieldAgentMixin(FormEngineConstants):
                 nodes => {
                   const node=nodes[0];
                   if(!node) return {};
+                  // A date picker's dialog is not a list (Amazon "YYYY-MM").
+                  const datePicker=node.getAttribute('aria-haspopup')==='dialog'
+                    && /date|calendar|yyyy|mm/i.test(`${node.getAttribute('placeholder')||''} ${node.getAttribute('data-provide')||''} ${node.parentElement?.className||''}`);
                   const shape={
-                    combo: node.getAttribute('role')==='combobox'
+                    combo: !datePicker && (node.getAttribute('role')==='combobox'
                       || ['listbox','menu'].includes(node.getAttribute('aria-haspopup'))
                       || !!node.getAttribute('aria-controls')
-                      || ['true','false'].includes(node.getAttribute('aria-expanded')),
+                      || ['true','false'].includes(node.getAttribute('aria-expanded'))),
                     native: false
                   };
                   if(node.matches('input,textarea,select')) return shape;

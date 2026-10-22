@@ -981,6 +981,11 @@ class ValidationMixin(FormEngineConstants):
                           // please enter the text ..." held a finished Work
                           // Experience page as "Current Job" missing (Scripps).
                           if(/^if\s+(?:you|your|the|this)\b/i.test(text)) continue;
+                          // A LEGEND IS NOT A FAULT: Amazon heads every step
+                          // with "Required fields", ASX with "* Indicates a
+                          // required field"; the finished Work Eligibility step
+                          // stayed blocked on its own heading.
+                          if(/^[*\s]*(?:(?:indicates|denotes|marks)\s+(?:a\s+)?)?required fields?\.?$|\b(?:indicates|denotes)\s+(?:a\s+)?required field/i.test(text)) continue;
                           // A message is short. Jabil's Polish terms paragraph
                           // ("Ten system oraz wymagane informacje ...", 2 kB in
                           // an aria-live region) said "wymagane" = required.
