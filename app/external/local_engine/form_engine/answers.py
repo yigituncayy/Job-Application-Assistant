@@ -324,6 +324,20 @@ class AnswerSelectionMixin(FormEngineConstants):
                     return True
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_should_correct_prefilled.record_truth")
+            # "Previously applied to Amazon?" kept the profile's old "No"
+            # after a dozen AWS applications; the ledger decides.
+            if re.search(r"(?i)\b(?:previously|ever|already|before)\b.{0,20}\bappl(?:ied|y)\b", str(field.label or "")) \
+                    and normalize_text(str(field.value or "")).startswith("no"):
+                return True
+        if str(field.value or "").strip() and re.search(
+            r"(?i)\bdate of (?:your |the )?(?:previous |prior |last )?application\b", str(field.label or "")
+        ):
+            from .answer_selection import _first_application_date
+            first = _first_application_date(
+                str(getattr(self.job, "company", "") or ""), str(getattr(self.job, "job_id", "") or ""),
+            )
+            if first and not str(field.value).strip().startswith(first[:7]):
+                return True
         # Counters and salary inputs often ship with arbitrary UI defaults
         # (Micro1 showed 3 start-days, 1 hour/week and USD 1/hour). A non-empty
         # default is not applicant evidence. Correct only stable profile/policy

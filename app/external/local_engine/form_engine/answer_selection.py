@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from dataclasses import dataclass, replace
 from typing import Any, TYPE_CHECKING
 from .... import obs
@@ -133,6 +134,54 @@ def _offline_prose_answer(engine: FormEngine, field: DetectedField) -> str:
             break
         answer = f"{answer}\n\n{paragraph}".strip()
     return answer
+
+
+def _applied_before(company: str, job_id: str) -> bool | None:
+    """Did an earlier application to this employer go out? None when unknown."""
+    import sqlite3
+
+    words = [w for w in re.findall(r"[a-z0-9]+", company.casefold()) if w not in {"the", "inc", "ltd", "pty", "group", "web", "services"}]
+    if not words:
+        return None
+    db = Path(__file__).resolve().parents[4] / "data" / "external_apply.db"
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            rows = conn.execute(
+                "SELECT linkedin_job_id FROM external_jobs WHERE status IN ('LOCAL_SUBMITTED','SHORTLIST_APPLIED','EASY_APPLIED')"
+                " AND lower(company) LIKE ? AND linkedin_job_id <> ?",
+                (f"%{words[0]}%", job_id),
+            ).fetchall()
+        finally:
+            conn.close()
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_applied_before")
+        return None
+    return bool(rows)
+
+
+def _first_application_date(company: str, job_id: str) -> str:
+    """ISO date (YYYY-MM-DD) of the first application to this employer, or ""."""
+    import sqlite3
+
+    words = [w for w in re.findall(r"[a-z0-9]+", company.casefold()) if w not in {"the", "inc", "ltd", "pty", "group", "web", "services"}]
+    if not words:
+        return ""
+    db = Path(__file__).resolve().parents[4] / "data" / "external_apply.db"
+    try:
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute(
+                "SELECT min(applied_at) FROM external_jobs WHERE status IN ('LOCAL_SUBMITTED','SHORTLIST_APPLIED','EASY_APPLIED')"
+                " AND lower(company) LIKE ? AND linkedin_job_id <> ? AND applied_at IS NOT NULL",
+                (f"%{words[0]}%", job_id),
+            ).fetchone()
+        finally:
+            conn.close()
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_first_application_date")
+        return ""
+    return str(row[0] or "")[:10] if row else ""
 
 
 def _record_contradiction(engine: FormEngine, field: DetectedField, answer: str) -> str:
@@ -1313,6 +1362,36 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen = (field, str(source_detail))
             chosen_meta = {"source": "DEPENDENCY_POLICY", "intent": "REFERRAL_SOURCE"}
             print(f"      [DEPENDENCY] referral source detail: {str(source_detail)[:100]}")
+
+    # "HAVE YOU PREVIOUSLY APPLIED TO <US>?" IS ANSWERED BY OUR OWN LEDGER.
+    # Amazon asked it on every AWS form and got "No" after a dozen
+    # applications had gone in.
+    if chosen is None and field.kind in {"radio", "select", "combobox"} and field.options and re.search(
+        r"(?i)\b(?:previously|ever|already|before)\b.{0,20}\bappl(?:ied|y)\b|\bappl(?:ied|y)\b.{0,40}\b(?:before|previously|in the past)\b",
+        str(field.label or ""),
+    ):
+        applied = _applied_before(str(getattr(engine.job, "company", "") or ""), str(getattr(engine.job, "job_id", "") or ""))
+        if applied is not None:
+            from ..ai.option_matching import no_option, yes_option
+            options = [str(o) for o in field.options]
+            row = yes_option(options) if applied else no_option(options)
+            if row:
+                chosen = (field, str(row))
+                chosen_meta = {"source": "TRUTH_RECORD", "intent": "PREVIOUSLY_APPLIED"}
+                print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: {row} (başvuru kaydı)")
+
+    # ...AND ITS DATE TOO. The model invented "2024-05" for Amazon's "Please
+    # give the date of application." The first application in the ledger is
+    # the answer; without one the question is not ours to fill.
+    if chosen is None and re.search(
+        r"(?i)\bdate of (?:your |the )?(?:previous |prior |last )?application\b|\bwhen did you (?:previously |last )?apply\b",
+        str(field.label or ""),
+    ):
+        first = _first_application_date(str(getattr(engine.job, "company", "") or ""), str(getattr(engine.job, "job_id", "") or ""))
+        if first:
+            chosen = (field, first)
+            chosen_meta = {"source": "TRUTH_RECORD", "intent": "PREVIOUS_APPLICATION_DATE"}
+            print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: {first} (başvuru kaydı)")
 
     # A YES/NO THE RECORD SETTLES NEEDS NO MODEL. The same rules the final
     # truth gate enforces (answer_truth.expected_yes_no) answer first: with

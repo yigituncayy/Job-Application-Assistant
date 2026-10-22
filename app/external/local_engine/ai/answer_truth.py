@@ -170,8 +170,16 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     if not re.search(r"\b(?:willing|able|prepared|happy|agree to|consent)\b", q):
         if re.search(r"\b(?:non[ -]?compete|not to compete|non[ -]?solicit\w*|restrictive covenants?|non[ -]?disclosure agreement)\b", q):
             return "no", "no non-compete or restrictive agreement on record"
-        if re.search(r"\b(?:federal|state|u ?s|current|present)\s+government employee\b|^government employee$", q):
+        if re.search(r"\b(?:federal|state|u ?s|current|present)\s+government employee\b|^government employee$"
+                     r"|\b(?:direct )?employee of (?:any|a|the) government\b", q) \
+                and not re.search(r"\b(?:armed forces|military)\b", q):  # military service is not on record
             return "no", "not a government employee"
+        # Amazon export control: "Since obtaining your most recent citizenship,
+        # did you afterwards become a permanent resident in any other
+        # country/region?" -- a model said Yes. He is a Turkish citizen with
+        # no other residency.
+        if re.search(r"\bpermanent resident\w*\b.{0,40}\b(?:any |an )?other countr|\bbecome a permanent resident\b", q):
+            return "no", "no permanent residency outside Türkiye"
     if re.search(r"\bcurrent employer\b.{0,120}\b(?:relationship|contract|partner\w*|vendor|supplier)\b", q) \
             and personal.get("currently_employed") is False:
         return "no", "not currently employed"
