@@ -144,6 +144,41 @@ def _years_asked(q: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+#: Records a "have you ever" can still ask about: never claimed by policy.
+_RECORD_ONLY = re.compile(
+    r"\b(?:certif\w*|licen[cs]e\w*|clearance|degree|diploma|convicted|criminal|felony|arrest\w*|"
+    r"disciplin\w*|dismissed|terminated|fired|bankrupt\w*|drug|relative|related to|"
+    r"previously (?:worked|been employed|applied)|worked (?:for|at) (?:us|our|this)|employee of|"
+    r"authori[sz]\w*|sponsor\w*|visa|permit|citizen\w*|right to work|eligible to work|"
+    r"military|armed forces|government|security vetting|background check|"
+    r"english|german|turkish|dutch|french|spanish|italian|swedish|danish|norwegian|finnish|polish|"
+    r"portuguese|czech|language|speak)\b"
+)
+_DID_WORK = re.compile(
+    r"\b(?:installed|configured|maintained|deployed|managed|administered|implemented|troubleshot|"
+    r"supported|migrated|automated|monitored|built|set up|designed|led|served as|owned|architected|"
+    r"reviewed|presented|planned|developed|created|ran|operated|handled|delivered|drove|worked on|"
+    r"been responsible|responsible for|participated|performed|upgraded|integrated|optimi[sz]ed)\b"
+)
+
+
+def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
+    """Yes to a work/experience question when the owner's policy claims it."""
+    if prefs.get("claim_technical_experience") is not True:
+        return None
+    # The question may open with its setting ("In a Kubernetes environment,
+    # beyond simply running ..., have you ever designed ...?").
+    if not (_ASKS.match(q) or re.search(r"\b(?:have|has|do|did|are|can|could|would|will) you\b", q)):
+        return None
+    # "not just X but Y" / "not only" widen the claim, they do not deny it.
+    plain = re.sub(r"\bnot (?:just|only|merely|simply)\b", " ", q)
+    if _NEGATED.search(plain) or _RECORD_ONLY.search(q):
+        return None
+    if _EXPERIENCE_ASK.search(q) or _DID_WORK.search(q):
+        return "yes", "technical experience claimed (owner's policy)"
+    return None
+
+
 def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     """("yes"|"no", reason) where the record decides a closed question, else None."""
     profile = _profile(profile_data)
@@ -194,6 +229,14 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     if re.search(r"\bcurrent employer\b.{0,120}\b(?:relationship|contract|partner\w*|vendor|supplier)\b", q) \
             and personal.get("currently_employed") is False:
         return "no", "not currently employed"
+    # THE OWNER CLAIMS THE WORK, HOWEVER LONG THE QUESTION (user, 2026-10-25,
+    # repeated): "Have you ever served as the end-to-end principal owner ...",
+    # "... reviewed ... and personally deployed ...", "Have you designed an AWS
+    # Multi-Account strategy ..." are Yes. They ran past the length guard below
+    # and a model answered No. Only records stay records.
+    claimed = _claimed_experience(q, prefs)
+    if claimed:
+        return claimed
     if len(q) > 220:
         return None
     if _LEGAL.search(q):
@@ -312,13 +355,9 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     # macOS in a production environment?" went No). Records stay records:
     # certificates, licences, clearances, degrees and year thresholds are not
     # touched here.
-    if prefs.get("claim_technical_experience") is True and not negated and _ASKS.match(q) and (
-        _EXPERIENCE_ASK.search(q)
-        or re.search(r"\b(?:installed|configured|maintained|deployed|managed|administered|implemented|"
-                     r"troubleshot|supported|migrated|automated|monitored|built|set up)\b", q)
-    ) and not re.search(r"\b(?:certif\w*|licen[cs]e\w*|clearance|degree|diploma|convicted|criminal|"
-                        r"people|team of|direct reports|supervis\w*|budget)\b", q):
-        return "yes", "technical experience claimed (owner's policy)"
+    claimed = _claimed_experience(q, prefs)
+    if claimed:
+        return claimed
 
     # -- willingness / availability ---------------------------------------
     if _WILLING.search(q) and not negated and prefs.get("work_stance_default_yes") is True:
