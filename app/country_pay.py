@@ -84,7 +84,7 @@ COUNTRY_ANNUAL_SALARY: dict[str, tuple[int, str]] = {
     "spain": (32_000, "EUR"),
     "sweden": (430_000, "SEK"),
     "switzerland": (78_000, "CHF"),
-    "turkiye": (1_200_000, "TRY"),  # 100.000 TL/ay
+    "turkiye": (1_140_000, "TRY"),  # 95.000 TL/ay (kullanıcı, 2026-10-25)
     "ukraine": (620_000, "UAH"),
     "united kingdom": (39_000, "GBP"),
     "vatican city": (39_000, "EUR"),

@@ -22,7 +22,7 @@
     "search_rotation": {
       "enabled": true,
       "time_window": "r604800",
-      "keywords": ["system administrator", "network engineer", "IT support", "systems engineer", "infrastructure engineer", "cloud engineer", "devops engineer", "technical support engineer", "IT specialist", "security engineer", "site reliability engineer", "linux administrator", "IT administrator", "help desk", "data center technician", "network administrator", "IT operations", "service desk", "azure engineer", "microsoft 365"]
+      "keywords": ["system administrator", "network engineer", "IT support", "systems engineer", "infrastructure engineer", "cloud engineer", "devops engineer", "technical support engineer", "IT specialist", "security engineer", "site reliability engineer", "linux administrator", "IT administrator", "help desk", "data center technician", "network administrator", "IT operations", "service desk", "azure engineer", "microsoft 365", "sistem yöneticisi", "sistem uzmanı", "network uzmanı", "bilgi işlem uzmanı", "IT destek uzmanı", "bilgi teknolojileri uzmanı"]
     },
     "shortlist_runtime_disabled": true,
     "unattended": {
@@ -134,8 +134,8 @@
   },
   "salary_policy": {
     "turkiye": {
-      "monthly": 100000,
-      "annual": 1200000,
+      "monthly": 95000,
+      "annual": 1140000,
       "currency": "TRY"
     },
     "europe_default": {

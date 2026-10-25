@@ -4749,7 +4749,7 @@ class LocalFallbackProcessor:
                 "notice_period_days": 0,
                 "total_years_experience": 3,
                 "driving_license": True,
-                "salary_turkiye_monthly_try": 100000,
+                "salary_turkiye_monthly_try": 95000,
                 "salary_europe_annual_eur": 38000,
                 "salary_europe_monthly_eur": 3167,
             },

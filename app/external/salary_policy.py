@@ -41,7 +41,7 @@ def salary_answer(
 ) -> str | None:
     """Return a numeric salary answer only when currency/period is safe.
 
-    Türkiye defaults to monthly TRY 100k. Outside Türkiye defaults to annual
+    Türkiye defaults to monthly TRY 95k. Outside Türkiye defaults to annual
     EUR 45k. Explicit unsupported currencies are deliberately returned as None
     so the normal question engine asks the user instead of sending a bad number.
     """
@@ -51,7 +51,7 @@ def salary_answer(
 
     tr = dict(cfg.get("turkiye") or {})
     eu = dict(cfg.get("europe_default") or {})
-    tr_monthly = int(tr.get("monthly", 100000))
+    tr_monthly = int(tr.get("monthly", 95000))
     tr_annual = int(tr.get("annual", tr_monthly * 12))
     eu_annual = int(eu.get("annual", 45000))
     eu_monthly = int(eu.get("monthly", round(eu_annual / 12)))
@@ -119,7 +119,7 @@ def shortlist_profile_values(
     Europe defaults afterwards.
 
     Salary:
-      Türkiye: 100000 TRY/month; if form explicitly says annual -> 1200000.
+      Türkiye: 95000 TRY/month; if form explicitly says annual -> 1140000.
       Outside Türkiye: 45000 EUR/year; if form explicitly says monthly -> 3750.
       Explicit unsupported currency -> no salary override (manual review).
     """

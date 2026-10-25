@@ -177,7 +177,10 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             return "no", "no non-compete or restrictive agreement on record"
         if re.search(r"\b(?:federal|state|u ?s|current|present)\s+government employee\b|^government employee$"
                      r"|\b(?:direct )?employee of (?:any|a|the) government\b", q) \
-                and not re.search(r"\b(?:armed forces|military)\b", q):  # military service is not on record
+                and (not re.search(r"\b(?:armed forces|military)\b", q)
+                     # Never served (deferred / not done) settles the armed forces too.
+                     or re.search(r"tecil|deferr|yapilmadi|yapılmadı|not (?:done|served|completed)|muaf|exempt",
+                                  str(personal.get("military_service") or ""), re.I)):
             return "no", "not a government employee"
         # Amazon export control: "Since obtaining your most recent citizenship,
         # did you afterwards become a permanent resident in any other

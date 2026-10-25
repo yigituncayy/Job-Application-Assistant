@@ -1417,6 +1417,44 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "TRUTH_RECORD", "intent": "PREVIOUS_APPLICATION_DATE"}
             print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: {first} (başvuru kaydı)")
 
+    # MILITARY SERVICE STATUS IS A RECORD (Turkish forms: "Askerlik durumu"
+    # Yapıldı / Muaf / Tecilli). Only personal.military_service answers it;
+    # without it a required one is the applicant's, an optional one blank --
+    # a model must never pick "Yapıldı" for him.
+    if chosen is None and re.search(
+        r"askerlik|military service (?:status|obligation)|military status|wehrdienst|service militaire",
+        normalize_text(str(field.label or "")),
+    ) and not re.search(r"\b(?:veteran|protected)\b", normalize_text(str(field.label or ""))):
+        stated = str(dict((engine.profile_data or {}).get("personal") or {}).get("military_service") or "").strip()
+        if stated and field.options:
+            synonyms = {
+                "completed": ("yapildi", "yapıldı", "tamamlandi", "tamamlandı", "completed", "done", "terhis"),
+                "exempt": ("muaf", "exempt", "exemption"),
+                "deferred": ("tecil", "tecilli", "deferred", "postponed"),
+                "not_done": ("yapilmadi", "yapılmadı", "not completed", "not done"),
+            }
+            stated_n = normalize_text(stated)
+            group = next((g for g, words in synonyms.items() if any(normalize_text(w) in stated_n for w in words)), "")
+            words = synonyms.get(group, (stated,))
+            row = next((str(o) for o in field.options
+                        if any(normalize_text(w) in normalize_text(str(o)) for w in words)), None)
+            if row:
+                chosen = (field, row)
+                chosen_meta = {"source": "PROFILE_RECORD", "intent": "MILITARY_SERVICE"}
+                print(f"      [RECORD] askerlik durumu: {row}")
+        elif stated and field.kind in {"text", "textarea", ""}:
+            chosen = (field, stated)
+            chosen_meta = {"source": "PROFILE_RECORD", "intent": "MILITARY_SERVICE"}
+        if chosen is None:
+            if not field.required:
+                _skip(ignored_optional, field, "askerlik kaydı yok (opsiyonel)")
+                engine._mark_deliberate_blank(field)
+                return None
+            raise ManualCheckpoint(
+                f"Askerlik durumu kayıtta yok, zorunlu alan: {field.label}",
+                code="record_missing", recoverable=True,
+            )
+
     # A YES/NO THE RECORD SETTLES NEEDS NO MODEL. The same rules the final
     # truth gate enforces (answer_truth.expected_yes_no) answer first: with
     # every route rate-limited, "Have you worked for People First Bank
