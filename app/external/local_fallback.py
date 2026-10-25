@@ -3372,6 +3372,22 @@ class LocalFallbackProcessor:
                         technical_attempt = 0
                         continue
 
+                    # THE SITE REFUSED THE SUBMIT FOR A CAP, IT WAS NOT SENT.
+                    # Amazon: "You've reached the maximum number of job
+                    # applications ... limit of 10" (summary?result=
+                    # application_limit_reach). UNCONFIRMED is terminal; this
+                    # job is owed another try once a slot frees up.
+                    try:
+                        capped = bool(re.search(r"[?&]result=application_limit", str(page.url or ""), re.I)) or bool(
+                            page.evaluate(r"""() => /reached the maximum number of (?:job )?applications|hit the limit of \d+ (?:job )?applications/i
+                              .test((document.body && document.body.innerText || '').slice(0, 6000))"""))
+                    except Exception:  # noqa: BLE001
+                        capped = False
+                    if capped:
+                        self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", "site: başvuru sınırı (maximum number of job applications)")
+                        self.tracking_db.rest_for(job_id, hours=48)
+                        print("      ! Site aktif başvuru sınırında; gönderilmedi, ilan 48 saat sonra yeniden denenecek.")
+                        return False
                     self.tracking_db.set_status(job_id, "LOCAL_UNCONFIRMED", result.message)
                     # Second route to the same unresolved outcome, and it needs
                     # the same evidence: the adapter finished without a verified
