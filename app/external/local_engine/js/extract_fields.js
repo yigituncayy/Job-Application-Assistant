@@ -2426,7 +2426,24 @@
                 const candidate = explicitGroup ? null : mirrorOf.get(checkbox);
                 const mirror = candidate && trueMirror(candidate) ? candidate : null;
                 const name = checkbox.getAttribute('name') || '';
-                const identity = explicitGroup || mirror || (name ? `name:${name}` : null)
+                // ONE QUESTION, ONE NAME PER OPTION. Keka names each box
+                // "screeningQuestions.<uuid>.multipleAnswers.Option N": by
+                // name every box was its own optional field, the required
+                // "(Select all that apply)" question above them was never
+                // read and its list was left almost empty. Boxes of one
+                // checkbox-only list whose names share a long stem are one
+                // group.
+                let stemList = null;
+                if (name && !explicitGroup && !mirror) {
+                  const list = checkboxListFor(checkbox);
+                  if (list) {
+                    const names = [...list.querySelectorAll('input[type="checkbox"]')].map(c => c.getAttribute('name') || '');
+                    let stem = names[0] || '';
+                    for (const other of names) { while (stem && !other.startsWith(stem)) stem = stem.slice(0, -1); }
+                    if (names.every(Boolean) && new Set(names).size === names.length && stem.length >= 12) stemList = list;
+                  }
+                }
+                const identity = explicitGroup || mirror || stemList || (name ? `name:${name}` : null)
                   || checkboxListFor(checkbox);
                 if (!identity) continue;
                 if (!checkboxGroups.has(identity)) {

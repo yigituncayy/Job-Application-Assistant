@@ -303,6 +303,19 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     # -- experience with a named technology -------------------------------
     if _ASKS.match(q) and _EXPERIENCE_ASK.search(q) and hits and not negated:
         return "yes", "on record: " + ", ".join(k for k, _y in hits[:3])
+    # THE OWNER CLAIMS HANDS-ON WORK WITH THE STACK (user, 2026-10-25): a
+    # tool/technology experience question is Yes even when the record does
+    # not name it ("Have you previously installed, configured, and maintained
+    # macOS in a production environment?" went No). Records stay records:
+    # certificates, licences, clearances, degrees and year thresholds are not
+    # touched here.
+    if prefs.get("claim_technical_experience") is True and not negated and _ASKS.match(q) and (
+        _EXPERIENCE_ASK.search(q)
+        or re.search(r"\b(?:installed|configured|maintained|deployed|managed|administered|implemented|"
+                     r"troubleshot|supported|migrated|automated|monitored|built|set up)\b", q)
+    ) and not re.search(r"\b(?:certif\w*|licen[cs]e\w*|clearance|degree|diploma|convicted|criminal|"
+                        r"people|team of|direct reports|supervis\w*|budget)\b", q):
+        return "yes", "technical experience claimed (owner's policy)"
 
     # -- willingness / availability ---------------------------------------
     if _WILLING.search(q) and not negated and prefs.get("work_stance_default_yes") is True:
