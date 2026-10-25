@@ -876,7 +876,7 @@ class AccountFlowManager:
             return "country"
         # A salutation list (Queensland SmartJob: "Title" Mr/Mrs/Ms/Mx; its
         # required Name block failed validation with the list left empty).
-        if kind == "select" and re.search(r"^\s*(?:title|salutation|anrede|civilit[eé]|aanhef|tratamiento)", text):
+        if kind == "select" and re.search(r"^\s*(?:title|salutation|anrede|civilit\w*|aanhef|tratamiento)\b", text):
             return "salutation"
         return ""
 
