@@ -283,6 +283,54 @@ class ExternalDatabase:
                 break
         return picked
 
+    # A SITE THAT NEVER TOOK AN APPLICATION IS NOT TRIED AGAIN UNCHANGED
+    # (2026-10-25). 84 hosts had 0 successes over 460 runs (micro1.ai 33,
+    # careers.microsoft.com 26, ADP 10): ~30 hours of a run on forms the
+    # engine could not finish. Such a host is skipped until the engine changes
+    # after its last try and two days have passed; then it gets one probe.
+    _VENDOR_HOSTS = (
+        "myworkdayjobs.com", "myworkdaysite.com", "successfactors", "sapsf", "workforcenow.adp.com",
+        "dayforcehcm.com", "icims.com", "taleo.net", "oraclecloud.com", "greenhouse.io", "lever.co",
+        "ashbyhq.com", "smartrecruiters.com", "workable.com", "teamtailor.com", "bamboohr.com",
+        "personio", "recruitee.com", "jobvite.com", "breezy.hr", "ultipro", "avature", "rippling",
+    )
+    HOST_FAILURE_MIN_TRIES = 4
+
+    @classmethod
+    def host_key(cls, url: str) -> str:
+        """The site a form lives on; a vendor's tenants are one site."""
+        from urllib.parse import urlsplit
+        host = urlsplit(str(url or "")).netloc.casefold().split(":")[0]
+        for vendor in cls._VENDOR_HOSTS:
+            if vendor in host:
+                return vendor  # every tenant of a platform is one engine path
+        return re.sub(r"^(?:www\d?|jobs|careers?|apply)\.", "", host)
+
+    def host_never_succeeds(self, url: str, *, code_since: str = "") -> str:
+        """Why this site is skipped, or '' when it may be tried."""
+        key = self.host_key(url)
+        if not key:
+            return ""
+        like = f"%://{key}%"
+        like_sub = f"%.{key}%" if "." in key else f"%{key}%"
+        rows = self.conn.execute(
+            "SELECT status, updated_at FROM external_jobs WHERE status IN"
+            " ('LOCAL_SUBMITTED','CAPTCHA_PENDING','LOCAL_UNCONFIRMED','LOCAL_MANUAL_REQUIRED','LOCAL_FAILED','LOCAL_TIMEOUT')"
+            " AND (COALESCE(NULLIF(final_url,''), external_url) LIKE ? OR COALESCE(NULLIF(final_url,''), external_url) LIKE ?)",
+            (like, like_sub),
+        ).fetchall()
+        if any(str(r[0]) in {"LOCAL_SUBMITTED", "CAPTCHA_PENDING", "LOCAL_UNCONFIRMED"} for r in rows):
+            return ""
+        if len(rows) < self.HOST_FAILURE_MIN_TRIES:
+            return ""
+        last = max(str(r[1] or "") for r in rows)
+        from datetime import timedelta
+        settled = (datetime.now(timezone.utc) - timedelta(hours=48)).replace(microsecond=0).isoformat()
+        # Fixes land daily: a probe per change would be no memory at all.
+        if code_since and last < code_since and last < settled:
+            return ""
+        return f"site hafızası: {key} {len(rows)} denemede hiç başarı yok (motor o zamandan beri değişmedi)"
+
     def mark_retry(self, linkedin_job_id: str) -> None:
         self.conn.execute(
             "UPDATE external_jobs SET status='LOCAL_PENDING', retry_after=NULL,"

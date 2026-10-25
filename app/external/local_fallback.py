@@ -1882,6 +1882,17 @@ class LocalFallbackProcessor:
         if skip:
             print(f"[GÖZETİMSİZ] ilan atlandı: {skip}")
             return False
+        try:
+            barren = self.tracking_db.host_never_succeeds(url, code_since=self._engine_changed_at())
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "host_never_succeeds")
+            barren = ""
+        if barren:
+            print(f"[GÖZETİMSİZ] ilan atlandı: {barren}")
+            obs.event("unattended.host_skip", job_id=job_id, reason=barren)
+            self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", barren)
+            self.tracking_db.rest_for(job_id, hours=72)
+            return False
         self._resume_account_captchas()
         if self._nobody_watching():
             self._unattended_tab_hygiene()
@@ -1915,6 +1926,26 @@ class LocalFallbackProcessor:
             guard.job_finished(status, message, debug_path=self._last_capture_path, page_url=page_url)
             if self._nobody_watching():
                 self._unattended_session_check()
+
+    def _engine_changed_at(self) -> str:
+        """UTC time of the last commit touching the external engine (cached 10 min)."""
+        cached = getattr(self, "_engine_changed_cache", None)
+        if cached and time.time() - cached[0] < 600:
+            return cached[1]
+        import subprocess
+        from datetime import datetime, timezone
+        value = ""
+        try:
+            out = subprocess.run(
+                ["git", "log", "-1", "--format=%cI", "--", "app/external"],
+                cwd=str(Path(__file__).resolve().parents[2]), capture_output=True, text=True, timeout=10,
+            ).stdout.strip()
+            if out:
+                value = datetime.fromisoformat(out).astimezone(timezone.utc).replace(microsecond=0).isoformat()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "engine_changed_at")
+        self._engine_changed_cache = (time.time(), value)
+        return value
 
     def _extend_job_budget(self, seconds: float, *, reason: str) -> None:
         """A job the page agent is moving forward keeps its clock running longer.
