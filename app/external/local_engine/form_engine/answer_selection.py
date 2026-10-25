@@ -2052,4 +2052,52 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 "Zorunlu hukuki beyan doğru olarak işaretlenemez "
                 f"({claim.topic}, {claim.country or 'ülke yok'}): {selected_field.label[:120]}"
             )
+    answer = _price_in_fixed_currency(engine, selected_field, fields, str(answer))
     return AnswerDecision(selected_field, answer, chosen_meta, chosen_from_ai)
+
+
+def _price_in_fixed_currency(engine: FormEngine, field: DetectedField,
+                             fields: list[DetectedField], answer: str) -> str:
+    """A pay amount whose box sits beside a currency the site fixed is priced in it.
+
+    Keka (Ultahost, İstanbul) fixes "expectedSalary.currency" to a read-only
+    USD; the policy's 95000 (TRY) beside it read as 95,000 dollars a month.
+    The amount is converted with app/country_pay; unconvertible -> unchanged.
+    """
+    digits = re.sub(r"[^\d]", "", answer)
+    if not digits or len(digits) != len(re.sub(r"[\s.,]", "", answer)):
+        return answer
+    if not _PAY_QUESTION_RX.search(f"{field.label} {str(field.context_text or '')[:200]}"):
+        return answer
+    try:
+        from app.country_pay import annual_for, convert, country_of
+        local = str(annual_for(country_of(str(getattr(engine.job, "location", "") or "")))[1] or "").upper()
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "price_in_fixed_currency")
+        return answer
+    if not local:
+        return answer
+    beside = None
+    # The amount's OWN currency box precedes it: Keka puts Current Salary
+    # (TRY) and Expected Salary (USD) on one row, so the nearest box before
+    # this one, walking back, is the one that prices it.
+    ordered = list(fields or [])
+    try:
+        mine = next(i for i, other in enumerate(ordered) if other is field or other.key == field.key)
+    except StopIteration:
+        return answer
+    for other in reversed(ordered[max(0, mine - 3):mine]):
+        code = normalize_text(str(other.value or "")).strip().upper()
+        if not re.fullmatch(r"[A-Z]{3}", code) or code.lower() not in _CURRENCY_CODES:
+            continue
+        if abs(float(getattr(other, "top", 0.0) or 0.0) - float(getattr(field, "top", 0.0) or 0.0)) > 12:
+            continue
+        beside = code
+        break
+    if not beside or beside == local:
+        return answer
+    converted = convert(int(digits), local, beside)
+    if not converted:
+        return answer
+    print(f"      [PAY-CURRENCY] {str(field.label)[:40]}: {digits} {local} -> {converted} {beside} (site para birimi sabit)")
+    return str(converted)

@@ -682,6 +682,18 @@ def published_band(
         band_period = next(
             (k for k in ("hourly", "monthly", "annual") if match.group(k)), ""
         )
+        # THE PERIOD MAY CLOSE THE SENTENCE. Sezzle: "$12,500 - $20,800 USD
+        # based on location and experience level per month" -- read as a
+        # year, the floor 12,500 went into a YEARLY box (150,000 meant).
+        if not band_period:
+            tail = re.split(r"[.\n]", body[match.end():match.end() + 160], maxsplit=1)[0]
+            later = re.search(_PERIOD_RE, tail, re.I)
+            if later:
+                if later.groupdict().get("daily"):
+                    continue
+                band_period = next(
+                    (k for k in ("hourly", "monthly", "annual") if later.groupdict().get(k)), ""
+                )
         high_eur = high / rate
         if not band_period:
             if high_eur < 500:
