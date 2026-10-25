@@ -430,8 +430,17 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # account, which is why the two are no longer adjacent in any cascade:
         # a second copy of one model is a quota fallback, not a second opinion,
         # so something else is asked in between.
-        model="nvidia/nemotron-3-super-120b-a12b:free",
-        max_completion_tokens=1400,
+        # 2026-10-25: nemotron-3-super:free went 404 (withdrawn). Probed the
+        # :free list again: gemma-4-31b 1.3s, nemotron-3.5-super-vl 2.4s,
+        # north-mini 2.8s answered (flint: empty content on the real prompt,
+        # gemma: upstream 429). Each model is metered on its own bucket, so
+        # the rest are this key's spares.
+        model="nvidia/nemotron-3.5-super-vl:free",
+        fallback_models=(
+            "cohere/north-mini-code:free",
+            "google/gemma-4-31b-it:free",
+        ),
+        max_completion_tokens=2400,
         timeout_seconds=25.0,
         read_timeout=30.0,
     ),

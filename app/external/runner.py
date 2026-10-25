@@ -238,6 +238,7 @@ class ExternalRunner:
                 scanner.reattach(page, processor.process_job)
                 processor.search_location_provider = scanner.search_location
                 guard.resume_url_provider = lambda: scanner.search_template_url
+                self._end_of_results_hook = lambda: self._retry_pass(db, scanner)
                 print(f"[GÖZETİMSİZ] başladı; sınırlar: ilan {guard.s['job_budget_seconds']} sn, "
                       f"ilerlemesiz {guard.s['stall_seconds']} sn, alan {guard.s['field_budget_seconds']} sn, "
                       f"AI {guard.s['ai_calls_per_job']} çağrı/{guard.s['ai_seconds_per_job']} sn. Rapor: {run_dir}")
@@ -297,6 +298,61 @@ class ExternalRunner:
                 session.launched_by_us = False
                 session.close()
             db.close()
+
+    def _retry_pass(self, db, scanner) -> int:
+        """At the end of the results, run failed jobs the engine may now pass.
+
+        Bounded per pass (``external.retry_pass_jobs``) so new postings keep
+        coming first; each job is retried at most ``MAX_RETRIES`` times.
+        """
+        limit = int(self.external_cfg.get("retry_pass_jobs", 15) or 0)
+        handler = getattr(scanner, "local_handler", None)
+        if limit <= 0 or not callable(handler):
+            return 0
+        try:
+            rows = db.retry_candidates(code_since=self._engine_changed_at(), limit=limit)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "retry_pass.candidates")
+            return 0
+        if not rows:
+            return 0
+        print(f"\n[YENİDEN DENEME] {len(rows)} başarısız ilan yeniden deneniyor (motor değişti ya da hata geçiciydi).")
+        done = 0
+        for row in rows:
+            job_id = str(row["linkedin_job_id"])
+            print(f"[YENİDEN DENEME] {row['title']} — {row['company']} (önceki: {str(row['last_error'] or '')[:90]})")
+            obs.event("unattended.retry", job_id=job_id, previous=str(row["last_error"] or "")[:200])
+            db.mark_retry(job_id)
+            try:
+                handler(job_id)
+            except KeyboardInterrupt:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the stop exceptions pass through
+                if type(exc).__name__ == "UnattendedStop":
+                    raise
+                obs.error("unattended.retry_error", exc=exc, job_id=job_id)
+            finally:
+                # Not run after all (already tried this run, ATS resting):
+                # the old verdict stands, not a pending row the scanner reruns.
+                fresh = db.get_job(job_id)
+                if fresh is not None and str(fresh["status"] or "") == "LOCAL_PENDING":
+                    db.set_status(job_id, str(row["status"]), str(row["last_error"] or ""))
+            done += 1
+        return done
+
+    def _engine_changed_at(self) -> str:
+        """UTC time of the last commit that touched the external engine."""
+        import subprocess
+        from datetime import datetime, timezone
+        try:
+            out = subprocess.run(
+                ["git", "log", "-1", "--format=%cI", "--", "app/external"],
+                cwd=str(self.project_root), capture_output=True, text=True, timeout=10,
+            ).stdout.strip()
+            return datetime.fromisoformat(out).astimezone(timezone.utc).replace(microsecond=0).isoformat() if out else ""
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "retry_pass.git")
+            return ""
 
     @staticmethod
     def _wait_for_network(limit_seconds: int = 900) -> bool:
@@ -372,6 +428,8 @@ class ExternalRunner:
             # A NEW SEARCH IS NOT A WAIT. The rotation hands over the next
             # role's results at once; only the same search waits for new posts.
             if callable(prefer) and prefer(): wait=5
+            retry=getattr(self,"_end_of_results_hook",None)
+            if callable(retry) and retry(): wait=5
             self._wait(scanner,wait); scanner.reset_to_first_results_page()
 
     def _process_shortlist_page(self,bridge,db):

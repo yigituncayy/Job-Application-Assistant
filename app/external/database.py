@@ -153,6 +153,8 @@ class ExternalDatabase:
         columns = {str(r[1]) for r in self.conn.execute("PRAGMA table_info(external_jobs)")}
         if "retry_after" not in columns:
             self.conn.execute("ALTER TABLE external_jobs ADD COLUMN retry_after TEXT")
+        if "retry_count" not in columns:
+            self.conn.execute("ALTER TABLE external_jobs ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0")
         self.conn.commit()
 
     def upsert_job(self, job: ExternalJob, *, status: str | None = None) -> None:
@@ -234,6 +236,59 @@ class ExternalDatabase:
         from datetime import timedelta
         until = (datetime.now(timezone.utc) + timedelta(hours=hours)).replace(microsecond=0).isoformat()
         self.conn.execute("UPDATE external_jobs SET retry_after=? WHERE linkedin_job_id=?", (until, linkedin_job_id))
+        self.conn.commit()
+
+    # A FAILURE THE ENGINE CAN OUTGROW IS TRIED AGAIN (2026-10-25). Of 2295
+    # jobs since 10-16 only 143 ever ran twice: a job failed once on a bug
+    # fixed the next day stayed failed for good. A retry is owed when the
+    # engine changed after the failure (``code_since``) or the failure was of
+    # the moment (its rest is over); the verdicts of the site itself (closed
+    # to the location, other language, e-mail only, a wrong password) are not.
+    RETRYABLE_FAILURE = re.compile(
+        r"semantic_field_unknown|AI analizi|action_not_found|application_entry_not_found"
+        r"|application_questions_remaining|field_unrecoverable|hard_required_fields_remaining"
+        r"|form_agent_manual_required|account_create_action_not_found|account_registration_validation"
+        r"|account_registration_required_fields|false_legal_claim|ilerleme yok|üçüncü kez"
+        r"|bütçesini aştı|yanıt vermiyor|TIMEOUT|HUNG|net::ERR|tab/browser was closed"
+        r"|doğrulanamadı|sayfayı değiştirmiyor|hesap kapısı aynı sayfada",
+        re.I,
+    )
+    MAX_RETRIES = 2
+
+    def retry_candidates(self, *, code_since: str = "", limit: int = 20, max_age_days: int = 21) -> list[sqlite3.Row]:
+        """Failed jobs worth one more run, newest first."""
+        from datetime import timedelta
+        now = utc_now()
+        oldest = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).replace(microsecond=0).isoformat()
+        rows = self.conn.execute(
+            "SELECT * FROM external_jobs WHERE status IN ('LOCAL_MANUAL_REQUIRED','LOCAL_FAILED','LOCAL_TIMEOUT','LOCAL_SKIPPED')"
+            " AND COALESCE(retry_count,0) < ? AND discovered_at >= ?"
+            " AND COALESCE(final_url, external_url, '') <> ''"
+            " ORDER BY discovered_at DESC",
+            (self.MAX_RETRIES, oldest),
+        ).fetchall()
+        picked: list[sqlite3.Row] = []
+        for row in rows:
+            error = str(row["last_error"] or "")
+            if not self.RETRYABLE_FAILURE.search(error):
+                continue
+            rest = str(row["retry_after"] or "")
+            fixed_since = bool(code_since) and str(row["updated_at"] or "") < code_since
+            if rest > now and not fixed_since:
+                continue
+            if self.submitted_elsewhere(str(row["linkedin_job_id"])):
+                continue
+            picked.append(row)
+            if len(picked) >= limit:
+                break
+        return picked
+
+    def mark_retry(self, linkedin_job_id: str) -> None:
+        self.conn.execute(
+            "UPDATE external_jobs SET status='LOCAL_PENDING', retry_after=NULL,"
+            " retry_count=COALESCE(retry_count,0)+1, updated_at=? WHERE linkedin_job_id=?",
+            (utc_now(), linkedin_job_id),
+        )
         self.conn.commit()
 
     def set_status(self, linkedin_job_id: str, status: str, error: str | None = None) -> None:
