@@ -468,7 +468,15 @@ class AccountFlowManager:
         return any(marker in text for marker in (
             "sign in", "log in", "login", "already have an account",
             "already a registered user", "anmelden",
+            # The password step of a two-step sign-in names neither: Amazon's
+            # "Enter your password / Forgot Password / Continue".
+            "enter your password", "forgot password", "forgot your password",
         ))
+
+    #: The button of a password STEP when it has no sign-in word (Amazon:
+    #: "Continue"). Only taken on a page with one password box and no
+    #: registration form.
+    PASSWORD_STEP_SUBMIT = (r"^continue$", r"^next$", r"^weiter$", r"^submit$", r"^devam$", r"^verify$")
 
     def _page_is_auth_wall(self) -> bool:
         """Ask the shared owner of the rule what this surface is.
@@ -1672,6 +1680,11 @@ class AccountFlowManager:
         named = [piece for piece in parts if not re.fullmatch(generic, piece)]
         brand = re.sub(rf"^{generic}[-_]?", "", named[0]) if named else ""
         extra = [brand] if len(brand) >= 3 and brand not in parts[:1] else []
+        # The registrable name itself: Amazon's identity host
+        # (atozpublic.idprism-auth.amazon.com) mails from amazon.jobs.
+        labels = host.split(".")
+        if len(labels) >= 2 and len(labels[-2]) >= 4 and labels[-2] not in extra:
+            extra.append(labels[-2])
         return [s for s in [host, ".".join(host.split(".")[-2:])] + parts[:1] + extra if s]
 
     def _clear_verification_step(
@@ -2490,11 +2503,16 @@ class AccountFlowManager:
         # The password step can arrive late (emagine's Angular step: ~4 s);
         # read too early, an existing account was taken for none and Sign up
         # answered "An account with this email already exists".
-        for _ in range(12):
-            if self._login_form_visible() or self._registration_form_visible():
-                break
-            if self._auth_failed():
-                break
+        # ...or on ANOTHER host: passport.amazon.jobs hands the e-mail to
+        # its identity service, which loads the password step ~3-6 s later.
+        for _ in range(30):
+            try:
+                if self._login_form_visible() or self._registration_form_visible():
+                    break
+                if self._auth_failed():
+                    break
+            except Exception as _obs_exc:  # noqa: BLE001 - mid-navigation
+                obs.swallowed(_obs_exc, "_continue_with_email.wait")
             self.page.wait_for_timeout(500)
         if self._login_form_visible():
             return self._login_with_stored(credentials)
@@ -2524,7 +2542,10 @@ class AccountFlowManager:
         self._fill_first(self.EMAIL_INPUTS, email)
         self._fill_first((self.ACCOUNT_PASSWORD_INPUT,), password)
         login = find_clickable(self.page, self.LOGIN_PATTERNS)
+        if login is None and not self._registration_form_visible():
+            login = find_clickable(self.page, self.PASSWORD_STEP_SUBMIT, prefer_bottom=True)
         password_box = None
+        submitted_at = time.time()
         if login is None:
             # A WORDLESS ARROW IS THE SIGN-IN TOO. Employment Hero's password
             # step submits with an icon button inside the box ("->"); no label
@@ -2576,6 +2597,21 @@ class AccountFlowManager:
                 self.page.wait_for_timeout(500)
                 if self._login_form_visible() or self._auth_failed():
                     break
+        # A MAILED CODE AFTER THE PASSWORD IS PART OF SIGNING IN (Amazon A to
+        # Z: password, then "Enter the code we sent to your e-mail").
+        for _ in range(8):
+            if self._verification_step_visible():
+                print("      -> giriş e-posta koduyla doğrulanıyor; kod gelen kutusundan okunuyor")
+                if self._clear_verification_step(submitted_at, timeout_seconds=120.0):
+                    try:
+                        self.page.wait_for_load_state("domcontentloaded", timeout=10_000)
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_login_with_stored.code_settle")
+                    self.page.wait_for_timeout(1500)
+                break
+            if str(self.page.url or "") != before_url and not self._login_form_visible():
+                break
+            self.page.wait_for_timeout(500)
         post = self._text()
         if self._auth_failed(post):
             print("      -> kayıtlı parola bu sitede geçmedi; hesap oluşturmaya geçiliyor")
