@@ -179,6 +179,11 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     if re.search(r"[?&]result=duplicate(?:&|$)", str(adapter.page.url or ""), re.I):
         from ...exceptions import ManualCheckpoint
         raise ManualCheckpoint("başvuru zaten var (result=duplicate)", code="already_applied", recoverable=False)
+    # ...or that the applicant reached its cap of open applications
+    # (result=application_limit_reach): no form exists until it lifts.
+    if re.search(r"[?&]result=application_limit", str(adapter.page.url or ""), re.I):
+        from ...exceptions import ManualCheckpoint
+        raise ManualCheckpoint("site başvuru sınırına ulaşıldı (application_limit_reach)", code="application_limit", recoverable=False)
     # Adapter hook: a step may open on a screen only that ATS knows how
     # to get past (Workday's three-door apply screen, for one).
     try:
