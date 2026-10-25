@@ -874,6 +874,10 @@ class AccountFlowManager:
             return "phone"
         if any(token in text for token in ("country", "region", "residence", "land", "pays", "paese")):
             return "country"
+        # A salutation list (Queensland SmartJob: "Title" Mr/Mrs/Ms/Mx; its
+        # required Name block failed validation with the list left empty).
+        if kind == "select" and re.search(r"^\s*(?:title|salutation|anrede|civilit[eé]|aanhef|tratamiento)", text):
+            return "salutation"
         return ""
 
     def _registration_control_inventory(self) -> list[dict]:
@@ -1032,6 +1036,7 @@ class AccountFlowManager:
             "address_line2": str(personal.get("address_line2") or ""),
             "postal_code": str(personal.get("postal_code") or ""),
             "contact_method": "Email",
+            "salutation": str(personal.get("title") or ""),
         }
 
         changed = 0
@@ -1077,9 +1082,15 @@ class AccountFlowManager:
                 try:
                     if loc.evaluate("el => el.tagName === 'SELECT'"):
                         offered = loc.locator("option").all_text_contents()
-                        choice = next((text for text in offered if normalize_text(text) in {"email", "e mail", "email only", "e mail only"}), None)
-                        if target_value != "Email" or not choice:
-                            continue
+                        if key == "salutation":
+                            want = normalize_text(target_value).strip(" .")
+                            choice = next((text for text in offered if normalize_text(text).strip(" .") == want), None)
+                            if not choice:
+                                continue
+                        else:
+                            choice = next((text for text in offered if normalize_text(text) in {"email", "e mail", "email only", "e mail only"}), None)
+                            if target_value != "Email" or not choice:
+                                continue
                         loc.select_option(label=choice, timeout=1_500)
                     else:
                         loc.fill(target_value, timeout=1_500)
