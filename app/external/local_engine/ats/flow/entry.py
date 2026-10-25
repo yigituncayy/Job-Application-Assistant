@@ -468,7 +468,10 @@ def require_entry(run: Any) -> PhaseResult:
     # refusals are usually the answer: a page whose every apply-shaped control
     # is a third-party login has no entry we are willing to take.
     # A notice dialog over the form (BEKO's policy text) hides every field.
-    from .action import _close_notice_modal
+    from .action import _close_notice_modal, success_modal_result
+    succeeded = success_modal_result(adapter)
+    if succeeded is not None:
+        return succeeded
     if _close_notice_modal(adapter):
         return restart("açık bilgi penceresi kapatıldı")
     # Apply went to Google's account chooser (Google Careers, Primetag).

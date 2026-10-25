@@ -22,6 +22,7 @@ healthy form never reaches step 4 at all.
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -198,6 +199,9 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             # in the consent label opened the policy dialog; the open modal
             # hid Save and the run stopped. A dialog with nothing to fill is
             # read and closed ("I have read the policy" / OK / Close), once.
+            succeeded = success_modal_result(adapter)
+            if succeeded is not None:
+                return succeeded
             if _close_notice_modal(adapter):
                 return restart("açık bilgi penceresi kapatıldı")
             # NOTHING TO PRESS AND A BARE "ACCESS DENIED" IS A WALL, not a
@@ -385,9 +389,51 @@ _NOTICE_MODAL_JS = r"""() => {
 }"""
 
 
+#: A dialog that SAYS the application went is the result, never a notice.
+_SUCCESS_MODAL_RX = re.compile(
+    r"successfully submitted|submitted successfully|thank(?:s| you) for (?:applying|your application|your interest and application)"
+    r"|application (?:has been |was )?(?:successfully )?(?:received|submitted|sent)|we(?: have|'ve) received your application"
+    r"|başvurunuz (?:başarıyla )?(?:alındı|iletildi|gönderildi)|bewerbung (?:ist eingegangen|wurde (?:erfolgreich )?(?:gesendet|übermittelt|versendet))"
+    r"|vielen dank für ihre bewerbung|candidature (?:a (?:bien )?été )?(?:envoyée|reçue|transmise)|merci pour votre candidature"
+    r"|solicitud (?:ha sido )?(?:enviada|recibida)|candidatura (?:inviata|ricevuta|enviada)",
+    re.I,
+)
+
+
+def success_modal_result(adapter: Any) -> Any:
+    """SUBMITTED when the open dialog announces the application went, else None.
+
+    Deel (Syone): "Thanks for applying! Your application was successfully
+    submitted" was closed with OK as a mere notice; the site then moved to a
+    DIFFERENT posting and the run applied to that one too (2026-10-26).
+    """
+    try:
+        text = str(adapter.page.evaluate(
+            "() => { const s = window.__EAA && window.__EAA.surface ? window.__EAA.surface() : null;"
+            " return s ? String(s.innerText || '').slice(0, 2000) : ''; }"
+        ) or "")
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "action.success_modal_result")
+        return None
+    if not text or not _SUCCESS_MODAL_RX.search(text):
+        return None
+    from ...models import SubmissionResult
+    obs.event("apply.success_modal", text=text[:200])
+    print(f"[SUBMIT-VERIFY] başarı penceresi: {' '.join(text.split())[:120]}")
+    return SubmissionResult(
+        "SUBMITTED",
+        "Başarı penceresi doğrulandı.",
+        confirmation=" ".join(text.split())[:300],
+        metadata={"success_reasons": ["success_modal"]},
+    )
+
+
 def _close_notice_modal(adapter: Any) -> bool:
     """Close a dialog that only shows text; once per page."""
     page = adapter.page
+    # Never close the dialog that says the application went (see above).
+    if success_modal_result(adapter) is not None:
+        return False
     url = str(getattr(page, "url", "") or "")
     seen = getattr(adapter, "_notice_modal_closed", None)
     if not isinstance(seen, set):
