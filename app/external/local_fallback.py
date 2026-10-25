@@ -3434,6 +3434,13 @@ class LocalFallbackProcessor:
                     checkpoint_code = str(getattr(exc, "code", "manual_required") or "manual_required")
                     if self.unattended is not None:
                         self.unattended.note_checkpoint(checkpoint_code, str(exc))
+                    if checkpoint_code == "application_limit":
+                        # Not the form's verdict: the job is offered again
+                        # once the site's cap has had time to lift.
+                        self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"site: {exc}")
+                        self.tracking_db.rest_for(job_id, hours=48)
+                        print("      ! Site başvuru sınırına ulaşıldığını söylüyor; ilan 48 saat sonra yeniden denenecek.")
+                        return False
                     if checkpoint_code == "already_applied":
                         self.tracking_db.set_status(job_id, "ALREADY_APPLIED", f"site: {exc}")
                         obs.event("job.already_applied", url=str(page.url)[:200], stage="step")
