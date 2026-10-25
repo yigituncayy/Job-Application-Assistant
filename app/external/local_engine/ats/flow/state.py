@@ -41,6 +41,13 @@ _AUTH_URL_RX = re.compile(
 )
 
 
+#: A HOST that is the sign-in service itself (passport.amazon.jobs,
+#: login.<x>, auth.<x>): its e-mail step has its own "Continue".
+_AUTH_HOST_RX = re.compile(
+    r"^(?:https?://)?(?:passport|login|signin|auth|sso|identity|account|accounts)\.", re.I,
+)
+
+
 def is_account_wall(census: dict[str, Any], url: str, mixed_surface: bool) -> bool:
     """Is this surface an account wall rather than an application?
 
@@ -56,8 +63,9 @@ def is_account_wall(census: dict[str, Any], url: str, mixed_surface: bool) -> bo
         return True
     if census.get("auth_only"):
         return True
+    auth_address = bool(_AUTH_URL_RX.search(str(url or "")) or _AUTH_HOST_RX.search(str(url or "")))
     authentication_surface = (
-        bool(_AUTH_URL_RX.search(str(url or "")))
+        auth_address
         or int(census.get("sso_actions") or 0) > 0
         or passwords > 0
     )
@@ -71,7 +79,9 @@ def is_account_wall(census: dict[str, Any], url: str, mixed_surface: bool) -> bo
     no_application_here = (
         int(census.get("file_count") or 0) == 0
         and int(census.get("field_count") or 0) <= 3
-        and int(census.get("transition_actions") or 0) == 0
+        # The sign-in address's own e-mail step carries one "Continue"
+        # (Amazon passport: 29 AWS jobs read as "no apply button", 2026-10-25).
+        and int(census.get("transition_actions") or 0) <= (1 if auth_address else 0)
     )
     return authentication_surface and account_words and no_application_here
 
@@ -123,7 +133,7 @@ class PageState:
 
     @property
     def auth_url(self) -> bool:
-        """Does the address itself say this is the authentication surface?"""
+        return bool(_AUTH_URL_RX.search(str(self.url or "")) or _AUTH_HOST_RX.search(str(self.url or "")))
         return bool(_AUTH_URL_RX.search(str(self.url or "")))
 
     @property

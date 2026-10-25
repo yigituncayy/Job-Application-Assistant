@@ -928,6 +928,19 @@ SESSION_EXIT_WORDS: tuple[str, ...] = (
     # Turkish
     "çıkış", "cikis", "çıkış yap", "cikis yap", "oturumu kapat",
     "oturumu sonlandır", "oturumu sonlandir", "hesaptan çık", "hesaptan cik",
+    # UNDOING AN APPLICATION IS NEVER A WAY FORWARD (2026-10-25): Dayforce's
+    # footer link "Delete application" was taken for Next three times on BAI
+    # Communications; only the missing confirmation number stopped it.
+    "delete application", "delete my application", "delete your application",
+    "withdraw application", "withdraw my application", "withdraw your application",
+    "withdraw", "cancel application", "cancel my application",
+    "delete account", "delete my account", "delete profile", "delete my profile",
+    "bewerbung zurückziehen", "bewerbung zuruckziehen", "bewerbung löschen",
+    "bewerbung loschen", "konto löschen", "konto loschen",
+    "retirer ma candidature", "supprimer ma candidature", "supprimer mon compte",
+    "ritira candidatura", "elimina candidatura", "retirar candidatura",
+    "eliminar candidatura", "sollicitatie intrekken", "wycofaj aplikację",
+    "başvuruyu geri çek", "basvuruyu geri cek", "başvuruyu sil", "basvuruyu sil",
 )
 
 

@@ -769,7 +769,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         option_words = set(normalize_text(" ".join(str(o) for o in field.options)).split())
         label_words = normalize_text(str(field.label or "")).split()
         filler = {"select", "an", "a", "option", "choose", "please", "one", "pick"}
-        if label_words and all(w in option_words or w in filler for w in label_words):
+        # The label must hold at least two WHOLE options: "Degree" over
+        # "Bachelor's degree" rows, or "Gender" over "Gender diverse", is a
+        # question whose word the options repeat (2026-10-25: 8 jobs stopped).
+        label_n = f" {' '.join(label_words)} "
+        whole = [o for o in field.options
+                 if normalize_text(str(o)).strip() and f" {normalize_text(str(o)).strip()} " in label_n]
+        if len(whole) >= 2 and all(w in option_words or w in filler for w in label_words):
             if not field.required:
                 _skip(ignored_optional, field, "etiketsiz secim (yalniz secenekler)")
                 engine._mark_deliberate_blank(field)
