@@ -5,6 +5,7 @@ firewall, required-field checkpoint and optional-field deferral semantics.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
 from .... import obs
@@ -67,6 +68,24 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                 live_options = list(((refreshed or field).options) or [])
                 off_list = bool(live_options) and find_option(str(answer), live_options) is None
                 answer_rejected = bool(site_error) or off_list
+                # A FAILED PICK MUST NOT LEAVE ANOTHER ROW CHOSEN. Revolut's
+                # "How did you hear about our job posting?" was empty, the
+                # write of "Social media ... (LinkedIn ...)" failed, and the
+                # list was left on its first row, "I have friends/family who
+                # work at Revolut" -- a claim that would have been sent.
+                left_on = str((refreshed.value if refreshed else "") or "").strip()
+                if (
+                    field.kind in {"select", "combobox", "radio"}
+                    and not str(field.value or "").strip()
+                    and left_on
+                    and normalize_text(left_on) != normalize_text(str(answer))
+                    and not re.search(r"(?i)^\s*(?:select|choose|please|seçiniz|--)", left_on)
+                ):
+                    raise ManualCheckpoint(
+                        f"Liste yazımı başarısız oldu ve başka bir satırda kaldı: {field.label[:80]} = {left_on[:80]} "
+                        f"(istenen: {str(answer)[:80]})",
+                        code="choice_left_on_wrong_row", recoverable=False,
+                    )
                 if error_text and not answer_rejected:
                     print(
                         f"      [FORM-AGENT-REPAIR] {field.label[:80]}: yazım tutmadı, "
@@ -165,6 +184,8 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                                     except Exception as _obs_exc:
                                         obs.swallowed(_obs_exc, "fill_visible_form")
                                 validation_retry = True
+            except ManualCheckpoint:
+                raise
             except Exception as retry_exc:  # noqa: BLE001
                 print(f"      [FORM-AGENT-REPAIR] retry failed: {type(retry_exc).__name__}: {retry_exc}")
         if not validation_retry:
