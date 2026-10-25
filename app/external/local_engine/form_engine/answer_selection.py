@@ -1325,11 +1325,15 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     # Address list for "Kadikoy, Istanbul, Türkiye" held "Istanbul,
                     # Turkey" and "Istanbul Airport, ..."; the row that IS the
                     # applicant's city (city first, then only its country) answers.
-                    city = normalize_text(str(dict((engine.profile_data or {}).get("personal") or {}).get("city") or ""))
-                    if city:
-                        for row in (field.options or []):
+                    personal = dict((engine.profile_data or {}).get("personal") or {})
+                    places = {normalize_text(str(personal.get(k) or "")).strip() for k in ("district", "city")} - {""}
+                    if places:
+                        # The page's own current choice first: "Kadikoy, Turkey"
+                        # already selected is the applicant's district.
+                        rows = [str(field.value)] + [str(r) for r in (field.options or [])] if field.value else list(field.options or [])
+                        for row in rows:
                             parts = [normalize_text(p).strip() for p in str(row).split(",")]
-                            if parts and parts[0] == city and len(parts) <= 3:
+                            if parts and parts[0] in places and len(parts) <= 3:
                                 visible_profile_choice = str(row)
                                 print(f"      [PROFILE-FIRST] {field.label[:60]}: adres listesinde şehir satırı seçildi: {row}")
                                 break
