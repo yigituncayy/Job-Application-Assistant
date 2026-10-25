@@ -1452,6 +1452,18 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             engine._mark_deliberate_blank(field)
             print(f"      [FORM-AGENT] optional sensitive field left blank: {field.label[:100]}")
             return None
+        # A section that calls itself optional makes its sensitive boxes
+        # optional, whatever their own markup says: Adbri (Humanforce) put the
+        # Date of Birth "Day" box under "Diversity and Inclusion (Optional) --
+        # you are not obligated to fill this out", and the job stopped on it.
+        if policy_action_name == "manual_required" and re.search(
+            r"\(optional\)|not obligated|not required to (?:fill|answer|complete)|you may skip|optional section",
+            str(getattr(field, "context_text", "") or ""), re.I,
+        ):
+            _skip(ignored_optional, field, "politika manual_required (bölüm opsiyonel)")
+            engine._mark_deliberate_blank(field)
+            print(f"      [FORM-AGENT] optional-section sensitive field left blank: {field.label[:100]}")
+            return None
         if policy_action_name == "manual_required":
             raise ManualCheckpoint(
                 f"Hassas/kimliksel alan güvenli biçimde otomatik cevaplanamaz: {field.label}",
