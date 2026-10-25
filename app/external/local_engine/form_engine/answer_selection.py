@@ -1317,6 +1317,22 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                             f"Adres listesi yalnız ABD/Kanada kabul ediyor: {field.label[:60]} = {profile_answer}",
                             phrase="residence list", kind="explicit",
                         )
+                if visible_profile_choice is None and protected_semantic in {
+                    "street_address", "address", "location", "city", "current_location",
+                } or (visible_profile_choice is None and re.search(
+                        r"\b(?:address|adres|location|konum|residence)\b", normalize_text(str(field.label or "")))):
+                    # AN ADDRESS SEARCH OFFERS PLACES, NOT THE STREET. team.blue's
+                    # Address list for "Kadikoy, Istanbul, Türkiye" held "Istanbul,
+                    # Turkey" and "Istanbul Airport, ..."; the row that IS the
+                    # applicant's city (city first, then only its country) answers.
+                    city = normalize_text(str(dict((engine.profile_data or {}).get("personal") or {}).get("city") or ""))
+                    if city:
+                        for row in (field.options or []):
+                            parts = [normalize_text(p).strip() for p in str(row).split(",")]
+                            if parts and parts[0] == city and len(parts) <= 3:
+                                visible_profile_choice = str(row)
+                                print(f"      [PROFILE-FIRST] {field.label[:60]}: adres listesinde şehir satırı seçildi: {row}")
+                                break
                 if visible_profile_choice is None:
                     if field.required:
                         raise ManualCheckpoint(
