@@ -188,10 +188,14 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "start_date": _words(
             "start", "from", "von", "beginn", "begin", "anfang", "startdatum", "van",
             "desde", "inicio", "debut", "baslangic", "since", "seit",
+            # Keka / Indian ATS: "Date of Joining" is the row's start (it got
+            # the availability date "October 2026" as a question).
+            "joining", "date of joining", "joined", "hire date", "date hired", "giris",
         ),
         "end_date": _words(
             "end", "to", "bis", "ende", "enddatum", "tot", "hasta", "fin", "bitis",
             "until", "graduation", "abschlussdatum", "ate", "termino", "fine",
+            "relieving", "date of relieving", "leaving", "date of leaving", "cikis",
         ),
         "is_current": _words(
             "current", "currently", "present", "aktuell", "derzeit", "huidig", "actual",

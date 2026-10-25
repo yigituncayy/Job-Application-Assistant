@@ -315,6 +315,11 @@ def _option_claim(engine: FormEngine, option: str) -> tuple[Any, bool | None]:
 
 #: A question about what the applicant wants to be paid, in any of the words
 #: the forms use for it.
+#: ISO codes a pay box's currency control shows as its placeholder/label.
+_CURRENCY_CODES = frozenset(
+    "usd eur gbp try inr aud cad chf pln sek nok dkk czk huf ron aed sgd nzd jpy cny zar brl mxn".split()
+)
+
 _PAY_QUESTION_RX = re.compile(
     r"salary|compensation|\bpay\b|\bwage|rate of pay|pay rate|hourly rate"
     r"|remuneration|gehalt|verguetung|vergutung|loon|salaire|stipendio|sueldo"
@@ -587,6 +592,15 @@ def _profile_checklist(engine: FormEngine, field: DetectedField) -> tuple[str, s
         return None
     if not _CHECKLIST_QUESTION_RX.search(str(field.label or "")):
         return None
+    # A SKILL LIST TAKES EVERY ROW (owner, 2026-10-25: "bunlar da full"):
+    # the skill-checklist policy claims them all; picking only the rows the
+    # record names left Ultahost's virtualization list at "Proxmox".
+    try:
+        from ..ai.skill_checklist import skill_checklist_value
+        if skill_checklist_value(str(field.label or ""), list(field.options or []), field.kind):
+            return None
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "profile_checklist.skill_list")
     # LANGUAGES ARE NOT A SKILLS LIST. bridge351 "What languages do you
     # speak?" ticked Portuguese/French/Dutch/Spanish: the whole profile names
     # languages in other roles (job locales, preferences). Language lists have
@@ -784,6 +798,45 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 f"Sorusu okunamayan zorunlu seçim: {field.label}",
                 code="unlabeled_choice", recoverable=False,
             )
+
+    # THE CURRENCY BOX BESIDE A PAY AMOUNT IS THE AMOUNT'S CURRENCY. Keka
+    # (Ultahost, İstanbul) left "expectedSalary.currency" empty under 95,000
+    # -- its placeholder "USD" is the default -- and the current salary was
+    # labelled USD. The amount is priced in the job country's money
+    # (app/country_pay), so its box says that currency.
+    label_n = normalize_text(str(field.label or "")).strip()
+    shows_code = field.kind in {"select", "combobox"} and (
+        normalize_text(str(field.value or "")).strip() in _CURRENCY_CODES
+        or (len(field.options) >= 3 and sum(
+            1 for o in field.options if normalize_text(str(o)).strip()[:3] in _CURRENCY_CODES) >= len(field.options) // 2)
+    )
+    if (label_n in _CURRENCY_CODES or shows_code
+            or re.search(r"\b(?:currency|para birimi|wahrung|devise|moneda|valuta)\b", label_n)) \
+            and _PAY_QUESTION_RX.search(f"{field.label} {str(field.context_text or '')[:300]}") \
+            and field.kind in {"text", "select", "combobox", ""}:
+        try:
+            from app.country_pay import annual_for, country_of
+            local = str(annual_for(country_of(str(getattr(engine.job, "location", "") or "")))[1] or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "choose_answer.currency_box")
+            local = ""
+        if local:
+            row = local
+            if field.options:
+                row = next((str(o) for o in field.options
+                            if re.search(rf"\b{local}\b", str(o), re.I)), "")
+            if row and normalize_text(str(field.value or "")) != normalize_text(row):
+                print(f"      [PAY-CURRENCY] {str(field.label)[:40]}: {row}")
+                return AnswerDecision(field, row, {"source": "PAY_POLICY", "intent": "SALARY_CURRENCY"}, False)
+
+    # A PAY PERIOD BOX IS NOT THE AMOUNT. Keka's "Monthly" beside the salary
+    # (expectedSalary.salaryPeriod) was offered 95000 twice.
+    if label_n in {"monthly", "yearly", "annually", "annual", "per month", "per year", "per annum",
+                   "hourly", "weekly", "aylik", "yillik", "monatlich", "jahrlich"} \
+            and _PAY_QUESTION_RX.search(str(field.context_text or "")[:300]) and not field.options:
+        _skip(ignored_optional, field, "maaş dönemi kutusu (tutar değil)")
+        engine._mark_deliberate_blank(field)
+        return None
 
     # AN UPLOAD INSTRUCTION IS NOT A QUESTION. Eye-Able's required text box
     # "Abschlusszeugnis bitte unter 'Andere' hochladen" was answered by a

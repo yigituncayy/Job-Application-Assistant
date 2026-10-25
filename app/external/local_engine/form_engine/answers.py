@@ -159,6 +159,23 @@ class AnswerSelectionMixin(FormEngineConstants):
     def _should_correct_prefilled_uncached(self, field: DetectedField) -> bool:
         if not field.answered or field.kind in {"file", "password", "checkbox_group"}:
             return False
+        # A PAY CURRENCY THE SITE DEFAULTED (Keka: "Current Salary" USD on an
+        # İstanbul role; the expected salary's currency mirrors it, so 95,000
+        # went out as dollars) is re-answered in the job country's money.
+        if field.kind in {"select", "combobox"}:
+            shown = normalize_text(str(field.value or "")).strip()
+            if re.fullmatch(r"[a-z]{3}", shown) and re.search(
+                r"salary|compensation|\bpay\b|gehalt|maas|ucret|wage",
+                normalize_text(f"{field.label} {str(field.context_text or '')[:200]}"),
+            ):
+                try:
+                    from app.country_pay import annual_for, country_of
+                    local = str(annual_for(country_of(str(getattr(self.job, "location", "") or "")))[1] or "").casefold()
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "prefill.pay_currency")
+                    local = ""
+                if local and shown != local:
+                    return True
         # THE NAME IS WRITTEN AS THE PROFILE SPELLS IT. A CV parser fills
         # "Yiğit" (or "YIGIT", or "Yigit Tuncay" in First name); normalised it
         # equals "Yigit", so the box counted as answered and was never
