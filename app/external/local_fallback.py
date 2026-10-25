@@ -330,6 +330,10 @@ class LocalFallbackProcessor:
         r"|\b(?:offre|poste|annonce)\s+n\s+est\s+plus\s+(?:disponible|ouverte?|active|en\s+ligne)\b"
         r"|\b(?:oferta|vacante)\s+ya\s+no\s+esta\s+disponible\b"
         r"|\b(?:posizione|offerta)\s+non\s+e\s+piu\s+disponibile\b"
+        # Workday's closed requisition: "The page you are looking for doesn't
+        # exist." (Unisys) -- read as an account wall, it ended LOOP.
+        r"|\bpage\s+you\s+are\s+looking\s+for\s+(?:doesn\s?t|does\s+not|no\s+longer)\s+exists?\b"
+        r"|\b(?:job|posting|requisition|position)\s+(?:doesn\s?t|does\s+not|no\s+longer)\s+exists?\b"
     )
 
     @classmethod
