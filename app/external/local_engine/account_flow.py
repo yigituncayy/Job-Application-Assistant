@@ -770,8 +770,16 @@ class AccountFlowManager:
                     continue
                 before_url = str(self.page.url or "")
                 safe_click(node, timeout=4_000)
-                self.page.wait_for_timeout(250)
-                accept = find_clickable(self.page, self.ACCEPT_PATTERNS, prefer_bottom=True)
+                # The SuccessFactors statement dialog draws ~1 s later; read at
+                # 250 ms its Accept did not exist and the dialog stayed over the
+                # CAPTCHA (TfNSW, Bendigo: "CAPTCHA pending" the person could
+                # not even see).
+                accept = None
+                for _ in range(16):
+                    self.page.wait_for_timeout(250)
+                    accept = find_clickable(self.page, self.ACCEPT_PATTERNS, prefer_bottom=True)
+                    if accept is not None:
+                        break
                 if accept is not None:
                     safe_click(accept, timeout=4_000)
                     self.page.wait_for_timeout(200)
