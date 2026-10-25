@@ -3434,6 +3434,11 @@ class LocalFallbackProcessor:
                     checkpoint_code = str(getattr(exc, "code", "manual_required") or "manual_required")
                     if self.unattended is not None:
                         self.unattended.note_checkpoint(checkpoint_code, str(exc))
+                    if checkpoint_code == "already_applied":
+                        self.tracking_db.set_status(job_id, "ALREADY_APPLIED", f"site: {exc}")
+                        obs.event("job.already_applied", url=str(page.url)[:200], stage="step")
+                        print("      ! Site bu ilana zaten başvurulmuş diyor; ilan geçiliyor.")
+                        return False
 
                     # The pause key was pressed somewhere inside that adapter run
                     # and the operator worked on the page before releasing it.
@@ -3490,7 +3495,7 @@ class LocalFallbackProcessor:
                     # recruiting@enginsoft.com"; the run looked for an Apply
                     # button three times. The job is recorded with its address
                     # and left at once.
-                    if checkpoint_code in {"application_entry_not_found", "account_create_action_not_found", "action_not_found"}:
+                    if checkpoint_code in {"application_entry_not_found", "account_create_action_not_found", "action_not_found", "action_loop"}:
                         try:
                             mail_apply = page.evaluate(r"""() => {
                               const t = (document.body && document.body.innerText || '').slice(0, 30000);
@@ -3557,7 +3562,9 @@ class LocalFallbackProcessor:
                               // several ids, and the second one looked for a Submit that was gone.
                               const pageSaid = (document.body && document.body.innerText || '').slice(0, 8000);
                               const sentence = /you applied for this job on|you(?:'ve| have) already applied|already applied for this|application (?:has been )?(?:already )?submitted on|bereits (?:auf diese stelle )?beworben|sie haben sich am .{0,20} beworben|ya (?:te has postulado|has aplicado)|hai gi\u00e0 (?:inviato|presentato) (?:la tua )?candidatura|vous avez d\u00e9j\u00e0 postul\u00e9/i.test(pageSaid);
-                              return (done && !apply) || sentence;
+                              // Amazon sends a repeat application to .../summary?result=duplicate.
+                              const duplicate = /[?&]result=duplicate(?:&|$)/i.test(location.href);
+                              return (done && !apply) || sentence || duplicate;
                             }"""))
                         except Exception:  # noqa: BLE001
                             applied_badge = False

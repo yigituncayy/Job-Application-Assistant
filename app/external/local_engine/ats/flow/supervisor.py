@@ -17,6 +17,7 @@ When it IS called, its answer is a hint and never proof:
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -172,6 +173,12 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         print("[SUBMIT-VERIFY] AI submitted hint ignored; success evidence yok.")
 
     print(f"    {adapter.name} adım {step}: {adapter.page.url}")
+    # THE SITE SAYS THIS IS A REPEAT. Amazon answers Apply on a job already
+    # applied to with .../summary?result=duplicate; the run then pressed
+    # "Applications" until the loop guard stopped it (2026-10-25).
+    if re.search(r"[?&]result=duplicate(?:&|$)", str(adapter.page.url or ""), re.I):
+        from ...exceptions import ManualCheckpoint
+        raise ManualCheckpoint("başvuru zaten var (result=duplicate)", code="already_applied", recoverable=False)
     # Adapter hook: a step may open on a screen only that ATS knows how
     # to get past (Workday's three-door apply screen, for one).
     try:
