@@ -72,7 +72,10 @@ _SKILL_ALIASES = {
 
 _EXPERIENCE_ASK = re.compile(
     r"\b(?:experience|experienced|familiar|familiarity|knowledge|knowledgeable|exposure|hands on|"
-    r"proficien\w*|worked (?:with|on|in)|used|work with|skilled|background in|expertise)\b"
+    r"proficien\w*|worked (?:with|on|in)|used|work with|skilled|background in|expertise|"
+    # kloia: "Do you have a fundamental understanding of AWS and core services
+    # such as EC2, S3 ...?" went No with AWS on record.
+    r"understanding|understand|grasp|competen\w*)\b"
 )
 _ASKS = re.compile(r"^(?:do|did|have|has|are|is|can|could|would|will)\b")
 _NEGATED = re.compile(

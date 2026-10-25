@@ -829,6 +829,23 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 print(f"      [PAY-CURRENCY] {str(field.label)[:40]}: {row}")
                 return AnswerDecision(field, row, {"source": "PAY_POLICY", "intent": "SALARY_CURRENCY"}, False)
 
+    # ONE CEFR LEVEL PER BOX IS A LEVEL SCALE, NOT SIX QUESTIONS. Hirex
+    # (kloia) drew "What is your level of English?" as six loose checkboxes
+    # A1..C2; each was answered false and the required level stayed empty.
+    # Only the box naming the held level is ticked.
+    if field.kind == "checkbox" and re.fullmatch(r"[abc][12]", label_n):
+        prefs = dict((engine.profile_data or {}).get("preferences") or {})
+        context_n = normalize_text(str(field.context_text or ""))
+        language = next((name for name in ("german", "turkish", "dutch", "french", "spanish", "italian", "english")
+                         if name in context_n), "english")
+        held = normalize_text(str(prefs.get(f"{language}_cefr") or "")).strip()
+        if held:
+            want = "true" if label_n == held else "false"
+            if (want == "true") != (normalize_text(str(field.value or "")) in {"true", "yes", "on", "checked"}):
+                return AnswerDecision(field, want, {"source": "PROFILE_RECORD", "intent": "LANGUAGE_PROFICIENCY"}, False)
+            _skip(ignored_optional, field, "CEFR kutusu zaten doğru")
+            return None
+
     # A PAY PERIOD BOX IS NOT THE AMOUNT. Keka's "Monthly" beside the salary
     # (expectedSalary.salaryPeriod) was offered 95000 twice.
     if label_n in {"monthly", "yearly", "annually", "annual", "per month", "per year", "per annum",
