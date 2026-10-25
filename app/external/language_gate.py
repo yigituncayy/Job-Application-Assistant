@@ -46,7 +46,9 @@ def text_language(text: str) -> tuple[str, float]:
 def non_english(text: str) -> str:
     """The advert's language code when it is clearly not English, else ''."""
     best, en_share = text_language(text)
-    if not best or best == "en":
+    # Turkish is the applicant's own language: a Turkish advert or form is
+    # one he can answer (user, 2026-10-25: applying to Türkiye roles).
+    if not best or best in {"en", "tr"}:
         return ""
     # Function words overlap ("de", "en", "a", "for"): only a clear margin.
     return best if en_share < 0.6 else ""
