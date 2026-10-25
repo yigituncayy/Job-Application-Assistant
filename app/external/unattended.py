@@ -47,6 +47,10 @@ from typing import Any, Callable
 from .. import obs
 from .local_engine.exceptions import HotSkip
 
+#: A job past its budget keeps going while it still progressed this recently,
+#: up to this multiple of the budget (``Guard._verdict``).
+_LATE_NOVELTY = 75.0
+_CEILING_FACTOR = 2.2
 #: The child exits with this when the watchdog had to give up on a frozen call.
 EXIT_HUNG = 75
 #: The menu process hands the run to the supervisor with this.
@@ -147,7 +151,7 @@ def apply_overrides(config: dict[str, Any]) -> dict[str, Any]:
     local["captcha_policy"] = "leave_open"
     local["captcha_wait_seconds"] = 0
     # The guard owns the job budget (TIMEOUT); the legacy one is its backstop.
-    local["job_time_budget_seconds"] = int(s["job_budget_seconds"]) + 60
+    local["job_time_budget_seconds"] = int(float(s["job_budget_seconds"] or 0) * _CEILING_FACTOR) + 360
     local["manual_idle_rounds_before_skip"] = 2
     local["manual_security_wait_seconds"] = int(s["email_verification_wait_seconds"])
     budget = cfg.setdefault("ai", {}).setdefault("budget", {})
@@ -403,8 +407,16 @@ class Guard:
         # third adds 40 s, at most 300 s more.
         if budget:
             budget += min(300.0, 40.0 * max(0, len({(k[0], k[2]) for k in job.forms}) - 3))
+        # PAST THE BUDGET, A FORM STILL MOVING IS NOT CUT (2026-10-25). Nordea
+        # (8 pages, 61 answers) died at 420 s four nights running, Supermicro
+        # at 89 answers: the step count above did not grow on a single-URL
+        # form. Beyond the budget the job lives while something new happened
+        # in the last ``_LATE_NOVELTY`` seconds, up to ``_CEILING_FACTOR`` x.
         if budget and now - job.started > budget:
-            return ("TIMEOUT", f"ilan {int(budget)} sn bütçesini aştı")
+            ceiling = max(budget, float(self.s["job_budget_seconds"] or 0) * _CEILING_FACTOR)
+            if now - job.started <= ceiling and now - job.novelty_at <= _LATE_NOVELTY:
+                return None
+            return ("TIMEOUT", f"ilan {int(now - job.started)} sn bütçesini aştı")
         if stall and now - job.novelty_at > stall:
             return ("LOOP", f"{int(now - job.novelty_at)} sn boyunca ilerleme yok "
                             f"(yeni cevap/sayfa/yükleme yok); son adım: {job.last_step[:90] or '-'}")
