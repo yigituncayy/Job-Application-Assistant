@@ -1891,6 +1891,9 @@ class LocalFallbackProcessor:
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "host_never_succeeds")
             barren = ""
+        capped = self._site_capped(url)
+        if capped:
+            barren = capped
         if barren:
             print(f"[GÖZETİMSİZ] ilan atlandı: {barren}")
             obs.event("unattended.host_skip", job_id=job_id, reason=barren)
@@ -1930,6 +1933,50 @@ class LocalFallbackProcessor:
             guard.job_finished(status, message, debug_path=self._last_capture_path, page_url=page_url)
             if self._nobody_watching():
                 self._unattended_session_check()
+
+    # A SITE AT ITS APPLICATION CAP TAKES NO FORM FROM ANYONE'S JOB (Amazon:
+    # 10 active applications). One sighting rests the whole site for 48 h,
+    # across restarts -- each later Amazon job was filled to the end and
+    # refused at Submit (2026-10-25).
+    _SITE_CAP_HOURS = 48.0
+
+    @staticmethod
+    def _site_cap_key(url: str) -> str:
+        from urllib.parse import urlsplit
+        host = (urlsplit(str(url or "")).hostname or "").casefold()
+        parts = host.split(".")
+        return ".".join(parts[-2:]) if len(parts) >= 2 else host
+
+    def _site_caps_path(self) -> Path:
+        return Path(__file__).resolve().parents[2] / "data" / "external_runtime" / "site_caps.json"
+
+    def _note_site_cap(self, url: str) -> None:
+        import json as _json
+        key = self._site_cap_key(url)
+        if not key:
+            return
+        path = self._site_caps_path()
+        try:
+            caps = _json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            caps[key] = time.time() + self._SITE_CAP_HOURS * 3600
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(_json.dumps(caps), encoding="utf-8")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "note_site_cap")
+
+    def _site_capped(self, url: str) -> str:
+        import json as _json
+        key = self._site_cap_key(url)
+        path = self._site_caps_path()
+        try:
+            caps = _json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        except Exception:  # noqa: BLE001
+            return ""
+        until = float(caps.get(key) or 0)
+        if until > time.time():
+            hours = int((until - time.time()) / 3600) + 1
+            return f"site başvuru sınırında: {key} (~{hours} sa sonra yeniden)"
+        return ""
 
     def _engine_changed_at(self) -> str:
         """UTC time of the last commit touching the external engine (cached 10 min)."""
@@ -3390,6 +3437,7 @@ class LocalFallbackProcessor:
                     if capped:
                         self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", "site: başvuru sınırı (maximum number of job applications)")
                         self.tracking_db.rest_for(job_id, hours=48)
+                        self._note_site_cap(str(page.url or ""))
                         print("      ! Site aktif başvuru sınırında; gönderilmedi, ilan 48 saat sonra yeniden denenecek.")
                         return False
                     self.tracking_db.set_status(job_id, "LOCAL_UNCONFIRMED", result.message)
@@ -3459,6 +3507,7 @@ class LocalFallbackProcessor:
                         # once the site's cap has had time to lift.
                         self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"site: {exc}")
                         self.tracking_db.rest_for(job_id, hours=48)
+                        self._note_site_cap(str(page.url or ""))
                         print("      ! Site başvuru sınırına ulaşıldığını söylüyor; ilan 48 saat sonra yeniden denenecek.")
                         return False
                     if checkpoint_code == "already_applied":
