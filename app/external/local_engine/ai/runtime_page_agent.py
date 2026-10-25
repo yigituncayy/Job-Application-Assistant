@@ -194,6 +194,22 @@ class PageAgentMixin:
         quiet_steps = 0
         previous = None
         for step in range(1, max_steps + 1):
+            # THE APPLICATION ALREADY WENT: the dialog saying so is the
+            # engine's to read, never a notice to click away (Deel/Syone:
+            # "Close success modal" -> the site moved on to another posting).
+            try:
+                from ..ats.flow.action import _SUCCESS_MODAL_RX
+                said = str(page.evaluate(
+                    "() => { const s = window.__EAA && window.__EAA.surface ? window.__EAA.surface() : null;"
+                    " return s ? String(s.innerText || '').slice(0, 2000) : ''; }"
+                ) or "")
+                if said and _SUCCESS_MODAL_RX.search(said):
+                    print("      [PAGE-AGENT] başarı penceresi açık; başvuru gitmiş, ajan duruyor", flush=True)
+                    result.outcome = "done"
+                    result.progressed = True
+                    break
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "page_agent.success_modal")
             if used.get(job_id, 0) >= self.PAGE_AGENT_JOB_CALLS:
                 result.outcome = "budget"
                 break
