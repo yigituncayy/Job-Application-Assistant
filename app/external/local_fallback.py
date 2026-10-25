@@ -2183,6 +2183,13 @@ class LocalFallbackProcessor:
         except Exception as exc:  # noqa: BLE001
             capture_path = self._last_capture_path
             self._last_capture_path = ""
+            # The way in was a mailto: link (Kestrel Eight, 3 jobs): the advert
+            # takes applications by e-mail only; that is its verdict, not an error.
+            mailto = re.search(r"mailto:([^?\s]+)", str(exc))
+            if mailto:
+                self.tracking_db.set_status(str(linkedin_job_id), "SKIPPED", f"Email application only: {mailto.group(1)}")
+                print(f"[EMAIL-APPLY] ilan yalnız e-postayla başvuru kabul ediyor ({mailto.group(1)}); kaydedildi, geçiliyor.")
+                return False
             self.tracking_db.set_status(str(linkedin_job_id), _failure_status(exc), str(exc))
             self.tracking_db.log_event(
                 "local_unhandled_error",
