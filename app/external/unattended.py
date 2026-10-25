@@ -355,7 +355,10 @@ class Guard:
                 job.debug_path = m.group(1).strip()[:300]
             if re.search(r"\badım \d+\b|\bstep \d+\b", msg, re.I):
                 job.last_step = msg.strip()[:200]
-                self._novel(("step", _norm(msg)))
+                # The step NUMBER is not progress: viewjobs.com.au bounced
+                # between two listings ("generic adım 9/10/11/12") and every
+                # new number reset the stall clock (2026-10-25).
+                self._novel(("step", _norm(re.sub(r"\b(adım|step)\s+\d+\b", r"\1", msg, flags=re.I))))
 
     @staticmethod
     def _remember(job: _Job, name: str, record: dict[str, Any]) -> None:
