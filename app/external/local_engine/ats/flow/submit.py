@@ -203,6 +203,26 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             f"Üçüncü taraf girişi ileri düğmesi değildir: {run.action_label}",
             code="third_party_login", recoverable=False,
         )
+    # SOMEBODY ELSE'S PERMISSION SCREEN IS NOT A STEP. Genmab's upload card
+    # sent the tab to Indeed ("Phenom Career Partner would like to access your
+    # account"); "Allow" was read as the form's button and pressed, and the
+    # filled application was lost. Step back to the application instead.
+    try:
+        consent_text = str(adapter.page.evaluate(
+            "() => (document.body && document.body.innerText || '').slice(0, 4000)"
+        ) or "")
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "submit.oauth_probe")
+        consent_text = ""
+    if re.search(r"(?i)would like to access your account|is requesting (?:the following )?permissions|wants to access your|m[öo]chte auf (?:ihr|dein) konto zugreifen", consent_text) \
+            and re.search(r"(?i)^(allow|authori[sz]e|grant|accept|continue|zulassen|erlauben|autoriser|permitir)\b", str(run.action_label or "").strip()):
+        obs.event("action.oauth_grant_refused", label=str(run.action_label or "")[:80], url=str(adapter.page.url)[:200])
+        print(f"      [GUARD] üçüncü taraf izin ekranı; '{run.action_label}' basılmıyor, geri dönülüyor")
+        try:
+            adapter.page.go_back(timeout=15_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "submit.oauth_back")
+        return restart("oauth consent refused")
     if repeated_click(adapter, str(run.action_label or "")):
         # A BOT CHECK HOLDS THE BUTTON, NOT A LOOP. Husky's Next stood still
         # three times behind Cloudflare Turnstile ("Turnstile widget not yet
