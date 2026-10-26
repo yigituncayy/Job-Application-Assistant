@@ -19,26 +19,38 @@ nor an error: it hands the tab to the applicant.
 from __future__ import annotations
 
 
+#: Press ledger per job. On the adapter it died with every recovery round:
+#: Slalom's "Continue" was pressed six times (3 + a new adapter + 3) into the
+#: same unchanged validation errors.
+_PRESSES: dict[str, tuple[tuple, int]] = {}
+
+
 def repeated_click(adapter, label: str, limit: int = 2) -> bool:
     """Has this button already been pressed `limit` times on this very page?
 
     A press that changes nothing is not progress. itjobs.pt's login "ENTRAR"
     was pressed nine times on one URL (each one a login attempt against the
     applicant's account), Pauwels' in-page "Apply now" six times. The page is
-    the URL without its fragment plus the label; any other press resets it.
+    the URL without its fragment, its questions AND their values, plus the
+    label: a press after a real change is a new press; any other press resets.
     """
     url = str(getattr(getattr(adapter, "page", None), "url", "") or "").split("#", 1)[0]
     # The questions on screen are part of the page: Workday keeps one URL for
     # every step and presses "Save and Continue" on each.
     cached = getattr(getattr(adapter, "form", None), "_extract_cache", None)
-    labels = tuple(sorted(str(f.label or "") for f in (cached[1] if cached else [])))
+    fields = list(cached[1]) if cached else []
+    labels = tuple(sorted(f"{f.label or ''}={f.value or ''}" for f in fields))
     key = (url, labels, " ".join(str(label or "").split()).casefold())
-    last = getattr(adapter, "_last_click_key", None)
-    count = int(getattr(adapter, "_last_click_count", 0) or 0)
+    job = str(getattr(getattr(adapter, "job", None), "job_id", "") or id(adapter))
+    last, count = _PRESSES.get(job, (None, 0))
     count = count + 1 if last == key else 1
+    if len(_PRESSES) > 200:
+        _PRESSES.clear()
+    _PRESSES[job] = (key, count)
     adapter._last_click_key = key
     adapter._last_click_count = count
     return count > limit
+
 
 from dataclasses import dataclass
 from enum import Enum, auto
