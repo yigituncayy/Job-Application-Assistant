@@ -858,7 +858,15 @@ class RepeatRowsMixin(FormEngineConstants):
             native_box = getattr(self, "_native_language_box_url", None) == str(getattr(self.page, "url", "") or "")
             if native_box and not _NATIVE_LANGUAGE_RX.search(str(field.label or "")):
                 records = [r for r in records if not str(r[1] or "").casefold().startswith("native")] or records
-            numbered = re.search(r"(?<!\d)([1-9])\s*\*?\s*$", str(field.label or ""))
+            # The shown value is not part of the name: BNP's (Avature) label
+            # read "LANGUAGE 2 SELECT AN OPTION", then "LANGUAGE 2 TURKISH"; the
+            # number was not at the end, every row read as row 0 -> Turkish x2.
+            own_label = str(field.label or "")
+            shown = str(field.value or "").strip()
+            if shown and own_label.casefold().endswith(shown.casefold()):
+                own_label = own_label[: -len(shown)]
+            own_label = re.sub(r"(?i)\s*(select an option|select one|please select|choose an option|choose one|select)\s*$", "", own_label)
+            numbered = re.search(r"(?<!\d)([1-9])\s*\*?\s*$", own_label)
             if numbered:
                 row = int(numbered.group(1)) - 1
             if row >= len(records):
