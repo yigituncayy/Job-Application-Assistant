@@ -1637,6 +1637,23 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             engine._mark_deliberate_blank(field)
             print(f"      [FORM-AGENT] optional-section sensitive field left blank: {field.label[:100]}")
             return None
+        # AN ACKNOWLEDGEMENT THAT A DOCUMENT MAY BE ASKED FOR IS NOT THE
+        # DOCUMENT. Julius Baer: "I acknowledge that I might be asked to provide
+        # a criminal record / an extract from the debt collection register" --
+        # ticking it claims nothing about the record; the job stopped on it.
+        if policy_action_name == "manual_required" and field.kind in {"checkbox", "radio"} and re.search(
+            r"(?i)\bi (?:acknowledge|understand|accept|agree|confirm|am aware)\b.{0,40}\b(?:might|may|could|will|can)\s+be\s+(?:asked|required|requested)\s+to\s+(?:provide|submit|present|undergo|supply)\b",
+            str(field.label or ""),
+        ):
+            from ..ai.option_matching import yes_option
+            options = [str(o) for o in (field.options or []) if str(o).strip()]
+            ack = "||".join(options) if (field.kind == "checkbox" and len(options) > 1) else (
+                (yes_option(options) if options else None) or "Yes")
+            chosen = (field, ack)
+            chosen_meta = {"source": "ACKNOWLEDGEMENT", "intent": "ACKNOWLEDGEMENT"}
+            print(f"      [ACK] {str(field.label or '')[:80]}: onay (belge istenebilir) -> {ack[:60]}")
+            policy_plan = None
+            policy_action_name = ""
         if policy_action_name == "manual_required":
             raise ManualCheckpoint(
                 f"Hassas/kimliksel alan güvenli biçimde otomatik cevaplanamaz: {field.label}",
@@ -1647,7 +1664,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             engine._mark_deliberate_blank(field)
             print(f"      [FORM-AGENT] policy skip optional: {field.label[:100]}")
             return None
-        planned = engine._agent_plan_answer(policy_plan, field)
+        planned = engine._agent_plan_answer(policy_plan, field) if policy_plan else None
         if planned:
             chosen = (field, planned)
             chosen_meta = dict(policy_plan)
