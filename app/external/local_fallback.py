@@ -3561,6 +3561,11 @@ class LocalFallbackProcessor:
                         print("Local ilan atlandı: başvuru sekmesi duraklamada kapatıldı.")
                         return False
                     page = self._take_resumed_page(page)
+                    # The operator changed the page: its loop count starts again.
+                    from .local_engine.ats.flow import page_loop as _page_loop
+                    from .local_engine.ats.flow.outcome import _PRESSES
+                    _page_loop.forget(str(job_id))
+                    _PRESSES.pop(str(job_id), None)
                     if restart.advanced:
                         # Answers belonged to the page that is gone; a same-
                         # named question on the new step is a new question.
@@ -3648,7 +3653,7 @@ class LocalFallbackProcessor:
                     # recruiting@enginsoft.com"; the run looked for an Apply
                     # button three times. The job is recorded with its address
                     # and left at once.
-                    if checkpoint_code in {"application_entry_not_found", "account_create_action_not_found", "action_not_found", "action_loop"}:
+                    if checkpoint_code in {"application_entry_not_found", "account_create_action_not_found", "action_not_found", "action_loop", "page_loop"}:
                         try:
                             mail_apply = page.evaluate(r"""() => {
                               const t = (document.body && document.body.innerText || '').slice(0, 30000);
@@ -3859,7 +3864,7 @@ class LocalFallbackProcessor:
                         # cannot be longer than 1000 characters", "Es fehlen
                         # Informationen") and its controls -- never called.
                         # One bounded try per stuck state; progress resets it.
-                        rescue_now = (stuck_repeats >= 2 or checkpoint_code == "action_loop")
+                        rescue_now = (stuck_repeats >= 2 or checkpoint_code in {"action_loop", "page_loop"})
                         if (
                             rescue_now
                             and key not in ai_rescued
@@ -3884,6 +3889,8 @@ class LocalFallbackProcessor:
                                     adapter._last_click_count = 0
                                     from .local_engine.ats.flow.outcome import _PRESSES
                                     _PRESSES.pop(str(getattr(getattr(adapter, "job", None), "job_id", "") or ""), None)
+                                    from .local_engine.ats.flow import page_loop as _page_loop
+                                    _page_loop.forget(adapter)
                                 except Exception as _obs_exc:  # noqa: BLE001
                                     obs.swallowed(_obs_exc, "_run_one.reset_click_count")
                                 continue
