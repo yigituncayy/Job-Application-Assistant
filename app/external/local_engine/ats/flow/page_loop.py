@@ -1,0 +1,101 @@
+"""Is the application going round in a circle?
+
+The per-button counter (``outcome.repeated_click``) sees one shape of loop: the
+same label pressed on the same page. The loops that actually burn runs have
+other shapes -- Slalom: Continue -> validation errors -> page agent -> recovery
+round -> a new adapter -> Continue again, six presses and twenty minutes, each
+round with a fresh counter; Cinia: the phone box rewritten every step. What
+they share is that the PAGE does not change: the same address, the same values
+in the same controls, the same error on screen.
+
+So the ledger is of page states, kept per job (not per adapter, which every
+recovery round replaces), and a state that opens a step for the fourth time
+ends the job. An oscillation A -> B -> A -> B is the same thing seen twice.
+A real change anywhere -- one answer, a new question, a new step -- is a new
+state, so a slow but advancing form is never stopped here.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from typing import Any
+
+from ..... import obs
+from ...exceptions import ManualCheckpoint
+from ...probe.deep_dom import eval_deep
+
+#: job id -> {state signature: times a step began on it}
+_STATES: dict[str, dict[str, int]] = {}
+
+#: A state seen this often at a step boundary is a loop.
+LIMIT = 4
+
+_STATE_JS = r"""
+() => {
+  const E = window.__EAA;
+  const S = E.surface();
+  const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
+  const controls = E.deepQueryAll(
+    'input:not([type="hidden"]),textarea,select,[role="combobox"],[role="radio"],[role="checkbox"]'
+  ).filter(el => E.live(el, 0, 0, S));
+  const values = controls.map(el => {
+    const type = String(el.type || '').toLowerCase();
+    if (type === 'checkbox' || type === 'radio') return el.checked ? '1' : '0';
+    if (el.getAttribute && el.getAttribute('aria-checked')) return el.getAttribute('aria-checked');
+    if (el.tagName === 'SELECT') return String(el.selectedIndex);
+    if (type === 'file') return String((el.files && el.files.length) || 0);
+    return clean(el.value).slice(0, 80);
+  });
+  const errors = E.deepQueryAll('[role="alert"],[aria-invalid="true"],[class*="error" i]')
+    .filter(el => E.live(el, 0, 0, S)).map(el => clean(el.innerText || el.textContent).slice(0, 60)).join('|');
+  return {n: controls.length, values: values.join('\u0001'), errors: errors.slice(0, 600),
+          dialog: S ? clean(E.surfaceLabel(S)).slice(0, 60) : ''};
+}
+"""
+
+_TRACKING_RX = re.compile(r"(?i)[?&](utm_[a-z]+|source|src|trk|refId|trackingId|gh_src|lever-source)=[^&#]*")
+
+
+def _job_key(adapter: Any) -> str:
+    return str(getattr(getattr(adapter, "job", None), "job_id", "") or id(adapter))
+
+
+def page_state(adapter: Any) -> str:
+    """A short fingerprint of what is on screen now, or "" when unreadable."""
+    page = getattr(adapter, "page", None)
+    if page is None:
+        return ""
+    url = _TRACKING_RX.sub("", str(getattr(page, "url", "") or "").split("#", 1)[0])
+    seen = eval_deep(page, _STATE_JS, default=None)
+    if not isinstance(seen, dict):
+        return ""
+    raw = f"{url}\n{seen.get('n')}\n{seen.get('values')}\n{seen.get('errors')}\n{seen.get('dialog')}"
+    return hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def check(adapter: Any) -> None:
+    """Record this step's opening state; raise when it has come round too often."""
+    state = page_state(adapter)
+    if not state:
+        return
+    ledger = _STATES.setdefault(_job_key(adapter), {})
+    ledger[state] = ledger.get(state, 0) + 1
+    seen = ledger[state]
+    if seen < LIMIT:
+        return
+    url = str(getattr(getattr(adapter, "page", None), "url", "") or "")[:160]
+    obs.event("flow.page_loop", level="WARNING", url=url, seen=seen, states=len(ledger))
+    print(f"      [LOOP] aynı sayfa durumu {seen}. kez (değer/hata/adres değişmedi): {url}")
+    raise ManualCheckpoint(
+        f"Döngü: sayfa {seen} adımdır aynı durumda, ilerleme yok ({url})",
+        code="page_loop", recoverable=False,
+    )
+
+
+def forget(adapter_or_job: Any) -> None:
+    """A real rescue or a manual resume starts the count again."""
+    key = adapter_or_job if isinstance(adapter_or_job, str) else _job_key(adapter_or_job)
+    _STATES.pop(str(key), None)
+    if len(_STATES) > 200:
+        _STATES.clear()

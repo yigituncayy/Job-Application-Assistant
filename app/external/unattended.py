@@ -554,7 +554,7 @@ class Guard:
             return "EMAIL_ONLY"
         if status == "LOCAL_MANUAL_REQUIRED" and job.checkpoint.startswith("application_entry_not_found"):
             return "NO_APPLY_BUTTON"
-        if "aynı engel" in str(message) or job.checkpoint.startswith("action_loop"):
+        if "aynı engel" in str(message) or job.checkpoint.startswith(("action_loop", "page_loop")):
             return "LOOP"
         if status == "LOCAL_TIMEOUT":
             return "TIMEOUT"

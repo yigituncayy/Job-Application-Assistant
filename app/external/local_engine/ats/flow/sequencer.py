@@ -49,6 +49,7 @@ from . import (
     fill,
     hard_gate,
     hydration,
+    page_loop,
     submit,
     supervisor,
     surface_guard,
@@ -166,6 +167,10 @@ def _run_step(run: Any, timeline: list[tuple[str, float]]) -> Any:
     guard = timed("guard", lambda: surface_guard.execute(run))
     if guard.stops_step:
         return guard
+
+    # THE PAGE, NOT THE BUTTON, SAYS WHETHER THIS IS PROGRESS: a state that
+    # opens a step for the fourth time is a loop, whatever was pressed on it.
+    timed("loop", lambda: page_loop.check(run.adapter))
 
     # The entry click happens BEFORE the observation on purpose: on the common
     # landing page it is the fastest useful thing that can be done, and the
