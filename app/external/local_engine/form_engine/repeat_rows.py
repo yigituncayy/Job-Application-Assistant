@@ -195,7 +195,8 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "end_date": _words(
             "end", "to", "bis", "ende", "enddatum", "tot", "hasta", "fin", "bitis",
             "until", "graduation", "abschlussdatum", "ate", "termino", "fine",
-            "relieving", "date of relieving", "leaving", "date of leaving", "cikis",
+            # Only the DATE of leaving: "Reason for Leaving" (Flexjet) got "May 2026".
+            "date of relieving", "relieving date", "date of leaving", "leaving date", "cikis tarihi",
         ),
         "is_current": _words(
             "current", "currently", "present", "aktuell", "derzeit", "huidig", "actual",
@@ -207,6 +208,8 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "location": _words(
             "location", "ort", "city", "stadt", "standort", "plaats", "ubicacion",
             "lieu", "konum", "sehir",
+            # Flexjet's row asks "County"; for Istanbul the province is the city.
+            "county", "province", "provincia",
         ),
         "description": _words(
             "description", "beschreibung", "tasks", "aufgaben", "responsibilities",
@@ -216,6 +219,11 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
     "work_experience": {
+        # Why a job ended is the row's own question, never its end date.
+        "leaving_reason": _words(
+            "reason for leaving", "reason for relieving", "leaving reason", "reason for departure",
+            "grund des ausscheidens", "austrittsgrund", "motivo de salida", "raison du depart", "ayrilma nedeni",
+        ),
         # A department the record does not hold stays empty; unmapped,
         # Taleo's "Department" got "Immediately" / today's date (Scripps).
         "department": _words(
@@ -975,6 +983,14 @@ class RepeatRowsMixin(FormEngineConstants):
             if field.kind == "checkbox":
                 return ("answer", "Yes" if current else "No")
             return ("answer", "Yes" if current else "No")
+        if role == "leaving_reason":
+            # An internship ends; that is its reason. Other jobs: the record
+            # holds none, so the question goes to the model (Flexjet had
+            # "relocate abroad" for both internships).
+            title = normalize_text(str(record.get("job_title") or record.get("title") or ""))
+            if re.search(r"\b(intern|internship|trainee|stajyer|staj|praktikant|werkstudent|stagiaire)\b", title):
+                return ("answer", "Internship completed")
+            return None
         source = "location" if role == "country" else role
         value = str(record.get(source) or "").strip()
         if role == "major" and not value:
@@ -1006,7 +1022,7 @@ class RepeatRowsMixin(FormEngineConstants):
                 value = "IT"
         if role == "location" and value and "," in value and _has_word(
             normalize_text(field.label),
-            _words("city", "town", "stadt", "ort", "ville", "ciudad", "citta", "plaats", "sehir", "locality"),
+            _words("city", "town", "stadt", "ort", "ville", "ciudad", "citta", "plaats", "sehir", "locality", "county", "province", "provincia"),
         ):
             value = value.split(",")[0].strip()
         if not value:
