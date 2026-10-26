@@ -148,7 +148,8 @@ def _years_asked(q: str) -> int | None:
 _RECORD_ONLY = re.compile(
     r"\b(?:certif\w*|licen[cs]e\w*|clearance|degree|diploma|convicted|criminal|felony|arrest\w*|"
     r"disciplin\w*|dismissed|terminated|fired|bankrupt\w*|drug|relative|related to|"
-    r"previously (?:worked|been employed|applied)|worked (?:for|at) (?:us|our|this)|employee of|"
+    r"previously (?:worked|been employed|applied)|worked (?:for|at|with) (?:us|our|this)|employee of|"
+    r"employed (?:by|at|with) (?:us|our|this)|work(?:ed)? (?:for|at|with) us|been with us|"
     r"authori[sz]\w*|sponsor\w*|visa|permit|citizen\w*|right to work|eligible to work|"
     r"military|armed forces|government|security vetting|background check|"
     r"english|german|turkish|dutch|french|spanish|italian|swedish|danish|norwegian|finnish|polish|"
@@ -166,6 +167,12 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
     """Yes to a work/experience question when the owner's policy claims it."""
     if prefs.get("claim_technical_experience") is not True:
         return None
+    # Turkish: "... en az 10 yıl deneyiminiz bulunuyor mu?", "... ekip liderliği
+    # deneyiminiz var mı?" (Padran: a number and a No went out).
+    if re.search(r"\b(?:deneyim\w*|tecrube\w*|tecrübe\w*|yonet\w*|yönet\w*|kullan\w*|yaptiniz|yaptınız|bilgi\w*|hakim\w*|hâkim\w*)\b", q) \
+            and re.search(r"\b(?:mu|mı|mi|mü|musunuz|misiniz|mısınız|müsünüz|var mi|var mı)\b\s*\??\s*$", q) \
+            and not re.search(r"\b(?:sertifika\w*|ehliyet\w*|diploma\w*|sabika\w*|sabıka\w*|vatandas\w*|vatandaş\w*|izin\w*|vize\w*|askerlik\w*|engel\w*)\b", q):
+        return "yes", "technical experience claimed (owner's policy)"
     # The question may open with its setting ("In a Kubernetes environment,
     # beyond simply running ..., have you ever designed ...?").
     if not (_ASKS.match(q) or re.search(r"\b(?:have|has|do|did|are|can|could|would|will) you\b", q)):
@@ -286,6 +293,8 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             return ("yes" if employed else "no"), "current employment from the record"
     if not negated and (
         re.search(r"\b(?:previously|ever|formerly)\b.{0,30}\b(?:work\w*|employ\w*)\b.{0,15}\b(?:for|at|by|with) (?:us|our|this)\b", q)
+        # Telstra: "Have you worked with us before?" went Yes (2026-10-26).
+        or re.search(r"\b(?:work\w*|employ\w*|been) (?:for|at|by|with) us\b.{0,20}\b(?:before|previously|in the past)\b", q)
         # An EMPLOYER is worked for/at/by; "worked with Linux before" is a
         # tool question and was answered No. A kind ("for a provider") or a
         # skill the record names is not an employer either.

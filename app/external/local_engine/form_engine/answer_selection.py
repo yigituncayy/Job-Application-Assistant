@@ -1565,6 +1565,30 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen_meta = {"source": "TRUTH_RECORD", "intent": "RECORD_YES_NO"}
                 print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: {row} ({verdict[1][:60]})")
 
+    # A CLOSED QUESTION IN A TEXT BOX IS STILL A YES/NO. Padran (Turkish form)
+    # asked "... en az 10 yıl deneyiminiz bulunuyor mu?" in a text box: the
+    # year policy wrote "3", the leadership one got "No". When the record /
+    # owner's policy settles it and the box asks for no explanation, the word
+    # itself goes in, in the form's language.
+    if chosen is None and field.kind in {"text", ""} and str(field.label or "").strip().endswith("?") \
+            and not asks_for_detail(str(field.label or "")):
+        from ..ai.answer_truth import expected_yes_no
+        label_s = str(field.label or "")
+        closed = re.match(r"\s*(?:are|do|does|did|have|has|can|could|will|would|is)\b", label_s, re.I) or re.search(
+            r"\b(?:mu|mı|mi|mü|musunuz|misiniz|mısınız|müsünüz)\s*\?\s*$", label_s, re.I)
+        if closed:
+            try:
+                verdict = expected_yes_no(label_s, dict(getattr(engine, "profile_data", {}) or {}))
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "choose_answer.truth_first_text")
+                verdict = None
+            if verdict is not None:
+                turkish = bool(re.search(r"[ğışçöüİ]|\b(?:mu|mı|mi|mü)\s*\?\s*$", label_s))
+                word = ("Evet" if verdict[0] == "yes" else "Hayır") if turkish else ("Yes" if verdict[0] == "yes" else "No")
+                chosen = (field, word)
+                chosen_meta = {"source": "TRUTH_RECORD", "intent": "RECORD_YES_NO"}
+                print(f"      [TRUTH-FIRST] {label_s[:70]}: {word} ({verdict[1][:60]})")
+
     # Policy planner now owns only true application-policy fields.
     # Country/work-auth/sponsorship remain policy-driven, while profile
     # identity is already locked above.
@@ -1721,6 +1745,28 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen = (field, gpa)
                 chosen_meta = {"source": "PROFILE", "intent": "EDUCATION_GPA"}
                 print(f"      [GPA] zorunlu alan: {gpa}")
+
+    # A TYPED "WHICH LANGUAGES DO YOU SPEAK" IS THE RECORD, IN THE FORM'S
+    # LANGUAGE. BURGA's English form got "Anadilim Türkçe ve profesyonel
+    # düzeyde İngilizce biliyorum." from a model (2026-10-26).
+    if chosen is None and field.kind in {"text", "textarea", ""} and not field.options and re.search(
+        r"(?i)\b(?:which|what) languages?\b.{0,40}\b(?:fluent|speak|know)|\blanguages? (?:do you|you) (?:speak|know)\b|\blanguages? spoken\b",
+        str(field.label or ""),
+    ):
+        prefs = dict((engine.profile_data or {}).get("preferences") or {})
+        levels = {"C2": "native", "C1": "professional, C1", "B2": "upper-intermediate, B2", "B1": "intermediate, B1",
+                  "A2": "basic, A2", "A1": "basic, A1"}
+        fluent_only = bool(re.search(r"(?i)fluent", str(field.label or "")))
+        parts = []
+        for name in ("turkish", "english", "german", "french", "spanish", "dutch", "italian"):
+            cefr = str(prefs.get(f"{name}_cefr") or "").upper()
+            if not cefr or (fluent_only and cefr not in {"C1", "C2"}):
+                continue
+            parts.append(f"{name.capitalize()} ({'native' if name == 'turkish' else levels.get(cefr, cefr)})")
+        if parts:
+            chosen = (field, ", ".join(parts))
+            chosen_meta = {"source": "PROFILE_RECORD", "intent": "LANGUAGE_PROFICIENCY"}
+            print(f"      [RECORD] diller: {', '.join(parts)}")
 
     # A FREE-TEXT WORK-RIGHTS QUESTION IS STILL A LEGAL ONE: its single reader
     # (legal_claim) decides, the box gets the sentence. The Lottery Corporation

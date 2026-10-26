@@ -161,7 +161,9 @@ _REQUIRED_AS_ADJECTIVE_RX = re.compile(
 #: asks whether the standing is already there, and Yes claims it.
 _WITHOUT_RX = re.compile(
     r"\b(?:without|with no|not requiring|no need (?:for|of)|ohne|sans|sin|sem)\b"
-    r"(?:\s+\w+){0,4}?\s+"
+    # Bugaboo: "without the need for present or future visa sponsorship" --
+    # six words in between; at four it read as a NEED and was answered Yes.
+    r"(?:\s+\w+){0,8}?\s+"
     r"(?:sponsor\w*|visa|visum|work permit|permit|permis|immigration|erlaubnis"
     r"|genehmigung|izin)\b"
 )

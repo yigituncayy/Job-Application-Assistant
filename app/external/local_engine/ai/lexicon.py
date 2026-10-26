@@ -151,7 +151,7 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "salarisindicatie", "salariswens", "oczekiwania finansowe",
         "wynagrodzenie", "platove ocekavani", "mzdove ocakavanie",
         "loneansprak", "lonekrav", "lonforventninger", "lonnsforventninger",
-        "palgasoov", "algas velmes", "maas beklentisi", "maas beklentiniz",
+        "palgasoov", "algas velmes", "maas beklentisi", "maas beklentiniz", "ucret beklentisi", "ucret beklentiniz", "ucret talebi", "ucret talebiniz", "maas talebi", "maas talebiniz", "maas beklentin", "ucret beklentin", "beklenen ucret", "beklenen maas",
         "μισθολογικες προσδοκιες", "заплата"
     )),
     ("NOTICE_PERIOD", (
@@ -166,7 +166,7 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "fruhestens", "wann konnen sie", "wann konntest du", "wann kannst du", "wann konnten sie", "verfugbar ab", "eintrittsdatum", "starttermin", "ab wann",
         # CANCOM (rexx) "Frühester Eintritt (TT.MM.JJJJ)": over 24 characters
         # with the date mask, only the lexicon reads it; a model wrote 01.08.2026.
-        "fruhester eintritt", "fruhestmoglicher eintritt", "eintrittstermin", "eintritt ab",
+        "fruhester eintritt", "fruhestmoglicher eintritt", "eintrittstermin", "eintritt ab", "ne zaman baslayabilir", "ise baslama tarihi", "baslama tarihi", "ise baslayabilecegin", "ne zaman ise",
         "fruhestens anfangen", "date de disponibilite", "disponibilite",
         "fecha de incorporacion", "disponibilidad", "data di inizio",
         "disponibilita", "data de inicio", "beschikbaar vanaf", "startdatum",
