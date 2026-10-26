@@ -44,6 +44,23 @@ def execute(run: Any) -> PhaseResult:
             code="policy_navigation_trap",
             recoverable=True,
         )
+    # A JOB SEARCH LIST IS NOT THE APPLICATION. TRACTEBEL's advert led to
+    # jobs.engie.com/search/?...&pageNumber=6: its "Sort by" was answered and
+    # the pager pressed as Next, page after page, three runs in a row.
+    import re as _re
+    if _re.search(r"(?i)/(?:search|jobs|job-search|vacancies|stellenangebote|offres)/?(?:\?|$)", url.split("#")[0]) \
+            and _re.search(r"(?i)[?&](?:page|pagenumber|pagesize|q|keywords?|locationsearch|searchresultview)=", url):
+        previous = str(run.safe_url or "")
+        if previous and previous != url and not _re.search(r"(?i)[?&](?:pagenumber|page)=", previous):
+            try:
+                adapter.page.goto(previous, wait_until="domcontentloaded", timeout=30_000)
+                return restart("iş arama listesinden ilana geri dönüldü")
+            except Exception:  # noqa: BLE001 - fall through to the checkpoint
+                pass
+        raise ManualCheckpoint(
+            f"Başvuru yerine iş arama listesine düşüldü: {url[:120]}",
+            code="job_listing_page", recoverable=False,
+        )
     if url:
         run.safe_url = url
 
