@@ -444,6 +444,14 @@ def answer_states_permit_need(answer: str) -> bool:
         window = " ".join(tokens[max(0, start - 6):start + 6])
         if _PERMIT_NOUN_RX.search(window):
             return True
+    # A ROW THAT NAMES THE SPONSORSHIP ASKED FOR STATES THE NEED. Cohesity's
+    # "What type of sponsorship will you require?" -> "Other employment visa
+    # sponsorship" was refused as "no permit needed" and the step stalled.
+    # A held permit ("I have a valid work permit") is not such a row.
+    if (re.search(r"\bsponsor(?:ship|ed)?\b", said)
+            and not any(token in _NEGATOR_TOKENS for token in tokens)
+            and not re.search(r"\b(?:have|hold|holder|holding|already|own|valid|not required|no need)\b", said)):
+        return True
     return False
 
 
