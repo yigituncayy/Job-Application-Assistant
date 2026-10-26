@@ -1891,7 +1891,7 @@ class LocalFallbackProcessor:
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "host_never_succeeds")
             barren = ""
-        capped = self._site_capped(url)
+        capped = self._site_capped(url) or self._site_quota_reason(row, url)
         if capped:
             barren = capped
         if barren:
@@ -1943,14 +1943,84 @@ class LocalFallbackProcessor:
     @staticmethod
     def _site_cap_key(url: str) -> str:
         from urllib.parse import urlsplit
-        host = (urlsplit(str(url or "")).hostname or "").casefold()
+        split = urlsplit(str(url or ""))
+        host = (split.hostname or "").casefold()
         parts = host.split(".")
-        return ".".join(parts[-2:]) if len(parts) >= 2 else host
+        base = ".".join(parts[-2:]) if len(parts) >= 2 else host
+        # google.com is many services: only its careers site has the cap
+        # (a Google Forms application must not inherit it).
+        if base == "google.com":
+            return "google.com/about/careers" if "/about/careers" in split.path else host
+        return base
+
+    # SITES THAT RATION APPLICATIONS (user, 2026-10-26): Google Careers takes
+    # 3 in 30 days, Amazon keeps 10 active. Our own ledger counts what was
+    # sent; at the limit the site is not opened, and below it only adverts
+    # whose title IS one of the searched roles spend the quota.
+    _DEFAULT_SITE_QUOTAS = {
+        "google.com/about/careers": {"max": 3, "days": 30},
+        # Amazon counts ACTIVE ones (rejections free a slot): no ledger count,
+        # the site's own cap sentence (site_caps) and the title rule decide.
+        "amazon.jobs": {"max": 0, "days": 60},
+    }
+
+    def _site_quota_reason(self, row: Any, url: str) -> str:
+        key = self._site_cap_key(url)
+        quotas = dict(self.local_cfg.get("site_quotas") or self._DEFAULT_SITE_QUOTAS)
+        quota = quotas.get(key)
+        if not quota:
+            return ""
+        from datetime import datetime, timedelta, timezone
+        since = (datetime.now(timezone.utc) - timedelta(days=float(quota.get("days") or 30))).isoformat()
+        like = f"%{key}%"
+        try:
+            sent = int(self.tracking_db.conn.execute(
+                "SELECT COUNT(*) FROM external_jobs WHERE status IN ('LOCAL_SUBMITTED','CAPTCHA_PENDING','LOCAL_UNCONFIRMED')"
+                " AND COALESCE(applied_at, updated_at) >= ? AND (final_url LIKE ? OR external_url LIKE ?)",
+                (since, like, like),
+            ).fetchone()[0])
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "site_quota_count")
+            return ""
+        limit = int(quota.get("max") or 0)
+        if limit and sent >= limit:
+            return f"site kotası dolu: {key} {sent}/{limit} ({int(quota.get('days') or 0)} gün)"
+        title = normalize_text(str(row["title"] or "")) if row is not None else ""
+        keywords = [normalize_text(str(k)) for k in (dict(self.config.get("external") or {}).get("search_rotation") or {}).get("keywords") or []]
+        if title and keywords and not any(k and k in title for k in keywords):
+            return f"kotalı site ({key} {sent}/{limit}): unvan aranan rollerden biri değil"
+        return ""
 
     def _site_caps_path(self) -> Path:
         return Path(__file__).resolve().parents[2] / "data" / "external_runtime" / "site_caps.json"
 
-    def _note_site_cap(self, url: str) -> None:
+    #: The site's own sentence that it takes no more applications from him
+    #: for now (Google: "You've reached the limit of 3 applications in a 30
+    #: day window" -- 16 jobs a night ended as "no Apply button" on it).
+    _APPLICATION_CAP_RX = re.compile(
+        r"reached the (?:maximum number|limit) of (?:\d+ )?(?:job )?applications"
+        r"|hit the limit of \d+ (?:job )?applications"
+        r"|you can'?t submit an application at this time"
+        r"|maximum number of (?:active )?applications",
+        re.I,
+    )
+
+    def _landing_reports_application_cap(self, page) -> tuple[str, float]:
+        """(the cap sentence, hours to rest) when the page refuses for a cap."""
+        try:
+            text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 8000)") or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "landing_application_cap")
+            return "", 0.0
+        hit = self._APPLICATION_CAP_RX.search(text)
+        if not hit:
+            return "", 0.0
+        window = re.search(r"(\d{1,3})[ -]day", text[hit.start(): hit.end() + 120], re.I)
+        hours = float(window.group(1)) * 24 if window else self._SITE_CAP_HOURS
+        line = next((ln.strip() for ln in text.splitlines() if hit.group(0).casefold() in ln.casefold()), hit.group(0))
+        return line[:200], hours
+
+    def _note_site_cap(self, url: str, hours: float | None = None) -> None:
         import json as _json
         key = self._site_cap_key(url)
         if not key:
@@ -1958,7 +2028,7 @@ class LocalFallbackProcessor:
         path = self._site_caps_path()
         try:
             caps = _json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-            caps[key] = time.time() + self._SITE_CAP_HOURS * 3600
+            caps[key] = time.time() + float(hours or self._SITE_CAP_HOURS) * 3600
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(_json.dumps(caps), encoding="utf-8")
         except Exception as _obs_exc:  # noqa: BLE001
@@ -2960,6 +3030,13 @@ class LocalFallbackProcessor:
             # ("Sorry, this job is not available in your location"). Sayfa daha
             # açılırken görülür; adapter kurup iki tur recovery yakmanın anlamı
             # yok. Kanıt sayfanın kendi cümlesidir, tahmin değil.
+            cap_line, cap_hours = self._landing_reports_application_cap(page)
+            if cap_line:
+                self.tracking_db.set_status(str(job_id), "LOCAL_SKIPPED", f"site: başvuru sınırı: {cap_line}")
+                self.tracking_db.rest_for(str(job_id), hours=cap_hours)
+                self._note_site_cap(str(page.url or ""), cap_hours)
+                print(f"      ! Site başvuru sınırında ({cap_line[:90]}); site {int(cap_hours)} saat atlanacak.")
+                return False
             if self._landing_reports_existing_application(page):
                 memory_db.set_job_status(job_id, "ALREADY_APPLIED", "site: application exists")
                 self.tracking_db.set_status(str(job_id), "ALREADY_APPLIED", "site: application exists")
@@ -3644,6 +3721,13 @@ class LocalFallbackProcessor:
                             }"""))
                         except Exception:  # noqa: BLE001
                             applied_badge = False
+                        cap_line, cap_hours = self._landing_reports_application_cap(page)
+                        if cap_line:
+                            self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"site: başvuru sınırı: {cap_line}")
+                            self.tracking_db.rest_for(job_id, hours=cap_hours)
+                            self._note_site_cap(str(page.url or ""), cap_hours)
+                            print(f"      ! Site başvuru sınırında ({cap_line[:90]}); site {int(cap_hours)} saat atlanacak.")
+                            return False
                         if applied_badge:
                             self.tracking_db.set_status(job_id, "ALREADY_APPLIED", "site: job shows Applied")
                             obs.event("job.already_applied", url=str(page.url)[:200], stage="entry_failure")
