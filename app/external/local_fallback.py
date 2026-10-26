@@ -3882,6 +3882,8 @@ class LocalFallbackProcessor:
                                 technical_attempt = 0
                                 try:
                                     adapter._last_click_count = 0
+                                    from .local_engine.ats.flow.outcome import _PRESSES
+                                    _PRESSES.pop(str(getattr(getattr(adapter, "job", None), "job_id", "") or ""), None)
                                 except Exception as _obs_exc:  # noqa: BLE001
                                     obs.swallowed(_obs_exc, "_run_one.reset_click_count")
                                 continue
