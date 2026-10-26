@@ -739,6 +739,8 @@ class RepeatRowsMixin(FormEngineConstants):
             # company / school / language name; the open editor is for the
             # first profile row missing from them.
             outside = normalize_text(str(info.get("outside") or ""))
+            if kind == "language":
+                outside = normalize_text(" | ".join(str(v) for v in (info.get("values") or [])))
             # The editor box can hold its section's saved cards too (Oracle):
             # then "outside" misses them, every new row was record 0, and CSC
             # collected three NORTHWIND jobs and eight Turkish rows. Read the
@@ -882,7 +884,10 @@ class RepeatRowsMixin(FormEngineConstants):
                     except Exception as _obs_exc:  # noqa: BLE001
                         obs.swallowed(_obs_exc, "_repeat_row_answer.language_options_wait")
                 choice = self._pick_language_option(language, options) if options else None
-                if choice is None and len(options) >= 30:
+                # A native <select> is always read whole, however short: Slalom
+                # offers nine languages, no Turkish, and Turkish's "Native" went
+                # onto an English row (English twice, German never).
+                if choice is None and (len(options) >= 30 or (field.kind == "select" and len(options) >= 3)):
                     # The whole list was read and does not name this language.
                     url = str(getattr(self.page, "url", "") or "").split("?")[0]
                     if not hasattr(self, "_languages_not_offered") or self._languages_not_offered is None:
@@ -1127,6 +1132,13 @@ _EDITOR_JS = r"""
       if (controls.map(labelOf).some(t => ownQuestion.test(t))) return null;
       continue;
     }
+    // THE ROWS SIT BESIDE IT: this control is the section's own question.
+    // Slalom's "Current Position" heads Work Experience above its row list;
+    // climbed into the section, it took NORTHWIND as a row and the one real row
+    // got Contoso -- NORTHWIND never reached the history.
+    const historyRx = /employer|company|arbeitgeber|firma|unternehmen|werkgever|empresa|entreprise|institution|school|university|college|hochschule|language|sprache|idioma|langue|taal/;
+    if ([...box.children].some(c => !c.contains(el) && (rows => rows.length >= 3
+        && rows.some(r => historyRx.test(labelOf(r))))([...c.querySelectorAll('[data-eaa-field]')]))) return null;
     let heading = '';
     for (let n = box, d = 0; n && d < 5 && !heading; d += 1, n = n.parentElement) {
       let prev = n.previousElementSibling;
@@ -1137,14 +1149,30 @@ _EDITOR_JS = r"""
         heading = clean(h?.innerText).slice(0, 120);
       }
     }
-    const inside = clean(box.innerText || '');
-    const page = clean(document.body.innerText || '');
+    // A <select>'s innerText is EVERY row it offers; only its choice is shown.
+    // Slalom: "German" in the other language lists read as a German row
+    // already on the page, and the German row was left blank.
+    const shownText = root => {
+      let t = clean(root.innerText || '');
+      for (const s of root.querySelectorAll('select')) {
+        const all = clean(s.innerText || '');
+        const chosen = s.selectedIndex > 0 ? clean(s.options[s.selectedIndex]?.text || '') : '';
+        if (all) t = t.replace(all, ' ' + chosen + ' ');
+      }
+      return t;
+    };
+    const inside = shownText(box);
+    const page = shownText(document.body);
     document.querySelectorAll('[data-eaa-editor-box]').forEach(n => { if (n !== box) n.removeAttribute('data-eaa-editor-box'); });
     box.setAttribute('data-eaa-editor-box', '1');
     return {
       row_labels: controls.map(labelOf).filter(Boolean),
       heading,
       outside: page.replace(inside, ' ').slice(0, 30000),
+      // What the other controls HOLD: a language row is shown only when a box
+      // carries it, not when a skill chip says "German" (Slalom).
+      values: [...document.querySelectorAll('[data-eaa-field]')].filter(c => !box.contains(c))
+        .map(c => c.tagName === 'SELECT' ? (c.selectedIndex > 0 ? clean(c.options[c.selectedIndex]?.text) : '') : clean(c.value || '')).filter(Boolean).slice(0, 400),
       stamp: box.getAttribute('data-eaa-editor-row') || '',
       // Saved cards can sit INSIDE the editor's box (Oracle's timeline): the
       // page's text without what the editor's own controls display.
