@@ -443,7 +443,7 @@ class FormEngineCore(FormEngineConstants):
         # took the phone's receipt key and was offered the phone number. A
         # tick box, a choice or a paragraph is never the number itself.
         named_phone = (
-            str(field.kind or "") not in {"checkbox", "radio", "checkbox_group", "textarea", "file"}
+            str(field.kind or "") not in {"checkbox", "radio", "checkbox_group", "textarea", "file", "email"}
             and len(own_hint) <= 80
             and any(token in own_hint for token in (
                 "phone", "mobile", "telephone", "telefon", "telefono", "teléfono"
