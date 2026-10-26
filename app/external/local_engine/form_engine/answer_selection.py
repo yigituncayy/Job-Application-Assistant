@@ -1668,13 +1668,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         # DOCUMENT. Julius Baer: "I acknowledge that I might be asked to provide
         # a criminal record / an extract from the debt collection register" --
         # ticking it claims nothing about the record; the job stopped on it.
-        if policy_action_name == "manual_required" and field.kind in {"checkbox", "radio"} and re.search(
+        if policy_action_name == "manual_required" and field.kind in {"checkbox", "radio", "checkbox_group", "multiselect", "select", "combobox"} and re.search(
             r"(?i)\bi (?:acknowledge|understand|accept|agree|confirm|am aware)\b.{0,40}\b(?:might|may|could|will|can)\s+be\s+(?:asked|required|requested)\s+to\s+(?:provide|submit|present|undergo|supply)\b",
             str(field.label or ""),
         ):
             from ..ai.option_matching import yes_option
             options = [str(o) for o in (field.options or []) if str(o).strip()]
-            ack = "||".join(options) if (field.kind == "checkbox" and len(options) > 1) else (
+            ack = "||".join(options) if (field.kind in {"checkbox", "checkbox_group", "multiselect"} and len(options) > 1) else (
                 (yes_option(options) if options else None) or "Yes")
             chosen = (field, ack)
             chosen_meta = {"source": "ACKNOWLEDGEMENT", "intent": "ACKNOWLEDGEMENT"}
