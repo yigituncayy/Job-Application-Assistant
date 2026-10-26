@@ -1686,6 +1686,18 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 f"Hassas/kimliksel alan güvenli biçimde otomatik cevaplanamaz: {field.label}",
                 code="sensitive_fact_manual", recoverable=True,
             )
+        # A ROW'S OWN FACT IS NOT SKIPPED. Siemens/Slalom (Avature): the first
+        # row's "Is current position?" was "optional" to the policy, left
+        # blank, and the site refused Continue; the other rows got the record.
+        if policy_action_name == "skip_optional" and not field.required:
+            try:
+                row_fact = engine._repeatable_work_history_answer(fields, field)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "choose_answer.row_fact")
+                row_fact = None
+            if row_fact:
+                policy_action_name = ""
+                policy_plan = None
         if policy_action_name == "skip_optional" and not field.required:
             _skip(ignored_optional, field, "politika skip_optional")
             engine._mark_deliberate_blank(field)
