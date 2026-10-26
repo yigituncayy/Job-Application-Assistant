@@ -1610,6 +1610,20 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen_meta = {"source": "TRUTH_RECORD", "intent": "RECORD_YES_NO"}
                 print(f"      [TRUTH-FIRST] {label_s[:70]}: {word} ({verdict[1][:60]})")
 
+    # THE SOURCE'S SECOND LIST NAMES THE SITE. ZF (SuccessFactors) asks "How
+    # did you hear about us?" and then "Details" whose rows are job boards;
+    # no rule answered it and the job ran out of time. He found it on LinkedIn.
+    if chosen is None and field.kind in {"select", "combobox", "radio"} and field.options and re.search(
+        r"(?i)^\s*(details?|specify|please specify|source details?|sub[- ]?source|which (?:one|site|website|platform|job board)|specific source)\b",
+        str(field.label or ""),
+    ) and re.search(r"(?i)hear about|source|found (?:this|the) (?:job|position)|referral|job board|recruitment source|how did you",
+                    f"{field.context_text or ''}"):
+        linkedin = find_option("LinkedIn", list(field.options or []))
+        if linkedin:
+            chosen = (field, linkedin)
+            chosen_meta = {"source": "SOURCE_DETAIL", "intent": "SOURCE_DETAIL"}
+            print(f"      [SOURCE] {str(field.label or '')[:60]}: {linkedin}")
+
     # THE LANGUAGE HE READS IN. Motorola (Workday): "Which language would you
     # like to review the Motorola Solutions Data Privacy policy in?" reached no
     # rule, the page agent kept opening the list and the step looped.
