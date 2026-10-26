@@ -137,6 +137,18 @@ _SCAN_JS = (
           return shared && shared !== mine && mine && E.containsDeep(mine, shared);
         });
         if (theirs) continue;
+        // A JOB-PAGE WIDGET'S BUTTON IS NOT THE FORM'S (ABB/Phenom: the
+        // "Email this job to ... Submit" and "Create job alert ... Submit"
+        // boxes won over "Apply now" and the run pressed Submit three times).
+        {
+          let widget = false;
+          for (let near = el.parentElement, d = 0; near && d < 4 && !widget; d += 1, near = near.parentElement) {
+            const said = String(near.innerText || '').slice(0, 300);
+            if (/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?|create job alert|get notified|stay informed)\b/i.test(said)) widget = true;
+            if (near.querySelector && near.querySelector('[id*="email-job" i],[name*="email-job" i],[id*="jobalert" i],[id*="job-alert" i]')) widget = true;
+          }
+          if (widget) continue;
+        }
         const chrome = E.closestDeep(el, 'nav,header,footer,[role="navigation"],[role="banner"],[role="contentinfo"]');
         // A challenge widget draws its own button inside the form
         // (catch-talents: Friendly Captcha "Click to start verification").

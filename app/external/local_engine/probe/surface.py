@@ -19,7 +19,12 @@ _FORM_OPEN_JS = (
     (minControls) => {
       const E = window.__EAA;
       const S = E.surface();
-      const controls = E.deepQueryAll(SELECTOR).filter(el => E.live(el, 0, 0, S));
+      // The advert's own widgets (ABB: save to cart, e-mail this job, job
+      // alert, chatbot) are not an open form: with them, "Apply now" was skipped.
+      const widgetRx = /save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert|chatbot|talent[-_ ]?community|search/i;
+      const controls = E.deepQueryAll(SELECTOR).filter(el => E.live(el, 0, 0, S)
+        && !E.closestDeep(el, 'footer,[role="contentinfo"],nav,header,[role="search"]')
+        && !widgetRx.test([el.id, el.name, el.getAttribute && el.getAttribute('aria-label'), el.getAttribute && el.getAttribute('placeholder')].join(' ')));
       if (controls.length < minControls) return false;
       const semantic = [E.deepText(12000, S || undefined)]
         .concat(controls.map(el => E.semantic(el)))
@@ -52,6 +57,9 @@ _MIXED_SURFACE_JS = (
       const controls = E.deepQueryAll(SELECTOR).filter(el =>
         E.live(el, 0, 0, S)
         && !E.closestDeep(el, 'footer,[role="contentinfo"],[class*="newsletter" i],[class*="subscribe" i]')
+        // Job-page widgets (save to cart, e-mail this job, job alert, chatbot).
+        && !/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert|chatbot|talent[-_ ]?community/i
+          .test([el.id, el.name, el.getAttribute && el.getAttribute('aria-label'), el.getAttribute && el.getAttribute('placeholder')].join(' '))
       );
       const app = controls.filter(el => String(el.type || '').toLowerCase() !== 'password');
       // Accents are not meaning: "Résumé" is a resume field.

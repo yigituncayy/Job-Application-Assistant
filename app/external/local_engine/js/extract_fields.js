@@ -342,6 +342,21 @@
                 if (node.matches?.('input[type="checkbox"],input[type="radio"]')
                     && node.closest?.('[role="listbox"],[data-automation-widget="wd-popup"],[data-automation-id="activeListContainer"],[data-automation-id="promptOption"]')) return true;
                 if (node.closest?.('footer,[role="contentinfo"]')) return true;
+                // THE JOB PAGE'S OWN WIDGETS ARE NOT THE APPLICATION (ABB/Phenom,
+                // 2026-10-26): "Save ... to job cart", "Email this job to: Your
+                // Name / Recipient's Email" and the chatbot box were answered,
+                // so "Apply now" beside them was read as the final Submit.
+                {
+                  const own = [node.id, node.name, node.getAttribute?.('aria-label'), node.getAttribute?.('placeholder')].join(' ');
+                  if (/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|chat[-_ ]?(?:input|box|message)|talent[-_ ]?community|job[-_ ]?alert/i.test(own)) return true;
+                  let near = node.parentElement;
+                  for (let d = 0; near && d < 4; d += 1, near = near.parentElement) {
+                    if (applicationRoot && near.contains(applicationRoot)) break;
+                    const said = String(near.innerText || '').slice(0, 300);
+                    if (/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?)\b/i.test(said)) return true;
+                    if (said.length > 300) break;
+                  }
+                }
                 // SITE CHROME IS NOT THE APPLICATION. ALPLA's step 1 keeps its
                 // Dropzone input outside the form, the root fell back to
                 // <body>, and the header's CSS-hack toggles became fields:

@@ -114,6 +114,11 @@ def _claims_free_movement(option: str) -> bool:
     if "non eu" in probe or "non eea" in probe or "third country" in probe:
         return False
     tokens = probe.split()
+    # A ROW THAT OPENS WITH "NO" DENIES; ITS PARENTHESIS IS A NOTE. ABB's
+    # "No (Any offer of employment ... conditional upon ...)" was refused as
+    # a free-movement claim and the application stopped on false_legal_claim.
+    if tokens and tokens[0] in {"no", "nein", "hayir", "non", "nee", "nie", "ne", "nej", "ei", "nao"}:
+        return False
     for claim in _FREE_MOVEMENT_CLAIMS:
         needle = normalize_text(claim)
         if not needle or needle not in probe:

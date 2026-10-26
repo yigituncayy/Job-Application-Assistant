@@ -93,6 +93,14 @@ def _strip_required_legend(text: str) -> str:
 class FieldExtractionMixin(FormEngineConstants):
     """Reading the live DOM into an ordered queue of DetectedField."""
 
+    #: Ids/labels of a job page's own widgets (save to cart, e-mail this job,
+    #: job alert, chatbot): never part of an application.
+    _JOB_PAGE_WIDGET_RX = re.compile(
+        r"save[-_ ]?job|saved job|to job cart|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job"
+        r"|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert|chatbot|talent[-_ ]?community",
+        re.I,
+    )
+
     @staticmethod
     def _context_question_label(field: DetectedField) -> str:
         """Recover a useful question from section context for unlabeled controls."""
@@ -726,6 +734,22 @@ class FieldExtractionMixin(FormEngineConstants):
                       if (!(isFile && el.closest('form'))) return null;
                     } else if (getComputedStyle(el).visibility === 'hidden') return null;
                     if (S && E.inert(el, S)) return null;
+                    // A JOB-PAGE WIDGET IS NOT THE APPLICATION (ABB/Phenom:
+                    // the "Create job alert" e-mail box lives in a shadow
+                    // root; filled, it made "Apply now" read as the Submit).
+                    {
+                      const own = [el.id, el.name, el.getAttribute('aria-label'), el.getAttribute('placeholder')].join(' ');
+                      if (/job[-_ ]?alert|email[-_ ]?(?:this[-_ ]?)?job|save[-_ ]?job|job[-_ ]?cart|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|talent[-_ ]?community/i.test(own)) return null;
+                      let n = el;
+                      for (let d = 0; n && d < 10; d++) {
+                        n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
+                        if (!n || n === document.body) break;
+                        const tag = [n.tagName, n.id, String(n.className || '')].join(' ');
+                        if (/job[-_]?alert|email[-_]?this[-_]?job|email[-_]?job|save[-_]?job|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|talent[-_]?community|jobalert/i.test(tag)) return null;
+                        const said = String(n.innerText || '').slice(0, 200);
+                        if (/^\s*(?:create (?:a )?job alert|job alerts?|email this job|get notified|stay informed|join our (?:talent )?(?:network|community))/i.test(said)) return null;
+                      }
+                    }
                     // A RADIX TWIN IS NOT A SECOND QUESTION. Radix draws a
                     // button[role=combobox|checkbox] and a hidden native
                     // select/input beside it; read alone, Currency's select
@@ -1215,6 +1239,14 @@ class FieldExtractionMixin(FormEngineConstants):
         # trips spent here.
         with obs.timed("dom.extract_fields.shadow", warn_ms=250):
             result.extend(self._extract_shadow_fields())
+        # ONE LAST SIEVE FOR THE JOB PAGE'S OWN WIDGETS, whichever pass found
+        # them (ABB/Phenom: "Save ... to job cart" came through the checkbox
+        # pass, "notifiedEmail" through another; each made "Apply now" read
+        # as the final Submit of a two-field "application").
+        result = [
+            field for field in result
+            if not self._JOB_PAGE_WIDGET_RX.search(f"{field.dom_id or ''} {field.label or ''}")
+        ]
         result.sort(key=lambda field: float(field.top or 0.0))
         with obs.timed("dom.extract_fields.repair", warn_ms=250):
             result = self._repair_name_pair_semantics(result)

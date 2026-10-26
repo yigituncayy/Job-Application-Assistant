@@ -52,8 +52,13 @@ _CENSUS_JS = (
       // or pressed, and counting it is how an upload dialog read as an
       // advert with zero controls (see js/deep_dom.js, surface()).
       const S = E.surface();
+      // The job page's own widgets (save to cart, e-mail this job, job alert,
+      // chatbot) are not an application: counted, ABB's advert read as an
+      // open form and its "Apply now" was never pressed.
+      const widgetRx = /save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert|chatbot|talent[-_ ]?community/i;
+      const widget = el => widgetRx.test([el.id, el.name, el.getAttribute && el.getAttribute('aria-label'), el.getAttribute && el.getAttribute('placeholder')].join(' '));
       const controls = E.deepQueryAll(SELECTOR).filter(el =>
-        E.live(el, 0, 0, S) || (S && E.fileControl(el, S)));
+        (E.live(el, 0, 0, S) || (S && E.fileControl(el, S))) && !widget(el));
       const typeOf = el => String(el.type || '').toLowerCase();
       const strongRx = STRONG_RX;
       const appRx = MARKER_RX;

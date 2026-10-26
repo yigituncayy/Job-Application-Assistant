@@ -275,7 +275,7 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     # entered". The engine already wrote the monthly figure; converting /12 wrecks it.
     "convert to monthly", "convert to annual", "convert to yearly",
     "sign in", "log in", "login", "sign up", "register", "create account",
-    "save job", "save for later", "share", "share this job", "print",
+    "save job", "saved job", "saved jobs", "job cart", "add to job cart", "save for later", "share", "share this job", "print",
     "refer a friend", "contact us", "apply later", "später bewerben",
     # "Pausieren" saves a draft and leaves (bewerbermanagement.net).
     "pausieren", "bewerbung pausieren", "pause", "save draft", "save as draft",
