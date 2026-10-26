@@ -277,6 +277,14 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # in Sweden?"; "required ... work permit" was read as PERMIT_NEEDED and
     # the applicant claimed a Swedish permit he does not hold.
     question = _UI_REQUIRED_MARK_RX.sub(" ", str(question or ""))
+    # AN AGE CONFIRMATION IS NOT A STATUS QUESTION. ABB: "I confirm that I'm
+    # 18 years old or elder, or, according to local legislation, I am
+    # permitted to work in the job ... even if I am under 18" -- the minor's
+    # work permission read as a right-to-work claim and he said No.
+    age_probe = normalize_text(question)
+    if re.search(r"\b1[4-9] (?:years?|yrs?)\b|\blegal (?:working )?age\b|\bvolljahrig\b|\b18 yas", age_probe) and re.search(
+            r"\bunder (?:the age of )?1[4-9]\b|\bminors?\b|\blocal legislation\b|\bunter 18\b|\b18 yas(?:indan)? kucuk", age_probe):
+        return None
     # THE QUESTION IS THE SENTENCE WITH THE QUESTION MARK. Roche asks "Are
     # you authorized to work in the job's location? We will sponsor your VISA
     # if it's needed" -- the note after it read as "need + visa" and the
@@ -400,6 +408,10 @@ def answer_asserts_standing(answer: str) -> bool:
     if said in _BARE_PERMIT_ANSWERS:
         return True
     tokens = said.split()
+    # A row that opens with "No" denies; what follows is a note (ABB: "No
+    # (Any offer of employment ... conditional upon a work permit)").
+    if tokens[0] in {"no", "nein", "hayir", "non", "nee", "nie", "ne", "nej", "ei", "nao"}:
+        return False
     for match in _ASSERTS_RX.finditer(said):
         start = len(said[: match.start()].split())
         if any(token in _NEGATOR_TOKENS for token in tokens[max(0, start - 3):start]):

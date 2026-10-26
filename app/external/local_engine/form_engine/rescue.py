@@ -154,6 +154,14 @@ class FieldRescueMixin(FormEngineConstants):
                   const applicationRoot=document.querySelector('[data-eaa-application-root="1"]')||document;
                   const excludedRegion=el=>{
                     if(el.closest?.('footer,[role="contentinfo"]')) return true;
+                    // Job-page widgets (ABB/Phenom "Email this job to", "Create
+                    // job alert", save-job, chatbot) are not the application.
+                    if(/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert/i
+                        .test([el.id,el.name,el.getAttribute?.('aria-label'),el.getAttribute?.('placeholder')].join(' '))) return true;
+                    for(let near=el.parentElement, d=0; near && d<4; d+=1, near=near.parentElement){
+                      if(/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?|create job alert|get notified)\b/i
+                          .test(String(near.innerText||'').slice(0,300))) return true;
+                    }
                     const owner=el.closest?.('form,[role="form"],[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
                     if(!owner || owner===applicationRoot) return false;
                     const text=norm(owner.innerText||owner.textContent||'');
@@ -580,6 +588,14 @@ class FieldRescueMixin(FormEngineConstants):
                   const applicationRoot=document.querySelector('[data-eaa-application-root="1"]')||document;
                   const excludedRegion=el=>{
                     if(el.closest?.('footer,[role="contentinfo"]')) return true;
+                    // Job-page widgets (ABB/Phenom "Email this job to", "Create
+                    // job alert", save-job, chatbot) are not the application.
+                    if(/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert/i
+                        .test([el.id,el.name,el.getAttribute?.('aria-label'),el.getAttribute?.('placeholder')].join(' '))) return true;
+                    for(let near=el.parentElement, d=0; near && d<4; d+=1, near=near.parentElement){
+                      if(/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?|create job alert|get notified)\b/i
+                          .test(String(near.innerText||'').slice(0,300))) return true;
+                    }
                     const owner=el.closest?.('form,[role="form"],[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
                     if(!owner || owner===applicationRoot) return false;
                     const text=norm(owner.innerText||owner.textContent||'');

@@ -333,7 +333,7 @@ class ValidationMixin(FormEngineConstants):
               const applicationRoot=document.querySelector('[data-eaa-application-root="1"]');
               const inApplication=el=>{
                 if(applicationRoot && !applicationRoot.contains(el)) return false;
-                if(el.closest?.('footer,[role="contentinfo"]')) return false;
+                if(el.closest?.('footer,[role="contentinfo"]')) return false; if(/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert/i.test([el.id,el.name,el.getAttribute?.('aria-label')].join(' '))) return false; { let near=el.parentElement; for(let d=0; near && d<4; d+=1, near=near.parentElement){ const said=String(near.innerText||'').slice(0,300); if(/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?)\b/i.test(said)) return false; } }
                 const owner=el.closest?.('[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
                 return !owner || !!owner.closest?.('[data-eaa-application-root="1"]');
               };
@@ -602,7 +602,7 @@ class ValidationMixin(FormEngineConstants):
                       const applicationRoot=document.querySelector('[data-eaa-application-root="1"]');
                       const inApplication=el=>{
                         if(applicationRoot && !applicationRoot.contains(el)) return false;
-                        if(el.closest?.('footer,[role="contentinfo"]')) return false;
+                        if(el.closest?.('footer,[role="contentinfo"]')) return false; if(/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert/i.test([el.id,el.name,el.getAttribute?.('aria-label')].join(' '))) return false; { let near=el.parentElement; for(let d=0; near && d<4; d+=1, near=near.parentElement){ const said=String(near.innerText||'').slice(0,300); if(/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?)\b/i.test(said)) return false; } }
                         // THE SITE'S FEEDBACK WIDGET IS ITS OWN SMALL FORM.
                         // Phenom (Thales) mounts "How would you rate your
                         // experience? No rating 1 star ... Send Feedback" on
