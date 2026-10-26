@@ -350,6 +350,9 @@ GERMAN_RULES: tuple[tuple[str, str], ...] = (
     ("REFERRAL_SOURCE",
      # Du-form too: softgarden asked "Wie hast du diesen Job gefunden?*", it
      # stayed UNKNOWN and the required select blocked the final Submit.
+     # Flexjet (ClearCompany): "Please select where you heard about this opportunity below:"
+     r"\b(?:where|how) (?:did )?you (?:first )?(?:hear|heard|learn|learned|learnt|came across) (?:about |of |out about )?(?:this|the|our|us)\b|"
+     r"\b(?:where|how) (?:did )?you (?:found|find) (?:this|the|our) (?:job|position|opportunity|vacancy|posting|advert|offer)\b|"
      r"\bwie (?:sind|haben|wurden|hast|bist|habt|seid) (?:sie|du|ihr) (?:\w+ ){0,5}"
      r"(?:aufmerksam|erfahren|gefunden|gestossen)"
      r"|\bwo (?:sind|haben|hast|bist|habt|seid) (?:sie|du|ihr) (?:\w+ ){0,5}"
