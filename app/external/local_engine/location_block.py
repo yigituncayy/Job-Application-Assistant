@@ -153,11 +153,26 @@ _MAX_NOTICE_CHARS = 260
 
 def _explicit_hit(raw: str) -> str:
     """Reddi ilan eden satırı sayfanın kendi yazımıyla döndür, yoksa ""."""
+    # A notice is often one paragraph of several sentences: Pauwels' "Thank you
+    # for your interest. Unfortunately, job applications are not available in
+    # your region. To ensure ..." is 330 characters on one line and was never
+    # read; "Apply now" was pressed three times. Each sentence is a line.
+    # A sentence cut out of a longer line must be ABOUT applying, or a benefits
+    # paragraph ("childcare not available in your area") would end the job.
+    job_words = re.compile(r"\b(?:job|jobs|position|role|vacanc\w*|opening|application|applications|apply|applying|candidat\w*|bewerbung\w*|candidature|solicitud\w*|sollicitatie\w*)\b")
+    pieces = []
     for line in raw.splitlines():
+        parts = re.split(r"(?<=[.!?])\s+", line)
+        pieces.append((line, False))
+        if len(parts) > 1:
+            pieces.extend((part, True) for part in parts)
+    for line, cut in pieces:
         line = line.strip()
         if not line:
             continue
         normalized = normalize_text(line)
+        if cut and not job_words.search(normalized):
+            continue
         if not normalized or len(normalized) > _MAX_NOTICE_CHARS:
             continue
         if any(rule.search(normalized) for rule in _EXPLICIT_RULES):
