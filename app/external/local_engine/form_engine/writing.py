@@ -1058,6 +1058,8 @@ class FieldWriterMixin(FormEngineConstants):
         # widget's own commit path -- same parse, same format, same events.
         if field.kind == "date" and self._set_date_via_widget_api(target, answer):
             return
+        if field.kind in {"date", "text"} and self._pick_react_datepicker_day(target, answer):
+            return
         if field.kind in {"date", "text"} and self._pick_litepicker_day(target, answer):
             return
         if field.kind in {"date", "text"} and self._pick_labelled_calendar(target, answer):
@@ -1448,6 +1450,46 @@ class FieldWriterMixin(FormEngineConstants):
       return String(el.value || '');
     }
     """
+
+    def _pick_react_datepicker_day(self, target: Locator, answer: str) -> bool:
+        """react-datepicker: year/month from its own selects, then the day cell.
+
+        MSC/Explora's Phenom "Date of Birth" (mm/dd/yyyy) opens the calendar on
+        click and takes focus off the box: typed keys go nowhere, fill() is
+        dropped on blur, and the run stopped on field_unrecoverable.
+        """
+        parsed = _parse_history_date(str(answer or ""))
+        if not parsed or not parsed[1] or not parsed[2]:
+            return False
+        year, month, day = parsed
+        try:
+            if not target.evaluate("el => !!el.closest('.react-datepicker__input-container,.react-datepicker-wrapper')"):
+                return False
+            target.click()
+            pop = self._scope.locator(".react-datepicker").last
+            pop.wait_for(state="visible", timeout=2000)
+            for css, value in ((".react-datepicker__year-select", str(year)),
+                               (".react-datepicker__month-select", str(month - 1))):
+                box = pop.locator(css)
+                if box.count():
+                    box.first.select_option(value)
+                    self.page.wait_for_timeout(120)
+            cell = pop.locator(
+                f".react-datepicker__day--{day:03d}:not(.react-datepicker__day--outside-month)"
+                ":not(.react-datepicker__day--disabled)"
+            )
+            if not cell.count():
+                return False
+            cell.first.click()
+            self.page.wait_for_timeout(200)
+            value = str(target.input_value() or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_pick_react_datepicker_day")
+            return False
+        if not value.strip() or str(year) not in value:
+            return False
+        print(f"      [DATE-API] react-datepicker: {value}")
+        return True
 
     def _pick_litepicker_day(self, target: Locator, answer: str) -> bool:
         parsed = _parse_history_date(str(answer or ""))
