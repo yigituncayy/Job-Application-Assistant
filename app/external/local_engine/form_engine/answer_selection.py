@@ -396,6 +396,20 @@ def _truthful_replacement(engine: FormEngine, field: DetectedField) -> str:
                 and not is_affirmative_answer(str(option))
                 and not _false_legal_claim(engine, field, str(option))):
             return str(option)
+    # THE QUESTION'S OWN TRUTH IS NO: its "No, ..." row says it. team.blue's
+    # "legal right to work ... without requiring employer visa sponsorship?"
+    # offered "No, I would require visa sponsorship"; that row reads as the
+    # permit-need claim, the loop above skipped it and the run stopped.
+    if field.options:
+        claim, truth = legal_truth_from_profile(
+            question, profile=engine.answer_engine.profile, job=engine.job,
+            profile_data=dict(engine.profile_data or {}), context=str(field.context_text or ""),
+        )
+        if claim is not None and truth is False and claim.topic != PERMIT_NEEDED:
+            from ..ai.option_matching import no_option
+            row = no_option(list(field.options or []))
+            if row and not _false_legal_claim(engine, field, str(row)):
+                return str(row)
     intent = classify_intent(
         field.label, field.context_text, kind=field.kind,
         options=list(field.options or []),
