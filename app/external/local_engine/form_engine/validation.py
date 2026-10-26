@@ -423,7 +423,8 @@ class ValidationMixin(FormEngineConstants):
                 if(el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i]')) continue;
                 // A question's own heading ("Please select one option: *",
                 // Thales) is not its error: messages do not end in ":"/"*"/"?".
-                if(/[:?*]\s*$/.test(text) || /(^|[\s_-])label/i.test(String(el.className||''))) continue;
+                // Lever ends its required question in "✱" (Finom: held a chosen C1).
+                if(/[:?*✱＊]\s*$/.test(text) || /(^|[\s_-])label/i.test(String(el.className||''))) continue;
                 const explicit=/missing entry for required field\s*:/i.test(text);
                 // A PARAGRAPH IS NOT A MESSAGE. Thales' diversity notice ends
                 // "...If you prefer not to disclose this information, please
