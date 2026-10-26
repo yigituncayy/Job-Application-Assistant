@@ -615,6 +615,15 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
 
 
     raw = str(answer or "")
+    # A NUMBER IS MATCHED WHOLE. Talent-C's (recruitcrm) postal-code search
+    # listed "Singapore 340000" first and "Başıbüyük Mahallesi, 34000 Kadikoy,
+    # Turkey" fourth; the prefix took Singapore. A digit answer must stand as
+    # its own number in the row, and the applicant's country breaks a tie.
+    if re.fullmatch(r"\d{4,10}", raw.strip()):
+        whole = [o for o in options if re.search(rf"(?<!\d){re.escape(raw.strip())}(?!\d)", str(o))]
+        if whole:
+            home = [o for o in whole if re.search(r"(?i)\b(turkey|t[uü]rkiye|turkei|turquie|turqu[ií]a|turchia|turcja|turkije)\b", str(o))]
+            return (home or whole)[0]
     # THE ROW THAT SAYS THE ANSWER IS THE ANSWER. "A2" read as a CEFR level
     # matched the first row on that rung, and a driving-licence list
     # (A, A1, A2, AM, B...) got class A1 for the applicant's A2.
