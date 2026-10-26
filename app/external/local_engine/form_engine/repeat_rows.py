@@ -433,6 +433,13 @@ class RepeatRowsMixin(FormEngineConstants):
             "website", "web site", "url", "homepage", "phone", "telephone", "fax",
             "email", "e mail", "address", "zip", "postal", "postcode",
         ))
+        # A GRADE IS NOT THE DEGREE. Fortinet's "Average Grade" matched the
+        # German "Grad" and got "B.Sc."; marks belong to the GPA rule.
+        if kind == "education" and re.search(
+            r"\b(?:average grade|grade average|grades?|gpa|cgpa|mark|marks|score|note|noten?durchschnitt|"
+            r"abschlussnote|not ortalamasi|ortalama|moyenne|nota media|voto)\b", label,
+        ) and not re.search(r"\bgraduat", label):
+            return ""
         for role, words in specific.items():
             if contact_attribute and role in {"company", "school"}:
                 continue
