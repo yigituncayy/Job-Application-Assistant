@@ -80,6 +80,7 @@ class FormEngineCore(FormEngineConstants):
         #: a manual pause.  These fields are finished: the engine neither
         #: re-answers nor re-verifies them, it continues from the empty ones.
         self._manual_locked_operations: dict[str, str] = {}
+        self._manual_cleared_operations: set[str] = set()
         self._manual_lock_logged: set[str] = set()
         self._in_manual_resume = False
         #: operation key -> value as the engine saw the page when it paused;
@@ -302,6 +303,15 @@ class FormEngineCore(FormEngineConstants):
             if not value:
                 self._manual_locked_operations.pop(key, None)
                 self._manual_lock_logged.discard(key)
+                # EMPTIED BY HAND IS AN ANSWER TOO. Flexjet: the operator paused,
+                # deleted an invented referee and resumed; the box was blank, so
+                # it went back to the engine and was written again.
+                before = str((self._manual_pause_snapshot or {}).get(key, "") or "").strip()
+                if before and not self._looks_like_placeholder(before):
+                    self._manual_cleared_operations.add(key)
+                    self._mark_deliberate_blank(field)
+                    locked += 1
+                    continue
                 if getattr(field, "required", False):
                     blanks.append(str(field.label or field.kind or "")[:40])
                 continue
@@ -342,10 +352,18 @@ class FormEngineCore(FormEngineConstants):
         keeps the lock (and refreshes it).  Only a control that has gone blank
         goes back to the engine.
         """
+        key = self._operation_key(field)
+        cleared = getattr(self, "_manual_cleared_operations", None)
+        if cleared and key in cleared:
+            value = str(getattr(field, "value", "") or "").strip()
+            if not value or self._looks_like_placeholder(value):
+                return True
+            # The operator typed something after all: an ordinary lock now.
+            cleared.discard(key)
+            self._manual_locked_operations[key] = value
         locked = getattr(self, "_manual_locked_operations", None)
         if not locked:
             return False
-        key = self._operation_key(field)
         if key not in locked:
             return False
         value = str(getattr(field, "value", "") or "").strip()

@@ -371,6 +371,10 @@ class FieldRescueMixin(FormEngineConstants):
                     // The employer's phone is not the applicant's (Paylocity
                     // workHistory.companyPhone got the profile number).
                     if(semantic && /\b(company|employer|organi[sz]ation|firm|school|university|institution|college|reference|referee|supervisor|manager|emergency|recruiter|arbeitgeber|firma|unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren|referr|recommended by|doporu|empfohlen|consigliat|recomend|aanbevolen|polecon|tavsiye)/.test(hint)) continue;
+                    if(el.getAttribute && el.getAttribute('data-eaa-deliberate-blank')) continue;
+                    // A REFEREE'S ROW: its Email sits beside "Reference Name 2" and
+                    // names nobody itself (Flexjet got the applicant's e-mail x3).
+                    if(semantic && (n=>{for(let a=n.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){const k=a.querySelectorAll('input:not([type=hidden]),select,textarea').length;if(k>8)break;if(k>=2&&/(^|[^a-z])(referen|referee)/i.test(String(a.innerText||'').slice(0,400)))return true;}return false;})(el)) continue;
                     if(stepperOwner(el) && semantic==='phone') continue;
                     // THE DIAL PICKER IS NOT THE NUMBER BOX. Oracle labels its
                     // country-code combobox "Phone Number" and shows "+90";
@@ -765,6 +769,10 @@ class FieldRescueMixin(FormEngineConstants):
                     if(historyOwner(el) && ['street_address','postal_code','state','city'].includes(semantic)) continue;
                     // "Company Website" is the employer's site, not the applicant's GitHub.
                     if(semantic && /\b(company|employer|organi[sz]ation|firm|school|university|institution|college|reference|referee|supervisor|manager|emergency|recruiter|arbeitgeber|firma|unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren|referr|recommended by|doporu|empfohlen|consigliat|recomend|aanbevolen|polecon|tavsiye)/.test(hint)) continue;
+                    if(el.getAttribute && el.getAttribute('data-eaa-deliberate-blank')) continue;
+                    // A REFEREE'S ROW: its Email sits beside "Reference Name 2" and
+                    // names nobody itself (Flexjet got the applicant's e-mail x3).
+                    if(semantic && (n=>{for(let a=n.parentElement,d=0;a&&d<4;d+=1,a=a.parentElement){const k=a.querySelectorAll('input:not([type=hidden]),select,textarea').length;if(k>8)break;if(k>=2&&/(^|[^a-z])(referen|referee)/i.test(String(a.innerText||'').slice(0,400)))return true;}return false;})(el)) continue;
                     if(!semantic || used.has(semantic)) continue;
                     el.setAttribute('data-eaa-profile-rescue',semantic);
                     used.add(semantic);

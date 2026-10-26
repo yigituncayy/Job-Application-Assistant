@@ -1415,6 +1415,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         row_answer = engine._repeat_row_answer(field)
         if row_answer is not None:
             verdict, row_value = row_answer
+            if verdict == "reference":
+                # A referee is a record the profile does not hold: never invented,
+                # required or not (the gate hands a required one to the person).
+                _skip(ignored_optional, field, "referans kaydi yok")
+                engine._mark_deliberate_blank(field)
+                print(f"      [ROW] {field.label[:60]}: referans kaydı yok, boş bırakıldı (uydurulmaz)")
+                return None
             if verdict == "surplus":
                 if engine._drop_surplus_history_row(field):
                     return None
@@ -2044,6 +2051,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         chosen = (field, str(answer))
 
     selected_field, answer = chosen
+    # A REFEREE IS A RECORD, WHOEVER ANSWERED. Flexjet's "Reference Name 2"
+    # got "Mr. Ali Vural" from the model. With no referee on file the box
+    # stays empty; a consent radio about references is not such a box.
+    if (selected_field.kind in {"text", "textarea", "email", "tel"}
+            and re.search(r"(?i)\b(references?|referees?|referenz\w*|referans\w*)\b", str(selected_field.label or ""))
+            and not re.search(r"(?i)\b(job|requisition|posting|vacancy|stellen|number|no\.?|id|code)\b", str(selected_field.label or ""))
+            and not list((dict(engine.profile_data or {})).get("references") or [])):
+        engine._mark_deliberate_blank(selected_field)
+        _skip(ignored_optional, selected_field, "referans kaydi yok")
+        print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: referans kaydı yok, uydurulmaz")
+        return None
     answer = _date_for_part(selected_field, str(answer))
     untrue = _false_legal_claim(engine, selected_field, str(answer)) or _foreign_pay_quote(
         engine, selected_field, str(answer)

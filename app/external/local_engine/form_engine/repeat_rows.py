@@ -364,6 +364,12 @@ class RepeatRowsMixin(FormEngineConstants):
     def _repeat_section_kind(info: dict[str, Any]) -> str:
         labels = normalize_text(" ".join(info.get("row_labels") or []))
         heading = normalize_text(str(info.get("heading") or ""))
+        # A REFEREE'S ROW IS ANOTHER PERSON'S RECORD. Flexjet's "Reference Name
+        # 1 | Email | Company": the Company box read as employment and got
+        # Contoso, the model invented "Mr. Ali Vural", contact rescue wrote
+        # the applicant's own e-mail. The profile holds no referees: blank.
+        if re.search(r"\b(references?|referees?|referenz(?:en|person)?|referans|referencias?|referenties?|referenze)\b", labels):
+            return "reference"
         # A row that has an employer is employment whatever the heading says;
         # a row that has an institution is education.
         for kind in ("work_experience", "education"):
@@ -729,6 +735,11 @@ class RepeatRowsMixin(FormEngineConstants):
             return None
         kind = self._repeat_section_kind(info)
         if not kind:
+            return None
+        if kind == "reference":
+            refs = list((dict(getattr(self, "profile_data", {}) or {})).get("references") or [])
+            if not refs:
+                return ("reference", "")
             return None
         role = self._repeat_field_role(kind, field)
         if not role:

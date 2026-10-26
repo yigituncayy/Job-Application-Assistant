@@ -754,6 +754,14 @@ class WriteRecoveryMixin(FormEngineConstants):
         unresolved = getattr(self, "_unresolved_question_operations", None)
         if isinstance(unresolved, set):
             unresolved.discard(op_key)
+        # The DOM rescues (contact, free text) read the page, not this ledger:
+        # the box carries the decision itself, or they fill it anyway.
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if target.count():
+                target.evaluate("el => el.setAttribute('data-eaa-deliberate-blank', '1')", timeout=1500)
+        except Exception as _obs_exc:  # noqa: BLE001 - advisory
+            obs.swallowed(_obs_exc, "_mark_deliberate_blank.stamp")
 
     def _write_target_identity_ok(self, target: Locator, field: DetectedField) -> bool:
         """Is the node still carrying this field's stamp the SAME question?
