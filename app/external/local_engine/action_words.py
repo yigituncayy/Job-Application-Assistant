@@ -299,6 +299,15 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "without a resume", "apply without cv", "apply without resume", "no cv",
     "sans cv", "sin cv", "sin curriculum", "senza cv", "zonder cv", "bez cv",
     "cv'siz", "ozgecmissiz",
+    # A PAGE ABOUT APPLYING IS NOT THE APPLICATION (2026-10-26). ABB's header
+    # "How to apply" was pressed instead of "Apply now", Lufthansa Systems'
+    # "Hogyan jelentkezhetsz?" instead of "JELENTKEZEM"; both looped.
+    "how to apply", "how do i apply", "how can i apply", "how to submit",
+    "application tips", "hogyan jelentkezhetsz", "hogyan jelentkezz",
+    "hogyan jelentkezhetek", "wie bewerbe ich mich", "so bewerben sie sich", "bewerbungsprozess",
+    "bewerbungstipps", "comment postuler", "comment candidater", "como aplicar", "cómo aplicar",
+    "como postular", "cómo postular", "come candidarsi", "hoe solliciteer", "jak aplikovat",
+    "jak aplikować", "nasil basvurulur", "nasıl başvurulur", "basvuru sureci", "başvuru süreci",
 )
 
 #: The same, as one pattern for a label read off the page.
