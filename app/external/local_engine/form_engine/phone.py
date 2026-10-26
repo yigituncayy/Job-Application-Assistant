@@ -33,6 +33,9 @@ PHONE_WORDS: tuple[str, ...] = (
     "telefonnumer", "numer telefonu", "telefonu",
     "telefonnummer", "mobilnummer",
     "telefon numarasi", "cep telefonu", "telefon numarası",
+    # Nordic / Central-European forms (jobylon Finnish "Puhelinnumero").
+    "puhelinnumero", "puhelin", "matkapuhelin", "telefonszam", "telefonnummer",
+    "telefonni cislo", "telefonne cislo", "tilefono", "tilefwno",
 )
 
 

@@ -367,6 +367,7 @@ class WriteRecoveryMixin(FormEngineConstants):
                 and self._phone_digits(current) == self._phone_digits(answer)
                 and valid
                 and not message
+                and not self._phone_country_unset_near(field, current)
             ):
                 print(f"      ~ {field.label}: telefon zaten doğru, yeniden yazılmıyor")
                 return True, False
@@ -381,6 +382,25 @@ class WriteRecoveryMixin(FormEngineConstants):
             except Exception:
                 return False, False
         return False, False
+
+    def _phone_country_unset_near(self, field: DetectedField, current: str) -> bool:
+        """National digits beside a country picker that does not show Türkiye.
+
+        jobylon (Cinia): the CV parser wrote "5301234566", the intl-tel-input
+        flag said "Maata ei ole valittu / Virheellinen maakoodi"; equal digits
+        read as "already correct", the picker was never set and the run looped.
+        """
+        if re.match(r"\s*(?:\+|00)", str(current or "")):
+            return False
+        try:
+            target = self._scope.locator(f'[data-eaa-field="{field.key}"]').first
+            if not target.count():
+                return False
+            return (self._phone_prefix_selector_present_near_target(target)
+                    and not self._phone_country_verified_near_target(target))
+        except Exception as exc:  # noqa: BLE001 - advisory only
+            obs.swallowed(exc, "_phone_country_unset_near")
+            return False
 
     def _clear_text_control(self, field: DetectedField) -> None:
         """Metin kontrolünü gerçekten boşalt (React state dahil)."""
