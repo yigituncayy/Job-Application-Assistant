@@ -493,6 +493,18 @@ class RepeatableSectionMixin(FormEngineConstants):
             "WORK_HISTORY_CURRENT": "is_current",
         }
         source_key = key_by_intent.get(intent)
+        # A TEXT BOX TAKES A TITLE, NOT A FLAG. Slalom's "Current Position"
+        # free-text box was read as "is this your current position?" and got
+        # a bare "No". It names the current job's title, or nothing.
+        if source_key == "is_current" and field.kind in {"text", "textarea"} and not field.options:
+            current = next(
+                (row for row in list((dict(getattr(self, "profile_data", {}) or {})).get("work_experience") or [])
+                 if isinstance(row, dict) and row.get("is_current")),
+                None,
+            )
+            if current is None:
+                return "Not currently employed"
+            return str(current.get("job_title") or "").strip() or None
         if not source_key:
             # A split date has no intent of its own: its label is the bare word
             # "Month" or "Year". The control's id says which date it belongs to.

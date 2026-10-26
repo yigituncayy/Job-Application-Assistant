@@ -232,7 +232,12 @@
                   && controls.some(node => /first.?name|given.?name|vorname|prenom|nombre/i.test(said(node)))
                   && controls.some(node => /last.?name|surname|family.?name|nachname|apellido|cognome/i.test(said(node)))
                   && controls.some(node => node.matches('input[type="email"]') || /e-?mail|uname/i.test(said(node)));
-                const applicationProof = (submitAction && (hasUpload || documentWords)) || identityForm;
+                // A CV UPLOAD UNDER WORK/EDUCATION HISTORY IS THE APPLICATION, even
+                // when its SMS consent says "marketing" and it ends in "Continue":
+                // Slalom's form lost 55, the root shrank to Personal Information
+                // and six sections (password, terms, education...) were never read.
+                const applicationProof = (submitAction && (hasUpload || documentWords)) || identityForm
+                  || (hasUpload && applicationWords && controls.length >= 12);
                 if (badRootRx.test(text) && !sendsApplication && !applicationProof) score -= 55;
                 else if (signsIn(root) && !sendsApplication) score -= 55;
                 if (root.closest('footer,[role="contentinfo"]')) score -= 100;
