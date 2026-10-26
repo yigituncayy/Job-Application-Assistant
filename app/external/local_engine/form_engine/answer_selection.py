@@ -1610,6 +1610,19 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen_meta = {"source": "TRUTH_RECORD", "intent": "RECORD_YES_NO"}
                 print(f"      [TRUTH-FIRST] {label_s[:70]}: {word} ({verdict[1][:60]})")
 
+    # THE LANGUAGE HE READS IN. Motorola (Workday): "Which language would you
+    # like to review the Motorola Solutions Data Privacy policy in?" reached no
+    # rule, the page agent kept opening the list and the step looped.
+    if chosen is None and field.options and re.search(
+        r"(?i)\b(which|what|preferred|select (?:the|your)?)\b.{0,30}\blanguage\b.{0,60}\b(review|read|receive|view|see|display|communicat|correspond|privacy|policy|notice|consent|documents?|interview)",
+        str(field.label or ""),
+    ):
+        english = find_option("English", list(field.options or []))
+        if english:
+            chosen = (field, english)
+            chosen_meta = {"source": "READING_LANGUAGE", "intent": "READING_LANGUAGE"}
+            print(f"      [LANG] {str(field.label or '')[:70]}: {english}")
+
     # Policy planner now owns only true application-policy fields.
     # Country/work-auth/sponsorship remain policy-driven, while profile
     # identity is already locked above.
