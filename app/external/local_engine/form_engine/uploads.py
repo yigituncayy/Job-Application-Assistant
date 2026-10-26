@@ -122,6 +122,28 @@ _SLOT_FILES_JS = r"""
 class FileUploadMixin(FormEngineConstants):
     """Document slots, accepted formats and upload receipts."""
 
+    _IMPORT_PROVIDER_RX = re.compile(
+        r"(?i)\b(indeed|dropbox|google ?drive|one ?drive|box\.com|icloud|linked ?in|seek|xing|stepstone)\b"
+    )
+
+    def _import_provider_control(self, control) -> bool:
+        """An "import from Indeed/Dropbox/Drive/LinkedIn" item is not a file button.
+
+        Genmab (Phenom): the upload card's Indeed item was clicked inside
+        expect_file_chooser; the tab went to Indeed's OAuth screen, the form
+        engine pressed its "Allow" and the filled application was lost.
+        """
+        try:
+            said = control.evaluate(
+                "el => [el.innerText, el.getAttribute('aria-label'), el.getAttribute('title'), "
+                "el.getAttribute('data-provider'), el.className, el.querySelector('img')?.alt].join(' ')",
+                timeout=800,
+            )
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_import_provider_control")
+            return False
+        return bool(self._IMPORT_PROVIDER_RX.search(str(said or "")))
+
     def _finish_image_crop(self) -> None:
         """Accept an upload's default crop, only inside its active crop modal."""
         for _ in range(4):
@@ -545,6 +567,8 @@ class FileUploadMixin(FormEngineConstants):
                     continue
                 chooser = None
                 try:
+                    if self._import_provider_control(control):
+                        raise RuntimeError('import provider, not a file button')
                     with self.page.expect_file_chooser(timeout=850) as info_event:
                         control.click(force=True, timeout=850)
                     chooser = info_event.value
@@ -747,6 +771,8 @@ class FileUploadMixin(FormEngineConstants):
                 # Never leave an OS file dialog open over the browser: a card
                 # that opens the chooser itself gets the file through it.
                 try:
+                    if self._import_provider_control(control):
+                        raise RuntimeError('import provider, not a file button')
                     with self.page.expect_file_chooser(timeout=700) as info:
                         control.click(timeout=2_000)
                     chooser = info.value
@@ -852,6 +878,8 @@ class FileUploadMixin(FormEngineConstants):
         if marked:
             trigger = self._scope.locator('[data-eaa-upload-trigger="1"]').first
             try:
+                if self._import_provider_control(trigger):
+                    raise RuntimeError('import provider, not a file button')
                 with self.page.expect_file_chooser(timeout=5_000) as chooser:
                     trigger.click(timeout=3_000)
                 chooser.value.set_files(str(path))
@@ -1581,6 +1609,8 @@ class FileUploadMixin(FormEngineConstants):
                     continue
                 chooser = None
                 try:
+                    if self._import_provider_control(loc):
+                        raise RuntimeError('import provider, not a file button')
                     with self.page.expect_file_chooser(timeout=750) as info:
                         loc.click(force=True, timeout=750)
                     chooser = info.value
@@ -3016,6 +3046,8 @@ class FileUploadMixin(FormEngineConstants):
 
                 # Primary path: clicking opens a native file chooser.
                 try:
+                    if self._import_provider_control(loc):
+                        raise RuntimeError('import provider, not a file button')
                     with self.page.expect_file_chooser(timeout=1_200) as info:
                         loc.click(force=True, timeout=900)
                     info.value.set_files(str(self.files.resume))
