@@ -51,9 +51,11 @@ class SiemensAdapter(GenericAdapter):
                 continue
 
             if "applicationmethods" in url:
-                self._start_registration()
-                self.mark_progress()
-                continue
+                # The same Avature chooser ("Upload file / Self-complete")
+                # that the shared account flow passes on Slalom; the local
+                # upload-then-Continue stopped on siemens_continue_missing.
+                print("    Siemens ApplicationMethods ortak hesap/form akışına devredildi.")
+                return super().run()
 
             print("    Siemens kayıt/profil aşaması ortak doğrulanmış forma devredildi.")
             return super().run()

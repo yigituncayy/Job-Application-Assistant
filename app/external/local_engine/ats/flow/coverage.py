@@ -19,6 +19,8 @@ hands a still-unanswered page to the applicant by name.
 
 from __future__ import annotations
 
+import re
+
 from typing import Any
 
 from ...exceptions import ManualCheckpoint
@@ -94,6 +96,20 @@ def execute(run: Any) -> PhaseResult:
         labels = [field.label for field in required]
         labels.extend(coverage_issues)
         labels = list(dict.fromkeys(x for x in labels if x))
+        # A RECORDED ANSWER IS THE PERSON'S. Bihr (Teamtailor) asked "Permitir
+        # acceso a la cámara y el micrófono" for a video question; no retry
+        # can answer it, and the job looped until its budget ran out.
+        video_rx = re.compile(
+            r"(?i)\b(c[aá]mara|camera|kamera|micr[oó]fono|microphone|mikrofon|microfone|webcam|"
+            r"record (?:a |your )?video|video (?:answer|response|question|interview)|grabar (?:un )?v[ií]deo|"
+            r"video aufnehmen|vid[ée]o enregistr)",
+        )
+        if any(video_rx.search(str(x)) for x in labels):
+            raise ManualCheckpoint(
+                "Video/kamera cevabı istiyor; otomatik cevaplanamaz: "
+                + ", ".join(x for x in labels if video_rx.search(str(x)))[:200],
+                code="video_answer_required", recoverable=False,
+            )
         raise ManualCheckpoint(
             "Next/Submit bloke edildi; cevaplanmamış başvuru alanları: "
             + ", ".join(labels[:10]),
