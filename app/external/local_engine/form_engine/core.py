@@ -5,6 +5,7 @@ unchanged; only their address is new.
 """
 
 from __future__ import annotations
+import re
 from ..probe.vendor_frames import app_frames
 
 from .... import obs
@@ -511,13 +512,17 @@ class FormEngineCore(FormEngineConstants):
             obs.swallowed(_obs_exc, "_log_form_snapshot")
 
     def _record_successful_operation(self, field: DetectedField, answer: str, *, defer_guard: bool = False) -> None:
+        # A PASSWORD NEVER REACHES A LOG. The structured event bypassed the text
+        # scrubber and kept the ATS password in plain text (ZF SuccessFactors).
+        secret = str(field.kind or "") == "password" or bool(re.search(
+            r"(?i)pass\s*word|passwort|parola|şifre|sifre|contrase|mot de passe|wachtwoord|haslo|hasło", str(field.label or "")))
         obs.event(
             "field.filled",
             field=str(field.key or ""),
             kind=str(field.kind or ""),
             label=str(field.label or "")[:160],
             required=bool(field.required),
-            answer=str(answer)[:200],
+            answer="[REDACTED]" if secret else str(answer)[:200],
             option_count=len(field.options or []),
         )
         key = self._operation_key(field)
