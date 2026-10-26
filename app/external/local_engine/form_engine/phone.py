@@ -1014,6 +1014,14 @@ class PhoneNumberMixin(FormEngineConstants):
         label_hint = normalize_text(
             f"{field.label} {getattr(field, 'placeholder', '') or ''}"
         )
+        # THE ROWS SAY WHAT THE CONTROL IS. Nordea's SuccessFactors labels the
+        # device-type list "Phone Number" too (Cell/Home/Work/...); sharing
+        # phone:number with the number box, "Cell" read as damage to
+        # 5301234566 and the two were rewritten in turn until the timeout.
+        rows = [normalize_text(str(o)) for o in (field.options or []) if str(o).strip()]
+        device = {"cell", "mobile", "home", "work", "business", "voip", "fax", "landline", "personal", "other", "pager"}
+        if len(rows) >= 2 and sum(1 for r in rows if r in device or r.split(" ")[0] in device) >= max(2, len(rows) - 2):
+            return "device_type"
         # The id is asked first and, when it names a part, it decides.
         for hint in (self._phone_part_probe(field), label_hint):
             if not hint:
