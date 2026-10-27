@@ -403,6 +403,28 @@ def _refuse_force_onto_a_way_out(locator: Locator) -> None:
         )
 
 
+def _window_minimized(page: Page) -> bool:
+    """Is the window holding this page minimised? False when it cannot tell."""
+    try:
+        session = page.context.new_cdp_session(page)
+        try:
+            target = session.send("Target.getTargetInfo")["targetInfo"]["targetId"]
+        finally:
+            session.detach()
+        browser = page.context.browser
+        if browser is None:
+            return False
+        bsession = browser.new_browser_cdp_session()
+        try:
+            state = bsession.send("Browser.getWindowForTarget", {"targetId": target})["bounds"].get("windowState")
+        finally:
+            bsession.detach()
+        return str(state or "") == "minimized"
+    except Exception as _obs_exc:  # noqa: BLE001 - advisory only
+        obs.swallowed(_obs_exc, "capture_png.window_state")
+        return False
+
+
 def capture_png(page: Page, path: str, *, full_page: bool = True) -> bool:
     """Photograph the page without waiting for its web fonts.
 
@@ -413,6 +435,13 @@ def capture_png(page: Page, path: str, *, full_page: bool = True) -> bool:
     pressed it by hand. The DevTools capture reads what is painted and
     returns. Playwright's own capture stays as the fallback.
     """
+    # A MINIMISED WINDOW PAINTS NOTHING, AND THE CAPTURE NEVER RETURNS. The
+    # browser sits minimised under a full-screen game; Page.captureScreenshot
+    # then has no timeout and froze the engine 3 minutes before each Next
+    # (Nokia, MEGA, Nordea, Antwerp Space: HUNG). Measured on a separate
+    # Chromium: minimised -> the call did not return in 40 s.
+    if _window_minimized(page):
+        return False
     try:
         session = page.context.new_cdp_session(page)
         try:
