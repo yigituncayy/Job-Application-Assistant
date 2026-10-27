@@ -1022,6 +1022,13 @@ class PhoneNumberMixin(FormEngineConstants):
         device = {"cell", "mobile", "home", "work", "business", "voip", "fax", "landline", "personal", "other", "pager"}
         if len(rows) >= 2 and sum(1 for r in rows if r in device or r.split(" ")[0] in device) >= max(2, len(rows) - 2):
             return "device_type"
+        # A LIST IS NOT THE NUMBER. Alter Domus draws "Phone Number" as a
+        # combobox whose rows load only when opened: with no rows read yet it
+        # took phone:number beside the real tel box, and coverage held Next.
+        # A dial list is recognised before this (phone:dial_country).
+        if str(field.kind or "") in {"select", "combobox"} and not rows and not re.search(r"\d{4,}", str(field.value or "")):
+            if not any(token in label_hint for token in ("country code", "dial", "calling code", "prefix", "vorwahl", "landcode")):
+                return "device_type"
         # The id is asked first and, when it names a part, it decides.
         for hint in (self._phone_part_probe(field), label_hint):
             if not hint:

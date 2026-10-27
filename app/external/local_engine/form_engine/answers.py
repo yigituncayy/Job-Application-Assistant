@@ -1539,12 +1539,15 @@ class AnswerSelectionMixin(FormEngineConstants):
             # Return the site's own option: US lists commonly say Cell.
             # No device on offer (BMO: Business/Personal x Primary/Secondary):
             # the applicant's own number is personal and primary.
+            # A mobile row in any wording wins before Home/Primary: Alter Domus
+            # got "Home" for a mobile number.
             "phone_type": next((str(option) for alias in (
-                "mobile", "cell", "cell phone", "cellular", "mobile phone", "mobil", "cep",
-                "personal mobile", "personal primary", "personal", "home", "primary",
+                "mobile", "cell", "cell phone", "cellular", "mobile phone", "mobil", "cep", "personal mobile",
             ) for option in field.options if normalize_text(str(option)) == alias), next(
                 (str(option) for option in field.options
-                 if re.search(r"\b(mobile|cell|cellular)\b", normalize_text(str(option)))), "Mobile")),
+                 if re.search(r"\b(mobile|cell|cellular|handy|mobil|cep)\b", normalize_text(str(option)))), next(
+                (str(option) for alias in ("personal primary", "personal", "home", "primary")
+                 for option in field.options if normalize_text(str(option)) == alias), "Mobile"))),
             "gender": str(personal.get("gender") or personal.get("sex") or "").strip(),
             "honorific": str(personal.get("honorific") or personal.get("title") or "").strip(),
             "professional_title": str(personal.get("current_position_title") or personal.get("current_job_title") or "").strip(),
