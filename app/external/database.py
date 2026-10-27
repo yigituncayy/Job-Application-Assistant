@@ -39,6 +39,9 @@ class ExternalDatabase:
         # LOCAL_PENDING is NOT terminal: a job left pending (a cut-off run, a
         # cool-down skip) was passed over by every later scan as "done".
         "LOCAL_SUBMITTED",
+        # Three failed tries, or a week since it was found: given up for good
+        # (user, 2026-10-27). Kept as a row so a later scan does not re-find it.
+        "LOCAL_ABANDONED",
         # LOCAL_SKIPPED is deliberately NOT terminal: a job passed over in an
         # earlier run (Ctrl+C, a closed tab, a checkpoint) is offered again.
         # The applicant asked for it; skipping it silently lost real jobs.
@@ -254,8 +257,11 @@ class ExternalDatabase:
         re.I,
     )
     MAX_RETRIES = 2
+    #: A job is tried at most this many times in all, within this many days.
+    MAX_ATTEMPTS = 3
+    RETRY_WINDOW_DAYS = 7
 
-    def retry_candidates(self, *, code_since: str = "", limit: int = 20, max_age_days: int = 21) -> list[sqlite3.Row]:
+    def retry_candidates(self, *, code_since: str = "", limit: int = 20, max_age_days: int = 7) -> list[sqlite3.Row]:
         """Failed jobs worth one more run, newest first."""
         from datetime import timedelta
         now = utc_now()
@@ -273,7 +279,9 @@ class ExternalDatabase:
             if not self.RETRYABLE_FAILURE.search(error):
                 continue
             rest = str(row["retry_after"] or "")
-            fixed_since = bool(code_since) and str(row["updated_at"] or "") < code_since
+            # An engine change lets a job skip its rest only once: every commit
+            # counted as a change and the same failures ran in every run.
+            fixed_since = bool(code_since) and str(row["updated_at"] or "") < code_since and not int(row["retry_count"] or 0)
             if rest > now and not fixed_since:
                 continue
             if self.submitted_elsewhere(str(row["linkedin_job_id"])):
@@ -369,6 +377,20 @@ class ExternalDatabase:
                 "UPDATE external_jobs SET retry_after=? WHERE linkedin_job_id=?",
                 (until, linkedin_job_id),
             )
+            # THREE STRIKES, OR A WEEK. Yesterday's failures were tried again in
+            # every run (each commit counted as "engine changed"); 61 of 131
+            # minutes went to jobs that failed again. Gone for good after that.
+            row = self.conn.execute(
+                "SELECT attempt_count, discovered_at FROM external_jobs WHERE linkedin_job_id=?",
+                (linkedin_job_id,),
+            ).fetchone()
+            if row is not None:
+                week_ago = (datetime.now(timezone.utc) - timedelta(days=self.RETRY_WINDOW_DAYS)).replace(microsecond=0).isoformat()
+                if int(row[0] or 0) >= self.MAX_ATTEMPTS or str(row[1] or "") < week_ago:
+                    self.conn.execute(
+                        "UPDATE external_jobs SET status='LOCAL_ABANDONED', last_error=? WHERE linkedin_job_id=?",
+                        (f"Vazgecildi ({int(row[0] or 0)} deneme / 7 gun): {str(error or '')[:300]}", linkedin_job_id),
+                    )
         self.conn.commit()
         # _run_one has more than a dozen exit points, but every terminal
         # outcome passes through here. Logging once at this choke point gives
