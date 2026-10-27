@@ -885,11 +885,16 @@ class ValidationMixin(FormEngineConstants):
                           }
                           if(!value || placeholder.test(value)){
                             let owner=el;
-                            for(let depth=0;owner&&depth<5;depth++,owner=owner.parentElement){
+                            // Microsoft's location picker shows its choice as a
+                            // pill six levels up; stop at a box holding another
+                            // control so a neighbour's chip is never borrowed.
+                            for(let depth=0;owner&&depth<8;depth++,owner=owner.parentElement){
+                              if(depth>0 && [...(owner.querySelectorAll?.('input:not([type="hidden"]),select,textarea')||[])].some(x=>x!==el)) break;
                               const selected=owner.querySelector?.(
                                 '[class*="single-value" i],[class*="singleValue" i],'
                                 +'[data-testid*="single-value" i],[class*="multi-value" i],'
                                 +'[class*="multiValue" i],[data-testid*="multi-value" i],'
+                                +'[class*="pills-module_label" i],[class*="pill-label" i],[class*="chip-label" i],[class*="MuiChip-label" i],'
                                 +'[data-selected="true"],[data-state="selected"],'
                                 +'[data-state="checked"],.v-autocomplete__selection,.v-select__selection,.v-combobox__selection'
                               );
