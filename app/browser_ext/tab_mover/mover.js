@@ -12,7 +12,11 @@ const isWork = w => (w.tabs || []).some(t => /linkedin\.com\//i.test(t.url || t.
 async function focusWork(except) {
   const wins = await chrome.windows.getAll({populate: true});
   const work = wins.find(w => w.id !== except && w.type === 'normal' && isWork(w));
-  if (work) await chrome.windows.update(work.id, {focused: true});
+  // NEVER OVER ANOTHER APP. focused:true raises the window over whatever the
+  // user is doing (a game, 2026-10-27). Only when the browser already has the
+  // OS focus is the work window re-focused; otherwise it is still the last
+  // focused browser window (the CAPTCHA window opens unfocused).
+  if (work && !work.focused && wins.some(w => w.focused)) await chrome.windows.update(work.id, {focused: true});
 }
 
 globalThis.eaaMoveToCaptchaWindow = async (url) => {

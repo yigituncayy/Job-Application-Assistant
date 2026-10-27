@@ -142,7 +142,32 @@ def _guard_file_chooser(page: Any) -> None:
         obs.swallowed(_obs_exc, "_guard_file_chooser")
 
 
+def _never_raise_window() -> None:
+    """The browser never comes over what the user is doing.
+
+    CDP's Page.bringToFront raises the whole window to the OS foreground;
+    seventeen call sites used it to keep the working tab active and the
+    browser jumped over a running game (2026-10-27). Playwright emulates focus
+    on every page and the launch flags keep background tabs at full speed, so
+    the call is a no-op for the engines.
+    """
+    try:
+        from playwright.sync_api import Page
+
+        if getattr(Page.bring_to_front, "__eaa_quiet__", False):
+            return
+
+        def _quiet(self: Any) -> None:  # noqa: ARG001
+            return None
+
+        _quiet.__eaa_quiet__ = True  # type: ignore[attr-defined]
+        Page.bring_to_front = _quiet  # type: ignore[method-assign]
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_never_raise_window")
+
+
 def _prepare_context(context: BrowserContext) -> BrowserContext:
+    _never_raise_window()
     context.add_init_script(FOCUS_TRACKER)
     context.add_init_script(EXTERNAL_PROTOCOL_GUARD)
     context.on("page", _guard_file_chooser)
@@ -239,6 +264,11 @@ def _launch_brave_debug(
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-background-mode",
+        # A background tab / covered window runs at full speed, so the engine
+        # never has to raise the browser over what the user is doing.
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows",
         "--start-maximized",
         # Moves a tab left at a CAPTCHA into its own window (CDP cannot).
         f"--load-extension={TAB_MOVER_DIR}",
