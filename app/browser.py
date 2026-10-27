@@ -166,6 +166,36 @@ def _never_raise_window() -> None:
         obs.swallowed(_obs_exc, "_never_raise_window")
 
 
+def background_page(context: BrowserContext) -> Any:
+    """A new tab that does not activate the browser window.
+
+    Playwright's new_page() is CDP Target.createTarget without "background":
+    Chrome activates the new tab and Windows raises the whole window over the
+    user's game. The same call with background=true opens it behind.
+    """
+    try:
+        anchor = context.pages[0] if context.pages else None
+        if anchor is not None:
+            session = context.new_cdp_session(anchor)
+            try:
+                with context.expect_page(timeout=15_000) as info:
+                    session.send("Target.createTarget", {"url": "about:blank", "background": True})
+                page = info.value
+            finally:
+                try:
+                    session.detach()
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "background_page.detach")
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=5_000)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "background_page.load")
+            return page
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "background_page")
+    return context.new_page()
+
+
 def _prepare_context(context: BrowserContext) -> BrowserContext:
     _never_raise_window()
     context.add_init_script(FOCUS_TRACKER)
@@ -233,7 +263,7 @@ def move_to_captcha_window(page: Any) -> str:
     """
     helper = None
     try:
-        helper = page.context.new_page()
+        helper = background_page(page.context)
         helper.goto(f"chrome-extension://{TAB_MOVER_ID}/mover.html", timeout=5_000)
         if not helper.evaluate("() => typeof globalThis.eaaMoveToCaptchaWindow === 'function'"):
             return "no-extension"
@@ -358,7 +388,7 @@ def launch_browser(
 
     context = _prepare_context(browser.contexts[0])
     if not context.pages:
-        page = context.new_page()
+        page = background_page(context)
         page.goto(start_url, wait_until="domcontentloaded", timeout=60_000)
 
     return BrowserSession(

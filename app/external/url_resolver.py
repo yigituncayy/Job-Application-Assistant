@@ -8,6 +8,7 @@ from playwright.sync_api import BrowserContext, Page, TimeoutError as Playwright
 
 from .ats_router import normalize_url, unwrap_redirect_url
 from .. import obs
+from app.browser import background_page
 
 
 @dataclass(slots=True)
@@ -143,7 +144,7 @@ class ExternalUrlResolver:
         Returns (raw/extracted URL, final URL, apply control).
         The user's main search tab is never clicked or navigated away.
         """
-        temp = self.context.new_page()
+        temp = background_page(self.context)
         popup: Page | None = None
         try:
             temp.goto(detail_url, wait_until="domcontentloaded", timeout=self.timeout_ms)

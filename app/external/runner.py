@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from playwright.sync_api import sync_playwright
-from app.browser import launch_browser
+from app.browser import background_page, launch_browser
 from .database import ExternalDatabase
 from .linkedin_scanner import ExternalLinkedInScanner, ScanStats
 from .. import obs
@@ -180,7 +180,7 @@ class ExternalRunner:
         real = [p for p in pages if not blank(p)]
         page = (real or pages or [None])[-1]
         if page is None:
-            page = context.new_page()
+            page = background_page(context)
         try:
             page.bring_to_front()
         except Exception as _obs_exc:  # noqa: BLE001
