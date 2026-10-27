@@ -293,6 +293,14 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         employed = personal.get("currently_employed")
         if isinstance(employed, bool):
             return ("yes" if employed else "no"), "current employment from the record"
+    # NO CURRENT EMPLOYER, NO FACT ABOUT ONE. Dell: "Do you interact with Dell
+    # personnel ... services Dell provides to your employer?" and "Are Dell
+    # personnel on site at your employer's facilities?" went Yes from a model
+    # for an applicant who is not employed.
+    if not negated and re.search(r"\byour (?:current |present )?employer\b|\bcurrent employer\b", q) \
+            and not re.search(r"\b(?:previous|former|past|last|most recent)\b", q) \
+            and personal.get("currently_employed") is False:
+        return "no", "not currently employed"
     if not negated and (
         re.search(r"\b(?:previously|ever|formerly)\b.{0,30}\b(?:work\w*|employ\w*)\b.{0,15}\b(?:for|at|by|with) (?:us|our|this)\b", q)
         # Telstra: "Have you worked with us before?" went Yes (2026-10-26).
