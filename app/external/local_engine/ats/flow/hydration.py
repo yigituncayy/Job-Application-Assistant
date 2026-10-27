@@ -93,6 +93,17 @@ def execute(run: Any) -> PhaseResult:
         run.resume_probe_done = True
         print("[PERF] proactive resume-widget probe skipped: native resume field already extracted")
 
+    # ONCE PER APPLICATION, NOT ONCE PER ADAPTER. The flag lives on the run,
+    # and every recovery round builds a new one: the crawl ran again on later
+    # steps with the CV long uploaded. A CV receipt (carried across rounds)
+    # or any step after the first ends it.
+    receipts = dict(getattr(adapter.form, "_file_upload_receipts", {}) or {})
+    if not run.resume_probe_done and (
+        int(getattr(run, "step", 1) or 1) > 1
+        or any(re.search(r"(?i)resume|\bcv\b|curriculum|lebenslauf", str(k)) for k in receipts)
+    ):
+        run.resume_probe_done = True
+
     # Custom lazy uploaders can coexist with visible text fields. V69
     # keeps the fallback probe bounded and only runs it when no native
     # resume field was discovered.
