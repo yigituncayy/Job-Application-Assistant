@@ -465,6 +465,9 @@ EMAIL_MARKERS = (
     # join.com magic link: "Wir haben Ihnen einen sicheren Anmeldelink gesendet".
     "anmeldelink", "prufen sie ihren posteingang", "magic link", "sign in link",
     "we sent you a link", "check your inbox",
+    # Genmab (Phenom): "We've emailed a one-time link to <email>. Click on the link"
+    "one time link", "one-time link", "emailed a one time link", "emailed a one-time link", "emailed you a link", "we ve emailed you",
+    "sent a one time link", "sent you a one time", "click the link we sent", "click on the link in the email",
     "verify your email", "dogrulama kodu", "bestatigungscode",
     "bestatigen sie ihre e mail", "e mail bestatigen",
     "verifiez votre e mail", "verifica la tua email",

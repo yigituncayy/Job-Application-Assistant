@@ -230,6 +230,9 @@ class AccountFlowManager:
         # join.com: "Wir haben Ihnen einen sicheren Anmeldelink gesendet".
         "anmeldelink", "prufen sie ihren posteingang", "check your inbox", "magic link",
         "sign in link", "login link", "we sent you a link", "we ve sent you a link",
+        # Genmab (Phenom): "We've emailed a one-time link to <email>. Click on the link"
+        "one time link", "one-time link", "emailed a one time link", "emailed a one-time link", "emailed you a link", "we ve emailed you",
+        "sent a one time link", "sent you a one time", "click the link we sent", "click on the link in the email",
         # Stema (IT): "Tutto fatto! Controlla la tua email! Ti e stato inviato un
         # link per creare il tuo account"; the wall was left waiting with the
         # link in the inbox. Teamtailor (ES): "Verifica tu correo electronico".
