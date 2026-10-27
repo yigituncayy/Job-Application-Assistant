@@ -709,6 +709,15 @@ class FormFillMixin(FormEngineConstants):
                 r"WORK_HISTORY|EDUCATION|REPEAT_ROW|HISTORY|LANGUAGE_ROW",
                 f"{meta.get('source') or ''} {meta.get('intent') or ''}",
             )
+            if identity:
+                # The row decides, not the answer's source: Siemens' "Is
+                # current study?" came through a profile path first and the
+                # second row was refused as a growing list.
+                try:
+                    if self._repeat_row_answer(field, observe_only=True) is not None:
+                        identity = False
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "same_answer.row_owned")
             limit = 2 if identity else 8
             if count >= limit and field.kind not in {"radio", "checkbox", "checkbox_group", "file"}:
                 ignored_optional.add(field.fingerprint)
