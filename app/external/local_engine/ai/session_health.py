@@ -188,6 +188,10 @@ def remember_rate_limit(model, seconds: float) -> None:
 _INVALID_STREAK_LIMIT = 3
 _invalid_streak: dict[str, int] = {}
 _INVALID_COOLDOWN_SECONDS = 1200.0
+#: Cooldowns a route has already served this run. Each next one doubles and
+#: a reopened route goes out on its first failure: gemini_lite timed out 20
+#: times in 131 minutes (6 cycles x 3), about 7 minutes of 20 s waits.
+_cooldowns_served: dict[str, int] = {}
 
 
 def note_route_outcome(model, *, ok: bool) -> None:
@@ -199,15 +203,18 @@ def note_route_outcome(model, *, ok: bool) -> None:
             _invalid_streak.pop(key, None)
             return
         _invalid_streak[key] = _invalid_streak.get(key, 0) + 1
-        if _invalid_streak[key] >= _INVALID_STREAK_LIMIT and not _is_out(key):
+        served = _cooldowns_served.get(key, 0)
+        limit = _INVALID_STREAK_LIMIT if served == 0 else 1
+        if _invalid_streak[key] >= limit and not _is_out(key):
             # Out for a while, not for the run: a slow hour at the provider
             # is weather (nvidia timed out all morning, answered after).
             _invalid_streak.pop(key, None)
             _disabled.add(key)
-            _resets[key] = max(_resets.get(key, 0), time.time() + _INVALID_COOLDOWN_SECONDS)
+            _cooldowns_served[key] = served + 1
+            _resets[key] = max(_resets.get(key, 0), time.time() + _INVALID_COOLDOWN_SECONDS * (2 ** served))
             # The next separately metered model on the same key takes over
             # (rate_limited_for_run rotates into fallback_models).
-            print(f"[AI-HEALTH] {getattr(model, 'name', key)} ({getattr(model, 'model', '')}) üst üste {_INVALID_STREAK_LIMIT} bozuk cevap/zaman aşımı; 20 dk kapalı, yedek modele geçilecek", flush=True)
+            print(f"[AI-HEALTH] {getattr(model, 'name', key)} ({getattr(model, 'model', '')}) {limit} bozuk cevap/zaman aşımı; {int(20 * 2 ** served)} dk kapalı, yedek modele geçilecek", flush=True)
 
 
 def disable_for_run(model, reason: str) -> None:
