@@ -964,7 +964,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         # "13) Could any restrictions from a former employer ... requiring a
         # certification ...?" (Leidos, 4 jobs) is a question, not a cert list.
         r"\s*(?:\d+\s*[).:-]\s*)?(?:do|does|are|is|have|has|did|will|can|could|would|may|should)\b", label_text, re.I,
-    ) and "?" not in label_text:
+    ) and "?" not in label_text and len(label_text) <= 160 and not re.search(
+        # A privacy notice that mentions certificates in passing is a consent
+        # (Plexus: "Data Protection Information for Job Applicants ..." x2).
+        r"(?i)data protection|privacy|datenschutz|consent|einwillig|gdpr|personal data",
+        label_text,
+    ):
         certs = [c for c in list((getattr(engine, "profile_data", None) or {}).get("certifications") or []) if c]
         if not certs:
             if not field.required:
