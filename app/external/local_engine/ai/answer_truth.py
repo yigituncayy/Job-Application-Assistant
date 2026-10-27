@@ -149,6 +149,8 @@ _RECORD_ONLY = re.compile(
     r"\b(?:certif\w*|licen[cs]e\w*|clearance|degree|diploma|convicted|criminal|felony|arrest\w*|"
     r"disciplin\w*|dismissed|terminated|fired|bankrupt\w*|drug|relative|related to|"
     r"previously (?:worked|been employed|applied)|worked (?:for|at|with) (?:us|our|this)|employee of|"
+    # "ever worked with Microsoft as a ... employee, intern, vendor" (employment record)
+    r"worked (?:with|for|at|by) [^?]{2,50}? as an? (?:full[- ]?time|part[- ]?time|employee|intern|contractor|vendor|consultant)|"
     r"employed (?:by|at|with) (?:us|our|this)|work(?:ed)? (?:for|at|with) us|been with us|"
     r"authori[sz]\w*|sponsor\w*|visa|permit|citizen\w*|right to work|eligible to work|"
     r"military|armed forces|government|security vetting|background check|"
@@ -295,6 +297,11 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         re.search(r"\b(?:previously|ever|formerly)\b.{0,30}\b(?:work\w*|employ\w*)\b.{0,15}\b(?:for|at|by|with) (?:us|our|this)\b", q)
         # Telstra: "Have you worked with us before?" went Yes (2026-10-26).
         or re.search(r"\b(?:work\w*|employ\w*|been) (?:for|at|by|with) us\b.{0,20}\b(?:before|previously|in the past)\b", q)
+        # Microsoft: "Have you ever worked with Microsoft as a full-time /
+        # part-time employee, intern, vendor ..." went Yes, and "in what
+        # capacity" got "Intern". A role named after the company is employment.
+        or re.search(r"\b(?:ever|previously|before|formerly)\b.{0,15}\b(?:work\w*|employ\w*)\b (?:with|for|at|by) .{2,50}? as an? "
+                     r"(?:full[- ]?time|part[- ]?time|employee|intern|contractor|vendor|consultant|temp\w*|freelanc\w*|supplier|agency)", q)
         # An EMPLOYER is worked for/at/by; "worked with Linux before" is a
         # tool question and was answered No. A kind ("for a provider") or a
         # skill the record names is not an employer either.
