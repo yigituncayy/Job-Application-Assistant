@@ -1610,6 +1610,32 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen_meta = {"source": "TRUTH_RECORD", "intent": "RECORD_YES_NO"}
                 print(f"      [TRUTH-FIRST] {label_s[:70]}: {word} ({verdict[1][:60]})")
 
+    # "IF YES ..." UNDER A "NO" IS NOT A QUESTION. Microsoft: "If yes, what
+    # location did you work from?" under "Have you worked for Microsoft?" = No
+    # got a relocation paragraph from the model. The nearest Yes/No question
+    # above it decides; its No leaves the follow-up empty.
+    if chosen is None and re.match(
+        r"(?i)^\s*(if (?:yes|so)|wenn ja|falls ja|si oui|si s[ií]|se s[iì]|indien ja|als ja|eğer evet|evet ise)\b",
+        str(field.label or ""),
+    ):
+        try:
+            index = next(i for i, item in enumerate(fields) if item.fingerprint == field.fingerprint)
+        except StopIteration:
+            index = -1
+        parent = None
+        for item in reversed(fields[:index] if index > 0 else []):
+            if re.match(r"(?i)^\s*(if (?:yes|so|no|not)|wenn|falls|si |se |indien|als )", str(item.label or "")):
+                continue
+            if item.kind in {"radio", "select", "combobox"} and any(
+                    normalize_text(str(o)) in {"yes", "no", "ja", "nein", "oui", "non", "si", "evet", "hayir"} for o in (item.options or [])):
+                parent = item
+            break
+        if parent is not None and normalize_text(str(parent.value or "")) in {"no", "nein", "non", "hayir", "nee"}:
+            engine._mark_deliberate_blank(field)
+            _skip(ignored_optional, field, "if-yes takibi, ust soru Hayir")
+            print(f"      [FOLLOW-UP] {str(field.label or '')[:60]}: üst soru '{parent.value}', boş bırakıldı")
+            return None
+
     # THE SOURCE'S SECOND LIST NAMES THE SITE. ZF (SuccessFactors) asks "How
     # did you hear about us?" and then "Details" whose rows are job boards;
     # no rule answered it and the job ran out of time. He found it on LinkedIn.
