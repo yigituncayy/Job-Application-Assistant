@@ -3060,8 +3060,11 @@ class AccountFlowManager:
             except Exception:  # noqa: BLE001
                 prestep_open = False
             if prestep_open and self._page_is_fillable_form(after_create=True):
+                # HANDING OVER IS "NOT HANDLED". True made the gate restart the
+                # step, so the form engine never ran: BNP's Avature keeps every
+                # step on one Register URL and the salary page looped unanswered.
                 print("      -> kayıt ön adımı zaten açık; form motoruna devrediliyor")
-                return True
+                return False
             if not self._open_registration_form(credentials, click_and_wait):
                 if self._page_is_fillable_form(after_create=True):
                     try:
