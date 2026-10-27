@@ -64,6 +64,23 @@ def classify_intent(
         intent = _classify_intent_cached(key)
     except TypeError:  # unhashable input: classify without the cache
         intent = _classify_intent(label, context, kind=kind, options=options)
+    # A LEGAL MEANING IS NEVER BORROWED BY A BOX THAT NAMES SOMETHING ELSE.
+    # SpaceX (Greenhouse): "Full Legal Name", "Google Scholar" and "Your
+    # Location" took VISA_SPONSORSHIP from a neighbouring question in their
+    # context and the policy wrote "Yes" into all three. A legal intent must
+    # be readable from the control's own label.
+    bare_choice = normalize_text(str(label or "")).strip(" *") in {
+        "", "yes", "no", "ja", "nein", "evet", "hayir", "oui", "non", "si", "sim", "nao", "tak", "nie", "true", "false",
+    }
+    if intent in _LEGAL_FAMILY and context and not bare_choice and not re.search(
+        r"(?i)visa|sponsor|permit|authori[sz]|eligib|citizen|right to work|work in|legally|nationalit|"
+        r"residen|green card|immigration|arbeitserlaubnis|aufenthalt|vize|izin|calisma",
+        normalize_text(str(label or "")),
+    ):
+        try:
+            intent = _classify_intent_cached((label, "", kind, None if options is None else tuple(options)))
+        except TypeError:
+            intent = _classify_intent(label, "", kind=kind, options=options)
     # THE ASKED SENTENCE DECIDES A LEGAL QUESTION. "Are you authorized to work
     # in the job's location? We will sponsor your VISA if it's needed" read
     # as VISA_SPONSORSHIP (the note), so a prefilled "Yes" stood as a claim
