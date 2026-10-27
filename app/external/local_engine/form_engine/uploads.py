@@ -587,6 +587,7 @@ class FileUploadMixin(FormEngineConstants):
                     self.page.wait_for_timeout(180)
                     if self._resume_upload_persisted_anywhere(resume.name):
                         self._file_upload_receipts["resume"] = resume.name
+                        self._resume_rescued_url = str(self.page.url or "")
                         print("      [SHADOW-RESCUE] resume: custom upload verified")
                         return 1
                 except Exception:
@@ -1645,6 +1646,10 @@ class FileUploadMixin(FormEngineConstants):
                     self.page.wait_for_timeout(180)
                     if self._resume_upload_persisted_anywhere(resume_name):
                         self._file_upload_receipts["resume"] = resume_name
+                        # One CV per page on this branch too: Microsoft's
+                        # parser re-ran on a second rescue at the end of the
+                        # pass and wiped address, phone and postal code.
+                        self._resume_rescued_url = str(self.page.url or "")
                         print("      [PROFILE-RESCUE] resume: custom upload verified")
                         return 1
             except Exception:
