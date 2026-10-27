@@ -19,17 +19,22 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from typing import Any
 
 from ..... import obs
 from ...exceptions import ManualCheckpoint
 from ...probe.deep_dom import eval_deep
 
-#: job id -> {state signature: times a step began on it}
-_STATES: dict[str, dict[str, int]] = {}
+#: job id -> {state signature: [times a step began on it, first seen]}
+_STATES: dict[str, dict[str, list[float]]] = {}
 
-#: A state seen this often at a step boundary is a loop.
+#: A state seen this often at a step boundary is a loop...
 LIMIT = 4
+#: ...once it has also stood still this long. A slow single-page app re-reads
+#: its empty shell four times in five seconds while it loads (Facq, TaskVerse:
+#: "form geç yüklendi"), and that is not a loop.
+MIN_SECONDS = 25.0
 
 _STATE_JS = r"""
 () => {
@@ -80,9 +85,10 @@ def check(adapter: Any) -> None:
     if not state:
         return
     ledger = _STATES.setdefault(_job_key(adapter), {})
-    ledger[state] = ledger.get(state, 0) + 1
-    seen = ledger[state]
-    if seen < LIMIT:
+    entry = ledger.setdefault(state, [0, time.monotonic()])
+    entry[0] += 1
+    seen = int(entry[0])
+    if seen < LIMIT or time.monotonic() - entry[1] < MIN_SECONDS:
         return
     url = str(getattr(getattr(adapter, "page", None), "url", "") or "")[:160]
     obs.event("flow.page_loop", level="WARNING", url=url, seen=seen, states=len(ledger))
