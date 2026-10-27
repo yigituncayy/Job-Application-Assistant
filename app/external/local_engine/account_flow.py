@@ -2943,6 +2943,31 @@ class AccountFlowManager:
         self.registry.observe(str(self.page.url or ""))
         if not self._looks_like_account_gate():
             return False
+        # A PAGE THAT SENDS THE APPLICATION IS NOT AN ACCOUNT WALL. BNP's
+        # Avature keeps its last step on the same Register URL; with no field
+        # left to fill the gate looked for a registration form and stopped on
+        # account_create_action_not_found beside "SUBMIT APPLICATION".
+        try:
+            from .action_words import application_send_alternation
+
+            sends = application_send_alternation()
+            final_page = bool(sends) and bool(self.page.evaluate(
+                r"""(alt) => {
+                  const rx = new RegExp('\\b(?:' + alt + ')\\b', 'i');
+                  const plain = v => String(v || '').normalize('NFKD').replace(/[̀-ͯ]/g, '');
+                  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+                  if ([...document.querySelectorAll('input[type=password]')].some(vis)) return false;
+                  return [...document.querySelectorAll('button,input[type=submit],a,[role=button]')]
+                    .some(e => vis(e) && rx.test(plain(e.innerText || e.value || e.getAttribute('aria-label'))));
+                }""",
+                sends,
+            ))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "account.final_page_probe")
+            final_page = False
+        if final_page:
+            print("      -> sayfada başvuru gönderme düğmesi var; hesap kapısı değil")
+            return False
 
         guest = find_clickable(self.page, self.GUEST_PATTERNS)
         if guest is not None:
