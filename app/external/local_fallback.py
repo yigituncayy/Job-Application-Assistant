@@ -56,6 +56,7 @@ from .local_engine.profile import ProfileStore
 from .local_engine.submission_state import SubmissionSuccessDetector, SuccessEvidence
 from .local_engine.utils import timed_console_input
 from .. import obs
+from app.browser import background_page
 
 
 DEFAULT_COVER_LETTER = """Dear Hiring Manager,
@@ -2576,7 +2577,7 @@ class LocalFallbackProcessor:
             print("[TAB-LI] External URL çözülemedi — sekme açık bırakıldı.")
             return False
 
-        ats_page = self.context.new_page()
+        ats_page = background_page(self.context)
         try:
             ats_page.goto(
                 resolved,
@@ -2946,7 +2947,7 @@ class LocalFallbackProcessor:
         # yeni sekme açıp yeniden gezinmek hem yavaş hem de kullanıcının
         # oturum/çerez durumunu kaybettirir.
         supplied_page = page is not None and not page.is_closed()
-        page = page if supplied_page else self.context.new_page()
+        page = page if supplied_page else background_page(self.context)
         self._last_capture_path = ""
         # A takeover the previous job never had to act on must not credit this
         # one with a rescue it did not get.
