@@ -129,7 +129,8 @@
               const isSubmitText = value => submitRx.test(value) || submitBareRx.test(value)
                 || Boolean(finalsRx && finalsRx.test(clean(value)));
               const applicationRx = /\b(application|applicant|candidate|candidature|sollicitatie|bewerbung|bewerbungsunterlagen|bewerber|resume|curriculum vitae|lebenslauf|work experience|employment history|education history)\b/i;
-              const badRootRx = /\b(newsletter|subscribe|subscription|job alerts?|marketing|promotional|sign[ -]?in|log[ -]?in|create account|member login)\b/i;
+              // A talent-community sign-up on the advert is not the application (Alter Domus).
+              const badRootRx = /\b(newsletter|subscribe|subscription|job alerts?|marketing|promotional|sign[ -]?in|log[ -]?in|create account|member login|talent (?:community|network|pool)|join (?:our )?(?:talent|community))\b/i;
               const rootCandidates = new Set();
               document.querySelectorAll('form,[role="form"]').forEach(root => {
                 if (rawVisible(root) && inSurface(root)) rootCandidates.add(root);
