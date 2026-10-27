@@ -42,6 +42,10 @@ from .flow.outcome import is_terminal
 from .... import obs
 
 
+
+#: One slow capture switches captures off for the whole process.
+_CAPTURE_STATE: dict[str, bool] = {}
+
 class GenericAdapter(ATSAdapter):
     name = "generic"
 
@@ -405,7 +409,9 @@ class GenericAdapter(ATSAdapter):
         # on ALPLA it took 92-128 s per Submit (an occluded window paints
         # nothing, so the capture waits). One slow capture switches them off
         # for the rest of the run.
-        if getattr(self, "_capture_too_slow", False):
+        # Per process, not per adapter: every recovery round built a new
+        # adapter and paid the 2-minute capture again (Sirio, 142 s).
+        if getattr(self, "_capture_too_slow", False) or _CAPTURE_STATE.get("slow"):
             return
         started = time.monotonic()
         try:
@@ -427,6 +433,7 @@ class GenericAdapter(ATSAdapter):
             captured = capture_png(page, str(path), full_page=True)
             if time.monotonic() - started > 5.0:
                 self._capture_too_slow = True
+                _CAPTURE_STATE["slow"] = True
                 print("      [SS] ekran görüntüsü yavaş; bu çalışmada kapatıldı")
             if not captured:
                 return
