@@ -703,7 +703,12 @@ class FormFillMixin(FormEngineConstants):
             # three jobs is three answers, not a growing list (Taleo, Scripps).
             identity = (
                 str(meta.get("intent") or "").startswith("PROFILE_") or "PROFILE" in str(meta.get("source") or "")
-            ) and str(meta.get("intent") or "") != "HISTORY_ROW"
+            ) and str(meta.get("intent") or "") != "HISTORY_ROW" and not re.search(
+                # A row's own record is per row too: Siemens' third "Is current
+                # position?" was refused as a growing list and blocked Continue.
+                r"WORK_HISTORY|EDUCATION_HISTORY|REPEAT_ROW|HISTORY",
+                f"{meta.get('source') or ''} {meta.get('intent') or ''}",
+            )
             limit = 2 if identity else 8
             if count >= limit and field.kind not in {"radio", "checkbox", "checkbox_group", "file"}:
                 ignored_optional.add(field.fingerprint)
