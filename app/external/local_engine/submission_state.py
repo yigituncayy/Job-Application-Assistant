@@ -570,6 +570,13 @@ class SubmissionSuccessDetector:
         if submitted and before_url and url and before_url != url:
             score += 18
             reasons.append("url_changed_after_submit")
+            # THE SEND LANDED ON A PAGE NAMED FOR SUCCESS. heyjobs (MEGA):
+            # Abschließen -> .../apply/success scored 83 against 85 and the
+            # sent application was stored UNCONFIRMED.
+            path = str(url).split("?", 1)[0].split("#", 1)[0].rstrip("/").lower()
+            if re.search(r"/(?:success|thank-?you|thanks|confirmation|confirmed|danke|merci|gracias|bedankt|tesekkurler)$", path):
+                score += 25
+                reasons.append("terminal_success_path")
 
         if (
             submitted
