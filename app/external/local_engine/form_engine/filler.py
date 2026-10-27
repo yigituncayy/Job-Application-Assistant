@@ -706,7 +706,7 @@ class FormFillMixin(FormEngineConstants):
             ) and str(meta.get("intent") or "") != "HISTORY_ROW" and not re.search(
                 # A row's own record is per row too: Siemens' third "Is current
                 # position?" was refused as a growing list and blocked Continue.
-                r"WORK_HISTORY|EDUCATION_HISTORY|REPEAT_ROW|HISTORY",
+                r"WORK_HISTORY|EDUCATION|REPEAT_ROW|HISTORY|LANGUAGE_ROW",
                 f"{meta.get('source') or ''} {meta.get('intent') or ''}",
             )
             limit = 2 if identity else 8
