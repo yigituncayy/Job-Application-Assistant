@@ -119,6 +119,12 @@ _SLOT_FILES_JS = r"""
 }
 """
 
+
+#: (job id, page URL) where the CV was rescued. Per process, not per engine:
+#: every recovery round builds a new engine, and Microsoft's parser wiped
+#: the filled form on each re-upload.
+_RESUME_RESCUED: set[tuple[str, str]] = set()
+
 class FileUploadMixin(FormEngineConstants):
     """Document slots, accepted formats and upload receipts."""
 
@@ -587,7 +593,7 @@ class FileUploadMixin(FormEngineConstants):
                     self.page.wait_for_timeout(180)
                     if self._resume_upload_persisted_anywhere(resume.name):
                         self._file_upload_receipts["resume"] = resume.name
-                        self._resume_rescued_url = str(self.page.url or "")
+                        self._resume_rescued_url = str(self.page.url or ""); _RESUME_RESCUED.add((str(getattr(getattr(self, "job", None), "job_id", "") or ""), self._resume_rescued_url))
                         print("      [SHADOW-RESCUE] resume: custom upload verified")
                         return 1
                 except Exception:
@@ -1461,7 +1467,8 @@ class FileUploadMixin(FormEngineConstants):
             here = str(self.page.url or "")
         except Exception:  # noqa: BLE001
             here = ""
-        if here and getattr(self, "_resume_rescued_url", None) == here:
+        job_key = str(getattr(getattr(self, "job", None), "job_id", "") or "")
+        if here and (getattr(self, "_resume_rescued_url", None) == here or (job_key, here) in _RESUME_RESCUED):
             return 0
         self._scope = self._select_scope()
         # ``inputs.length===1 && required`` below accepts an unlabelled input as
@@ -1543,7 +1550,7 @@ class FileUploadMixin(FormEngineConstants):
                     self.page.wait_for_timeout(220)
                     if self._resume_upload_persisted_anywhere(resume_name):
                         self._file_upload_receipts["resume"] = resume_name
-                        self._resume_rescued_url = str(self.page.url or "")
+                        self._resume_rescued_url = str(self.page.url or ""); _RESUME_RESCUED.add((str(getattr(getattr(self, "job", None), "job_id", "") or ""), self._resume_rescued_url))
                         print("      [PROFILE-RESCUE] resume: native upload verified")
                         return 1
             except Exception:
@@ -1649,7 +1656,7 @@ class FileUploadMixin(FormEngineConstants):
                         # One CV per page on this branch too: Microsoft's
                         # parser re-ran on a second rescue at the end of the
                         # pass and wiped address, phone and postal code.
-                        self._resume_rescued_url = str(self.page.url or "")
+                        self._resume_rescued_url = str(self.page.url or ""); _RESUME_RESCUED.add((str(getattr(getattr(self, "job", None), "job_id", "") or ""), self._resume_rescued_url))
                         print("      [PROFILE-RESCUE] resume: custom upload verified")
                         return 1
             except Exception:
