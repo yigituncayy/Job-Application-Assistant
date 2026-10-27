@@ -553,7 +553,12 @@ def _checkbox_policy(engine: FormEngine, field: DetectedField) -> tuple[str, str
         and not re.search(r"\b(?:do not|don'?t|niet|nicht|no)\s+(?:agree|accept|akkoord|einverstanden|acepto)", said, re.I)
     ):
         if field.options:
-            keep = [str(o) for o in field.options if not _MAIL_OPT_IN_RX.search(str(o))]
+            # A "No" row is the refusal, never ticked with the "Yes" (LeoVegas:
+            # "Yes||No" on its talent-pool consent).
+            keep = [str(o) for o in field.options if not _MAIL_OPT_IN_RX.search(str(o))
+                    and not re.match(r"(?i)\s*(no|nein|non|nee|hayir|hayır|nie|ne|i do not|i don'?t|do not|decline|disagree)\b", str(o))]
+            if not keep:
+                return None
             return "||".join(keep), "APPLICATION_PRIVACY_CONSENT"
         return "Yes", "APPLICATION_PRIVACY_CONSENT"
     if field.options:
