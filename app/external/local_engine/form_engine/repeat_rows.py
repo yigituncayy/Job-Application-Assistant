@@ -880,6 +880,23 @@ class RepeatRowsMixin(FormEngineConstants):
             if row >= len(records):
                 return ("blank" if editor else "surplus", "")
             language, level, cefr = records[row]
+            if role == "level":
+                # THE LEVEL BELONGS TO THE LANGUAGE ITS ROW SHOWS. Wise
+                # (SmartRecruiters): the row's "Languages" box held English
+                # and its level got Turkish's "Native" from record 1.
+                cached = getattr(self, "_extract_cache", None)
+                order = sorted((f for f in (list(cached[1]) if cached else []) if f.key),
+                               key=lambda f: float(getattr(f, "top", 0) or 0))
+                at = next((i for i, f in enumerate(order) if f.key == field.key), -1)
+                for prev in reversed(order[:at] if at > 0 else []):
+                    if self._repeat_field_role("language", prev) != "language":
+                        continue
+                    shown_language = normalize_text(str(prev.value or ""))
+                    match = next((r for r in records if normalize_text(str(r[0] or "")) and (
+                        normalize_text(str(r[0])) in shown_language or shown_language in normalize_text(str(r[0])))), None)
+                    if shown_language and match is not None:
+                        language, level, cefr = match
+                    break
             if role == "fluent":
                 from ..ai.option_matching import level_is_fluent
 

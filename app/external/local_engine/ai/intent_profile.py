@@ -144,6 +144,11 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     # PROFILE_STATE ("region") and its No was refused (Miniclip).
     if "?" in str(label or "") or re.match(r"(are|do|does|have|has|can|could|will|would|is|did|am)\b", own):
         return ""
+    # A condition or an instruction is a question too: NETGEAR's "If you hold
+    # an Irish Residence Permit, please state the Stamp type ..." was
+    # PROFILE_STATE ("state") and got "Istanbul" (2026-10-28).
+    if re.match(r"if\b", own) or re.search(r"\bstate (?:the|your|whether|if|any|which|how|why|what|level)\b", own):
+        return ""
     # Portuguese forms ask the municipality ("Concelho"); a model answered it
     # with a district three provinces away ("Kadikoy, Saricam, Adana").
     if re.search(r"(^|\b)(city|town|concelho|municipality|municipio|município|localidade|comune|gemeinde)(\b|$)", own) \

@@ -388,7 +388,10 @@ _NEGATOR_TOKENS = {
 #: The things one can hold. Wider than the permit nouns: a "right to work"
 #: is not a document, but claiming it is the same claim.
 _STANDING_NOUN_RX = re.compile(
-    r"\b(?:sponsor\w*|visa|visum|visto|vize|work permit|permit|permis|permiso|permesso"
+    # Millennium: "I currently hold valid employment permission allowing me to
+    # legally work in Ireland." went out from policy (2026-10-28).
+    r"\b(?:sponsor\w*|visa|visum|visto|vize|work permit|permit|permission|permis|permiso|permesso"
+    r"|legally (?:work|employ\w*|entitled)"
     r"|arbeitserlaubnis|arbeitsgenehmigung|aufenthaltstitel|erlaubnis|genehmigung"
     r"|\w*vergunning|izin|izni|authoriz\w*|authoris\w*|autoris\w*|autoriz\w*"
     r"|right to work|rights to work|right to live|right to reside|right to remain"

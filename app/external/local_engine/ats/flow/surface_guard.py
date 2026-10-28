@@ -22,6 +22,14 @@ from .outcome import PhaseResult, carry_on, restart
 
 NAME = "surface_guard"
 
+import re as _re_mod
+
+_JOB_ID_RX = _re_mod.compile(
+    r"(?i)[?&](pid|jobid|job_id|gh_jid|jobseqno|requisitionid|reqid|jobreqid|postingid)=([^&#]+)"
+)
+#: First application job id seen per LinkedIn job (adapters are rebuilt on recovery).
+_IDENTITY: dict[str, tuple[str, dict[str, str]]] = {}
+
 
 def applies(run: Any) -> bool:
     """Always. A step that skips this can work a page that is not the form."""
@@ -61,6 +69,24 @@ def execute(run: Any) -> PhaseResult:
             f"Başvuru yerine iş arama listesine düşüldü: {url[:120]}",
             code="job_listing_page", recoverable=False,
         )
+    # THE APPLICATION BELONGS TO ITS OWN JOB. Microsoft's apply page listed
+    # other openings; a click on one of them moved pid=...042287 (IT Technical
+    # Trainer) to pid=...938766 and a sales role in Dubai/Türkiye was sent
+    # (2026-10-28). The job id in the URL may not change under the same host.
+    ids = {k.casefold(): v for k, v in _JOB_ID_RX.findall(url)}
+    if ids:
+        host = url.split("//", 1)[-1].split("/", 1)[0].casefold()
+        job = str(getattr(getattr(adapter, "job", None), "job_id", "") or id(adapter))
+        first = _IDENTITY.get(job)
+        if first is None:
+            if len(_IDENTITY) > 200:
+                _IDENTITY.clear()
+            _IDENTITY[job] = (host, ids)
+        elif first[0] == host and any(k in first[1] and first[1][k] != v for k, v in ids.items()):
+            raise ManualCheckpoint(
+                f"Başvuru başka bir ilana geçti ({first[1]} -> {ids}): {url[:120]}",
+                code="job_identity_changed", recoverable=False,
+            )
     if url:
         run.safe_url = url
 

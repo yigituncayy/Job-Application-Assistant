@@ -177,7 +177,7 @@ def _consent_intent(text: str) -> str:
     """Which consent a sentence asks for, or ""."""
     if _contains_any(text, (
         "retain your data", "keep your data", "future opportunities", "future roles",
-        "future vacancies", "talent pool", "candidate pool", "12 months",
+        "future vacancies", "talent pool", "candidate pool", "for 12 months", "up to 12 months",
         "bewaren voor toekomstige", "toekomstige vacatures",
         # Sharing the application inside the employer's group for its other
         # openings (Fielmann: "provision of your personal data ... in the entire
