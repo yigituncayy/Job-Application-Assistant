@@ -337,7 +337,10 @@ class FieldWriterMixin(FormEngineConstants):
       const m = [...text.matchAll(/(?:longer than|more than|maximum(?: of)?|max\.?|at most|up to|no more than|höchstens|maximal|en fazla)\s*(\d{2,5})\s*(?:characters|chars|zeichen|karakter|caractères|caracteres|tekens)/gi)];
       // A counter under the box says it too: "116/50 znak\u016f" (RENOMIA).
       const counter = [...text.matchAll(/\b\d{1,5}\s*\/\s*(\d{2,5})\s*(?:characters|chars|zeichen|znak\u016f|znaku|znak\u00f3w|caratteri|caracteres|caract\u00e8res|tekens|karakter|tecken|tegn|merkki\u00e4)/gi)];
-      const all = [...m, ...counter];
+      // Synmatch: "Keep this under 200 characters." under the Headline.
+      const under = [...text.matchAll(/(?:under|less than|fewer than|below)\s*(\d{2,5})\s*(?:characters|chars|zeichen|karakter|caractères|caracteres|tekens)/gi)]
+        .map(x => [x[0], String(Number(x[1]) - 1)]);
+      const all = [...m, ...counter, ...under];
       return all.length ? Math.min(...all.map(x => Number(x[1]))) : 0;
     }
     """
