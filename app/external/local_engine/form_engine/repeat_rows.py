@@ -459,6 +459,8 @@ class RepeatRowsMixin(FormEngineConstants):
         contact_attribute = _has_word(label, _words(
             "website", "web site", "url", "homepage", "phone", "telephone", "fax",
             "email", "e mail", "address", "zip", "postal", "postcode",
+            # Oracle's "Employer City" got "Contoso" (2026-10-28).
+            "city", "town", "state", "province", "region", "country", "location",
         ))
         # A GRADE IS NOT THE DEGREE. Fortinet's "Average Grade" matched the
         # German "Grad" and got "B.Sc."; marks belong to the GPA rule.
