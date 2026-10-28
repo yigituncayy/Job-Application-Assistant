@@ -60,6 +60,10 @@ _FREE_MOVEMENT_CLAIMS: tuple[str, ...] = (
 _START_WHEN_RX = re.compile(
     r"\b(?:when|earliest|soonest|how soon)\b.{0,50}\b(?:can|could|would|will|are you able to|are able to)\b.{0,25}\b(?:start|begin|join|commence)\b"
     r"|\bearliest (?:possible )?(?:date|day)\b"
+    # Synmatch: "When are you available to join?" went to a model and got a
+    # past work start date, 2024-04-01 (2026-10-28).
+    r"|\bwhen (?:are|would|will) you (?:be )?available to (?:start|join|commence|begin)\b"
+    r"|\bavailable to (?:join|commence|begin)\b"
 )
 
 

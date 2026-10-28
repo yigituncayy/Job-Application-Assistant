@@ -906,6 +906,7 @@ def _classify_intent(
 
     if _contains_any(text, (
         "when can you start", "start date", "date available", "available date", "available to start", "availability",
+        "available to join", "available to commence",
         "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin",
         # ComAp (jobs.cz) "Start day" went to the model and got a past date.
         "start day", "starting date", "starting day", "joining date", "date of joining",

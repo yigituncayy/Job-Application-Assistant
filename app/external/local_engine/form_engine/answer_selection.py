@@ -802,7 +802,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     if re.search(card_rx, str(field.label or "")) or sum(
             1 for o in (field.options or []) if re.search(card_rx, str(o))) >= 2 \
             or re.match(r"(?i)^\s*search (?:by )?(?:jobs?|job title|keyword)", str(field.label or "")) \
-            or (len(field.options or []) >= 2 and all(str(o).strip().endswith("?") for o in field.options)):
+            or (len(field.options or []) >= 2 and all(str(o).strip().endswith("?") for o in field.options)) \
+            or (len(field.options or []) >= 2 and all(re.match(
+                r"(?i)^\s*(?:replace|remove|delete|change|upload|view|download|edit)\b.{0,20}\b(?:cv|resume|r[ée]sum[ée]|file|document|letter)\s*$",
+                str(o)) for o in field.options)):
+        # (Synmatch: "Your CV" = Replace CV / Remove CV are the upload's
+        # buttons, read as a radio and sent to a model three passes.)
         # (Nebius: an "FAQ" accordion of questions read as a radio group.)
         engine._mark_deliberate_blank(field)
         _skip(ignored_optional, field, "is ilani karti / is arama kutusu")
