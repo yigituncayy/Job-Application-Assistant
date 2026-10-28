@@ -45,7 +45,10 @@ def resolve(
         # else on the form that would carry the country.
         # The whole-address box asks for the postal code too.
         if intent == "PROFILE_STREET_ADDRESS" and value and re.search(
-            r"(?i)postal|postcode|zip|plz|postleitzahl", str(question or "")
+            # Zscaler (Greenhouse) refuses a "Home Address" without its
+            # postal code (2026-10-28).
+            r"(?i)postal|postcode|zip|plz|postleitzahl|full address|complete address"
+            r"|home address|residential address|mailing address|permanent address", str(question or "")
         ):
             postal = str(_fact(facts, applicant, "postal_code", "zip_code") or "").strip()
             if postal and postal not in value:

@@ -1481,7 +1481,8 @@ class AnswerSelectionMixin(FormEngineConstants):
         asks_full = normalize_text(f"{field.label} {getattr(field, 'error', '') or ''}")
         postal = str(personal.get("postal_code") or "").strip()
         if postal and (
-            re.search(r"\b(full address|complete address|postal|post code|postcode|zip|pin code)\b", asks_full)
+            re.search(r"\b(full address|complete address|postal|post code|postcode|zip|pin code"
+                      r"|home address|residential address|mailing address|permanent address)\b", asks_full)
             or re.search(r"\b(full|complete) (home )?address\b", normalize_text(str(field.context_text or "")[:600]))
         ):
             shown_country = "Turkey" if normalize_text(country) in {"turkiye", "turkey", "türkiye"} else country
