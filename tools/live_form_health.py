@@ -302,6 +302,7 @@ def main() -> None:
             if args.gate:
                 form.extract_fields()
                 print("[GATE]", form.hard_required_dom_issues(), flush=True)
+                print("[COVERAGE]", form.application_coverage_issues(), flush=True)
             if args.profile:
                 from tools import pw_profile
                 pw_profile.install()
