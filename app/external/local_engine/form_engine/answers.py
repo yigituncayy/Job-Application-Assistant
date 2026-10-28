@@ -1480,7 +1480,10 @@ class AnswerSelectionMixin(FormEngineConstants):
         # and the page agent retyped it seven times (2026-10-28).
         asks_full = normalize_text(f"{field.label} {getattr(field, 'error', '') or ''}")
         postal = str(personal.get("postal_code") or "").strip()
-        if postal and re.search(r"\b(full address|complete address|postal|post code|postcode|zip|pin code)\b", asks_full):
+        if postal and (
+            re.search(r"\b(full address|complete address|postal|post code|postcode|zip|pin code)\b", asks_full)
+            or re.search(r"\b(full|complete) (home )?address\b", normalize_text(str(field.context_text or "")[:600]))
+        ):
             shown_country = "Turkey" if normalize_text(country) in {"turkiye", "turkey", "türkiye"} else country
             parts = [p for p in (street_name or district, f"{postal} {city}".strip(), state if normalize_text(state) != normalize_text(city) else "", shown_country) if p]
             street = ", ".join(parts)

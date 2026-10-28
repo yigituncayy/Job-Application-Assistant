@@ -302,8 +302,27 @@ class PageAgentMixin:
             if name in {"fill", "select_option"} and ref is not None and getattr(ref, "detected", None) is not None:
                 try:
                     from ..form_engine.answer_selection import _false_legal_claim
+                    from .semantic_base import normalize_text
 
                     lie = _false_legal_claim(form, ref.detected, str(raw.get("value") or raw.get("option_text") or ""))
+                    # Zscaler: the agent typed "Maslak Mah. Buyukdere Cad.
+                    # No: 255, Sariyer, 34398" -- an address nobody has. A
+                    # profile box takes the profile's own value or nothing.
+                    # Helsing: a radio whose only label is "No Yes" got Yes
+                    # from the agent; nobody knows what it asked.
+                    label_words = set(normalize_text(str(ref.detected.label or "")).split())
+                    option_words = set(normalize_text(" ".join(str(o) for o in (ref.detected.options or []))).split())
+                    if not lie and label_words and label_words <= (option_words | {"yes", "no", "select", "one", "option"}):
+                        lie = "a question with no words of its own"
+                    semantic = form._semantic_profile_kind(ref.detected)
+                    if not lie and semantic in {
+                        "street_address", "city", "state", "postal_code", "phone", "email",
+                        "first_name", "last_name", "full_name", "date_of_birth",
+                    }:
+                        own = str(form._deterministic_profile_answer(ref.detected) or "")
+                        typed = str(raw.get("value") or raw.get("option_text") or "")
+                        if normalize_text(typed) != normalize_text(own):
+                            lie = f"profile {semantic} is {own[:60]!r}"
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "page_agent.legal_gate")
                     lie = ""
