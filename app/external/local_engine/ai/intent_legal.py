@@ -746,7 +746,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "LANGUAGE_FLUENCY"
     if has("how soon can you start") and has("in days", "days"):
         return "START_DELAY_DAYS"
-    if has("hours per week", "weekly hours", "hours are you available", "availability per week"):
+    if has("hours per week", "weekly hours", "hours are you available", "availability per week")             and not has("salary", "gross", "compensation", "wage", "gehalt", "remuneration"):
         return "WEEKLY_AVAILABILITY_HOURS"
     if has("specific role and background", "role and background", "professional background", "briefly describe your background"):
         return "ROLE_BACKGROUND_SUMMARY"
