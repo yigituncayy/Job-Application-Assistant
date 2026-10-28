@@ -201,6 +201,8 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "is_current": _words(
             "current", "currently", "present", "aktuell", "derzeit", "huidig", "actual",
             "actuel", "halen",
+            # Dayforce's education "Not completed" tick: Yes = still studying.
+            "not completed", "incomplete", "in progress", "ongoing", "still studying",
         ),
         "country": _words(
             "country", "land", "pais", "pays", "paese", "ulke", "staat",
@@ -223,6 +225,14 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
         "leaving_reason": _words(
             "reason for leaving", "reason for relieving", "leaving reason", "reason for departure",
             "grund des ausscheidens", "austrittsgrund", "motivo de salida", "raison du depart", "ayrilma nedeni",
+        ),
+        # FACTS THE RECORD NEVER HOLDS: a model named a supervisor ("Mr. Ali
+        # Kaya at NORTHWIND") and the salary policy wrote 75000 into each row's
+        # "Salary" (Dayforce, Venues NSW, 2026-10-28). Silent record = empty.
+        "unrecorded": _words(
+            "supervisor", "manager name", "manager s name", "line manager", "reporting to",
+            "reports to", "reference", "contact person", "may we contact", "salary", "wage",
+            "pay", "compensation", "gehalt", "vorgesetzte", "leidinggevende", "maas", "yonetici",
         ),
         # A department the record does not hold stays empty; unmapped,
         # Taleo's "Department" got "Immediately" / today's date (Scripps).
@@ -401,10 +411,13 @@ class RepeatRowsMixin(FormEngineConstants):
         # position?" (Paylocity) read "position" as Job Title and was answered
         # "System & Network Assistant Specialist".
         raw = str(field.label or "").strip()
-        if "?" in raw or re.match(
+        # Siemens' row flag "Is current study?" is the row's own box: a short
+        # label naming only "current" is not a question (2026-10-28).
+        row_flag = len(label.split()) <= 4 and _has_word(label, _ROLE_WORDS["common"]["is_current"])
+        if not row_flag and ("?" in raw or re.match(
             r"(?i)^(what|why|how|when|where|which|who|do|does|did|are|is|have|has|can|could|would|will|please|tell|describe|explain)\b",
             raw,
-        ):
+        )):
             return ""
         specific = _ROLE_WORDS.get(kind, {})
         # A BARE "Name" IN AN EDUCATION ROW NAMES THE PROGRAMME. Bizneo's
@@ -975,6 +988,8 @@ class RepeatRowsMixin(FormEngineConstants):
             return ("answer", candidates[0] if candidates else level)
 
         record = records[row]
+        if role == "unrecorded":
+            return ("blank", "")
         if role == "employment_type":
             # SuccessFactors' work rows ask it (optional) and every row stayed
             # empty. The record's title says intern or employee; full time

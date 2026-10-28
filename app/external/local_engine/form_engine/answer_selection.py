@@ -807,6 +807,39 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         print(f"      [JOB-CARD] {str(field.label or '')[:60]}: soru değil, dokunulmadı")
         return None
 
+    # THE DETAILS OF A PERMIT HE DOES NOT HOLD ARE NOT ASKED OF HIM. DKV's
+    # optional "Validity of the work permit until (non-EU citizen only)" got
+    # "No" (a date box), failed validation and the job timed out three runs;
+    # NETGEAR's "If you hold an Irish Residence Permit, please state the
+    # Stamp type and expiry" got "Istanbul" (2026-10-28).
+    permit_detail = re.search(
+        r"(?i)\b(?:valid\w*|expir\w*|until|number|no\.|stamp|type|issue\w*)\b.{0,40}"
+        r"\b(?:work permit|residen\w* permit|residence card|visa|permit)\b"
+        r"|\b(?:work permit|residen\w* permit|residence card|visa|permit)\b.{0,40}"
+        r"\b(?:valid\w* (?:until|to|through)|expir\w*|number|stamp)\b",
+        str(field.label or ""),
+    )
+    if chosen is None and permit_detail and field.kind in {"text", "textarea", "date"} \
+            and not re.search(r"(?i)\b(?:do|does|are|will|would|have|require|need)\s+you\b", str(field.label or "")):
+        if not field.required:
+            engine._mark_deliberate_blank(field)
+            _skip(ignored_optional, field, "sahip olmadigi iznin ayrintisi")
+            print(f"      [PERMIT-DETAIL] {str(field.label or '')[:60]}: izin yok, boş bırakıldı")
+            return None
+        if field.kind != "date":
+            chosen = (field, "N/A - I do not currently hold this permit.")
+            chosen_meta = {"source": "TRUTH_RECORD", "intent": "PERMIT_DETAIL"}
+            print(f"      [PERMIT-DETAIL] {str(field.label or '')[:60]}: izin yok (kayıt)")
+
+    # A DAY OF THE WEEK IS AN AVAILABILITY TICK: he can work any day. Venues
+    # NSW (Dayforce) drew Sunday..Saturday boxes; left empty, coverage asked
+    # the model about each and the job timed out (2026-10-28).
+    if chosen is None and field.kind == "checkbox" and re.fullmatch(
+            r"(?i)\s*(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|weekends?|weekdays?"
+            r"|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)\s*\*?\s*", str(field.label or "")):
+        chosen = (field, "Yes")
+        chosen_meta = {"source": "AVAILABILITY_POLICY", "intent": "AVAILABILITY_DAY"}
+
     # A LABEL THAT IS ONLY THE CONTROL'S OWN OPTIONS ASKS NOTHING. Amazon's
     # "Yes No Select an option" was the illegal-drugs clearance question,
     # and "Yes" went out on two applications. With no question there is no
