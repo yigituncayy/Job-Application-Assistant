@@ -415,6 +415,12 @@ class ValidationMixin(FormEngineConstants):
                 const text=clean(el.innerText||el.textContent||'');
                 if(!text || !req.test(text)) continue;
                 if(instruction.test(text)) continue;
+                // A question's description is not its error (Zscaler/Greenhouse:
+                // "Please enter your full address including ... postal/pin code"
+                // under Home Address held a finished form).
+                if(el.closest?.('[class*="description" i],[class*="help-text" i],[class*="helper" i],[class*="hint" i],[id$="-description"]')
+                   && !el.closest?.('[class*="error" i],[role="alert"],[class*="invalid" i]')) continue;
+                { const d=el.querySelector?.('[class*="description" i],[id$="-description"]'); if(d && clean(d.innerText||d.textContent||'')===text) continue; }
                 // A step legend ("Required fields", "* indicates a required
                 // field") is not a message (Amazon Work Eligibility).
                 if(/\brequired fields\s*\.?$|\b(?:indicates|denotes)\s+(?:a\s+)?required field/i.test(text)) continue;
@@ -1024,6 +1030,8 @@ class ValidationMixin(FormEngineConstants):
                           // your full address including ... postal/pin code")
                           // under Home Address blocked Zscaler's finished form.
                           if(el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i],[class*="description" i],[class*="help" i],[class*="hint" i],[id$="-description"]')) continue;
+                          // ...nor the wrapper that holds only that description.
+                          { const d=el.querySelector?.('[class*="description" i],[id$="-description"]'); if(d && clean(d.innerText||d.textContent||'')===text) continue; }
                           const decorated=el.closest?.(
                             '[class*="field" i],[class*="question" i],'
                             +'[class*="form-group" i],fieldset,div'
