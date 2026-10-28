@@ -805,6 +805,14 @@ class DropdownMixin(FormEngineConstants):
               const a = document.activeElement;
               if (!a || a === document.body) return true;
               if (a === el || el.contains(a)) return true;
+              // ANOTHER QUESTION'S BOX FIRST. Microsoft's Country/region
+              // combobox kept the focus; being a combobox it passed the test
+              // below and the authorization "No" was typed into it.
+              {
+                const mine = el.getAttribute('data-eaa-field');
+                const theirs = a.getAttribute('data-eaa-field');
+                if (theirs && mine && theirs !== mine) return false;
+              }
               if (a.closest('[role="listbox"],[role="dialog"],[role="combobox"],[class*="dropdown" i],[class*="select" i],[class*="picker" i],[class*="menu" i]')) return true;
               if (/^(input|textarea)$/i.test(a.tagName) || a.isContentEditable) {
                 const mine = el.getAttribute('data-eaa-field');
@@ -1391,7 +1399,11 @@ class DropdownMixin(FormEngineConstants):
                     'input[placeholder*="search" i],input[placeholder*="country" i],'
                     +'input[aria-label*="search" i],input[aria-label*="country" i],'
                     +'input[role="searchbox"]'
-                  )].filter(el=>visible(el)&&el!==node);
+                  )].filter(el=>visible(el)&&el!==node
+                    // Microsoft's own Country/region combobox ("Select a
+                    // country") was taken as every list's search box and the
+                    // next answer was typed into it (2026-10-28).
+                    && !(el.getAttribute('data-eaa-field') && el.getAttribute('data-eaa-field')!==node.getAttribute('data-eaa-field')));
                   candidates.sort((a,b)=>{
                     const ar=a.getBoundingClientRect(), br=b.getBoundingClientRect();
                     const ad=Math.abs(ar.top-nr.top)+Math.abs(ar.left-nr.left);
@@ -1720,9 +1732,17 @@ class DropdownMixin(FormEngineConstants):
                     ":not([type=checkbox]):not([type=radio])')"
                 )
 
+                mine = str(target.get_attribute("data-eaa-field") or "")
+
                 def focused_search():
                     focused = self.page.locator(":focus").first
-                    return focused if focused.count() and focused.evaluate(typing_box) else None
+                    if not (focused.count() and focused.evaluate(typing_box)):
+                        return None
+                    # Microsoft: the focus still sat in Country/region, and
+                    # "No" for the next question was typed into it as its
+                    # search (2026-10-28). Another question's box is no search.
+                    theirs = str(focused.get_attribute("data-eaa-field") or "")
+                    return None if theirs and mine and theirs != mine else focused
 
                 # An open popup already holds the focus; clicking the button
                 # again would close it (its aria-expanded stays "false").

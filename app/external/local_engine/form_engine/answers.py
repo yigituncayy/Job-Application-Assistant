@@ -159,6 +159,20 @@ class AnswerSelectionMixin(FormEngineConstants):
     def _should_correct_prefilled_uncached(self, field: DetectedField) -> bool:
         if not field.answered or field.kind in {"file", "password", "checkbox_group"}:
             return False
+        # A REMEMBERED ANSWER THE RECORD DENIES. Microsoft's profile keeps the
+        # last application's answers; "Have you ever worked with Microsoft as
+        # ... intern, vendor ...?" came back prefilled Yes (2026-10-28).
+        if field.kind in {"select", "combobox", "radio"} and str(field.value or "").strip():
+            try:
+                from ..ai.answer_truth import expected_yes_no, polarity
+
+                verdict = expected_yes_no(str(field.label or ""), getattr(self, "profile_data", None) or {})
+                shown = polarity(str(field.value or ""))
+                if verdict and shown in {"yes", "no"} and shown != verdict[0]:
+                    print(f"      [TRUTH-RECORD] önceden dolu '{field.value}' kayda aykırı: {str(field.label or '')[:70]}")
+                    return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "prefill.record_truth")
         # A PAY CURRENCY THE SITE DEFAULTED (Keka: "Current Salary" USD on an
         # İstanbul role; the expected salary's currency mirrors it, so 95,000
         # went out as dollars) is re-answered in the job country's money.
