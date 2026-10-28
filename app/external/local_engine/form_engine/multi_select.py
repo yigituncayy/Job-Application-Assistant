@@ -99,6 +99,13 @@ node => {
     // select2: the search box sits in a container drawn right after its
     // <select>, and its chips are li[role=option] (R&S Nationality: a chosen
     // "TR - Turkish" read as no selection).
+    // Gravity UI g-select (Nebius): no chips, the button reads
+    // "Turkish, English, German"; each row was reported missing.
+    const gs = node.closest('.g-select');
+    if (gs) {
+      const shown = clean(node.textContent || '');
+      return shown ? shown.split(/\s*,\s*/).filter(Boolean) : [];
+    }
     const s2 = node.closest('.select2-container');
     const s2back = s2 && s2.previousElementSibling;
     if (s2back && s2back.tagName === 'SELECT' && s2back.multiple) {

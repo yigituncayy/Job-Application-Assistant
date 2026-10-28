@@ -172,6 +172,7 @@ class FormEngineCore(FormEngineConstants):
         # Controls that opened on an empty list waiting for typing, and the
         # one list the option read left open for its own write.
         self._agent_search_box_keys: set[str] = set()
+        self._agent_multi_fingerprints: set[str] = set()
         self._discovery_open_key = ""
         self._last_popup_state = ""
         self._agent_plan_attempts: dict[str, int] = {}
