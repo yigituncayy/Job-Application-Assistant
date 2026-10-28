@@ -640,7 +640,9 @@ def _classify_intent(
     # and "Select the university you've graduated from" went to a model,
     # which chose Finance for a computer engineer.
     if len(own.split()) <= 24 and re.search(r"\b(select|which|what|name|enter|choose)\b", own):
-        if re.search(r"\b(faculty|field of study|area of study|study area|academic field|discipline|your major)\b", own):
+        # FIMBank: "what is your major competency ..." is not a subject.
+        if re.search(r"\b(faculty|field of study|area of study|study area|academic field|discipline)\b"
+                     r"|\byour major\b(?!\s+(?!field|subject|area|or\b)\w)", own):
             return "EDUCATION_DISCIPLINE"
         if re.search(r"\b(university|college)\b", own) and not re.search(
             r"\b(year|date|when|degree|gpa|grade|faculty|major|country|city|rank)\b", own
