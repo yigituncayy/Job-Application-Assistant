@@ -295,6 +295,24 @@ class PageAgentMixin:
             if name == "wait":
                 raw["milliseconds"] = 1500
             did = f"{name} {target}".strip() + (f" = {raw.get('value') or raw.get('option_text')}" if raw.get("value") or raw.get("option_text") else "")
+            # THE AGENT TELLS NO LIE THE ENGINE WOULD NOT. Marriott (Oracle):
+            # "Fix work authorization to Yes for applicant's country" -- the
+            # agent turned the engine's No into a right-to-work claim
+            # (2026-10-28). Its writes pass the same last gate as every answer.
+            if name in {"fill", "select_option"} and ref is not None and getattr(ref, "detected", None) is not None:
+                try:
+                    from ..form_engine.answer_selection import _false_legal_claim
+
+                    lie = _false_legal_claim(form, ref.detected, str(raw.get("value") or raw.get("option_text") or ""))
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "page_agent.legal_gate")
+                    lie = ""
+                if lie:
+                    print(f"      [PAGE-AGENT] reddedildi ({lie}): {did[:120]}")
+                    history.append({"step": str(step), "did": did[:160],
+                                    "result": f"refused: untrue statement ({lie}); leave this answer as the engine wrote it"[:160]})
+                    previous = None
+                    continue
             executor = ActionExecutor(
                 page, observer.registry, form=form,
                 policy=ExecutorPolicy(
