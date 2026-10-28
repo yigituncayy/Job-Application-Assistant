@@ -1020,7 +1020,10 @@ class ValidationMixin(FormEngineConstants):
                           // class="apply-flow-block__instructions">Please enter
                           // your home address.</p>; "please enter" made it a
                           // blank required field on a completed form.
-                          if(el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i]')) continue;
+                          // Greenhouse's question description ("Please enter
+                          // your full address including ... postal/pin code")
+                          // under Home Address blocked Zscaler's finished form.
+                          if(el.closest?.('legend,h1,h2,h3,h4,h5,h6,[class*="instruction" i],[class*="description" i],[class*="help" i],[class*="hint" i],[id$="-description"]')) continue;
                           const decorated=el.closest?.(
                             '[class*="field" i],[class*="question" i],'
                             +'[class*="form-group" i],fieldset,div'
