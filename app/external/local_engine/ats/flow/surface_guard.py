@@ -75,7 +75,10 @@ def execute(run: Any) -> PhaseResult:
     # (2026-10-28). The job id in the URL may not change under the same host.
     ids = {k.casefold(): v for k, v in _JOB_ID_RX.findall(url)}
     if ids:
-        host = url.split("//", 1)[-1].split("/", 1)[0].casefold()
+        # Host AND path: Slalom shows the advert at JobDetail?jobId=2964 and
+        # applies at another page with jobId=529 -- the same job. Only the
+        # same page switching ids is another job (Microsoft careers/apply).
+        host = url.split("#", 1)[0].split("?", 1)[0].split("//", 1)[-1].casefold()
         job = str(getattr(getattr(adapter, "job", None), "job_id", "") or id(adapter))
         first = _IDENTITY.get(job)
         if first is None:
