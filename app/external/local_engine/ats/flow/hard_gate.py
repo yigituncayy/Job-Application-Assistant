@@ -18,7 +18,7 @@ from typing import Any
 
 from ..... import obs
 from ...exceptions import ManualCheckpoint
-from .outcome import PhaseResult, carry_on
+from .outcome import PhaseResult, carry_on, restart
 
 NAME = "hard_gate"
 
@@ -70,6 +70,15 @@ def execute(run: Any) -> PhaseResult:
         hard_issues = adapter.form.hard_required_dom_issues()
         hard_issues.extend(adapter.form.application_coverage_issues())
         hard_issues = list(dict.fromkeys(x for x in hard_issues if x))
+        # THE PAGE MAY SAY WHY IT CANNOT BE SENT. CVWarehouse (Antwerp Space)
+        # prints "You already have a ... profile with email address ... use
+        # 'I have applied before' and login" over the form; filling it again
+        # never helps, signing in does.
+        if hard_issues:
+            from .submit import _sign_in_if_account_exists
+
+            if _sign_in_if_account_exists(adapter):
+                return restart("hesap zaten vardı; giriş yapıldı, form yeniden okunacak")
         if hard_issues:
             raise ManualCheckpoint(
                 "Final Submit bloke edildi; doldurulmamış/zorunlu alanlar: "
