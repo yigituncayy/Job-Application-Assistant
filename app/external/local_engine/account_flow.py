@@ -2789,7 +2789,7 @@ class AccountFlowManager:
                 r"please sign in", r"please log ?in", r"sign in here", r"log ?in here",
                 r"^\s*(?:log ?in|sign ?in)\s+to\s+apply\s*$",
                 # CVWarehouse: "Log in to save time" / "I have applied before".
-                r"^\s*(?:log ?in|sign ?in)\s+to\s+save\s+time\s*$", r"^\s*i have applied before\s*$",
+                r"^\s*(?:log ?in|sign ?in)\s+to\s+(?:save\s+time|your\s+(?:account|profile))\s*$", r"^\s*i have applied before\s*$",
                 r"hier ein(?:loggen)?$", *self.LOGIN_PATTERNS,
             ))
             if link is None:
