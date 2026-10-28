@@ -307,6 +307,21 @@ class FieldAgentMixin(FormEngineConstants):
                     return [str(x).strip() for x in rows if str(x).strip()]
 
                 options = read_rows()
+                # AN OPEN LIST SAYS WHETHER IT TAKES SEVERAL. Nebius (Gravity
+                # UI g-select) marks nothing on the closed control; its rows
+                # carry a tick icon only in multiple mode. Read as single,
+                # "Which languages do you speak?" got Turkish alone (2026-10-28).
+                try:
+                    if options and target.evaluate(r"""el => {
+                      const ids=[el.getAttribute('aria-controls'),el.getAttribute('aria-owns'),
+                        el.id ? 'select-popup-'+el.id : ''].filter(Boolean).flatMap(v=>v.split(/\s+/));
+                      const roots=ids.map(i=>document.getElementById(i)).filter(Boolean);
+                      return roots.some(r=>r.getAttribute('aria-multiselectable')==='true'
+                        || !!r.querySelector('[aria-multiselectable="true"],.g-select-list__tick-icon'));
+                    }"""):
+                        self._agent_multi_fingerprints.add(str(field.fingerprint or ""))
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_discover_live_options.multi")
                 # A list still sliding in (or one appearing as an overlay
                 # closes) paints its rows one by one: Revolut's two start
                 # periods and seven faculties were read as their last row
@@ -744,6 +759,8 @@ class FieldAgentMixin(FormEngineConstants):
                 options = self._discover_live_options(prepared, leave_open=leave_open)
         except Exception:
             options = list(prepared.options or [])
+        if not getattr(prepared, "multiple", False) and str(prepared.fingerprint or "") in getattr(self, "_agent_multi_fingerprints", set()):
+            prepared = replace(prepared, multiple=True)
         if options and options != list(prepared.options or []):
             return replace(prepared, options=options)
         return prepared
