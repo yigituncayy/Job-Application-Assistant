@@ -801,7 +801,9 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     card_rx = r"(?i)\bposted (?:\d+|an?|one|today|yesterday)\b(?: (?:day|week|month|hour)s?(?: ago)?)?|\+ ?\d+ more\b"
     if re.search(card_rx, str(field.label or "")) or sum(
             1 for o in (field.options or []) if re.search(card_rx, str(o))) >= 2 \
-            or re.match(r"(?i)^\s*search (?:by )?(?:jobs?|job title|keyword)", str(field.label or "")):
+            or re.match(r"(?i)^\s*search (?:by )?(?:jobs?|job title|keyword)", str(field.label or "")) \
+            or (len(field.options or []) >= 2 and all(str(o).strip().endswith("?") for o in field.options)):
+        # (Nebius: an "FAQ" accordion of questions read as a radio group.)
         engine._mark_deliberate_blank(field)
         _skip(ignored_optional, field, "is ilani karti / is arama kutusu")
         print(f"      [JOB-CARD] {str(field.label or '')[:60]}: soru değil, dokunulmadı")

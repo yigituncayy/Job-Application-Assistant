@@ -148,7 +148,11 @@ _PERMIT_NOUN_RX = re.compile(
     r"|genehmigung|\w*vergunning|izin|izni|izne|parrainage|patrocinio|sponsoring"
     # "Will you need AUTHORIZATION to work in Germany?" asks for the thing to
     # be issued, so it is the sponsorship question, not the standing one.
-    r"|authoriz\w*|authoris\w*|autoris\w*|autoriz\w*)\b"
+    r"|authoriz\w*|authoris\w*|autoris\w*|autoriz\w*"
+    # Wert Group: "Will you need employer support to obtain or maintain your
+    # right to work in Germany?" read as RIGHT_TO_WORK; the guard turned
+    # "Yes, now" into "No support needed" (2026-10-28).
+    r"|employer support|right to work)\b"
 )
 
 #: "Do you have THE REQUIRED work authorization?" uses the need word as an
