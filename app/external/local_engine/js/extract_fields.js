@@ -1171,6 +1171,14 @@
                   .filter(Boolean)
                   .join(' ');
                 if (labelled) return labelled;
+                // Microsoft: aria-labelledby names a missing legend; each radio
+                // says "Yes, <question>" / "No, <question>" in its aria-label.
+                {
+                  const asks = [...container.querySelectorAll('input[aria-label]')]
+                    .map(i => (clean(i.getAttribute('aria-label')).match(/^[^,]{1,20},\s*(.{10,})$/) || [])[1])
+                    .filter(Boolean);
+                  if (asks.length >= 2 && asks.every(a => a === asks[0])) return asks[0];
+                }
                 for (const selector of [
                   ':scope > label',
                   ':scope > [class*="label"]',
@@ -1212,6 +1220,12 @@
                       .map(id => clean(document.getElementById(id)?.innerText)).filter(Boolean).join(' ')
                     || ariaOwner.getAttribute('aria-label'), true);
                   if (ariaName && !optionLabels.has(ariaName) && ariaName.length <= 700) return ariaName;
+                  // Its legend missing, each radio names the question itself:
+                  // "Yes, Do you currently possess 3+ years ..." (Microsoft).
+                  const asks = [...ariaOwner.querySelectorAll('input[aria-label]')]
+                    .map(i => (clean(i.getAttribute('aria-label')).match(/^[^,]{1,20},\s*(.{10,})$/) || [])[1])
+                    .filter(Boolean);
+                  if (asks.length >= 2 && asks.every(a => a === asks[0])) return asks[0].slice(0, 700);
                 }
                 const direct = usableLabelText(groupLabelFor(common));
                 if (direct && !optionLabels.has(direct) && direct.length <= 180) {
