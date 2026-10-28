@@ -179,6 +179,10 @@ class ValidationMixin(FormEngineConstants):
         for field in fields:
             if self._is_explicit_blank_field(field):
                 continue
+            from .answer_selection import not_a_question
+
+            if not field.required and not_a_question(field):
+                continue
             if self._split_radio_half_answered(field, fields):
                 continue
             # A LIST'S FILTER BOX IS NOT A QUESTION. COMSOL's "Filter by
