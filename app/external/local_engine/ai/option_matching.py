@@ -426,6 +426,8 @@ def _rank_sponsorship_option(options: list[str], *, required_now: bool) -> str |
     authorized permanently, permit now but sponsorship later, or sponsorship
     required immediately.  A generic ``Yes`` matcher cannot distinguish them.
     """
+    from .legal_claim import answer_asserts_standing
+
     ranked: list[tuple[int, str]] = []
     for option in options:
         norm = normalize_text(option)
@@ -445,7 +447,11 @@ def _rank_sponsorship_option(options: list[str], *, required_now: bool) -> str |
             "citizen", "permanent permit", "permanent resident",
             "authorized to work", "authorised to work",
             "allows me to work", "no sponsorship", "without sponsorship",
-        ))
+        )) or answer_asserts_standing(option)
+        # Millennium: "I currently hold valid employment permission ..." scored
+        # as "sponsorship needed now" on the word "currently" (2026-10-28).
+        if authorized:
+            immediate = False
         if required_now:
             score += 10 if has_sponsor else 0
             score += 12 if immediate else 0
@@ -1311,6 +1317,9 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
     # slash form normalizes to "pln year" and named no period.
     if re.search(r"(?i)/\s?(?:yr|year|jahr|annum|rok|an|ano|ano)\b", str(question or "")):
         return int(annual), "annual"
+    # WLG: "expected rate EUR/hour on a pure B2B contract" got the annual 55000.
+    if re.search(r"(?i)/\s?(?:h|hr|hrs|hour|stunde|std|godz\w*|uur|heure|ora)\b", str(question or "")):
+        return _hourly_from_annual(annual, currency), "hourly"
     if re.search(r"(?i)/\s?(?:mo|month|monat|mies|mois|mes)\b", str(question or "")):
         return _monthly_from_annual(annual, currency), "monthly"
     # In the form's own language: Fielmann de-DE's "Gehaltswunsch

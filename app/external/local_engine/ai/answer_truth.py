@@ -238,6 +238,20 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     if re.search(r"\bcurrent employer\b.{0,120}\b(?:relationship|contract|partner\w*|vendor|supplier)\b", q) \
             and personal.get("currently_employed") is False:
         return "no", "not currently employed"
+    # NO CURRENT EMPLOYER, NO FACT ABOUT ONE. Dell: "Do you interact with Dell
+    # personnel ... services Dell provides to your employer?" and "Are Dell
+    # personnel on site at your employer's facilities?" went Yes from a model
+    # for an applicant who is not employed.
+    if not _NEGATED.search(q) and re.search(r"\byour (?:current |present )?employer\b|\bcurrent employer\b", q) \
+            and not re.search(r"\b(?:previous|former|past|last|most recent|prior) employers?\b", q) \
+            and personal.get("currently_employed") is False:
+        return "no", "not currently employed"
+    # Wise: "Were you involved, in any capacity, in the audit of Wise's financial
+    # statements ... in the last 12 months?" went Yes. Auditing the employer is
+    # a tie to it; nothing on record holds one.
+    if re.search(r"\baudit\w* (?:of|for) (?:\w+ ){0,3}financial statements\b|\bexternal audit(?:or| firm)\b", q) \
+            and not re.search(r"\b(?:willing|able|prepared|happy|agree|consent)\b", q):
+        return "no", "no involvement with the employer's audit on record"
     # THE OWNER CLAIMS THE WORK, HOWEVER LONG THE QUESTION (user, 2026-10-25,
     # repeated): "Have you ever served as the end-to-end principal owner ...",
     # "... reviewed ... and personally deployed ...", "Have you designed an AWS
@@ -293,14 +307,6 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         employed = personal.get("currently_employed")
         if isinstance(employed, bool):
             return ("yes" if employed else "no"), "current employment from the record"
-    # NO CURRENT EMPLOYER, NO FACT ABOUT ONE. Dell: "Do you interact with Dell
-    # personnel ... services Dell provides to your employer?" and "Are Dell
-    # personnel on site at your employer's facilities?" went Yes from a model
-    # for an applicant who is not employed.
-    if not negated and re.search(r"\byour (?:current |present )?employer\b|\bcurrent employer\b", q) \
-            and not re.search(r"\b(?:previous|former|past|last|most recent)\b", q) \
-            and personal.get("currently_employed") is False:
-        return "no", "not currently employed"
     if not negated and (
         re.search(r"\b(?:previously|ever|formerly)\b.{0,30}\b(?:work\w*|employ\w*)\b.{0,15}\b(?:for|at|by|with) (?:us|our|this)\b", q)
         # Telstra: "Have you worked with us before?" went Yes (2026-10-26).

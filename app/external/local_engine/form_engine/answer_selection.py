@@ -794,6 +794,19 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     chosen_from_ai = False
     chosen_meta: dict[str, Any] = {"source": "UNKNOWN", "intent": ""}
 
+    # A JOB CARD IS NOT A QUESTION. Microsoft's apply page listed other
+    # openings ("Senior Sales Specialist ... Multiple Locations + 1 more Posted
+    # 5 days ago"); answered as a location choice, the click opened another job
+    # and that one was sent (2026-10-28). The job search box is the same list.
+    card_rx = r"(?i)\bposted (?:\d+|an?|one|today|yesterday)\b(?: (?:day|week|month|hour)s?(?: ago)?)?|\+ ?\d+ more\b"
+    if re.search(card_rx, str(field.label or "")) or sum(
+            1 for o in (field.options or []) if re.search(card_rx, str(o))) >= 2 \
+            or re.match(r"(?i)^\s*search (?:by )?(?:jobs?|job title|keyword)", str(field.label or "")):
+        engine._mark_deliberate_blank(field)
+        _skip(ignored_optional, field, "is ilani karti / is arama kutusu")
+        print(f"      [JOB-CARD] {str(field.label or '')[:60]}: soru değil, dokunulmadı")
+        return None
+
     # A LABEL THAT IS ONLY THE CONTROL'S OWN OPTIONS ASKS NOTHING. Amazon's
     # "Yes No Select an option" was the illegal-drugs clearance question,
     # and "Yes" went out on two applications. With no question there is no
@@ -1646,6 +1659,24 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             print(f"      [FOLLOW-UP] {str(field.label or '')[:60]}: üst soru '{parent.value}', boş bırakıldı")
             return None
 
+    # "IF YOU CHOSE SELF-DESCRIBE / OTHER ..." IS ONLY ASKED OF THAT ROW. Wise's
+    # optional "If you have chosen to self describe, please specify below" got
+    # "I am a Turkish national residing in Istanbul" though no answer above
+    # was a self-description (2026-10-28).
+    picked = re.match(
+        r"(?i)^\s*if (?:you (?:have )?(?:chosen|chose|selected|picked|answered|ticked|checked)\b.{0,30}?"
+        r"\b(self[- ]?describ\w*|other|prefer to self\w*)|(other|self[- ]?describ\w*)\b)",
+        str(field.label or ""),
+    )
+    if chosen is None and picked and not field.required:
+        word = normalize_text(picked.group(1) or picked.group(2) or "")[:8]
+        if not any(word and word in normalize_text(str(item.value or "")) for item in fields
+                   if item.fingerprint != field.fingerprint):
+            engine._mark_deliberate_blank(field)
+            _skip(ignored_optional, field, "secilmemis satirin takibi")
+            print(f"      [FOLLOW-UP] {str(field.label or '')[:60]}: '{word}' seçilmedi, boş bırakıldı")
+            return None
+
     # THE SOURCE'S SECOND LIST NAMES THE SITE. ZF (SuccessFactors) asks "How
     # did you hear about us?" and then "Details" whose rows are job boards;
     # no rule answered it and the job ran out of time. He found it on LinkedIn.
@@ -1909,13 +1940,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # A CLEARANCE NOBODY GRANTED IS NOT HELD. Datacom's free-text "Do you
     # have a Baseline or NV1 Clearance?" waited for a rate-limited model and
     # stopped the run; the record holds no security clearance of any kind.
-    if chosen is None and field.kind in {"textarea", "text"} and not list(field.options or []):
+    if (chosen is None or chosen_meta.get("source") == "LOCAL_MEMORY_OR_PROFILE") and field.kind in {"textarea", "text"} and not list(field.options or []):
         held = re.match(
             r"^\W*(?:do|does) you (?:currently )?(?:have|hold|possess) (?:an? |any |current |valid )*"
-            r"(.{2,70}?\bclearance)\s*\??\s*$",
+            r"(.{2,70}?\bclearance)\s*\??\s*(if (?:yes|so)\b.*)?$",
             str(field.label or "").strip(), re.I,
         )
-        if held and not asks_for_detail(str(field.label or "")):
+        # Helsing: "...national security clearance? If yes, please indicate:
+        # Country & Level" got "Türkiye" from memory; the detail is only
+        # asked of a Yes (2026-10-28).
+        if held and (held.group(2) or not asks_for_detail(str(field.label or ""))):
             chosen = (field, f"No, I do not currently hold {held.group(1).strip()}.")
             chosen_meta = {"source": "TRUTH_RECORD", "intent": "SECURITY_CLEARANCE_HELD"}
             print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: clearance yok (kayıt)")

@@ -2702,6 +2702,8 @@ class LocalFallbackProcessor:
 
     def process_pending(self, *, process_all: bool = False) -> int:
         rows = self.tracking_db.list_by_status("LOCAL_PENDING", "LOCAL_MANUAL_REQUIRED", "LOCAL_FAILED")
+        # Three tries or a week since it was found (user, 2026-10-27).
+        rows = [row for row in rows if not self.tracking_db.should_skip(str(row["linkedin_job_id"]))]
         if not rows:
             return 0
 

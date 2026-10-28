@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -224,7 +224,16 @@ class ExternalDatabase:
 
     def should_skip(self, linkedin_job_id: str) -> bool:
         row = self.get_job(linkedin_job_id)
-        return bool(row and (str(row["status"]) in self.TERMINAL_STATUSES or self.resting(row)))
+        if not row:
+            return False
+        # The scanner rewrites the status on every pass, so the try budget is
+        # read from the counters too: Prodrive (found 10-18, 2 tries) was tried
+        # again on 10-28 from a URL_RESOLVING row.
+        tries = int(row["attempt_count"] or 0)
+        week_ago = (datetime.now(timezone.utc) - timedelta(days=self.RETRY_WINDOW_DAYS)).replace(microsecond=0).isoformat()
+        if tries >= self.MAX_ATTEMPTS or (tries and str(row["discovered_at"] or "") < week_ago):
+            return True
+        return bool(str(row["status"]) in self.TERMINAL_STATUSES or self.resting(row))
 
     def resting(self, row: Any) -> str:
         """The date a failed job may be tried again, if that is still ahead."""
