@@ -889,7 +889,9 @@ def _classify_intent(
 
     if _contains_any(text, ("how soon can you start",)) and _contains_any(text, ("in days", "days")):
         return "START_DELAY_DAYS"
-    if _contains_any(text, ("hours per week", "weekly hours", "hours are you available", "availability per week")):
+    if _contains_any(text, ("hours per week", "weekly hours", "hours are you available", "availability per week"))             and not _contains_any(text, ("salary", "gross", "compensation", "wage", "gehalt", "remuneration")):
+        # team.blue: "desired base monthly gross salary based on 40 hours per
+        # week" got 40 (2026-10-28): the hours qualify the salary.
         return "WEEKLY_AVAILABILITY_HOURS"
     if _contains_any(text, ("specific role and background", "role and background", "professional background", "briefly describe your background")):
         return "ROLE_BACKGROUND_SUMMARY"
