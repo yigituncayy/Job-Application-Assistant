@@ -72,7 +72,14 @@ def classify_intent(
     bare_choice = normalize_text(str(label or "")).strip(" *") in {
         "", "yes", "no", "ja", "nein", "evet", "hayir", "oui", "non", "si", "sim", "nao", "tak", "nie", "true", "false",
     }
-    if intent in _LEGAL_FAMILY and context and not bare_choice and not re.search(
+    # STARK: "Current Address", "Place of Birth" (and G+D's "Academic Title")
+    # took WILLING_TO_RELOCATE from "Are you open to relocating?" beside them
+    # and got "Yes" (2026-10-29).
+    borrowed_relocation = intent == "WILLING_TO_RELOCATE" and not re.search(
+        r"(?i)relocat|move|moving|umzug|umzieh|verhuiz|demenag|trasfer|tasin|travel|commut|on.?site|office",
+        normalize_text(str(label or "")),
+    )
+    if (intent in _LEGAL_FAMILY or borrowed_relocation) and context and not bare_choice and not re.search(
         r"(?i)visa|sponsor|permit|authori[sz]|eligib|citizen|right to work|work in|legally|nationalit|"
         r"residen|green card|immigration|arbeitserlaubnis|aufenthalt|vize|izin|calisma",
         normalize_text(str(label or "")),
