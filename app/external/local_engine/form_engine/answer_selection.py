@@ -782,6 +782,29 @@ def reset_select_to_placeholder(engine, field: DetectedField) -> bool:
         return False
 
 
+_CARD_RX = r"(?i)\bposted (?:\d+|an?|one|today|yesterday)\b(?: (?:day|week|month|hour)s?(?: ago)?)?|\+ ?\d+ more\b"
+
+
+def not_a_question(field: DetectedField) -> bool:
+    """A control the form draws that asks the applicant nothing.
+
+    Job cards and the job search box (Microsoft), an FAQ accordion (Nebius),
+    an uploaded file's own Replace/Remove buttons (Synmatch). The filler skips
+    them and the coverage gate does not count them.
+    """
+    label = str(field.label or "")
+    options = [str(o) for o in (field.options or [])]
+    return bool(
+        re.search(_CARD_RX, label)
+        or sum(1 for o in options if re.search(_CARD_RX, o)) >= 2
+        or re.match(r"(?i)^\s*search (?:by )?(?:jobs?|job title|keyword)", label)
+        or (len(options) >= 2 and all(o.strip().endswith("?") for o in options))
+        or (len(options) >= 2 and all(re.match(
+            r"(?i)^\s*(?:replace|remove|delete|change|upload|view|download|edit)\b.{0,20}"
+            r"\b(?:cv|resume|r[ée]sum[ée]|file|document|letter)\s*$", o) for o in options))
+    )
+
+
 def choose_answer(engine: FormEngine, field: DetectedField,
                   fields: list[DetectedField], ignored_optional: set[str]) -> AnswerDecision | None:
     """None means re-observe; deliberate skips update the pass's ignored set.
@@ -798,17 +821,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # openings ("Senior Sales Specialist ... Multiple Locations + 1 more Posted
     # 5 days ago"); answered as a location choice, the click opened another job
     # and that one was sent (2026-10-28). The job search box is the same list.
-    card_rx = r"(?i)\bposted (?:\d+|an?|one|today|yesterday)\b(?: (?:day|week|month|hour)s?(?: ago)?)?|\+ ?\d+ more\b"
-    if re.search(card_rx, str(field.label or "")) or sum(
-            1 for o in (field.options or []) if re.search(card_rx, str(o))) >= 2 \
-            or re.match(r"(?i)^\s*search (?:by )?(?:jobs?|job title|keyword)", str(field.label or "")) \
-            or (len(field.options or []) >= 2 and all(str(o).strip().endswith("?") for o in field.options)) \
-            or (len(field.options or []) >= 2 and all(re.match(
-                r"(?i)^\s*(?:replace|remove|delete|change|upload|view|download|edit)\b.{0,20}\b(?:cv|resume|r[ée]sum[ée]|file|document|letter)\s*$",
-                str(o)) for o in field.options)):
-        # (Synmatch: "Your CV" = Replace CV / Remove CV are the upload's
-        # buttons, read as a radio and sent to a model three passes.)
-        # (Nebius: an "FAQ" accordion of questions read as a radio group.)
+    if not_a_question(field):
         engine._mark_deliberate_blank(field)
         _skip(ignored_optional, field, "is ilani karti / is arama kutusu")
         print(f"      [JOB-CARD] {str(field.label or '')[:60]}: soru değil, dokunulmadı")

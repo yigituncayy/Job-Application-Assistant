@@ -206,10 +206,12 @@ class ValidationMixin(FormEngineConstants):
             # skip still met `_optional_field_worth_ai` below and blocked Next
             # until the run gave up. `valid` is False for every empty choice
             # group, so only a rendered error message overrules the decision.
+            from .answer_selection import not_a_question
+
             if (
                 not field.required
                 and not str(field.error or "").strip()
-                and op_key in getattr(self, "_resolved_blank_operations", set())
+                and (op_key in getattr(self, "_resolved_blank_operations", set()) or not_a_question(field))
             ):
                 unresolved_ops.discard(op_key)
                 continue
