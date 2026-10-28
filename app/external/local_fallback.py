@@ -1521,7 +1521,12 @@ class LocalFallbackProcessor:
             return dict(plan) if isinstance(plan, dict) else plan
         banked = None
         bank = getattr(self._ai, "reusable_accepted_answer", None)
-        if callable(bank):
+        # WHERE HE LIVES IS NOT A HABIT. KBR's "What is your current location?"
+        # (ACT / NSW / QLD ...) got "NSW" from an earlier Australian form.
+        if callable(bank) and not re.search(
+            r"(?i)\b(current(?:ly)? (?:location|based|live|reside)|where (?:do|are) you (?:currently )?(?:live|reside|based|located)|residen\w*)\b",
+            str(getattr(field, "label", "") or ""),
+        ):
             banked = bank(field)
         if banked:
             print(f"      [ANSWER-BANK] {str(getattr(field, 'label', ''))[:70]}: gönderilmiş başvurulardan '{banked[:40]}' (AI çağrılmadı)")

@@ -1700,11 +1700,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # was a self-description (2026-10-28).
     picked = re.match(
         r"(?i)^\s*if (?:you (?:have )?(?:chosen|chose|selected|picked|answered|ticked|checked)\b.{0,30}?"
-        r"\b(self[- ]?describ\w*|other|prefer to self\w*)|(other|self[- ]?describ\w*)\b)",
+        # Sony: "If Employee Referral, please provide the name ..." got "No"
+        # under a LinkedIn source.
+        r"\b(self[- ]?describ\w*|other|prefer to self\w*)|(other|self[- ]?describ\w*|(?:employee )?referr\w*)\b)",
         str(field.label or ""),
     )
     if chosen is None and picked and not field.required:
-        word = normalize_text(picked.group(1) or picked.group(2) or "")[:8]
+        word = (normalize_text(picked.group(1) or picked.group(2) or "").split() or [""])[-1][:6]
         if not any(word and word in normalize_text(str(item.value or "")) for item in fields
                    if item.fingerprint != field.fingerprint):
             engine._mark_deliberate_blank(field)
