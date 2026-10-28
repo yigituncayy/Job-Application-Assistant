@@ -295,6 +295,11 @@ class AccountFlowManager:
         # candidate record. If you have already used our system as a candidate
         # or a referrer, please log in".
         "cannot be used to create a new candidate", "already used our system",
+        # CVWarehouse (Antwerp Space): "You already have a CVWarehouse profile
+        # with email address ... Please use the option 'I have applied
+        # before' and login" -- read as an unticked consent three runs.
+        "already have a profile", "profile with email address", "i have applied before",
+        "have applied before and log",
     )
 
     def __init__(self, page: Page, profile, config, vault: CredentialVault) -> None:
