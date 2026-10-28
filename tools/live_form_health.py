@@ -303,6 +303,7 @@ def main() -> None:
                 form.extract_fields()
                 print("[GATE]", form.hard_required_dom_issues(), flush=True)
                 print("[COVERAGE]", form.application_coverage_issues(), flush=True)
+                print("[REQUIRED]", [f.label for f in form.required_unanswered()], flush=True)
             if args.profile:
                 from tools import pw_profile
                 pw_profile.install()

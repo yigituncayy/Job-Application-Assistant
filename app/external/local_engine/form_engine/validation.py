@@ -30,6 +30,8 @@ class ValidationMixin(FormEngineConstants):
         # filler already owns bounded rescue passes; this method only observes.
         fields = self.extract_fields()
         full_international_phone_present = self._live_applicant_phone_present()
+        from .answer_selection import not_a_question
+
         for candidate in fields:
             if candidate.kind in {"select", "combobox"}:
                 continue
@@ -44,6 +46,10 @@ class ValidationMixin(FormEngineConstants):
 
         for field in fields:
             if self._split_radio_half_answered(field, fields):
+                continue
+            # Synmatch's "Your CV" (Replace CV / Remove CV) is "invalid" as an
+            # empty radio group; it asks nothing.
+            if not field.required and not_a_question(field):
                 continue
             if field.kind == "file":
                 try:
