@@ -153,6 +153,18 @@ def resolve(
         # A TEXT box takes the words, a number box takes the number. Infoniqa's
         # "Cancelation Period" is a free-text input, where "0" says less to a
         # reader than the applicant's own "Immediately".
+        # A box that names its unit wants the number in it: FIMBank's "How
+        # long is your notice period in months?" got "Immediately".
+        unit = re.search(r"\b(?:in|number of) (days|weeks|months)\b|\((days|weeks|months)\)", str(question or "").casefold())
+        if not options and unit and days not in (None, ""):
+            try:
+                per = {"days": 1, "weeks": 7, "months": 30}[unit.group(1) or unit.group(2)]
+                return {"status": "planned", "intent": intent, "action": "fill_text",
+                        "value": str(int(round(int(float(str(days))) / per))), "confidence": 0.97,
+                        "grounding_keys": ["notice_period_days"],
+                        "short_reason": "notice period in the unit the question names"}
+            except (TypeError, ValueError):
+                pass
         if not options and _norm_kind(kind) in {"text", "textarea", ""}:
             stated = str(
                 _fact(facts, applicant, "notice_period_text", "start_availability") or ""
