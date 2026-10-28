@@ -338,6 +338,14 @@ def language_level_option(
     # "Grundkentnisse (A1/A2)" -- typo included -- so a start-of-row match
     # missed it and the scale walk fell all the way to "Keine Kenntnisse".
     grade = normalize_text(cefr)
+    # A MOTHER TONGUE IS NATIVE, not its CEFR gloss: Wert Group offered
+    # "Native" and "C2 · Proficient"; Turkish (Native, C2) got C2 (2026-10-28).
+    if _LANGUAGE_LEVEL_ALIASES.get(normalize_text(level)) == "native":
+        native = next((o for o in options if re.search(
+            r"\b(native|mother tongue|muttersprach\w*|madrelingua|nativo|lengua materna|langue maternelle|moedertaal|anadil)\b",
+            normalize_text(o))), None)
+        if native:
+            return native
     if re.fullmatch(r"[abc][12]", grade):
         for option in options:
             if re.search(rf"(?<![a-z0-9]){grade}(?![0-9])", normalize_text(option)):
