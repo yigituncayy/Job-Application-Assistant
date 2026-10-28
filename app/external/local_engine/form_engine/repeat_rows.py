@@ -445,6 +445,12 @@ class RepeatRowsMixin(FormEngineConstants):
                 # Bizneo's "Current/Last role" names the job title: read
                 # on, the row's own vocabulary decides.
                 if role == "is_current" and str(field.kind or "") in {"text", "textarea"}:
+                    # Zscaler's plain "Current Title" beside "Current Company"
+                    # asks about NOW: the employment policy answers both
+                    # ("Not currently employed"); the row map gave it NORTHWIND's
+                    # title (2026-10-28). Only "Current/Last" names a past row.
+                    if not re.search(r"\b(last|previous|recent|most recent|former)\b", label):
+                        return ""
                     if kind == "work_experience" and _has_word(label, specific.get("job_title", ())):
                         return "job_title"
                     return ""
