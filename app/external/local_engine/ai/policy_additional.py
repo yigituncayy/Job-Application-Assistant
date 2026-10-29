@@ -155,10 +155,14 @@ def resolve(
         # reader than the applicant's own "Immediately".
         # A box that names its unit wants the number in it: FIMBank's "How
         # long is your notice period in months?" got "Immediately".
-        unit = re.search(r"\b(?:in|number of) (days|weeks|months)\b|\((days|weeks|months)\)", str(question or "").casefold())
+        # Telekom HU: "hány napon belül tudsz munkába állni?" = within how many days.
+        unit = re.search(
+            r"\b(?:in|number of|how many) (days|weeks|months)\b|\((days|weeks|months)\)|\bh[aá]ny (nap)",
+            str(question or "").casefold(),
+        )
         if not options and unit and days not in (None, ""):
             try:
-                per = {"days": 1, "weeks": 7, "months": 30}[unit.group(1) or unit.group(2)]
+                per = {"days": 1, "weeks": 7, "months": 30, "nap": 1}[unit.group(1) or unit.group(2) or unit.group(3)]
                 return {"status": "planned", "intent": intent, "action": "fill_text",
                         "value": str(int(round(int(float(str(days))) / per))), "confidence": 0.97,
                         "grounding_keys": ["notice_period_days"],

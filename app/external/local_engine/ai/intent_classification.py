@@ -244,6 +244,11 @@ def _consent_intent(text: str) -> str:
         "privacy information", "termini e condizioni", "accetto i termini",
         "trattamento dei dati", "tratamiento de datos", "samtycker", "information hanteras",
         "behandling av personuppgifter", "behandling af personoplysninger",
+        # 2026-10-29 night: Brembo "information notice on personal data
+        # protection", Ilkari "Allow us to process your personal information".
+        "personal data protection", "data protection notice", "information notice",
+        "process your personal information", "processing of your personal information",
+        "process my personal information", "processing your personal information",
     )) and not _contains_any(text, ("marketing", "newsletter", "future opportunities", "talent pool")):
         return "APPLICATION_PRIVACY_CONSENT"
     # The applicant's own attestation: "I hereby declare that the foregoing
@@ -1092,6 +1097,9 @@ def _classify_intent(
         "cancelation period", "cancellation period", "period of notice",
         "termination period", "preavviso", "periode de preavis",
         "opzegtermijn", "ihbar suresi",
+        # Telekom HU: "Az ajánlat elfogadását követően hány napon belül tudsz
+        # munkába állni?" (within how many days after the offer can you start).
+        "hany napon belul", "hány napon belül", "within how many days",
     )):
         return "NOTICE_PERIOD"
 
