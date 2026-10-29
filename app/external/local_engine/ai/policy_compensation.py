@@ -96,6 +96,22 @@ def resolve(
                 "value": "Yes, this range is aligned with my salary expectations.", "confidence": 0.97,
                 "grounding_keys": ["salary_policy"],
                 "short_reason": "the applicant accepts the posted salary band"}
+    # Arla: "Are you open to a discussion regarding your salary expectations?"
+    # asks willingness, not an amount; the amount went in (2026-10-29).
+    if intent == "SALARY_EXPECTATION" and re.search(
+        r"\b(?:are|would|will) you\b[^?]{0,30}\b(open|willing|flexible|ready)\b[^?]{0,30}\b(discuss|discussion|negotiat|talk)",
+        normalize_text(question),
+    ):
+        if options and yes_option(options):
+            return {"status": "planned", "intent": intent, "action": "select_option",
+                    "value": yes_option(options), "confidence": 0.97,
+                    "grounding_keys": ["salary_policy"],
+                    "short_reason": "the applicant is open to discussing salary"}
+        if not options:
+            return {"status": "planned", "intent": intent, "action": "fill_text",
+                    "value": "Yes, I am open to discussing my salary expectations.", "confidence": 0.97,
+                    "grounding_keys": ["salary_policy"],
+                    "short_reason": "the applicant is open to discussing salary"}
     if intent == "SALARY_EXPECTATION":
         # Salary country belongs to the advertised role, never to applicant
         # address/citizenship text that may be present in a broad form context.
