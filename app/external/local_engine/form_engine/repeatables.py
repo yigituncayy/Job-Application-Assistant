@@ -350,7 +350,16 @@ class RepeatableSectionMixin(FormEngineConstants):
 
         if self._is_language_proficiency_field(field) or self._is_language_fluent_flag_field(field):
             preceding = [pos for pos in language_positions if pos < field_index]
-            if not preceding and not numbered:
+            # A LEVEL THAT NAMES ITS LANGUAGE answers for that language. SIX:
+            # "Do you know German? If yes, at which level?" got Turkish's
+            # "Native - Proficiency - C2" from the row order (2026-10-16).
+            own = normalize_text(str(field.label or ""))
+            named = next((row for row in (self._history_records("language") or [])
+                          if normalize_text(str(row[0] or ""))
+                          and re.search(rf"\b{re.escape(normalize_text(str(row[0])))}\b", own)), None)
+            if named is not None:
+                preceding, numbered = [], None
+            if named is None and not preceding and not numbered:
                 # A bare "Overall" or "Reading" with no Language control above
                 # it is not a language column. Do not answer it from the
                 # language record just because the word matched.
@@ -363,7 +372,9 @@ class RepeatableSectionMixin(FormEngineConstants):
             # them belong to English and German, whatever order the record
             # lists its languages in.
             shown = str(fields[preceding[-1]].value or "").strip() if preceding else ""
-            if shown:
+            if named is not None:
+                language, level, cefr = named
+            elif shown:
                 owner = next((
                     row for row in desired
                     if self._pick_language_option(row[0], [shown])

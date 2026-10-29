@@ -52,9 +52,16 @@ _STATE_JS = r"""
     if (type === 'file') return String((el.files && el.files.length) || 0);
     return clean(el.value).slice(0, 80);
   });
+  // A button-drawn select (Workday "Select One") holds its answer as text, and
+  // a single-page wizard changes only its step heading: Kyndryl's answered
+  // questions and its next step read as the same state and ended the job.
+  const buttons = E.deepQueryAll('button[aria-haspopup="listbox"]')
+    .filter(el => E.live(el, 0, 0, S)).map(el => clean(el.innerText || el.textContent).slice(0, 60));
+  const step = E.deepQueryAll('[aria-current="step"],[data-automation-id="progressBarActiveStep"],h2,h3')
+    .filter(el => E.live(el, 0, 0, S)).slice(0, 4).map(el => clean(el.innerText || el.textContent).slice(0, 60)).join('|');
   const errors = E.deepQueryAll('[role="alert"],[aria-invalid="true"],[class*="error" i]')
     .filter(el => E.live(el, 0, 0, S)).map(el => clean(el.innerText || el.textContent).slice(0, 60)).join('|');
-  return {n: controls.length, values: values.join('\u0001'), errors: errors.slice(0, 600),
+  return {n: controls.length, values: values.concat(buttons).join('\u0001') + '\u0002' + step, errors: errors.slice(0, 600),
           dialog: S ? clean(E.surfaceLabel(S)).slice(0, 60) : ''};
 }
 """
