@@ -156,6 +156,17 @@ class AnswerLearningMixin:
                     return None
             except Exception:  # noqa: BLE001
                 pass
+            # A RECORD IS READ, NEVER REMEMBERED EITHER. Marsh got "Yes" for
+            # "employed by a government agency ... within the last 12 months?"
+            # and for its procurement follow-up from an earlier wrong send
+            # (2026-10-29). Employment ties, government, relatives, records
+            # and "if so" follow-ups are not copied between employers.
+            if _re.search(
+                r"employ|worked|work for|government|state.owned|public official|relative|family member|spouse|"
+                r"criminal|convict|clearance|licen[cs]e|degree|certif|conflict of interest|^\s*if (?:so|yes)\b",
+                label, _re.I,
+            ):
+                return None
             canonical = self._intent_bucket(field, label).split("|")[-1]
             rows = self.memory.accepted_field_answers(
                 canonical_question_key=canonical, options_signature=options_signature(options)

@@ -257,6 +257,12 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         held = [normalize_text(str(w.get("company") or "")) for w in (profile.get("work_experience") or []) if isinstance(w, dict)]
         if employer and not any(h and (h.split()[0] in employer or employer.split()[0] in h) for h in held):
             return "no", "never worked for this employer"
+    # Marsh: "Are you currently (or previously within the last 12 months)
+    # employed by a government agency or state-owned entity?" went Yes from
+    # the answer bank. He never worked for a government body.
+    if re.search(r"\b(?:employed|work\w*) (?:by|for|at) (?:a |any )?(?:government|state owned|public sector|federal|municipal)\b", q) \
+            and not re.search(r"\b(?:family|relative|spouse|willing|able|agree)\b", q):
+        return "no", "not a government employee"
     # A relative in government (Marsh) -- none on record.
     if re.search(r"\b(?:family member|relative|spouse|close family)\b.{0,80}\b(?:government|state owned|public official|politically exposed)\b", q) \
             and not re.search(r"\b(?:willing|able|agree|consent)\b", q):
