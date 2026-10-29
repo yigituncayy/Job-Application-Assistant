@@ -51,6 +51,9 @@ DEVICE_TYPE: tuple[str, ...] = (
     "Portable", "Téléphone mobile", "Mobiel", "Cellulare", "Móvil", "Celular",
     "Telefon komórkowy", "Cep Telefonu",
 )
+#: Legal-name prefix (Sky: required "Prefix", the run stopped on it). The
+#: record's honorific in each tenant language; asked only when rendered.
+PREFIX: tuple[str, ...] = ("Mr", "Mr.", "Herr", "M.", "Sig.", "Sr.", "Dhr.", "Pan", "Bay")
 DIAL_CODE = "Türkiye (+90)"
 DIAL_NUMBER = "+90"
 DIAL_SEARCH: tuple[str, ...] = (
@@ -70,6 +73,7 @@ PLAN: tuple[tuple[str, str, str, str], ...] = (
     ("source--source", "How Did You Hear About Us?", "prompt", "source"),
     (PREVIOUS_WORKER_GROUP, "Have you previously worked for us?", "radio", PREVIOUS_WORKER_ANSWER),
     ("country--country", "Country", "listbox", COUNTRY),
+    ("name--legalName--title", "Prefix", "listbox", PREFIX),
     ("name--legalName--firstName", "Given Name", "text", "first_name"),
     ("name--legalName--lastName", "Family Name", "text", "last_name"),
     ("address--addressLine1", "Street Name", "text", "street_address"),
@@ -293,6 +297,12 @@ def fill_my_information(page: Page, personal: dict) -> tuple[dict[str, str], lis
                 value = re.sub(r"\D+", "", value)
             if not value:
                 continue
+
+        if spec is PREFIX and (
+            str(personal.get("honorific") or personal.get("title") or "").strip().rstrip(".").casefold() != "mr"
+            or not _control_present(page, dom_id)
+        ):
+            continue
 
         ok = False
         if how == "text":

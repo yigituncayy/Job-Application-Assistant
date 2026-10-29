@@ -155,7 +155,7 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "μισθολογικες προσδοκιες", "заплата"
     )),
     ("NOTICE_PERIOD", (
-        "felmondasi", "ihbar sure", "kundigungsfrist", "preavis",
+        "felmondasi", "hany napon belul", "within how many days", "ihbar sure", "kundigungsfrist", "preavis",
         "periodo de preaviso", "preaviso", "periodo di preavviso",
         "aviso previo", "opzegtermijn", "okres wypowiedzenia",
         "vypovedni lhuta", "perioada de preaviz", "uppsagningstid",
