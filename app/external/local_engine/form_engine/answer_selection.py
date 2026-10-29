@@ -851,6 +851,28 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "TRUTH_RECORD", "intent": "PERMIT_DETAIL"}
             print(f"      [PERMIT-DETAIL] {str(field.label or '')[:60]}: izin yok (kayıt)")
 
+    # THE LAST JOB'S TITLE IS A RECORD. Siemens' "Current / Last position
+    # title" waited three times for a rate-limited model (2026-10-29).
+    if chosen is None and field.kind in {"text", "textarea"} and re.search(
+            r"(?i)\b(?:current\s*/\s*last|last|most recent|latest|previous)\s+(?:position|job|role)?\s*(?:title|position)\b",
+            str(field.label or "")) and not re.search(r"(?i)\b(company|employer|salary|why|reason)\b", str(field.label or "")):
+        records = list((dict(engine.profile_data or {})).get("work_experience") or [])
+        title = str((records[0] if records and isinstance(records[0], dict) else {}).get("job_title") or "").strip()
+        if title:
+            chosen = (field, title)
+            chosen_meta = {"source": "PROFILE_RECORD", "intent": "LAST_JOB_TITLE"}
+            print(f"      [PROFILE-RECORD] {str(field.label or '')[:60]}: son unvan {title}")
+
+    # HIS MOTHER TONGUE IS A RECORD (Exness, 2026-10-29: waited for a model).
+    if chosen is None and field.kind in {"text", "textarea", "select", "combobox"} and re.search(
+            r"(?i)^\W*(?:what is your |your )?(?:native language|mother tongue|first language)\W*$", str(field.label or "")):
+        native = "Turkish"
+        if field.options:
+            native = find_option("Turkish", list(field.options)) or find_option("Türkçe", list(field.options)) or ""
+        if native:
+            chosen = (field, native)
+            chosen_meta = {"source": "PROFILE_RECORD", "intent": "NATIVE_LANGUAGE"}
+
     # A DAY OF THE WEEK IS AN AVAILABILITY TICK: he can work any day. Venues
     # NSW (Dayforce) drew Sunday..Saturday boxes; left empty, coverage asked
     # the model about each and the job timed out (2026-10-28).

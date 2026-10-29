@@ -246,6 +246,21 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
             and not re.search(r"\b(?:previous|former|past|last|most recent|prior) employers?\b", q) \
             and personal.get("currently_employed") is False:
         return "no", "not currently employed"
+    # A NAMED EMPLOYER HE NEVER WORKED FOR. Saxo Bank's "Have you previously
+    # been employed at Saxo Bank?" waited all night for a rate-limited model
+    # (2026-10-29). The record lists every employer he had.
+    named = re.match(
+        r"^(?:have|were|are|did) you (?:ever |previously |formerly |before )?(?:been )?(?:previously |ever )?"
+        r"(?:employed|worked|work) (?:at|for|by|with) (?:the )?(.{2,60}?)(?: before| previously| in the past)?$", q)
+    if named and re.search(r"\b(?:ever|previously|formerly|before|in the past)\b", q):
+        employer = normalize_text(named.group(1))
+        held = [normalize_text(str(w.get("company") or "")) for w in (profile.get("work_experience") or []) if isinstance(w, dict)]
+        if employer and not any(h and (h.split()[0] in employer or employer.split()[0] in h) for h in held):
+            return "no", "never worked for this employer"
+    # A relative in government (Marsh) -- none on record.
+    if re.search(r"\b(?:family member|relative|spouse|close family)\b.{0,80}\b(?:government|state owned|public official|politically exposed)\b", q) \
+            and not re.search(r"\b(?:willing|able|agree|consent)\b", q):
+        return "no", "no relative in government on record"
     # Wise: "Were you involved, in any capacity, in the audit of Wise's financial
     # statements ... in the last 12 months?" went Yes. Auditing the employer is
     # a tie to it; nothing on record holds one.
