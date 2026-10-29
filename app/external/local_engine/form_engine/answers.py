@@ -1314,7 +1314,10 @@ class AnswerSelectionMixin(FormEngineConstants):
             return "first_name"
         if re.search(r"(^|\b)(last name|surname|family name|lastname|familyname)(\b|$)", label):
             return "last_name"
-        if re.search(r"(^|\b)(full name|applicant name|candidate name)(\b|$)", label):
+        # SpaceX: "Full Legal Name" stopped twice waiting for a rate-limited
+        # model (2026-10-29).
+        if re.search(r"(^|\b)(full name|full legal name|legal name|applicant name|candidate name)(\b|$)", label) \
+                and not re.search(r"\b(same|different|other|previous|former|maiden)\b", label):
             return "full_name"
         if label in {"name", "your name"}:
             return "full_name"
