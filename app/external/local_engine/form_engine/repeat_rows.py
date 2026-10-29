@@ -910,6 +910,17 @@ class RepeatRowsMixin(FormEngineConstants):
                                key=lambda f: float(getattr(f, "top", 0) or 0))
                 at = next((i for i, f in enumerate(order) if f.key == field.key), -1)
                 for prev in reversed(order[:at] if at > 0 else []):
+                    # Vivicta (Workday): "Language Skills: English" = Yes, then
+                    # "Select your language skills level:" -- the language is in
+                    # that question's LABEL, its value is "Yes"; Turkish's
+                    # Native was sent for English (2026-10-29).
+                    named = normalize_text(str(prev.label or ""))
+                    if re.search(r"\blanguage|\bsprach|\btaal|\bidioma|\blangue|\blingua", named):
+                        match = next((r for r in records if normalize_text(str(r[0] or ""))
+                                      and re.search(rf"\b{re.escape(normalize_text(str(r[0])))}\b", named)), None)
+                        if match is not None:
+                            language, level, cefr = match
+                            break
                     if self._repeat_field_role("language", prev) != "language":
                         continue
                     shown_language = normalize_text(str(prev.value or ""))
