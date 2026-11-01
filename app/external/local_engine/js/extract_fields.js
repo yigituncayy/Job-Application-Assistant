@@ -3360,10 +3360,16 @@
                 }
                 const context = contextFor(backingNative || container);
                 const rect = node.getBoundingClientRect();
+                // THE CONTROL SAYS IT IS THE DIAL CODE. Skeeled (Vuetify): the
+                // "Code*" box is input type=tel autocomplete=tel-country-code
+                // under the group "Phone number"; read as a second Phone Number,
+                // the number went into it ("+90530123456", max 10) and Submit
+                // was pressed three times (JAO, 2026-11-01).
+                const dialCodeBox = /\btel-country-code\b/i.test(node.getAttribute('autocomplete') || '');
                 rows.push({
                   key: keyFor(node),
-                  kind,
-                  label,
+                  kind: dialCodeBox ? 'combobox' : kind,
+                  label: dialCodeBox ? 'Phone country code' : label,
                   options,
                   required: requiredFor(node, label, container, preliminaryError)
                     || (Boolean(labelCarrier)
