@@ -65,6 +65,12 @@
                 // chrome (toolbars, the iframe body) is not (ELMO: "Editor
                 // toolbars" was read as a required field, the textarea never).
                 if (node.closest?.('.cke, .cke_editable')) return false;
+                // A TEMPLATE ROW IS NOT A ROW. Siemens (Avature) keeps each
+                // repeatable section's blank copy in <fieldset hidden
+                // aria-hidden="true" class="datasetField__row--sample">, which
+                // the page's CSS still draws: its "Is current study?" was read
+                // as unanswered and blocked Next in three jobs (2026-10-31).
+                if (node.closest?.('[hidden][aria-hidden="true"], [class*="row--sample"]')) return false;
                 if (node.tagName === 'TEXTAREA' && node.id && window.CKEDITOR?.instances?.[node.id]) {
                   const chrome = document.getElementById(`cke_${node.id}`);
                   if (!chrome) return false;

@@ -227,6 +227,8 @@ def _consent_intent(text: str) -> str:
         "receive electronic communications", "electronic communications from",
         "email notifications when new jobs", "new jobs open that match", "jobs open that match my profile",
         "direct outreach from recruiters", "updates about events",
+        # Siemens: "Interested in Siemens communications / news" was ticked Yes.
+        "communications / news", "communications and news", "news and communications", "interested in news",
     )):
         return "MARKETING_CONSENT"
 

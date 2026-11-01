@@ -137,7 +137,11 @@ class WriteRecoveryMixin(FormEngineConstants):
                     live = fresh_value
 
             # A password is never echoed into the console or the run log.
-            shown = "***" if kind == "password" else live[:24]
+            # Siemens' "Password confirmation" box is type=text: the expected
+            # value was printed in clear (2026-11-01). Mask both sides by name too.
+            secret = kind == "password" or bool(re.search(r"(?i)pass ?word|passwort|mot de passe|contrase|parola|wachtwoord", str(field.label or "")))
+            shown = "***" if secret else live[:24]
+            expected_shown = "***" if secret else str(expected)[:24]
             # A file input never reports what we uploaded: the browser
             # exposes a basename, or nothing at all. Re-uploading the CV
             # because of that produced the observed endless
@@ -181,7 +185,7 @@ class WriteRecoveryMixin(FormEngineConstants):
             self._deferred_operations.discard(key)
             print(
                 f"      [ANSWER-GUARD] {field.label[:46]}: değer bozulmuştu "
-                f"({shown!r} != {str(expected)[:24]!r}); yeniden cevaplanacak"
+                f"({shown!r} != {expected_shown!r}); yeniden cevaplanacak"
             )
             restored += 1
         return restored
