@@ -229,7 +229,9 @@ class ExternalDatabase:
         # The scanner rewrites the status on every pass, so the try budget is
         # read from the counters too: Prodrive (found 10-18, 2 tries) was tried
         # again on 10-28 from a URL_RESOLVING row.
-        tries = int(row["attempt_count"] or 0)
+        # Both counters are one budget: Astreya timed out in five runs (3 scans +
+        # 2 retry passes, ~6 min each) on the same three jobs (2026-10-29..11-01).
+        tries = int(row["attempt_count"] or 0) + int(row["retry_count"] or 0)
         week_ago = (datetime.now(timezone.utc) - timedelta(days=self.RETRY_WINDOW_DAYS)).replace(microsecond=0).isoformat()
         if tries >= self.MAX_ATTEMPTS or (tries and str(row["discovered_at"] or "") < week_ago):
             return True
@@ -277,10 +279,10 @@ class ExternalDatabase:
         oldest = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).replace(microsecond=0).isoformat()
         rows = self.conn.execute(
             "SELECT * FROM external_jobs WHERE status IN ('LOCAL_MANUAL_REQUIRED','LOCAL_FAILED','LOCAL_TIMEOUT','LOCAL_SKIPPED')"
-            " AND COALESCE(retry_count,0) < ? AND discovered_at >= ?"
+            " AND COALESCE(retry_count,0) < ? AND COALESCE(retry_count,0) + COALESCE(attempt_count,0) < ? AND discovered_at >= ?"
             " AND COALESCE(final_url, external_url, '') <> ''"
             " ORDER BY discovered_at DESC",
-            (self.MAX_RETRIES, oldest),
+            (self.MAX_RETRIES, self.MAX_ATTEMPTS, oldest),
         ).fetchall()
         picked: list[sqlite3.Row] = []
         for row in rows:
