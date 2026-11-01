@@ -177,7 +177,10 @@ def refuse_reason(text: str, href: str = "") -> str:
     login_gate = bool(
         href and is_apply_entry(text)
         and re.search(r"/log-?in|/sign-?in", href, re.I)
-        and re.search(r"[?&](?:redirect\w*|return\w*|next|continue\w*|target)=", href, re.I)
+        # Siemens Energy (Avature): the only "Apply" is /jobs/Login?folderId=296290
+        # -- the posting id instead of a redirect (4 jobs stopped, 2026-10-30).
+        and re.search(r"[?&](?:redirect\w*|return\w*|next|continue\w*|target"
+                      r"|folderid|jobid|job_id|reqid|requisitionid|jobseqno|postingid|vacancyid)=", href, re.I)
         and not re.search(r"/logout|/signout|/sign-out|/log-out|logout=|signout=", href, re.I)
     )
     if href and _BAD_HREF.search(href) and not login_gate:
