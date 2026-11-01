@@ -326,6 +326,27 @@ class PageAgentMixin:
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "page_agent.legal_gate")
                     lie = ""
+            # A NUMBER OR ADDRESS NOBODY HAS. meteocontrol: the agent typed
+            # "+905555555555" into Phone Number -- the target had no detected
+            # field, so the profile check above never ran (2026-11-01). The
+            # value's own shape names it: a phone or e-mail must be his.
+            if name == "fill" and not locals().get("lie"):
+                typed = str(raw.get("value") or "").strip()
+                personal = dict((getattr(form, "profile_data", None) or {}).get("personal") or {})
+                mine_phone = re.sub(r"\D", "", str(personal.get("phone") or ""))
+                mine_mail = str(personal.get("email") or "").strip().casefold()
+                digits = re.sub(r"\D", "", typed)
+                if mine_phone and re.fullmatch(r"[+\d][\d\s().-]{6,}", typed) and (typed.startswith("+") or len(digits) >= 10) \
+                        and not digits.endswith(mine_phone[-9:]):
+                    lie = f"profile phone is {mine_phone!r}"
+                elif mine_mail and re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", typed, re.I) and typed.casefold() != mine_mail:
+                    lie = f"profile email is {mine_mail!r}"
+                if locals().get("lie"):
+                    print(f"      [PAGE-AGENT] reddedildi ({lie}): {did[:120]}")
+                    history.append({"step": str(step), "did": did[:160],
+                                    "result": f"refused: untrue statement ({lie}); leave this answer as the engine wrote it"[:160]})
+                    previous = None
+                    continue
                 if lie:
                     print(f"      [PAGE-AGENT] reddedildi ({lie}): {did[:120]}")
                     history.append({"step": str(step), "did": did[:160],
