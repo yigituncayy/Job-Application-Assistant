@@ -213,6 +213,13 @@ def employment_card_context(context: str) -> bool:
         return False
     if any(marker in nearby for marker in EMPLOYMENT_SECTION_HEADINGS):
         return True
+    # A WHOLE PAGE IS NOT A CARD. meteocontrol's Personio form is one
+    # container, so every box's context is the page: "our company", "this
+    # position", "from"... passed the structural test and the applicant's
+    # Phone Number became an employer's phone, left blank three runs in a row
+    # (2026-10-30..11-01). A card's own text is short.
+    if len(nearby) > 1200:
+        return False
     return sum(1 for pattern in _EMPLOYMENT_ROW_KINDS if pattern.search(nearby)) >= 2
 
 
