@@ -164,7 +164,7 @@ class FormEngineConstants:
         "lettera motivazionale", "motivasyon mektubu", "on yazi",
         "niyet mektubu", "motivatiebrief", "list motywacyjny",
         "motiveret ansogning", "personligt brev", "motivationsbrev",
-        "hakemuskirje",
+        "hakemuskirje", "sprievodny list", "motivacny list", "pruvodni dopis", "motivacni dopis", "kiserolevel", "motivacios level", "scrisoare de intentie",
         # A box headed with the one word (Aurilo "Saatekirje", AFAS
         # "Motivatie") was not a letter slot: optional, it went to a model
         # that had no quota and blocked Submit.
