@@ -74,7 +74,7 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "posta kodu", "ταχυδρομικος κωδικας", "пощенски код"
     )),
     ("PROFILE_CITY", (
-        "stadt", "wohnort", "ville", "ciudad", "localidad", "citta",
+        "stadt", "wohnort", "kotikunta", "asuinpaikka", "paikkakunta", "ville", "ciudad", "localidad", "citta",
         "cidade", "woonplaats", "plaats", "miasto", "mesto", "varos", "oras",
         "localitate", "stad", "kaupunki", "linn", "pilseta", "miestas",
         "sehir", "ilce", "πολη", "град"
@@ -95,7 +95,7 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "адрес"
     )),
     ("RESIDENCE_COUNTRY", (
-        "land", "pays", "pais", "paese", "kraj", "zeme", "krajina", "orszag",
+        "country you live in", "country do you currently live", "country do you live in", "land", "pays", "pais", "paese", "kraj", "zeme", "krajina", "orszag",
         "tara", "maa", "riik", "valsts", "salis", "ulke", "χωρα", "страна",
         "държава"
     )),

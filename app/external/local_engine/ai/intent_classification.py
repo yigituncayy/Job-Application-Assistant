@@ -323,6 +323,11 @@ def _classify_intent(
         "wohnort", "aktueller wohnort", "woonplaats", "lieu de residence",
     } and _norm_kind(kind) in {"", "text", "textarea"}:
         return "CURRENT_LOCATION"
+    # "Work Authorization Country" names a COUNTRY (where he may work: Türkiye),
+    # not a Yes/No; Wipro stopped on it as WORK_AUTHORIZATION (2026-10-31).
+    if re.fullmatch(r"\W*(?:work authori[sz]ation country|country of work authori[sz]ation"
+                    r"|country (?:where )?you are authori[sz]ed to work(?: in)?)\W*", own):
+        return "CITIZENSHIP_COUNTRY"
 
     # A SIGNED DATE BOX FIRST. Astreya's NDA ends "please include these items:
     # Signature: Candidate Name: Date:"; the box labelled "Date:" took the
@@ -1058,6 +1063,7 @@ def _classify_intent(
         "country where you currently reside", "country do you currently reside",
         "country of residence", "residence country", "currently based in which country",
         "current country", "woonland", "land van verblijf",
+        "country you live in", "country do you live in", "country do you currently live", "country you currently live",
     )):
         return "RESIDENCE_COUNTRY"
 
