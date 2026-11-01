@@ -68,7 +68,22 @@ class DropdownMixin(FormEngineConstants):
         matching = options.filter(has_text=re.compile(r'^\s*' + re.escape(choice) + r'\s*$'))
         if matching.count() != 1:
             return False
-        matching.click(timeout=1500)
+        try:
+            matching.click(timeout=1500)
+        except Exception as _obs_exc:  # noqa: BLE001
+            # THE ROW IS THERE, THE CLICK DID NOT LAND. ~20 Workday jobs in
+            # 10-29..11-01 stopped on "Locator.click: Timeout 1500ms" for a
+            # resolved row (Degree, Overall, legally authorized, non compete):
+            # the menu's row sits below the popup's scroll edge. Bring it into
+            # the list's view and press it; the commit check still decides.
+            obs.swallowed(_obs_exc, "_select_owned_button_listbox.click")
+            try:
+                matching.evaluate("el => el.scrollIntoView({block: 'center'})")
+                self.page.wait_for_timeout(150)
+                matching.click(timeout=2500)
+            except Exception as _obs_exc2:  # noqa: BLE001
+                obs.swallowed(_obs_exc2, "_select_owned_button_listbox.click_retry")
+                matching.evaluate("el => el.click()")
         return self._await_dropdown_commit(target, choice)
 
     def _button_flag_shows_turkiye(self, target: Locator, answer: str) -> bool:

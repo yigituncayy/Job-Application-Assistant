@@ -785,6 +785,19 @@ def reset_select_to_placeholder(engine, field: DetectedField) -> bool:
 _CARD_RX = r"(?i)\bposted (?:\d+|an?|one|today|yesterday)\b(?: (?:day|week|month|hour)s?(?: ago)?)?|\+ ?\d+ more\b"
 
 
+def answered_by_twin(field: DetectedField, fields: list[DetectedField] | None) -> bool:
+    """A file slot whose same-named text box is filled (URL OR upload) is answered."""
+    if str(field.kind or "") != "file":
+        return False
+    own = normalize_text(str(field.label or "")).replace("*", "").strip()
+    return bool(own) and any(
+        other is not field and str(other.kind or "") != "file"
+        and normalize_text(str(other.label or "")).replace("*", "").strip() == own
+        and str(other.value or "").strip()
+        for other in (fields or [])
+    )
+
+
 def not_a_question(field: DetectedField) -> bool:
     """A control the form draws that asks the applicant nothing.
 
@@ -2231,6 +2244,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             # model can produce a work reference either. Leave it open for the
             # coverage gate, which names it once everything else is answered.
             key = engine._operation_key(field)
+            # ONE QUESTION, TWO WAYS TO ANSWER. Ceragon's "Website / Portfolio"
+            # is a URL box AND a file slot; the URL was written, the slot
+            # blocked Next twice (2026-10-31). A filled same-named twin answers it.
+            if answered_by_twin(field, fields):
+                _skip(ignored_optional, field, "ikiz metin kutusu cevapladı")
+                return None
             unresolved = getattr(engine, "_unresolved_question_operations", None)
             if isinstance(unresolved, set):
                 unresolved.add(key)
