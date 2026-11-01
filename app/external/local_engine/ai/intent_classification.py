@@ -316,6 +316,13 @@ def _classify_intent(
     # applicant who has always lived in Türkiye.
     if re.search(r"\b(resided|reside|lived|living|live|residence|stayed)\b.{0,30}\boutside( of)?\b", own):
         return "RESIDED_OUTSIDE"
+    # A RESIDENCE BOX NAMES A PLACE. meteocontrol's "Current Residence" took
+    # the sponsorship question beside it and "Yes" was sent (2026-10-31).
+    if own.strip(" :*") in {
+        "current residence", "place of residence", "residence", "current place of residence",
+        "wohnort", "aktueller wohnort", "woonplaats", "lieu de residence",
+    } and _norm_kind(kind) in {"", "text", "textarea"}:
+        return "CURRENT_LOCATION"
 
     # A SIGNED DATE BOX FIRST. Astreya's NDA ends "please include these items:
     # Signature: Candidate Name: Date:"; the box labelled "Date:" took the

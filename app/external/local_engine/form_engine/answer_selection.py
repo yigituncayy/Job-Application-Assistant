@@ -2308,6 +2308,26 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     ) and str(selected_field.kind or "") not in {"date"}:
         print(f"      [SHAPE-GUARD] {str(selected_field.label or '')[:60]}: tarih cevabı bu alana ait değil ({answer}); atlandı")
         return None
+    # A BARE YES/NO ANSWERS ONLY A BOX THAT ASKS ONE. Sent 2026-10-30/31:
+    # "Current Residence" = Yes (sponsorship borrowed from a neighbour),
+    # "Sprievodný list" (cover letter) = Yes, and "Please specify what is
+    # needed to obtain full authorization" = Yes after the agent's own shape
+    # guard had refused it -- another source wrote it anyway.
+    own_label = str(selected_field.label or "").strip()
+    if (
+        str(selected_field.kind or "") in {"text", "textarea"}
+        and not selected_field.options
+        and re.fullmatch(r"\s*(?:yes|no|ja|nein|oui|non|si|sí|evet|hayır|hayir|tak|nie|ano|áno)\.?\s*", str(answer), re.I)
+        and (
+            not re.search(r"\?\s*\*?\s*$|^\s*\*?\s*(?:are|do|does|did|have|has|had|is|was|were|will|would|can|could|should|may|must)\b"
+                          r"|\b(?:willing|able|available|eligible|authori[sz]ed|consent|agree|require|need)\b",
+                          own_label, re.I)
+            or re.search(r"(?i)\b(specify|please state|describe|explain|which|what|name of|please name|please provide|please enter|please mention|list)\b",
+                         own_label)
+        )
+    ):
+        print(f"      [SHAPE-GUARD] {own_label[:60]}: serbest metin kutusuna çıplak '{answer}' yazılmayacak")
+        return None
     record_fix = _record_contradiction(engine, selected_field, str(answer))
     if not record_fix:
         try:
