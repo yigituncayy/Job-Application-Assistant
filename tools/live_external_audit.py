@@ -60,7 +60,10 @@ def main() -> None:
                 stem.with_suffix(".png").write_bytes(base64.b64decode(result["data"]))
             finally:
                 cdp.detach()
-        stem.with_suffix(".html").write_text(page.content(), encoding="utf-8")
+        try:
+            stem.with_suffix(".html").write_text(page.content(), encoding="utf-8")
+        except Exception:  # a navigating page has no content yet; the shot is enough
+            pass
         obs.event("audit.live_capture", stage=stage, url=page.url, path=str(stem.with_suffix(".png")))
         print(f"[LIVE-CAPTURE] {stem.with_suffix('.png')}", flush=True)
 
