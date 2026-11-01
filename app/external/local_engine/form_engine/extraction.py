@@ -1246,6 +1246,9 @@ class FieldExtractionMixin(FormEngineConstants):
         result = [
             field for field in result
             if not self._JOB_PAGE_WIDGET_RX.search(f"{field.dom_id or ''} {field.label or ''}")
+            # Avature's hidden template row ("42346-7-sample"): Siemens'
+            # "Is current study?" blocked Next in three jobs (2026-10-31).
+            and not re.search(r"[-_]sample$", str(field.dom_id or ""))
         ]
         result.sort(key=lambda field: float(field.top or 0.0))
         with obs.timed("dom.extract_fields.repair", warn_ms=250):

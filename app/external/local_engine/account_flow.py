@@ -299,7 +299,7 @@ class AccountFlowManager:
         # with email address ... Please use the option 'I have applied
         # before' and login" -- read as an unticked consent three runs.
         "already have a profile", "profile with email address", "i have applied before",
-        "have applied before and log",
+        "have applied before and log", "existing record with that email", "existing record with this email",
     )
 
     def __init__(self, page: Page, profile, config, vault: CredentialVault) -> None:
