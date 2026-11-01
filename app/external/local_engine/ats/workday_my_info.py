@@ -326,7 +326,13 @@ def fill_my_information(page: Page, personal: dict) -> tuple[dict[str, str], lis
             if ok:
                 value = widgets.listbox_text(page, f"#{dom_id}") or str(value[0])
         elif how == "prompt":
-            if spec == "source":
+            if spec == "source" and page.locator(f'button#{dom_id}[aria-haspopup="listbox"]').count():
+                # Harris draws the source as a plain list button (no search):
+                # the prompt path failed, Next stayed blocked and the generic
+                # pass ticked "previously worked for us" Yes (2026-11-01).
+                ok = widgets.select_listbox_button(page, f"#{dom_id}", (SOURCE_PATH[-1], "LinkedIn Job Board", "Linkedin"))
+                value = (widgets.listbox_text(page, f"#{dom_id}") or SOURCE_PATH[-1]) if ok else SOURCE_PATH[-1]
+            elif spec == "source":
                 # Search first -- "LinkedIn" + Enter is the path every tenant
                 # takes; the category walk stays as the fallback.
                 chip = widgets.search_prompt_for(page, f"#{dom_id}", SOURCE_PATH[-1])
