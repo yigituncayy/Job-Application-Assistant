@@ -97,6 +97,17 @@ def check(adapter: Any) -> None:
     seen = int(entry[0])
     if seen < LIMIT or time.monotonic() - entry[1] < MIN_SECONDS:
         return
+    # A REGISTRATION THE SITE REFUSES BECAUSE THE ACCOUNT EXISTS goes to
+    # sign-in, not round again. Siemens' combined Register+CV page answers
+    # Continue with "There's an existing record with that email." (2026-11-01).
+    try:
+        from .submit import _sign_in_if_account_exists
+
+        if _sign_in_if_account_exists(adapter):
+            forget(adapter)
+            return
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "page_loop.sign_in")
     url = str(getattr(getattr(adapter, "page", None), "url", "") or "")[:160]
     obs.event("flow.page_loop", level="WARNING", url=url, seen=seen, states=len(ledger))
     print(f"      [LOOP] aynı sayfa durumu {seen}. kez (değer/hata/adres değişmedi): {url}")
