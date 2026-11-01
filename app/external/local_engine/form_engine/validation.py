@@ -51,6 +51,10 @@ class ValidationMixin(FormEngineConstants):
             # empty radio group; it asks nothing.
             if not field.required and not_a_question(field):
                 continue
+            from .answer_selection import answered_by_twin
+
+            if answered_by_twin(field, fields):
+                continue
             if field.kind == "file":
                 try:
                     expected_file = self._file_answer(field)
@@ -190,6 +194,11 @@ class ValidationMixin(FormEngineConstants):
             if not field.required and not_a_question(field):
                 continue
             if self._split_radio_half_answered(field, fields):
+                continue
+            from .answer_selection import answered_by_twin
+
+            if answered_by_twin(field, fields):
+                unresolved_ops.discard(self._operation_key(field))
                 continue
             # A LIST'S FILTER BOX IS NOT A QUESTION. COMSOL's "Filter by
             # Discipline" narrows the rows of the question below it and
