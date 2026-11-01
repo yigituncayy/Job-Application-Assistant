@@ -872,6 +872,10 @@ def fill_education(page: Page, education: list[dict]) -> int:
     return done
 
 
+#: tenant host -> languages its list does not offer (learned when selection fails).
+_NOT_OFFERED: dict[str, set[str]] = {}
+
+
 def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
     """(language, rung, fluent) triples.
 
@@ -880,6 +884,8 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
     applicant's OWN language and left alone for a language they merely speak
     well. English at C1 is Advanced and not a claim of fluency.
     """
+    tenant = str(getattr(page, "url", "") or "").split("/")[2] if "//" in str(getattr(page, "url", "") or "") else ""
+    languages = [item for item in languages if _norm(item[0]) not in _NOT_OFFERED.get(tenant, set())]
     if not languages:
         return 0
     rows = _ensure_rows(page, "language", "languages", len(languages))
@@ -907,7 +913,17 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
     done = 0
     for row, (name, rung, fluent) in order:
         if not widgets.select_listbox_button(page, f"#{row}--language", name):
-            print(f"      ! [WORKDAY] Language: {name} seçilemedi")
+            # A LANGUAGE THE TENANT DOES NOT LIST HAS NO ROW. Astreya offers no
+            # Turkish: the empty row blocked Next, was deleted, re-added and
+            # blocked again until the job budget ran out (5 runs, 3 jobs).
+            print(f"      ! [WORKDAY] Language: {name} seçilemedi; satır siliniyor, bu sitede eklenmeyecek")
+            _NOT_OFFERED.setdefault(tenant, set()).add(_norm(name))
+            try:
+                if page.evaluate(_DELETE_ROW_JS, row):
+                    page.locator('[data-eaa-delete-row="1"]').first.click(timeout=5_000)
+                    page.wait_for_timeout(900)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.drop_unlisted_language")
             continue
         # The box is a record too: a tick left by a draft or an earlier pass
         # on English/German claims fluency the applicant does not have.
