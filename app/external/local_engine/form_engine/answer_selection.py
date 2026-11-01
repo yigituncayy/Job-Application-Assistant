@@ -1274,7 +1274,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # before any label word does.
     if protected_semantic and field.kind not in {"radio", "checkbox"}:
         try:
-            if engine._repeat_row_answer(field, observe_only=True) is not None:
+            row_owned = engine._repeat_row_answer(field, observe_only=True)
+            # A REFERENCES SECTION OWNS ONLY BOXES THAT NAME A REFEREE.
+            # meteocontrol (Personio) has an "Employment reference" upload; the
+            # applicant's own "Phone Number" was read as a referee's phone and
+            # left blank three runs in a row (2026-10-30..11-01).
+            if row_owned is not None and row_owned[0] == "reference" and not re.search(
+                r"(?i)refer|referenz|r[ée]f[ée]rence|referee|empfehl", str(field.label or "")
+            ):
+                row_owned = None
+            if row_owned is not None:
                 protected_semantic = ""
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "fill_visible_form.row_owned")
