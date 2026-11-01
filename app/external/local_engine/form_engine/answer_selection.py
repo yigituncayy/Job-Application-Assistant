@@ -2355,6 +2355,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         )
     ):
         print(f"      [SHAPE-GUARD] {own_label[:60]}: serbest metin kutusuna çıplak '{answer}' yazılmayacak")
+        # A REFUSED ANSWER IS DECIDED ONCE. Unmarked, the ordered pass asked
+        # Félix Giorgetti's "Employee Referral" box 636 times. A referral box
+        # the applicant has no referral for stays empty; anything else is
+        # deferred to the coverage gate (model/agent), not asked again here.
+        if re.fullmatch(r"\s*(?:no|nein|non|hayır|hayir|nie)\.?\s*", str(answer), re.I) and re.search(
+            r"(?i)refer|empfohlen|empfehl|parrain|referenz", own_label
+        ):
+            engine._mark_deliberate_blank(selected_field)
+        elif not selected_field.required:
+            engine._mark_deliberate_blank(selected_field)
+        engine._deferred_operations.add(engine._operation_key(selected_field))
         return None
     record_fix = _record_contradiction(engine, selected_field, str(answer))
     if not record_fix:

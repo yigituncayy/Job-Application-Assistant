@@ -3366,10 +3366,23 @@
                 // the number went into it ("+90530123456", max 10) and Submit
                 // was pressed three times (JAO, 2026-11-01).
                 const dialCodeBox = /\btel-country-code\b/i.test(node.getAttribute('autocomplete') || '');
+                // "ANSWER" IS NOT A QUESTION. Skeeled labels every question's
+                // box "Answer*" and names the question in its group heading
+                // (role=group aria-labelledby). Read as "Answer", "Are you
+                // authorized to work in Luxembourg?" got a model's "yes" past
+                // the legal gate, and it was sent (Félix Giorgetti, 2026-11-01).
+                let ownLabel = label;
+                if (/^\s*(answer|your answer|response|your response|antwort|réponse|reponse|respuesta|risposta)\s*\*?\s*$/i.test(String(label || ''))) {
+                  const group = node.closest('[role="group"][aria-labelledby]');
+                  const heads = group ? String(group.getAttribute('aria-labelledby') || '').split(/\s+/)
+                    .map(id => document.getElementById(id)).filter(Boolean) : [];
+                  const said = clean(heads.map(h => h.innerText || h.textContent || '').join(' '));
+                  if (said) ownLabel = said;
+                }
                 rows.push({
                   key: keyFor(node),
                   kind: dialCodeBox ? 'combobox' : kind,
-                  label: dialCodeBox ? 'Phone country code' : label,
+                  label: dialCodeBox ? 'Phone country code' : ownLabel,
                   options,
                   required: requiredFor(node, label, container, preliminaryError)
                     || (Boolean(labelCarrier)
