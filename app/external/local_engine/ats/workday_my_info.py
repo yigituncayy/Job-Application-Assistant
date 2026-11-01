@@ -131,8 +131,17 @@ def _pick_radio(page: Page, group: str, wanted_value: str) -> bool:
     radio = page.locator(f'input[name="{group}"][value="{wanted_value}"]').first
     if not radio.count():
         return False
+    # THE DRAWN STATE IS aria-checked. Harris: the 'true' row carried
+    # aria-checked="true" while .checked read the 'false' row as set, so
+    # "previously worked for us" stayed Yes and its follow-up blocked Next.
+    def checked() -> bool:
+        drawn = radio.get_attribute("aria-checked", timeout=800)
+        if drawn in ("true", "false"):
+            return drawn == "true"
+        return bool(radio.is_checked(timeout=800))
+
     try:
-        if radio.is_checked(timeout=800):
+        if checked():
             return True
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "workday_my_info.radio_state")
@@ -147,7 +156,10 @@ def _pick_radio(page: Page, group: str, wanted_value: str) -> bool:
         else:
             radio.click(timeout=3_000)
         page.wait_for_timeout(200)
-        return bool(radio.is_checked(timeout=1_000))
+        if not checked():
+            radio.click(timeout=3_000, force=True)
+            page.wait_for_timeout(200)
+        return checked()
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "workday_my_info.pick_radio")
         return False
