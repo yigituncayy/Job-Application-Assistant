@@ -31,6 +31,10 @@ _JOB_ID_RX = _re_mod.compile(
 _IDENTITY: dict[str, tuple[str, dict[str, str]]] = {}
 
 
+def _job_key_of(adapter: Any) -> str:
+    return str(getattr(getattr(adapter, "job", None), "job_id", "") or id(adapter))
+
+
 def applies(run: Any) -> bool:
     """Always. A step that skips this can work a page that is not the form."""
     return True
@@ -63,6 +67,26 @@ def execute(run: Any) -> PhaseResult:
             try:
                 adapter.page.goto(previous, wait_until="domcontentloaded", timeout=30_000)
                 return restart("iş arama listesinden ilana geri dönüldü")
+            except Exception:  # noqa: BLE001 - fall through to the checkpoint
+                pass
+        # THE LIST CAN STILL FIND THE JOB. BT's smrtr.io link lands on
+        # jobs.bt.com/search/?q=&... with the posting gone (SuccessFactors
+        # career sites); the same list searched for the title opens it.
+        title = str(getattr(getattr(adapter, "job", None), "title", "") or "").strip()
+        key = f"{_job_key_of(adapter)}|search"
+        if title and key not in _IDENTITY and _re.search(r"(?i)[?&]q=", url):
+            _IDENTITY[key] = ("", {})
+            try:
+                from urllib.parse import quote_plus
+                from ...ai.runtime_page_agent import PageAgentMixin
+
+                searched = _re.sub(r"(?i)([?&]q=)[^&#]*", lambda m: m.group(1) + quote_plus(title[:80]), url, count=1)
+                adapter.page.goto(searched, wait_until="domcontentloaded", timeout=30_000)
+                adapter.page.wait_for_timeout(3000)
+                if adapter.page.evaluate(PageAgentMixin._RESULT_JS, title):
+                    adapter.page.locator('[data-eaa-search-hit="1"]').first.click(timeout=5000)
+                    adapter.page.wait_for_timeout(3000)
+                    return restart("iş arama listesinde ilan başlığıyla bulundu")
             except Exception:  # noqa: BLE001 - fall through to the checkpoint
                 pass
         raise ManualCheckpoint(
