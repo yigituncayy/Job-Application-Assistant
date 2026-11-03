@@ -850,6 +850,12 @@ def _record_row_answer(engine: FormEngine, field: DetectedField) -> str:
     return ""
 
 
+def polarity_no(answer: str) -> bool:
+    from ..ai.answer_truth import polarity
+
+    return polarity(str(answer or "")) == "no"
+
+
 _BARE_ANSWER_RX = re.compile(r"\s*(?:yes|no|ja|nein|oui|non|si|sí|evet|hayır|hayir|tak|nie|ano|áno)\.?\s*", re.I)
 _JUNK_ANSWER_RX = re.compile(
     r"\s*(?:no (?:matches|results|options|data)(?: found)?|nothing found|keine (?:treffer|ergebnisse)|"
@@ -860,6 +866,10 @@ _JUNK_ANSWER_RX = re.compile(
 def misplaced_bare_answer(label: str, kind: str, options: list | None, answer: str) -> bool:
     """A bare Yes/No in a free-text box whose own label does not ask one."""
     if str(kind or "") not in {"text", "textarea"} or options or not _BARE_ANSWER_RX.fullmatch(str(answer or "")):
+        return False
+    # "Do you hold any Microsoft Certification, if so which one(s)?": the "which"
+    # only follows a Yes, so a plain No answers it.
+    if polarity_no(answer) and re.search(r"(?i)^\W*(?:are|do|does|did|have|has|had|is|was|were|will|would|can|could)\b.*\bif (?:so|yes)\b", label):
         return False
     return bool(
         not re.search(r"\?\s*\*?\s*$|^\s*\*?\s*(?:are|do|does|did|have|has|had|is|was|were|will|would|can|could|should|may|must)\b"

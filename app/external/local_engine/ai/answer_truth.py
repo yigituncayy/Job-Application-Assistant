@@ -426,10 +426,11 @@ _NO_WORDS = re.compile(r"^(?:no|nein|non|nee|nie|hayir|hayır|false|n|nej|ne|i d
 def polarity(answer: str) -> str:
     """'yes' / 'no' / '' for a written answer or an option row."""
     text = normalize_text(str(answer or ""))
-    if _YES_WORDS.match(text):
-        return "yes"
+    # The denial first: "I do not hold a valid permit" also opens with "i do".
     if _NO_WORDS.match(text):
         return "no"
+    if _YES_WORDS.match(text):
+        return "yes"
     return ""
 
 
