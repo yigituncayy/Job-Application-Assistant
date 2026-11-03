@@ -1217,6 +1217,18 @@
                   (controls || []).map(control => clean(optionText(control))).filter(Boolean)
                 );
 
+                // THE LABEL NAMED AFTER THE RADIOS. Pinpoint (GiG, Infor): <label
+                // for="..._boolean_answer">Are you employed by GiG?</label> over
+                // radios "..._boolean_answer_true/_false"; the group read as the
+                // page's heading "3.Questions" and was answered blind.
+                const firstId = String((controls || [])[0]?.id || '');
+                const baseId = firstId.replace(/[_-](?:true|false|yes|no|\d+)$/i, '');
+                if (baseId && baseId !== firstId) {
+                  const named = document.querySelector(`label[for="${CSS.escape(baseId)}"]`);
+                  const said = named ? usableLabelText(named.innerText, true) : '';
+                  if (said && !optionLabels.has(said)) return said;
+                }
+
                 // THE GROUP'S OWN ARIA NAME FIRST. Google Careers' radiogroup is
                 // the controls' common ancestor and says aria-label="Are you
                 // legally eligible to work in the country of employment?"; the
@@ -3380,6 +3392,12 @@
                 // authorized to work in Luxembourg?" got a model's "yes" past
                 // the legal gate, and it was sent (Félix Giorgetti, 2026-11-01).
                 let ownLabel = label;
+                // A numbered page heading is not the box's name: Pinpoint's country
+                // react-select read "1.Personal Details ..."; its id ends [country].
+                const idTail = (String(node.id || node.name || '').match(/\[([a-z_]+)\]$/i) || [])[1];
+                if (idTail && /^\s*\d+\.\s*\S/.test(String(label || ''))) {
+                  ownLabel = idTail.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+                }
                 if (/^\s*(answer|your answer|response|your response|antwort|réponse|reponse|respuesta|risposta)\s*\*?\s*$/i.test(String(label || ''))) {
                   const group = node.closest('[role="group"][aria-labelledby]');
                   const heads = group ? String(group.getAttribute('aria-labelledby') || '').split(/\s+/)
