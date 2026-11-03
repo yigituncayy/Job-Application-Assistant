@@ -74,7 +74,14 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             in_form = action.get_attribute("data-eaa-form-action") is not None
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "action.post_submit_in_form")
-        if not (is_next(said) or is_submit(said) or (in_form and is_apply_entry(said))):
+        # THE BUTTON ALREADY PRESSED ON THIS FORM IS THE FORM'S. A label the
+        # vocabulary lacks ("Next: Questions", "Tallenna tiedot") was pressed
+        # once, the page answered with a validation error, and the second press
+        # was refused as foreign: 14 finished forms stopped (2026-11-03).
+        from ...utils import normalize_text
+        pressed = normalize_text(said) in {normalize_text(x) for x in getattr(adapter, "_pressed_form_labels", ())}
+        if not (is_next(said) or is_submit(said) or (in_form and (is_apply_entry(said) or pressed))
+                or re.match(r"(?i)\s*(?:next|continue|save|submit)\b", said)):
             obs.event("action.post_submit_refused", label=said[:80])
             print(f"      [ACTION] gönderim sonrası yabancı düğme reddedildi: {said[:60]!r}")
             action = None

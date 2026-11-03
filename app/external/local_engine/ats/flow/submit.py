@@ -316,6 +316,10 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     adapter.click_and_wait(action, f"{adapter.name} step {step}")
     if run.submit_like:
         run.submitted_once = adapter._submission_attempted = True
+        labels = getattr(adapter, "_pressed_form_labels", None)
+        if not isinstance(labels, set):
+            labels = adapter._pressed_form_labels = set()
+        labels.add(str(run.action_label or ""))
         obs.event("apply.submit_attempted", step=step, label=run.action_label)
 
     if run.submit_like and submit_before is not None:

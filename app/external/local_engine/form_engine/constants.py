@@ -159,6 +159,9 @@ class FormEngineConstants:
         # answer engine and an employer received one flat sentence where a
         # letter belonged.
         "message to the hiring team", "message to the hiring manager",
+        # Legora "Optional Note to Hiring Team", Moon Active "Personal Note": the
+        # box waited for a model with no quota and blocked Next (2026-11-03).
+        "note to hiring team", "personal note", "optional note",
         "note to the hiring team", "note to the hiring manager",
         "let the company know about your interest",
         "anschreiben", "motivationsschreiben", "bewerbungsschreiben", "sollicitatiebrief", "covering letter", "lettre de motivation",

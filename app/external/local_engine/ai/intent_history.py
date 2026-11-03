@@ -213,6 +213,11 @@ def employment_card_context(context: str) -> bool:
         return False
     if any(marker in nearby for marker in EMPLOYMENT_SECTION_HEADINGS):
         return True
+    # Enovos/Bull: a contact block's "Phone Number" beside "our company" and
+    # "position" read as a card and stopped as sensitive (2026-11-03). Without a
+    # heading the two-kinds test needs the card's own words: dates AND a title box.
+    if not re.search(r"\b(?:start date|end date|from date|currently work here|current position|job title|position title|responsibilities|duties|reason for leaving|employment type)\b", nearby):
+        return False
     # A WHOLE PAGE IS NOT A CARD. meteocontrol's Personio form is one
     # container, so every box's context is the page: "our company", "this
     # position", "from"... passed the structural test and the applicant's
