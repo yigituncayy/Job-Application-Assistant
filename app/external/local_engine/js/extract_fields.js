@@ -359,8 +359,10 @@
                 // Name / Recipient's Email" and the chatbot box were answered,
                 // so "Apply now" beside them was read as the final Submit.
                 {
-                  const own = [node.id, node.name, node.getAttribute?.('aria-label'), node.getAttribute?.('placeholder')].join(' ');
-                  if (/save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|chat[-_ ]?(?:input|box|message)|talent[-_ ]?community|job[-_ ]?alert/i.test(own)) return true;
+                  // Each attribute alone: id "..._email" + name "job_application[...]" joined read
+                  // "email job" and PFISTERER's (MHM) e-mail box vanished as a share-job widget.
+                  const own = [node.id, node.name, node.getAttribute?.('aria-label'), node.getAttribute?.('placeholder')].filter(Boolean);
+                  if (own.some(said => /save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|chat[-_ ]?(?:input|box|message)|talent[-_ ]?community|job[-_ ]?alert/i.test(said))) return true;
                   let near = node.parentElement;
                   for (let d = 0; near && d < 4; d += 1, near = near.parentElement) {
                     if (applicationRoot && near.contains(applicationRoot)) break;
@@ -390,7 +392,7 @@
                   if (applicationRoot && box.contains(applicationRoot)) break;
                   const inBox = [...box.querySelectorAll(controlSelector)].filter(rawVisible);
                   if (inBox.length > 3) break;
-                  if (box.querySelector('input[type="password"]') && !box.querySelector('input[type="file"]')
+                  if ([...box.querySelectorAll('input[type="password"]')].some(rawVisible) && !box.querySelector('input[type="file"]')
                       && signsIn(box)) return true;
                 }
                 if (node.matches?.('input[type="checkbox"],input[type="radio"]') && !node.name
