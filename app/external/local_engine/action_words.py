@@ -91,6 +91,7 @@ NEXT_WORDS: tuple[str, ...] = (
 SUBMIT_WORDS: tuple[str, ...] = (
     # English
     "submit", "submit application", "submit answers", "submit responses",
+    "submit job application", "sollicitatie indienen", "verstuur je sollicitatie", "verstuur sollicitatie",
     "submit my application", "submit your application", "submit this application",
     "send application", "send my application", "send", "send now", "submit now",
     "finish", "complete application", "complete and submit",
