@@ -119,7 +119,7 @@ COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
     "czechia": ("czechia", "czech republic", "prague", "praha", "brno"),
     "denmark": ("denmark", "danmark", "copenhagen"),
     "estonia": ("estonia", "tallinn"),
-    "finland": ("finland", "helsinki"),
+    "finland": ("finland", "suomi", "helsinki", "espoo", "tampere", "turku", "oulu", "vantaa", "jyvaskyla"),
     "france": ("france", "paris", "lyon"),
     "georgia": ("georgia", "tbilisi"),
     "germany": ("germany", "deutschland", "berlin", "hamburg", "munich", "munchen", "münchen", "frankfurt"),

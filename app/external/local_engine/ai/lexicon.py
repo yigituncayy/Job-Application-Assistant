@@ -163,7 +163,7 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "etteteatamistahtaeg", "ihbar suresi", "χρονος προειδοποιησης"
     )),
     ("START_AVAILABILITY", (
-        "fruhestens", "wann konnen sie", "wann konntest du", "wann kannst du", "wann konnten sie", "verfugbar ab", "eintrittsdatum", "starttermin", "ab wann",
+        "tillganglig", "vilket datum", "fruhestens", "wann konnen sie", "wann konntest du", "wann kannst du", "wann konnten sie", "verfugbar ab", "eintrittsdatum", "starttermin", "ab wann",
         # CANCOM (rexx) "Frühester Eintritt (TT.MM.JJJJ)": over 24 characters
         # with the date mask, only the lexicon reads it; a model wrote 01.08.2026.
         "fruhester eintritt", "fruhestmoglicher eintritt", "eintrittstermin", "eintritt ab", "ne zaman baslayabilir", "ise baslama tarihi", "baslama tarihi", "ise baslayabilecegin", "ne zaman ise",

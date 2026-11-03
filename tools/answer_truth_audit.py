@@ -19,6 +19,32 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.external.local_engine.ai.answer_truth import expected_yes_no, polarity  # noqa: E402
+from app.external.local_engine.ai.legal_claim import (  # noqa: E402
+    PERMIT_NEEDED, answer_asserts_standing, answer_states_permit_need, legal_truth, read_legal_claim,
+)
+from app.external.local_engine.form_engine.answer_selection import misplaced_bare_answer  # noqa: E402
+
+
+def legal_lie(label: str, value: str, location: str, profile: dict) -> str:
+    """The false statement this sent answer makes about his legal standing, or ""."""
+    claim = read_legal_claim(label)
+    if claim is None:
+        return ""
+    truth = legal_truth(claim, applicant=profile, job={"location": location})
+    said = polarity(value)
+    if truth is None:
+        return ""
+    if claim.topic == PERMIT_NEEDED:
+        if truth and (said == "no" or (not said and not answer_states_permit_need(value))):
+            return "denies a permit he needs"
+        if not truth and said == "yes":
+            return "claims a permit need he does not have"
+        return ""
+    if not truth and (said == "yes" or answer_asserts_standing(value)):
+        return f"claims {claim.topic} he does not hold"
+    if truth and said == "no":
+        return f"denies {claim.topic} he holds"
+    return ""
 
 SENT = {"LOCAL_SUBMITTED", "CAPTCHA_PENDING", "LOCAL_UNCONFIRMED"}
 
@@ -31,8 +57,10 @@ def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     profile = json.loads((ROOT / "app/external/profile.json").read_text(encoding="utf-8"))
     mem = sqlite3.connect(str(ROOT / "data/external_local_memory.db"))
-    status = dict(sqlite3.connect(str(ROOT / "data/external_apply.db")).execute(
-        "select linkedin_job_id, status from external_jobs").fetchall())
+    jobs = sqlite3.connect(str(ROOT / "data/external_apply.db")).execute(
+        "select linkedin_job_id, status, location from external_jobs").fetchall()
+    status = {j: s for j, s, _ in jobs}
+    location = {j: str(l or "") for j, _, l in jobs}
     rows = mem.execute(
         "select job_id, label, value, field_type, created_at from field_events "
         "where status='FILLED' and created_at >= ? order by id", (args.since,)).fetchall()
@@ -43,6 +71,14 @@ def main() -> int:
     judged = 0
     for (job, label), (value, kind, at) in last.items():
         if not args.all and status.get(job) not in SENT:
+            continue
+        # Legal standing and shape, whichever way the answer is worded.
+        problem = legal_lie(str(label or ""), str(value or ""), location.get(job, ""), profile)
+        if not problem and misplaced_bare_answer(str(label or ""), str(kind or ""), [], str(value or "")):
+            problem = "bare Yes/No in a box that does not ask one"
+        if problem:
+            judged += 1
+            wrong[str(label)[:110]].append((job, str(value)[:30], ("?", problem), status.get(job), at[:16]))
             continue
         said = polarity(str(value or ""))
         if not said or len(str(value or "")) > 40:

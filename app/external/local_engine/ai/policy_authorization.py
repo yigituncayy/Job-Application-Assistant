@@ -105,6 +105,18 @@ def resolve(
                 "grounding_keys": ["country_citizenship"],
                 "short_reason": "citizenship requirement; options not observable"}
 
+    # "ARE YOU PLANNING TO APPLY for a visa/work permit?" asks intent, not
+    # standing. He relocates for the job and needs one: Yes. Kyndryl x3 got No.
+    if intent in {"WORK_AUTHORIZATION", "VISA_SPONSORSHIP"} and re.search(
+        r"\b(?:planning|plan|intend\w*|willing|prepared) to (?:apply|obtain|get|acquire)\b.{0,40}\b(?:visa|permit)\b",
+        normalize_text(question),
+    ):
+        row = _match_any(options, ("Yes",)) if options else "Yes"
+        if row:
+            return {"status": "planned", "intent": intent,
+                    "action": "select_option" if options else "fill_text", "value": row,
+                    "confidence": 0.97, "grounding_keys": ["requires_visa_sponsorship"],
+                    "short_reason": "will apply for the permit the job needs"}
     if intent == "WORK_AUTHORIZATION":
         turkiye_role = _job_is_turkiye(job)
         # "ARE YOU A U.S. PERSON?" ASKS WHO THE APPLICANT IS, NOT WHERE HE MAY

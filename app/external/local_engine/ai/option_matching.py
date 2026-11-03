@@ -90,7 +90,7 @@ _LANGUAGE_LEVEL_RUNGS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # from C1, "Gute Kenntnisse" from B2 -- a B1 speaker is written down as
     # Grundkenntnisse rather than up as "gut".
     ("professional", (
-        "Professional fluency", "Full professional proficiency",
+        "Able to conduct business", "Professional fluency", "Full professional proficiency",
         "Professional working proficiency", "Fluent", "Fluent / C1",
         "Business fluent", "Verhandlungssicher", "Fließend",
         "Sehr gute Kenntnisse", "C1", "Professional", "Proficient",
@@ -332,6 +332,22 @@ def language_level_option(
     if rung not in order:
         return None
     start = order.index(rung)
+    # A BARE NUMBER SCALE IS PLACED BY HEIGHT, NEVER UP. "How fluent are you in
+    # English? 1-5", "English Level 0-10", "0-3" all got "1" for a C1 speaker
+    # (Shine, SDG, Clinisys, 2026-11).
+    height = {"a1": 0.17, "a2": 0.33, "b1": 0.5, "b2": 0.67, "c1": 0.83, "c2": 1.0}.get(normalize_text(cefr))
+    if height is None and rung == "native":
+        height = 1.0
+    digits = [str(o).strip() for o in options]
+    if height is not None and len(digits) >= 3 and all(re.fullmatch(r"\d{1,2}", d) for d in digits):
+        low, high = min(map(int, digits)), max(map(int, digits))
+        wanted = int(low + height * (high - low))
+        return next((o for o in options if int(str(o).strip()) == wanted), None)
+    # "NOT FLUENT" IS NOT A FLUENT ROW. P&G offered "Able to conduct business but
+    # without total fluency" and C1 took "Not fluent, will require assistance".
+    if (height or 0) >= 0.67:
+        options = [o for o in options if not re.search(
+            r"\b(?:not fluent|no ability|no knowledge|require\w* assistance|cannot)\b", normalize_text(o))]
     # The documented grade itself, when the form offers it: an A2 record
     # answered "A1" because the basic rung lists A1 before A2.
     # The grade is read ANYWHERE in the row: softgarden writes
@@ -795,7 +811,6 @@ def _role_scope_covers_turkiye(job: dict[str, Any] | None, question: str = "") -
     probes = [
         _text(job.get("location")),
         _text(question),
-        _text(str(job.get("description") or "")[:1200]),
     ]
     emea_markers = ("emea", "europe middle east and africa", "europe middle east africa")
     if not any(_contains_any(probe, emea_markers) for probe in probes if probe):
@@ -810,6 +825,17 @@ def _role_scope_covers_turkiye(job: dict[str, Any] | None, question: str = "") -
     )
     if location and _contains_any(location, single_country):
         return False
+    # The advert's body and title are not its scope: "we serve EMEA" on a
+    # Cluj-Napoca role (Vertiv) said no sponsorship is needed, LSEG (Paris) said
+    # he may work there (2026-11-03). Any named foreign country decides.
+    try:
+        from app.country_pay import resolve_country
+
+        named = resolve_country(str(job.get("location") or ""))
+        if named and named not in {"turkey", "turkiye"}:
+            return False
+    except Exception:  # noqa: BLE001
+        pass
     return True
 
 

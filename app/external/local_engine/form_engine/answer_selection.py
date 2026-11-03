@@ -785,6 +785,129 @@ def reset_select_to_placeholder(engine, field: DetectedField) -> bool:
 _CARD_RX = r"(?i)\bposted (?:\d+|an?|one|today|yesterday)\b(?: (?:day|week|month|hour)s?(?: ago)?)?|\+ ?\d+ more\b"
 
 
+def _record_row_answer(engine: FormEngine, field: DetectedField) -> str:
+    """The record's own answer for a few boxes models and calendars got wrong."""
+    label = str(field.label or "")
+    data = dict(getattr(engine, "profile_data", {}) or {})
+    personal = dict(data.get("personal") or {})
+    prefs = dict(data.get("preferences") or {})
+
+    def rows() -> list[str]:
+        if field.options or field.kind not in {"select", "combobox", "radio"}:
+            return [str(o) for o in (field.options or [])]
+        try:
+            return [str(o) for o in (engine._agent_prepare_field(field).options or [])]
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_record_row_answer.rows")
+            return []
+
+    def place(*candidates: str) -> str:
+        options = rows()
+        if not options:
+            return str(candidates[0])
+        for candidate in candidates:
+            row = find_option(str(candidate), options)
+            if row:
+                return str(row)
+        return ""
+
+    part = re.search(r"(?i)\b(year|month)\s+of\s+birth\b|\bbirth\s+(year|month)\b|\bgeburts(jahr|monat)\b", label)
+    birth = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(personal.get("date_of_birth") or ""))
+    if part and birth:
+        which = (part.group(1) or part.group(2) or part.group(3)).casefold()
+        if which in {"year", "jahr"}:
+            return place(birth.group(1))
+        return place(birth.group(2), str(int(birth.group(2))))
+    if re.search(r"(?i)\b(?:year of graduation|graduation year|year (?:you )?graduated|abschlussjahr)\b", label):
+        records = [e for e in (data.get("education") or []) if isinstance(e, dict)]
+        year = re.search(r"\d{4}", str((records[0] if records else {}).get("end_date") or ""))
+        if year:
+            return place(year.group(0))
+    if re.search(r"(?i)\b(?:academic|akademisch\w*)\s+(?:title|titel|grad)\b", label):
+        for option in rows():
+            if re.search(r"(?i)^\W*$|\b(?:none|no title|kein\w*|ohne|n/?a)\b", str(option)):
+                return str(option)
+        return "__BLANK__" if not field.required or not rows() else ""
+    if re.search(r"(?i)\b(?:which|what)\b.{0,25}\bcountry\b.{0,30}\bapply|\bwhere are you applying\b"
+                 r"|\bcountry\b.{0,20}\bapplying (?:to|for|in)\b", label) and rows():
+        try:
+            from app.country_pay import country_of
+
+            country = str(country_of(str(getattr(engine.job, "location", "") or "")) or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_record_row_answer.country")
+            country = ""
+        if country:
+            return place(country.title())
+    if re.search(r"(?i)^\W*(?:total |relevant |professional )*(?:work |working )?experience(?: in years)?\W*$", label) and rows():
+        years = int(prefs.get("total_years_experience") or 0)
+        for option in rows():
+            span = re.search(r"(\d+)\s*(?:-|–|to)\s*(\d+)", str(option))
+            plus = re.search(r"\+\s*(\d+)|(\d+)\s*\+", str(option))
+            if years and ((span and int(span.group(1)) <= years <= int(span.group(2)))
+                          or (plus and years >= int(plus.group(1) or plus.group(2)))):
+                return str(option)
+    return ""
+
+
+_BARE_ANSWER_RX = re.compile(r"\s*(?:yes|no|ja|nein|oui|non|si|sí|evet|hayır|hayir|tak|nie|ano|áno)\.?\s*", re.I)
+_JUNK_ANSWER_RX = re.compile(
+    r"\s*(?:no (?:matches|results|options|data)(?: found)?|nothing found|keine (?:treffer|ergebnisse)|"
+    r"loading\W*|select(?: one| an option)?|please select)\.?\s*", re.I,
+)
+
+
+def misplaced_bare_answer(label: str, kind: str, options: list | None, answer: str) -> bool:
+    """A bare Yes/No in a free-text box whose own label does not ask one."""
+    if str(kind or "") not in {"text", "textarea"} or options or not _BARE_ANSWER_RX.fullmatch(str(answer or "")):
+        return False
+    return bool(
+        not re.search(r"\?\s*\*?\s*$|^\s*\*?\s*(?:are|do|does|did|have|has|had|is|was|were|will|would|can|could|should|may|must)\b"
+                      r"|\b(?:willing|able|available|eligible|authori[sz]ed|consent|agree|require|need)\b", label, re.I)
+        or re.search(r"(?i)^\W*(?:why|how|what|which|where|when|who)\b"
+                     r"|\b(specify|please state|describe|explain|which|what|name of|please name|please provide|please enter|please mention|list)\b",
+                     label)
+    )
+
+
+def pre_submit_truth_sweep(engine: FormEngine) -> list[str]:
+    """Re-read the finished form and hold every answer to the same gates.
+
+    The gates sit in the answer path, and a value can reach the page around it:
+    a prefilled radio, a page-agent write, a rescue. Robin Radar's "background
+    check (VOG)" went out No with no source in the log (2026-11-03). What can be
+    corrected is corrected here; what cannot is returned and blocks the send.
+    """
+    unresolved: list[str] = []
+    for field in list(engine.extract_fields() or []):
+        answer = str(field.value or "").strip()
+        if not answer or str(field.kind or "") in {"file", "password", "checkbox", "checkbox_group"} or not_a_question(field):
+            continue
+        try:
+            fix = _record_contradiction(engine, field, answer)
+            why = f"kayıtla çelişiyor -> {fix}" if fix else ""
+            if not fix and _false_legal_claim(engine, field, answer):
+                fix = _truthful_replacement(engine, field)
+                why = f"yanlış hukuki beyan -> {fix or '?'}"
+            bare = misplaced_bare_answer(str(field.label or ""), str(field.kind or ""), list(field.options or []), answer)
+            junk = re.fullmatch(r"(?i)\s*no (?:matches|results|options)(?: found)?\.?\s*", answer)
+            if not why and not bare and not junk:
+                continue
+            label = str(field.label or "")[:70]
+            obs.event("form.truth_sweep", level="WARNING", label=label, answer=answer[:80], fix=str(fix)[:80])
+            if fix and normalize_text(fix) != normalize_text(answer):
+                print(f"      [TRUTH-SWEEP] {label}: {answer[:40]!r} {why}")
+                engine.fill_field(field, str(fix))
+                continue
+            print(f"      [TRUTH-SWEEP] {label}: {answer[:40]!r} düzeltilemedi")
+            unresolved.append(label)
+        except ManualCheckpoint:
+            raise
+        except Exception as _obs_exc:  # noqa: BLE001 - the sweep never breaks a send by itself
+            obs.swallowed(_obs_exc, "pre_submit_truth_sweep")
+    return unresolved
+
+
 def answered_by_twin(field: DetectedField, fields: list[DetectedField] | None) -> bool:
     """A file slot whose same-named text box is filled (URL OR upload) is answered."""
     if str(field.kind or "") != "file":
@@ -864,6 +987,21 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "TRUTH_RECORD", "intent": "PERMIT_DETAIL"}
             print(f"      [PERMIT-DETAIL] {str(field.label or '')[:60]}: izin yok (kayıt)")
 
+    # RECORD ROWS THE WORDS OF THE LABEL DECIDE (2026-11-03: "Year of Birth" =
+    # 2026, "Year of graduation" = Bachelor's degree, "Academic Title" = Mr,
+    # "To which country are you applying?" = Turkiye on a German job).
+    if chosen is None and field.kind != "file":
+        recorded = _record_row_answer(engine, field)
+        if recorded == "__BLANK__":
+            engine._mark_deliberate_blank(field)
+            engine._deferred_operations.add(engine._operation_key(field))
+            print(f"      [PROFILE-RECORD] {str(field.label or '')[:60]}: kayıtta yok, boş")
+            return None
+        if recorded:
+            chosen = (field, recorded)
+            chosen_meta = {"source": "PROFILE_RECORD", "intent": "RECORD_ROW"}
+            print(f"      [PROFILE-RECORD] {str(field.label or '')[:60]}: {recorded}")
+
     # THE LAST JOB'S TITLE IS A RECORD. Siemens' "Current / Last position
     # title" waited three times for a rate-limited model (2026-10-29).
     if chosen is None and field.kind in {"text", "textarea"} and re.search(
@@ -940,7 +1078,9 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "choose_answer.currency_box")
             local = ""
-        if local:
+        # "...compensation expectation? Please also specify your currency" asks
+        # the amount too: NBCUniversal's box got a bare "EUR".
+        if local and not re.search(r"(?i)\b(?:expectation|expected|desired|requirement|how much)\b", str(field.label or "")):
             row = local
             if field.options:
                 row = next((str(o) for o in field.options
@@ -2342,18 +2482,19 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # needed to obtain full authorization" = Yes after the agent's own shape
     # guard had refused it -- another source wrote it anyway.
     own_label = str(selected_field.label or "").strip()
-    if (
-        str(selected_field.kind or "") in {"text", "textarea"}
-        and not selected_field.options
-        and re.fullmatch(r"\s*(?:yes|no|ja|nein|oui|non|si|sí|evet|hayır|hayir|tak|nie|ano|áno)\.?\s*", str(answer), re.I)
-        and (
-            not re.search(r"\?\s*\*?\s*$|^\s*\*?\s*(?:are|do|does|did|have|has|had|is|was|were|will|would|can|could|should|may|must)\b"
-                          r"|\b(?:willing|able|available|eligible|authori[sz]ed|consent|agree|require|need)\b",
-                          own_label, re.I)
-            or re.search(r"(?i)\b(specify|please state|describe|explain|which|what|name of|please name|please provide|please enter|please mention|list)\b",
-                         own_label)
-        )
+    # A list's own status line is not an answer: Kuehne+Nagel's "Area of Interest"
+    # was sent as "No matches found." (2026-11-03). Nor is "Student" for a
+    # graduate on a "Relationship to SAP" list a model filled in.
+    if _JUNK_ANSWER_RX.fullmatch(str(answer)) or (
+        normalize_text(str(answer)) == "student"
+        and not re.search(r"(?i)\bstudent\b", own_label)
     ):
+        print(f"      [SHAPE-GUARD] {own_label[:60]}: '{answer}' cevap değil; yazılmıyor")
+        if not selected_field.required:
+            engine._mark_deliberate_blank(selected_field)
+        engine._deferred_operations.add(engine._operation_key(selected_field))
+        return None
+    if misplaced_bare_answer(own_label, str(selected_field.kind or ""), list(selected_field.options or []), str(answer)):
         print(f"      [SHAPE-GUARD] {own_label[:60]}: serbest metin kutusuna çıplak '{answer}' yazılmayacak")
         # A REFUSED ANSWER IS DECIDED ONCE. Unmarked, the ordered pass asked
         # Félix Giorgetti's "Employee Referral" box 636 times. A referral box
