@@ -799,6 +799,20 @@
               const selectToggleCarrier = new Map();
               const popupSelectLabel = new Map();
               const labelFor = (node, container) => {
+                // A COMBOBOX WHOSE LABEL IS ITS WRAPPER'S SIBLING. Bending Spoons:
+                // <div><label>Question</label></div><div id=slug>react-select</div>;
+                // with no for= the box took the page's "Back to job description
+                // Security engineer ..." and every question stayed unanswerable.
+                if (node.getAttribute?.('role') === 'combobox') {
+                  for (let up = node.parentElement, d = 0; up && d < 6; up = up.parentElement, d += 1) {
+                    if ([...up.querySelectorAll(controlSelector)].filter(rawVisible).length > 1) break;
+                    const prev = up.previousElementSibling;
+                    if (!prev || prev.querySelector('input,select,textarea,button')) continue;
+                    const lab = prev.matches('label') ? prev : prev.querySelector('label');
+                    const said = lab ? usableLabelText(labelOwnText(lab)) : '';
+                    if (said) return said;
+                  }
+                }
                 // A SELECT2 LIST IS NAMED BY ITS SELECTION BOX. Amazon wraps the
                 // hidden <select> AND the widget in <label for="dropDownValues">,
                 // whose text is the options ("Yes No Select an option"); the real
