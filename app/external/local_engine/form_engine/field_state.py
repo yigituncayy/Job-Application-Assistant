@@ -45,7 +45,7 @@ class FieldStateMixin(FormEngineConstants):
         if current and expected and field.kind in {"combobox", "select", "text"}:
             from ..country_names import is_turkiye_option
 
-            if is_turkiye_option(expected) and re.search(r"(?i)t[uü]rk(?:iye|ey|ei)", current):
+            if is_turkiye_option(expected) and re.search(r"(?i)t[uü]rk(?:iye|ey|ei|ish|isch|i)", current):
                 return True
         substitute = FormEngineConstants._SUBSTITUTED_ROWS.get(
             (normalize_text(field.label), normalize_text(expected)))
