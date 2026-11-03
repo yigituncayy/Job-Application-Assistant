@@ -811,6 +811,15 @@ def _record_row_answer(engine: FormEngine, field: DetectedField) -> str:
                 return str(row)
         return ""
 
+    # A LIST THAT SAYS "PLANNING TO RELOCATE" SAYS HIS POSITION. Moon Active: "3
+    # days in the Warsaw office, which best describes you?" waited for a model.
+    if field.kind in {"select", "combobox", "radio"} and re.search(
+        r"(?i)\b(?:office|on.?site|hybrid|relocat\w*|commut\w*|based in)\b", label
+    ):
+        for option in rows():
+            if re.search(r"(?i)\b(?:plan\w* to relocate|willing to relocate|open to relocat\w*|would relocate|will relocate)\b", str(option)) \
+                    and not re.search(r"(?i)\b(?:not|unable|cannot|no)\b", str(option).split(",")[0]):
+                return str(option)
     part = re.search(r"(?i)\b(year|month)\s+of\s+birth\b|\bbirth\s+(year|month)\b|\bgeburts(jahr|monat)\b", label)
     birth = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(personal.get("date_of_birth") or ""))
     if part and birth:

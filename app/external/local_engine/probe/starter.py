@@ -111,7 +111,9 @@ _SCAN_JS = (
 
 #: An href that leads somewhere an application cannot be.
 _BAD_HREF = re.compile(
-    r"privacy|terms|legal|cookie|policy|/login|/signin|/sign-in|oauth|authorize"
+    # Siemens' footer "disability accommodation" form was taken for the job's
+    # (required "Comments", 2026-11-03).
+    r"privacy|terms|legal|cookie|policy|accommodation|/login|/signin|/sign-in|oauth|authorize"
     r"|datenschutz|dsgvo|impressum|gizlilik|kvkk|privacidad|confidentialite"
     # A sign-out link often carries no text of its own (an icon, a caret);
     # its href always says what it does.
