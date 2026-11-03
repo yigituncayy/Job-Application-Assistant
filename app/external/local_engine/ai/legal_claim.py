@@ -413,7 +413,9 @@ _STANDING_NOUN_RX = re.compile(
     r"|legally (?:work|employ\w*|entitled)"
     r"|arbeitserlaubnis|arbeitsgenehmigung|aufenthaltstitel|erlaubnis|genehmigung"
     r"|\w*vergunning|izin|izni|authoriz\w*|authoris\w*|autoris\w*|autoriz\w*"
-    r"|right to work|rights to work|right to live|right to reside|right to remain"
+    # Moon Active: "...I currently have a valid legal right (e.g. visa, residence
+    # permit, citizenship) that allows me to register a sole proprietorship".
+    r"|legal rights?|right to work|rights to work|right to live|right to reside|right to remain"
     r"|residence permit|residency|green card|settled status|indefinite leave)\b"
 )
 _BARE_PERMIT_ANSWERS = {

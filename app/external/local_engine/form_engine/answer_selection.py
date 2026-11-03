@@ -184,6 +184,18 @@ def _first_application_date(company: str, job_id: str) -> str:
     return str(row[0] or "")[:10] if row else ""
 
 
+def _job_is_turkiye(job: dict) -> bool:
+    from ..ai.option_matching import _job_is_turkiye as is_home
+
+    return bool(is_home(job))
+
+
+def _role_scope_covers_turkiye(job: dict) -> bool:
+    from ..ai.option_matching import _role_scope_covers_turkiye as covers
+
+    return bool(covers(job))
+
+
 def _record_contradiction(engine: FormEngine, field: DetectedField, answer: str) -> str:
     """The row (or Yes/No) the record gives when ``answer`` says the opposite, else ""."""
     from ..ai.answer_truth import contradiction
@@ -302,6 +314,22 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
         own, own_truth = _option_claim(engine, answer)
         if own is not None and own_truth is False and own.topic != PERMIT_NEEDED and is_affirmative_answer(answer):
             return f"a standing the applicant does not hold ({own.evidence}, in the option)"
+        # A ROW IS A SENTENCE ABOUT HIM, whatever the label asks. Moon Active's
+        # "I currently have a valid legal right ..." and HappyRobot's "Yes, and I
+        # already live in the location" were sent for jobs abroad (2026-11-03).
+        job_data = {"location": str(getattr(engine.job, "location", "") or "")}
+        if not (_job_is_turkiye(job_data) or _role_scope_covers_turkiye(job_data)):
+            if answer_asserts_standing(answer):
+                return "a legal standing the applicant does not hold (the row itself)"
+            # SAP: "Citizen or otherwise authorized to work without visa".
+            if re.match(r"(?i)\s*(?:citizen|authori[sz]ed|eligible|permanent resident)\b", str(answer)) and not re.search(
+                r"(?i)\b(?:not|t[uü]rk\w*|turkey)\b", str(answer)):
+                return "a legal standing the applicant does not hold (status row)"
+            if re.search(r"(?i)\bi already have an active\b", str(answer)):
+                return "something the record does not hold (the row itself)"
+            if re.search(r"(?i)\b(?:already|currently)\s+(?:live|reside|based|located)\b", str(answer)) and not re.search(
+                r"(?i)\b(?:not|don.?t|do not|outside)\b.{0,20}\b(?:live|reside|based|located)\b", str(answer)):
+                return "lives there, which he does not (the row itself)"
     return ""
 
 
