@@ -848,6 +848,12 @@ def _record_row_answer(engine: FormEngine, field: DetectedField) -> str:
             if re.search(r"(?i)\b(?:plan\w* to relocate|willing to relocate|open to relocat\w*|would relocate|will relocate)\b", str(option)) \
                     and not re.search(r"(?i)\b(?:not|unable|cannot|no)\b", str(option).split(",")[0]):
                 return str(option)
+    # He holds one nationality. A required "Additional Nationalities" prompt has
+    # no None row (Magnum stopped on it): his own is the only true one.
+    if re.search(r"(?i)\b(?:additional|other|second)\s+nationalit", label):
+        if not field.required:
+            return "__BLANK__"
+        return str(personal.get("country_citizenship") or "Turkey")
     part = re.search(r"(?i)\b(year|month)\s+of\s+birth\b|\bbirth\s+(year|month)\b|\bgeburts(jahr|monat)\b", label)
     birth = re.match(r"(\d{4})-(\d{2})-(\d{2})", str(personal.get("date_of_birth") or ""))
     if part and birth:

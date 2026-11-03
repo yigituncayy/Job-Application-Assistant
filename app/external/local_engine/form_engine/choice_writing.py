@@ -760,6 +760,17 @@ class ChoiceWriterMixin(FormEngineConstants):
             chip = workday_widgets.search_prompt_for(self.page, f'[id="{prompt}"]', str(answer))
             if chip:
                 return
+            # The tenant's word for Türkiye. Saxo, Magnum, U.S. Bank, Maersk: the
+            # row reads "Citizen (Türkiye)", a search for "Turkey" returned nothing
+            # and the job stopped on Nationality (2026-10..11).
+            from ..country_names import is_turkiye_option
+
+            if is_turkiye_option(str(answer)):
+                for spelled in ("Türkiye", "Turkey", "Turkiye", "Türkei"):
+                    if normalize_text(spelled) == normalize_text(str(answer)):
+                        continue
+                    if workday_widgets.search_prompt_for(self.page, f'[id="{prompt}"]', spelled):
+                        return
             raise RuntimeError(f"Workday prompt did not take the row: {field.label}")
         owned_result = self._select_owned_button_listbox(target, answer)
         if owned_result is not None:

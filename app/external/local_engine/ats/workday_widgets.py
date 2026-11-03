@@ -441,6 +441,16 @@ def search_prompt_for(page: Page, selector: str, term: str) -> str:
             page.wait_for_timeout(250)
             if wanted in _norm(chip()):
                 return chip()
+        # A COUNTRY ROW OPENS ITS STATUSES. U.S. Bank: "Türkei" expands to
+        # "Citizen (Türkei)"; the chip is only made by the row under it.
+        elif not containing:
+            citizen = next((row for row in rows if row.startswith("citizen")), "")
+            if citizen and _click_row(page, citizen):
+                page.wait_for_timeout(250)
+                if chip():
+                    return chip()
+        if _norm(chip()).startswith("citizen"):
+            return chip()
         page.wait_for_timeout(200)
         deadline -= 200
     return ""
