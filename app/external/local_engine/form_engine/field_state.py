@@ -40,6 +40,13 @@ class FieldStateMixin(FormEngineConstants):
         """
         current = str(current or "").strip()
         expected = str(expected or "").strip()
+        # "Citizen (Türkiye)" is the answer "Turkey" in the tenant's own words; the
+        # guard called it damage and wrote it again until the job stopped (Magnum).
+        if current and expected and field.kind in {"combobox", "select", "text"}:
+            from ..country_names import is_turkiye_option
+
+            if is_turkiye_option(expected) and re.search(r"(?i)t[uü]rk(?:iye|ey|ei)", current):
+                return True
         substitute = FormEngineConstants._SUBSTITUTED_ROWS.get(
             (normalize_text(field.label), normalize_text(expected)))
         if substitute and current and normalize_text(current) == normalize_text(substitute):
