@@ -340,6 +340,14 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         return None
 
     country = _named_country(probe)
+    # THE COUNTRY HE LIVES IN IS A COUNTRY. Sparteo: "authorized to work in the
+    # country where you are currently residing?" went No; he is, in Türkiye.
+    if not country and re.search(
+        r"\bcountry (?:where|in which) you (?:currently |now )?(?:reside|live|are (?:currently )?(?:residing|living))\b"
+        r"|\byour country of residence\b|\bcountry you (?:currently )?(?:reside|live) in\b",
+        probe,
+    ):
+        country = "turkiye"
     without = _WITHOUT_RX.search(probe)
     # "Do you require sponsorship?" is the need; "can you work without
     # sponsorship?" is the standing. Read the sentence with the "without"
@@ -350,6 +358,13 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         and _PERMIT_NOUN_RX.search(remainder)
         and not _REQUIRED_AS_ADJECTIVE_RX.search(remainder)
     )
+    # "DO YOU HOLD a valid work permit ... without sponsorship needed?" asks what
+    # he holds; the trailing "needed" made it the need question and OpenText got
+    # "yes" (2026-11-03).
+    if needs_permit and without and re.search(
+        r"\byou (?:currently |already |now )?(?:hold|have|possess)\b", probe
+    ):
+        needs_permit = False
     if without and not needs_permit:
         return LegalClaim(RIGHT_TO_WORK, country, without.group(0)[:120], question)
     if needs_permit:
@@ -413,6 +428,13 @@ def answer_asserts_standing(answer: str) -> bool:
     if not said:
         return False
     if said in _BARE_PERMIT_ANSWERS:
+        return True
+    # A STATUS ROW IS A CLAIM. Johnson Matthey's list: "Work permit" was refused
+    # and "Residence permit - Permanent" taken instead (2026-11-02).
+    if re.fullmatch(
+        r"(?:residence|resident|work|working|national|schengen|temporary|permanent|eu blue|blue)\b.*"
+        r"\b(?:permit|visa|card)(?: (?:permanent|temporary))?", said,
+    ):
         return True
     tokens = said.split()
     # A row that opens with "No" denies; what follows is a note (ABB: "No
@@ -536,6 +558,11 @@ def legal_truth(
         if wanted:
             return citizenship_meets_requirement(wanted, citizenship)
         if not country:
+            # "A citizen of the country in which this job posting is located?"
+            # names the job's country: Nasdaq (Vilnius) got a model's Yes.
+            if re.search(r"\b(?:job|posting|position|role|vacancy|located|applying)\b",
+                         normalize_text(claim.question or "")):
+                return home
             return None
         return any(
             normalize_text(alias) == normalize_text(citizenship)

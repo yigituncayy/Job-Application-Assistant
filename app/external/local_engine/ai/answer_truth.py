@@ -91,7 +91,7 @@ _WILLING = re.compile(
     r"happy|ok|okay|flexible|ready)\b|^(?:can|could|will|would) you\s+(?:work|travel|commute|start|lift|be on call|"
     r"participate|attend|accommodate|support|perform|handle|cover|join|relocate|go)\b"
 )
-_CHECKS = re.compile(r"\b(?:background|criminal record|drug|reference|credit|police|national police|federal police)\s+(?:check|screen\w*|test\w*|verification)\b")
+_CHECKS = re.compile(r"\b(?:background|criminal record|drug|reference|credit|police|national police|federal police)\s+(?:checks?|screen\w*|test\w*|verification)\b")
 
 
 @lru_cache(maxsize=1)
@@ -158,7 +158,7 @@ _RECORD_ONLY = re.compile(
     r"portuguese|czech|language|speak)\b"
 )
 _DID_WORK = re.compile(
-    r"\b(?:installed|configured|maintained|deployed|managed|administered|implemented|troubleshot|"
+    r"\b(?:installed|configured|maintained|deployed|managed|administered|implemented|troubleshot|triaged|tuned|been involved|involved in|"
     r"supported|migrated|automated|monitored|built|set up|designed|led|served as|owned|architected|"
     r"reviewed|presented|planned|developed|created|ran|operated|handled|delivered|drove|worked on|"
     r"been responsible|responsible for|participated|performed|upgraded|integrated|optimi[sz]ed)\b"
@@ -251,7 +251,7 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     # (2026-10-29). The record lists every employer he had.
     named = re.match(
         r"^(?:have|were|are|did) you (?:ever |previously |formerly |before )?(?:been )?(?:previously |ever )?"
-        r"(?:employed|worked|work) (?:at|for|by|with) (?:the )?(.{2,60}?)(?: before| previously| in the past)?$", q)
+        r"(?:employed|worked|work) (?:at|for|by) (?:the )?(.{2,60}?)(?: before| previously| in the past)?$", q)
     if named and re.search(r"\b(?:ever|previously|formerly|before|in the past)\b", q):
         employer = normalize_text(named.group(1))
         held = [normalize_text(str(w.get("company") or "")) for w in (profile.get("work_experience") or []) if isinstance(w, dict)]

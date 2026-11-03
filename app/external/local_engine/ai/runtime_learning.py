@@ -162,7 +162,7 @@ class AnswerLearningMixin:
             # (2026-10-29). Employment ties, government, relatives, records
             # and "if so" follow-ups are not copied between employers.
             if _re.search(
-                r"employ|worked|work for|government|state.owned|public official|relative|family member|spouse|"
+                r"employ|worked|work for|government|state.owned|public official|relative|family|first in your|parent|sibling|spouse|"
                 r"criminal|convict|clearance|licen[cs]e|degree|certif|conflict of interest|^\s*if (?:so|yes)\b",
                 label, _re.I,
             ):

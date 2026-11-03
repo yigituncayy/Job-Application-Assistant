@@ -184,6 +184,22 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         # challenge becomes authoritative again and must be completed
         # by the user before any Submit click is attempted.
         adapter.check_security()
+        # THE FINISHED FORM ANSWERS TO THE SAME GATES. Whatever path wrote a
+        # value, a false statement is corrected here or the send is held.
+        try:
+            from ...form_engine.answer_selection import pre_submit_truth_sweep
+
+            untrue = pre_submit_truth_sweep(adapter.form)
+        except ManualCheckpoint:
+            raise
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "submit.truth_sweep")
+            untrue = []
+        if untrue:
+            raise ManualCheckpoint(
+                "Gönderim tutuldu; yanlış ya da yersiz cevap düzeltilemedi: " + ", ".join(untrue)[:300],
+                code="truth_sweep_blocked", recoverable=False,
+            )
     submit_before = adapter._snapshot() if run.submit_like else None
     questions_before = _question_keys(adapter) if run.submit_like else None
     # WHAT THE EMPLOYER IS ABOUT TO RECEIVE.

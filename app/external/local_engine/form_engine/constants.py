@@ -33,7 +33,10 @@ class FormEngineConstants:
         r"unternehmen|werkgever|bedrijf|empresa|entreprise|sirket|isveren|"
         # The person who referred you (RENOMIA, Czech: "pracovni e-mail osoby,
         # ktera Vas doporucila" got the applicant's own e-mail).
-        r"referr|referred|recommended by|doporu|empfohlen|consigliat|recomend|aanbevolen|polecon|tavsiye)"
+        # "connections within Lepaya ... their full name", "made aware by a
+        # Boehringer employee ... first and last name", Telekom "ajanlo email".
+        r"referr|referred|recommended by|doporu|empfohlen|consigliat|recomend|aanbevolen|polecon|tavsiye|"
+        r"employee|colleague|coworker|connections?|their|ajanl)"
     )
 
     #: A number that is not a phone. ``type=tel`` only asks for the numeric

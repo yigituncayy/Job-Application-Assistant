@@ -79,7 +79,13 @@ def classify_intent(
         r"(?i)relocat|move|moving|umzug|umzieh|verhuiz|demenag|trasfer|tasin|travel|commut|on.?site|office",
         normalize_text(str(label or "")),
     )
-    if (intent in _LEGAL_FAMILY or borrowed_relocation) and context and not bare_choice and not re.search(
+    # "Why Banqsoft?" and "How many years ... fiber deployment?" took WORK_MODE
+    # from a hybrid question nearby and got "Yes" (2026-11-03).
+    borrowed_mode = intent == "WORK_MODE" and not re.search(
+        r"(?i)hybrid|remote|on.?site|office|home|in person|presence|presencial|buro|kantoor|work mode|working model|location",
+        normalize_text(str(label or "")),
+    )
+    if (intent in _LEGAL_FAMILY or borrowed_relocation or borrowed_mode) and context and not bare_choice and not re.search(
         r"(?i)visa|sponsor|permit|authori[sz]|eligib|citizen|right to work|work in|legally|nationalit|"
         r"residen|green card|immigration|arbeitserlaubnis|aufenthalt|vize|izin|calisma",
         normalize_text(str(label or "")),
@@ -311,6 +317,12 @@ def _classify_intent(
     """
     own = _text(label)
     text = _text(label, context)
+
+    # A YEARS QUESTION IS A YEARS QUESTION, whatever it is about: Nscale's "How
+    # many years experience do you have in onsite fiber deployment?" read
+    # "onsite" as WORK_MODE and "Yes" was sent (2026-11-03).
+    if re.match(r"how many years\b.{0,30}\bexperience\b", own) and str(kind or "").casefold() in {"", "text", "textarea", "number"}:
+        return "EXPERIENCE_YEARS"
 
     # TIME LIVED OUTSIDE A COUNTRY IS A RECORD, AND HIS IS ALL OF IT. Canadian
     # Nuclear Labs asked "Have you resided outside Canada for six months or
