@@ -765,6 +765,14 @@ class RepeatRowsMixin(FormEngineConstants):
         kind = self._repeat_section_kind(info)
         if not kind:
             return None
+        # A REFERENCES SECTION OWNS ONLY BOXES THAT NAME A REFEREE. Bending Spoons'
+        # "Common European Framework of Reference" made every question on the
+        # page a referee's box, left blank as "no reference on record" (2026-11-03).
+        if kind == "reference" and not re.search(
+            r"(?i)\b(?:refer\w*|referenz\w*|r[ée]f[ée]rence\w*|referee\w*|empfehl\w*)\b",
+            re.sub(r"(?i)framework of reference", " ", str(field.label or "")),
+        ) and str(field.kind or "") in {"select", "combobox", "radio", "checkbox", "checkbox_group"}:
+            return None
         if kind == "reference":
             refs = list((dict(getattr(self, "profile_data", {}) or {})).get("references") or [])
             if not refs:
