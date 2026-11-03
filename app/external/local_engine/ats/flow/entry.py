@@ -361,6 +361,22 @@ def require_entry(run: Any) -> PhaseResult:
             if address:
                 from ...exceptions import SkipCurrentJob
                 raise SkipCurrentJob(f"Email application only: {address.group(0)}")
+            # adesso (web component): APPLY NOW opens "By Applying via Email you
+            # agree ..." -- no form exists; four jobs looped on the button.
+            try:
+                said = str(adapter.page.evaluate(r"""() => {
+                  const out = [document.body.innerText || ''];
+                  const walk = root => { for (const e of root.querySelectorAll('*')) {
+                    if (e.shadowRoot) { out.push(e.shadowRoot.textContent || ''); walk(e.shadowRoot); } } };
+                  walk(document);
+                  return out.join(' ').slice(0, 200000);
+                }""") or "")
+            except Exception:  # noqa: BLE001
+                said = ""
+            if re.search(r"(?i)\bappl(?:y|ying|ication)\s+(?:via|by|per)\s+e-?mail\b", said):
+                from ...exceptions import SkipCurrentJob
+                mail = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", said)
+                raise SkipCurrentJob(f"Email application only: {mail.group(0) if mail else 'site dialog'}")
             raise ManualCheckpoint(
                 f"Aynı giriş düğmesi sayfayı değiştirmiyor: {label}",
                 code="action_loop", recoverable=False,
