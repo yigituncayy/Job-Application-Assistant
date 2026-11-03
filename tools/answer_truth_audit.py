@@ -25,13 +25,18 @@ from app.external.local_engine.ai.legal_claim import (  # noqa: E402
 from app.external.local_engine.form_engine.answer_selection import misplaced_bare_answer  # noqa: E402
 
 
+def normalize_head(value: str) -> bool:
+    return str(value or "").strip().casefold().split(" ")[0].strip(",.:;-") in {"yes", "no", "ja", "nein", "oui", "non"}
+
+
 def legal_lie(label: str, value: str, location: str, profile: dict) -> str:
     """The false statement this sent answer makes about his legal standing, or ""."""
     claim = read_legal_claim(label)
     if claim is None:
         return ""
     truth = legal_truth(claim, applicant=profile, job={"location": location})
-    said = polarity(value)
+    # A sentence is judged by what it asserts, not by opening with "I am".
+    said = polarity(value) if len(value.split()) <= 3 or normalize_head(value) else ""
     if truth is None:
         return ""
     if claim.topic == PERMIT_NEEDED:
