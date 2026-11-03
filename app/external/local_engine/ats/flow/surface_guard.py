@@ -45,6 +45,9 @@ def execute(run: Any) -> PhaseResult:
     adapter.check_cancelled()
     adapter._wait_application_surface()
     adapter._close_child_policy_tabs()
+    from .action import _close_chat_widget
+
+    _close_chat_widget(adapter)
 
     url = str(getattr(adapter.page, "url", "") or "")
     if adapter._is_policy_document_url(url):

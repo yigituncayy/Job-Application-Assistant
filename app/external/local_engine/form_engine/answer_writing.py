@@ -79,6 +79,8 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                     and not str(field.value or "").strip()
                     and left_on
                     and normalize_text(left_on) != normalize_text(str(answer))
+                    # "Turkish" for "Turkey" is the right row in the list's words (Deloitte).
+                    and not engine._value_matches_expected(field, left_on, str(answer))
                     and not re.search(r"(?i)^\s*(?:select|choose|please|seçiniz|--)", left_on)
                 ):
                     raise ManualCheckpoint(

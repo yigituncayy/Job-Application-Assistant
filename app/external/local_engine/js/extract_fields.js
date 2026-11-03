@@ -64,7 +64,7 @@
                 // CKEDITOR: the hidden textarea IS the question; the editor's
                 // chrome (toolbars, the iframe body) is not (ELMO: "Editor
                 // toolbars" was read as a required field, the textarea never).
-                if (node.closest?.('.cke, .cke_editable')) return false;
+                if (node.closest?.('.cke, .cke_editable, .tox-editor-header, .tox-toolbar, .tox-menubar, .mce-toolbar')) return false; // TinyMCE's bar (Deloitte: "Edit View Insert")
                 // A TEMPLATE ROW IS NOT A ROW. Siemens (Avature) keeps each
                 // repeatable section's blank copy in <fieldset hidden
                 // aria-hidden="true" class="datasetField__row--sample">, which
