@@ -118,6 +118,8 @@ class AccountFlowManager:
     #: Every entry therefore allows the two halves in either order with a few
     #: words between them, which is how these phrases actually vary.
     CREATE_PATTERNS = (
+        # NAGRA's login page names its registration link just "Create".
+        r"^\s*create\s*$",
         r"create\b.{0,24}\baccount", r"account\b.{0,24}\bcreate",
         r"create\b.{0,24}\bprofile", r"\bregister\b", r"\bsign ?up\b",
         # ISG's tab says "Registration" (the noun) beside "Login".

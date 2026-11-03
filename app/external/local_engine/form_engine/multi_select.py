@@ -659,7 +659,12 @@ class MultiSelectMixin(FormEngineConstants):
                     # A list the server pages ("Loading more results...")
                     # shows its first rows only: R&S Nationality held
                     # 11 of ~250 and "TR - Turkish" came only from a search.
-                    found = self._search_missing_item(target, field, item) if self._options_are_partial(options) else None
+                    # Deloitte's Nationality shows ten rows and finds the rest by
+                    # typing; "Turkey" was declared missing without a search.
+                    from ..country_names import is_turkiye_option
+
+                    found = self._search_missing_item(target, field, item) if (
+                        self._options_are_partial(options) or is_turkiye_option(str(item))) else None
                     if found:
                         found_rows[item] = found
                         chips = self._multi_select_chips(target)

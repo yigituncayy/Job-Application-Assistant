@@ -41,10 +41,27 @@ def applies(run: Any) -> bool:
     return True
 
 
+def _close_chat_widget(adapter: Any) -> None:
+    """A recruiter chat is not the application. bp's Paradox "eva" opens over the
+    Review step and read as the page's modal: "Submit application" behind it was
+    inert and three finished forms stopped (2026-11-03)."""
+    try:
+        close = adapter.page.locator(
+            '[aria-label*="close widget" i], [aria-label*="close chat" i], [title*="close chat" i]'
+        ).first
+        if close.count() and close.is_visible(timeout=300):
+            close.click(timeout=2_000)
+            adapter.page.wait_for_timeout(500)
+            print("      [ACTION] sohbet penceresi kapatıldı")
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "action.close_chat_widget")
+
+
 def execute(run: Any) -> PhaseResult | SubmissionResult:
     adapter = run.adapter
 
     adapter.check_cancelled()
+    _close_chat_widget(adapter)
     action_t0 = time.perf_counter()
     action = adapter._fast_post_form_action()
     owner, owner_label, owner_scan = _form_owner_action(adapter)

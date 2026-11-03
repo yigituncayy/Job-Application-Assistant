@@ -848,6 +848,13 @@ def _record_row_answer(engine: FormEngine, field: DetectedField) -> str:
             if re.search(r"(?i)\b(?:plan\w* to relocate|willing to relocate|open to relocat\w*|would relocate|will relocate)\b", str(option)) \
                     and not re.search(r"(?i)\b(?:not|unable|cannot|no)\b", str(option).split(",")[0]):
                 return str(option)
+    # bp: "...confirm the country(s) where you hold citizenship" is a place, and the
+    # citizenship-requirement rule answered it "No" (refused by the shape gate).
+    if field.kind in {"text", "textarea"} and re.search(
+        r"(?i)\b(?:country|countries|country\(s\))\b.{0,30}\b(?:hold|have)\b.{0,12}\bcitizenship\b"
+        r"|\bcitizenship\b.{0,20}\b(?:country|countries|country\(s\))\b", label,
+    ) and not re.search(r"(?i)^\W*(?:are|do|does|is|have|has)\b", label):
+        return str(personal.get("country_citizenship") or "Türkiye")
     # He holds one nationality. A required "Additional Nationalities" prompt has
     # no None row (Magnum stopped on it): his own is the only true one.
     if re.search(r"(?i)\b(?:additional|other|second)\s+nationalit", label):
