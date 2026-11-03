@@ -44,15 +44,22 @@ def applies(run: Any) -> bool:
 def _close_chat_widget(adapter: Any) -> None:
     """A recruiter chat is not the application. bp's Paradox "eva" opens over the
     Review step and read as the page's modal: "Submit application" behind it was
-    inert and three finished forms stopped (2026-11-03)."""
+    inert, and its reply box took the answers (2026-11-03). Its fixed layer is
+    taken off the page rather than closed: it comes back on the next step."""
     try:
         close = adapter.page.locator(
             '[aria-label*="close widget" i], [aria-label*="close chat" i], [title*="close chat" i]'
         ).first
-        if close.count() and close.is_visible(timeout=300):
-            close.click(timeout=2_000)
-            adapter.page.wait_for_timeout(500)
-            print("      [ACTION] sohbet penceresi kapatıldı")
+        if close.count():
+            hidden = close.evaluate("""el => {
+              let n = el;
+              while (n && n !== document.body && getComputedStyle(n).position !== 'fixed') n = n.parentElement;
+              if (!n || n === document.body) return false;
+              n.style.setProperty('display', 'none', 'important');
+              return true;
+            }""")
+            if hidden:
+                print("      [ACTION] sohbet penceresi kaldırıldı")
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "action.close_chat_widget")
 
