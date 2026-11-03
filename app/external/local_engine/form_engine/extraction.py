@@ -1245,7 +1245,8 @@ class FieldExtractionMixin(FormEngineConstants):
         # as the final Submit of a two-field "application").
         result = [
             field for field in result
-            if not self._JOB_PAGE_WIDGET_RX.search(f"{field.dom_id or ''} {field.label or ''}")
+            if not self._JOB_PAGE_WIDGET_RX.search(str(field.dom_id or ""))
+            and not self._JOB_PAGE_WIDGET_RX.search(str(field.label or ""))
             # Avature's hidden template row ("42346-7-sample"): Siemens'
             # "Is current study?" blocked Next in three jobs (2026-10-31).
             and not re.search(r"[-_]sample$", str(field.dom_id or ""))
