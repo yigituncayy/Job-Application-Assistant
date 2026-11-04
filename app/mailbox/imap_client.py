@@ -167,7 +167,12 @@ def parse_message(
     """Decode one RFC 822 blob into the shape the rules engine wants."""
     message = email.message_from_bytes(raw, policy=email.policy.compat32)
 
-    from_name, from_email = parseaddr(decode_field(message.get("From")))
+    # Address first, decoding after: an encoded display name can decode to a
+    # comma ("Careers portal for Coloplast, Atos") and parseaddr then reads the
+    # name as the address, or nothing at all.
+    from_name, from_email = parseaddr(str(message.get("From") or ""))
+    from_name = decode_field(from_name)
+    from_email = from_email or parseaddr(decode_field(message.get("From")))[1]
     _, reply_to = parseaddr(decode_field(message.get("Reply-To")))
 
     when: datetime | None = None

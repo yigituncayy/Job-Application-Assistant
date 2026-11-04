@@ -229,6 +229,7 @@ class MailTriage:
 
         self.say("Bilinen gorusmeler kontrol ediliyor...")
         self._recheck_meetings(reader, folder, uid_validity, report)
+        own_threads = self._own_threads(reader, lookback)
 
         if not fresh:
             self.say("Yeni e-posta yok.")
@@ -254,7 +255,17 @@ class MailTriage:
             # as something he had to act on.
             own = (reader.address or "").casefold()
             mails = [m for m in mails if not (own and m.from_email == own)]
-            analyzed = [(mail, rules.analyze(mail, now=now)) for mail in mails]
+            standing = {}
+            for mail in mails:
+                standing[id(mail)] = rules.own_thread(mail, own_threads.get(mail.thread_key))
+                if standing[id(mail)] == "answered":
+                    mail.answered = True
+            analyzed = []
+            for mail in mails:
+                verdict = rules.analyze(mail, now=now)
+                if standing[id(mail)] == "live":
+                    rules.promote_live_thread(verdict)
+                analyzed.append((mail, verdict))
             analyzed.sort(key=lambda pair: pair[1].score, reverse=True)
             for mail, triage in analyzed:
                 wants_ai = should_review(mail, triage)
@@ -299,6 +310,23 @@ class MailTriage:
             if self.reviewer.stopped_reason and not report.ai_note:
                 report.ai_note = self.reviewer.stopped_reason
                 self.say(f"  NOT: {report.ai_note}")
+
+    def _own_threads(self, reader: GmailReader, lookback: int) -> dict[str, datetime]:
+        """Gmail thread -> when the applicant last wrote in it. Never fatal."""
+        threads: dict[str, datetime] = {}
+        try:
+            uids = reader.search_since(lookback, gmail_query="from:me")
+            own = (reader.address or "").casefold()
+            for mail in reader.fetch(sorted(uids, reverse=True)[:200], batch=50) if uids else []:
+                # The search falls back to plain SINCE when Gmail's extension
+                # fails, so the sender is checked rather than assumed.
+                if mail.from_email == own and mail.thread_key and mail.date is not None:
+                    known = threads.get(mail.thread_key)
+                    if known is None or mail.date.timestamp() > known.timestamp():
+                        threads[mail.thread_key] = mail.date
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "mail_own_threads")
+        return threads
 
     def _recheck_meetings(
         self, reader: GmailReader, folder: str, uid_validity: int, report: RunReport

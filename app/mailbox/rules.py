@@ -36,13 +36,14 @@ from .models import (
     Triage,
 )
 from .timezones import local_now, to_local
-from .evidence import evidence, sentences
+from .evidence import clean_body, evidence, sentences, without_quote
 from .sources import (
     ats_platform,
     company_and_role,
     job_board,
     linkedin_category,
     machine_sender,
+    personal_address,
     written_by_person,
 )
 
@@ -143,6 +144,9 @@ REJECTION = _rx(
     r"\bnot (?:be )?consider(?:ing)? you(?:r application)? (?:any )?further\b", r"\bnot (?:be )?(?:inviting|invite) you\b",
     r"\bnot (?:the right|a) (?:fit|match)\b", r"\bdo(?:nt| not) see a (?:strong )?(?:match|fit)\b",
     r"\b(?:decline|declined|rejected) your (?:application|candidacy)\b",
+    r"\b(?:decided|chosen|opted) not to invite\b", r"\bnot to invite you\b", r"\bwill not invite you\b",
+    r"\bwe (?:wont|will not|cannot|cant) be able to invite you\b",
+    r"\b(?:position|role|vacancy) is no longer (?:available|open)\b", r"\bpause the recruitment\b",
     r"\b(?:application|candidacy) (?:has been|was) (?:declined|rejected)\b",
     r"\bnot (?:to )?progress(?:ing)? your application\b", r"\bnot (?:taking|take) your application (?:any )?further\b",
     # German
@@ -153,6 +157,11 @@ REJECTION = _rx(
     r"\bnicht fur (?:sie|dich) entschieden", r"\bgegen (?:ihre|deine) bewerbung",
     r"\bmit anderen (?:bewerber|bewerbenden|kandidat)", r"\bnicht (?:weiter )?fortzusetzen\b", r"\bnicht weiter fortsetzen\b",
     r"\bkeine (?:offene|vakante|passende) (?:position|stelle)", r"\bandre kandidater\b", r"\bandra kandidater\b",
+    r"\bnicht alle\b.{0,50}\bkandidaten\b.{0,50}\beinladen\b", r"\bαποφασισαμε να προχωρησουμε με\b", r"\bandra sokande\b", r"\bgatt vidare med andra\b", r"\bga vidare med andra\b",
+    r"\bnicht mit (?:ihrer|deiner) bewerbung fortfahren\b", r"\bnicht (?:fur|in) (?:die|den) weitere[nr]? ",
+    r"\bcu alti candidati\b", r"\btesti su kandidatais\b", r"\bnusprendeme testi\b", r"\bjau (?:uzdaryta|uzpildyta)\b",
+    r"\bvaga (?:para a qual se candidatou )?(?:ja )?foi encerrada\b", r"\bnao (?:vamos|iremos) avancar\b",
+    r"\bil tuo profilo\b.{0,80}\bnon\b", r"\bnon in linea\b", r"\bpostupak\b.{0,40}\bdrug",
     r"\bnao (?:iremos|vamos|podemos) (?:avancar|prosseguir|continuar)\b",
     # Dutch
     r"\bhelaas (?:niet|hebben|moeten|is)\b", r"\bafgewezen\b", r"\bniet verder (?:gaan|met)\b", r"\bandere kandida",
@@ -188,7 +197,7 @@ REGRET_IS_BOILERPLATE = _rx(
     r"\bevery (?:applicant|candidate|application)", r"\bindividual(?:ly)?\b", r"\bpersonal(?:ly)? (?:respond|reply)",
     r"\bnot (?:be )?able to respond\b", r"\bunable to respond\b", r"\bcannot respond\b", r"\bcant respond\b",
     r"\bnicht (?:jede|allen|einzeln)", r"\bjede(?:r|n)? (?:bewerbung|einzelne)", r"\bherkese\b", r"\btek tek\b",
-    r"\bspam\b", r"\bjunk\b", r"\bif you (?:do not|dont) hear", r"\blanger duren\b", r"\btake (?:a (?:bit|little) )?longer\b", r"\bdrukte\b", r"\bdelay\b", r"\bpatience\b", r"\bgeduld\b", r"\blanger dauern\b",
+    r"\bnot everyone\b", r"\bfeedback to (?:all )?candidates\b", r"\bpersonally (?:reach|contact|respond|reply)\b", r"\btremendous amount\b", r"\bspam\b", r"\bjunk\b", r"\bif you (?:do not|dont) hear", r"\blanger duren\b", r"\btake (?:a (?:bit|little) )?longer\b", r"\bdrukte\b", r"\bdelay\b", r"\bpatience\b", r"\bgeduld\b", r"\blanger dauern\b",
 )
 
 #: The firm received the application. Thanks alone is not receipt: rejections
@@ -211,7 +220,7 @@ RECEIVED = _rx(
     r"\bnous vous remercions (?:pour|de) (?:l'?interet|votre candidature)", r"\bmerci d'?avoir pris le temps de (?:soumettre|postuler)",
     r"\bprise en compte de votre candidature", r"\bconfirmation de (?:votre|ta) candidature",
     r"\bη αιτηση σας\b", r"\bkopie van (?:uw|je|jouw) (?:motivatie|sollicitatie)",
-    r"\bapplication (?:received|confirmation|submitted)\b",
+    r"\bapplication acknowledge?ment\b", r"\bapplication (?:received|confirmation|submitted)\b", r"\bapplication is on its way\b",
     r"\bthank(?:s| you) (?:very much )?for (?:expressing (?:your )?interest|taking the time to (?:apply|submit)|considering (?:us|a career)|sending (?:us )?your|your submission|connecting with us)",
     r"\bgracias por (?:hacernos llegar|enviarnos|enviar|postular)", r"\bobrigad[oa] por (?:considerar|se candidatar|enviar)",
     r"\bzahvaljujemo se vam za prijavo\b", r"\bdekujeme za (?:vas |tvuj )?zajem", r"\bweve got your application\b", r"\bwe have your application\b",
@@ -232,6 +241,20 @@ RECEIVED = _rx(
     # Turkish
     r"\bbasvurunuz (?:basariyla )?(?:alinmistir|alindi|bize ulasti|tarafimiza ulasti|iletildi|kaydedildi)",
     r"\bbasvurun(?:uz)? (?:icin|için) tesekkur", r"\bbasvurunuz icin tesekkur",
+    r"\bbasvurunuzu aldik\b", r"\bbasvuru icin tesekkur", r"\bbasvurunuz tarafimiza ulasmis",
+    r"\bvă multumim pentru\b", r"\bva multumim pentru (?:aplicatie|candidatura)", r"\bkiitoksia hakemuksestasi\b", r"\bkiitos hakemuksesta",
+    r"\baitah,? et kandideeri", r"\bdekojame uz\b", r"\baciu,? kad\b", r"\bagradecemos o (?:teu|seu) interesse",
+    r"\bobrigad[oa] pelo (?:teu|seu) interesse", r"\bgracias por registrar", r"\bdekujeme (?:vam|ti),? ze", r"\bdekujeme vam\b",
+    r"\bdekujeme,? ze\b", r"\bdekujeme,? vase reakce\b", r"\bje sollicitatie\b.{0,40}\bis binnen\b", r"\bleuk dat je\b", r"\bjouw sollicitatie\b",
+    r"\bmegadott adataidat\b", r"\bmottagit din ansokan\b", r"\btack for visat intresse\b",
+    r"\bfor (?:your|the) application\b", r"\bsuccesfully applied\b", r"\bcompleted your application\b",
+    r"\bapplication (?:is|has been) (?:officially )?(?:in|received|confirmed)\b", r"\bjust got your application\b",
+    r"\bgreat to (?:hear from you|see you)\b", r"\bnice to see your interest\b", r"\bthanks for (?:your interest|considering)\b",
+    r"\bthank you for (?:sharing|contacting|your message|the application)\b", r"\bthanks a lot for (?:your interest|applying)\b",
+    r"\b(?:ihre|deine) bewerbung ist\b", r"\bwir freuen uns (?:sehr )?(?:ueber|uber)\b", r"\b(?:vielen|herzlichen) dank (?:fur|fuer) (?:dein|ihr)\b",
+    r"\bdanke fur (?:ihr|dein)\b", r"\bbewerbungsunterlagen sind\b", r"\bubersendung ihrer bewerbung",
+    r"\bbedanken uns sehr fur\b", r"\bsichtung und bewertung\b", r"\bfinished the application\b", r"\bte has inscrito\b",
+    r"\bkandideerimissoovi\b",
 )
 
 #: Something moved without a decision.
@@ -243,6 +266,8 @@ STATUS = _rx(
     r"\bin der (?:engeren|naheren) auswahl", r"\bnachste (?:runde|phase|stufe)", r"\bin bearbeitung\b",
     r"\bverzogert", r"\bdelay(?:ed)? in (?:the|our) (?:process|review)", r"\bapologi[sz]e for (?:this|the) delay",
     r"\b(?:havent|have not) (?:yet )?(?:reviewed|looked at) your",
+    r"\bstill (?:on|in) the running\b", r"\bjos u tijeku\b", r"\buppdatering i processen\b", r"\bi full gang med processen\b",
+    r"\bgute neuigkeiten\b.{0,60}\bbeurteilung\b", r"\bbefindet sich nun in\b",
 )
 
 #: Weak status: true of every receipt, so it only counts when nothing else does.
@@ -258,6 +283,7 @@ INCOMPLETE = _rx(
     r"\bcontinue (?:to apply|applying|where you left)", r"\bapplication (?:is |was |remains )?(?:still )?(?:incomplete|unfinished|not (?:yet )?(?:complete|submitted|finished))",
     r"\b(?:incomplete|unfinished|pending|draft) application\b", r"\bdid(?:nt| not) (?:finish|complete|submit) your application",
     r"\bproblem with your .{0,80}application\b", r"\bsign in and continue\b",
+    r"\bstarted an application\b", r"\bpick it back up\b", r"\bsteps? away from completing\b",
     r"\bbewerbung (?:ist )?(?:noch )?(?:nicht )?(?:abgeschlossen|vervollstandig|unvollstandig|fortsetzen|abschliessen)",
     r"\b(?:unvollstandige|unvollendete) bewerbung", r"\bbewerbung fortsetzen",
     r"\bnon e ancora stata completata", r"\bcandidatura (?:non )?(?:completata|incompleta)",
@@ -285,7 +311,9 @@ INVITE = _rx(
     r"\binvite you (?:to|for) (?:an? |the |our )?(?:\w+ ){0,2}(?:interview|call|meeting|conversation|chat|discussion|talk|assessment centre)",
     r"\binvitation (?:to|for) (?:an? |the |your )?(?:\w+ ){0,2}(?:interview|call|meeting|conversation|chat)", r"\binterview invitation\b", r"\binterview request\b",
     r"\b(?:schedule|arrange|book|set up|organi[sz]e) (?:an?|the|your|our|a short|a quick) (?:\w+ ){0,2}(?:interview|call|meeting|chat|conversation|time|slot)",
-    r"\b(?:choose|pick|select|book) (?:a|your|the) (?:time|slot|date)\b", r"\byour availability\b", r"\b(?:when|what times?) (?:are|would) you (?:be )?(?:available|free)",
+    r"\b(?:choose|pick|select|book) (?:a|your|the) (?:time|slot|date|timeslot|time slot)\b",
+    r"\b(?:share|send|provide|confirm|indicate|let (?:us|me) know|tell (?:us|me)|what is|what are|with) (?:\w+ ){0,2}your availability\b",
+    r"\b(?:when|what times?) (?:are|would) you (?:be )?(?:available|free)",
     r"\bavailable for (?:a|an) (?:quick |short |brief )?(?:call|chat|interview|conversation)", r"\b(?:would|could) you be available\b",
     r"\b(?:like|love|want|wanted|wanting) to (?:speak|talk|chat|meet) (?:with|to) you\b",
     r"\b(?:like|love|want|wanted|wanting|happy|glad) to (?:have|set up|arrange|schedule|book|jump on) an? (?:\w+ ){0,3}(?:call|chat|conversation|meeting|interview)\b", r"\bnext step (?:is|will be|would be) (?:an?|the) (?:\w+ ){0,2}(?:interview|call|conversation|chat)",
@@ -303,9 +331,13 @@ INVITE = _rx(
 #: A test the applicant has to take, as opposed to one that may come later.
 ASSESSMENT = _rx(
     r"\b(?:online |technical |skills? |coding |cognitive |personality |psychometric |aptitude )?(?:assessment|test) (?:invitation|link|request)",
-    r"\b(?:complete|take|start|begin|finish) (?:your |the |our |this |an? |a short )?(?:\w+ ){0,2}(?:assessment|test|challenge|assignment|case study|questionnaire|exercise)",
+    r"\b(?:complete|take|start|begin|finish) (?:your |the |our |this |an? |a short )(?:\w+ ){0,2}(?:assessment|test|challenge|assignment|case study|questionnaire|exercise)\b",
+    r"\bvirtual screening\b", r"\bcomplete questionnaire\b", r"\b(?:invited|invitation) to (?:\w+ ){0,3}screening\b", r"\bonline[- ]?assessment\b",
+    r"\bpre-?screening interview\b", r"\bparticipate in (?:\w+ ){0,3}(?:assessment|screening|test)\b",
     r"\b(?:complete|take|start|record|finish) (?:your |the |an? )?(?:\w+ ){0,2}(?:ai|video|recorded|one-way|async(?:hronous)?|online) interview",
-    r"\bcomplete your interview\b", r"\bstart (?:the |your )?screening\b", r"\bscreening (?:questions|questionnaire|assessment|test)\b", r"\binterview (?:is )?(?:still )?pending\b", r"\bcoding (?:challenge|test|assignment|exercise)\b",
+    r"\bcomplete your interview\b", r"\bstart (?:the |your )?screening\b",
+    r"\b(?:answer|complete|fill(?: out| in)?) (?:the |your |our |these )?(?:\w+ )?screening (?:questions|questionnaire)\b",
+    r"\bscreening (?:assessment|test)\b", r"\binterview (?:is )?(?:still )?pending\b", r"\bcoding (?:challenge|test|assignment|exercise)\b",
     r"\btake-home (?:task|assignment|test|challenge|exercise)", r"\b(?:online|video|ai) interview (?:invitation|link)",
     r"\b(?:einen |den )?(?:online-?)?test (?:absolvieren|durchfuhren|ausfullen)", r"\beignungstest\b",
     r"\b(?:personliga|personlige) (?:lank|link)\b.{0,40}\btest", r"\bbjudit in dig till nasta steg\b",
@@ -344,6 +376,8 @@ ALERT = _rx(
     r"\bvacatures voor", r"\bnieuwe vacatures",
     r"\bis ilanlari\b", r"\bsana ozel ilan", r"\byeni ilanlar", r"\bis uyarisi\b", r"\bilan(?:lar)? (?:onerisi|onerileri)",
     r"\bofertas de empleo\b", r"\bnouvelles offres\b", r"\bofferte di lavoro\b",
+    r"\blatest (?:opportunities|roles|vacancies)\b", r"\bnueva vacante\b", r"\bnauja darbo\b", r"\bnaujas darbas\b",
+    r"\bshared an? .{0,30}job opportunity\b", r"\bexciting opportunity\b", r"\bjob opportunity with\b", r"\bjob alert from\b",
 )
 
 #: Marketing, events, education: about careers, not about an application.
@@ -353,6 +387,7 @@ NEWSLETTER = _rx(
     r"\bcourse\b", r"\bkurs\b", r"\begitim\b", r"\bkamp\b", r"\betkinlik\b", r"\bbulten", r"\bindirim\b",
     r"\bdiscount\b", r"\bfree trial\b", r"\bpodcast\b", r"\bsurvey\b", r"\banket\b", r"\bprofile views?\b",
     r"\bwho viewed your profile\b", r"\bpeople you may know\b", r"\bvisited your profile\b",
+    r"\bbest employers?\b", r"\bstay connected with\b", r"\bheadhunting\b",
 )
 
 #: Candidate-experience surveys: they arrive after a process, ask nothing
@@ -361,7 +396,8 @@ SURVEY = _rx(
     r"\bfeedback (?:efter|survey|on (?:the|your|our) (?:recruitment|application|hiring))", r"\bvad du tyckte\b",
     r"\bmening telt\b", r"\benquete\b", r"\bkorte vragenlijst\b", r"\btell us (?:about|how|what)\b", r"\bshare your (?:experience|feedback|thoughts)\b",
     r"\bcandidate experience\b", r"\bhow was your (?:experience|application experience)\b", r"\brekryteringsstrategin\b", r"\bsubmit feedback\b", r"\bumfrage\b",
-
+    r"\bshare your feedback\b", r"\bmereni spokojenosti\b", r"\bhjalp oss att bli battre\b", r"\blamna feedback\b",
+    r"\bwelk cijfer\b", r"\bselection process feedback\b",
 )
 
 #: A person asking something, in the words people use.
@@ -431,6 +467,9 @@ JOB_WORD = _rx(
     r"\bansokan\b", r"\bans(?:o|ø)gning\b", r"\bs(?:o|ø)knad\b", r"\bhakemu", r"\brekryter", r"\brekrut", r"\bjobb\b",
     r"\btjanst\b", r"\bstilling\b", r"\bpozic", r"\bvyberov\w* rizen", r"\bprihlask", r"\bzivotopis", r"\boneletrajz",
     r"\bpalyazat", r"\bregistrazione all'?annuncio", r"\bpraca\b", r"\brekrutacj",
+    r"\bonline[- ]?assessment\b", r"\b(?:coding|skills?|technical) (?:assessment|test|challenge)\b", r"\bscreening process\b",
+    r"\bjob opportunity\b", r"\bjob offer\b", r"\bgesprach\b", r"\bgorusme\b",
+    r"\bθεση\b", r"\bαιτηση\b", r"\bυποψηφι", r"\bkandideeri",
 )
 
 #: A sender whose very domain is a careers mailbox (careers.x.com,
@@ -478,7 +517,8 @@ _TIME_DOT = re.compile(r"(?<![\d./-])(\d{1,2})\.(\d{2})(?![\d./-])\s*(am|pm)?")
 _TIME_AMPM = re.compile(r"\b(\d{1,2})\s*(am|pm)\b")
 
 
-def find_datetimes(text: str, *, now: datetime | None = None, limit: int = 6) -> list[datetime]:
+def find_datetimes(text: str, *, now: datetime | None = None, limit: int = 6,
+                   anchor: datetime | None = None) -> list[datetime]:
     """Best-effort date/time candidates from prose, newest-first bias.
 
     Intentionally conservative: it returns *dates it is sure it read*, pairs
@@ -490,6 +530,9 @@ def find_datetimes(text: str, *, now: datetime | None = None, limit: int = 6) ->
         return []
     folded = fold(text)
     now = now or local_now().replace(tzinfo=None)
+    # "6 October" in a mail from September is this October even when it is read
+    # in November. Rolling it to next year kept a finished interview at 98.
+    now = anchor or now
     found: list[datetime] = []
 
     def _add(year: int, month: int, day: int) -> None:
@@ -741,9 +784,12 @@ def _event_triage(triage: Triage, mail: MailMessage, event: CalendarEvent, now: 
 #: please reply", "in the meantime follow us". Receipts are made of these,
 #: and each one contains exactly the words an invitation or a task is made of.
 CONDITIONAL = _rx(
-    r"^(?:if|should|once|in case|whether|unless|falls|sofern|wenn|sollten?|sobald|indien|als je|si|se|eger|sayet)\b",
+    r"^(?:if|should|once|in case|whether|unless|falls|sofern|wenn|sollten?|sobald|indien|als je|si|se|eger|sayet|"
+    r"jesli|jezeli|gdyby|pokud|kdyz|daca|hvis|om|jos|mikali|ha|ako|kui|jei)\b",
+    r"^(?:hinweis|note|nb|ps|p\.s\.)\W+(?:wenn|if|falls|should)\b",
+    r"\bgood news: we will\b", r"\btwo outcomes\b", r"\bless favou?rable news\b",
     r"\bif (?:an?|you|your|we|there|this|the|selected|successful|shortlisted|interested|not|so|needed|necessary|applicable)\b",
-    r"\b(?:we|i|they|recruiters?|our team|the team|someone|hiring managers?)(?:ll| will| shall| would| may| might) (?:\w+ ){0,2}(?:be in touch|contact|reach out|get back|invite|let you know|review|inform|notify|call)",
+    r"\b(?:we|i|they|recruiters?|our team|the team|someone|hiring managers?)(?:ll| will| shall| may| might) (?:\w+ ){0,2}(?:be in touch|contact|reach out|get back|invite|let you know|review|inform|notify|call)",
     r"\bin the meantime\b", r"\bwhile you wait\b", r"\bmeanwhile\b", r"\bin der zwischenzeit\b",
     r"\bentretemps\b", r"\bnel frattempo\b", r"\bmientras tanto\b", r"\bondertussen\b",
     r"\b(?:to ensure|make sure) you (?:do(?:nt| not) )?(?:miss|receive)\b", r"\bcheck your (?:spam|junk|inbox)",
@@ -760,6 +806,73 @@ DO_NOT_REPLY = _rx(
     r"\bif you have (?:any )?(?:further |additional )?questions\b", r"\bbei (?:weiteren )?fragen\b", r"\bsorulariniz (?:icin|olursa)",
     r"\b(?:received|got) this (?:message|email|e-mail) (?:by|in) (?:mistake|error)",
 )
+
+
+#: How the firm's process works, in general. An invitation is addressed to
+#: this reader, now; these talk about candidates in the third person, the
+#: firm's habits, or what is on offer elsewhere.
+PROCESS_TALK = _rx(
+    r"\b(?:candidates|applicants|those who|shortlisted|what happens|teams that|companies that|employers)\b",
+    r"\bour (?:\w+ )?(?:hiring|recruitment|recruiting|application|selection|interview) process\b",
+    r"\brecruitment steps\b",
+    r"\bbewerbungsprozess", r"\bauswahlprozess", r"\bwahrend unseres\b", r"\bjeweils\b",
+    r"\bwe also invite\b", r"\balso invite you\b", r"\bemployee\b", r"\boptional\b",
+    r"\bexpo\b", r"\bconference\b", r"\bbooth\b", r"\bfair\b", r"\bwebinar\b", r"\bmeetup\b", r"\bopen day\b",
+    r"\bkeep an eye\b", r"\bfollow us\b", r"\bjoin our talent\b", r"\btalent (?:pool|community)\b",
+    r"\bapply for the vacancy\b", r"\breceive everything you need\b",
+    r"\bupdate your\b", r"\bcalendar\b.{0,20}\bsync\b",
+)
+
+#: What the firm keeps about you. "If you agree, confirm we may store your CV"
+#: is a formality, and it sits under half the rejections.
+DATA_CONSENT = _rx(
+    r"\bdsgvo\b", r"\bgdpr\b", r"\bconsent\b", r"\beinverstandnis\b", r"\bpersonal data\b", r"\byour data\b",
+    r"\bdeine daten\b", r"\bihre daten\b", r"\bdata protection\b", r"\bdatenschutz\b", r"\bdelete\b", r"\bloschen\b",
+    r"\btalent ?pool\b", r"\bstore your\b", r"\bkeep your (?:cv|details|data|resume)\b", r"\bprivacy\b", r"\bopt(?:ing)? out\b",
+    r"\bunsubscribe\b", r"\bno longer wish\b", r"\bintended recipient\b", r"\bby mistake\b", r"\bin error\b",
+)
+
+#: A message waiting inside an application portal: the mail is only the bell,
+#: and what it rings for was written by a recruiter.
+PORTAL_MESSAGE = _rx(
+    r"\bsent you a message\b", r"\bmessage from (?:the |your |a )?recruiter\b", r"\bnew message (?:from|regarding|about)\b",
+    r"\bhar sendt dig en besked\b", r"\bhar skickat ett meddelande\b", r"\bein meddelande fran\b", r"\bett meddelande fran\b",
+    r"\bhat (?:dir|ihnen) eine nachricht\b", r"\bneue nachricht (?:von|zu)\b", r"\bheeft je een bericht\b",
+    r"\bsize bir mesaj\b", r"\bvous a envoye un message\b",
+)
+
+#: A task or account step inside the applicant portal, Workday's above all.
+PORTAL_TASK = re.compile(r"\ba task awaits you\b|\b[1-9]\d* action items?\b")
+PORTAL_ACCOUNT_STEP = _rx(
+    r"\blink your workday\b", r"\bnot yet linked\b", r"\bisnt yet linked\b",
+    r"\b(?:please|reminder to|need to|must) (?:\w+ ){0,3}(?:create|set ?up|activate) (?:\w+ ){0,3}candidate home\b",
+)
+
+#: "Thanks" in a job mail, in any language: closes what is left once every
+#: stronger question was asked. Languages this module cannot read for an
+#: invitation stay REVIEW, so the fallback checks for one first.
+THANKS = _rx(
+    r"\bthank(?:s| you)\b", r"\b(?:vielen |herzlichen )?dank\b", r"\bdanke\b", r"\bbedankt\b", r"\bmerci\b", r"\bgracias\b", r"\bgrazie\b",
+    r"\bobrigad[oa]\b", r"\bagradec", r"\bmultumim\b", r"\bkiito", r"\baitah\b", r"\btack\b", r"\btak\b", r"\btakk\b",
+    r"\bhvala\b", r"\bdekuj", r"\bdziekuj", r"\bkoszon", r"\bdekoj", r"\baciu\b", r"\btesekkur", r"\bευχαριστ", r"\btaname\b",
+)
+INTERVIEW_ANY_LANGUAGE = _rx(
+    r"\binterview", r"\bmulakat", r"\bgorusme", r"\bgesprach", r"\bgesprek", r"\bentretien", r"\bentrevista", r"\bcolloquio",
+    r"\brozmow", r"\bpohovor", r"\bintervju", r"\binterjuu", r"\bpokalbi", r"\binterviu", r"\brazgovor", r"\bhaastattelu",
+    r"\bsamtal", r"\bsamtale", r"\bσυνεντευξ", r"\bassessment", r"\btest\b", r"\bteklif", r"\boffer\b",
+)
+
+#: A mail from a list that never refers to an application it received.
+_REFERS_TO_APPLICATION = _rx(
+    r"\byour (?:\w+ )?(?:application|candidacy|cv|resume|profile)\b", r"\byou applied\b", r"\byou recently applied\b",
+    r"\b(?:ihre|ihrer|deine|deiner|dein|ihr) (?:\w+ )?(?:bewerbung|lebenslauf|profil)\b", r"\bbasvuru", r"\bje sollicitatie\b",
+    r"\bthanks? (?:you )?for applying\b", r"\bapplying for\b", r"\bapplied (?:for|to)\b",
+)
+
+
+def _addressed(text: str) -> str:
+    """The lines that speak to this reader, about now."""
+    return "\n".join(line for line in text.split("\n") if not PROCESS_TALK.search(line))
 
 
 def _actual(text: str, *, person: bool) -> list[str]:
@@ -792,9 +905,19 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
     received = RECEIVED.search(text) or RECEIVED.search(subject)
     scheduling = _first_link(mail, SCHEDULING_HOSTS)
     meeting = _first_link(mail, MEETING_HOSTS)
-    invite = INVITE.search(text)
+    ats = ats_platform(mail)
+    board = job_board(mail)
+    # Marketing borrows every word of an invitation ("find you and invite you
+    # to interview", "take on meaningful challenges"); it never refers to an
+    # application the firm received.
+    bulk = bool(mail.list_unsubscribe or BULK_SUBDOMAIN.match(mail.sender_domain))
+    marketing = bulk and not ats and not personal_address(mail) and not _REFERS_TO_APPLICATION.search(text)
+    addressed = "" if marketing else _addressed(text)
+    invite = INVITE.search(addressed)
+    # Consent to keep a CV on file is never the task.
+    requests = [r for r in requests if not DATA_CONSENT.search(fold(r))]
 
-    if OFFER.search(text) and not REJECTION.search(text):
+    if OFFER.search(addressed) and not REJECTION.search(text):
         signals.append("offer")
         return "OFFER"
 
@@ -805,7 +928,10 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
         rejection = None
     if rejection:
         signals.append(f"rejection:{rejection.group(0)[:40]}")
-        if invite and not received:
+        # "We decided not to invite you for an interview" contains an invitation
+        # only to a regex; the conflict needs a line that invites and does not refuse.
+        standing = any(INVITE.search(line) and not REJECTION.search(line) for line in addressed.split("\n"))
+        if standing and not received:
             # "Unfortunately we must reschedule -- we would like to invite you
             # to a new slot" names both; a person must read it.
             signals.append("conflicting_invite_rejection")
@@ -816,7 +942,9 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
     # An invitation counts when it is actually extended: a link to book a
     # slot, a personal sender, or invite wording that survived the removal of
     # conditional sentences ("if shortlisted we will invite you").
-    if scheduling and (person or invite or MEETING_WORD.search(text)):
+    # A booking link in a template or a signature is nobody's invitation
+    # unless the words around it say so.
+    if scheduling and (person or invite or MEETING_WORD.search(subject)) and not marketing:
         signals.append("scheduling_link")
         return "INTERVIEW"
     # Conditional invitations ("if shortlisted we will invite you") were
@@ -825,12 +953,34 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
     if invite:
         signals.append(f"invite:{invite.group(0)[:40]}")
         return "INTERVIEW"
-    if meeting and person and MEETING_WORD.search(text):
+    if meeting and person and MEETING_WORD.search(addressed):
         signals.append("meeting_link")
         return "INTERVIEW"
 
-    assessment = ASSESSMENT.search(text)
-    assessment_link = _first_link(mail, ASSESSMENT_HOSTS)
+    reply_subject = re.match(r"(?:re|aw|antw|sv|ynt)\s*:", subject)
+    if reply_subject and not ats and SLOT_PROPOSAL.search(addressed):
+        signals.append("slot_proposal")
+        return "INTERVIEW"
+    if reply_subject and not received and not board and not marketing and SUBJECT_INVITATION.search(subject):
+        # An answer in a thread about an invitation or a test is that
+        # conversation, not noise, even from a shared mailbox.
+        signals.append("invitation_thread")
+        return "RECRUITER"
+
+    portal = PORTAL_MESSAGE.search(subject) or PORTAL_MESSAGE.search(opening[:400])
+    if portal and not bulk and not received:
+        signals.append(f"portal_message:{portal.group(0)[:40]}")
+        return "RECRUITER"
+    if PORTAL_TASK.search(subject) or PORTAL_TASK.search(opening[:200]):
+        signals.append("portal_task")
+        return "ACTION"
+    # The application counts only once confirmed, and the clock is short.
+    if CONFIRM_APPLICATION.search(subject) or CONFIRM_APPLICATION.search(fold(mail.body or "")):
+        signals.append("confirm_application")
+        return "ACTION"
+
+    assessment = ASSESSMENT.search(addressed)
+    assessment_link = "" if marketing else _first_link(mail, ASSESSMENT_HOSTS)
     # The fifth "your interview is still pending" is a nag about a test that
     # was never started, not a new invitation: micro1.ai sent 22. Its request
     # is phrased as a condition ("if you'd like to stay in consideration,
@@ -838,7 +988,9 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
     nag = re.search(r"\b(?:reminder|pending|incomplete|still interested|stay in consideration|erinnerung|hatirlatma)\b", subject)
     if nag and (assessment or assessment_link or ASSESSMENT.search(fold(mail.body or ""))):
         signals.append("assessment_reminder")
-        return "INCOMPLETE"
+        # A board's AI interview nags by the dozen; an employer's reminder is
+        # the same test as its invitation, and usually on a shorter clock.
+        return "INCOMPLETE" if board else "ASSESSMENT"
     if assessment or assessment_link:
         signals.append(f"assessment:{(assessment.group(0) if assessment else assessment_link)[:40]}")
         return "ASSESSMENT"
@@ -848,6 +1000,12 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
         signals.append(f"survey:{survey.group(0)[:40]}")
         return "NEWSLETTER"
 
+    step = PORTAL_ACCOUNT_STEP.search(subject) or PORTAL_ACCOUNT_STEP.search(text)
+    if step:
+        # "Link your Workday account" arrives once per application and asks
+        # for a chore, not for the applicant.
+        signals.append(f"account_step:{step.group(0)[:40]}")
+        return "INCOMPLETE"
     incomplete = INCOMPLETE.search(subject) or INCOMPLETE.search(opening)
     if incomplete:
         signals.append(f"incomplete:{incomplete.group(0)[:40]}")
@@ -861,17 +1019,23 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
         if REGRET.search(sentence) and not REGRET_IS_BOILERPLATE.search(sentence):
             regret = sentence
             break
-    if regret and not requests:
+    aimed = regret and _APPLICATION_WORD.search(regret) and not _REGRET_FIXABLE.search(text)
+    if regret and (aimed or not requests):
         signals.append(f"regret:{regret[:40]}")
         return "REJECTION"
 
-    tasks = [sentence for sentence in requests if ACTION_TOPIC.search(fold(sentence))]
-    if job_board(mail) and not person:
+    tasks = [s for s in requests if ACTION_TOPIC.search(fold(s)) and not PROCESS_TALK.search(fold(s))]
+    if (board and not person) or marketing:
         # "Send us your CV" under a job board's listing is the listing.
         tasks = []
     if tasks or re.search(r"\baction required\b|\baksiyon gerekli\b|\bhandlung erforderlich\b", subject):
         signals.append("current_request")
         return "ACTION"
+
+    # The news is in a PDF these rules cannot read: never assume what it says.
+    if mail.has_attachments and not received and ATTACHMENT_NEWS.search(text):
+        signals.append("attachment_news")
+        return "REVIEW"
 
     if person:
         # A name in the From line is not a person: HR systems send their
@@ -883,6 +1047,10 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
         if asks or (reply and not received):
             signals.append("human_sender")
             return "RECRUITER"
+        listing = ALERT.search(subject) or ALERT.search(opening)
+        if listing and not asks and not received:
+            signals.append(f"alert:{listing.group(0)[:40]}")
+            return "JOB_ALERT"
         if not (received or ats_platform(mail)):
             # A person wrote about a job and asked nothing the rules can
             # read: an outreach, or a reply in words this vocabulary lacks.
@@ -899,7 +1067,7 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
         signals.append("recruiter_outreach")
         return "RECRUITER"
 
-    status = STATUS.search(text) or STATUS.search(subject)
+    status = STATUS.search(addressed) or STATUS.search(subject)
     if status:
         signals.append(f"status:{status.group(0)[:40]}")
         return "STATUS"
@@ -926,6 +1094,12 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
     if mail.list_unsubscribe and not ats_platform(mail):
         signals.append("bulk_mail")
         return "NEWSLETTER"
+    if THANKS.search(subject + "\n" + opening[:300]) and not INTERVIEW_ANY_LANGUAGE.search(fold(mail.body or "")):
+        # Thanked for something, in a job mail, nothing asked and no word for
+        # a meeting or a test anywhere in it: a receipt in a language the
+        # vocabulary does not cover.
+        signals.append("thanks_only")
+        return "RECEIVED"
     signals.append("unclassified")
     return "REVIEW"
 
@@ -933,8 +1107,10 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
 def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     """Categorise and score one message with no network access."""
     now = now or local_now().replace(tzinfo=None)
+    mail.body = clean_body(mail.body)
+    mail.subject = clean_body(mail.subject)
     subject = fold(mail.subject).replace("_", " ")
-    active_body, requests, _future = evidence(mail.body)
+    active_body, requests, _future = evidence(without_quote(mail.body))
     body = fold(active_body)
     opening = fold(" ".join((mail.body or "").split())[:700])
     text = f"{subject}\n{body}"
@@ -957,6 +1133,16 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     category, signal = linkedin_category(mail)
     if category:
         signals.append(signal)
+        if category == "RECRUITER":
+            # A recruiter's InMail can be the no: "Leider muessen wir Ihnen
+            # mitteilen..." came through hit-reply and read as a person asking.
+            said = fold(active_body)
+            if REJECTION.search(said) or any(
+                REGRET.search(line) and not REGRET_IS_BOILERPLATE.search(line) and _APPLICATION_WORD.search(line)
+                for line in said.split("\n")
+            ):
+                category = "REJECTION"
+                signals.append("inmail_rejection")
         triage.category = category
         return _summarise(triage, mail, now, active_body)
 
@@ -981,7 +1167,9 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     # the ATS engine reads these itself (local_engine/email_code.py). Google's
     # "security alert" and a bank's "password changed" are the same shape and
     # are simply not about a job.
-    credential = automated_credential(mail, subject, text) or account_notice(subject, opening)
+    # A person's opening is theirs to word; only a template's opening states
+    # its purpose, so only the subject can make a person's mail an account one.
+    credential = automated_credential(mail, subject, text) or account_notice(subject, "" if person and not ats else opening)
     if credential and job:
         signals.extend((job, credential))
         triage.category = "ACCOUNT"
@@ -999,7 +1187,10 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
     # 6. What the mail says, first true statement wins.
     # A platform relay in a recruiter's name is still a template: only a
     # person writing from their own mail server keeps their conditionals.
-    actual = _actual(active_body, person=person and not ats)
+    # An address with a person's name keeps its conditionals even with an
+    # unsubscribe header: sourcing tools (jsample@example.com) send real
+    # outreach that way, and "if you're interested, please reply" is its point.
+    actual = _actual(active_body, person=personal_address(mail) and not ats and not board)
     text = subject + "\n" + "\n".join(actual)
     kept = set(actual)
     requests = [r for r in requests if " ".join(fold(r).split()).lstrip("*-#>|. ") in kept]
@@ -1008,12 +1199,78 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
         triage.meeting_link = _first_link(mail, SCHEDULING_HOSTS) or _first_link(mail, MEETING_HOSTS)
     triage.requests = requests
     triage.person = person
+    if SUBJECT_INVITATION.search(subject):
+        signals.append("subject_invitation")
+    if triage.category in _SUSPECT_FROM and personal_address(mail) and not ats and not board and (
+        requests or ASKS.search(text) or INVITE.search(_addressed(text))
+        or re.match(r"(?:re|aw|antw|sv|ynt)\s*:", subject)
+    ) and not any(s.startswith("recruiter") for s in signals):
+        # Filed low, but a named person on their own server seems to ask for
+        # something: exactly where one wrong rule hides a real recruiter.
+        signals.append("suspect")
     # The summary quotes the sentence that decided, never a hypothetical one.
     stated = "\n".join(s for s in active_body.split("\n") if " ".join(fold(s).split()).lstrip("*-#>|. ") in kept)
     return _summarise(triage, mail, now, stated)
 
 
+#: Regret about a file or a form, which the applicant can put right.
+_REGRET_FIXABLE = _rx(
+    r"\b(?:send|upload|submit|resend) (?:\w+ ){0,3}again\b", r"\bresend\b", r"\bcould not (?:open|read)\b", r"\bcannot (?:open|read)\b",
+    r"\bcorrupt", r"\berneut\b.{0,30}\b(?:senden|hochladen|zusenden)", r"\bnoch einmal\b.{0,30}\b(?:senden|zu)\b", r"\bmissing\b",
+    r"\bfehlen\b", r"\bfehlende\b", r"\bincomplete\b", r"\breschedul", r"\bverschieb", r"\bnew (?:date|time|slot)\b",
+)
+
+#: A concrete slot: a weekday with a clock near it. In a reply that is someone
+#: proposing a time, whatever words carry it ("could you arrange Thursday, Nov
+#: 5th at 14:00?") and whichever shared mailbox it comes from.
+SLOT_PROPOSAL = _rx(
+    r"\b(?:monday|tuesday|wednesday|thursday|friday|montag|dienstag|mittwoch|donnerstag|freitag|"
+    r"pazartesi|sali|carsamba|persembe|cuma|maandag|dinsdag|woensdag|donderdag|vrijdag|"
+    r"lundi|mardi|mercredi|jeudi|vendredi)\b.{0,50}\b\d{1,2}[:.]\d{2}\b",
+)
+
+#: A button without which the application is thrown away.
+CONFIRM_APPLICATION = _rx(
+    r"\bcandidate confirmation\b", r"\b(?:click|press)\b.{0,30}\bconfirm application\b",
+)
+
+#: "The current status of your application is attached."
+ATTACHMENT_NEWS = _rx(
+    r"\bim anhang finden\b", r"\bin der anlage finden\b", r"\banbei (?:finden|erhalten)\b",
+    r"\b(?:see|find) (?:the )?attached\b", r"\battached (?:you will find|is|please find)\b", r"\bplease find attached\b",
+    r"\bin (?:the )?attachment\b", r"\bin bijlage\b", r"\bekte (?:bulabilir|yer al)", r"\ben piece jointe\b",
+)
+
+#: The subject itself says invitation or test. The model may not overrule that.
+SUBJECT_INVITATION = _rx(
+    r"\binvit", r"\beinladung\b", r"\bdavet", r"\buitnodiging\b", r"\bconvocation\b", r"\binterview\b", r"\bmulakat\b",
+    r"\bassessment\b", r"\bscreening\b", r"\bnext steps?\b", r"\bresponse required\b", r"\baction required\b", r"\boffer\b",
+    r"\bfehlende unterlagen\b", r"\bmissing documents\b",
+)
+
+#: The low shelves a named person's mail is double-checked on.
+_SUSPECT_FROM = {"RECEIVED", "STATUS", "NEWSLETTER", "JOB_ALERT"}
+
+#: Regret alone is a tone; aimed at one of these it is an answer.
+_APPLICATION_WORD = _rx(
+    r"\bapplication\b", r"\bcandidacy\b", r"\bprofile\b", r"\bposition\b", r"\brole\b", r"\bbewerbung\b", r"\bunterlagen\b",
+    r"\bstelle\b", r"\bprofil\b", r"\bbasvuru", r"\bsollicitatie\b", r"\bkandidatuur\b", r"\bcandidatura\b", r"\bcandidature\b",
+    r"\bwerden wir\b.{0,30}\bnicht\b", r"\bmussen wir\b",
+)
+
 _ACCOUNT_NOTICE = _rx(
+    r"\bthank(?:s| you) for joining\b(?!.{0,40}\b(?:interview|call|meeting|conversation|chat))", r"\bwelcome to (?:humanforce|seek|\w+ talent)\b",
+    r"\bunlock instructions\b", r"\bfinish account registration\b", r"\bset up a user name\b", r"\bsign-in link\b",
+    r"\bsecurity alert\b", r"\bconfirm register\b", r"\bkeep receiving our email\b", r"^privacy policy\b",
+    r"\bconfirmed the data privacy policy\b",
+    r"\bcomplete the setup of your new account\b", r"\bwelcome to viewjobs\b", r"\bhas been blocked\b",
+    r"\bcandidate account home\b", r"\buser account has been\b", r"\bcreated an account\b", r"^your profile with\b",
+    r"\baccount\b.{0,40}\bis almost ready\b", r"\bportal registration\b", r"\bregistration in our applicant portal\b",
+    r"\bverifizierung des kandidatenkontos\b", r"\bbestatige deine identitat\b", r"\bbestatigung der registrierung\b",
+    r"\bbewerbungsprofil wurde\b", r"\bpotvrzeni o registraci\b", r"\bperfil de candidato\b", r"\bpersoonlijke omgeving\b",
+    r"\btoegang tot werken bij\b", r"\bviimeistele hakemus\b", r"\bf(?:ae|\u00e6)rdigg(?:o|\u00f8)r ans(?:o|\u00f8)gningen\b", r"\bbekr(?:ae|\u00e6)ft din e-mail\b",
+    r"\bdogrulama istegi\b", r"\be-?(?:mail|posta) adres\w* dogrula", r"\bkimlik dogrulama", r"\bprofil baglantin\b",
+    r"\bregistered with us\b", r"\bcreated (?:a|your) profile\b", r"\bregistreret dig\b",
     r"\bwelcome to (?:the |our )?(?:\w+ ){0,3}(?:careers?|talent|candidate|job) (?:portal|site|community|network|account|center|centre)",
     r"\bwelcome to \w+ careers\b", r"\b(?:candidate |your )?(?:account|profile) (?:has been |was )?(?:created|registered|activated)",
     r"\bnew account has been created\b", r"\bregistration (?:successful|complete|confirmed)", r"\bthank(?:s| you) for (?:registering|signing up|creating)", r"\baccount (?:at|with|on) .{0,40}(?:was|has been) created", r"\baccount e stato creato",
@@ -1048,6 +1305,37 @@ def account_notice(subject: str, opening: str) -> str:
     return f"account:{match.group(0)[:40]}" if match else ""
 
 
+def own_thread(mail: MailMessage, last_sent: "datetime | None") -> str:
+    """Where this mail stands against the applicant's own last reply in its thread.
+
+    "answered": they already wrote back after it. "live": it came after their
+    reply, so somebody answered them. Gmail only flags the exact message that
+    was replied to; the thread says it for all of them.
+    """
+    if last_sent is None or mail.date is None:
+        return ""
+    try:
+        return "answered" if mail.date.timestamp() <= last_sent.timestamp() else "live"
+    except (OSError, OverflowError, ValueError):
+        return ""
+
+
+def promote_live_thread(triage: Triage) -> None:
+    """A reply in a conversation the applicant joined is never a receipt.
+
+    Whatever template it wears: only a decision closes it. Their own replies
+    are the strongest ground truth in the mailbox -- a recruiter they answered
+    (Seneca, filed as a newsletter) is by definition one they wanted.
+    """
+    triage.signals.append("live_thread")
+    if triage.category in {"REJECTION", "OFFER", "MEETING", "INTERVIEW", "ASSESSMENT", "ACTION", "RECRUITER"}:
+        return
+    triage.category = "RECRUITER"
+    triage.outcome = OUTCOME_BY_CATEGORY["RECRUITER"]
+    triage.score = max(triage.score, BASE_SCORE["RECRUITER"] + 10)
+    triage.action = triage.action or _DEFAULT_ACTION["RECRUITER"]
+
+
 def _who(triage: Triage, mail: MailMessage) -> str:
     return triage.company or mail.from_name or mail.sender_domain
 
@@ -1078,9 +1366,15 @@ def _summarise(triage: Triage, mail: MailMessage, now: datetime, active_body: st
     if "conflicting_invite_rejection" in triage.signals:
         # Not ignorance but a contradiction: a person must read it.
         triage.score = 70
-    elif category == "REVIEW" and any(s.startswith(("ats:", "career_domain:")) for s in triage.signals):
-        # An application platform's mail the rules cannot read is about a
-        # live application; it stays visible. A stranger's does not.
+    elif "attachment_news" in triage.signals:
+        triage.score = 70
+        triage.action = "Eki ac ve oku"
+    elif category == "REVIEW" and (
+        any(s.startswith(("ats:", "career_domain:")) for s in triage.signals)
+        or _REFERS_TO_APPLICATION.search(fold(f"{mail.subject}\n{mail.body}"))
+    ):
+        # A mail about a live application that the rules cannot read stays
+        # visible until something reads it. A stranger's does not.
         triage.score = 55
     who = _who(triage, mail)
     role = f" ({triage.role})" if triage.role else ""
@@ -1120,10 +1414,14 @@ def _finish(triage: Triage, mail: MailMessage, now: datetime) -> Triage:
     signals = triage.signals
     text = fold(f"{mail.subject}\n{mail.body}")
 
-    if category in ("INTERVIEW", "ACTION", "ASSESSMENT") and triage.meeting_at is None and triage.deadline is None:
-        for candidate in find_datetimes(fold(f"{mail.subject}\n{evidence(mail.body)[0]}"), now=now):
+    # A recruiter proposing a slot ("could you arrange Thursday at 14:00") has
+    # the same clock as an invitation.
+    proposes = category == "RECRUITER" and MEETING_WORD.search(text)
+    if (category in ("INTERVIEW", "ACTION", "ASSESSMENT") or proposes) and triage.meeting_at is None and triage.deadline is None:
+        written = mail.date.replace(tzinfo=None) if mail.date is not None else None
+        for candidate in find_datetimes(fold(f"{mail.subject}\n{evidence(without_quote(mail.body))[0]}"), now=now, anchor=written):
             if candidate >= now - timedelta(days=1):
-                if category == "INTERVIEW":
+                if category == "INTERVIEW" or proposes:
                     triage.meeting_at = candidate
                 else:
                     triage.deadline = candidate
@@ -1158,7 +1456,7 @@ def _finish(triage: Triage, mail: MailMessage, now: datetime) -> Triage:
                 signals.append(f"unanswered_days:{waiting}")
                 triage.action = triage.action or f"{waiting} gundur cevapsiz - geri don"
 
-    if triage.meeting_at is not None and category in ("INTERVIEW", "MEETING"):
+    if triage.meeting_at is not None and (category in ("INTERVIEW", "MEETING") or proposes):
         delta = triage.meeting_at.replace(tzinfo=None) - now
         if timedelta(0) <= delta <= timedelta(hours=48):
             triage.score = max(triage.score, 96)
@@ -1169,6 +1467,24 @@ def _finish(triage: Triage, mail: MailMessage, now: datetime) -> Triage:
         if timedelta(0) <= delta <= timedelta(days=3):
             triage.score = max(triage.score, 80)
             signals.append("deadline_close")
+
+    # The ball is theirs once answered, unless a date is still ahead.
+    ahead = any(
+        moment is not None and moment.replace(tzinfo=None) >= now - timedelta(hours=2)
+        for moment in (triage.meeting_at, triage.deadline)
+    )
+    if mail.answered and category in _ATTENTION and not ahead:
+        triage.score = min(triage.score, _ANSWERED_CEILING)
+        signals.append("answered_no_date")
+    # An invitation two months old with no date is a closed door, not a task.
+    if mail.date is not None and category in _ATTENTION and not ahead and not triage.missed:
+        try:
+            age = (now - mail.date.replace(tzinfo=None)).days
+        except (TypeError, ValueError, OverflowError):
+            age = 0
+        if age > _STALE_UNTIL_DAYS:
+            triage.score = min(triage.score, _ANSWERED_CEILING)
+            signals.append(f"stale_days:{age}")
 
     # The 95-100 band means "you are about to miss something", and missing
     # something needs a known time; wanting attention is not having a clock.
@@ -1187,6 +1503,9 @@ def _finish(triage: Triage, mail: MailMessage, now: datetime) -> Triage:
         triage.summary = (mail.snippet or mail.subject)[:180]
     return triage
 
+
+#: Below the report line: kept on its shelf, off the to-do list.
+_ANSWERED_CEILING = 50
 
 #: Reserved band. Only a mail with an actual date -- a meeting, a deadline, or
 #: a meeting already missed -- may score above this.

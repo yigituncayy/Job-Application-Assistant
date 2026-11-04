@@ -30,13 +30,33 @@ def test_live_micro1_recorded_interview_is_not_a_meeting():
     ))).category in ("ASSESSMENT", "INCOMPLETE")
 
 
-def test_ai_cannot_hide_rule_invitation_or_lower_its_priority():
-    result = MailReviewer.merge(Triage(category="INTERVIEW", score=92), {
-        "category": "RECEIVED", "confidence": .99, "importance": 20,
-        "summary": "No action", "action": "",
-    })
-    assert result.category == "INTERVIEW" and result.score >= 92
-    assert "ai_category_refused:RECEIVED" in result.signals
+def test_ai_cannot_hide_a_persons_invitation_or_one_its_subject_names():
+    answer = {"category": "RECEIVED", "confidence": .99, "importance": 20, "summary": "No action", "action": ""}
+    for triage in (
+        Triage(category="INTERVIEW", score=92, person=True),
+        Triage(category="ASSESSMENT", score=86, signals=["subject_invitation"]),
+    ):
+        before = triage.score
+        result = MailReviewer.merge(triage, dict(answer))
+        assert result.category in ("INTERVIEW", "ASSESSMENT") and result.score >= before
+        assert "ai_category_refused:RECEIVED" in result.signals
+
+
+def test_ai_needs_near_certainty_to_clear_a_template_false_alarm():
+    unsure = MailReviewer.merge(Triage(category="INTERVIEW", score=92), {"category": "RECEIVED", "confidence": .85})
+    assert unsure.category == "INTERVIEW" and unsure.score >= 92
+    sure = MailReviewer.merge(Triage(category="INTERVIEW", score=92), {"category": "RECEIVED", "confidence": .98, "importance": 20})
+    assert sure.category == "RECEIVED" and sure.score < 55
+
+
+def test_ai_score_follows_the_category_it_settles_on():
+    result = MailReviewer.merge(Triage(category="REVIEW", score=61), {"category": "ACCOUNT", "confidence": .9, "importance": 80})
+    assert result.category == "ACCOUNT" and result.score < 55
+    result = MailReviewer.merge(Triage(category="RECEIVED", score=15, signals=["suspect"]), {"category": "INTERVIEW", "confidence": .9, "importance": 30})
+    assert result.category == "INTERVIEW" and result.score >= 85
+
+
+def test_ai_keeps_a_meeting_score():
     result = MailReviewer.merge(Triage(category="MEETING", score=100), {
         "category": "MEETING", "confidence": .99, "importance": 60,
     })

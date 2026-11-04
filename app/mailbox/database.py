@@ -196,6 +196,8 @@ class MailDatabase:
             )
             ON CONFLICT(message_id) DO UPDATE SET
                 seen=excluded.seen,
+                from_name=excluded.from_name,
+                from_email=excluded.from_email,
                 category=excluded.category,
                 score=excluded.score,
                 signals=excluded.signals,
@@ -298,6 +300,40 @@ class MailDatabase:
         return {"total": total, "by_category": {row["category"]: row["n"] for row in rows}}
 
 
+#: Below the report line: on its shelf, off the to-do list.
+_OFF_THE_LIST = 50
+#: A to-do with no date stops being one after this long.
+_TODO_DAYS = 21
+
+
+def _standing_score(row: sqlite3.Row) -> int:
+    """The stored score, against today rather than against the day it was read.
+
+    A verdict from rules that no longer exist cannot claim attention (the mail
+    was not seen again: Spam purges itself after 30 days), and an undated
+    request stops being urgent without anybody re-reading it.
+    """
+    score = int(row["score"])
+    if score <= _OFF_THE_LIST or row["missed"]:
+        return score
+    if row["rules_version"] != RULES_VERSION:
+        return _OFF_THE_LIST
+    now = datetime.now(timezone.utc)
+    def _when(value: str) -> datetime | None:
+        try:
+            moment = datetime.fromisoformat(value)
+        except (TypeError, ValueError):
+            return None
+        return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+    ahead = [m for m in (_when(row["meeting_at"]), _when(row["deadline"])) if m is not None]
+    if any(moment >= now - timedelta(hours=2) for moment in ahead):
+        return score
+    sent = _when(row["sent_at"])
+    if ahead or (sent is not None and (now - sent).days > _TODO_DAYS):
+        return _OFF_THE_LIST
+    return score
+
+
 def row_to_item(row: sqlite3.Row) -> TriagedMail:
     """Rebuild a triaged mail from storage, for reports that skip refetching."""
 
@@ -323,7 +359,7 @@ def row_to_item(row: sqlite3.Row) -> TriagedMail:
     )
     triage = Triage(
         category=LEGACY_CATEGORY.get(row["category"], row["category"]),
-        score=row["score"],
+        score=_standing_score(row),
         signals=[part for part in (row["signals"] or "").split(",") if part],
         summary=row["summary"],
         action=row["action"],
