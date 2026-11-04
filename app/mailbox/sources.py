@@ -129,6 +129,9 @@ ATS_DOMAINS = (
     "talentview.io", "wizehiremail.com", "trakstar.com", "breezy-mail.com", "cvwarehouse.com",
     "firefishsoftware.com", "hr-on.com", "talexio.com", "datacruit.com", "traffit-mail.com",
     "recruitmail.com", "talemetryservice.com", "darwinbox.in", "gethired.com", "hrapply.com",
+    "livehire.com", "employmenthero.com", "martianlogic.com", "clearcompany.com", "recruitis.io",
+    "teamdash.com", "onboard.org", "peoplehremails.com", "elevato.net", "talendipank.ee",
+    "cvreceived.com", "gotoitcareer.com", "ppfgrouprecruitment.com", "applygateway.com",
 )
 
 #: Job boards and alert services: they send listings, not decisions.
@@ -171,14 +174,17 @@ def job_board(mail: MailMessage) -> str:
 # --------------------------------------------------------------------------
 
 _MACHINE_LOCAL = re.compile(
-    r"(?:^|[._+-])(?:no-?reply|do-?not-?reply|donotreply|noreply\d*|mailer|bounces?|"
+    r"(?:^|[._+-])(?:no[-_]?reply|do[-_]?not[-_]?reply|donotreply|noreply\d*|mailer|bounces?|"
     r"notifications?|notify|alerts?|jobalerts?|automated|auto|system|postmaster|"
     r"news(?:letter)?|info|hello|hi|welcome|team|support|help|contact|marketing|promo|"
     r"campaigns?|offers?|deals|digest|updates?|billing|store|shop|membership|community|"
     r"events?|webinars?|careers?|jobs?|recruiting|recruitment|talent|hr|ik|"
     r"iletisim|bilgi|duyuru|kampanya|haber|eposta|destek|kariyer|bewerbung|"
     r"candidates?|applications?|applicants?|workflow|sender|messages?|mail|email|"
-    r"account|accounts|security|login|otp|verify|verification)(?:$|[._+0-9-])"
+    r"account|accounts|security|login|otp|verify|verification|admin|enquir(?:y|ies)|"
+    r"mailsystem|replyto|messenger|communications?|connect|employment|people|hrm|personal|"
+    r"karriere|personalabteilung|solliciteren|sollicitatie|werving|emploi|empleo|lavoro)(?:$|[._+0-9-])|"
+    r"humanresources|peopleandculture|talentacquisition|^user-|[0-9a-f]{12,}"
 )
 
 
@@ -195,11 +201,33 @@ def machine_sender(mail: MailMessage) -> bool:
     return bool(_MACHINE_LOCAL.search(local))
 
 
+def _display_tokens(name: str) -> list[str]:
+    return [token for token in _ascii(name).split() if len(token) >= 3]
+
+
+def personal_address(mail: MailMessage) -> bool:
+    """The address belongs to the human named in the From line.
+
+    A name is what separates ``msample`` (Mike Sample) and ``vikki`` (Vikki ...)
+    from ``sprinklr@myworkday.com``, ``myesi@`` or ``tripod@``, which no list
+    of role words can ever finish naming. Without a display name only the
+    first.last shape counts.
+    """
+    local = mail.from_email.partition("@")[0].casefold()
+    if not local or machine_sender(mail):
+        return False
+    squeezed = re.sub(r"[^a-z0-9]", "", _ascii(local))
+    tokens = _display_tokens(mail.from_name or "")
+    if tokens:
+        return any(token in squeezed or squeezed in token for token in tokens)
+    return bool(re.fullmatch(r"[a-z]{2,}[._-][a-z]{2,}(?:[._-][a-z]{2,})?(?:\+.*)?", local))
+
+
 def written_by_person(mail: MailMessage) -> bool:
     """A human address, not on a list, not an application platform's relay."""
     if mail.list_unsubscribe or mail.auto_submitted:
         return False
-    if machine_sender(mail):
+    if not personal_address(mail):
         return False
     domain = mail.sender_domain
     if _suffix(domain, JOB_BOARD_DOMAINS):
@@ -274,6 +302,8 @@ def _addressee(company: str, mail: MailMessage) -> bool:
 
 def _clean_name(text: str) -> str:
     text = " ".join((text or "").split())
+    # "Relatech Spa [via ALLIBO]": the relay is not part of the name.
+    text = re.sub(r"\s*\[[^\]]*\]?\s*$", "", text)
     # "Protex AI: We've Got It!", "SENSORY-MINDS – IT System Administrator"
     text = re.split(r":\s|\s[–|]\s|\s-\s", text, maxsplit=1)[0]
     text = _SUBJECT_TAIL.sub("", text)

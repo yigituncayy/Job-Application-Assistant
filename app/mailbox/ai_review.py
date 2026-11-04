@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import CATEGORY_ORDER, OUTCOME_BY_CATEGORY, MailMessage, Triage
-from .rules import fold
+from .rules import BASE_SCORE, fold
 from .. import obs
 
 try:
@@ -48,6 +48,9 @@ except Exception as _import_error:  # pragma: no cover - degraded install
 
 #: How far the model may move a rule score, in either direction.
 _MAX_LIFT = 30
+
+#: How sure the model must be to take an invitation or a task off the list.
+_DEMOTE_CONFIDENCE = 0.9
 
 #: Consecutive rate-limit refusals before the run stops asking. Groq's free
 #: tier limits per model and per minute, and a mailbox this size will spend a
@@ -106,6 +109,10 @@ Kurallar:
 - Basvurunun alinmasi ise kabul degildir. "Uygunsan iletisime gececegiz" RECEIVED'dir;
   ancak AYNI mesaj somut gorusme, musaitlik veya islem istiyorsa bunu kacirma.
 - "Unfortunately / leider / maalesef" tek basina ret degildir; ozur veya gecikme olabilir.
+- Surecin genel anlatimi ("uygun adaylarla gorusme planlariz", "testin ardindan mulakat")
+  davet degildir; davet bu okuyucuya, simdi, somut bir sey isteyen cumledir.
+- Firma tanitimi / isveren markasi reklami NEWSLETTER'dir; basvuruya atif yapmaz.
+- Veri saklama izni, hesap acma, CV'yi havuzda tutma ACCOUNT'tur, is degildir.
 - Kararsizsan REVIEW sec; belirsiz daveti RECEIVED/REJECTION altinda gizleme.
 - importance 0-100: "bugun bakmazsam bir sey kacirir miyim" sorusunun cevabi.
   Kacirilirsa firsat kaybi olan (mulakat, teklif, sureli islem) 85+, bilgi 15-35,
@@ -138,6 +145,9 @@ def should_review(mail: MailMessage, triage: Triage) -> bool:
     test, a request, a person writing. A parsed calendar invite is already
     exact and never goes.
     """
+    if "suspect" in triage.signals:
+        # Filed low, yet a named person seems to ask for something.
+        return True
     if triage.off_topic or triage.category in SETTLED:
         return False
     if "ics_invite" in triage.signals:
@@ -432,14 +442,23 @@ class MailReviewer:
         except (TypeError, ValueError):
             confidence = 0.0
         triage.ai_confidence = confidence
-        # What the applicant must act on is never demoted by a model: an
-        # invitation the rules found stays one, whatever the model reads.
+        # What the applicant must act on takes a nearly certain model to demote.
+        # Refusing outright looked safe and was not: of 17 refusals in the real
+        # mailbox every one was the model being right (a receipt, a rejection,
+        # an employer-brand ad) and the rules holding a false alarm at 94. A
+        # person's words stay whatever the model reads, and so does a mail whose
+        # own subject names the invitation or the test.
         protected = triage.category in {"MEETING", "INTERVIEW", "OFFER", "ASSESSMENT", "ACTION"}
+        hard_fact = triage.person or "subject_invitation" in triage.signals
         demotion = protected and category in SETTLED
         if category not in CATEGORY_ORDER:
             category = ""
-        if demotion:
+        if demotion and (hard_fact or confidence < _DEMOTE_CONFIDENCE):
             triage.signals.append(f"ai_category_refused:{category}")
+        elif demotion:
+            triage.signals.append(f"ai_demoted:{triage.category}->{category}")
+            triage.category = category
+            protected = False
         elif category and category != triage.category:
             # The rules' own "don't know" yields to any usable answer; a
             # verdict the rules reached yields only to a confident one.
@@ -465,6 +484,14 @@ class MailReviewer:
 
         if protected:
             triage.score = max(original_score, triage.score)
+        # The score follows the category the model settled on: a receipt does
+        # not stay in the attention band on its old number, and a mail promoted
+        # to an invitation does not stay under the line because the lift is bounded.
+        floor_ceiling = BASE_SCORE.get(triage.category, 0)
+        if triage.category in SETTLED:
+            triage.score = min(triage.score, floor_ceiling + 6)
+        elif floor_ceiling and triage.category != "REVIEW":
+            triage.score = max(triage.score, floor_ceiling)
 
         summary = " ".join(str(payload.get("summary") or "").split())
         if summary:
