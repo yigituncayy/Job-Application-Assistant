@@ -1867,6 +1867,13 @@
                   // the answer, not an open menu. Only a real menu is skipped.
                   const menu = el.closest?.('[role="listbox"],[role="menu"]');
                   if (menu && !menu.matches?.(CHOSEN_SEL)) continue;
+                  // ANOTHER REACT-SELECT'S VALUE IS NOT THIS ONE'S. Bending Spoons'
+                  // empty "How did you learn about the job?" and "overall level of
+                  // English" read the "🇹🇷 Turkey" of the country box in the same
+                  // section, counted as answered, and Continue stayed disabled
+                  // on four jobs (2026-11-04..06).
+                  const ownerBox = el.closest?.('[class*="value-container" i],[class*="valueContainer" i],[class*="-control" i]');
+                  if (ownerBox && !ownerBox.contains(node)) continue;
                   const text = clean(el.value || el.innerText || el.textContent || '');
                   if (text && !isPlaceholder(text)) return text;
                 }
