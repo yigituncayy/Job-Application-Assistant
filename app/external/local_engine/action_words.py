@@ -313,7 +313,12 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     # header's "Application FAQs" was pressed as the entry, no form opened,
     # and each job waited 4 minutes for a verification mail.
     "application faqs", "application faq", "faqs", "faq", "frequently asked questions",
-    "application help", "applicant help", "help with your application", "candidate faq", "hogyan jelentkezhetsz", "hogyan jelentkezz",
+    "application help", "applicant help", "help with your application", "candidate faq",
+    # Siemens' footer "US Only: Review Accommodations for Disability" was pressed
+    # as Next on a failed login and left the portal (2026-11-06).
+    "accommodations for disability", "review accommodations", "reasonable accommodation",
+    "reasonable accommodations", "request an accommodation", "accommodation request",
+    "disability accommodation", "hogyan jelentkezhetsz", "hogyan jelentkezz",
     "hogyan jelentkezhetek", "wie bewerbe ich mich", "so bewerben sie sich", "bewerbungsprozess",
     "bewerbungstipps", "comment postuler", "comment candidater", "como aplicar", "cómo aplicar",
     "como postular", "cómo postular", "come candidarsi", "hoe solliciteer", "jak aplikovat",
