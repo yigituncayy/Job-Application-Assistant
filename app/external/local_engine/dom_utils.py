@@ -56,7 +56,12 @@ def find_clickable(
     max_y: float | None = None,
     prefer_bottom: bool = False,
     skip_navigation: bool = False,
-    selector: str = "button, a[href], input[type=submit], input[type=button], [role=button]",
+    # An href-less <a class="...-button primary-btn"> is a script-wired button:
+    # bp's Review step ends in <a class="form-submit-button ... primary-btn">
+    # Submit application</a>, invisible to this search -- three finished
+    # applications stopped as "no Submit button" (2026-11-04..06).
+    selector: str = ("button, a[href], input[type=submit], input[type=button], [role=button], "
+                     'a[class*="btn" i], a[class*="button" i]'),
 ) -> Locator | None:
     """Find a visible enabled clickable using text/aria/title/value separately.
 

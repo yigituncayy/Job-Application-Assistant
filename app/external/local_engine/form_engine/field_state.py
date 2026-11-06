@@ -364,6 +364,16 @@ class FieldStateMixin(FormEngineConstants):
                       || ''
                     );
                     if(!value) value=committedChip(node);
+                    // multiselect-react-dropdown keeps its choice as a chip beside
+                    // the (disabled, empty) search box: read as "", the commit of
+                    // Broadway's residency "No" was retried into the GDPR box.
+                    {
+                      const rm=node.closest?.('.multiSelectContainer,.multiselect-container');
+                      if(rm && !clean(value)){
+                        const chips=[...rm.querySelectorAll('.chip')].map(c=>clean(c.innerText||c.textContent||'')).filter(Boolean);
+                        if(chips.length) value=chips.join('||');
+                      }
+                    }
                     // A FLAG IS THE DIAL PICKER'S ANSWER. vue-tel-input (Proximus)
                     // shows only <span class="vti__flag tr"> and a "▼": the value
                     // read "▼", Türkiye was rewritten seven times (2026-11-05).
@@ -488,6 +498,11 @@ class FieldStateMixin(FormEngineConstants):
                   const selectedValues=[];
                   const push=v=>{v=clean(v);if(v&&!selectedValues.includes(v))selectedValues.push(v);};
                   if(groupText) groupText.split('||').forEach(push);
+                  // multiselect-react-dropdown: its chips ARE the selection.
+                  {
+                    const rm=node.closest?.('.multiSelectContainer,.multiselect-container');
+                    if(rm) [...rm.querySelectorAll('.chip')].forEach(c=>push(c.innerText||c.textContent||''));
+                  }
                   // V106 GROUP ANCHOR.
                   //
                   // A radio/choice/checkbox group keys its CONTAINER with
@@ -709,6 +724,15 @@ class FieldStateMixin(FormEngineConstants):
                       `label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`
                     )?.innerText : '',
                     node.closest?.('label')?.innerText,
+                    // The one label of a one-control group (extract_fields says
+                    // the same): Broadway's two dropdowns share id="search_input"
+                    // and their labels point elsewhere, so the guard "relocated"
+                    // the residency answer into the GDPR box (2026-11-06).
+                    (n=>{for(let up=n.parentElement,d=0;up&&d<4;up=up.parentElement,d+=1){
+                      if([...up.querySelectorAll('input:not([type="hidden"]),select,textarea')].some(x=>x!==n)) break;
+                      const l=[...up.querySelectorAll('label')].find(x=>!x.contains(n));
+                      if(l) return clean(l.innerText||'').slice(0,300);
+                    }return '';})(node),
                     node.getAttribute?.('placeholder'),
                     node.getAttribute?.('name'),
                     node.getAttribute?.('data-automation-id'),

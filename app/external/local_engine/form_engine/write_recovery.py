@@ -716,6 +716,16 @@ class WriteRecoveryMixin(FormEngineConstants):
             exact = [item for item in refreshed if item.dom_id == field.dom_id]
             if len(exact) == 1:
                 match = exact[0]
+        # TWIN WIDGETS ARE TOLD APART BY THEIR QUESTION. Broadway Gaming's two
+        # dropdowns share id="search_input" and name; the fingerprint match
+        # took the GDPR box for "Are you a current resident in Romania?" and
+        # the residency "No" was written into the consent (2026-11-06).
+        if match is not None and normalize_text(str(match.label or "")) != normalize_text(str(field.label or "")):
+            same = [item for item in refreshed
+                    if item.kind == field.kind
+                    and normalize_text(str(item.label or "")) == normalize_text(str(field.label or ""))]
+            if len(same) == 1:
+                match = same[0]
         if match is None:
             return None
         # THE SAME QUESTION HAS THE SAME SHAPE. Maersk's Workday re-rendered
