@@ -751,7 +751,15 @@ class FieldRescueMixin(FormEngineConstants):
                       el.getAttribute('data-automation-id')
                     ].filter(Boolean).join(' '));
                     let semantic='';
-                    if(/\blinkedin\b/.test(hint)
+                    // THE BOX'S OWN NAME BEATS ITS NEIGHBOUR'S. cezanneHR's
+                    // <input id="location" placeholder="Location"> sits under
+                    // "LinkedIn profile"; the nearby text made it the LinkedIn
+                    // box and the URL went into Location -- "No results found",
+                    // three applications looped (2026-11-05/06).
+                    const ownHint=norm([el.name, el.id, ac, el.getAttribute('aria-label'), placeholder].filter(Boolean).join(' '));
+                    const ownOther=!/\blinkedin\b/.test(ownHint)
+                      && /\b(location|city|town|address|street|postal|zip|country|state|province|region|phone|mobile|tel|email|e mail|first name|last name|surname|salary|notice)\b/.test(ownHint);
+                    if(/\blinkedin\b/.test(hint) && !ownOther
                        && /(url|profile|profil|link|linkedin)/.test(hint)) semantic='linkedin_url';
                     else if(ac==='postal-code'
                        || /\b(postal code|postcode|post code|zip code|zip|plz|postleitzahl|kod pocztowy)\b/.test(hint)) semantic='postal_code';
