@@ -773,7 +773,10 @@
                 // HR4 (CanadaOne) does not mark its box readonly but gives it
                 // data-value like its .opt[data-value] rows: the same select.
                 // Read as text it took "Istanbul", the form refused to post.
-                if (node?.tagName !== 'INPUT' || !(node.readOnly || node.hasAttribute('data-value'))) return [];
+                // multiselect-react-dropdown (cezanneHR, Broadway Gaming): a DISABLED
+                // search box over <ul class="optionContainer"><li class="option">.
+                const reactMulti = node?.tagName === 'INPUT' && !!node.closest?.('.multiSelectContainer,.multiselect-container');
+                if (node?.tagName !== 'INPUT' || !(node.readOnly || node.hasAttribute('data-value') || reactMulti)) return [];
                 let root = node.parentElement;
                 for (let depth = 0; root && depth < 5; depth += 1, root = root.parentElement) {
                   // The widget's own filter box is part of the list, not a
@@ -783,7 +786,7 @@
                     + '[role="combobox"], [role="radio"], [role="checkbox"]'
                   )].filter(el => el !== node && visible(el));
                   if (others.length) return [];
-                  const rows = [...root.querySelectorAll('[data-value]')].filter(row =>
+                  const rows = [...root.querySelectorAll(reactMulti ? '.optionContainer li' : '[data-value]')].filter(row =>
                     !row.contains(node) && !row.matches('input,select,textarea') && rowText(row));
                   if (rows.length >= 2) return rows;
                 }
@@ -905,7 +908,10 @@
                       .filter(el => el !== node && rawVisible(el));
                     if (others.length) break;
                     const lab = [...up.querySelectorAll('label')].find(l => !l.contains(node));
-                    const said = lab ? usableLabelText(labelOwnText(lab)) : '';
+                    // It IS this control's own label, however long: Broadway's
+                    // 330-character GDPR question read as "Select a value" and
+                    // its required tick went "No" (2026-11-06).
+                    const said = lab ? usableLabelText(labelOwnText(lab), true) : '';
                     if (said) return said;
                   }
                 }
@@ -2797,7 +2803,8 @@
                 // A disabled dependent control is not an unanswered question.
                 // It may become active after its parent is selected; the strict
                 // re-observation loop will then discover it in the right order.
-                if (node.disabled || node.getAttribute('aria-disabled') === 'true') continue;
+                if ((node.disabled || node.getAttribute('aria-disabled') === 'true')
+                    && !(node.closest?.('.multiSelectContainer,.multiselect-container') && listRowsFor(node).length)) continue;
                 const type = norm(node.getAttribute('type'));
                 // Hidden inputs inside an OPEN dropzone are upload controls.
                 // Inputs inside an unopened method/panel are not active yet.

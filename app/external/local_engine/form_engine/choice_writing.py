@@ -744,6 +744,34 @@ class ChoiceWriterMixin(FormEngineConstants):
         # row again adds a duplicate chip (Sanofi skills, six copies).
         if self._chip_input_holds(field, answer):
             return
+        # multiselect-react-dropdown (cezanneHR, Broadway Gaming): the search
+        # box is DISABLED, the wrapper opens <ul class="optionContainer"> and
+        # the chosen row becomes a <span class="chip">. Playwright cannot click
+        # a disabled input, so the widget is driven through its wrapper.
+        try:
+            react_multi = bool(target.evaluate(
+                "el => !!el.closest('.multiSelectContainer,.multiselect-container') && !!el.disabled"))
+        except Exception:  # noqa: BLE001
+            react_multi = False
+        if react_multi and "||" not in str(answer):
+            box = target.locator("xpath=ancestor::*[contains(@class,'multiSelectContainer') or contains(@class,'multiselect-container')][1]")
+            try:
+                box.locator(".searchWrapper,.search-wrapper").first.click(timeout=3_000)
+                self.page.wait_for_timeout(400)
+                rows = box.locator(".optionContainer li")
+                wanted = normalize_text(str(answer))
+                for i in range(min(rows.count(), 200)):
+                    row = rows.nth(i)
+                    if normalize_text(row.inner_text(timeout=500) or "") == wanted:
+                        row.click(timeout=3_000)
+                        self.page.wait_for_timeout(500)
+                        chip = box.locator(".chip").first
+                        if chip.count() and normalize_text(chip.inner_text(timeout=500) or "") == wanted:
+                            return
+                        break
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_fill_combobox.react_multi")
+            raise RuntimeError(f"multiselect-react-dropdown seçmedi: {answer}")
         # A WORKDAY PROMPT TAKES A CHIP, NOT TEXT. McKesson's Voluntary
         # Disclosures "Race/Ethnicity" (data-uxi-widget-type=selectinput):
         # "White" was typed, no row was committed, the box emptied and the
