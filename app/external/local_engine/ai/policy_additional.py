@@ -336,7 +336,7 @@ def resolve(
                 # category far more often than under "Job Board". Henkel's
                 # Job Board list had no LinkedIn and the model ticked
                 # "Stepstone DE" -- a source the applicant never used.
-                choice = _row_named(options, (
+                generic = (
                     "Social Network", "Social Media", "Online / Social Media",
                     # Sanofi lists none by name, only "Social Network > Other
                     # Social Media Tool".
@@ -344,7 +344,21 @@ def resolve(
                     "Job Board", "Job board / careers site", "Online Job Board",
                     "Job board advert", "Job posting", "Online job posting",
                     "Online advert", "Internet job board", "Jobbörse", "Online-Stellenbörse",
-                ))
+                )
+                # A NAMED BOARD IS NOT "A JOB BOARD". Nutanix had no LinkedIn row;
+                # "Girls in Tech Job Board" matched "Job Board" and was sent
+                # (2026-11-06). Rows equal to a generic phrase first, then the
+                # list's own web/other rows; a fuzzy match only after those.
+                wanted = {normalize_text(p) for p in generic}
+                choice = next((o for o in options if normalize_text(o) in wanted), None)
+                if not choice:
+                    web = re.compile(r"^(?:web search|internet(?: search)?|online(?: search)?|search engine|google|"
+                                     r"company (?:web ?site|career(?:s)? (?:site|page))|career(?:s)? (?:site|page|website)|website)\b")
+                    choice = next((o for o in options if web.search(normalize_text(o))), None)
+                if not choice:
+                    choice = next((o for o in options if re.match(r"^other\b", normalize_text(o))), None)
+                if not choice:
+                    choice = _row_named(options, generic)
             if not choice:
                 return None
         else:

@@ -154,6 +154,12 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     if re.search(r"(^|\b)(city|town|concelho|municipality|municipio|município|localidade|comune|gemeinde)(\b|$)", own) \
             or own in {"ort", "wohnort", "stadt", "ortschaft"}:
         return "PROFILE_CITY"
+    # "Country/region" ("Kraj/region", Allegro) names the country: as a state
+    # its 100-country list got Australia (2026-11-06).
+    if re.search(r"(^|\b)(country|countries|kraj|land|pais|pays|paese|ulke|maa|valsts|salis|orszag|krajina|zeme|tara|drzava)(\b|$)", own):
+        if re.fullmatch(r"(country|kraj|land|pais|pays|paese|ulke|maa|valsts|salis|orszag|krajina|zeme|tara|drzava)\s*(?:/|or|and)?\s*(?:region|state|territory)?", own.strip()):
+            return "RESIDENCE_COUNTRY"
+        return ""
     if re.search(r"(^|\b)(state|province|region)(\b|$)", own) or own in {"bundesland", "kanton"}:
         return "PROFILE_STATE"
     # "Home Street" (Doxis) took the city: a street box is the street.

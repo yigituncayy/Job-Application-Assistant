@@ -588,6 +588,32 @@ def neutral_demographic_option(options: list[str]) -> str | None:
 
 
 def not_applicable_option(options: list[str]) -> str | None:
+    """The list's own "not applicable / outside" row, or None.
+
+    The row must CONTAIN one of the phrases: a fuzzy match turned "Outside
+    Australia" into "Australia" on Allegro's 100-country list and the
+    applicant's region went out as Australia (2026-11-06).
+    """
+    row = _not_applicable_fuzzy(options)
+    if row is None:
+        return None
+    shown = normalize_text(str(row))
+    if any(normalize_text(p) and normalize_text(p) in shown for p in _NOT_APPLICABLE_PHRASES)             or re.match(r"\s*no (?:state|province|region|county)", str(row), re.I):
+        return row
+    return None
+
+
+_NOT_APPLICABLE_PHRASES = (
+    "Not applicable", "N/A", "Doesn't apply", "Does not apply",
+    "Not relevant", "None", "No aplica", "Nicht zutreffend",
+    "Niet van toepassing", "Non applicable", "Nie dotyczy",
+    "No state specified", "No state", "No province specified", "No province",
+    "No region specified", "Not specified", "Outside US", "Outside the US",
+    "Other - Overseas", "Overseas", "Outside Australia", "International",
+)
+
+
+def _not_applicable_fuzzy(options: list[str]) -> str | None:
     return _match_any(options, (
         "Not applicable", "N/A", "Doesn't apply", "Does not apply",
         "Not relevant", "None", "No aplica", "Nicht zutreffend",
@@ -1115,7 +1141,7 @@ def _option_degree_level(option: str) -> int | None:
         if level is None:
             # Ignore pure qualifiers that decorate a real token: "(FH)",
             # "(TU)", "hons". Anything else makes the option unreadable.
-            if token in {"fh", "tu", "hons", "honours", "univ", "at", "de", "degree", "s"}:
+            if token in {"fh", "tu", "hons", "honours", "univ", "at", "de", "degree", "s", "ex", "eg", "or", "and", "e", "g"}:
                 continue
             # "Bachelor of Science": the field decorates the level. Unread,
             # Google's whole list was unreadable but "Associate Degree", and
@@ -1212,6 +1238,11 @@ def degree_option(
         score = fit(value)
         if level > best_level or (level == best_level and score > best_fit):
             best, best_level, best_fit = value, level, score
+    # NEVER BELOW THE RECORD EITHER. McKesson's "Bachelors (ex. Bachelors of
+    # Arts or Science)" was unreadable, "High School" was the only row read,
+    # and a B.Sc. holder was sent as a high-school graduate (2026-11-05).
+    if best_level < held:
+        return ""
     return best
 
 

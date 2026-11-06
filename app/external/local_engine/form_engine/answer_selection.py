@@ -921,6 +921,10 @@ def misplaced_bare_answer(label: str, kind: str, options: list | None, answer: s
     # only follows a Yes, so a plain No answers it.
     if polarity_no(answer) and re.search(r"(?i)^\W*(?:are|do|does|did|have|has|had|is|was|were|will|would|can|could)\b.*\bif (?:so|yes)\b", label):
         return False
+    # AN EITHER-OR HAS NO YES. VOIS: "Are you eligible to work in Romania, or
+    # would you need a work permit?" got "Yes" in a text box (2026-11-05).
+    if re.search(r"(?i),?\s+or\s+(?:would|will|do|does|are|is|have|has|can|could|should|must)\s+(?:you|it|we|they)\b", label):
+        return True
     return bool(
         not re.search(r"\?\s*\*?\s*$|^\s*\*?\s*(?:are|do|does|did|have|has|had|is|was|were|will|would|can|could|should|may|must)\b"
                       r"|\b(?:willing|able|available|eligible|authori[sz]ed|consent|agree|require|need)\b", label, re.I)
@@ -1140,7 +1144,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             local = ""
         # "...compensation expectation? Please also specify your currency" asks
         # the amount too: NBCUniversal's box got a bare "EUR".
-        if local and not re.search(r"(?i)\b(?:expectation|expected|desired|requirement|how much)\b", str(field.label or "")):
+        # Körber: "What are your salary expectations? (Gross/year including
+        # currency)" -- the plural slipped past and "EUR" alone went out
+        # (2026-11-06). A free-text box that names the pay asks the amount.
+        asks_amount = re.search(r"(?i)\b(?:expectation\w*|expected|desired|requirement\w*|how much|wish\w*)\b", str(field.label or "")) \
+            or (not field.options and re.search(
+                r"(?i)\b(?:salary|salaries|compensation|pay|wage|gehalt\w*|remuneration|income|ctc)\b", str(field.label or "")))
+        if local and not asks_amount:
             row = local
             if field.options:
                 row = next((str(o) for o in field.options

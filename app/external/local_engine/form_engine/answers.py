@@ -224,6 +224,25 @@ class AnswerSelectionMixin(FormEngineConstants):
             shown = normalize_text(str(field.value or ""))
             if wanted and shown and wanted.split(",")[0].strip() not in shown:
                 return True
+        # AN IDENTITY FACT IN A QUESTION'S BOX IS NOT ITS ANSWER. EOS (Greenhouse):
+        # "Do you require any reasonable adjustments ...? If so, please state
+        # below." held "Istanbul" -- the City autocomplete's text landed in it
+        # -- read as answered and was sent (2026-11-06).
+        if field.kind in {"text", "textarea", ""} and str(field.value or "").strip() \
+                and not self._semantic_profile_kind(field):
+            personal = dict((getattr(self, "profile_data", None) or {}).get("personal") or {})
+            facts = {normalize_text(str(personal.get(k) or "")) for k in (
+                "city", "district", "street_address", "street_name", "first_name", "last_name",
+                "full_name", "email", "phone", "postal_code", "country")} - {""}
+            label_n = normalize_text(str(field.label or ""))
+            shown = normalize_text(str(field.value or ""))
+            if shown in facts and ("?" in str(field.label or "") or len(label_n.split()) >= 5) \
+                    and shown not in label_n and not re.search(
+                        r"\b(city|town|location|located|live|living|reside|address|based|where|name|e ?mail|phone|"
+                        r"contact|country|postal|zip|district|stadt|ort|wohnort|sehir|ilce)\b",
+                        label_n):
+                print(f"      [PREFILL] kimlik bilgisi soru kutusunda: {str(field.label or '')[:60]} = {field.value!r}")
+                return True
         # A NUMBER THAT REPEATS ITS DIAL CODE IS WRONG. Rippling's CV parser
         # wrote "905301234566" beside a picker already showing "+90 TR"
         # (+90 90 537...); read as answered, it would have been sent.
@@ -1330,7 +1349,12 @@ class AnswerSelectionMixin(FormEngineConstants):
         # "Immigration status in selected country/region" (Amazon) is a status.
         if re.search(r"(^|\b)(state|province|region)(\b|$)", label) and not re.search(
             r"\b(please state|state (your|the|whether|if|which|why|how|any|what|in|on|a))\b", label
-        ) and not re.search(r"\b(status|immigration|visa|permit|authori[sz]\w*|sponsor\w*|citizenship)\b", label):
+        ) and not re.search(r"\b(status|immigration|visa|permit|authori[sz]\w*|sponsor\w*|citizenship)\b", label) \
+                and not re.search(
+                    # "Kraj/region" is Polish for Country/region (Allegro): read
+                    # as a state, its 100-country list got Australia (2026-11-06).
+                    r"\b(country|countries|kraj|land|pais|pays|paese|ulke|maa|valsts|salis|orszag|krajina|zeme|"
+                    r"tara|drzava|nation|landes)\b", label):
             return "state"
         # Address Line 2 is not a contact-phone fallback. Broad wrappers on
         # SuccessFactors can contain Cell Phone above Address Line 2; treating

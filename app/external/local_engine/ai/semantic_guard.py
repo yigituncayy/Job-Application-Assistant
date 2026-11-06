@@ -57,6 +57,14 @@ def semantic_compatible(intent: str, answer: str, options: list[str] | None = No
     # for a protected identity field, legal/policy values cannot cross into it.
     if intent == "PROFILE_EMAIL":
         return bool(re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value))
+    # A LANGUAGE ROW NAMES A LANGUAGE HE SPEAKS. Dell's 400-row list: a model
+    # chose "Creoles and pidgins, English based" (2026-11-05). The row must
+    # open with English, Turkish or German in some language's spelling.
+    if intent == "LANGUAGE_NAME" and norm and not re.match(
+            r"(english|engels|englisch|anglais|ingles|inglese|angielski|engelsk|englanti|anglicky|angol|"
+            r"turkish|turks|turkisch|turc|turco|turecki|turkce|tyrkisk|turkki|turecky|torok|"
+            r"german|duits|deutsch|allemand|tedesco|aleman|alemao|niemiecki|tysk|saksa|nemecky|nemet)\b", norm):
+        return False
     if intent == "PROFILE_PHONE":
         return len(re.sub(r"\D+", "", value)) >= 9 and not bool(re.search(r"[A-Za-z]", value))
     if intent == "PROFILE_LINKEDIN_URL":
