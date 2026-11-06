@@ -359,6 +359,12 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             if moved or emptied or _new_questions(adapter, questions_before):
                 break
         fresh = _new_questions(adapter, questions_before)
+        # A PROCESSING OVERLAY OR A SERVER ERROR IS NOT THE NEXT STEP. Proximus
+        # answered Submit with "Loading... Please wait while we process your
+        # request" and "Error Could not insert the application OK"; both read
+        # as new questions and Submit was pressed again (2026-11-06).
+        fresh = [q for q in (fresh or []) if not re.search(
+            r"(?i)\b(?:loading|please wait|processing|being processed|could not|cannot be|an error|error occurred)\b", str(q))]
         if fresh and not adapter.success_evidence(before=submit_before, submitted=True).confirmed:
             # The application has not left: the next step is on screen.
             run.submitted_once = adapter._submission_attempted = False
