@@ -429,6 +429,9 @@ class FieldStateMixin(FormEngineConstants):
                         ) || [];
                         for(const candidate of candidates){
                           if(candidate.closest?.('[role="listbox"],[role="menu"]')) continue;
+                          // A neighbouring react-select's value (Bending Spoons).
+                          const ownerBox=candidate.closest?.('[class*="value-container" i],[class*="valueContainer" i],[class*="-control" i]');
+                          if(ownerBox && !ownerBox.contains(node)) continue;
                           const text=clean(candidate.value||candidate.innerText||candidate.textContent||'');
                           if(text){ value=text; break; }
                         }
