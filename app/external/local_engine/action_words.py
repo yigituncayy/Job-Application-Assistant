@@ -308,7 +308,12 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     # "How to apply" was pressed instead of "Apply now", Lufthansa Systems'
     # "Hogyan jelentkezhetsz?" instead of "JELENTKEZEM"; both looped.
     "how to apply", "how do i apply", "how can i apply", "how to submit",
-    "application tips", "hogyan jelentkezhetsz", "hogyan jelentkezz",
+    "application tips",
+    # iCIMS (NSC Global x5, GitHub, Orange, RoviSys, 2026-11-04..06): the
+    # header's "Application FAQs" was pressed as the entry, no form opened,
+    # and each job waited 4 minutes for a verification mail.
+    "application faqs", "application faq", "faqs", "faq", "frequently asked questions",
+    "application help", "applicant help", "help with your application", "candidate faq", "hogyan jelentkezhetsz", "hogyan jelentkezz",
     "hogyan jelentkezhetek", "wie bewerbe ich mich", "so bewerben sie sich", "bewerbungsprozess",
     "bewerbungstipps", "comment postuler", "comment candidater", "como aplicar", "cómo aplicar",
     "como postular", "cómo postular", "come candidarsi", "hoe solliciteer", "jak aplikovat",
