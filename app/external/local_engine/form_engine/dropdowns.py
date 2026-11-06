@@ -919,6 +919,15 @@ class DropdownMixin(FormEngineConstants):
                 choice = find_option(alias, visible, threshold=0.68)
                 if choice is not None:
                     break
+        if choice is None and not getattr(self, "_strict_record_write", False):
+            # "Milan (Italy)" is the row "On-site (Milan)": the place the answer
+            # names before its bracket, as a whole word in exactly one row.
+            # Bending Spoons' work-location list fell to "On-site (London)".
+            head = normalize_text(re.split(r"[(,]", str(answer or ""))[0])
+            if len(head) >= 4:
+                named = [row for row in visible if re.search(rf"\b{re.escape(head)}\b", normalize_text(row))]
+                if len(named) == 1:
+                    choice = named[0]
         if choice is not None and getattr(self, "_strict_record_write", False) and _says_less(answer, choice) and all(_says_less(a, choice) for a in aliases if a):
             choice = None
         if choice is None:
