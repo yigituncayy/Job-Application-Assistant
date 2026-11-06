@@ -650,9 +650,16 @@ class AccountFlowManager:
     def _fill_first(self, selectors: tuple[str, ...], value: str) -> bool:
         if not value:
             return False
-        for selector in selectors:
+        # THE BOX CAN LIVE IN THE CAREER SITE'S FRAME. iCIMS draws its sign-in
+        # "Enter Your Information / Home Email / Next" inside
+        # icims_content_iframe; the page-only search found no box and eight
+        # jobs looped on the e-mail step (2026-11-06). find_clickable already
+        # looks into the same frames for the button.
+        from .probe.vendor_frames import app_frames
+        scopes = [self.page] + [f for f in app_frames(self.page) if f is not self.page.main_frame]
+        for scope, selector in ((s, sel) for sel in selectors for s in scopes):
             try:
-                matches = self.page.locator(selector)
+                matches = scope.locator(selector)
                 count = min(matches.count(), 8)
             except Exception:
                 continue
