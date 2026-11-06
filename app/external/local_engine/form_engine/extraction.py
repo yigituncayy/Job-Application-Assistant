@@ -1557,6 +1557,15 @@ class FieldExtractionMixin(FormEngineConstants):
                 ):
                     if value == "Country" and any(x in base for x in ("phone", "dial", "calling", "prefix")):
                         continue
+                    # A LOCATION BOX UNDER "LinkedIn profile" IS STILL THE
+                    # LOCATION. cezanneHR's <input id="location"> (label
+                    # for="name", so no label) took "linkedin" from the box
+                    # above, was renamed "LinkedIn URL" and got the URL; its
+                    # place search said "No results found" (x3, 2026-11-06).
+                    if value in {"LinkedIn URL", "Website / Portfolio"} and re.search(
+                            r"\b(location|city|town|address|wohnort|standort|ville|ciudad|localit\w*)\b",
+                            f"{raw_n} {normalize_text(context or '')[:60]}"):
+                        continue
                     # A LIST IS NOT A TYPED IDENTITY. UniCredit's "Preferred
                     # language of your communication-emails" <select> (English
                     # / Romanian) became "Email" and stopped the registration.

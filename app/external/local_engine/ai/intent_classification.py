@@ -868,6 +868,11 @@ def _classify_intent(
         "section 503", "name and date", "name date",
     )):
         return "SIGNATURE_DATE"
+    # THE DAY THE APPLICATION ARRIVES IS TODAY. cezanneHR (RBK) asks a required
+    # "Date Received *" picker; nothing answered it and three jobs stopped.
+    if own in {"date received", "application date", "date of application", "today s date", "todays date",
+               "current date", "date applied", "submission date", "date of submission"}:
+        return "SIGNATURE_DATE"
 
     if _contains_any(text, (
         "disability", "disabled", "medical condition", "health condition", "health information",
