@@ -91,6 +91,17 @@ def resolve(
         and read_legal_claim(question) is None
     ):
         if not options:
+            # A list not yet read: the job's own country, which the writer then
+            # finds in it ("Turin, Piedmont, Italy" -> "Italy").
+            loc = job.get("location", "") if isinstance(job, dict) else getattr(job, "location", "")
+            country = str(loc or "").split(",")[-1].split("(")[0].strip()
+            if country and re.search(r"\b(?:based|country)\b", normalize_text(question)):
+                return {
+                    "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
+                    "action": "select_option", "value": country,
+                    "confidence": 0.9, "grounding_keys": ["job.location", "willing_to_relocate"],
+                    "short_reason": "where he plans to be based: the job's country (relocating)",
+                }
             return None
         # "All Locations: Yes / No" (Oracle work preferences) asks whether any
         # site will do; listing both rows ticked "No".
@@ -157,6 +168,18 @@ def resolve(
                     "action": "select_option", "value": at_job[0],
                     "confidence": 0.98, "grounding_keys": ["job.location"],
                     "short_reason": "single-choice location; the job's own site",
+                }
+        # ...then the job's own COUNTRY: "Turin, Piedmont, Italy" answers
+        # "In which country do you plan to be based?" with "🇮🇹 Italy".
+        job_country = normalize_text(str(job_location or "").split(",")[-1]).split("(")[0].strip()
+        if job_country:
+            in_country = [o for o in real if re.search(rf"\b{re.escape(job_country)}\b", normalize_text(o))]
+            if in_country:
+                return {
+                    "status": "planned", "intent": "JOB_LOCATION_PREFERENCE",
+                    "action": "select_option", "value": in_country[0],
+                    "confidence": 0.97, "grounding_keys": ["job.location", "willing_to_relocate"],
+                    "short_reason": "single-choice location; the job's own country (relocating)",
                 }
         options = real
         city = normalize_text(str(_fact(facts, applicant, "city") or ""))

@@ -730,6 +730,12 @@ def _is_job_location_preference(question: str) -> bool:
         "lokalizacja", "lokalizacje", "miejsce pracy", "pracoviste",
         "pracoviska", "helyszin", "munkavegzes helye", "locatie de munca",
         "locatii", "τοποθεσια", "τοποθεσιες", "място", "местоположение",
+        # Bending Spoons: "In which country do you plan to be based?" / "Where
+        # do you plan to work most of the time?" list only the job's countries
+        # (Italy, UK, Spain, Poland); a model answered "Turkey" and the
+        # write failed on four jobs (2026-11-04..06).
+        "plan to be based", "planning to be based",
+        "where will you be based", "where would you be based", "country will you work from",
     ))
 
 

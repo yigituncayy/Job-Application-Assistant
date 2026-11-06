@@ -325,6 +325,18 @@ class AutocompleteMixin(FormEngineConstants):
             obs.swallowed(_obs_exc, "_ensure_popup_open")
             return False
         self.page.wait_for_timeout(220)
+        if self._popup_expanded_state(target) == "true":
+            return True
+        # A FOCUSED REACT-SELECT IGNORES THE CLICK; ARROWDOWN OPENS IT.
+        # Bending Spoons' "overall level of English": the click left the menu
+        # shut, no row was ever visible, four jobs stopped (2026-11-06).
+        try:
+            target.focus(timeout=800)
+            target.press("ArrowDown")
+            self.page.wait_for_timeout(250)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_ensure_popup_open.arrow")
+            return False
         return self._popup_expanded_state(target) == "true"
 
     def _restore_search_text(self, target: Locator, term: str) -> None:

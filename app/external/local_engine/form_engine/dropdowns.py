@@ -892,6 +892,22 @@ class DropdownMixin(FormEngineConstants):
         aliases: list[str],
     ) -> bool:
         visible = self._visible_dropdown_option_texts(target)
+        # A list shut by the preparation click (a focused react-select closes
+        # on click) is opened again before deciding there is nothing to pick:
+        # Bending Spoons' English level saw no rows and stopped four jobs.
+        if not visible and target is not None and self._ensure_popup_open(target):
+            visible = self._visible_dropdown_option_texts(target)
+        if not visible and target is not None:
+            # The toggle click shut a list that was open, and the control still
+            # says expanded: the keyboard opens a react-select either way.
+            try:
+                if str(target.get_attribute("role") or "") == "combobox":
+                    target.focus(timeout=800)
+                    target.press("ArrowDown")
+                    self.page.wait_for_timeout(300)
+                    visible = self._visible_dropdown_option_texts(target)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_click_visible_dropdown_choice.arrow")
         if not visible:
             return False
         if self._open_group_holding(answer):
