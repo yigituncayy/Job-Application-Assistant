@@ -336,6 +336,13 @@ def _classify_intent(
     own = _text(label)
     text = _text(label, context)
 
+    # "In which country do you plan to be based?" asks it before its list is
+    # read (Bending Spoons); unclassified, the model answered "Türkiye" and no
+    # row (Italy / UK / Spain / Poland) matched.
+    if re.search(r"\b(?:plan(?:ning)? to be based|where (?:will|would) you be based|"
+                 r"country will you work from)\b", own):
+        return "JOB_LOCATION_PREFERENCE"
+
     # A YEARS QUESTION IS A YEARS QUESTION, whatever it is about: Nscale's "How
     # many years experience do you have in onsite fiber deployment?" read
     # "onsite" as WORK_MODE and "Yes" was sent (2026-11-03).
