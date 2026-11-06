@@ -85,7 +85,25 @@ def classify_intent(
         r"(?i)hybrid|remote|on.?site|office|home|in person|presence|presencial|buro|kantoor|work mode|working model|location",
         normalize_text(str(label or "")),
     )
-    if (intent in _LEGAL_FAMILY or borrowed_relocation or borrowed_mode) and context and not bare_choice and not re.search(
+    # FxPro: "Telegram" took START_AVAILABILITY from "When are you available to
+    # start?" below it and was typed "Immediately" (2026-11-05). A box that
+    # names something of its own keeps its own meaning; only a placeholder
+    # label ("Your answer", "Please specify") borrows from its context.
+    own_label = normalize_text(str(label or "")).strip(" *:")
+    placeholder = own_label in {
+        "", "answer", "your answer", "response", "your response", "please specify", "specify", "details",
+        "comment", "comments", "select", "select an option", "please select", "choose", "choose an option",
+        "text", "value", "other", "if other please specify", "if yes please specify", "please explain", "explain",
+    }
+    borrowed_fact = bool(context) and not placeholder and not bare_choice and (
+        (intent in {"START_AVAILABILITY", "NOTICE_PERIOD"} and not re.search(
+            r"(?i)start|availab|join|notice|begin|commenc|eintritt|beginn|verfugbar|date|when|period|kundig|opzeg|preavis|"
+            r"aloit|ingres|incorpor|inicio|disponib|termin|month|week", own_label))
+        or (intent == "SALARY_EXPECTATION" and not re.search(
+            r"(?i)salar|pay|compens|wage|gehalt|remunera|expect|loon|salaire|stipend|rate|ctc|package|income|"
+            r"eur|usd|gbp|chf|pln|amount|gross|net|brutto|annual|monthly|wynagrodz|palk|lon\b|maas|ucret", own_label))
+    )
+    if (intent in _LEGAL_FAMILY or borrowed_relocation or borrowed_mode or borrowed_fact) and context and not bare_choice and not re.search(
         r"(?i)visa|sponsor|permit|authori[sz]|eligib|citizen|right to work|work in|legally|nationalit|"
         r"residen|green card|immigration|arbeitserlaubnis|aufenthalt|vize|izin|calisma",
         normalize_text(str(label or "")),

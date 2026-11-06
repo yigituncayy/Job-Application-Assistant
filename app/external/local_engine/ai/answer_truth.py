@@ -165,10 +165,59 @@ _DID_WORK = re.compile(
 )
 
 
+#: What an employer's name is never: a kind, a pronoun, a place of work or a skill area.
+_NOT_AN_EMPLOYER = re.compile(
+    r"^(?:a|an|any|another|other|the|this|that|these|our|us|your|their|its|such|similar|same|one|"
+    r"company|companies|organi[sz]ation\w*|team|teams|role|roles|position|environment\w*|industry|"
+    r"industries|sector|field|setting|data|it|government|public|state|federal|municipal|startup\w*|"
+    r"enterprise|production|operations?|support|customer|client\w*|agency|agencies|consult\w*)\b"
+)
+
+
+def _named_employer(q: str) -> str | None:
+    """The organisation a "have you ever worked/been employed by|at|for|in X" names, else None.
+
+    BNP Paribas' "Have you ever worked in BNP Paribas?" read as a technology
+    question; "in" names an employer only when what follows is not a kind of
+    place or a skill area.
+    """
+    m = re.search(
+        r"\b(?:ever|previously|formerly|before|already)\b(?: been)? (?:employed|worked|work) (?:by|at|for|in) "
+        r"([a-z0-9][\w&.\-]*(?: [\w&.\-]+){0,3})", q)
+    if not m:
+        return None
+    name = re.sub(r"^the ", "", m.group(1).strip())
+    if _NOT_AN_EMPLOYER.match(name) or re.search(
+            r"\b(?:environment\w*|team\w*|industr\w*|sector|setting\w*|role\w*|field|projects?|systems?|"
+            r"centers?|centres?|shifts?|capacity|area|areas|domain|space)\b", name):
+        return None
+    # "worked with Linux before", "worked in networking" are tool questions.
+    if _skill_hits(f" {name} ", {"skills_years": {k: 1 for k in _SKILL_ALIASES}}) or name in _knowledge_terms():
+        return None
+    if re.search(r"\b(?:as an?|before|previously)\b", name):
+        name = re.split(r"\b(?:as an?|before|previously)\b", name)[0].strip()
+    return name or None
+
+
 def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
     """Yes to a work/experience question when the owner's policy claims it."""
     if prefs.get("claim_technical_experience") is not True:
         return None
+    # A YEAR THRESHOLD IS A RECORD. Microsoft's "Do you have 4+ years working
+    # experience in ... Windows" went Yes seven times on three years of record
+    # (2026-11-05): the claim ran before the years check below.
+    if _years_asked(q) is not None:
+        return None
+    # EMPLOYMENT IS NOT EXPERIENCE. "Have you ever been employed by KPMG ...
+    # in a director or above position" (Citi x2), "Have you ever worked in BNP
+    # Paribas?" (x2) and "will you be engaged or involved in any other business
+    # or employment" (Cigna) all went Yes as a technical claim. "To the best of
+    # your knowledge are you aware of any conflict of interest" (Blip) read
+    # "knowledge" as the skill word.
+    if re.search(r"\bemploy\w*\b|\bconflict\w*\b|\b(?:other|outside|secondary|side) (?:business|employment|job|jobs|work|occupation|activit\w*)\b", q) \
+            or _named_employer(q) is not None:
+        return None
+    q = re.sub(r"\bto the best of (?:my|your|our) knowledge\b", " ", q)
     # Turkish: "... en az 10 yıl deneyiminiz bulunuyor mu?", "... ekip liderliği
     # deneyiminiz var mı?" (Padran: a number and a No went out).
     if re.search(r"\b(?:deneyim\w*|tecrube\w*|tecrübe\w*|yonet\w*|yönet\w*|kullan\w*|yaptiniz|yaptınız|bilgi\w*|hakim\w*|hâkim\w*)\b", q) \
@@ -211,7 +260,9 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     # CONFLICT-OF-INTEREST / AFFILIATION questions: nothing on record ties
     # the applicant to anyone (Crown: "...representative of a junket operator
     # or any known affiliation or relationship with..." stopped a run).
-    if re.search(r"^(?:are|have|do|is) (?:you|there)\b", q) and re.search(
+    # "To the best of your knowledge are you aware of any other actual or
+    # potential conflict of interest ..." (Blip) opens with its preface.
+    if re.search(r"\b(?:are|have|do|is) (?:you|there)\b", q) and re.search(
             r"\b(?:junket|politically exposed|conflict(?:s)? of interest|affiliation|close personal relationship"
             r"|representative of|government official|public official|shareholding|financial interest)\b", q) \
             and not re.search(r"\b(?:willing|able|prepared|happy|agree|consent)\b", q):
@@ -252,11 +303,39 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     named = re.match(
         r"^(?:have|were|are|did) you (?:ever |previously |formerly |before )?(?:been )?(?:previously |ever )?"
         r"(?:employed|worked|work) (?:at|for|by) (?:the )?(.{2,60}?)(?: before| previously| in the past)?$", q)
+    held = [normalize_text(str(w.get("company") or "")) for w in (profile.get("work_experience") or []) if isinstance(w, dict)]
     if named and re.search(r"\b(?:ever|previously|formerly|before|in the past)\b", q):
         employer = normalize_text(named.group(1))
-        held = [normalize_text(str(w.get("company") or "")) for w in (profile.get("work_experience") or []) if isinstance(w, dict)]
         if employer and not any(h and (h.split()[0] in employer or employer.split()[0] in h) for h in held):
             return "no", "never worked for this employer"
+    # Any "have you ever been employed by / worked in <Org>", however long:
+    # Citi's "Have you ever been employed by KPMG LLP ... in a director or above
+    # position and/or performed any services for Citi ..." and BNP Paribas'
+    # "Have you ever worked in BNP Paribas?" went Yes (2026-11-04..06).
+    employer = _named_employer(q)
+    if employer and not re.search(r"\b(?:willing|able|prepared|happy|agree|consent)\b", q) \
+            and not any(h and (h.split()[0] in employer or employer.split()[0] in h) for h in held):
+        return "no", f"never worked for {employer}"
+    # Cigna: "If you become employed by The Cigna Group, will you be engaged or
+    # involved in any other business or employment ...?" went Yes.
+    if re.search(r"\b(?:any )?(?:other|outside|secondary|side|additional) (?:business\w*|employment|jobs?|work|occupation|activit\w*)\b", q) \
+            and re.search(r"\b(?:engaged|involved|hold|have|own|run|plan|intend|continue|perform|employed)\b", q) \
+            and not re.search(r"\b(?:willing|able|open|prepared|happy|interested|consider)\b", q):
+        return "no", "no other business or employment"
+    # "Student / Employee / Alumnus at JKU" (a university's own form): "Graduate"
+    # went out for an applicant who never studied or worked there.
+    at_org = re.match(r"^(?:are you (?:a |an )?)?(?:student|employee|staff|alumn\w*|graduate|former student|former employee)s? (?:at|of) (.{2,40})$", q)
+    if at_org:
+        org = normalize_text(at_org.group(1))
+        schools = [normalize_text(str(e.get("school") or "")) for e in (profile.get("education") or []) if isinstance(e, dict)]
+        if not any(x and (x.split()[0] in org or org.split()[0] in x) for x in held + schools):
+            return "no", f"never studied or worked at {org}"
+    # Cargolux: "would you be willing to provide your criminal records of the
+    # five last years ... to the airport police?" went No -- read as a
+    # conviction question. Providing a record is consenting to a check.
+    if re.search(r"\b(?:provide|submit|obtain|produce|present|share|supply)\b.{0,30}\b(?:criminal|police)\s+(?:records?|certificates?|clearances?|extracts?)\b", q) \
+            and not _NEGATED.search(q):
+        return "yes", "consents to provide a criminal record certificate"
     # Marsh: "Are you currently (or previously within the last 12 months)
     # employed by a government agency or state-owned entity?" went Yes from
     # the answer bank. He never worked for a government body.
@@ -440,17 +519,24 @@ def contradiction(label: str, options: list[str], answer: str, profile_data: Any
     Only for closed questions: a Yes/No list, or a short Yes/No text.
     """
     rows = [str(o) for o in (options or []) if str(o).strip()]
+    mixed = False
     if rows:
         polar = {polarity(r) for r in rows} - {""}
         if polar != {"yes", "no"} or len(rows) > 4:
-            return None
+            # A list with a No row among other kinds ("No / Student / Graduate")
+            # still answers No when the record says No (JKU, 2026-11-05).
+            if "no" not in polar or len(rows) > 6:
+                return None
+            mixed = True
     elif len(str(answer or "")) > 12:
         return None
     said = polarity(answer)
-    if not said:
+    if not said and not mixed:
         return None
     verdict = expected_yes_no(label, profile_data)
     if verdict is None or verdict[0] == said:
+        return None
+    if mixed and verdict[0] != "no":
         return None
     return verdict
 

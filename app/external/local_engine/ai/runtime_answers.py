@@ -955,7 +955,7 @@ class FieldAnswerMixin:
             "manual fallback. "
             + ANSWERING_DOCTRINE +
             "The job location/country is never a language instruction. Infer language only from this question and its live form context; an English question always gets an English answer, including jobs located in Türkiye. "
-            "Write in the language of the question. Be concrete and specific to this "
+            "Write in the language of the question when it is English, Turkish or German; any other language gets English. Be concrete and specific to this "
             "role, first person. "
             "No greeting, no signature, no placeholders like [Name]. "
             "Return only the JSON object."

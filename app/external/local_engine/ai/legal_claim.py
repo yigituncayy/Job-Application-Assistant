@@ -438,6 +438,14 @@ def answer_asserts_standing(answer: str) -> bool:
         r"\b(?:permit|visa|card)(?: (?:permanent|temporary))?", said,
     ):
         return True
+    # A PENDING APPLICATION IS A FACT TOO. Polestar: "No, but I have an ongoing
+    # application for a work permit." was sent (2026-11-05); nothing on record
+    # says he applied for any permit. The "No" opening does not excuse it.
+    if re.search(r"\b(?:ongoing|pending|in progress|in process|submitted|applied for|have applied|already applied|awaiting|"
+                 r"under review|being processed)\b", said) \
+            and re.search(r"\b(?:permit|visa|authori[sz]ation|residence|residency|blue card|work rights?)\b", said) \
+            and not re.search(r"\b(?:not|never|haven t|have not|no) (?:yet )?(?:applied|submitted|pending|ongoing)\b", said):
+        return True
     tokens = said.split()
     # A row that opens with "No" denies; what follows is a note (ABB: "No
     # (Any offer of employment ... conditional upon a work permit)").
