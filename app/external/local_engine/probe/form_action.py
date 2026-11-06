@@ -69,7 +69,18 @@ _SCAN_JS = (
       }
       if (!owner) return {fields: anchors.length, rows: []};
       let lastBottom = -Infinity;
-      for (const a of anchors) {
+      // A FOOTER OR FLOATING WIDGET IS NOT THE FORM'S LAST FIELD. bp's Review
+      // step listed only footer links ("About us", "privacy policy") as the
+      // controls below the form: a tagged control low on the page put the
+      // line under "Submit application", which was never offered (x3).
+      const floating = (el) => {
+        for (let n = el, d = 0; n && n !== document.body && d < 10; n = parentOf(n), d++) {
+          try { const p = getComputedStyle(n).position; if (p === 'fixed' || p === 'sticky') return true; } catch (_) { return false; }
+        }
+        return false;
+      };
+      const formAnchors = anchors.filter((a) => !E.closestDeep(a, 'footer,[role="contentinfo"]') && !floating(a));
+      for (const a of (formAnchors.length ? formAnchors : anchors)) {
         const r = a.getBoundingClientRect();
         // A GROUP'S BOX CAN HOLD THE WHOLE STEP. Lindner's consent radios
         // were keyed on a container that also held "Zum Datencheck", so the
