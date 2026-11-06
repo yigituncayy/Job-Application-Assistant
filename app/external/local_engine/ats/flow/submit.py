@@ -747,8 +747,14 @@ def _continue_incomplete_application(adapter: Any) -> bool:
         text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 6000)") or "")
         if not _INCOMPLETE_RX.search(text):
             return False
-        buttons = page.locator('button,[role="button"],a[class*="btn" i],input[type="button"],input[type="submit"]')
-        for i in range(min(buttons.count(), 60)):
+        # The notice's own buttons first: Service Global's page behind the
+        # dialog has "Apply Now" too, and it was pressed instead (2026-11-06).
+        buttons = page.locator(
+            '[role="dialog"] button,[role="dialog"] [role="button"],.ant-modal button,.ant-drawer button,'
+            '[class*="modal" i] button,[class*="drawer" i] button,'
+            'button,[role="button"],a[class*="btn" i],input[type="button"],input[type="submit"]')
+        candidates: list[tuple[int, Any, str]] = []
+        for i in range(min(buttons.count(), 80)):
             button = buttons.nth(i)
             try:
                 if not button.is_visible(timeout=200):
@@ -758,6 +764,11 @@ def _continue_incomplete_application(adapter: Any) -> bool:
                 continue
             if not label or len(label) > 60 or _LATER_RX.search(label) or not _GO_ON_RX.search(label):
                 continue
+            if re.match(r"(?i)\s*apply\b", label):
+                continue
+            rank = 0 if re.search(r"(?i)assessment|questionnaire|complete|finish|continue", label) else 1
+            candidates.append((rank, button, label))
+        for _rank, button, label in sorted(candidates, key=lambda c: c[0])[:1]:
             adapter._incomplete_continued = True
             print(f"      [SUBMIT] site başvurunun eksik olduğunu söylüyor; '{label}' basılıyor")
             obs.event("apply.incomplete_continued", label=label[:60])
