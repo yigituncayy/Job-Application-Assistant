@@ -744,7 +744,7 @@ class DropdownMixin(FormEngineConstants):
                     // Lever renders each city as <div class="dropdown-location">
                     // inside <div class="dropdown-results">; no li, no role,
                     // so every selector above missed the entire list.
-                    +'[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'
+                    +'[class*="dropdown-results" i] > *,[class*="dropdown-item" i],[class*="resultsItem" i],[class*="results__item" i],[class*="result-item" i],'
                     +'[class*="dropdown-location" i],[class*="suggestion" i] li,'
                     +'[class*="typeahead" i] li,[class*="autocomplete" i] li,'
                     // A design system names its own rows: <spl-dropdown-item>,
@@ -939,7 +939,7 @@ class DropdownMixin(FormEngineConstants):
                   const containers=NS.deepQueryAll(
                     '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],'
                     +'[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
-                    +'[class*="menu-list" i],[class*="autocomplete" i]'
+                    +'[class*="menu-list" i],[class*="autocomplete" i],[class*="places__results" i],[class*="suggestions" i]'
                   ).filter(visible);
                   const cr=control.getBoundingClientRect();
                   containers.sort((a,b)=>{
@@ -952,7 +952,7 @@ class DropdownMixin(FormEngineConstants):
                   const selectors='[role="option"],[role="menuitem"],[role="listbox"] li,[role="grid"] [role="gridcell"],'
                     +'[data-automation-id*="option"],[data-value],'
                     +'[class*="option" i],[id*="-select-row-" i],[class*="ListItem"],[class*="dropdown" i] li,[class*="menu" i] li,'
-                    +'[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'
+                    +'[class*="dropdown-results" i] > *,[class*="dropdown-item" i],[class*="resultsItem" i],[class*="results__item" i],[class*="result-item" i],'
                     +'[class*="dropdown-location" i],[class*="suggestion" i] li,'
                     +'[class*="typeahead" i] li,[class*="autocomplete" i] li';
                   const isRow=el=>{
@@ -1295,8 +1295,13 @@ class DropdownMixin(FormEngineConstants):
                   if(!clicked && receipt && nowValue && matches(nowValue)
                      && (nowValue===receipt || receipt.includes(nowValue) || nowValue.includes(receipt))) return true;
                   const role=norm(node.getAttribute?.('role'));
+                  // A box inside a places/suggestion widget is a search box too,
+                  // ARIA or not: cezanneHR's <div class="googlePlaces"><input>
+                  // took its own typed "Istanbul" as the chosen place and the
+                  // site kept saying "Location is required" (x3, 2026-11-06).
                   const autocomplete=Boolean(node.getAttribute?.('aria-autocomplete'))
-                    || role==='combobox' || Boolean(node.getAttribute?.('aria-haspopup'));
+                    || role==='combobox' || Boolean(node.getAttribute?.('aria-haspopup'))
+                    || !!node.closest?.('[class*="places" i],[class*="autocomplete" i],[class*="typeahead" i],[class*="suggest" i],[class*="geosuggest" i]');
                   // A hidden companion named "selected*" IS the widget's
                   // receipt. Lever keeps input#selected-location empty until a
                   // suggestion row is clicked, while the visible box happily
