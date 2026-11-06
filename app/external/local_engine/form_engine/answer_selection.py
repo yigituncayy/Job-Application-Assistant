@@ -438,6 +438,17 @@ def _truthful_replacement(engine: FormEngine, field: DetectedField) -> str:
             row = no_option(list(field.options or []))
             if row and not _false_legal_claim(engine, field, str(row)):
                 return str(row)
+        # HE NEEDS IT NOW. talentglade: "Will you need employer support to
+        # obtain or maintain your right to work in Germany?" -- No support
+        # needed / Yes, now / Possibly in the future / Not sure. The refused
+        # "No" had no replacement and eight applications stopped (2026-11-06).
+        if claim is not None and truth is True and claim.topic == PERMIT_NEEDED:
+            rows = [str(o) for o in (field.options or [])]
+            yes_rows = [r for r in rows if is_affirmative_answer(r) or re.match(r"(?i)\s*(?:yes|ja|oui|s[ií]|evet)\b", r)]
+            row = next((r for r in yes_rows if re.search(r"(?i)\b(?:now|currently|immediately|jetzt|sofort|maintenant|ahora)\b", r)), None) \
+                or next((r for r in yes_rows if not re.search(r"(?i)\b(?:future|later|maybe|possibly|not sure)\b", r)), None)
+            if row and not _false_legal_claim(engine, field, row):
+                return row
     intent = classify_intent(
         field.label, field.context_text, kind=field.kind,
         options=list(field.options or []),
