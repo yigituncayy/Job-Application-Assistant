@@ -381,6 +381,15 @@
                     if (said.length > 300) break;
                   }
                 }
+                // A LIST'S OWN FILTER BOX IS NOT A QUESTION. talentglade's dial
+                // popover holds <input aria-label="Search country or code"> over
+                // its listbox; extracted as "Country", its typed text never read
+                // as a choice and +90 was rewritten seven times while the
+                // trigger already showed +90 (2026-11-06).
+                if (node.matches?.('input') && /^\s*search\b/i.test(node.getAttribute?.('aria-label') || node.getAttribute?.('placeholder') || '')) {
+                  const pop = node.closest?.('[class*="popover" i],[class*="dropdown-menu" i],[class*="popup" i],[role="dialog"]');
+                  if (pop && pop.querySelector?.('[role="listbox"],[role="option"]')) return true;
+                }
                 // AN ACCOMMODATION REQUEST IS ITS OWN FORM. Siemens' apply page
                 // carries "Reasonable Accommodation Request (for US applicants
                 // only)" -- Job ID, Description, Comments * -- in a separate
