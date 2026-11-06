@@ -335,6 +335,9 @@ class LocalFallbackProcessor:
         # exist." (Unisys) -- read as an account wall, it ended LOOP.
         r"|\bpage\s+you\s+are\s+looking\s+for\s+(?:doesn\s?t|does\s+not|no\s+longer)\s+exists?\b"
         r"|\b(?:job|posting|requisition|position)\s+(?:doesn\s?t|does\s+not|no\s+longer)\s+exists?\b"
+        # cezanneHR (ABP) stamps "JOB CLOSED / Thanks to all applicants!" over
+        # a live-looking form; Apply was pressed three times (2026-11-06).
+        r"|^\s*job\s+closed\s*!?\s*$|\bthanks\s+to\s+all\s+applicants\b"
     )
 
     @classmethod
