@@ -892,6 +892,23 @@
                   const said = usableLabelText(own ? labelOwnText(own) : carrier?.getAttribute('aria-label'));
                   if (said) return said;
                 }
+                // THE ONE LABEL IN A ONE-CONTROL GROUP IS THIS CONTROL'S. cezanneHR
+                // labels every field <label for="name">, and Location's label
+                // holds an info <button>; the box took the group above's
+                // "LinkedIn profile", got the LinkedIn URL and its place search
+                // said "No results found" -- three jobs looped (2026-11-06).
+                if (node.tagName === 'INPUT' && !/^(checkbox|radio|file|hidden|submit|button)$/i.test(node.type || '')
+                    && !node.getAttribute('aria-label') && !node.getAttribute('aria-labelledby')
+                    && !(node.id && document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(node.id)}"]`))) {
+                  for (let up = node.parentElement, d = 0; up && d < 4; up = up.parentElement, d += 1) {
+                    const others = [...up.querySelectorAll('input:not([type="hidden"]),select,textarea')]
+                      .filter(el => el !== node && rawVisible(el));
+                    if (others.length) break;
+                    const lab = [...up.querySelectorAll('label')].find(l => !l.contains(node));
+                    const said = lab ? usableLabelText(labelOwnText(lab)) : '';
+                    if (said) return said;
+                  }
+                }
                 // A DROPZONE INPUT LIVES AT THE END OF <body>. Dropzone.js
                 // appends its hidden <input type=file> outside the form, so
                 // nothing around it names the slot: ALPLA's cover-letter and
