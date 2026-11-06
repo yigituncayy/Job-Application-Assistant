@@ -470,6 +470,21 @@
    * (cosmos-option) and the element inside its own shadow both survived and
    * Red Bull's 242 dial codes read as 484 rows -- the cap ended before +90. */
   NS.innermost = (list) => {
+    // A ROLE=OPTION ROW IS ONE ROW, WHATEVER IS INSIDE IT. talentglade's dial
+    // row <li role="option"> holds <span class="_optionName_">Turkey</span>
+    // <span class="_optionCode_">+90</span>; both spans match [class*=option],
+    // the "innermost" rule read them as two rows and clicked the "+90" span,
+    // which selects nothing -- seven times, on eight jobs (2026-11-05).
+    const isRowRole = (n) => !!n && n.getAttribute
+      && /^(option|menuitem|menuitemradio|menuitemcheckbox|treeitem)$/.test(n.getAttribute('role') || '');
+    const all = new Set(list);
+    list = list.filter((el) => {
+      let node = el.parentElement;
+      for (let depth = 0; node && depth < 12; depth++, node = node.parentElement) {
+        if (all.has(node) && isRowRole(node)) return false;
+      }
+      return true;
+    });
     const members = new Set(list);
     const covered = new Set();
     for (const el of list) {

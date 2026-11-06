@@ -136,7 +136,7 @@
                 || Boolean(finalsRx && finalsRx.test(clean(value)));
               const applicationRx = /\b(application|applicant|candidate|candidature|sollicitatie|bewerbung|bewerbungsunterlagen|bewerber|resume|curriculum vitae|lebenslauf|work experience|employment history|education history)\b/i;
               // A talent-community sign-up on the advert is not the application (Alter Domus).
-              const badRootRx = /\b(newsletter|subscribe|subscription|job alerts?|marketing|promotional|sign[ -]?in|log[ -]?in|create account|member login|talent (?:community|network|pool)|join (?:our )?(?:talent|community))\b/i;
+              const badRootRx = /\b(newsletter|subscribe|subscription|job alerts?|marketing|promotional|sign[ -]?in|log[ -]?in|create account|member login|talent (?:community|network|pool)|join (?:our )?(?:talent|community)|let'?s connect|get in touch|contact (?:us|sales|our experts)|send (?:us )?(?:a )?message|request (?:a )?demo|talk to (?:sales|an expert))\b/i;
               const rootCandidates = new Set();
               document.querySelectorAll('form,[role="form"]').forEach(root => {
                 if (rawVisible(root) && inSurface(root)) rootCandidates.add(root);
@@ -247,6 +247,16 @@
                   || (hasUpload && applicationWords && controls.length >= 12);
                 if (badRootRx.test(text) && !sendsApplication && !applicationProof) score -= 55;
                 else if (signsIn(root) && !sendsApplication) score -= 55;
+                // A SALES CONTACT FORM HAS NAMES AND AN EMAIL TOO. Service Global's
+                // footer "Let's Connect" (First/Last name, Email, Company Name,
+                // "Send message") was taken for the application, so "Apply Now"
+                // was never pressed on eleven Iron Systems jobs (2026-11-06).
+                {
+                  const actions = [...root.querySelectorAll('button,input[type="submit"],[role="button"]')]
+                    .map(b => String(b.innerText || b.value || b.getAttribute('aria-label') || '').trim()).filter(Boolean).join(' | ');
+                  if (!hasUpload && !sendsApplication
+                      && /\b(?:send (?:us )?(?:a |your )?message|contact (?:us|sales)|get in touch|request (?:a )?(?:demo|quote|call(?:back)?)|talk to (?:sales|an expert|us)|book a (?:demo|call))\b/i.test(actions)) score -= 120;
+                }
                 if (root.closest('footer,[role="contentinfo"]')) score -= 100;
                 // A PASSWORD BOX INSIDE AN APPLICATION IS NOT A LOGIN FORM.
                 //
@@ -384,6 +394,14 @@
                     const head = String((side.parentElement?.querySelector?.('h1,h2,h3,h4,legend')?.innerText) || '')
                       + ' ' + String(side.innerText || '').slice(0, 200);
                     if (/\b(?:reasonable accommodation|accommodation request|request (?:an? )?(?:reasonable )?accommodation|accessibility (?:request|assistance))\b/i.test(head)) return true;
+                    // A SALES CONTACT FORM IS NOT THE APPLICATION. Service Global's
+                    // footer "Let's Connect ... Send message" (Email, Company Name,
+                    // message, reCAPTCHA) was filled with "Iron Systems, Inc"
+                    // and its CAPTCHA held the job (2026-11-06).
+                    const sends = [...side.querySelectorAll('button,input[type="submit"],[role="button"]')]
+                      .map(b => String(b.innerText || b.value || b.getAttribute('aria-label') || '').trim()).join(' | ');
+                    if (/\b(?:send (?:us )?(?:a |your )?message|contact (?:us|sales)|get in touch|request (?:a )?(?:demo|quote|call(?:back)?)|talk to (?:sales|an expert|us)|book a (?:demo|call))\b/i.test(sends)
+                        && !sendsApplicationText(sends)) return true;
                   }
                 }
                 // SITE CHROME IS NOT THE APPLICATION. ALPLA's step 1 keeps its

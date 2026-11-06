@@ -364,6 +364,18 @@ class FieldStateMixin(FormEngineConstants):
                       || ''
                     );
                     if(!value) value=committedChip(node);
+                    // A FLAG IS THE DIAL PICKER'S ANSWER. vue-tel-input (Proximus)
+                    // shows only <span class="vti__flag tr"> and a "▼": the value
+                    // read "▼", Türkiye was rewritten seven times (2026-11-05).
+                    // The country is the flag's ISO class, named in English.
+                    if(!/[\p{L}\p{N}]/u.test(value||'')){
+                      const flag=node.querySelector?.('[class*="flag" i]');
+                      const iso=[...String(flag?.className||'').matchAll(/(?:^|[\s_-])(?:iti__|fi-|flag-icon-|flag-)?([a-z]{2})(?=\s|$)/gi)]
+                        .map(m=>m[1]).find(c=>!/^(fi|ss)$/i.test(c));
+                      if(iso){
+                        try{ value=new Intl.DisplayNames(['en'],{type:'region'}).of(iso.toUpperCase())||value; }catch(_e){}
+                      }
+                    }
                     if(listLike){
                       // Prefer an actually-selected/active option from the
                       // ARIA-owned listbox. This survives Workday/React rerenders

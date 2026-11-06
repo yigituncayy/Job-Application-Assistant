@@ -643,6 +643,10 @@ class ValidationMixin(FormEngineConstants):
                         if(widget && widget!==applicationRoot && !(applicationRoot && widget.contains(applicationRoot)) && !widget.querySelector('input[type="file"]')
                            && /\b(?:reasonable accommodation|accommodation request|request (?:an? )?(?:reasonable )?accommodation|accessibility (?:request|assistance))\b/i
                              .test(clean((widget.parentElement?.querySelector?.('h1,h2,h3,h4,legend')?.innerText||'')+' '+String(widget.innerText||'').slice(0,200)))) return false;
+                        // A sales contact form ("Let's Connect ... Send message").
+                        if(widget && widget!==applicationRoot && !(applicationRoot && widget.contains(applicationRoot)) && !widget.querySelector('input[type="file"]')
+                           && /\b(?:send (?:us )?(?:a |your )?message|contact (?:us|sales)|get in touch|request (?:a )?(?:demo|quote|call(?:back)?)|talk to (?:sales|an expert|us)|book a (?:demo|call))\b/i
+                             .test([...widget.querySelectorAll('button,input[type="submit"],[role="button"]')].map(b=>clean(b.innerText||b.value||'')).join(' | '))) return false;
                         const owner=el.closest?.('[class*="newsletter" i],[class*="subscribe" i],[class*="login" i]');
                         return !owner || !!owner.closest?.('[data-eaa-application-root="1"]');
                       };

@@ -83,7 +83,18 @@ def is_account_wall(census: dict[str, Any], url: str, mixed_surface: bool) -> bo
         # (Amazon passport: 29 AWS jobs read as "no apply button", 2026-10-25).
         and int(census.get("transition_actions") or 0) <= (1 if auth_address else 0)
     )
-    return authentication_surface and account_words and no_application_here
+    # THE E-MAIL STEP OF A SIGN-IN ADDRESS NEEDS NO ACCOUNT WORD. iCIMS'
+    # /login page shows "Enter Your Information": one "Home Email" box and
+    # "Next", nothing else -- read as no wall, eight NSC Global/GitHub/Orange
+    # jobs ended on application_entry_not_found (2026-11-04..06).
+    email_step = (
+        bool(_AUTH_URL_RX.search(str(url or "")))
+        and int(census.get("field_count") or 0) == 1
+        and passwords == 0
+        and int(census.get("file_count") or 0) == 0
+        and int(census.get("transition_actions") or 0) <= 1
+    )
+    return (authentication_surface and account_words and no_application_here) or email_step
 
 
 @dataclass
