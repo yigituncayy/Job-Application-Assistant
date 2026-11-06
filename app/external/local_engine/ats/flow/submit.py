@@ -474,6 +474,14 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 "Gönderim reddedildi (site hata listesi): " + refusal[:240],
                 code="hard_required_fields_remaining",
             )
+        # THE SITE SAYS THE APPLICATION IS NOT FINISHED. Service Global answered
+        # Submit with "Your candidate application is incomplete! Please fill in
+        # and submit the assessment questionnaire" -- [Submit Assessment
+        # Questionnaire Now] [Submit Later]; the run stopped as UNCONFIRMED on
+        # eleven Iron Systems jobs (2026-11-06). The way on is the "now" button.
+        if _continue_incomplete_application(adapter):
+            adapter.mark_progress()
+            return restart("başvuru eksik dendi; kalan adıma geçildi")
         if evidence.probable and "visible_error" not in evidence.reasons:
             return SubmissionResult(
                 "UNCONFIRMED",
@@ -713,6 +721,46 @@ _ERROR_DIALOG_RX = (
     r"fehler in den folgenden|folgende felder|pflichtfeld|erreurs? dans les champs|champs? obligatoires?|"
     r"errores en los siguientes|campos? obligatorios?|fouten in de volgende|verplichte velden"
 )
+
+
+_INCOMPLETE_RX = re.compile(
+    r"(?i)\b(?:application|candidature|bewerbung|solicitud|candidatura)\b[^.!]{0,30}\b(?:is |still )?"
+    r"(?:incomplete|not (?:yet )?complete(?:d)?|unvollst[aä]ndig|incompl[eè]te|incompleta)\b"
+    r"|\bcomplete your application\b|\bto complete your application\b"
+)
+_LATER_RX = re.compile(r"(?i)\b(?:later|not now|skip|close|cancel|dismiss|sp[aä]ter|plus tard|m[aá]s tarde)\b")
+_GO_ON_RX = re.compile(r"(?i)\b(?:now|continue|complete|start|fill|proceed|go to|take|open|begin|jetzt|weiter|continuer|continuar)\b")
+
+
+def _continue_incomplete_application(adapter: Any) -> bool:
+    """Press the "do it now" button of an "application incomplete" notice, once per job."""
+    if getattr(adapter, "_incomplete_continued", False):
+        return False
+    try:
+        page = adapter.page
+        text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 6000)") or "")
+        if not _INCOMPLETE_RX.search(text):
+            return False
+        buttons = page.locator('button,[role="button"],a[class*="btn" i],input[type="button"],input[type="submit"]')
+        for i in range(min(buttons.count(), 60)):
+            button = buttons.nth(i)
+            try:
+                if not button.is_visible(timeout=200):
+                    continue
+                label = re.sub(r"\s+", " ", button.inner_text(timeout=300) or button.get_attribute("value") or "").strip()
+            except Exception:  # noqa: BLE001
+                continue
+            if not label or len(label) > 60 or _LATER_RX.search(label) or not _GO_ON_RX.search(label):
+                continue
+            adapter._incomplete_continued = True
+            print(f"      [SUBMIT] site başvurunun eksik olduğunu söylüyor; '{label}' basılıyor")
+            obs.event("apply.incomplete_continued", label=label[:60])
+            button.click(timeout=4_000)
+            page.wait_for_timeout(2_500)
+            return True
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "submit.continue_incomplete")
+    return False
 
 
 def _visible_error_dialog(page) -> str:

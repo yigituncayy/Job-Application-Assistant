@@ -371,6 +371,16 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         match = _near(remainder, _NEED_RX, _PERMIT_NOUN_RX)
         return LegalClaim(PERMIT_NEEDED, country, match or "need + permit", question)
 
+    # "ARE YOU CURRENTLY ABLE TO WORK AT THE LOCATION" asks what he can do
+    # TODAY, not what he would do. Service Global (Tongeren): it went Yes as
+    # willingness beside "legally authorized ...? No" (2026-11-06). Today, from
+    # Istanbul, without a permit, the true answer is No.
+    currently = re.search(
+        r"\b(?:currently|presently|right now|at present|today) (?:able|eligible|allowed|permitted|free) to (?:legally )?"
+        r"(?:work|start working|be employed|take up employment)\b(?! (?:remotely|from home|shifts?|overtime|weekends?|nights?))",
+        probe)
+    if currently:
+        return LegalClaim(RIGHT_TO_WORK, country, currently.group(0)[:120], question)
     standalone = _STANDALONE_RX.search(probe)
     if standalone and not _WILLINGNESS_RX.search(probe):
         return LegalClaim(RIGHT_TO_WORK, country, standalone.group(0)[:120], question)

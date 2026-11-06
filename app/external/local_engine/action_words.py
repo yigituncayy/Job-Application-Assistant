@@ -282,6 +282,8 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "join community", "join talent community", "join our talent community", "join talent network",
     "join our talent network", "join the talent pool", "join talent pool",
     "refer a friend", "contact us", "apply later", "später bewerben",
+    # Service Global's "application incomplete" notice: [... Now] [Submit Later].
+    "submit later", "complete later", "finish later", "do it later", "skip for now",
     # "Pausieren" saves a draft and leaves (bewerbermanagement.net).
     "pausieren", "bewerbung pausieren", "pause", "save draft", "save as draft",
     "entwurf speichern", "zwischenspeichern",
