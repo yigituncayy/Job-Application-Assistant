@@ -566,7 +566,15 @@ def _marker_pattern(markers: Iterable[str]) -> Pattern[str]:
     )
 
 
-_EMAIL_RE = _marker_pattern(EMAIL_MARKERS)
+#: Loose phrases an advert also says ("we will contact you by email, please
+#: check your email including junk folders" -- NHS Scotland, 2026-11-05: four
+#: job pages were taken for verification walls and waited 4 minutes each). They
+#: make a wall only on a short page; the strong markers stand anywhere.
+WEAK_EMAIL_MARKERS = ("check your email", "check your inbox", "e mail bestatigen", "email verification")
+_EMAIL_RE = _marker_pattern(tuple(m for m in EMAIL_MARKERS if m not in WEAK_EMAIL_MARKERS))
+_WEAK_EMAIL_RE = _marker_pattern(WEAK_EMAIL_MARKERS)
+#: A verification page is a few sentences; an advert is thousands of characters.
+_SHORT_PAGE_CHARS = 1800
 _TWO_FACTOR_RE = _marker_pattern(TWO_FACTOR_MARKERS)
 _STRONG_CAPTCHA_RE = _marker_pattern(STRONG_CAPTCHA_MARKERS)
 
@@ -682,6 +690,7 @@ def classify_security_challenge_text(text: str, *, active_captcha: bool = False)
 
     if (
         _EMAIL_RE.search(normalized)
+        or (_WEAK_EMAIL_RE.search(normalized) and len(normalized) <= _SHORT_PAGE_CHARS)
         or _mailed_code_page(text)
         or _account_verification_page(normalized)
     ):

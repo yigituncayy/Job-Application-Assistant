@@ -371,6 +371,21 @@
                     if (said.length > 300) break;
                   }
                 }
+                // AN ACCOMMODATION REQUEST IS ITS OWN FORM. Siemens' apply page
+                // carries "Reasonable Accommodation Request (for US applicants
+                // only)" -- Job ID, Description, Comments * -- in a separate
+                // <form>; its Comments held the finished application five times
+                // (2026-11-04..06). A side form named so, without a file slot,
+                // is not the application.
+                {
+                  const side = node.closest?.('form,[role="form"]');
+                  if (side && side !== applicationRoot && !(applicationRoot && side.contains(applicationRoot))
+                      && !side.querySelector('input[type="file"]')) {
+                    const head = String((side.parentElement?.querySelector?.('h1,h2,h3,h4,legend')?.innerText) || '')
+                      + ' ' + String(side.innerText || '').slice(0, 200);
+                    if (/\b(?:reasonable accommodation|accommodation request|request (?:an? )?(?:reasonable )?accommodation|accessibility (?:request|assistance))\b/i.test(head)) return true;
+                  }
+                }
                 // SITE CHROME IS NOT THE APPLICATION. ALPLA's step 1 keeps its
                 // Dropzone input outside the form, the root fell back to
                 // <body>, and the header's CSS-hack toggles became fields:
