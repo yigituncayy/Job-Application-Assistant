@@ -441,7 +441,10 @@ class FormEngineConstants:
     _POPUP_SIGNAL_SCRIPT = (
         "el=>({tag:String(el.tagName||''),"
         "role:String(el.getAttribute('role')||''),"
-        "auto:String(el.getAttribute('aria-autocomplete')||''),"
+        # A places/suggest widget announces itself by its wrapper (cezanneHR
+        # <div class="googlePlaces">), not by ARIA.
+        "auto:String(el.getAttribute('aria-autocomplete')||(el.closest('[class*=\"places\" i],"
+        "[class*=\"autocomplete\" i],[class*=\"typeahead\" i],[class*=\"suggest\" i]')?'list':'')),"
         "haspopup:String(el.getAttribute('aria-haspopup')||''),"
         "expanded:String(el.getAttribute('aria-expanded')||''),"
         "cls:String(el.className||''),"
@@ -466,7 +469,10 @@ class FormEngineConstants:
         '[class*="option" i],[id*="-select-row-" i],[class*="ListItem"],[class*="dropdown" i] li,[class*="menu" i] li,'
         '[class*="dropdown-results" i] > *,[class*="dropdown-item" i],'
         '[class*="dropdown-location" i],[class*="suggestion" i] li,'
-        '[class*="typeahead" i] li,[class*="autocomplete" i] li'
+        '[class*="typeahead" i] li,[class*="autocomplete" i] li,'
+        # cezanneHR: <div class="googlePlaces__results"><div class="googlePlaces__resultsItem">.
+        '[class*="resultsItem" i],[class*="results__item" i],[class*="result-item" i],'
+        '[class*="places" i] [class*="results" i] > *'
     )
 
     #: Containers an ATS opens a suggestion list in when the control names no
@@ -476,7 +482,8 @@ class FormEngineConstants:
         '[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
         '[class*="menu-list" i],[class*="autocomplete" i],'
         # GWT draws its list in a body-level <div class="gwt-combo-box-popup">.
-        '[class*="combo-box-popup" i],[class*="combobox-popup" i]'
+        '[class*="combo-box-popup" i],[class*="combobox-popup" i],'
+        '[class*="places__results" i],[class*="suggestions" i]'
     )
 
     #: How far from the control an unnamed popup may sit and still be ITS
