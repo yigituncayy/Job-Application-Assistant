@@ -1856,7 +1856,13 @@
                 const activeId = node?.getAttribute?.('aria-activedescendant');
                 if (activeId) {
                   const active = document.getElementById(activeId);
-                  const text = clean(active?.innerText || active?.textContent || '');
+                  // THE HIGHLIGHT IS NOT THE CHOICE. emply's eui-dropdown keeps
+                  // aria-activedescendant on the keyboard row ("5 - 10 years")
+                  // after "3 - 5 years" was picked; read as the value, a right
+                  // answer was reported as a wrong row and the job stopped.
+                  // A row the list itself calls unselected is only a highlight.
+                  const highlightOnly = active && active.getAttribute('aria-selected') === 'false';
+                  const text = highlightOnly ? '' : clean(active?.innerText || active?.textContent || '');
                   if (text && !isPlaceholder(text)) return text;
                 }
 

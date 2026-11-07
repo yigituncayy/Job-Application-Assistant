@@ -405,7 +405,9 @@ class FieldStateMixin(FormEngineConstants):
                       const activeId=node.getAttribute?.('aria-activedescendant');
                       if(!selectedText && activeId){
                         const active=document.getElementById(activeId);
-                        selectedText=clean(active?.innerText||active?.textContent||'');
+                        // A highlighted row the list calls unselected is not the value (emply).
+                        if(active && active.getAttribute('aria-selected')!=='false')
+                          selectedText=clean(active?.innerText||active?.textContent||'');
                       }
                       if(selectedText) value=selectedText;
 
