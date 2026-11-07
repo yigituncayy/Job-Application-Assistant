@@ -1900,6 +1900,17 @@
                   const text = clean(el.value || el.innerText || el.textContent || '');
                   if (text && !isPlaceholder(text)) return text;
                 }
+                // A FLAG-ONLY DIAL BUTTON IS ITS OWN VALUE. Tally's "Country"
+                // picker shows <img alt="TR flag"> and no text; read as empty,
+                // the coverage gate held a finished form (BlueOcean, x2).
+                const flagImg = node?.querySelector?.('img[alt$=" flag" i]');
+                const flagCode = (String(flagImg?.getAttribute('alt') || '').match(/^([A-Za-z]{2}) flag$/i) || [])[1]
+                  || ([...String(node?.querySelector?.('[class*="flag" i]')?.className || '')
+                    .matchAll(/(?:^|[\s_-])(?:iti__|fi-|flag-icon-|flag-)?([a-z]{2})(?=\s|$)/gi)]
+                    .map(m => m[1]).find(c => !/^(fi|ss)$/i.test(c)) || '');
+                if (flagCode) {
+                  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(flagCode.toUpperCase()) || ''; } catch (_e) {}
+                }
                 return '';
               };
 

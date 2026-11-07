@@ -372,10 +372,19 @@ class FieldAgentMixin(FormEngineConstants):
                 if not options and awaiting_input:
                     search_boxes.update({cache_key, semantic_key})
 
+        # A PICKED PILL IS STILL A ROW. Tally hides chosen rows from its list:
+        # with nine pills on a "Choose 3" box the list offered two, and the
+        # answer was chosen from those two leftovers.
+        picked: list[str] = []
+        if getattr(field, "multiple", False) and hasattr(self, "_multi_select_chips"):
+            try:
+                picked = [c for c in (self._multi_select_chips(target) or []) if str(c).strip()]
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_discover_live_options.picked")
         # Merge extractor options first, then live observations, keeping order.
         merged: list[str] = []
         seen: set[str] = set()
-        for item in [*list(field.options or []), *options]:
+        for item in [*list(field.options or []), *options, *picked]:
             raw = str(item or "").strip()
             key = normalize_text(raw)
             # A WIDGET'S PLACEHOLDER ROW IS NOT AN ANSWER. InRecruiting's
