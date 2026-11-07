@@ -1691,6 +1691,31 @@ class FileUploadMixin(FormEngineConstants):
             return None
 
         wanted = Path(str(answer)) if answer else None
+        # THE SLOT IS READ FROM THE INPUT'S OWN CARD. Databricks (Greenhouse)
+        # has "Resume/CV" and "Cover Letter", each with an "Attach" input; the
+        # first one that accepted a PDF was taken and the CV went into Cover
+        # Letter, leaving "Resume/CV is required" (Submit x3, 2026-11-07).
+        try:
+            slot = str(self._file_slot_from_label(field) or "")
+        except Exception:  # noqa: BLE001
+            slot = ""
+        stem = normalize_text(re.sub(r"[_\-.]+", " ", wanted.stem)) if wanted is not None else ""
+        # A label that names no document ("Attach") says nothing; the file does.
+        if slot not in {"resume", "cover"} or not re.search(
+                r"\b(cv|resume|curriculum|lebenslauf|cover|motivation|anschreiben|letter)\b",
+                normalize_text(str(field.label or ""))):
+            slot = "cover" if re.search(r"\b(cover|motivation|anschreiben)\b", stem) else (
+                "resume" if re.search(r"\b(cv|resume|lebenslauf)\b", stem) else slot)
+        card_js = r"""el => {
+          let n = el.parentElement, text = '';
+          for (let d = 0; n && d < 6; d++, n = n.parentElement) {
+            if (n.querySelectorAll('input[type="file"]').length > 1) break;
+            text = (n.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          }
+          return {text: text.slice(0, 300), full: !!(el.files && el.files.length)};
+        }"""
+        preferred = None
+        first_ok = None
         fallback = None
         for index in range(count):
             candidate = inputs.nth(index)
@@ -1701,17 +1726,34 @@ class FileUploadMixin(FormEngineConstants):
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_recover_file_input")
                 continue
+            if slot in {"resume", "cover"}:
+                try:
+                    card = dict(candidate.evaluate(card_js) or {})
+                except Exception:  # noqa: BLE001
+                    card = {}
+                said = str(card.get("text") or "")
+                is_cover = bool(re.search(r"\b(cover letter|motivation|anschreiben|lettre)\b", said))
+                is_resume = bool(re.search(r"\b(resume|cv|curriculum|lebenslauf)\b", said)) and not is_cover
+                if card.get("full"):
+                    continue
+                if (slot == "resume" and is_cover) or (slot == "cover" and is_resume):
+                    continue
+                if preferred is None and ((slot == "resume" and is_resume) or (slot == "cover" and is_cover)):
+                    if wanted is None or not accept or self._file_allowed_by_accept(wanted, accept):
+                        preferred = candidate
+                        continue
             if fallback is None:
                 fallback = candidate
             # An uploader that declares `accept` is telling us which slot this
             # file belongs in. A CV must not land in the cover-letter input just
             # because that one came first in the DOM.
             if wanted is not None and accept:
-                if self._file_allowed_by_accept(wanted, accept):
-                    return candidate
+                if self._file_allowed_by_accept(wanted, accept) and first_ok is None:
+                    first_ok = candidate
                 continue
-            return candidate
-        return fallback
+            if first_ok is None:
+                first_ok = candidate
+        return preferred or first_ok or fallback
 
     def _open_upload_menu(self) -> bool:
         """Click an "Upload from Device"-style menu item to mount a file input.
