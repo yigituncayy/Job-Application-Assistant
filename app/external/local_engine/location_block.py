@@ -112,6 +112,14 @@ _EXPLICIT_RULES = tuple(
         # residence in Belgium." -- the page has no apply path at all.
         r"\byou\s+re\s+visiting\s+from\s+a\s+foreign\s+country\b",
         r"\bwe\s+can\s+only\s+assist\s+candidates\s+with\s+(?:a\s+)?residen(?:ce|cy)\s+in\b",
+        # A REMOTE ROLE BOUND TO ITS OWN COUNTRY. Langford Staffing (x2,
+        # 2026-11-07): "candidates must be located in the same country, city,
+        # or region where the job is posted ... Please only apply if you are
+        # based in the location listed on this job posting. Remote does not
+        # mean the position is open worldwide." The run fought the Province box.
+        r"\bplease\s+only\s+apply\s+if\s+you\s+(?:are|live|reside)\s+(?:currently\s+)?(?:based|located|living|residing)?\s*in\s+the\s+(?:location|country|region|city)\b",
+        r"\bremote\s+does\s+not\s+mean\s+(?:the\s+)?(?:position|role|job)\s+is\s+open\s+(?:worldwide|globally|to\s+all\s+countries)\b",
+        r"\bcandidates\s+must\s+be\s+(?:located|based|residing|resident)\s+in\s+the\s+same\s+(?:country|city|region)\s*(?:,\s*(?:city|region)\s*)?(?:,?\s*or\s+(?:region|city))?\s+where\s+the\s+(?:job|position|role)\s+is\s+(?:posted|based|located)\b",
     )
 )
 
