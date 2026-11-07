@@ -2224,13 +2224,18 @@ class AccountFlowManager:
         # (WLG x3, Froda, NestAI) ended UNCONFIRMED and were never completed.
         try:
             self.page.wait_for_timeout(2500)
-            done = self.page.get_by_role(
-                "button", name=re.compile(r"^\s*(?:complete|confirm|finish|finalize|finalise)\s+(?:your\s+|my\s+)?application\s*$", re.I),
-            )
+            # The page speaks the site's language: Orbital's (es) reads
+            # "Completa la solicitud".
+            finish_rx = re.compile(
+                r"^\s*(?:(?:complete|confirm|finish|finalize|finalise)\s+(?:your\s+|my\s+)?application"
+                r"|complet[ae]r?\s+(?:la\s+|tu\s+|su\s+)?(?:solicitud|candidatura)"
+                r"|(?:bewerbung\s+)?(?:abschlie(?:ß|ss)en|best(?:ä|ae)tigen)(?:\s+bewerbung)?"
+                r"|(?:compl[ée]ter|confirmer|finaliser)\s+(?:la\s+|ma\s+|votre\s+)?candidature"
+                r"|sollicitatie\s+(?:voltooien|afronden|bevestigen)"
+                r"|ba[sş]vuruyu\s+tamamla)\s*$", re.I)
+            done = self.page.get_by_role("button", name=finish_rx)
             if not done.count():
-                done = self.page.get_by_role(
-                    "link", name=re.compile(r"^\s*(?:complete|confirm|finish|finalize|finalise)\s+(?:your\s+|my\s+)?application\s*$", re.I),
-                )
+                done = self.page.get_by_role("link", name=finish_rx)
             if done.count() and done.first.is_visible():
                 done.first.click(timeout=5_000)
                 self.page.wait_for_load_state("domcontentloaded", timeout=20_000)
