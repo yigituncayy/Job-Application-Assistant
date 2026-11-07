@@ -365,6 +365,13 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         # as new questions and Submit was pressed again (2026-11-06).
         fresh = [q for q in (fresh or []) if not re.search(
             r"(?i)\b(?:loading|please wait|processing|being processed|could not|cannot be|an error|error occurred)\b", str(q))]
+        # THE PORTAL'S JOB SEARCH IS WHERE A FINISHED APPLICATION LANDS. Service
+        # Global's "Submit Answer" went to the candidate home ("Search Jobs",
+        # a "0 / 200" counter); read as the next step, the engine pressed
+        # Refresh and Load More until the same-button guard stopped it.
+        fresh = [q for q in fresh if not re.search(
+            r"(?i)^\s*(?:\d+\s*/\s*\d+|search(?: jobs?| by .*)?|keywords?|stellensuche|jobsuche|buscar empleo|rechercher)\s*$",
+            str(q))]
         if fresh and not adapter.success_evidence(before=submit_before, submitted=True).confirmed:
             # The application has not left: the next step is on screen.
             run.submitted_once = adapter._submission_attempted = False
