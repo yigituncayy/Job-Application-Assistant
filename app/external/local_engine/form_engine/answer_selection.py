@@ -2011,6 +2011,29 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "SOURCE_DETAIL", "intent": "SOURCE_DETAIL"}
             print(f"      [SOURCE] {str(field.label or '')[:60]}: {linkedin}")
 
+    # A LIST OF HIS OWN UPLOADED FILES IS THE UPLOAD. Lenovo (Avature) asks
+    # "Upload a Resume" with <select oldFilesSelector>: "Upload a new file" /
+    # "Candidate_CV.pdf - 2" beside the file input. Sent to the policy it
+    # read as a sensitive question and stopped the job (x3 recoveries).
+    if chosen is None and field.kind in {"select", "combobox"} and field.options:
+        try:
+            files = getattr(engine, "files", None)
+            wanted = []
+            label_n = normalize_text(str(field.label or ""))
+            cover = re.search(r"\b(cover|motivation|anschreiben|lettre)\b", label_n)
+            for attr in (("cover_letter_file",) if cover else ("resume",)):
+                path = getattr(files, attr, None) if files is not None else None
+                if path:
+                    wanted.append(Path(str(path)).stem.casefold())
+            row = next((str(o) for o in field.options for stem in wanted
+                        if stem and stem in str(o).casefold()), None)
+            if row and re.search(r"\.(pdf|docx?|odt|rtf)\b", row, re.I):
+                chosen = (field, row)
+                chosen_meta = {"source": "UPLOADED_FILE_ROW", "intent": "DOCUMENT_UPLOAD"}
+                print(f"      [UPLOAD-LIST] {str(field.label or '')[:60]}: {row}")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "answer_selection.uploaded_file_row")
+
     # THE LANGUAGE HE READS IN. Motorola (Workday): "Which language would you
     # like to review the Motorola Solutions Data Privacy policy in?" reached no
     # rule, the page agent kept opening the list and the step looped.
