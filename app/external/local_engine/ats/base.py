@@ -871,7 +871,30 @@ class ATSAdapter(ABC):
         # application this adapter has never attempted to send. This guard is
         # before every DOM read: calling it during navigation costs no scans.
         if not submitted and not getattr(self, "_submission_attempted", False):
-            return SuccessEvidence()
+            # THE LAST "NEXT" CAN BE THE SEND. Mettler Toledo's (Avature) final
+            # wizard step says "Next" and lands on .../Success "Thank you for
+            # your application"; unrecognised, the run walked on, created an
+            # account, opened the job list and pressed "Apply now" on an
+            # unrelated job -- a second application was sent (2026-11-07).
+            # Only after THIS run filled the form, and only on a receipt URL
+            # that also says so.
+            receipt = False
+            if getattr(self, "_application_form_started", False) and not self.page.is_closed():
+                try:
+                    url = str(self.page.url or "")
+                    if re.search(r"(?i)/(?:success|thank[-_ ]?you|thanks|confirmation|danke|merci|gracias|bedankt)(?:[/?#.]|$)", url):
+                        body = str(self.page.evaluate(
+                            "() => (document.body && document.body.innerText || '').slice(0, 4000)") or "")
+                        receipt = bool(re.search(
+                            r"(?i)thank you for (?:your )?(?:application|applying)|application (?:has been |was )?(?:received|submitted|sent)"
+                            r"|vielen dank f(?:ü|ue)r ihre bewerbung|merci pour votre candidature|gracias por (?:tu|su) (?:solicitud|candidatura)"
+                            r"|bedankt voor je sollicitatie", body))
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "success_evidence.receipt_url")
+            if not receipt:
+                return SuccessEvidence()
+            self._submission_attempted = True
+            obs.event("apply.receipt_after_next", url=str(self.page.url or "")[:200])
         after_fields = None
         if not self.page.is_closed():
             try:
