@@ -1159,6 +1159,15 @@ class ValidationMixin(FormEngineConstants):
                         // closest short wrapper decide.
                         const own=clean(el.innerText||el.textContent||el.getAttribute('aria-label')||'');
                         if(own.length>200) continue;
+                        // A LABEL OF ANOTHER CONTROL IS THAT CONTROL'S QUESTION.
+                        // Cegeka (HubSpot): "...consent with us using your resume
+                        // information for other vacancies *" labels a <select>;
+                        // read as an empty CV slot, it blocked a form whose CV
+                        // was attached (x2, 2026-11-07).
+                        if(el.tagName==='LABEL'){
+                          const target=el.control || (el.htmlFor ? document.getElementById(el.htmlFor) : null);
+                          if(target && !(target.tagName==='INPUT' && target.type==='file')) continue;
+                        }
                         const wrapText=clean(el.parentElement?.innerText||'');
                         const near=own+' '+(wrapText.length<300 ? wrapText : '');
                         if(!resumeRx.test(near)) continue;
