@@ -201,6 +201,9 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
     "i'm interested", "i am interested", "im interested", "interested",
     "join us", "submit your cv", "submit your resume",
     "send your cv", "send your resume", "send cv",
+    # hibob: the posting's tabs are "Overview | Application"; the Application
+    # tab is the form (/apply). Whole label only.
+    "application",
     # German
     "jetzt bewerben", "online bewerben", "bewerben", "zur bewerbung",
     # DMG MORI (bewerbermanagement.net) "Online-Bewerbung".

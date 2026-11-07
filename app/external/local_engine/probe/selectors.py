@@ -22,7 +22,10 @@ ACTION_SELECTOR = (
     # An href-less <a class="btn"> is a button wired by script: wherewework.bg's
     # "Apply" (data-get-apply-form) was invisible to every scan.
     'button,a[href],a[class*="btn" i],[role="button"],[onclick],'
-    'input[type="button"],input[type="submit"]'
+    'input[type="button"],input[type="submit"],'
+    # hibob's "Overview | Application" are href-less <a role="tab">; the
+    # Application tab is the form. Only its label can make it a way in.
+    '[role="tab"]'
 )
 
 #: Controls whose presence means "this is a real application", not a mailing
