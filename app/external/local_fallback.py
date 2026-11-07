@@ -338,6 +338,9 @@ class LocalFallbackProcessor:
         # cezanneHR (ABP) stamps "JOB CLOSED / Thanks to all applicants!" over
         # a live-looking form; Apply was pressed three times (2026-11-06).
         r"|^\s*job\s+closed\s*!?\s*$|\bthanks\s+to\s+all\s+applicants\b"
+        # talentglade: "Position not found / This role may have closed or moved."
+        r"|^\s*(?:position|job|role|vacancy|posting)\s+not\s+found\s*\.?\s*$"
+        r"|\b(?:role|position|job|posting)\s+may\s+have\s+(?:closed|expired|been\s+filled)\b"
     )
 
     @classmethod
