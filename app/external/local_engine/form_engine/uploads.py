@@ -2316,6 +2316,11 @@ class FileUploadMixin(FormEngineConstants):
         if contains(label, cover_tokens):
             return "cover"
         if contains(label, attachment_tokens):
+            # "Supporting Documents (Education Certificate)" (emply, Blue
+            # Water) names the document it wants; the cover letter went in.
+            if re.search(r"\b(certificates?|diplomas?|transcripts?|degree certificate|zeugnis)\b", label) \
+                    and not references(label):
+                return "blocked"
             return "attachment"
         if contains(label, photo_tokens):
             return "photo"

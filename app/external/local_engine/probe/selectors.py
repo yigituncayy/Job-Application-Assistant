@@ -25,7 +25,10 @@ ACTION_SELECTOR = (
     'input[type="button"],input[type="submit"],'
     # hibob's "Overview | Application" are href-less <a role="tab">; the
     # Application tab is the form. Only its label can make it a way in.
-    '[role="tab"]'
+    '[role="tab"],'
+    # emply's "Apply with E-mail" card is <apply-with-email tabindex="0"
+    # class="csa_jobapplyWith">: focusable, clickable, neither link nor button.
+    '[tabindex="0"][class*="apply" i]'
 )
 
 #: Controls whose presence means "this is a real application", not a mailing
