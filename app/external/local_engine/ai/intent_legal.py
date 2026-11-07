@@ -659,7 +659,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         return "WORK_AUTHORIZATION"
     if has("visa sponsorship", "require sponsorship", "need sponsorship", "sponsorship", "work visa", "employer sponsorship", "visa support", "sponsor you"):
         return "VISA_SPONSORSHIP"
-    if has("retain your data", "keep your data", "future opportunities", "future roles", "future vacancies", "talent pool", "candidate pool", "for 12 months", "up to 12 months", "bewaren voor toekomstige", "toekomstige vacatures"):
+    if has("retain your data", "keep your data", "future opportunities", "future roles", "future vacancies", "this or other opportunities", "about other opportunities", "talent pool", "candidate pool", "for 12 months", "up to 12 months", "bewaren voor toekomstige", "toekomstige vacatures"):
         return "FUTURE_OPPORTUNITIES_CONSENT"
     if has(
         "marketing", "newsletter", "promotional", "promotions",

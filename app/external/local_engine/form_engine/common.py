@@ -516,7 +516,10 @@ def _format_history_date_for_field(value: str, field) -> str:
         return f"{year:04d}-{month or 1:02d}-{day or 1:02d}"
     hint = normalize_text(" ".join(
         str(getattr(field, name, "") or "")
-        for name in ("label", "placeholder", "context_text")
+        # The control's own validation message names the shape too:
+        # Cornerstone's Start Date has no placeholder and answers "April 2025"
+        # with "Please enter a valid date in the format of mm/yyyy".
+        for name in ("label", "placeholder", "error", "context_text")
     ))
     if re.search(r"\bdd\s*[/.\-]\s*mm\s*[/.\-]\s*yyyy\b", hint):
         return f"{day or 1:02d}/{month or 1:02d}/{year:04d}"
