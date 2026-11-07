@@ -317,6 +317,19 @@ class PhoneNumberMixin(FormEngineConstants):
                          && !/code|prefix|dial|country|region/.test(self)) return false;
                     }
                   }catch(e){}
+                  // A NATIVE LIST WITHOUT A SINGLE DIGIT IS NOT A CALLING-CODE
+                  // LIST. talentglade draws "Country you live in" (169 names,
+                  // ISO values) in the same grid row as Phone; the geometry
+                  // test below took it for the dial half, every pass printed
+                  // "dial +90" and continued, and the required residence
+                  // country was never written (13 jobs LOOP).
+                  try{
+                    if(!explicitCode && node.tagName==='SELECT'){
+                      const opts=[...node.options].filter(o=>clean(o.value||o.text));
+                      if(opts.length>=20 && !opts.some(o=>/\d/.test((o.value||'')+' '+(o.text||''))))
+                        return false;
+                    }
+                  }catch(e){}
                   try{ if(adjacentPhone()) return true; }catch(e){}
                   let cur=node;
                   for(let depth=0; cur && depth<5; depth++,cur=cur.parentElement){
