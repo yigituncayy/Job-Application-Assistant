@@ -1494,7 +1494,7 @@ class FieldExtractionMixin(FormEngineConstants):
             # "Türkiye (+90)", and stopped Capgemini's registration for a human
             # (4 such stops in ten days of runs).
             base = hint_n if source is None else normalize_text(source)
-            padded = f" {re.sub(r'country[ /-]*region', 'country', base)} "
+            padded = f" {re.sub(r'country(?:[ /-]*|\s+(?:or|and)\s+)region', 'country', base)} "
             rules = (
                 (("confirmemail", "confirm email", "repeatemail", "repeat email",
                   "retype email", "email repeated", "email confirmation"), "Email"),
