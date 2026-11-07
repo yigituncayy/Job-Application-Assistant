@@ -2217,6 +2217,28 @@ class AccountFlowManager:
             tried.discard(host)
         print("      -> hesap doğrulandı; başvuruya link üzerinden devam ediliyor")
         obs.event("account.verified_by_link", url=str(self.page.url)[:200])
+        # THE CONFIRMED E-MAIL STILL HAS TO SEND THE APPLICATION. Teamtailor's
+        # confirm_email page: "Confirm your application for <role> -- If you
+        # are not automatically redirected, please click the button below"
+        # [Complete application]. Nothing redirected; five applications
+        # (WLG x3, Froda, NestAI) ended UNCONFIRMED and were never completed.
+        try:
+            self.page.wait_for_timeout(2500)
+            done = self.page.get_by_role(
+                "button", name=re.compile(r"^\s*(?:complete|confirm|finish|finalize|finalise)\s+(?:your\s+|my\s+)?application\s*$", re.I),
+            )
+            if not done.count():
+                done = self.page.get_by_role(
+                    "link", name=re.compile(r"^\s*(?:complete|confirm|finish|finalize|finalise)\s+(?:your\s+|my\s+)?application\s*$", re.I),
+                )
+            if done.count() and done.first.is_visible():
+                done.first.click(timeout=5_000)
+                self.page.wait_for_load_state("domcontentloaded", timeout=20_000)
+                self.page.wait_for_timeout(1500)
+                print("      -> doğrulama sayfasının 'Complete application' düğmesine basıldı")
+                obs.event("account.verification_completed_application", url=str(self.page.url)[:200])
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_follow_verification_link.complete_application")
         return True
 
     def _advance_email_step(self, email: str) -> bool:
