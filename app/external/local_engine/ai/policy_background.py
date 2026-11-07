@@ -241,6 +241,12 @@ def resolve(
         from .intent_classification import asks_for_detail
         if not options and kind != "number" and asks_for_detail(question):
             return UNHANDLED
+        # YEARS OF SCHOOLING ARE NOT YEARS OF WORK. Service Global's "How many
+        # years of total schooling including college?" took the experience
+        # floor and answered 3. The education record answers it.
+        if re.search(r"\b(?:school(?:ing)?|education|studies|study|college|university|schule|ausbildung|studium)\b", q) \
+                and not re.search(r"\b(?:work|working|professional|industry|experience as|berufserfahrung)\b", q):
+            return UNHANDLED
         skills=dict(facts.get("skills_years") or applicant.get("skills_years") or {})
         aliases={
             "microsoft 365":"microsoft_365","office 365":"microsoft_365","active directory":"active_directory",
@@ -274,6 +280,10 @@ def resolve(
             if band:
                 return {"status":"planned","intent":intent,"action":"select_option","value":band,
                         "confidence":0.97,"grounding_keys":grounding,"short_reason":f"documented experience {years:g}y in the offered band"}
+            # NO BAND HOLDS THE RECORD: every row is a claim he cannot make
+            # ("More than 7 years..." for three). Not a number, not a guess.
+            if all(re.search(r"\d", str(o)) or not str(o).strip() or re.search(r"(?i)^\s*(?:select|choose|please|--)", str(o)) for o in options):
+                return None
         m=re.search(r"(?:at least|minimum(?: of)?|minimum|mindestens)?\s*(\d+(?:[.,]\d+)?)\+?\s*(?:years?|jahren?)\b", q)
         if m:
             threshold=float(m.group(1).replace(",","."))
@@ -311,7 +321,18 @@ def _years_band_option(options: list[str], years: float) -> str | None:
         nums = [float(x.replace(",", ".")) for x in re.findall(r"\d+(?:[.,]\d+)?", text)]
         if not nums:
             continue
-        if re.search(r"\b(?:less than|under|below|fewer than|weniger als|unter)\b", text) or "<" in raw or "&lt;" in raw:
+        lower_word = re.search(r"\b(?:more than|over|mehr als|uber|at least|mindestens)\b", text)
+        upper_word = re.search(r"\b(?:less than|under|below|fewer than|weniger als|unter)\b", text)
+        if lower_word and upper_word and len(nums) >= 2:
+            # A TWO-SIDED BAND IS BETWEEN ITS NUMBERS. Service Global's "More
+            # than 10 years but less than 12 years" was read by its "less
+            # than" alone -- years < 10 -- and three years claimed ten.
+            lo, hi = nums[0], nums[1]
+            lo_ok = years >= lo if re.search(r"\b(?:at least|mindestens)\b", text) else years > lo
+            if lo_ok and years < hi and lo > best_floor:
+                best, best_floor = str(option), lo
+            continue
+        if upper_word or "<" in raw or "&lt;" in raw:
             holds = years < nums[0]
         elif re.search(r"\b(?:up to|bis zu|bis)\b", text) and len(nums) == 1:
             holds = years <= nums[0]

@@ -465,6 +465,18 @@ class DropdownMixin(FormEngineConstants):
                 named=true;
                 const r=list.getBoundingClientRect();
                 if (r.width>0 && r.height>0 && rows.length) return 'ready';
+                // Ant/rc-select: the named list is a 0x0 screen-reader copy,
+                // the drawn rows sit beside it in the same popup.
+                if (rows.length && !(r.width>0 && r.height>0)) {
+                  let up=list.parentElement;
+                  for (let d=0; up && d<4; d++, up=up.parentElement) {
+                    if (up.contains(el)) break;
+                    const b=up.getBoundingClientRect();
+                    if (!(b.width>0 && b.height>0)) continue;
+                    if ([...up.querySelectorAll('[class*="option" i],[role="option"]')]
+                        .some(o=>!list.contains(o) && o.getBoundingClientRect().height>0)) return 'ready';
+                  }
+                }
               }
               if (!named) return 'unnamed';
               // A list that SAYS it is loading is loading, typed or not:
@@ -556,7 +568,22 @@ class DropdownMixin(FormEngineConstants):
               const ownRoot=control.getRootNode?.();
               const named=namedIds.map(id=>(ownRoot && ownRoot.getElementById ? ownRoot.getElementById(id) : null)
                 || NS.deepQueryAll('#'+(window.__eaaEsc||CSS.escape)(id))[0]||null);
-              const owned=named.find(isList)||null;
+              let owned=named.find(isList)||null;
+              // A NAMED LIST DRAWN AT 0x0 IS THE SCREEN-READER COPY. Ant /
+              // rc-select names "<id>_list" (height:0, overflow:hidden) and
+              // draws the clickable rows beside it in the same popup
+              // (.rc-virtual-list). Read as the list, it had no visible rows:
+              // "Are you currently employed?" got no options and was left on
+              // the highlighted first row, "Yes" (Service Global x5).
+              if(owned && !visible(owned)){
+                let up=owned.parentElement;
+                for(let d=0; up && d<4; d++, up=up.parentElement){
+                  if(up.contains(control)) break;
+                  if(!visible(up)) continue;
+                  const drawn=NS.deepQueryWithin(up, cfg.rows).filter(el=>!owned.contains(el) && visible(el) && NS.rowText(el,200));
+                  if(drawn.length){ owned=up; break; }
+                }
+              }
               let root=owned;
               let viaProximity=false;
               // A CONTROL THAT NAMES ITS LIST, WHOSE LIST IS NOT DRAWN, HAS NO
