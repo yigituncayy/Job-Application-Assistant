@@ -1569,8 +1569,11 @@ class FieldExtractionMixin(FormEngineConstants):
                     # A LIST IS NOT A TYPED IDENTITY. UniCredit's "Preferred
                     # language of your communication-emails" <select> (English
                     # / Romanian) became "Email" and stopped the registration.
+                    # Nor is an upload: sage.hr's CV box (label "Click to upload
+                    # \"CV\" or drag it here") became "First Name" and the run
+                    # stopped on a name field that only took files.
                     if value in {"Email", "First Name", "Last Name", "Full Name", "Phone Number"} and kind in {
-                        "select", "radio", "checkbox", "checkbox_group",
+                        "select", "radio", "checkbox", "checkbox_group", "file",
                     }:
                         continue
                     # An extension is not the number: Sanofi's "Phone

@@ -949,7 +949,15 @@
                   const genericUpload = /^(click to upload|drag (and|&) drop|upload( a)? file|choose file|browse|datei (hochladen|auswählen|hinzufügen|anhängen)|add (a )?file|attach( a)? file|ajouter un fichier|añadir archivo|aggiungi file|bestand toevoegen|dodaj plik|dosya ekle|hochladen|t[eé]l[eé]charger|subir|carica|uploaden|prześlij)/i;
                   for (let box = node.parentElement, d = 0; box && d < 6; box = box.parentElement, d += 1) {
                     if (box.querySelectorAll('input[type="file"]').length !== 1) break;
+                    // A box holding the form's other fields is the form, not
+                    // the card: sage.hr's CV input climbed to <form> and was
+                    // named by its first line, "FIRST NAME *".
+                    if ([...box.querySelectorAll('input,select,textarea')].some(el => el !== node
+                        && !/^(hidden|file|submit|button)$/i.test(el.type || ''))) break;
                     const first = clean(String(box.innerText || '').split('\n').map(s => s.trim()).find(Boolean) || '');
+                    // 'Click to upload "CV" or drag it here' names its slot in quotes.
+                    const quoted = genericUpload.test(first) && first.match(/["“„']([^"”“']{2,40})["”“']/);
+                    if (quoted) return clean(quoted[1]);
                     if (first && !genericUpload.test(first) && first.length <= 80 && !/^(png|jpg|pdf|doc|max)/i.test(first)) return first;
                   }
                 }
