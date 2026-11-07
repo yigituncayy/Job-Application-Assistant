@@ -1388,6 +1388,28 @@ class DropdownMixin(FormEngineConstants):
                     const raw=clean(mirror.selectedOptions?.[0]?.text||'');
                     if(raw && matches(norm(raw))) return accept(raw);
                   }
+                  // A WEB COMPONENT'S CHIP IS ITS COMMIT. SmartRecruiters'
+                  // <spl-multiselect-autocomplete> draws "LinkedIn" as
+                  // spl-tag > .c-spl-tag-label two shadow roots down; unseen,
+                  // the next strategy clicked the row again and removed it.
+                  {
+                    const chipHost=node.getRootNode?.()?.host;
+                    if(chipHost && String(chipHost.tagName||'').includes('-')){
+                      let hit='';
+                      const walk=(root,depth)=>{
+                        if(!root || depth>6 || hit) return;
+                        for(const el of root.querySelectorAll('*')){
+                          if(/(^|[\s_-])(tag|chip|pill)-label\b/i.test(String(el.className||''))){
+                            const t=clean(el.textContent||'');
+                            if(t && matches(norm(t))){ hit=t; return; }
+                          }
+                          if(el.shadowRoot) walk(el.shadowRoot, depth+1);
+                        }
+                      };
+                      walk(chipHost.shadowRoot,0);
+                      if(hit) return accept(hit);
+                    }
+                  }
                   const values=[
                     autocomplete ? '' : node.value,node.getAttribute?.('aria-valuetext'),
                     node.getAttribute?.('data-value'),node.getAttribute?.('data-selected-value')
