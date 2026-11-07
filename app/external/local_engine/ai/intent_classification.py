@@ -230,6 +230,9 @@ def _consent_intent(text: str) -> str:
         "considered for other roles", "considered for other positions",
         "similar future positions", "future positions", "similar positions",
         "przyszłych rekrutacji", "przyszlych procesow rekrutacyjnych",
+        # Leidos (Workday): "consent to being contacted by email about this or
+        # other opportunities" -- required, left to the model, job dropped.
+        "this or other opportunities", "about other opportunities",
     )):
         return "FUTURE_OPPORTUNITIES_CONSENT"
 
