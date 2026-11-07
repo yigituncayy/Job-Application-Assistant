@@ -374,7 +374,14 @@
   NS.rowText = (el, limit) => {
     if (!el) return '';
     const label = (el.getAttribute && el.getAttribute('aria-label')) || '';
-    const own = NS.inlineText(el, limit || 200);
+    let own = NS.inlineText(el, limit || 200);
+    // A WEB-COMPONENT ROW SAYS ITS TEXT THROUGH NESTED SLOTS. SmartRecruiters'
+    // <spl-select-option label="Turkey" value="TR"> renders "Turkey +90" via
+    // spl-dropdown-item / spl-truncate slots; the composed walk read "" and
+    // the row was dropped for its inner halves.
+    if (!clean(own) && el.tagName && el.tagName.includes('-')) {
+      own = clean(el.textContent || '').slice(0, limit || 200) || (el.getAttribute('label') || '');
+    }
     // The label only adds what the text does not already say ("+93 +93").
     const extra = label && !clean(own).toLowerCase().includes(clean(label).toLowerCase()) ? label : '';
     return String(own + ' ' + extra)
@@ -477,11 +484,20 @@
     // which selects nothing -- seven times, on eight jobs (2026-11-05).
     const isRowRole = (n) => !!n && n.getAttribute
       && /^(option|menuitem|menuitemradio|menuitemcheckbox|treeitem)$/.test(n.getAttribute('role') || '');
+    // ...and so is a custom element NAMED as one (<spl-select-option>): its
+    // shadow parts ("Turkey", "+90") are halves of it, not rows. Climbs
+    // across shadow roots; 247 dial rows had read as ~490 and the cap ended
+    // before Turkey (SmartRecruiters, Deloitte Nordic 2026-11-07).
+    const isRowTag = (n) => !!n && !!n.tagName && /-option$/i.test(n.tagName);
+    const up = (n) => {
+      const root = n.getRootNode ? n.getRootNode() : null;
+      return n.parentElement || (root && root.nodeType === 11 ? root.host : null);
+    };
     const all = new Set(list);
     list = list.filter((el) => {
-      let node = el.parentElement;
-      for (let depth = 0; node && depth < 12; depth++, node = node.parentElement) {
-        if (all.has(node) && isRowRole(node)) return false;
+      let node = up(el);
+      for (let depth = 0; node && depth < 16; depth++, node = up(node)) {
+        if (all.has(node) && (isRowRole(node) || isRowTag(node))) return false;
       }
       return true;
     });
