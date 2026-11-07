@@ -189,6 +189,12 @@ class ValidationMixin(FormEngineConstants):
         for field in fields:
             if self._is_explicit_blank_field(field):
                 continue
+            # AN UPLOADED FILE NAMES ITS SLOT. skeeled renames the cover-letter
+            # card to "Yigit_Tunc…Letter.pdf" and empties the input; counted as
+            # an unanswered ".pdf" question, it held Submit (MINUSINES x3).
+            if field.kind == "file" and re.search(
+                    r"\.(pdf|docx?|odt|rtf|txt|jpe?g|png|bmp)\s*$", str(field.label or ""), re.I):
+                continue
             from .answer_selection import not_a_question
 
             if not field.required and not_a_question(field):
