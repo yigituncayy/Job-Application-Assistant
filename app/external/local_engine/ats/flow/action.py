@@ -391,7 +391,18 @@ def _report_candidates(scan: list[dict[str, Any]], ai_click: dict[str, Any]) -> 
 
 _NOTICE_MODAL_JS = r"""() => {
   const NS = window.__EAA;
-  const box = NS && NS.surface ? NS.surface() : null;
+  let box = NS && NS.surface ? NS.surface() : null;
+  // A PRIVACY LAYER OVER THE WHOLE PAGE is not a modal to surface() (consent
+  // layers never are), yet it swallows every click: eightfold's
+  // #privacy-consent-backdrop. Only a full-viewport fixed layer that says
+  // clicking its button is the agreement.
+  if (!box) {
+    box = [...document.querySelectorAll('[id*="privacy" i],[id*="consent" i],[class*="privacy-consent" i]')].find(el => {
+      const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      return cs.position === 'fixed' && r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9
+        && /by (?:engaging|clicking|continuing|proceeding|using)|call-to-action/i.test(el.innerText || '');
+    }) || null;
+  }
   if (!box) return '';
   // Only a notice: nothing to fill inside it.
   if (box.querySelector('input:not([type=hidden]),select,textarea,[contenteditable=true]')) return '';
@@ -412,8 +423,19 @@ _NOTICE_MODAL_JS = r"""() => {
   const confirmSave = (/would you like to save|save (?:these|your|the) changes|are you sure you want to (?:submit|continue|proceed|send)/i.test(ask) || sendAsk)
     && !/discard|delete|remove|withdraw|leave|lose|cancel (?:your|the|this) application/i.test(ask);
   const yesBtn = confirmSave ? buttons.find(el => /^(yes|ja|oui|s[ií]|evet|ok|save|absenden|senden|submit|send|confirm|bestätigen)$/i.test(said(el))) : null;
-  const pick = yesBtn || buttons.find(el => yes.test(said(el)) && !/cancel|abbrechen|vazge/i.test(said(el)))
+  let pick = yesBtn || buttons.find(el => yes.test(said(el)) && !/cancel|abbrechen|vazge/i.test(said(el)))
     || buttons.find(el => /close/i.test(el.className || '') || /close/i.test(el.getAttribute('aria-label') || ''));
+  // A PRIVACY NOTICE WHOSE ONE BUTTON IS THE ACCEPTANCE. eightfold (ST):
+  // "By engaging with us (clicking one of the Call-To-Action buttons) you are
+  // subject to the Privacy Terms" over the posting, with a single "Find Your
+  // Next Adventure" button; the backdrop swallowed every Apply click.
+  let accept = null;
+  if (!pick && /privacy|data protection|datenschutz|gizlilik|confidentialit/i.test(ask)
+      && /by (?:engaging|clicking|continuing|proceeding|using)|call-to-action/i.test(ask)) {
+    const real = buttons.filter(el => el.tagName === 'BUTTON' || el.getAttribute('role') === 'button');
+    if (real.length === 1) accept = real[0];
+  }
+  pick = pick || accept;
   if (!pick) return '';
   pick.setAttribute('data-eaa-notice-close', '1');
   return said(pick) || 'close';

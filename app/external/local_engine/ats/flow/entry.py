@@ -382,6 +382,13 @@ def require_entry(run: Any) -> PhaseResult:
                 code="action_loop", recoverable=False,
             )
         print(f"      [ENTRY] başvuru formuna geçiliyor: {label}")
+        # A notice layer over the posting swallows the click (eightfold's
+        # privacy backdrop): clear it first, once per page.
+        try:
+            from .action import _close_notice_modal
+            _close_notice_modal(adapter)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "entry.close_notice_before_starter")
         adapter.click_application_starter_fast(
             starter, f"{adapter.name} entry {run.step}"
         )
