@@ -409,6 +409,15 @@ class FieldStateMixin(FormEngineConstants):
                         if(active && active.getAttribute('aria-selected')!=='false')
                           selectedText=clean(active?.innerText||active?.textContent||'');
                       }
+                      // A NON-INPUT COMBOBOX SHOWS ITS CHOICE AS ITS OWN TEXT.
+                      // emply's eui-dropdown: <div role=combobox><div role=textbox
+                      // class="dropdown_title not_empty"> No </div></div>.
+                      if(!selectedText && !/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName||'')
+                         && (node.getAttribute?.('role')||'')==='combobox'){
+                        const title=node.querySelector?.('[role="textbox"],[class*="title" i],[class*="selected" i],[class*="value" i]');
+                        const own=clean((title||node).innerText||'');
+                        if(own && !/^(select|choose|please|--)/i.test(own) && !node.querySelector?.('[class*="empty" i][role="textbox"]')) selectedText=own;
+                      }
                       if(selectedText) value=selectedText;
 
                       // Some frameworks render the chosen display in a sibling

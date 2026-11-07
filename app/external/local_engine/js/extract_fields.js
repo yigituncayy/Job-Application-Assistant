@@ -2847,6 +2847,19 @@
                 if (node.tagName === 'SELECT' && [...selectToggleCarrier.values()].includes(node)) continue;
                 if (handledControls.has(node)) continue;
                 if (!inSurface(node)) continue;
+                // A LIST'S OWN SEARCH BOX IS PART OF THE LIST. emply's open
+                // eui-dropdown holds <input placeholder="Search..."> inside its
+                // role=listbox popup; extracted as a second question with the
+                // dropdown's label, it was "answered" as text, failed, and held
+                // Submit on a dropdown already set to "No" (NSPA, Blue Water).
+                if (node.tagName === 'INPUT' && node.closest?.('[role="listbox"]')
+                    && !node.closest?.('[role="option"]')
+                    && /^(text|search|)$/i.test(node.getAttribute('type') || '')) continue;
+                // ...and a combobox's painted title is its display, not a box:
+                // emply's <div role="combobox"><div role="textbox"
+                // class="dropdown_title"> No </div> became a textarea twin.
+                if (node.getAttribute?.('role') === 'textbox' && !/^(INPUT|TEXTAREA)$/.test(node.tagName)
+                    && node.parentElement?.closest?.('[role="combobox"]')) continue;
                 // A disabled dependent control is not an unanswered question.
                 // It may become active after its parent is selected; the strict
                 // re-observation loop will then discover it in the right order.

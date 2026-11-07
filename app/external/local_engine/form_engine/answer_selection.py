@@ -1076,6 +1076,33 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         print(f"      [CONDITION] {str(field.label or '')[:60]}: koşul sağlanmıyor, boş bırakıldı")
         return None
 
+    # NOBODY REFERRED HIM, AND HE IS NOT AN INSIDER ASKING TO MOVE. NSPA: "If you
+    # were referred by an NSPA staff member, please provide the full name of
+    # the person that referred you" got his own name; "I am requesting a
+    # transfer" (internal staff only) was ticked by a model.
+    label_text = str(field.label or "")
+    if chosen is None and field.kind in {"text", "textarea"} and re.search(
+        r"(?i)\b(?:person|employee|staff member|colleague|someone|who)\b.{0,30}\breferred you\b"
+        r"|^\W*if you (?:were|have been|'ve been) referred\b", label_text,
+    ):
+        if not field.required:
+            engine._mark_deliberate_blank(field)
+            _skip(ignored_optional, field, "referans yok")
+            print(f"      [REFERRAL] {label_text[:60]}: kimse önermedi, boş bırakıldı")
+            return None
+        chosen = (field, "N/A")
+        chosen_meta = {"source": "TRUTH_RECORD", "intent": "REFERRER_NAME"}
+    if chosen is None and field.kind in {"checkbox", "radio", "select", "combobox"} and re.search(
+        r"(?i)\b(?:i am |i'm )?request(?:ing)? (?:a|an internal) transfer\b|\binternal transfer\b", label_text,
+    ):
+        from ..ai.option_matching import no_option
+        options = [str(o) for o in (field.options or []) if str(o).strip()]
+        value = "false" if field.kind == "checkbox" else (no_option(options) if options else "No")
+        if value:
+            chosen = (field, value)
+            chosen_meta = {"source": "TRUTH_RECORD", "intent": "TRANSFER_REQUEST"}
+            print(f"      [TRANSFER] {label_text[:60]}: iç transfer değil -> {value}")
+
     # RECORD ROWS THE WORDS OF THE LABEL DECIDE (2026-11-03: "Year of Birth" =
     # 2026, "Year of graduation" = Bachelor's degree, "Academic Title" = Mr,
     # "To which country are you applying?" = Turkiye on a German job).
