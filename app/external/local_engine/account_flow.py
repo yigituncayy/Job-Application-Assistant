@@ -609,6 +609,11 @@ class AccountFlowManager:
         # registration failed "You must enter a user name" (Scripps, Cognizant).
         'input[id$="username" i]:not([type="password"])',
         'input[name$="username" i]:not([type="password"])',
+        # PeopleSoft (EIB): "*User Name" is HRS_APPL_WRK_HRS_OPRNAMEREG --
+        # the operator name; left empty, registration stopped (x2).
+        'input[id*="OPRNAME" i]:not([type="password"])',
+        'input[id*="OPRID" i]:not([type="password"])',
+        'input[id*="USERID" i]:not([type="password"])',
         'input[name*="email" i]',
         'input[id*="email" i]',
         'input[data-automation-id*="email" i]',
