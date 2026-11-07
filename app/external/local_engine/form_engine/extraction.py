@@ -1557,6 +1557,12 @@ class FieldExtractionMixin(FormEngineConstants):
                 ):
                     if value == "Country" and any(x in base for x in ("phone", "dial", "calling", "prefix")):
                         continue
+                    # "Please state your gender:" uses the verb. Ericsson's
+                    # (SuccessFactors) gender list became "Province / State",
+                    # was typed "Istanbul" three times and stopped the run.
+                    if value == "Province / State" and re.search(
+                            r" state (?:your|the|whether|if|which|what|how|any|all|why|when|where) ", padded):
+                        continue
                     # A LOCATION BOX UNDER "LinkedIn profile" IS STILL THE
                     # LOCATION. cezanneHR's <input id="location"> (label
                     # for="name", so no label) took "linkedin" from the box
