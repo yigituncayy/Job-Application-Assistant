@@ -222,6 +222,12 @@
                 if (documentWords) score += 18;
                 if (applicationWords) score += 18;
                 if (submitAction || sendsApplication) score += 32;
+                // A WIZARD STEP'S OWN "NEXT" IS APPLICATION EVIDENCE TOO. Mettler
+                // Toledo's (Avature) "Job specific questions" step is four required
+                // boxes and Next/Cancel: it scored exactly the 24 threshold, no
+                // root won, nothing was extracted, and the four answers were only
+                // seen when the server refused the send.
+                else if (root.matches('form') && actions.some(a => /^(next|continue|next step|weiter|suivant|siguiente|avanti|volgende|dalej|ileri|devam)$/i.test(a))) score += 12;
                 if (controls.some(node => node.matches('input[type="tel"]') || /phone|mobile|telephone/i.test([node.name,node.id,node.getAttribute('autocomplete'),node.getAttribute('aria-label')].join(' ')))) score += 8;
                 // A form that submits AND carries the documents is the
                 // application, whatever opt-in it ends with: Oracle's closing
@@ -245,7 +251,16 @@
                 // and six sections (password, terms, education...) were never read.
                 const applicationProof = (submitAction && (hasUpload || documentWords)) || identityForm
                   || (hasUpload && applicationWords && controls.length >= 12);
-                if (badRootRx.test(text) && !sendsApplication && !applicationProof) score -= 55;
+                // A LINK IS NAVIGATION, NOT THE FORM'S PURPOSE. Mettler Toledo's
+                // (Avature) wizard form carries an "Edit job alert" link; the
+                // newsletter penalty fired, no root won and its four required
+                // questions were never extracted.
+                let purposeText = text;
+                for (const link of root.querySelectorAll('a')) {
+                  const said = plain(link.innerText || '');
+                  if (said) purposeText = purposeText.replace(said, ' ');
+                }
+                if (badRootRx.test(purposeText) && !sendsApplication && !applicationProof) score -= 55;
                 else if (signsIn(root) && !sendsApplication) score -= 55;
                 // A SALES CONTACT FORM HAS NAMES AND AN EMAIL TOO. Service Global's
                 // footer "Let's Connect" (First/Last name, Email, Company Name,
