@@ -35,7 +35,12 @@ _OWNED_ELSEWHERE = re.compile(
     r"pronouns?|sexual|citizen\w*|visa|sponsor\w*|authori[sz]\w*|clearance|"
     # A sector list is where the applicant worked, not a tool (Rauland:
     # Healthcare / Government / Telecommunications were all ticked).
-    r"environments|industr\w*|sectors?)\b"
+    r"environments|industr\w*|sectors?|"
+    # Databricks: "Please confirm whether any of the below applies to you ...
+    # will only be used to ensure compliance with U.S. sanctions and export
+    # controls" -- "used" made it a skill list, and every row (citizen of
+    # Cuba, resident of Crimea, Russia...) was ticked; the guard blocked it.
+    r"sanctions?|export controls?|compliance|applies to you)\b"
 )
 _LEVEL_ROW = re.compile(
     r"\b(native|mother tongue|bilingual|fluent|advanced|intermediate|basic|beginner|elementary|"

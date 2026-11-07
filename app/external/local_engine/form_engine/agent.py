@@ -1000,6 +1000,22 @@ class FieldAgentMixin(FormEngineConstants):
                 "confidence": 0.99, "grounding_keys": ["profile"],
                 "short_reason": "skill checklist; claim every offered area",
             }
+        # A SANCTIONS SCREEN LISTS PLACES HE IS NOT FROM. Databricks: "Citizen
+        # or permanent resident of Cuba, Iran, North Korea, or Syria / resident
+        # of Crimea... / resident of Russia or Belarus / None of the above".
+        # Every row but the last is a status he does not hold.
+        if policy_options:
+            none_row = next((o for o in policy_options if re.match(r"(?i)^\s*none of the above\b", str(o))), None)
+            others = [str(o) for o in policy_options if str(o) != str(none_row or "") and str(o).strip()]
+            sanctioned = r"\b(cuba|iran|north korea|syria|crimea|donetsk|luhansk|zaporizhzhia|kherson|russia|belarus|venezuela|sudan|myanmar)\b"
+            if none_row and others and all(re.search(sanctioned, o, re.I) for o in others) \
+                    and not any(re.search(r"t[uü]rk", o, re.I) for o in others):
+                return {
+                    "status": "planned", "intent": "SANCTIONS_SCREEN",
+                    "action": "select_option", "value": str(none_row),
+                    "confidence": 0.99, "grounding_keys": ["citizenship", "residence"],
+                    "short_reason": "Turkish citizen resident in Türkiye; no listed status applies",
+                }
         experience_yes = experience_question_yes(
             str(policy_field.label or ""), policy_options, policy_field.kind,
         )
