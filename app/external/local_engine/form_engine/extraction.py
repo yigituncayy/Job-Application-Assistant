@@ -1563,6 +1563,12 @@ class FieldExtractionMixin(FormEngineConstants):
                     if value == "Province / State" and re.search(
                             r" state (?:your|the|whether|if|which|what|how|any|all|why|when|where) ", padded):
                         continue
+                    # "Other nationality" is a second one, and "If the present
+                    # nationality is different ..., provide an explanation" is a
+                    # condition: renamed "Nationality", both got "Turkey" (NSPA).
+                    if value == "Nationality" and re.search(
+                            r" (?:other|second|additional|dual|further|former|previous|if|explain|explanation) ", padded):
+                        continue
                     # A LOCATION BOX UNDER "LinkedIn profile" IS STILL THE
                     # LOCATION. cezanneHR's <input id="location"> (label
                     # for="name", so no label) took "linkedin" from the box
