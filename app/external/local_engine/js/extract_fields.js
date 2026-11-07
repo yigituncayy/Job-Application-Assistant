@@ -3315,7 +3315,10 @@
                   || ['numeric','decimal'].includes(norm(node.getAttribute('inputmode')))
                   // Only a NUMBER bounds a number: Scripps' schema-form puts
                   // step="any" on every text box, and First Name became numeric.
-                  || ['min', 'max', 'step'].some(name => /^\s*-?\d/.test(node.getAttribute(name) || ''))
+                  // A step alone is not a bound: emply (NSPA) puts step="0.1"
+                  // min="undefined" on every text box, and City, First Name
+                  // and Last Name all became numeric -- 'City' was refused.
+                  || ['min', 'max'].some(name => /^\s*-?\d/.test(node.getAttribute(name) || ''))
                   || (() => {
                       const pattern = clean(node.getAttribute('pattern')) || '';
                       if (!pattern) return false;

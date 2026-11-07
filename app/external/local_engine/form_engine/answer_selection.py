@@ -1062,6 +1062,20 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "TRUTH_RECORD", "intent": "PERMIT_DETAIL"}
             print(f"      [PERMIT-DETAIL] {str(field.label or '')[:60]}: izin yok (kayıt)")
 
+    # AN OPTIONAL "IF IT IS DIFFERENT, EXPLAIN" BOX ANSWERS A CONDITION HE DOES
+    # NOT MEET. NSPA: "If the present nationality is different from the
+    # nationality at birth, provide an explanation" got "Türkiye" -- his
+    # nationality never changed. Only nationality/name/citizenship conditions,
+    # whose truth the record holds.
+    if chosen is None and not field.required and field.kind in {"text", "textarea"} and re.search(
+        r"(?i)^\W*if\b.{0,60}\b(?:nationality|citizenship|name|surname)\b.{0,60}\b(?:differ\w*|changed?|not the same)\b",
+        str(field.label or ""),
+    ):
+        engine._mark_deliberate_blank(field)
+        _skip(ignored_optional, field, "kosulu kayitta yok (degismemis)")
+        print(f"      [CONDITION] {str(field.label or '')[:60]}: koşul sağlanmıyor, boş bırakıldı")
+        return None
+
     # RECORD ROWS THE WORDS OF THE LABEL DECIDE (2026-11-03: "Year of Birth" =
     # 2026, "Year of graduation" = Bachelor's degree, "Academic Title" = Mr,
     # "To which country are you applying?" = Turkiye on a German job).
