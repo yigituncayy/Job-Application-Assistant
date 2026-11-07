@@ -364,6 +364,10 @@ class PageAgentMixin:
                 viewport=observation.viewport,
             )
             try:
+                before_pages = set(page.context.pages)
+            except Exception:  # noqa: BLE001
+                before_pages = set()
+            try:
                 action = parse_action(raw)
                 execution = executor.execute(action, confidence=0.9)
             except ExecutionRefused as exc:
@@ -391,6 +395,30 @@ class PageAgentMixin:
             result.steps.append(did[:160])
             history.append({"step": str(step), "did": did[:160], "result": "?"})
             previous = observation
+            # A CLICK THAT OPENS A TAB MOVED THE APPLICATION THERE. BNP's
+            # "APPLY (OPENS IN A NEW TAB)" was pressed three times; each tab
+            # was left behind, read as a page that did not change, and closed
+            # as a stray at the end. The application tab follows it, as
+            # _click_and_wait does for the engine's own clicks.
+            if name == "click" and before_pages:
+                try:
+                    page.wait_for_timeout(800)
+                    popups = [p for p in page.context.pages if p not in before_pages and not p.is_closed()]
+                    popup = popups[-1] if popups else None
+                    if popup is not None:
+                        try:
+                            popup.wait_for_load_state("domcontentloaded", timeout=8_000)
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "page_agent.popup_load")
+                        popup_url = str(popup.url or "")
+                        if popup_url and popup_url != "about:blank":
+                            popup.close()
+                            page.goto(popup_url, wait_until="domcontentloaded", timeout=60_000)
+                            print(f"      [PAGE-AGENT] yeni sekme başvuru sekmesine alındı: {popup_url[:100]}", flush=True)
+                            result.progressed = True
+                            break
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "page_agent.popup_adopt")
             try:
                 page.wait_for_timeout(500)
             except Exception:  # noqa: BLE001

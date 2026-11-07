@@ -200,6 +200,7 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
     "apply as guest", "continue application", "continue as guest",
     "i'm interested", "i am interested", "im interested", "interested",
     "join us", "submit your cv", "submit your resume",
+    "send your cv", "send your resume", "send cv",
     # German
     "jetzt bewerben", "online bewerben", "bewerben", "zur bewerbung",
     # DMG MORI (bewerbermanagement.net) "Online-Bewerbung".
@@ -223,6 +224,8 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
     "aplicar", "aplicar ahora", "postularse", "postular ahora", "inscribirse",
     "candidatar-me", "candidatar me", "candidate-se", "candidatar-se a esta vaga",
     "enviar candidatura", "quero candidatar-me",
+    # Accenture es-es: "Envía tu CV" opens the Workday application.
+    "envía tu cv", "envia tu cv", "enviar cv", "envía tu candidatura", "envia tu candidatura",
     "tenho interesse", "estou interessado",
     # Nordics
     "ansok", "ansök", "ansok nu", "ansök nu", "sok", "søk", "sok stillingen",
@@ -885,6 +888,9 @@ def apply_stem_alternation() -> str:
 def is_apply_entry(label: str) -> bool:
     """Is this whole label one of the known ways into an application?"""
     probe = re.sub(r"[\s ]+", " ", str(label or "")).strip().casefold()
+    # A screen-reader note is not part of the name: BNP's "APPLY (OPENS IN
+    # A NEW TAB)" was no entry word, and the job was dropped as having none.
+    probe = re.sub(r"\s*\((?:opens?|öffnet|ouvre|abre|se abre|apre)\b[^)]*\)\s*$", "", probe)
     probe = probe.strip(" .!→>»")
     if not probe:
         return False
