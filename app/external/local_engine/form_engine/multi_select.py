@@ -690,6 +690,36 @@ class MultiSelectMixin(FormEngineConstants):
                 self._check_cancelled()
                 if not self._remove_multi_chip(target, chip):
                     print(f"      [MULTI-SELECT] {field.label[:50]}: fazla seçim kaldırılamadı: {chip[:40]}")
+            # PILLS WITHOUT AN x LEAVE THROUGH BACKSPACE. Tally (BlueOcean) hides a
+            # picked row from its list, so neither an x nor the row can take an
+            # old pill off: a "Choose 3" box held 11 and said "Maximum 3". The
+            # empty box's Backspace removes the last pill -- clear it, then put
+            # back the answer's rows.
+            if not keep_extra:
+                left = [c for c in self._multi_select_chips(target)
+                        if not any(self._chip_holds([c], row) for row in rows)]
+                try:
+                    typing_box = str(target.evaluate("el => el.tagName") or "").upper() == "INPUT"
+                except Exception:  # noqa: BLE001
+                    typing_box = False
+                if left and typing_box:
+                    try:
+                        # Focus, not click: the open list covers the box and a
+                        # click there times out (or picks a row).
+                        self._close_multi_select_menu(target)
+                        target.evaluate("el => { el.focus(); if (el.value) { el.value = ''; } }")
+                        for _ in range(60):
+                            if not self._multi_select_chips(target):
+                                break
+                            target.press("Backspace", timeout=1500)
+                            self.page.wait_for_timeout(120)
+                        print(f"      [MULTI-SELECT] {field.label[:50]}: {len(left)} fazla seçim Backspace ile temizlendi")
+                        for row in rows:
+                            self._check_cancelled()
+                            if not self._chip_holds(self._multi_select_chips(target), row):
+                                self._add_multi_select_item(target, field, row)
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_fill_multi_select.backspace_clear")
             self._close_multi_select_menu(target)
 
         chips = self._multi_select_chips(target)
