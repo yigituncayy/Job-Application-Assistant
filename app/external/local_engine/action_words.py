@@ -685,6 +685,10 @@ def is_decoy(label: str) -> bool:
         return True
     if sends_application(probe):
         return False
+    # "Apply now via Sign Up" (Glanbia) is the way in through the portal's
+    # own account: the account flow takes it from there.
+    if is_apply_entry(probe):
+        return False
     return any(word in probe for word in DECOY_ACTION_WORDS)
 
 
@@ -746,6 +750,15 @@ _OWN_CHANNEL_TAIL_RE = re.compile(
     r"\s+(?:with|using|via|mit|avec|con|com|met|med|ile)\s+"
     r"(?:(?:your|my|the|a|an|ihr(?:em|er|e)?|mein(?:em|er|e)?|votre|mon|ma|su|seu|sua|uw|jouw|kendi)\s+)?"
     r"(?:" + _OWN_CHANNEL_WORDS + r")\b.*$",
+    re.I,
+)
+
+
+#: "Apply now via Sign Up »" / "Apply by registering": the portal's own
+#: account is the channel, not a third party.
+_SIGNUP_TAIL_RE = re.compile(
+    r"\s+(?:via|by|and|through|with)\s+(?:sign(?:ing)?[\s-]?up|register(?:ing)?|registration|"
+    r"creat(?:e|ing)\s+(?:an\s+|your\s+)?account)\b.*$",
     re.I,
 )
 
@@ -902,6 +915,9 @@ def is_apply_entry(label: str) -> bool:
     # "Bewerben mit CV" (Michael Page) is "Bewerben" through the applicant's
     # own channel. Vendors were refused above, so the tail can only be CV,
     # e-mail, manual or guest -- and the entry word before it still decides.
+    probe = _SIGNUP_TAIL_RE.sub("", probe).strip(" .!→>»")
+    if probe in words:
+        return True
     return _OWN_CHANNEL_TAIL_RE.sub("", probe) in words
 
 
