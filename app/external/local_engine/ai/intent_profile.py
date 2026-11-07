@@ -51,6 +51,13 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     # took the whole number).
     if re.search(r"(^|\b)(extension|ext|durchwahl|dahili)(\b|$)", own):
         return ""
+    # A CONSENT THAT MENTIONS E-MAIL IS STILL A CONSENT. Leidos (Workday): "Do
+    # you consent to being contacted by email about this or other
+    # opportunities?" -- a required Yes/No list -- became PROFILE_EMAIL, no
+    # row was the address, and the job stopped twice.
+    if k != "email" and re.search(
+            r"\b(?:consent|agree|opt(?:\s|-)?in|subscribe|unsubscribe|permission|allow us|einwillig|zustimm)\w*\b", own):
+        return ""
     if k == "email" or re.search(r"(^|\b)(e ?mail|email address|emailadresse)(\b|$)", own):
         return "PROFILE_EMAIL"
     if k == "tel" or re.search(
