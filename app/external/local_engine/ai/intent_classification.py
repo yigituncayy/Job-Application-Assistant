@@ -236,6 +236,10 @@ def _consent_intent(text: str) -> str:
     )):
         return "FUTURE_OPPORTUNITIES_CONSENT"
 
+    # Cisco (Phenom): bare opt-ins "Send SMS" / "Send Emails" / "Send WhatsApp"
+    # under a communication-preferences block; a model ticked all three.
+    if re.match(r"^\W*(?:send|receive|allow|get)\s+(?:me\s+)?(?:sms|texts?|text messages?|e-?mails?|whatsapp|push notifications?)\W*$", text):
+        return "MARKETING_CONSENT"
     if _contains_any(text, (
         "marketing", "newsletter", "promotional", "promotions", "commercial email",
         "offers and news", "product updates", "marketing communications",
