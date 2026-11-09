@@ -598,7 +598,7 @@ def not_applicable_option(options: list[str]) -> str | None:
     if row is None:
         return None
     shown = normalize_text(str(row))
-    if any(normalize_text(p) and normalize_text(p) in shown for p in _NOT_APPLICABLE_PHRASES)             or re.match(r"\s*no (?:state|province|region|county)", str(row), re.I):
+    if any(normalize_text(p) and normalize_text(p) in shown for p in _NOT_APPLICABLE_PHRASES)             or re.match(r"\s*no (?:state|province|region|county)\b", str(row), re.I):
         return row
     return None
 

@@ -716,6 +716,12 @@ def _classify_intent(
             return "EDUCATION_DISCIPLINE"
         if re.search(r"\b(university|college)\b", own) and not re.search(
             r"\b(year|date|when|degree|gpa|grade|faculty|major|country|city|rank)\b", own
+        ) and not re.search(
+            # Revolut: "Have you participated in any Academic Olympiads ...
+            # (e.g., during high school or university)?" got "Anadolu
+            # University", and the failed write left "Winner of STEM-related
+            # olympiads" selected -- a record he does not have.
+            r"^\W*(?:\d+\W+)?(?:have|has|did|do|are|were|was)\s+you\b|\b(olympiad|competition|participat|award|prize)", own
         ):
             return "EDUCATION_SCHOOL"
     # Long explicit labels that did not match a known policy are safer as
@@ -927,7 +933,8 @@ def _classify_intent(
         # BambooHR "College/University" took the degree from its neighbour.
         "college university", "university college", "college or university",
         "university or college",
-    } or _contains_any(own, ("university or school", "school or university")):
+    } or (_contains_any(own, ("university or school", "school or university")) and not re.search(
+        r"^\W*(?:\d+\W+)?(?:have|has|did|do|are|were|was)\s+you\b|\b(?:olympiad|competition|participat|award|prize)", own)):
         return "EDUCATION_SCHOOL"
     if _contains_any(own, ("degree name", "name of degree", "degree programme", "degree program")):
         return "EDUCATION_DEGREE_NAME"

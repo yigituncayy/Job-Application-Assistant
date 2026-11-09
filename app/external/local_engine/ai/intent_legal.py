@@ -713,7 +713,8 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     } or core in {
         "school institution name", "school institution", "institution name", "school name",
         "name of school", "name of institution", "university name", "school university name",
-    } or has("university or school", "school or university"):
+    } or (has("university or school", "school or university") and not re.search(
+        r"^\W*(?:\d+\W+)?(?:have|has|did|do|are|were|was)\s+you\b|\b(?:olympiad|competition|participat|award|prize)", own)):
         return "EDUCATION_SCHOOL"
     if has("degree name", "name of degree", "degree programme", "degree program"):
         return "EDUCATION_DEGREE_NAME"

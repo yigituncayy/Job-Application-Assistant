@@ -2157,7 +2157,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             policy_action_name = ""
             policy_plan = None
         if policy_action_name == "skip_optional" and field.kind not in {"checkbox", "radio"} and re.search(
-            r"(?i)gpa|grade point average", str(field.label or "")
+            r"(?i)\bgpa\b|grade point average", str(field.label or "")
         ) and re.search(r"(?i)add (?:a |your )?(?:bachelor|master|degree|education)", str(getattr(field, "context_text", "") or "")):
             policy_action_name = ""  # the degree editor's GPA: see [GPA] below
             policy_plan = None
