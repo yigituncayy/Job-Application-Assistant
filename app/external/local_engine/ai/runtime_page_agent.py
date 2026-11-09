@@ -295,6 +295,7 @@ class PageAgentMixin:
             if name == "wait":
                 raw["milliseconds"] = 1500
             did = f"{name} {target}".strip() + (f" = {raw.get('value') or raw.get('option_text')}" if raw.get("value") or raw.get("option_text") else "")
+            lie = ""  # Cpl: a fill with no detected field read it unset (UnboundLocalError)
             # THE AGENT TELLS NO LIE THE ENGINE WOULD NOT. Marriott (Oracle):
             # "Fix work authorization to Yes for applicant's country" -- the
             # agent turned the engine's No into a right-to-work claim

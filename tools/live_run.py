@@ -143,6 +143,10 @@ def run(job_id: str, quiet: float, keep_tab: bool) -> str:
 
 
 def main() -> None:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("job_ids", nargs="+")
     ap.add_argument("--quiet", type=float, default=120.0)
