@@ -390,6 +390,29 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                     fresh = []
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "submit.post_submit_profile_form")
+        # A HANDOFF TO AN ATS IS THE NEXT STEP. Equinix's careers site takes
+        # name + e-mail + a mailed code under "Apply", then opens Workday's
+        # "Start Your Application" (Apply Manually / Autofill with Resume);
+        # read as the send, the run ended UNCONFIRMED on an empty application.
+        if not fresh:
+            try:
+                from urllib.parse import urlsplit
+                was = (urlsplit(before_url).hostname or "").casefold()
+                now_url = str(adapter.page.url or "")
+                now = (urlsplit(now_url).hostname or "").casefold()
+                ats_host = re.search(
+                    r"(?:^|\.)(?:myworkdayjobs\.com|successfactors\.(?:com|eu)|sapsf\.(?:com|eu)|taleo\.net|icims\.com|"
+                    r"oraclecloud\.com|greenhouse\.io|lever\.co|smartrecruiters\.com|ashbyhq\.com|workable\.com|"
+                    r"teamtailor\.com|personio\.(?:de|com)|recruitee\.com|jobvite\.com|bamboohr\.com)$", now)
+                if was and now and was != now and ats_host and not adapter.success_evidence(
+                        before=submit_before, submitted=True).confirmed:
+                    run.submitted_once = adapter._submission_attempted = False
+                    print(f"      [NEXT-STEP] '{run.action_label}' başvuruyu {now} sistemine devretti; form orada sürüyor")
+                    obs.event("apply.handoff_to_ats", label=str(run.action_label or "")[:80], host=now)
+                    adapter.mark_progress()
+                    return restart("başvuru başka ATS'ye devredildi; sayfa yeniden okunacak")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "submit.handoff_to_ats")
         if fresh and not adapter.success_evidence(before=submit_before, submitted=True).confirmed:
             # The application has not left: the next step is on screen.
             run.submitted_once = adapter._submission_attempted = False

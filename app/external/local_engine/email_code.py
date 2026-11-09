@@ -87,7 +87,7 @@ def _mailboxes(conn) -> list[str]:
 #: A verification code as portals actually print it: four to eight digits,
 #: standing alone. Bounded on both sides so a year, a price or an order number
 #: inside the same mail cannot be mistaken for one.
-_CODE_RX = re.compile(r"(?<![0-9])([0-9]{4,8})(?![0-9])")
+_CODE_RX = re.compile(r"(?<![A-Za-z0-9])([0-9]{4,8})(?![A-Za-z0-9])")
 
 #: Words that mark the number as the code rather than any other digits in the
 #: mail. At least one must appear near it.
@@ -204,7 +204,8 @@ def _header(message, name: str) -> str:
 #: A code made of letters AND digits ("aB3dE5gH"): Greenhouse mails an
 #: 8-character one and asks for "the 8-character code"; the digit reader took
 #: a 4-digit number from the same mail and the application was not sent.
-_ALNUM_CODE_RX = re.compile(r"(?<![A-Za-z0-9])([A-Za-z0-9]{6,12})(?![A-Za-z0-9])")
+#: Equinix mails five ("BNJ35"), 2026-11-09.
+_ALNUM_CODE_RX = re.compile(r"(?<![A-Za-z0-9])([A-Za-z0-9]{5,12})(?![A-Za-z0-9])")
 
 
 def _code_in(text: str, length: int = 0) -> str:
@@ -213,6 +214,9 @@ def _code_in(text: str, length: int = 0) -> str:
     ``length`` is what the page asked for ("enter the 8-character code");
     when known, only a code of that length is taken.
     """
+    # A LINK IS NOT A CODE. Equinix's unsubscribe URL carries "...fc258410b..."
+    # in a hex token; read as the 6-digit code it beat the real "BQO59".
+    text = re.sub(r"(?:https?://|www\.)\S+", " ", str(text or ""))
     lowered = text.casefold()
 
     def near_words(start: int, end: int) -> bool:
