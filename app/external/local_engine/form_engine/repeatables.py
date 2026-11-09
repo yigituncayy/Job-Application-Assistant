@@ -968,6 +968,41 @@ class RepeatableSectionMixin(FormEngineConstants):
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "_open_invalid_history_tile")
             return False
+        # A CARD THAT NAMES A SCHOOL HE NEVER ATTENDED IS NOT HIS RECORD.
+        # Akamai (Oracle): the resume import left "Computer Science, Czech
+        # Technical University" with its Degree locked; "fixing" it looped
+        # thirteen times. It is deleted; his own row is added from the profile.
+        schools = [normalize_text(str(row.get("school") or "")) for row in
+                   list((dict(getattr(self, "profile_data", {}) or {})).get("education") or [])
+                   if isinstance(row, dict) and str(row.get("school") or "").strip()]
+        for index, text in enumerate(tiles):
+            said = normalize_text(str(text))
+            named = re.search(r"\b(?:university|universit[aäeé]t?|college|institute|school|universidad|universita|üniversite|universite)\b", said)
+            if schools and named and not any(s and (s in said or said in s) for s in schools):
+                try:
+                    deleted = bool(self.page.evaluate(
+                        r"""(i) => {
+                          const edit = document.querySelector(`[data-eaa-invalid-tile-edit="${i}"]`);
+                          for (let n = edit.parentElement, d = 0; n && d < 6; n = n.parentElement, d++) {
+                            const del = [...n.querySelectorAll('button,[role="button"]')].find(b =>
+                              /delete|remove|sil|löschen|supprimer|eliminar/i.test([b.className, b.getAttribute('aria-label'), b.getAttribute('title'), b.innerText].join(' ')));
+                            if (del) { del.setAttribute('data-eaa-foreign-tile-delete', '1'); return true; }
+                          }
+                          return false;
+                        }""", index))
+                    if deleted:
+                        self.page.locator('[data-eaa-foreign-tile-delete="1"]').first.click(timeout=2000)
+                        self.page.wait_for_timeout(700)
+                        confirm = self.page.get_by_role("button", name=re.compile(r"^\s*(?:yes|delete|remove|ok|confirm|evet|sil)\s*$", re.I))
+                        if confirm.count() and confirm.first.is_visible():
+                            confirm.first.click(timeout=2000)
+                            self.page.wait_for_timeout(700)
+                        print(f"      [HISTORY-TILE] kayıtta olmayan okul kartı silindi: {str(text)[:90]}")
+                        obs.event("history.foreign_tile_deleted", tile=str(text)[:160])
+                        self.__dict__.pop("_repeat_row_cache", None)
+                        return True
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_open_invalid_history_tile.delete")
         for index, text in enumerate(tiles):
             key = normalize_text(str(text))
             if attempts.get(key, 0) >= 2:
