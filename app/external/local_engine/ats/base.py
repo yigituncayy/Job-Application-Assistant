@@ -1089,8 +1089,52 @@ class ATSAdapter(ABC):
         The generic loop calls this before it decides what a step is. The base
         does nothing; Workday uses it to take the one apply door that does not
         require an account.
+
+        AN APPLICATION FRAME THIS CLIENT CANNOT READ IS OPENED ON ITS OWN.
+        Cpl draws its form in <iframe class="cpl-perform-frame" src=
+        "https://cpl.my.site.com/perFORM/...">; over CDP the frame reported an
+        empty URL and no controls, the page read as 0 fields and "Continue"
+        was pressed three times. The frame's own address is the form.
         """
+        self._open_unreadable_form_frame()
         return None
+
+    def _open_unreadable_form_frame(self) -> bool:
+        done = self.__dict__.setdefault("_opened_form_frames", set())
+        try:
+            spots = self.page.evaluate(r"""() => [...document.querySelectorAll('iframe[src^="http"]')].filter(f => {
+                const r = f.getBoundingClientRect(), s = getComputedStyle(f);
+                return r.width >= 300 && r.height >= 200 && s.visibility !== 'hidden' && s.display !== 'none'
+                  && !/captcha|recaptcha|hcaptcha|youtube|vimeo|google\.com\/maps|doubleclick|googletagmanager|facebook|linkedin\.com|cookie|consent/i.test(f.src)
+                  && /apply|application|form|job|career|candidate|recruit|vacanc|bewerb/i.test([f.src, f.title, f.className, f.id].join(' '));
+              }).map(f => f.src)""") or []
+            if not spots:
+                return False
+            own = [i for i in self.page.locator('input:not([type=hidden]),select,textarea').all() if i.is_visible()]
+            if len(own) > 2:
+                return False
+            for src in spots:
+                if src in done:
+                    continue
+                readable = False
+                for frame in self.page.frames[1:]:
+                    if frame.url and src.split("?")[0] in frame.url:
+                        try:
+                            readable = bool(frame.evaluate("() => document.querySelectorAll('input,select,textarea').length"))
+                        except Exception:  # noqa: BLE001
+                            readable = False
+                        break
+                if readable:
+                    continue
+                done.add(src)
+                print(f"      [FRAME] okunamayan başvuru çerçevesi kendi adresinde açılıyor: {src[:90]}")
+                obs.event("form.frame_opened_directly", src=src[:200])
+                self.page.goto(src, wait_until="domcontentloaded", timeout=30_000)
+                self.page.wait_for_timeout(2500)
+                return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_open_unreadable_form_frame")
+        return False
 
     def _find_action_once(
         self,

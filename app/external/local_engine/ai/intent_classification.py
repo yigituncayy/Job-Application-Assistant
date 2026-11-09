@@ -240,6 +240,10 @@ def _consent_intent(text: str) -> str:
     # under a communication-preferences block; a model ticked all three.
     if re.match(r"^\W*(?:send|receive|allow|get)\s+(?:me\s+)?(?:sms|texts?|text messages?|e-?mails?|whatsapp|push notifications?)\W*$", text):
         return "MARKETING_CONSENT"
+    # Cpl: "I would like to receive other relevant Cpl communications in
+    # future." (required Yes/No) -- a model said Yes.
+    if re.search(r"\b(?:like|wish|want|agree|consent)\s+to\s+receive\b.{0,60}\b(?:communications?|messages?|updates|news|information|emails?)\b", text):
+        return "MARKETING_CONSENT"
     if _contains_any(text, (
         "marketing", "newsletter", "promotional", "promotions", "commercial email",
         "offers and news", "product updates", "marketing communications",

@@ -524,8 +524,14 @@ class FieldExtractionMixin(FormEngineConstants):
           // "vanished from the DOM" mid-write and every extraction missed the
           // shadow cache (extract_fields.js wipes light-DOM tags). Measured
           // live on Diehl.
-          const radios = NS.deepQueryAll('[role=radio]').filter(
+          // ...and a NATIVE radio inside a shadow root is one too (Cpl's
+          // Salesforce LWC perFORM: <input type=radio> in a shadow tree read
+          // as two text boxes "Yes"/"No", already answered, and the required
+          // question was never asked).
+          const inShadow = el => { const r = el.getRootNode?.(); return !!(r && r.nodeType === 11 && r.host); };
+          const radios = NS.deepQueryAll('[role=radio],input[type=radio]').filter(
             el => seen(el) && !el.hasAttribute('data-eaa-radio-group')
+              && (el.getAttribute('role') === 'radio' || inShadow(el))
           );
           // The group is the nearest ancestor that holds more than this one
           // option: the question and its answers, and nothing else.
@@ -537,7 +543,7 @@ class FieldExtractionMixin(FormEngineConstants):
               node = node.parentElement
                 || ((root && root.nodeType === 11) ? root.host : null);
               if (!node) break;
-              if (NS.deepQueryWithin(node, '[role=radio]').length > 1) {
+              if (NS.deepQueryWithin(node, '[role=radio],input[type=radio]').length > 1) {
                 group = node;
                 break;
               }
@@ -557,6 +563,7 @@ class FieldExtractionMixin(FormEngineConstants):
             for (const member of members) {
               member.setAttribute('data-eaa-radio-group', key);
               const text = clean(NS.deepTextOf(member, 80))
+                || clean(member.closest?.('label') ? NS.deepTextOf(member.closest('label'), 80) : '')
                 || clean(member.getAttribute('aria-label'))
                 || clean(member.value);
               options.push(text);
@@ -589,6 +596,18 @@ class FieldExtractionMixin(FormEngineConstants):
                 return hit ? clean(NS.deepTextOf(hit, 300)) : '';
               }).filter(Boolean).join(' ');
               label = clean(named.getAttribute('aria-label')) || byIds;
+            }
+            // The options' own box says nothing else: the question sits above it.
+            for (let up = group, d = 0; !label && d < 3; d++) {
+              const root = up.getRootNode?.();
+              up = up.parentElement || ((root && root.nodeType === 11) ? root.host : null);
+              if (!up) break;
+              let said = clean(NS.deepTextOf(up, 900));
+              for (const option of [...options].reverse()) {
+                if (option && said.endsWith(option)) said = said.slice(0, -option.length).trim();
+              }
+              said = said.replace(/This field is required\.?/ig, '').trim();
+              if (said) label = said;
             }
             const required = /\*\s*$/.test(label) || named.getAttribute('aria-required') === 'true';
             label = label.replace(/[*\s]+$/, '').trim();
@@ -670,7 +689,7 @@ class FieldExtractionMixin(FormEngineConstants):
         # then went to the one box that WAS extracted: the optional
         # "Informatiebron" picker (where did you see this vacancy).
         selector = (
-            'input:not([type="hidden"]):not([type="submit"]):not([type="button"]),'
+            'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="radio"]),'
             'textarea,select,[role="combobox"],[role="checkbox"],'
             '[contenteditable="true"],[role="textbox"]'
         )
