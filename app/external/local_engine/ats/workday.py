@@ -656,6 +656,33 @@ class WorkdayAdapter(GenericAdapter):
 
     _entered_form = False
 
+    def success_evidence(self, *, before=None, submitted: bool = False):
+        """THE JOB BOARD WITH A Job_Application_ID IS THE RECEIPT.
+
+        ESET's tenant answers Submit by dropping the applicant on its job list
+        (".../ESET_External?source=LinkedIn&Job_Application_ID=<new id>") under
+        a small dialog with nothing but a "full list of our open positions"
+        link. No wording matched, the run read the job list as a landing page,
+        pressed the first job, and the retry pass applied again: 16 runs, 16
+        "Thank you for your application to job at ESET" mails. The id is minted
+        by the send -- every run of the same posting got a new one -- so the
+        board URL carrying it, after this run pressed Submit, is the proof.
+        """
+        evidence = super().success_evidence(before=before, submitted=submitted)
+        if evidence.confirmed or self.page.is_closed():
+            return evidence
+        if not (submitted or getattr(self, "_submission_attempted", False)):
+            return evidence
+        url = str(self.page.url or "")
+        if re.search(r"[?&]Job_Application_ID=\w{8,}", url) and "/apply" not in url.casefold():
+            evidence.score = max(evidence.score, 100)
+            evidence.confirmed = True
+            evidence.probable = True
+            evidence.reasons.append("workday_board_with_application_id")
+            self._last_success_evidence = evidence
+            obs.event("workday.receipt_board", url=url[:200])
+        return evidence
+
     def before_step(self) -> None:
         """Called by the generic loop before each step is processed."""
         super().before_step()
