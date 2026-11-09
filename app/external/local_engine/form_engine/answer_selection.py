@@ -2290,6 +2290,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen_meta = {"source": "PROFILE", "intent": "EDUCATION_GPA"}
                 print(f"      [GPA] zorunlu alan: {gpa}")
 
+    # "DO YOU HAVE A LINKEDIN PROFILE?" OVER YES/NO IS ANSWERED YES. HiddenLayer
+    # (Greenhouse): the URL intent could not be written into a Yes/No list and
+    # the required question stopped the run twice.
+    if chosen is None and field.options and re.search(
+        r"(?i)\b(?:do|does) you (?:have|own|maintain) an? (?:active |public )?linked ?in(?: profile| account)?\b", str(field.label or "")
+    ) and str((dict(getattr(engine.answer_engine.profile, "personal", {}) or {})).get("linkedin_url") or "").strip():
+        from ..ai.option_matching import yes_option
+        yes = yes_option([str(o) for o in field.options])
+        if yes:
+            chosen = (field, yes)
+            chosen_meta = {"source": "PROFILE", "intent": "PROFILE_HAS_LINKEDIN"}
     # THE GRADE'S SCALE IS THE RECORD'S SCALE (4.0). Bending Spoons' degree
     # editor asks "Grading system" first; a model picked "Out of 100".
     if chosen is None and field.options and re.search(
