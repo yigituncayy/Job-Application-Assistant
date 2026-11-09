@@ -222,10 +222,110 @@ class ExternalDatabase:
         ).fetchone()
         return str(hit[0]) if hit else ""
 
+    # THE EMPLOYER'S RECEIPT OUTRANKS THE ENGINE'S VERDICT (2026-11-09). Mail
+    # from 10 days held ~50 "we received your application" receipts for jobs
+    # this table called LOOP/UNCONFIRMED/TIMEOUT: ESET's Workday took 16
+    # applications for 7 postings because every unrecognised success was
+    # retried. The mail triage DB is read-only here; a receipt that names the
+    # company within hours of the attempt (and, if it names a role, this role)
+    # settles the job as LOCAL_SUBMITTED before it can run again.
+    MAIL_DB = Path(__file__).resolve().parents[2] / "data" / "mail_triage.db"
+    _RECEIPT_STOP = frozenset(
+        "the and group gmbh ltd inc llc careers career technologies technology solutions services company for your "
+        "application thank you limited international global corporation holding plc s.a sas spa bank systems "
+        "software consulting digital engineering job jobs position role team energy portugal netherlands germany "
+        "australia spain france italy poland romania hungary belgium malta ireland nordics benelux iberica".split()
+    )
+    _OPEN_STATUSES = ("LOCAL_MANUAL_REQUIRED", "LOCAL_FAILED", "LOCAL_TIMEOUT", "LOCAL_SKIPPED",
+                      "LOCAL_UNCONFIRMED", "LOCAL_ABANDONED", "LOCAL_INCOMPLETE")
+
+    @classmethod
+    def _receipt_tokens(cls, text: str) -> set[str]:
+        return {t for t in re.findall(r"[a-z0-9]{3,}", str(text or "").casefold()) if t not in cls._RECEIPT_STOP}
+
+    def _company_key(self, company: str) -> str:
+        toks = [t for t in re.findall(r"[a-z0-9]{3,}", str(company or "").casefold()) if t not in self._RECEIPT_STOP]
+        return toks[0] if toks else ""
+
+    def mail_receipt(self, row: Any) -> str:
+        """Subject of a receipt mail for this job's last attempt, if any.
+
+        The company's FIRST distinctive word must be in the mail's sender,
+        subject or company ("Dorel Netherlands" is not any Dutch receipt).
+        A mail that names this role settles it; one that names no role settles
+        it only when no other job of that company was tried in the window.
+        """
+        try:
+            if str(row["status"] or "") not in self._OPEN_STATUSES:
+                return ""
+            key = self._company_key(row["company"])
+            stamp = str(row["updated_at"] or "")
+            if not key or not stamp or not self.MAIL_DB.exists():
+                return ""
+            at = datetime.fromisoformat(stamp)
+            lo = (at - timedelta(minutes=30)).isoformat(timespec="seconds")
+            hi = (at + timedelta(hours=3)).isoformat(timespec="seconds")
+            title = self._receipt_tokens(row["title"])
+            con = sqlite3.connect(f"file:{self.MAIL_DB.as_posix()}?mode=ro", uri=True, timeout=2)
+            try:
+                mails = con.execute(
+                    "SELECT subject, from_email, COALESCE(company,''), COALESCE(role,''), COALESCE(snippet,'') "
+                    "FROM messages WHERE category='RECEIVED' AND sent_at>=? AND sent_at<=?",
+                    (lo, hi),
+                ).fetchall()
+            finally:
+                con.close()
+            rivals = None
+            for subject, sender, mcompany, role, snippet in mails:
+                if key not in self._receipt_tokens(f"{subject} {sender} {mcompany}"):
+                    continue
+                text = self._receipt_tokens(f"{subject} {role} {snippet}")
+                if title and len(title & text) >= min(len(title), max(2, -(-len(title) * 3 // 5))):
+                    return str(subject or "receipt")
+                if self._receipt_tokens(role) - title:
+                    continue  # names another role
+                if rivals is None:
+                    rivals = [
+                        r for r in self.conn.execute(
+                            "SELECT company FROM external_jobs WHERE linkedin_job_id<>? AND updated_at>=? AND updated_at<=?",
+                            (str(row["linkedin_job_id"]), (at - timedelta(hours=3)).isoformat(timespec="seconds"), hi),
+                        ).fetchall()
+                        if self._company_key(r[0]) == key
+                    ]
+                if not rivals:
+                    return str(subject or "receipt")
+        except Exception as _obs_exc:  # noqa: BLE001 - never block the run
+            obs.swallowed(_obs_exc, "mail_receipt")
+        return ""
+
+    def settle_by_receipt(self, row: Any) -> bool:
+        subject = self.mail_receipt(row)
+        if not subject:
+            return False
+        job_id = str(row["linkedin_job_id"])
+        self.conn.execute(
+            "UPDATE external_jobs SET status='LOCAL_SUBMITTED', last_error=?, updated_at=? WHERE linkedin_job_id=?",
+            (f"receipt mail: {subject[:160]}", utc_now(), job_id),
+        )
+        self.conn.commit()
+        obs.event("external.settled_by_receipt", job_id=job_id, subject=subject[:160])
+        return True
+
+    def settle_receipts(self, days: int = 10) -> int:
+        """Settle every open job of the last ``days`` that the mailbox says was received."""
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+        rows = self.conn.execute(
+            f"SELECT * FROM external_jobs WHERE updated_at>=? AND status IN ({','.join('?' * len(self._OPEN_STATUSES))})",
+            (since, *self._OPEN_STATUSES),
+        ).fetchall()
+        return sum(1 for row in rows if self.settle_by_receipt(row))
+
     def should_skip(self, linkedin_job_id: str) -> bool:
         row = self.get_job(linkedin_job_id)
         if not row:
             return False
+        if self.settle_by_receipt(row):
+            return True
         # The scanner rewrites the status on every pass, so the try budget is
         # read from the counters too: Prodrive (found 10-18, 2 tries) was tried
         # again on 10-28 from a URL_RESOLVING row.
@@ -296,6 +396,8 @@ class ExternalDatabase:
             if rest > now and not fixed_since:
                 continue
             if self.submitted_elsewhere(str(row["linkedin_job_id"])):
+                continue
+            if self.settle_by_receipt(row):
                 continue
             picked.append(row)
             if len(picked) >= limit:

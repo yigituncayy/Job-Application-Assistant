@@ -372,6 +372,24 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         fresh = [q for q in fresh if not re.search(
             r"(?i)^\s*(?:\d+\s*/\s*\d+|search(?: jobs?| by .*)?|keywords?|stellensuche|jobsuche|buscar empleo|rechercher)\s*$",
             str(q))]
+        # A SENT APPLICATION THAT ASKS FOR THE E-MAIL AGAIN IS OFFERING A PROFILE.
+        # Dalux (HR-ON): "Send application" -> Email / First Name / Last Name /
+        # Country / privacy + "Signup" on the receipt page. Read as the next
+        # step, the run filled the talent-pool form and ended LOOP on an
+        # application whose receipt mail arrived the same minute. Only an
+        # unambiguous send label, and only a re-asked e-mail -- GetHired's
+        # ambiguous "Apply Now" -> "Complete Your Account" stays a Next.
+        if fresh:
+            try:
+                from ...action_words import sends_application
+                if sends_application(str(run.action_label or "")) and any(
+                    re.search(r"(?i)\be-?mail\b", str(q)) for q in fresh
+                ) and not any(re.search(r"(?i)password|passwort|contrase|mot de passe", str(q)) for q in fresh):
+                    obs.event("apply.post_submit_profile_form", label=str(run.action_label or "")[:80], new_fields=fresh[:8])
+                    print(f"      [SUBMIT] '{run.action_label}' sonrası profil/bülten formu ({', '.join(fresh[:4])}); gönderim sayıldı")
+                    fresh = []
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "submit.post_submit_profile_form")
         if fresh and not adapter.success_evidence(before=submit_before, submitted=True).confirmed:
             # The application has not left: the next step is on screen.
             run.submitted_once = adapter._submission_attempted = False

@@ -810,6 +810,15 @@ class ATSAdapter(ABC):
                 # Probe failure does not weaken security; fall through to the
                 # normal sticky manual checkpoint.
                 obs.swallowed(_obs_exc, "check_security")
+        if challenge == "email_verification" and getattr(self, "_submission_attempted", False):
+            # A RECEIPT THAT MENTIONS E-MAIL IS NOT A VERIFICATION WALL (RELEX:
+            # Greenhouse iframe on /confirmation, 150 s spent waiting for a link
+            # to an application already received).
+            try:
+                if self.success_evidence(submitted=True).confirmed:
+                    return
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "check_security.receipt_first")
         if challenge == "email_verification":
             # NOT a human-only challenge. The portal mailed a link to the
             # applicant's own inbox, which this engine can read: Workday's
@@ -929,6 +938,31 @@ class ATSAdapter(ABC):
                     evidence.reasons.append("ats_specific_confirmation")
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "success_evidence")
+        # THE RECEIPT CAN LIVE IN A FRAME OR A CLASS (2026-11-09, mail-proven).
+        # RELEX embeds Greenhouse: the iframe moved to /embed/job_app/
+        # confirmation while the host page still showed the advert, and the
+        # run waited for an e-mail link. Ashby's custom message ("You chose to
+        # aim high.") is no sentence anyone can list; its panel is
+        # .ashby-application-form-success-container. Both only after a send.
+        if (submitted or getattr(self, "_submission_attempted", False)) and not self.page.is_closed() and evidence.score < 85:
+            try:
+                marker = ""
+                for frame in self.page.frames[1:]:
+                    furl = str(frame.url or "")
+                    if re.search(r"(?i)/(?:job_app/)?confirmation(?:[/?#]|$)|/(?:thank[-_]?you|thanks|success)(?:[/?#.]|$)", furl) and not re.search(r"(?i)captcha|recaptcha|hcaptcha", furl):
+                        marker = "frame:" + furl[:120]
+                        break
+                if not marker and self.page.locator(
+                    '[class*="application-form-success" i],[class*="application-success" i],'
+                    '[class*="applicationSuccess" i],[data-testid*="application-success" i]'
+                ).filter(visible=True).count():
+                    marker = "success_container"
+                if marker:
+                    evidence.score += 100
+                    evidence.reasons.append("receipt_marker")
+                    obs.event("apply.receipt_marker", marker=marker)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "success_evidence.marker")
         evidence.confirmed = evidence.score >= 85
         evidence.probable = evidence.confirmed or evidence.score >= 60
         # A CHECKLIST THAT STILL ASKS FOR SECTIONS IS NOT A THANK-YOU PAGE.
