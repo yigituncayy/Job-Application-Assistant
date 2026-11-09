@@ -3021,7 +3021,9 @@ class FileUploadMixin(FormEngineConstants):
                       ].filter(Boolean).join(' '));
                       const resumeRx=/\b(resume|cv|curriculum vitae)\b/i;
                       const actionRx=/\b(upload|choose|attach|add|browse|select|drop|drag)\b/i;
-                      const fileRx=/\.(pdf|docx?|rtf)\b/i;
+                      // A NAME.pdf, not "Allowed file types: .pdf,.docx" (QCS:
+                      // the accept list read as an upload already done).
+                      const fileRx=/[\w)\]-]\.(pdf|docx?|rtf)\b/i;
                       const foreignSlotRx=/\b(photo|foto|profile picture|profile photo|headshot|portrait|passport photo|cover letter|motivation letter|additional files?|supporting documents?|certificate|diploma|transcript)\b/i;
                       // AN UPLOAD CONTROL NEVER LEAVES THE PAGE. SmartRecruiters'
                       // only light-DOM link is the footer "Privacy Notice"
@@ -3107,6 +3109,13 @@ class FileUploadMixin(FormEngineConstants):
                 try:
                     if self._import_provider_control(loc):
                         raise RuntimeError('import provider, not a file button')
+                    # A FORCED CLICK DOES NOT SCROLL. Form.io's "browse" link sat
+                    # 938 px above the viewport (QCS Staffing): "Element is outside
+                    # of the viewport", no chooser, required CV never sent.
+                    try:
+                        loc.scroll_into_view_if_needed(timeout=1_500)
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "try_resume_upload_via_button.scroll")
                     with self.page.expect_file_chooser(timeout=1_200) as info:
                         loc.click(force=True, timeout=900)
                     info.value.set_files(str(self.files.resume))
