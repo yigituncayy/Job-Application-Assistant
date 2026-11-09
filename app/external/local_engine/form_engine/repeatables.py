@@ -1284,6 +1284,14 @@ class RepeatableSectionMixin(FormEngineConstants):
             if isinstance(row, dict) and str(row.get("school") or "").strip()
         ]
         education_attempt = int(self._repeatable_expand_attempts.get("education", 0) or 0)
+        # THE PAGE REMEMBERS WHAT IT WAS GIVEN. A rebuilt engine (rescue,
+        # resume) starts with no attempts; Bending Spoons' degree editor saved
+        # its row as a card with no inputs, and the next engine opened a second
+        # editor and added the Bachelor twice. The count lives on the document.
+        try:
+            education_attempt = max(education_attempt, int(self.page.evaluate("() => window.__eaaEducationOpened || 0") or 0))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "handle_structured_history.page_count")
         education_limit = min(len(education_rows), 3)
         if education_rows and education_attempt < education_limit:
             known_schools = [normalize_text(str(row.get("school") or "")) for row in education_rows]
@@ -1404,6 +1412,10 @@ class RepeatableSectionMixin(FormEngineConstants):
                         )
                     if opened:
                         self._repeatable_expand_attempts["education"] = education_attempt + 1
+                        try:
+                            self.page.evaluate(f"() => {{ window.__eaaEducationOpened = {education_attempt + 1}; }}")
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "handle_structured_history.page_mark")
                         self._invalidate_dom_generation("education row opened")
                         print(
                             f"      [COLLECTION] education row opened: "

@@ -815,6 +815,13 @@
                     .filter(item => item.el !== node && !item.el.contains?.(node))
                     .filter(item => {
                       if (item.hasControl) return false;
+                      // ANOTHER WIDGET'S VALUE IS NOT A LABEL. Bending Spoons'
+                      // degree editor: "Country of degree" took "Bachelor" (the
+                      // Degree type box's chosen row, same line) and GPA took
+                      // "Out of 4" (the Grading box above it).
+                      if (item.el.closest?.('[class*="value-container" i],[class*="single-value" i],[class*="singleValue" i],'
+                        + '[class*="__control" i],[class*="multi-value" i],.select2-selection__rendered,.choices__item,[role="combobox"],'
+                        + '[aria-live],[class*="a11yText" i],[class*="sr-only" i],[class*="visually-hidden" i]')) return false;
                       // Ignore icon-only adornments such as the @/phone glyph
                       // immediately beside an input. They are closer than the
                       // real row label but carry no field semantics.

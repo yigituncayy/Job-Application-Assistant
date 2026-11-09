@@ -616,7 +616,7 @@ class RepeatRowsMixin(FormEngineConstants):
             else:
                 for _ in range(len(query)):
                     self.page.keyboard.press("Backspace")
-            self.page.keyboard.press("Escape")
+            self._safe_escape()
             return rows
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_typed_rows")

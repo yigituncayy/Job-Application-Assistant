@@ -353,6 +353,24 @@ class PageAgentMixin:
                                     "result": f"refused: untrue statement ({lie}); leave this answer as the engine wrote it"[:160]})
                     previous = None
                     continue
+            # A BOX THAT DENIES THE RECORD IS A LIE, NOT A SHORTCUT. Bending
+            # Spoons: the degree editor was left unfilled, so the agent ticked
+            # "I don't have any degrees" to clear the warning (2026-11-09). The
+            # applicant has a degree and work history; this box is never his.
+            if name in {"click", "check", "select", "select_option"}:
+                said = f"{did} {raw.get('target') or ''} {raw.get('option_text') or ''} {raw.get('value') or ''}"
+                if re.search(
+                    r"(?i)\b(?:i\s+)?(?:don'?t|do\s+not|have\s+no|haven'?t)\s+(?:have\s+)?(?:any\s+|a\s+)?"
+                    r"(?:university\s+|college\s+|academic\s+)?(?:degrees?|diploma|education|work\s+experience|professional\s+experience|experience)\b"
+                    r"|\bno\s+(?:university\s+|college\s+)?(?:degrees?|diploma|formal\s+education|work\s+experience)\b",
+                    said,
+                ):
+                    lie = "the applicant has a degree and work experience (profile education/experience)"
+                    print(f"      [PAGE-AGENT] reddedildi ({lie}): {did[:120]}")
+                    history.append({"step": str(step), "did": did[:160],
+                                    "result": "refused: untrue statement; fill the degree/experience entry from the profile instead"[:160]})
+                    previous = None
+                    continue
             executor = ActionExecutor(
                 page, observer.registry, form=form,
                 policy=ExecutorPolicy(

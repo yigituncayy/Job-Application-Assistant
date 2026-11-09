@@ -2149,6 +2149,18 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             if row_fact:
                 policy_action_name = ""
                 policy_plan = None
+        if policy_action_name == "skip_optional" and field.kind == "checkbox" and re.search(
+            r"(?i)(?:prefer not to (?:share|disclose|provide)|don[’']?t know|do not know).{0,30}\b(?:gpa|grade)\b",
+            str(field.label or ""),
+        ):
+            # The blank GPA said out loud: see EDUCATION_GPA_WITHHELD below.
+            policy_action_name = ""
+            policy_plan = None
+        if policy_action_name == "skip_optional" and field.kind not in {"checkbox", "radio"} and re.search(
+            r"(?i)gpa|grade point average", str(field.label or "")
+        ) and re.search(r"(?i)add (?:a |your )?(?:bachelor|master|degree|education)", str(getattr(field, "context_text", "") or "")):
+            policy_action_name = ""  # the degree editor's GPA: see [GPA] below
+            policy_plan = None
         if policy_action_name == "skip_optional" and not field.required:
             _skip(ignored_optional, field, "politika skip_optional")
             engine._mark_deliberate_blank(field)
@@ -2255,9 +2267,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # GPA IS GIVEN ONLY WHEN THE FORM DEMANDS IT (user, 2026-10-20: "gpa
     # sadece zorunluysa 2.8", on a 4.0 scale). Optional boxes stay empty; a
     # box on another scale (out of 5, 10, 100) is not converted.
-    if chosen is None and re.search(r"(?i)\bgpa\b|grade point average|cumulative grade", str(field.label or "")):
+    if chosen is None and field.kind not in {"checkbox", "radio"} and re.search(r"(?i)\bgpa\b|grade point average|cumulative grade", str(field.label or "")):
         scale_other = re.search(r"(?i)out of (?:5|10|100)|/\s*(?:5|10|100)\b|\b(?:5|10|100)[- ]point", str(field.label or ""))
-        if not field.required:
+        # A DEGREE EDITOR'S GPA GATES THE DEGREE: Bending Spoons keeps "Add
+        # degree" disabled until it is given, so it is required in effect.
+        gates_degree = bool(re.search(
+            r"(?i)add (?:a |your )?(?:bachelor|master|degree|education)", str(getattr(field, "context_text", "") or "")))
+        if not field.required and not gates_degree:
             _skip(ignored_optional, field, "GPA opsiyonel; bos birakildi")
             engine._mark_deliberate_blank(field)
             return None
@@ -2273,6 +2289,26 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen = (field, gpa)
                 chosen_meta = {"source": "PROFILE", "intent": "EDUCATION_GPA"}
                 print(f"      [GPA] zorunlu alan: {gpa}")
+
+    # THE GRADE'S SCALE IS THE RECORD'S SCALE (4.0). Bending Spoons' degree
+    # editor asks "Grading system" first; a model picked "Out of 100".
+    if chosen is None and field.options and re.search(
+        r"(?i)grading (?:system|scale)|gpa scale|grade scale|scale of (?:the )?(?:gpa|grade)", str(field.label or "")
+    ):
+        four = next((str(o) for o in field.options if re.search(r"(?<![\d.])4(?:[.,]0+)?(?![\d.])", str(o))), "")
+        if four:
+            chosen = (field, four)
+            chosen_meta = {"source": "PROFILE", "intent": "EDUCATION_GPA_SCALE"}
+    # "PREFER NOT TO SHARE MY GPA" IS THE BLANK GPA SAID OUT LOUD. An editor
+    # that keeps "Add degree" disabled until GPA or this box is given would
+    # otherwise never take the degree (user: optional GPA stays blank).
+    if chosen is None and field.kind == "checkbox" and re.search(
+        r"(?i)(?:prefer not to (?:share|disclose|provide)|don[’']?t know|do not know).{0,30}\b(?:gpa|grade)\b"
+        r"|\b(?:gpa|grade)\b.{0,30}(?:prefer not to (?:share|disclose)|not available)",
+        str(field.label or ""),
+    ):
+        chosen = (field, "Yes")
+        chosen_meta = {"source": "PROFILE", "intent": "EDUCATION_GPA_WITHHELD"}
 
     # A TYPED "WHICH LANGUAGES DO YOU SPEAK" IS THE RECORD, IN THE FORM'S
     # LANGUAGE. BURGA's English form got "Anadilim Türkçe ve profesyonel

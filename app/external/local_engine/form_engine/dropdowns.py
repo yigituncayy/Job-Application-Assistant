@@ -830,6 +830,31 @@ class DropdownMixin(FormEngineConstants):
             open_list = False
         if not open_list:
             return
+        # INSIDE A MODAL, ESCAPE IS THE MODAL'S. Bending Spoons' degree editor
+        # listens on the document: Escape closed the react-select menu AND the
+        # editor, so no degree was ever added. There the list is closed the
+        # way a person does it -- a click on the panel's own empty corner.
+        try:
+            spot = self.page.evaluate(deep_script(r"""() => {
+              const S = window.__EAA.surface();
+              if (!S) return null;
+              let panel = S;
+              const W = innerWidth, H = innerHeight;
+              const ctl = S.querySelector('input:not([type=hidden]),select,textarea,[role=combobox]');
+              if (ctl) { for (let n = ctl.parentElement; n && n !== S; n = n.parentElement) {
+                const r = n.getBoundingClientRect(); if (r.width < W * 0.9 || r.height < H * 0.9) panel = n; } }
+              const r = panel.getBoundingClientRect();
+              return {x: r.left + r.width / 2, y: r.top + Math.min(14, r.height / 4)};  // a rounded corner is not the panel
+            }"""))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_safe_escape.surface")
+            spot = None
+        if spot:
+            try:
+                self.page.mouse.click(float(spot["x"]), float(spot["y"]))
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_safe_escape.click")
+            return
         try:
             self.page.keyboard.press("Escape")
         except Exception as _obs_exc:  # noqa: BLE001

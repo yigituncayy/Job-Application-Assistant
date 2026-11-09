@@ -226,7 +226,7 @@ class FieldWriterMixin(FormEngineConstants):
         key = str(field.key)
         try:
             # A list left open by the previous field covers this one.
-            self.page.keyboard.press("Escape")
+            self._safe_escape()
             self.page.wait_for_timeout(120)
             row = self._scope.locator(f'[data-eaa-painted-row="{key}"]').first
 
@@ -251,7 +251,7 @@ class FieldWriterMixin(FormEngineConstants):
                 self.page.wait_for_timeout(300)
             press(row)
             self.page.wait_for_timeout(200)
-            self.page.keyboard.press("Escape")
+            self._safe_escape()
         except Exception as exc:  # noqa: BLE001
             print(f"      [PAINTED-SELECT] {str(field.label)[:50]}: çizili liste seçilemedi ({type(exc).__name__}: {str(exc).splitlines()[0][:80]} | {[l.strip()[:90] for l in str(exc).splitlines() if 'intercept' in l or 'visible' in l or 'locator(' in l][:3]})")
             obs.swallowed(exc, "_sync_painted_select.click")

@@ -1680,7 +1680,10 @@ class AccountFlowManager:
                 // SuccessFactors masks its mailed passcode: type=password counts
                 // only when the box names itself a code.
                 if(el.type==='password' && !explicit) return [];
-                return explicit || (pageCode && (/\bcode\b/i.test(label)||el.maxLength===1)) ? [i] : [];
+                // Bending Spoons: one nameless box, inputmode=numeric maxlength=8,
+                // under "Enter the 8-digit code below" -- the box's shape names it.
+                const shaped=el.inputMode==='numeric' && el.maxLength>=4 && el.maxLength<=12;
+                return explicit || (pageCode && (/\bcode\b/i.test(label)||el.maxLength===1||shaped)) ? [i] : [];
               });
             }""")
             return [inputs.nth(i) for i in indices]
@@ -1771,7 +1774,7 @@ class AccountFlowManager:
         # explicit verification actions; generic actions belong only to a
         # dedicated code container, never to the entire application page.
         submit = find_clickable(self.page, (
-            r"^\s*(?:verify|confirm|validate)(?:\s+(?:email|code|e-mail))?\s*$",
+            r"^\s*(?:verify|confirm|validate)(?:\s+(?:email|code|e-mail))?(?:\s+(?:and|&)\s+(?:submit|continue|apply|send))?\s*$",
             r"^\s*(?:doğrula|dogrula|onayla|best[aä]tigen|bevestigen)\s*$",
         ))
         if submit is None:
@@ -1808,7 +1811,7 @@ class AccountFlowManager:
             try:
                 marked = boxes[-1].evaluate(deep_script(r"""box => {
                   const r = box.getBoundingClientRect();
-                  const fwd = /^(?:continue|next|submit|send|verify|confirm|weiter|fortfahren|devam|ileri|g[oö]nder|doorgaan|volgende|continuer|suivant|continuar|siguiente|avanti)$/i;
+                  const fwd = /^(?:(?:verify|confirm) (?:and|&) (?:submit|continue|apply|send)|continue|next|submit|send|verify|confirm|weiter|fortfahren|devam|ileri|g[oö]nder|doorgaan|volgende|continuer|suivant|continuar|siguiente|avanti)$/i;
                   const resend = /resend|again|new (?:code|passcode)|erneut|tekrar/i;
                   const hits = [...__EAA.deepQueryAll('button,input[type=submit],input[type=button],[role=button],a')]
                     .filter(el => {

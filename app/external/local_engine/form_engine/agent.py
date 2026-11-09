@@ -366,7 +366,7 @@ class FieldAgentMixin(FormEngineConstants):
                     self._discovery_open_key = str(field.key or "")
                 try:
                     if not keep_open:
-                        self.page.keyboard.press("Escape")
+                        self._safe_escape()
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_discover_live_options")
                 if not options and awaiting_input:
@@ -490,7 +490,7 @@ class FieldAgentMixin(FormEngineConstants):
                 break
         try:
             self._clear_text_control(field)
-            self.page.keyboard.press("Escape")
+            self._safe_escape()
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_reveal_applicant_country_rows.reset")
         if not found:
@@ -540,7 +540,7 @@ class FieldAgentMixin(FormEngineConstants):
         try:
             self.page.keyboard.press("Control+A")
             self.page.keyboard.press("Backspace")
-            self.page.keyboard.press("Escape")
+            self._safe_escape()
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_reveal_country_via_popup_search.reset")
         if not found:
