@@ -173,6 +173,29 @@ class AnswerSelectionMixin(FormEngineConstants):
                     return True
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "prefill.record_truth")
+        # A DRAFT THE SITE KEPT IS NOT HIS RECORD. Revolut stores every
+        # application's answers: a failed write left "Arts/design" as faculty
+        # and "Winner of STEM-related olympiads" under an awards question, and
+        # each later run read both as answered. A record list whose shown row
+        # differs from the policy's own pick (or claims a prize) is re-answered.
+        if field.kind in {"select", "combobox"} and str(field.value or "").strip():
+            try:
+                intent = classify_intent(str(field.label or ""), str(field.context_text or ""),
+                                         kind=field.kind, options=list(field.options or []))
+                shown = normalize_text(str(field.value or ""))
+                if re.search(r"(?i)olympiad|competition", str(field.label or "")) and re.search(
+                        r"\b(winner|won|medal|finalist|prize|laureate|participant|participated)\b", shown):
+                    print(f"      [TRUTH-RECORD] önceden dolu '{field.value}' kayıtta yok: {str(field.label or '')[:70]}")
+                    return True
+                if intent in {"EDUCATION_DISCIPLINE", "EDUCATION_SCHOOL", "EDUCATION_DEGREE_NAME"}:
+                    probe = field if field.options else self._agent_prepare_field(field)
+                    plan = (self._agent_policy_plan(probe) or {}) if probe.options else {}
+                    wanted = str(plan.get("value") or "")
+                    if str(plan.get("action") or "") == "select_option" and wanted and normalize_text(wanted) != shown:
+                        print(f"      [TRUTH-RECORD] önceden dolu '{field.value}' kayda aykırı ({wanted}): {str(field.label or '')[:70]}")
+                        return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "prefill.record_list")
         # A PAY CURRENCY THE SITE DEFAULTED (Keka: "Current Salary" USD on an
         # İstanbul role; the expected salary's currency mirrors it, so 95,000
         # went out as dollars) is re-answered in the job country's money.
