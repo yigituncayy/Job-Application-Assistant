@@ -744,7 +744,16 @@ class FormEngineCore(FormEngineConstants):
             return self.page
         try:
             surface = bool(eval_deep(self.page, "() => Boolean(window.__EAA.surface())", default=False))
-            choice_key = (self.page.url, surface, tuple((id(f), f.url) for f in frames))
+            # A FRAME THAT TURNS VISIBLE IS A NEW CANDIDATE. Deel's form is an
+            # iframe hidden until the "Application" tab is clicked: same URL,
+            # same frame list, so the choice made while it was hidden (the top
+            # page, 0 fields) was kept and the tab was pressed three times.
+            def _shown(f) -> bool:
+                try:
+                    return bool(f.frame_element().is_visible())
+                except Exception:  # noqa: BLE001
+                    return False
+            choice_key = (self.page.url, surface, tuple((id(f), f.url, _shown(f)) for f in frames))
         except Exception:  # noqa: BLE001
             choice_key = None
         cached = getattr(self, "_scope_choice", None)

@@ -204,23 +204,49 @@ class ExternalDatabase:
             (linkedin_job_id,),
         ).fetchone()
 
+    _TRACKING_PARAM = re.compile(
+        r"(?i)^(?:utm_\w+|source|src|gh_src|ref|referrer|trk|trackingid|lever-source|lever-origin|"
+        r"jobpipeline|jobboard|iis|iisn|mode|lang|locale|domain|codes|ccid|sourcetype|ss|t)$"
+    )
+
+    @classmethod
+    def _posting_key(cls, url: str) -> str:
+        """The URL without its tracking parameters: what names the posting.
+
+        THE QUERY CAN BE THE POSTING. Deel's adverts are all
+        /careers/job/?ats_id=<id>; cut at "?", one sent application made
+        every other Deel job "submitted elsewhere". Only tracking parameters
+        (source, utm_*, gh_src, ...) are dropped.
+        """
+        from urllib.parse import parse_qsl, urlsplit
+        parts = urlsplit(str(url or "").strip())
+        if not parts.netloc:
+            return ""
+        keep = sorted((k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not cls._TRACKING_PARAM.match(k))
+        query = "&".join(f"{k}={v}" for k, v in keep)
+        return f"{parts.netloc.casefold()}{parts.path.rstrip('/')}" + (f"?{query}" if query else "")
+
     def submitted_elsewhere(self, linkedin_job_id: str) -> str:
         """Another queue row already SUBMITTED to this same application URL."""
         row = self.get_job(linkedin_job_id)
-        url = str((row["external_url"] if row else "") or "").split("?")[0].rstrip("/")
-        if not url:
+        key = self._posting_key(str((row["external_url"] if row else "") or ""))
+        if not key:
             return ""
-        hit = self.conn.execute(
+        base = str(row["external_url"] or "").split("?")[0].rstrip("/")
+        rows = self.conn.execute(
             # A form left complete at its CAPTCHA, or sent without proof, is
             # the same application too: Revolut lists one position under two
             # LinkedIn ids, and the second filled the CAPTCHA_PENDING form
             # again from the top.
-            "SELECT linkedin_job_id FROM external_jobs WHERE linkedin_job_id<>? AND status IN "
+            "SELECT linkedin_job_id, external_url, final_url FROM external_jobs WHERE linkedin_job_id<>? AND status IN "
             "('LOCAL_SUBMITTED','SHORTLIST_APPLIED','CAPTCHA_PENDING','LOCAL_UNCONFIRMED','ALREADY_APPLIED')"
-            " AND (external_url=? OR external_url LIKE ? OR final_url=? OR final_url LIKE ?) LIMIT 1",
-            (linkedin_job_id, url, url + "?%", url, url + "?%"),
-        ).fetchone()
-        return str(hit[0]) if hit else ""
+            " AND (external_url LIKE ? OR final_url LIKE ?)",
+            (linkedin_job_id, base + "%", base + "%"),
+        ).fetchall()
+        for hit in rows:
+            if key in (self._posting_key(hit[1] or ""), self._posting_key(hit[2] or "")):
+                return str(hit[0])
+        return ""
 
     # THE EMPLOYER'S RECEIPT OUTRANKS THE ENGINE'S VERDICT (2026-11-09). Mail
     # from 10 days held ~50 "we received your application" receipts for jobs
