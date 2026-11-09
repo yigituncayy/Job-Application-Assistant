@@ -2450,6 +2450,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     # the field-scoped model sees that stance together
                     # with his whole history. Stopping there threw away
                     # a finished form over its last question.
+                    # A COUNTRY LIST WITHOUT HIS COUNTRY IS A CLOSED DOOR, not a
+                    # question. IDEMIA/Puig (SuccessFactors): 250 countries, no
+                    # TR row; the run asked for a human twice per job.
+                    opts = [str(o) for o in (field.options or []) if str(o).strip()]
+                    if field.kind == "select" and len(opts) >= 50 and re.search(r"(?i)country|residen|nationalit|land|pays|pa[ií]s", str(field.label or "")):
+                        from ..utils import canonical_country_option
+                        if not any(canonical_country_option(o) == "turkiye" for o in opts):
+                            raise LocationBlocked(
+                                f"Ülke listesinde Türkiye yok: {field.label[:80]} ({len(opts)} ülke)",
+                                phrase="country list without Türkiye", kind="explicit",
+                            )
                     if not engine._stance_or_open_question(field):
                         raise ManualCheckpoint(
                             f"Form Agent bu zorunlu alan için doğrulanabilir gerçek bulamadı: {field.label}",
