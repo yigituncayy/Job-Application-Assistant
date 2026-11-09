@@ -1013,7 +1013,7 @@ class FieldStateMixin(FormEngineConstants):
                 if target.count():
                     try:
                         if str(target.get_attribute("aria-expanded") or "").casefold() == "true":
-                            self.page.keyboard.press("Escape")
+                            self._safe_escape()
                     except Exception as _obs_exc:
                         obs.swallowed(_obs_exc, "_live_field_matches")
                     try:

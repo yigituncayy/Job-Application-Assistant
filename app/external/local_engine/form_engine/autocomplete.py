@@ -227,7 +227,7 @@ class AutocompleteMixin(FormEngineConstants):
         # which Lucca's prefix picker filtered its 245 rows at all.
         if str(self._popup_expanded_state(target)) == "true":
             try:
-                self.page.keyboard.press("Escape")
+                self._safe_escape()
                 self.page.wait_for_timeout(160)
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_type_search_term.collapse")

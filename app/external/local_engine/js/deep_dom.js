@@ -687,6 +687,17 @@
       .filter(([el, n]) => n >= points.length * 0.3 && contentOf(el))
       .filter(([el]) => {
         if (saysDialog(el)) return true;
+        /* A WRAPPER THAT IS MOSTLY EMPTY AROUND A CENTRED PANEL IS A DIALOG,
+         * whatever its classes say. Bending Spoons: Tailwind "fixed top-0
+         * left-0 z-[60] flex h-full w-full items-center", no role, no word --
+         * the degree editor was read as part of the page behind it, its boxes
+         * took the advert's labels and "Add degree" was never pressed. An app
+         * shell's clicks land on its content, never on the bare wrapper. */
+        const own = points.filter((p) => p.cover === el);
+        const bare = own.filter((p) => p.hit === el).length;
+        const middle = points.find((p) => p.center);
+        if (bare >= points.length * 0.3 && middle && middle.cover === el
+            && middle.hit && middle.hit !== el) return true;
         for (const p of points) {
           if (p.cover !== el || !p.hit) continue;
           for (let n = p.hit, d = 0; n && n !== el && d < 40; d++, n = composedParent(n)) {

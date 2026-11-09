@@ -85,6 +85,9 @@ class SubmissionSuccessDetector:
             "your application has been sent",
             "your application has been received",
             "your application was submitted",
+            # Bending Spoons: "All done! Keep an eye on your email to see what
+            # comes next." after the e-mailed code (2026-11-09).
+            "keep an eye on your email to see what comes next",
             # An explicit acknowledgement of receipt is a confirmation, even
             # when the page immediately asks for more. jobposting.pro answers
             # a finished application with "We acknowledge receipt of your
