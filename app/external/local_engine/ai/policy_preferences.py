@@ -257,6 +257,13 @@ def resolve(
             key = "onsite_work"
         if value is not None:
             enabled = bool(value) if not isinstance(value, str) else normalize_text(value) in {"yes","true","1","evet"}
+            # "WILL THIS IMPACT YOUR APPLICATION?" ASKS FOR THE OBJECTION.
+            # 3S Money: "Our hybrid working policy is 2 days remote weekly,
+            # will this impact your application with us?" got Yes -- a
+            # willing applicant's answer there is No (2026-11-10).
+            if re.search(r"\b(?:impact|affect|be an? (?:problem|issue|concern)|cause (?:you )?(?:any )?(?:problem|issue)"
+                         r"|concerns? (?:about|with)|deal[- ]?breaker|prevent you)\b", q):
+                enabled = not enabled
             if options:
                 choice = yes_option(options) if enabled else no_option(options)
                 if choice:
