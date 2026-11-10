@@ -1994,6 +1994,11 @@ class AccountFlowManager:
         page this engine reaches on this portal is behind it.
         """
         url = str(self.page.url or "")
+        # TALEO MAILS AN ACCESS CODE, NOT A LINK (NATO 2026-11-10): "User
+        # Name / Access Code -- access the login page and follow the
+        # instructions". The code is the account's first password.
+        if "taleo.net" in url.casefold() and self._taleo_access_code_login():
+            return True
         # A CODE NOT YET ASKED FOR. Roche (Phenom) opens with "verify your
         # email address": an e-mail box and "Get OTP". The mailbox was read
         # for a link nobody had sent; the box is filled and the code asked
@@ -2034,6 +2039,69 @@ class AccountFlowManager:
         if time.time() - float(getattr(self, "_code_found_at", 0.0) or 0.0) < 600:
             return False
         return self._open_mailed_verification_link(since, timeout_seconds=timeout_seconds)
+
+    def _taleo_access_code_login(self) -> bool:
+        """Sign in with Taleo's mailed access code, then set the stored password."""
+        url = str(self.page.url or "")
+        text = self._text()
+        if not ("access code" in text or "registration confirmation" in text
+                or re.search(r"(?i)validate your e-?mail", text) or self._login_form_visible()):
+            return False
+        key = "taleo_code:" + (urlsplit(url).hostname or "")
+        if key in self._verification_attempts:
+            return False
+        self._verification_attempts.add(key)
+        from .email_code import fetch_access_code
+
+        print("      -> Taleo erişim kodu gelen kutusunda aranıyor")
+        user, code = fetch_access_code(
+            since=self._verification_since() - 120, timeout_seconds=45.0, stop=self._mail_wait_stop,
+        )
+        if not code:
+            return False
+        password = str(self.profile.personal.get("ats_password") or "").strip()
+        login_url = re.sub(r"(?i)/register\.jsf", "/login.jsf", url.split("#")[0], count=1)
+        try:
+            if login_url != url:
+                self.page.goto(login_url, wait_until="domcontentloaded", timeout=45_000)
+                self.page.wait_for_timeout(2_000)
+            if user:
+                self._fill_first((
+                    'input[id*="username" i]:not([type="password"])', 'input[name*="username" i]:not([type="password"])',
+                    'input[id*="userName" i]', 'input[type="text"]',
+                ), user)
+            self._fill_first((self.ACCOUNT_PASSWORD_INPUT,), code)
+            login = find_clickable(self.page, self.LOGIN_PATTERNS)
+            if login is not None:
+                safe_click(login, timeout=5_000)
+            else:
+                self.page.locator(self.ACCOUNT_PASSWORD_INPUT).first.press("Enter", timeout=3_000)
+            self.page.wait_for_timeout(4_000)
+            # The first sign-in asks for a new password: old/access-code box
+            # takes the code, the new pair takes the stored password.
+            boxes = self.page.locator(self.ACCOUNT_PASSWORD_INPUT)
+            visible = [boxes.nth(i) for i in range(boxes.count()) if boxes.nth(i).is_visible()]
+            if len(visible) >= 2 and password:
+                for box in visible:
+                    hint = normalize_text(" ".join(filter(None, [
+                        str(box.get_attribute("id") or ""), str(box.get_attribute("name") or ""),
+                        str(box.get_attribute("aria-label") or ""),
+                    ])))
+                    box.fill(code if re.search(r"old|current|access|temporar", hint) else password, timeout=3_000)
+                save = find_clickable(self.page, (
+                    r"^\s*(?:save|submit|ok|continue|change password|confirm)\s*$",
+                ), prefer_bottom=True)
+                if save is not None:
+                    safe_click(save, timeout=5_000)
+                    self.page.wait_for_timeout(3_500)
+                print("      -> Taleo: erişim koduyla girildi, parola kayıtlı parolaya ayarlandı")
+            else:
+                print("      -> Taleo: erişim koduyla giriş denendi")
+            obs.event("account.taleo_access_code", host=(urlsplit(url).hostname or ""))
+            return True
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_taleo_access_code_login")
+            return False
 
     _SEND_CODE_RX = (
         r"get\s+(?:an?\s+)?(?:otp|code|one[- ]time\s+(?:password|code))",
@@ -2676,6 +2744,10 @@ class AccountFlowManager:
         retried = getattr(self, "_older_password_hosts", None)
         if not isinstance(retried, set):
             retried = self._older_password_hosts = set()
+        # A Taleo account opened by this run has a MAILED access code as its
+        # first password (NATO).
+        if "taleo.net" in host and self._taleo_access_code_login():
+            return True
         for password in older:
             if host in retried or password == str(credentials.get("password") or ""):
                 continue

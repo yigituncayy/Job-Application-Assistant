@@ -621,3 +621,34 @@ def fetch_verification_link(
         print("      ! hesap doğrulama linki gelmedi")
         obs.event("account.verification_link_missing", level="WARNING")
     return ""
+
+
+def fetch_access_code(
+    *,
+    since: float,
+    timeout_seconds: float = 120.0,
+    poll_seconds: float = 6.0,
+    stop: Callable[[], bool] | None = None,
+) -> tuple[str, str]:
+    """(user name, access code) from a Taleo "Registration Confirmation" mail.
+
+    NATO's Taleo registration mails "User Name: yigit.tuncay / Access Code:
+    qSm/FUO8=QE" and no link: the code is the first password of the account
+    and the login page then asks for a new one (2026-11-10).
+    """
+    found: dict[str, str] = {}
+
+    def pick(message) -> str:
+        body = re.sub(r"(?:&nbsp;|\s)+", " ", _text_of(message))
+        code = re.search(r"Access Code\s*:\s*(\S+)", body, re.I)
+        if not code:
+            return ""
+        user = re.search(r"User ?Name\s*:\s*(\S+)", body, re.I)
+        found["user"] = user.group(1) if user else ""
+        return code.group(1)
+
+    code = _poll_mailbox(
+        pick, since=since, timeout_seconds=timeout_seconds, poll_seconds=poll_seconds,
+        label="erişim kodu", stop=stop, fresh_after=since,
+    )
+    return found.get("user", ""), code
