@@ -821,9 +821,11 @@ def fill_education(page: Page, education: list[dict]) -> int:
                 containing=("bachelor of science", "bachelor of engineering", "bsc", "beng"),
             ) or widgets.select_listbox_button(
                 page, f"#{row}--degree", ("Bachelors", "Bachelor", "Bachelor's Degree"),
+                # Deutsche Bank: "Undergraduate degree obtained" (beside "Some
+                # Undergraduate study") is the bachelor row.
                 choose=lambda rows: next(
                     (r for r in rows if "bachelor" in r and not re.search(r"\barts?\b|\(ba\)|\bfine\b", r)), ""
-                ),
+                ) or next((r for r in rows if re.match(r"\s*undergraduate (?:degree|diploma)\b(?!.*\bsome\b)", r)), ""),
             )
             if not chosen:
                 print("      ! [WORKDAY] Degree: lisans (bilim/mühendislik) listede bulunamadı")
