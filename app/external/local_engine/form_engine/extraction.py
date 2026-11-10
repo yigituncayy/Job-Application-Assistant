@@ -1265,7 +1265,11 @@ class FieldExtractionMixin(FormEngineConstants):
         result = [
             field for field in result
             if not self._JOB_PAGE_WIDGET_RX.search(str(field.dom_id or ""))
-            and not self._JOB_PAGE_WIDGET_RX.search(str(field.label or ""))
+            # A REQUIRED question that names the talent community is a
+            # question of the application (ASML Workday: "join the ASML
+            # Global Talent Community ... Yes/No*" was sieved out, and Save
+            # and Continue was pressed three times into it).
+            and (field.required or not self._JOB_PAGE_WIDGET_RX.search(str(field.label or "")))
             # Avature's hidden template row ("42346-7-sample"): Siemens'
             # "Is current study?" blocked Next in three jobs (2026-10-31).
             and not re.search(r"[-_]sample$", str(field.dom_id or ""))
