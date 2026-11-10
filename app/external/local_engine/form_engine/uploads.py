@@ -2023,7 +2023,7 @@ class FileUploadMixin(FormEngineConstants):
                       if(text && text.length<=160) out.push(text);
                       if(out.length>=6) break;
                     }
-                    cur=cur.parentElement;
+                    cur=cur.parentElement || ((cur.getRootNode && cur.getRootNode().host) || null);  // across the shadow host (SmartRecruiters spl-dropzone)
                     // The section itself, when heading, hint and button are
                     // wrapped together instead of laid out as siblings. Short
                     // enough to be one slot's own block; the card around
