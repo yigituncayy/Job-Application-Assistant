@@ -3141,6 +3141,20 @@ class AccountFlowManager:
             obs.swallowed(exc, "sign_in_via_page_link")
             return False
         print(f"      [ACCOUNT] giriş {'başarılı' if signed_in else 'olmadı'}")
+        # BACK TO THE APPLICATION. Deutsche Bahn (Avature) signs in onto the
+        # candidate's dashboard (ProfileApplications); the job's own apply page
+        # is where the application continues (2026-11-10).
+        if signed_in:
+            try:
+                now = str(self.page.url or "")
+                job = re.search(r"(?i)[?&](?:jobid|job_id|reqid|requisitionid)=([\w-]+)", url)
+                if (job and job.group(1) not in now
+                        and re.search(r"(?i)profile|dashboard|myaccount|my-account|home|applications\b", now)):
+                    print("      [ACCOUNT] giriş panele indi; başvuru sayfasına dönülüyor")
+                    self.page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+                    self.page.wait_for_timeout(2_500)
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "sign_in_via_page_link.back")
         return bool(signed_in)
 
     def _accept_agreement_page(self, click_and_wait: Callable | None = None) -> bool:
@@ -3327,6 +3341,29 @@ class AccountFlowManager:
         # and HR Hub were registered again on every advert.
         if self._registration_form_visible() and self.registry.known(str(self.page.url or "")):
             if self.sign_in_via_page_link("bu portalda hesap kayıtlı; kayıt yerine giriş"):
+                return True
+        # "I AM A NEW USER / I ALREADY HAVE A USER PROFILE -> LOG IN." Deutsche
+        # Bahn (Avature) offers both doors; the new-user door registered again
+        # and ended on "account already exists" (2026-11-10). The applicant
+        # holds accounts on most portals with the stored password, so the
+        # returning-user door is tried first, once per host.
+        try:
+            choice_text = self._text()
+        except Exception:  # noqa: BLE001
+            choice_text = ""
+        host_now = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        tried_doors = getattr(self, "_returning_door_hosts", None)
+        if not isinstance(tried_doors, set):
+            tried_doors = self._returning_door_hosts = set()
+        if (
+            host_now not in tried_doors
+            and not self._login_form_visible() and not self._registration_form_visible()
+            and re.search(r"already have an? (?:user )?(?:profile|account)|returning (?:user|candidate)"
+                          r"|bereits ein (?:benutzer)?(?:profil|konto)|existing (?:user|candidate)", choice_text)
+            and re.search(r"new user|new candidate|first time|neuer? (?:benutzer|bewerber)", choice_text)
+        ):
+            tried_doors.add(host_now)
+            if self.sign_in_via_page_link("mevcut kullanıcı kapısı; önce kayıtlı hesapla giriş"):
                 return True
         if not self._registration_form_visible():
             if self._login_form_visible():
