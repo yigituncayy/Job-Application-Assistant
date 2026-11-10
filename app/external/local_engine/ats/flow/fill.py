@@ -63,6 +63,7 @@ def execute(run: Any) -> PhaseResult:
     if (
         not getattr(adapter, "history_written_by_the_site", False)
         and not _history_editor_waiting(adapter.form)
+        and _history_may_advance(adapter)
         and adapter.form.handle_structured_history()
     ):
         print("      -> structured work/education history advanced (before fill)")
@@ -113,6 +114,7 @@ def execute(run: Any) -> PhaseResult:
     # and rescan on the next deterministic step.
     if (
         not getattr(adapter, "history_written_by_the_site", False)
+        and _history_may_advance(adapter)
         and adapter.form.handle_structured_history()
     ):
         print("      -> structured work/education history advanced")
@@ -120,6 +122,28 @@ def execute(run: Any) -> PhaseResult:
         return restart("iş/eğitim geçmişi satırı kaydedildi")
 
     return carry_on()
+
+
+def _history_may_advance(adapter: Any) -> bool:
+    """A history "advance" that changes nothing is not progress.
+
+    Frequentis (Avature Register): every step reported the history row
+    advanced, restarted, and the page stayed the same until the loop guard
+    stopped the job six steps later (2026-11-10). The same page with the
+    same number of controls gets two advances; then the form is filled.
+    """
+    try:
+        controls = int(adapter.page.evaluate(
+            "() => document.querySelectorAll('input:not([type=hidden]),select,textarea').length") or 0)
+    except Exception:  # noqa: BLE001
+        return True
+    key = (str(adapter.page.url or "").split("#")[0], controls)
+    seen = getattr(adapter, "_history_advances", None)
+    if not isinstance(seen, dict):
+        seen = {}
+        adapter._history_advances = seen
+    seen[key] = seen.get(key, 0) + 1
+    return seen[key] <= 2
 
 
 def _skip_non_english_form(adapter: Any) -> None:
