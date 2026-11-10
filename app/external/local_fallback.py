@@ -1289,7 +1289,7 @@ class LocalFallbackProcessor:
         # reasoning; omit them from the semantic context.
         for key in (
             "email", "phone", "phone_country_code", "street_address",
-            "ats_password", "password", "gender",
+            "ats_password", "ats_password_previous", "password", "gender",
         ):
             personal.pop(key, None)
         context = {

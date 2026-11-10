@@ -499,7 +499,7 @@ def _salary_facts(location: str = "", title: str = "") -> list[str]:
 
 
 #: Profile entries that must never reach a model or a form answer.
-_SECRET_KEYS = {"ats_password", "password", "tckn", "national_id", "id_number", "iban"}
+_SECRET_KEYS = {"ats_password", "ats_password_previous", "password", "tckn", "national_id", "id_number", "iban"}
 
 
 def _personal_facts() -> list[str]:

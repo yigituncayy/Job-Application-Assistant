@@ -35,6 +35,9 @@ ROLE_LOCAL = "local_backup"
 # compound), and a role whose name hides which account it bills cannot be
 # reasoned about when the rate limit arrives.
 ROLE_NVIDIA = "nvidia"
+# Two more models on the NVIDIA key, each metered on its own.
+ROLE_NVIDIA_B = "nvidia_b"
+ROLE_NVIDIA_C = "nvidia_c"
 ROLE_OPENROUTER = "openrouter"
 ROLE_QWEN = "qwen"
 # One more Groq model on its OWN daily token bucket (gpt-oss-20b, 0.20 s on
@@ -55,6 +58,7 @@ ALL_ROLES = (
     ROLE_NVIDIA, ROLE_OPENROUTER, ROLE_QWEN,
     ROLE_GROQ_SMALL, ROLE_MISTRAL, ROLE_SAMBANOVA,
     ROLE_ZAI, ROLE_SILICONFLOW, ROLE_GITHUB, ROLE_COHERE,
+    ROLE_NVIDIA_B, ROLE_NVIDIA_C,
 )
 
 

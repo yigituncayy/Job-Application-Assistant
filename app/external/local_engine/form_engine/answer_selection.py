@@ -302,6 +302,13 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
         if claim.topic == PERMIT_NEEDED:
             if truth and not answer_states_permit_need(answer):
                 return "no permit needed, when sponsorship is required"
+            # NEEDING IT LATER IS NOT HOLDING IT NOW. FLSmidth: "I am
+            # authorized to work now, but will require sponsorship in the
+            # future." states a need AND a current right he does not have.
+            if truth and answer_asserts_standing(answer):
+                job_data = {"location": str(getattr(engine.job, "location", "") or "")}
+                if not (_job_is_turkiye(job_data) or _role_scope_covers_turkiye(job_data)):
+                    return "a legal standing the applicant does not hold (authorized now)"
         elif not truth and (affirmative or answer_asserts_standing(answer)):
             # A status list has no Yes row: "I have a valid right to work that
             # is not tied to a specific company" is the same claim in prose.
@@ -453,24 +460,59 @@ def _truthful_replacement(engine: FormEngine, field: DetectedField) -> str:
         field.label, field.context_text, kind=field.kind,
         options=list(field.options or []),
     )
-    if intent in {"UNKNOWN", ""}:
+    answer = ""
+    if intent not in {"UNKNOWN", ""}:
+        try:
+            plan = plan_from_profile_object(
+                intent, options=list(field.options or []),
+                profile=engine.answer_engine.profile, job=engine.job,
+                required=field.required, question=question,
+                profile_data=dict(engine.profile_data or {}), kind=field.kind,
+            )
+            answer = engine._agent_plan_answer(plan, field) if plan else None
+        except Exception as exc:  # noqa: BLE001 - the veto must not raise
+            obs.swallowed(exc, "truthful_replacement")
+            answer = ""
+    if answer and not _false_legal_claim(engine, field, str(answer)):
+        return str(answer)
+    return _honest_status_row(engine, field)
+
+
+def _honest_status_row(engine: FormEngine, field: DetectedField) -> str:
+    """THE ROW THAT SAYS HE IS NOT AUTHORIZED AND NEEDS SPONSORSHIP.
+
+    Roechling: "Yes, I am citizen / Yes, I have a visa which doesn't require
+    sponsorship / No currently / No, i require company sponsorship"; FLSmidth:
+    "... authorized ... do not require / authorized now, but will require
+    in the future / I am not currently authorized and would require visa
+    sponsorship". Both rows were refused, no replacement was found and the
+    jobs stopped (2026-11-10). Among the rows the last gate lets through, the
+    one denying the right AND naming the sponsorship need is the truth.
+    """
+    rows = [str(o) for o in (field.options or []) if str(o).strip()
+            and not re.fullmatch(r"(?i)\s*(?:select(?: one)?|please select|choose|--+)\s*", str(o))]
+    if not rows or not re.search(
+        r"(?i)\b(?:visa|sponsor\w*|permit|authori[sz]\w*|right to work|legal(?:ly)?|eligib\w*|citizen\w*)\b",
+        f"{field.label} {' '.join(rows)}",
+    ):
         return ""
-    try:
-        plan = plan_from_profile_object(
-            intent, options=list(field.options or []),
-            profile=engine.answer_engine.profile, job=engine.job,
-            required=field.required, question=question,
-            profile_data=dict(engine.profile_data or {}), kind=field.kind,
-        )
-        answer = engine._agent_plan_answer(plan, field) if plan else None
-    except Exception as exc:  # noqa: BLE001 - the veto must not raise
-        obs.swallowed(exc, "truthful_replacement")
+    allowed = [r for r in rows if not _false_legal_claim(engine, field, r)]
+    if not allowed:
         return ""
-    if not answer:
-        return ""
-    if _false_legal_claim(engine, field, str(answer)):
-        return ""
-    return str(answer)
+    def score(row: str) -> int:
+        said = normalize_text(row)
+        points = 0
+        if re.search(r"\b(?:not|no|don t|do not|cannot|can t|without)\b", said):
+            points += 2
+        if re.search(r"\b(?:require\w*|need\w*|sponsor\w*)\b", said):
+            points += 2
+        if answer_asserts_standing(row):
+            points -= 5
+        if re.search(r"\b(?:future|later|maybe|possibly|not sure|unsure)\b", said):
+            points -= 1
+        return points
+    best = max(allowed, key=score)
+    return best if score(best) >= 3 else ""
 
 
 _MONTH_EN = (

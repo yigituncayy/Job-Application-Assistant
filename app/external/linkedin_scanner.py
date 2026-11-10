@@ -333,6 +333,27 @@ class ExternalLinkedInScanner:
         "IT operations", "service desk", "azure engineer", "microsoft 365",
     )
 
+    #: LinkedIn geoIds, in order; overridden by
+    #: external.search_rotation.regions ([[name, geoId], ...]).
+    DEFAULT_ROTATION_REGIONS = (
+        ("Europe", "91000000"), ("Canada", "101174742"),
+        ("United States", "103644278"), ("Australia", "101452733"),
+    )
+
+    def _rotation_regions(self, cfg: dict) -> list[tuple[str, str]]:
+        raw = cfg.get("regions")
+        if raw is None:
+            raw = self.DEFAULT_ROTATION_REGIONS
+        out = []
+        for item in raw or ():
+            try:
+                name, geo = str(item[0]), str(item[1]).strip()
+            except (TypeError, IndexError, KeyError):
+                continue
+            if geo:
+                out.append((name, geo))
+        return out
+
     def _rotate_search(self, lock: dict) -> bool:
         """ONE SEARCH RUNS OUT; THE NIGHT DOES NOT.
 
@@ -351,10 +372,34 @@ class ExternalLinkedInScanner:
         if not words:
             return False
         window = str(cfg.get("time_window") or "r604800")
-        index = int(getattr(self, "_rotation_index", -1)) + 1
+        regions = self._rotation_regions(cfg)
+        current = dict(lock["pairs"])
+        geo = str(current.get("geoId") or "")
+        region_ids = [r[1] for r in regions]
+        # THE ROTATION OUTLIVES THE PROCESS: a restarted child starts from
+        # the keyword/region its resume URL shows, not from the first one.
+        if not hasattr(self, "_rotation_index"):
+            k = next((i for i, w in enumerate(words)
+                      if w.casefold() == str(current.get("keywords") or "").casefold()), -1)
+            r = region_ids.index(geo) if geo in region_ids else 0
+            self._rotation_index = r * len(words) + k
+        index = int(self._rotation_index) + 1
         self._rotation_index = index
         keyword = words[index % len(words)]
-        pairs = [(k, v) for k, v in lock["pairs"] if k not in {"keywords", "sortBy", "f_TPR"}]
+        drop = {"keywords", "sortBy", "f_TPR"}
+        region = None
+        # Europe -> Canada -> United States -> Australia -> Europe: regions
+        # rotate only when the operator searched one of them; a search set on
+        # a city or country of its own stays there.
+        if regions and geo in region_ids:
+            region = regions[(index // len(words)) % len(regions)]
+            drop |= {"geoId", "location"}
+            if index % len(words) == 0:
+                obs.event("linkedin.region_rotated", region=region[0])
+                print(f"[FİLTRE] bölgenin tüm rolleri bitti; sıradaki bölge: {region[0]}")
+        pairs = [(k, v) for k, v in lock["pairs"] if k not in drop]
+        if region is not None:
+            pairs.append(("geoId", region[1]))
         pairs.append(("keywords", keyword))
         if window:
             pairs.append(("f_TPR", window))

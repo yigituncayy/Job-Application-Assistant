@@ -35,6 +35,8 @@ from .budget import (
     ROLE_HEAVY,
     ROLE_MISTRAL,
     ROLE_NVIDIA,
+    ROLE_NVIDIA_B,
+    ROLE_NVIDIA_C,
     ROLE_LOCAL,
     ROLE_OPENROUTER,
     ROLE_PROFILE,
@@ -101,9 +103,11 @@ TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_GROQ_SMALL,    # Groq gpt-oss-20b -- its own token bucket
     ROLE_GITHUB,        # GitHub Models (key-gated)
     ROLE_COHERE,        # Cohere trial (key-gated) -- small monthly quota
+    ROLE_NVIDIA_B,      # NVIDIA nemotron nano-omni -- its own per-model meter
     ROLE_GEMINI,        # Google
     ROLE_ZAI,           # Z.ai GLM Flash (key-gated)
     ROLE_OPENROUTER,    # OpenRouter -- the same nemotron as NVIDIA, ~9 s
+    ROLE_NVIDIA_C,      # NVIDIA diffusiongemma -- ~1 s
     ROLE_SILICONFLOW,   # SiliconFlow (key-gated)
     ROLE_GEMINI_LITE,   # Google
     ROLE_QWEN,          # Alibaba (key-gated)
@@ -125,9 +129,11 @@ PROFESSIONAL_TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_GROQ_SMALL,    # Groq gpt-oss-20b
     ROLE_GITHUB,        # GitHub Models (key-gated)
     ROLE_COHERE,        # Cohere trial (key-gated) -- small monthly quota
+    ROLE_NVIDIA_B,      # NVIDIA nemotron nano-omni
     ROLE_GEMINI,        # Google
     ROLE_ZAI,           # Z.ai (key-gated)
     ROLE_OPENROUTER,    # OpenRouter -- NVIDIA's model, 13-26 s on prose
+    ROLE_NVIDIA_C,      # NVIDIA diffusiongemma
     ROLE_QWEN,          # Alibaba (key-gated)
     ROLE_CLOUDFLARE,    # Cloudflare -- late here on purpose: a paragraph is
                         # where an 8B is most outclassed
@@ -163,7 +169,9 @@ PROFILE_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_GEMINI,        # Google
     ROLE_OPENROUTER,    # OpenRouter -- NVIDIA's twin, kept apart from it
     ROLE_SAMBANOVA,     # SambaNova (key-gated)
+    ROLE_NVIDIA_B,      # NVIDIA nemotron nano-omni
     ROLE_GEMINI_LITE,   # Google
+    ROLE_NVIDIA_C,      # NVIDIA diffusiongemma
     ROLE_QWEN,          # Alibaba (key-gated)
 )
 
