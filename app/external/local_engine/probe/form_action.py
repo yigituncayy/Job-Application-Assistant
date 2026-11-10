@@ -248,7 +248,7 @@ def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", s
     # "Register"; vetoed as a decoy, the filled form was never sent
     # (2026-11-10). A typed submit of a pure register caption stays.
     if aw.is_decoy(label) and not (
-        typed_submit and re.fullmatch(
+        (typed_submit or tag == "input") and re.fullmatch(
             r"\s*(?:register|sign ?up|create (?:an |my )?account|registrieren|registreren|s'inscrire|registrarse)\s*",
             label, re.I)):
         return "decoy"
