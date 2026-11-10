@@ -787,6 +787,13 @@ class AccountFlowManager:
                     "read and accept" in text
                     or ("privacy" in text and "accept" in text)
                     or ("data privacy statement" in text and "read" in text)
+                    # SuccessFactors (adidas, HENSOLDT): "please open the data
+                    # privacy agreement to accept the terms" -- the link is
+                    # "Data Privacy Agreement" / "View Data Privacy Statement".
+                    or ("privacy" in text and any(word in text for word in (
+                        "agreement", "statement", "consent", "view", "open", "read",
+                        "datenschutz", "einwilligung",
+                    )))
                 ):
                     continue
                 href = str(node.get_attribute("href") or "").strip().casefold()
@@ -900,6 +907,10 @@ class AccountFlowManager:
         # required Name block failed validation with the list left empty).
         if kind == "select" and re.search(r"^\s*(?:title|salutation|anrede|civilit\w*|aanhef|tratamiento)\b", text):
             return "salutation"
+        # EnBW's registration: "Gender* sex" select, required; left empty
+        # the account could not be created (2026-11-10).
+        if kind == "select" and re.search(r"^\s*(?:gender|sex|geschlecht|genre|sexe|g[eé]nero|sexo|geslacht|cinsiyet)\b", text):
+            return "gender"
         return ""
 
     def _registration_control_inventory(self) -> list[dict]:
@@ -1059,6 +1070,7 @@ class AccountFlowManager:
             "postal_code": str(personal.get("postal_code") or ""),
             "contact_method": "Email",
             "salutation": str(personal.get("title") or ""),
+            "gender": str(personal.get("gender") or ""),
         }
 
         changed = 0
@@ -1088,12 +1100,12 @@ class AccountFlowManager:
                 # Blank fields first, then genuinely mismatched values. This
                 # ensures First/Last Name are not starved by an earlier control.
                 priority = 0 if not current.strip() else 1
-                candidates.append((priority, info, wanted, fingerprint))
+                candidates.append((priority, info, wanted, fingerprint, key))
 
             if not candidates:
                 break
             candidates.sort(key=lambda row: (row[0], int(row[1].get("index") or 0)))
-            _, target_info, target_value, fingerprint = candidates[0]
+            _, target_info, target_value, fingerprint, key = candidates[0]
             attempts[fingerprint] = attempts.get(fingerprint, 0) + 1
             try:
                 loc = self.page.locator(
@@ -1107,6 +1119,13 @@ class AccountFlowManager:
                         if key == "salutation":
                             want = normalize_text(target_value).strip(" .")
                             choice = next((text for text in offered if normalize_text(text).strip(" .") == want), None)
+                            if not choice:
+                                continue
+                        elif key == "gender":
+                            male = normalize_text(target_value) in {"male", "man", "m"}
+                            words = ({"male", "man", "mann", "mannlich", "männlich", "masculin", "masculino", "maschile", "erkek", "mr", "herr"}
+                                     if male else {"female", "woman", "frau", "weiblich", "feminin", "féminin", "femenino", "kadin", "kadın", "ms", "mrs"})
+                            choice = next((text for text in offered if normalize_text(text).strip(" .") in words), None)
                             if not choice:
                                 continue
                         else:
