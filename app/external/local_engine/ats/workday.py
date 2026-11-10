@@ -244,6 +244,9 @@ class WorkdayAdapter(GenericAdapter):
     _BIRTH_DATE_RX = re.compile(
         r"birth|geburt|naissance|nascita|nacimiento|nascimento|do[gğ]um|urodzenia", re.I
     )
+    _GRADUATION_RX = re.compile(
+        r"graduat|abschluss|dipl[oô]m|mezuniyet|laurea|titulaci|graduaci", re.I
+    )
     _START_DATE_RX = re.compile(
         r"start|beginn|eintritt|antritt|verf[uü]gbar|availab|earliest|join|disponib"
         r"|inizio|incorpora|ba[sş]la|entry date|commencement|fr[uü]hest", re.I
@@ -279,6 +282,20 @@ class WorkdayAdapter(GenericAdapter):
                 if not match:
                     continue
                 year, month, day = match.group(1), int(match.group(2)), int(match.group(3))
+            elif self._GRADUATION_RX.search(label):
+                # Morningstar: "INTERN ONLY: What is your (expected) date of
+                # graduation?" was read as a start date and got "1" in the
+                # Day box six times (2026-11-10). It is the degree's own date.
+                try:
+                    store = getattr(getattr(getattr(self, "form", None), "answer_engine", None), "profile", None)
+                    schools = list((getattr(store, "data", {}) or {}).get("education") or [])
+                except Exception:  # noqa: BLE001
+                    schools = []
+                raw = str((schools[0] if schools else {}).get("end_date") or "").strip()
+                match = re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", raw)
+                if not match:
+                    continue
+                day, month, year = int(match.group(1)), int(match.group(2)), match.group(3)
             elif self._START_DATE_RX.search(label):
                 today = date.today()
                 year, month, day = str(today.year), today.month, today.day

@@ -3374,7 +3374,10 @@
                     })()
                   // "digits(0-9) are not allowed" (UCB First Name) forbids a number.
                   || (numericErrorRx.test(preliminaryError)
-                      && !/(not allowed|not permitted|no (?:digits|numbers)|without (?:digits|numbers)|nicht erlaubt|non (?:autoris|consentit)|no se permiten)/i.test(preliminaryError))
+                      && !/(not allowed|not permitted|no (?:digits|numbers)|without (?:digits|numbers)|nicht erlaubt|non (?:autoris|consentit)|no se permiten)/i.test(preliminaryError)
+                      // TEKsystems First Name: "Numbers and/or special characters
+                      // have been entered in a name field" complains ABOUT digits.
+                      && !/(have been entered|special characters|name field|contains? (?:numbers|digits)|invalid characters)/i.test(preliminaryError))
                 ) kind = 'number';
 
                 let options = [];
