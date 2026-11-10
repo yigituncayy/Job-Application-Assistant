@@ -1054,6 +1054,14 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
             "workday.language_scale", level=int(wanted_level),
             language=str(name)[:30], placed=placed[:8], missed=missed[:8],
         )
+        # What the row SHOWS now (the labels above were read before the
+        # writes and can carry a draft's old level).
+        try:
+            final = [label for _, label in _row_listboxes(page, row)]
+            print(f"      [WORKDAY] Language {done} son durum: {', '.join(final)[:200]}")
+            obs.event("workday.language_final", language=str(name)[:30], shown=final[:8])
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.language_final")
     obs.event("workday.language_rows", filled=done, wanted=len(languages))
     return done
 
