@@ -2858,8 +2858,17 @@
               }
 
               for (const node of document.querySelectorAll(
-                'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], [contenteditable="true"], [role="textbox"], [data-eaa-listbox-trigger="1"], [data-eaa-select-toggle="1"], [data-eaa-popup-select="1"]'
+                'input, textarea, select, [role="combobox"], [aria-haspopup="listbox"], [contenteditable="true"], [role="textbox"], [data-eaa-listbox-trigger="1"], [data-eaa-select-toggle="1"], [data-eaa-popup-select="1"], [role="checkbox"]'
               )) {
+                // A LONE ARIA CHECKBOX IS A QUESTION TOO. ADP's consent is
+                // <sdf-checkbox role=checkbox aria-checked> under "I agree to the
+                // above*" with no native input: only lists of 2+ were read, the
+                // required box was never seen and the run stopped (2026-11-10).
+                // Tick marks that mirror a native box, and wrappers around one,
+                // are not.
+                if (node.getAttribute?.('role') === 'checkbox' && !node.matches('input')
+                    && (mirrorsNativeControl(node) || node.querySelector?.('input')
+                      || node.closest?.('[role="listbox"],[role="menu"],[role="tree"],[role="grid"]'))) continue;
                 if (node.tagName === 'SELECT' && [...selectToggleCarrier.values()].includes(node)) continue;
                 if (handledControls.has(node)) continue;
                 if (!inSurface(node)) continue;
