@@ -157,12 +157,16 @@ _SCALE_LEVELS = {
     "native": 6, "native or bilingual": 6, "bilingual": 6, "mother tongue": 6,
     "muttersprache": 6, "anadil": 6, "ana dil": 6,
     "fluent": 5, "full professional": 5, "fliessend": 5, "fließend": 5, "c2": 5,
+    # Expert sits above Proficient (Manhattan: None / Slight Exposure /
+    # Proficient / Expert): C1 English is Proficient, the native one Expert.
+    "expert": 5,
     "advanced": 4, "proficient": 4, "professional": 4, "professional working": 4,
-    "expert": 4, "fortgeschritten": 4, "c1": 4,
+    "fortgeschritten": 4, "c1": 4,
     "intermediate": 3, "conversational": 3, "working": 3, "mittelstufe": 3,
     "b1": 3, "b2": 3,
     "classroom study": 2, "classroom": 2, "limited working": 2, "limited": 2,
     "elementary": 2, "grundkenntnisse": 2, "a2": 2,
+    "slight exposure": 1, "some exposure": 1, "exposure": 1,
     "beginner": 1, "basic": 1, "novice": 1, "anfanger": 1, "anfänger": 1, "a1": 1,
 }
 
@@ -960,7 +964,15 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
         wanted_level = 6 if fluent else _RUNG_LEVELS.get(_norm(rung), 3)
         placed: list[str] = []
         missed: list[str] = []
-        for dom_id, skill in _row_listboxes(page, row):
+        missed_ids: list[str] = []
+        # A scale whose click did not commit gets ONE more pass after the
+        # others (Manhattan: one of five per language stayed "Select One"
+        # and the step was blocked until the job budget ran out).
+        listboxes = _row_listboxes(page, row)
+        for attempt in (0, 1):
+          for dom_id, skill in listboxes:
+            if attempt and dom_id not in missed_ids:
+                continue
             try:
                 # The applicant's own language names the top rung first; the
                 # word "Advanced" on a scale that also draws "Fluent" was
@@ -972,7 +984,18 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "workday_my_experience.proficiency")
                 ok = False
-            (placed if ok else missed).append(skill or dom_id.split("--")[-1][:8])
+            name_of = (skill or dom_id.split("--")[-1][:8])
+            if ok:
+                placed.append(name_of)
+                if dom_id in missed_ids:
+                    missed_ids.remove(dom_id)
+                    missed.remove(name_of)
+            elif not attempt:
+                missed.append(name_of)
+                missed_ids.append(dom_id)
+          if not missed_ids:
+              break
+          page.wait_for_timeout(600)
         done += 1
         print(
             f"      [WORKDAY] Language {done}: {name} — {rung}"

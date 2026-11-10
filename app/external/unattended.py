@@ -78,7 +78,7 @@ DEFAULTS: dict[str, Any] = {
     "keep_awake": True,
     "keep_display_on": True,
     "min_free_disk_mb": 500,
-    "max_restarts": 20,
+    "max_restarts": 0,  # 0 = forever
 }
 
 OUTCOMES = (
@@ -885,12 +885,44 @@ def new_run_dir(project_root: Path, suffix: str = "") -> Path:
     return path
 
 
+def _kill_automation_browser(config: dict[str, Any]) -> bool:
+    """Close the Brave that serves this run's debug port (never another)."""
+    port = int(dict(config.get("browser", {}) or {}).get("remote_debugging_port") or 0)
+    if not port or os.name != "nt":
+        return False
+    flag = f"--remote-debugging-port={port}"
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-CimInstance Win32_Process -Filter \"name='brave.exe'\" | "
+             "ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CommandLine)\" }"],
+            capture_output=True, text=True, timeout=60,
+        ).stdout
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "unattended.kill_browser.list")
+        return False
+    roots = []
+    for line in out.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) == 3 and flag in parts[2] and "--type=" not in parts[2]:
+            roots.append(parts[0])
+    for pid in roots:
+        try:
+            subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, timeout=60)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "unattended.kill_browser.kill")
+    if roots:
+        time.sleep(5)
+    return bool(roots)
+
+
 # -- supervisor (parent process) ---------------------------------------------
 def supervise(project_root: Path, run_dir: Path, config: dict[str, Any]) -> int:
     """Run the unattended child until it finishes; restart it after a hang or crash."""
     s = settings(config)
     state_file = Path(run_dir) / "state.json"
     restarts = 0
+    quick_failures = 0
     script = Path(project_root) / "external_main.py"
     print(f"\n[GÖZETİMSİZ] çalışma klasörü: {run_dir}")
     print("[GÖZETİMSİZ] Ctrl+C: ilan içindeyse o ilanı atlar; ilan dışındaysa çalışmayı bitirir. P: duraklat.")
@@ -912,20 +944,36 @@ def supervise(project_root: Path, run_dir: Path, config: dict[str, Any]) -> int:
                 state = json.loads(state_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 state = {}
-            if state.get("stop_reason"):
+            reason = str(state.get("stop_reason") or "")
+            # Only the operator (Ctrl+C) or a full disk ends the run; any
+            # other stop is a broken session the next child starts over.
+            if reason and ("kullanıcı" in reason or "disk" in reason):
                 break
+            state.pop("stop_reason", None)
             restarts += 1
+            quick = time.monotonic() - started < 300
+            quick_failures = quick_failures + 1 if quick else 0
             state["restarts"] = restarts
             try:
                 state_file.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
             except OSError:
                 pass
-            if restarts > int(s["max_restarts"] or 0):
+            limit = int(s["max_restarts"] or 0)
+            if limit and restarts > limit:
                 print(f"[GÖZETİMSİZ] {restarts - 1} yeniden başlatmadan sonra duruyor (çıkış kodu {code}).")
                 break
-            wait = 10 if time.monotonic() - started > 300 else 60
-            print(f"\n[GÖZETİMSİZ] alt süreç {code} koduyla bitti; {wait} sn sonra yeniden başlatılıyor "
-                  f"({restarts}/{s['max_restarts']}).")
+            # THE NIGHT DOES NOT END ON A FROZEN BROWSER. 2026-11-10: Brave
+            # stopped answering CDP (connect_over_cdp timed out), every child
+            # died in 30 s and the run ended after 20 restarts at 11:12. Two
+            # quick deaths in a row: the automation browser (its own debug
+            # port, never the operator's Brave) is closed and opened fresh.
+            if quick_failures >= 2:
+                if _kill_automation_browser(config):
+                    print("[GÖZETİMSİZ] tarayıcı art arda yanıt vermedi; otomasyon tarayıcısı kapatılıp yeniden açılacak.")
+                    obs.event("unattended.browser_killed", level="WARNING", restarts=restarts)
+            wait = 10 if not quick else min(600, 60 * max(1, quick_failures))
+            print(f"\n[GÖZETİMSİZ] alt süreç {code} koduyla bitti{(' (' + reason[:80] + ')') if reason else ''}; "
+                  f"{wait} sn sonra yeniden başlatılıyor ({restarts}).")
             time.sleep(wait)
     finally:
         signal.signal(signal.SIGINT, previous)

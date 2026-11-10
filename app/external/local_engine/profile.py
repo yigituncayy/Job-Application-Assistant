@@ -163,6 +163,28 @@ class ProfileStore:
             obs.swallowed(_obs_exc, "_turkish_resume")
         return None
 
+    def previous_passwords(self, url: str) -> list[str]:
+        """The applicant's older portal passwords (``ats_password_previous``).
+
+        An account opened before the password changed still takes the old
+        one (Hitachi Workday, 2026-11-10). Employer portals only: an identity
+        provider never gets a guessed password.
+        """
+        host = urlsplit(url).netloc.casefold()
+        if any(host == idp or host.endswith("." + idp)
+               for idp in ("google.com", "linkedin.com", "microsoftonline.com", "live.com", "apple.com")):
+            return []
+        raw = self.personal.get("ats_password_previous") or []
+        if isinstance(raw, str):
+            raw = [raw]
+        current = str(self.personal.get("ats_password") or "").strip()
+        out = []
+        for value in raw:
+            value = str(value or "").strip()
+            if value and value != current and value not in out:
+                out.append(value)
+        return out
+
     def credentials_for(self, url: str) -> dict[str, str]:
         # Current user-maintained fixed password wins over older generated
         # per-host vault entries.

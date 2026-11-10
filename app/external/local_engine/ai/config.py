@@ -333,10 +333,13 @@ class IndependentRoute:
     #: Same key, separately metered models, tried in order when ``model`` is
     #: out of quota or too slow (see ModelConfig.fallback_models).
     fallback_models: tuple[str, ...] = ()
+    #: Another route's key: a second position on the same account whose
+    #: models are metered on their own (NVIDIA meters every model apart).
+    api_key_env: str = ""
 
     @property
     def key_env(self) -> str:
-        return f"{self.env_prefix}_API_KEY"
+        return self.api_key_env or f"{self.env_prefix}_API_KEY"
 
 
 #: The redundancy layer. Each entry is a different company, a different key and
@@ -384,15 +387,16 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # on its own; when one is out of quota, answers garbage or times out
         # three times, the next one takes over (session_health rotation).
         # Order: correct-and-fast first, weak and slow last.
+        # 2026-11-10 probe of all 84 catalogue ids (legal + years JSON):
+        # nemotron-3-super-120b and llama-3.2-11b-vision answer 404 now; the
+        # models that answered correctly lead the two routes below.
         fallback_models=(
-            "openai/gpt-oss-20b",                       # 3/3, 5.3 s
-            "stepfun-ai/step-5-preview",                # 3/3, 5.5 s
-            "google/diffusiongemma-26b-a4b-it",         # 3/3, 0.5 s
-            "meta/llama-3.2-11b-vision-instruct",       # 3/3, 0.8 s (small)
-            "nvidia/nemotron-3-super-120b-a12b",        # 3/3, 13.8 s
-            "poolside/laguna-xs-2.1",                   # 3/3, 26.7 s
-            "nvidia/nemotron-3.5-lightning-30b-a3b",    # 1/3 -- last resort
-            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",  # 503s seen
+            "nvidia/nemotron-3-ultra-550b-a55b",        # ok, 8.4 s
+            "openai/gpt-oss-20b",                       # timed out 2026-11-10
+            "nvidia/nemotron-3.5-lightning-30b-a3b",    # empty at 300 tokens
+            "z-ai/glm-5.3-flash",                       # timed out 2026-11-10
+            "minimaxai/minimax-m3.1-flash",             # timed out 2026-11-10
+            "mistralai/mistral-large-4-1t-a52b",        # timed out 2026-11-10
             "deepseek-ai/deepseek-v4.1-flash",          # timed out 2026-10-17
             "google/gemma-4-31b-it",                    # timed out 2026-10-17
         ),
@@ -400,6 +404,42 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         supports_reasoning=True,
         # Prose answers in ~10 s; one took 33 s and came back cut-off JSON
         # (2026-10-12). A field waits behind it, so it gets 20 s, not 45.
+        timeout_seconds=20.0,
+    ),
+    # MORE NVIDIA POSITIONS. Every model on the key is metered on its own, so
+    # two more routes on other models are capacity, not a duplicate: on
+    # 2026-11-10, 71 jobs stopped on PROVIDER_UNAVAILABLE with Groq,
+    # OpenRouter, Gemini and Cohere at their daily limits while NVIDIA still
+    # answered. They sit apart from "nvidia" in every cascade.
+    IndependentRoute(
+        role="nvidia_b",
+        model_key="nvidia_nano_omni",
+        env_prefix="NVIDIA_B",
+        api_key_env="NVIDIA_API_KEY",
+        base_url="https://integrate.api.nvidia.com/v1",
+        # Two probes 2026-11-10: ok 4.6 s / 0.6 s. step-5 answered once
+        # (5.1 s) and timed out once, so it is the spare.
+        model="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        fallback_models=(
+            "nvidia/nemotron-3-ultra-550b-a55b",        # ok 8.4 s / 3.5 s
+            "stepfun-ai/step-5-preview",
+        ),
+        max_completion_tokens=1100,
+        supports_reasoning=True,
+        timeout_seconds=20.0,
+    ),
+    IndependentRoute(
+        role="nvidia_c",
+        model_key="nvidia_gemma_diffusion",
+        env_prefix="NVIDIA_C",
+        api_key_env="NVIDIA_API_KEY",
+        base_url="https://integrate.api.nvidia.com/v1",
+        model="google/diffusiongemma-26b-a4b-it",       # ok, 1.1 s
+        fallback_models=(
+            "poolside/laguna-xs-2.1",                   # ok, 1.0 s
+            "nvidia/nemotron-3.5-bolt-e4b",             # ok, 0.5 s (small)
+        ),
+        max_completion_tokens=1100,
         timeout_seconds=20.0,
     ),
     IndependentRoute(

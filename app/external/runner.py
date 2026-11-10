@@ -232,9 +232,10 @@ class ExternalRunner:
                     page, db, None, self.config, self.project_root, local_handler=processor.process_job,
                 )
                 scanner.search_template_url = url
-                # The operator's filters, as set at the start, not as the last
-                # page happened to show them.
-                scanner.lock_filters(str(guard.state.get("search_url") or url))
+                # A restarted child keeps the rotation where it was (keyword,
+                # region): the resume URL is the locked search of the moment it
+                # stopped. Easy Apply's filter is never part of it.
+                scanner.lock_filters(scanner.without_easy_apply_filter(url))
                 scanner.reattach(page, processor.process_job)
                 processor.search_location_provider = scanner.search_location
                 guard.resume_url_provider = lambda: scanner.search_template_url

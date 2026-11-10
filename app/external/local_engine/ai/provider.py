@@ -1131,7 +1131,16 @@ class OpenAICompatibleProvider:
                 "(ai.models.<name>.disable_system_proxy) or a blocking "
                 "network filter".strip()
             )
-        if status == 404 or self._is_model_missing(text):
+        if status in (404, 410) or self._is_model_missing(text):
+            # A RETIRED MODEL IS GONE FOR THE RUN, NOT A BAD REQUEST. NVIDIA
+            # answered 410 for a withdrawn id all night (2026-11-10) and the
+            # route never moved to its next model: out for this process, so
+            # the next call rotates into the same key's fallback_models.
+            try:
+                from .session_health import disable_for_run
+                disable_for_run(self.config, f"model gone (HTTP {status})")
+            except Exception:  # noqa: BLE001
+                pass
             raise ProviderUnavailable(
                 f"model {self.config.model!r} is unavailable "
                 f"(HTTP {status}) {detail}".strip()

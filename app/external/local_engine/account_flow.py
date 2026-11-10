@@ -551,7 +551,7 @@ class AccountFlowManager:
         # A portal that demanded a longer password has its own (vault, host).
         try:
             own = self.vault.get(self.page.url)
-            if own.get("status") == "lengthened" and own.get("password"):
+            if own.get("status") in {"lengthened", "previous"} and own.get("password"):
                 return own
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "_credentials.lengthened")
@@ -2586,6 +2586,44 @@ class AccountFlowManager:
         return False
 
     def _login_with_stored(self, credentials: dict[str, str]) -> bool:
+        """Sign in with the stored password; once more with an older one.
+
+        THE APPLICANT USED TWO PASSWORDS. An account opened before the change
+        takes the old one (Hitachi Workday 2026-11-10: "wrong password",
+        account_password_mismatch twice). Only after the site said the
+        password was wrong, only once per host, never at an identity provider.
+        """
+        self._last_login_rejected = False
+        if self._login_with_stored_once(credentials):
+            return True
+        if not getattr(self, "_last_login_rejected", False):
+            return False
+        try:
+            older = self.profile.previous_passwords(self.page.url)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_login_with_stored.previous")
+            older = []
+        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        retried = getattr(self, "_older_password_hosts", None)
+        if not isinstance(retried, set):
+            retried = self._older_password_hosts = set()
+        for password in older:
+            if host in retried or password == str(credentials.get("password") or ""):
+                continue
+            retried.add(host)
+            getattr(self, "_login_attempted_hosts", set()).discard(host)
+            print("      -> kayitli parola gecmedi; onceki parola deneniyor")
+            obs.event("account.login_previous_password", host=host)
+            self._last_login_rejected = False
+            if self._login_with_stored_once(dict(credentials, password=password)):
+                try:
+                    self.vault.set(self.page.url, str(credentials.get("email") or ""), password, status="previous")
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_login_with_stored.remember")
+                return True
+        return False
+
+    def _login_with_stored_once(self, credentials: dict[str, str]) -> bool:
         if not credentials:
             return False
         email = str(credentials.get("email") or "").strip()
@@ -2677,6 +2715,7 @@ class AccountFlowManager:
             self.page.wait_for_timeout(500)
         post = self._text()
         if self._auth_failed(post):
+            self._last_login_rejected = True
             print("      -> kayıtlı parola bu sitede geçmedi; hesap oluşturmaya geçiliyor")
             return False
         # A password box still on screen is a login that did not happen.
