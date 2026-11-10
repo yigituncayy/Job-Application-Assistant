@@ -2590,12 +2590,25 @@ class AccountFlowManager:
         # answered "An account with this email already exists".
         # ...or on ANOTHER host: passport.amazon.jobs hands the e-mail to
         # its identity service, which loads the password step ~3-6 s later.
-        for _ in range(30):
+        for attempt in range(30):
             try:
                 if self._login_form_visible() or self._registration_form_visible():
                     break
                 if self._auth_failed():
                     break
+                # THE E-MAIL STEP CAN BE THE APPLICATION'S OWN FIRST STEP.
+                # EnBW (Phenom): "E-Mail (private)" + Next opens "Gender /
+                # First Name / Mobile phone..." -- no account at all. Read as
+                # a wall, the header's "Sign Up" was pressed and an account
+                # was created that then held the run (2026-11-10).
+                if attempt >= 4 and attempt % 2 == 0 and not self.page.locator(
+                    'input[type="password"]:visible'
+                ).count():
+                    census = control_census(self.page)
+                    if int(census.get("field_count") or 0) >= 4:
+                        print("      -> e-posta adımı başvuru formunu açtı; hesap gerekmiyor")
+                        obs.event("account.email_step_opened_form", url=str(self.page.url)[:200])
+                        return True
             except Exception as _obs_exc:  # noqa: BLE001 - mid-navigation
                 obs.swallowed(_obs_exc, "_continue_with_email.wait")
             self.page.wait_for_timeout(500)
