@@ -247,6 +247,10 @@ class WorkdayAdapter(GenericAdapter):
     _GRADUATION_RX = re.compile(
         r"graduat|abschluss|dipl[oô]m|mezuniyet|laurea|titulaci|graduaci", re.I
     )
+    _TODAY_RX = re.compile(
+        r"today|heutige[sn]? datum|aujourd|fecha de hoy|data odierna|bug[uü]n[uü]n tarihi"
+        r"|signature date|date (?:of )?signature|date signed|unterschriftsdatum", re.I
+    )
     _START_DATE_RX = re.compile(
         r"start|beginn|eintritt|antritt|verf[uü]gbar|availab|earliest|join|disponib"
         r"|inizio|incorpora|ba[sş]la|entry date|commencement|fr[uü]hest", re.I
@@ -296,7 +300,9 @@ class WorkdayAdapter(GenericAdapter):
                 if not match:
                     continue
                 day, month, year = int(match.group(1)), int(match.group(2)), match.group(3)
-            elif self._START_DATE_RX.search(label):
+            elif self._START_DATE_RX.search(label) or self._TODAY_RX.search(label):
+                # Morningstar: "If you consent to our data privacy policy,
+                # please select today's date below" -- a signature date.
                 today = date.today()
                 year, month, day = str(today.year), today.month, today.day
             else:

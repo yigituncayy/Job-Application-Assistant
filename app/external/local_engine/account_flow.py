@@ -223,6 +223,9 @@ class AccountFlowManager:
         r"^accept$", r"^i accept$", r"accept and continue", r"^agree$", r"^i agree$",
         r"akzeptieren", r"zustimmen", r"accepter", r"j'accepte", r"aceptar",
         r"acepto", r"accetta", r"acconsento",
+        # SuccessFactors (HENSOLDT): the privacy statement dialog is accepted
+        # with "Create Profile"; the engine looked for "Accept" and stalled.
+        r"^create (?:my )?profile$", r"^profil (?:erstellen|anlegen)$",
     )
 
     EMAIL_VERIFY_MARKERS = (
@@ -905,11 +908,11 @@ class AccountFlowManager:
             return "country"
         # A salutation list (Queensland SmartJob: "Title" Mr/Mrs/Ms/Mx; its
         # required Name block failed validation with the list left empty).
-        if kind == "select" and re.search(r"^\s*(?:title|salutation|anrede|civilit\w*|aanhef|tratamiento)\b", text):
+        if kind in {"select", "select-one"} and re.search(r"^\s*(?:title|salutation|anrede|civilit\w*|aanhef|tratamiento)\b", text):
             return "salutation"
         # EnBW's registration: "Gender* sex" select, required; left empty
         # the account could not be created (2026-11-10).
-        if kind == "select" and re.search(r"^\s*(?:gender|sex|geschlecht|genre|sexe|g[eé]nero|sexo|geslacht|cinsiyet)\b", text):
+        if kind in {"select", "select-one"} and re.search(r"^\s*(?:gender|sex|geschlecht|genre|sexe|g[eé]nero|sexo|geslacht|cinsiyet)\b", text):
             return "gender"
         return ""
 
@@ -1271,18 +1274,18 @@ class AccountFlowManager:
                     for(let depth=0;root&&depth<7;depth++,root=root.parentElement){
                       const inside=els.every(x=>root.contains(x));
                       const t=norm(root.innerText||'');
-                      if(inside&&t.length<2600&&/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles))/.test(t)) break;
+                      if(inside&&t.length<2600&&/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles)|consider my (?:candidate )?profile for)/.test(t)) break;
                     }
                     const context=norm(root?.innerText||'');
-                    if(!/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles))/.test(context)) continue;
+                    if(!/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles)|consider my (?:candidate )?profile for)/.test(context)) continue;
                     const ranked=els.map(el=>({el,text:norm(textFor(el))})).sort((a,b)=>{
                       const score=x=>/only.*(?:recruiter.*)?(?:jobs?|positions?).*(?:apply|applied)/.test(x)?0:
-                        /recruiter.*(?:country|region)/.test(x)?1:
+                        /(?:recruiter|companies).*(?:country|region)/.test(x)?1:
                         /worldwide|any company recruiter/.test(x)?2:9;
                       return score(a.text)-score(b.text);
                     });
                     const pick=ranked.find(x=>/only.*(?:recruiter.*)?(?:jobs?|positions?).*(?:apply|applied)/.test(x.text)) ||
-                               ranked.find(x=>/recruiter.*(?:country|region)/.test(x.text)) ||
+                               ranked.find(x=>/(?:recruiter|companies).*(?:country|region)/.test(x.text)) ||
                                ranked.find(x=>/worldwide|any company recruiter/.test(x.text));
                     if(!pick) continue;
                     try{pick.el.click();}catch(_){
