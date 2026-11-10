@@ -212,6 +212,24 @@ class GenericAdapter(ATSAdapter):
         self._last_starter_label = label
         return locator
 
+    def _looks_like_other_posting(self, wanted: str) -> bool:
+        """True when ``wanted`` names a different job on a search/listing page."""
+        url = str(self.page.url or "")
+        if not re.search(r"(?i)search|/jobs/?(?:\?|$)|joblist|vacancies/?(?:\?|$)|results|stellenangebote", url):
+            return False
+        if re.search(r"(?i)\b(?:apply|bewerb|sollicit|postul|candidat|aplikuj|continue|next|weiter|start|"
+                     r"submit|sign|log ?in|register|accept|agree)\b", wanted):
+            return False
+        def words(text: str) -> set[str]:
+            return {w for w in re.findall(r"[a-zà-ÿ0-9]{3,}", str(text or "").casefold())
+                    if w not in {"the", "and", "for", "with", "m/w/d", "f/m/d", "w/m/d", "remote", "senior", "junior"}}
+        mine = words(getattr(self.job, "title", ""))
+        theirs = words(wanted)
+        if not mine or not theirs:
+            return False
+        overlap = len(mine & theirs) / max(1, min(len(mine), len(theirs)))
+        return overlap < 0.5 and len(wanted) <= 120
+
     def _page_is_account_wall(self) -> bool:
         """Is the live page an authentication wall with no application on it?
 
@@ -303,6 +321,16 @@ class GenericAdapter(ATSAdapter):
         ):
             print(f"      [SUPERVISOR] hedef reddedildi (çerez banner'ı): {wanted[:60]}")
             obs.event("supervisor.target_refused", reason="cookie_banner", target=wanted[:120])
+            return None
+        # ANOTHER POSTING IS NOT THIS APPLICATION. Deutsche Bahn's removed
+        # "DevOps Engineer" advert fell back to the site's job search, and the
+        # supervisor answered target='KFZ-Mechatroniker:in' -- a different job
+        # was opened and its form filled (2026-11-10). On a search/listing
+        # page a target that is neither an action word nor this job's own
+        # title is refused.
+        if self._looks_like_other_posting(wanted):
+            print(f"      [SUPERVISOR] hedef reddedildi (başka ilan): {wanted[:60]}")
+            obs.event("supervisor.target_refused", reason="other_posting", target=wanted[:120], level="WARNING")
             return None
         from ..action_words import is_job_listing
         if is_job_listing(wanted):
