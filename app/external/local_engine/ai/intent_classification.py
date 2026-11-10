@@ -233,6 +233,9 @@ def _consent_intent(text: str) -> str:
         # Leidos (Workday): "consent to being contacted by email about this or
         # other opportunities" -- required, left to the model, job dropped.
         "this or other opportunities", "about other opportunities",
+        # ASML (Workday): "join the ASML Global Talent Community ... retaining
+        # your profile details for 12 months" -- required Yes/No, sieved out.
+        "talent community", "talent pool", "talent network", "candidate pool",
     )):
         return "FUTURE_OPPORTUNITIES_CONSENT"
 
