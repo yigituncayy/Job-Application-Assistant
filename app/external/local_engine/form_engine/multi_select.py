@@ -520,6 +520,8 @@ class MultiSelectMixin(FormEngineConstants):
             aliases = [a for a in _country_aliases(item, demonyms=True) if a]
         except Exception:  # noqa: BLE001
             aliases = []
+        # A record key ("active_directory") is searched as words.
+        item = re.sub(r"[_]+", " ", str(item)).strip()
         names = list(dict.fromkeys([item] + aliases))
         name_rx = [re.compile(rf"(?<![a-z]){re.escape(normalize_text(n))}(?![a-z])") for n in names if normalize_text(n)]
         stem = normalize_text(item)[:3]
@@ -531,7 +533,14 @@ class MultiSelectMixin(FormEngineConstants):
                 continue
             self._wait_for_real_dropdown_options(6000, target)
             texts = list(self._visible_dropdown_option_texts(target) or [])
-            row = next((t for t in texts if any(rx.search(normalize_text(t)) for rx in name_rx)), None)
+            # The row that IS the name first: "Linux" before "Advanced Linux
+            # Sound Architecture" (Siemens skills search).
+            exact = {normalize_text(n) for n in names}
+            # A longer row only when it barely adds to the name: "Networking"
+            # is not "Brocade Fibre Channel Networking".
+            row = next((t for t in texts if normalize_text(t) in exact), None) or next(
+                (t for t in texts if any(rx.search(normalize_text(t)) for rx in name_rx)
+                 and len(normalize_text(t).split()) <= max(len(normalize_text(n).split()) for n in names) + 1), None)
             if row and self._click_visible_dropdown_choice(target, row, [row]) and self._await_multi_chip(target, row):
                 print(f"      [MULTI-SELECT] {field.label[:50]}: arandı ({term}) ve eklendi: {row[:40]}")
                 return row
@@ -663,8 +672,20 @@ class MultiSelectMixin(FormEngineConstants):
                     # typing; "Turkey" was declared missing without a search.
                     from ..country_names import is_turkiye_option
 
+                    # A SEARCH BOX SAYS THE LIST IS THE SERVER'S. Siemens
+                    # (Avature select2 "Start typing the skills that you have")
+                    # opened on its first rows; "Linux" came only from typing
+                    # and all ten skills were declared missing (2026-11-10).
+                    try:
+                        searchable = bool(target.evaluate(
+                            "el => el.getAttribute('aria-autocomplete') === 'list'"
+                            " || el.getAttribute('role') === 'searchbox'"
+                            " || /select2-search__field/.test(el.className || '')"))
+                    except Exception:  # noqa: BLE001
+                        searchable = False
                     found = self._search_missing_item(target, field, item) if (
-                        self._options_are_partial(options) or is_turkiye_option(str(item))) else None
+                        self._options_are_partial(options) or is_turkiye_option(str(item))
+                        or searchable or len(options) >= 20) else None
                     if found:
                         found_rows[item] = found
                         chips = self._multi_select_chips(target)
