@@ -2623,6 +2623,143 @@ class AccountFlowManager:
                 return True
         return False
 
+    _FORGOT_RX = (
+        r"forgot\s+(?:your\s+)?password", r"reset\s+(?:your\s+)?password", r"trouble\s+signing\s+in",
+        r"passwort\s+vergessen", r"passwort\s+zur[üu]cksetzen", r"mot\s+de\s+passe\s+oubli",
+        r"olvid\w*\s+(?:tu\s+|su\s+)?contrase", r"password\s+dimenticat", r"wachtwoord\s+vergeten",
+        r"glemt\s+(?:dit\s+)?(?:adgangskode|passord|lösenord)", r"şifremi\s+unuttum",
+    )
+
+    def _reset_password(self, credentials: dict[str, str]) -> bool:
+        """Reset an employer portal's password to the stored one, from the mail.
+
+        ONLY an employer portal (never an identity provider), only once per
+        host per run, only after both the stored and the older password were
+        refused. The portal mails a link to its own host; the link is opened
+        in this tab, every new-password box gets ``ats_password`` and the
+        stored credentials sign in afterwards.
+        """
+        url = str(self.page.url or "")
+        host = (urlsplit(url).hostname or "").casefold()
+        email = str(credentials.get("email") or "").strip()
+        password = str(self.profile.personal.get("ats_password") or "").strip()
+        if not host or not email or not password:
+            return False
+        if any(host == idp or host.endswith("." + idp)
+               for idp in ("google.com", "linkedin.com", "microsoftonline.com", "live.com", "apple.com")):
+            return False
+        done = getattr(self, "_reset_hosts", None)
+        if not isinstance(done, set):
+            done = self._reset_hosts = set()
+        if host in done:
+            return False
+        done.add(host)
+        try:
+            self._dismiss_auth_error_dialog(wait_seconds=1.0)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_reset_password.dialog")
+        try:
+            forgot = find_clickable(self.page, self._FORGOT_RX)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_reset_password.find")
+            forgot = None
+        if forgot is None:
+            return False
+        print("      -> iki parola da tutmadı; sitenin 'parolamı unuttum' akışıyla parola sıfırlanıyor")
+        obs.event("account.password_reset_start", host=host)
+        hosts = self._portal_hosts()
+        requested_at = time.time()
+        try:
+            safe_click(forgot, timeout=5_000)
+            self.page.wait_for_timeout(2_500)
+            self._fill_first(self.EMAIL_INPUTS, email)
+            send = find_clickable(self.page, (
+                r"reset\s+password", r"send(?:\s+(?:reset|link|email|e-mail))?", r"submit", r"continue",
+                r"zur[üu]cksetzen", r"senden", r"absenden", r"weiter", r"envoyer", r"enviar", r"invia",
+                r"verstuur", r"gönder", r"next",
+            ), prefer_bottom=True)
+            if send is None:
+                return False
+            requested_at = time.time()
+            safe_click(send, timeout=5_000)
+            self.page.wait_for_timeout(2_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_reset_password.request")
+            return False
+        print("      -> sıfırlama maili bekleniyor")
+        link = fetch_verification_link(
+            hosts, since=requested_at - 5, timeout_seconds=180.0, fresh_after=requested_at - 5,
+            stop=self._mail_wait_stop,
+        )
+        if not link:
+            obs.event("account.password_reset_no_mail", host=host)
+            return False
+        try:
+            remember_opened(link)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_reset_password.remember")
+        try:
+            self.page.goto(link, wait_until="domcontentloaded", timeout=45_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_reset_password.open")
+        filled = 0
+        for _ in range(20):
+            self.page.wait_for_timeout(750)
+            try:
+                boxes = self.page.locator(self.ACCOUNT_PASSWORD_INPUT)
+                count = boxes.count()
+            except Exception:  # noqa: BLE001
+                count = 0
+            visible = []
+            for index in range(count):
+                box = boxes.nth(index)
+                try:
+                    if box.is_visible(timeout=300) and self._is_real_box(box):
+                        visible.append(box)
+                except Exception:  # noqa: BLE001
+                    continue
+            if visible:
+                for box in visible:
+                    try:
+                        box.fill(password, timeout=3_000)
+                        filled += 1
+                    except Exception as exc:  # noqa: BLE001
+                        obs.swallowed(exc, "_reset_password.fill")
+                break
+        if not filled:
+            obs.event("account.password_reset_no_form", host=host)
+            return False
+        try:
+            save = find_clickable(self.page, (
+                r"reset\s+password", r"change\s+password", r"set\s+password", r"save", r"submit", r"confirm",
+                r"update", r"continue", r"speichern", r"[äa]ndern", r"best[äa]tigen", r"enregistrer", r"guardar",
+                r"opslaan", r"kaydet", r"next",
+            ), prefer_bottom=True)
+            if save is None:
+                return False
+            safe_click(save, timeout=5_000)
+            self.page.wait_for_timeout(4_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_reset_password.save")
+            return False
+        print("      -> parola sıfırlandı (kayıtlı parola); yeniden giriş yapılıyor")
+        obs.event("account.password_reset_done", host=host)
+        try:
+            self.vault.set(url, email, password, status="stored")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_reset_password.vault")
+        # Back to the application: the login form signs in with the new password.
+        try:
+            if not self._login_form_visible():
+                self.page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+                self.page.wait_for_timeout(2_500)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "_reset_password.back")
+        getattr(self, "_login_attempted_hosts", set()).discard(host)
+        if self._login_form_visible():
+            return self._login_with_stored_once(dict(credentials, password=password))
+        return True
+
     def _login_with_stored_once(self, credentials: dict[str, str]) -> bool:
         if not credentials:
             return False
@@ -3148,6 +3285,11 @@ class AccountFlowManager:
                 said = ""
             if re.search(r"wrong (?:email address or )?password|incorrect password|might be locked|password (?:is )?(?:incorrect|wrong)"
                          r"|password errata|credenziali non valide|falsches passwort|contrase\u00f1a incorrecta|mot de passe incorrect", said, re.I):
+                # Both of the applicant's passwords failed: the portal's own
+                # "Forgot password" mail resets it to the stored one (the
+                # applicant's instruction, 2026-11-10), then he signs in.
+                if self._reset_password(credentials):
+                    return True
                 raise ManualCheckpoint(
                     f"{_host}: bu e-postayla eski bir hesap var ve kayıtlı parola tutmuyor; parolayı sitede sen sıfırla.",
                     code="account_password_mismatch", recoverable=False,

@@ -108,6 +108,7 @@ _LINK_WORDS = (
     "activate", "activation", "verify", "verification", "confirm",
     "confirmation", "validate", "token=", "key=", "code=", "otp",
     "registration", "signup", "sign-up", "setpassword", "set-password",
+    "passwordreset", "password-reset", "reset-password", "resetpassword", "reset_password",
     "aktivieren", "bestatigen", "bestätigen", "dogrula", "doğrula", "onayla",
     "oobcode", "passwordless", "auth/action",
 )
