@@ -70,6 +70,19 @@ _VALIDATION_TEXT = re.compile(
 )
 
 
+def _shadow_multi(loc: Locator) -> bool:
+    """A shadow control whose host is a multi-select web component."""
+    try:
+        return bool(loc.evaluate(
+            "el => { for (let n = el, i = 0; n && i < 6; i++) {"
+            " if (/^spl-multiselect/i.test(String(n.tagName || ''))) return true;"
+            " n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null; }"
+            " return false; }"
+        ))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _looks_like_validation_text(text: str) -> bool:
     """Is this the page complaining, rather than the page asking?"""
     return bool(_VALIDATION_TEXT.match(str(text or "").strip()))
@@ -386,7 +399,24 @@ class FieldExtractionMixin(FormEngineConstants):
                   return {
                     type:clean(el.getAttribute('type')).toLowerCase(),
                     autocomplete:clean(el.getAttribute('autocomplete')).toLowerCase(),
-                    value:clean('value' in el ? el.value : el.innerText),
+                    // A multiselect's search box is empty; its answer is the
+                    // chips (Bosch: every chosen row read back as "").
+                    value:(()=>{
+                      let host=null;
+                      for(let n=el,i=0;n&&i<6;i++){
+                        if(/^spl-multiselect/i.test(String(n.tagName||''))){host=n;break;}
+                        n=n.parentElement||(n.getRootNode&&n.getRootNode().host)||null;
+                      }
+                      if(host){
+                        const chips=[];
+                        const walk=(r,d)=>{ if(!r||d>6) return; for(const c of r.querySelectorAll('*')){
+                          if(/(^|[\s_-])(tag|chip|pill)-label\b/i.test(String(c.className||''))){const t=clean(c.textContent); if(t) chips.push(t);}
+                          if(c.shadowRoot) walk(c.shadowRoot,d+1);} };
+                        walk(host.shadowRoot,0);
+                        if(chips.length) return chips.join('||');
+                      }
+                      return clean('value' in el ? el.value : el.innerText);
+                    })(),
                     checked:Boolean(el.checked || el.getAttribute('aria-checked')==='true'),
                     // A control that opens a list is a picker, whatever its
                     // label says (the dial-code box is labelled "Phone Number").
@@ -1018,6 +1048,10 @@ class FieldExtractionMixin(FormEngineConstants):
                 context_text=hint[:1400],
                 top=float(box.get("y", 0.0) or 0.0),
                 frame_url=str(getattr(self._scope, "url", self.page.url) or ""),
+                # SmartRecruiters' <spl-multiselect-autocomplete> takes chips;
+                # read as one select, each re-click toggled the row off and
+                # Bosch's required question never held (2026-11-10).
+                multiple=kind in {"combobox", "select"} and _shadow_multi(loc),
             ))
         result.extend(self._extract_shadow_radio_groups())
         result.sort(key=lambda item: item.top)

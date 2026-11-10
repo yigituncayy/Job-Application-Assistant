@@ -248,6 +248,22 @@ class FieldStateMixin(FormEngineConstants):
                       +'[class*="selectedItem" i],[class*="selected-item" i],'
                       +'[class*="multiValue" i],[class*="selection-item" i],'
                       +'[class*="multi-select-pill" i] [class*="label" i],[class*="multi-select-pill__value-text" i]';
+                    // SmartRecruiters <spl-multiselect-autocomplete>: the input
+                    // and its chips (spl-tag .c-spl-tag-label) sit in shadow
+                    // roots; read as empty, Bosch's answered question was
+                    // "restored" until the job stopped (2026-11-10).
+                    for(let n=el,i=0;n&&i<6;i++){
+                      if(/^spl-multiselect/i.test(String(n.tagName||''))){
+                        const chips=[];
+                        const walk=(r,d)=>{ if(!r||d>6) return; for(const c of r.querySelectorAll('*')){
+                          if(/(^|[\s_-])(tag|chip|pill)-label\b/i.test(String(c.className||''))){const t=clean(c.textContent); if(t&&!chips.includes(t)) chips.push(t);}
+                          if(c.shadowRoot) walk(c.shadowRoot,d+1);} };
+                        walk(n.shadowRoot,0);
+                        if(chips.length) return chips.join('||');
+                        break;
+                      }
+                      n=n.parentElement||(n.getRootNode&&n.getRootNode().host)||null;
+                    }
                     let owner=el;
                     for(let depth=0; depth<5 && owner; depth++, owner=owner.parentElement){
                       if(depth>0){
@@ -753,6 +769,10 @@ class FieldStateMixin(FormEngineConstants):
                     node.id,
                   ].filter(Boolean).join(' | '));
 
+                  // An empty search box whose control holds chips answers
+                  // with the chips (SmartRecruiters spl-multiselect: Bosch's
+                  // committed rows read back "" and were rewritten).
+                  if(!value && committed && selectedValues.length && role==='combobox') value=selectedValues.join('||');
                   return {
                     value,
                     tag,
