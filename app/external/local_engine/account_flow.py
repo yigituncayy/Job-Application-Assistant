@@ -3050,7 +3050,7 @@ class AccountFlowManager:
         if not email:
             return False
         try:
-            found = bool(self.page.evaluate(r"""() => {
+            found = bool(self.page.evaluate(r"""(mine) => {
               const vis = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
                 return r.width > 2 && r.height > 2 && s.display !== 'none' && s.visibility !== 'hidden'; };
               for (const el of document.querySelectorAll('[data-eaa-email-login]')) el.removeAttribute('data-eaa-email-login');
@@ -3066,14 +3066,15 @@ class AccountFlowManager:
                   if (inputs.length !== 1) break;
                   const i = inputs[0];
                   const hint = [i.type, i.name, i.id, i.placeholder, i.getAttribute('aria-label'), box.innerText.slice(0, 200)].join(' ');
-                  if (!/mail/i.test(hint) || String(i.value || '').trim()) break;
+                  const typed = String(i.value || '').trim().toLowerCase();
+                  if (!/mail/i.test(hint) || (typed && typed !== String(mine || '').toLowerCase())) break;
                   i.setAttribute('data-eaa-email-login', 'input');
                   button.setAttribute('data-eaa-email-login', 'button');
                   return true;
                 }
               }
               return false;
-            }"""))
+            }""", email))
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "_email_only_login.scan")
             return False
@@ -3084,11 +3085,20 @@ class AccountFlowManager:
         try:
             before_url = str(self.page.url or "")
             self.page.locator('[data-eaa-email-login="input"]').first.fill(email, timeout=4_000)
+            pressed_at = time.time()
             safe_click(self.page.locator('[data-eaa-email-login="button"]').first, timeout=5_000)
             for _ in range(12):
                 self.page.wait_for_timeout(500)
-                if str(self.page.url or "") != before_url:
+                if str(self.page.url or "") != before_url or self._verification_step_visible():
                     break
+            # THE E-MAIL LOGIN MAILS A CODE (Ikano, Salesforce: "Enter
+            # authentication code"). It is read and typed here; returning at
+            # the code page sent the run back to Register three times.
+            if self._verification_step_visible():
+                print("      [ACCOUNT] giriş e-posta koduyla doğrulanıyor; kod gelen kutusundan okunuyor")
+                if not self._clear_verification_step(pressed_at - 5, timeout_seconds=150.0):
+                    return False
+                self.page.wait_for_timeout(2_000)
             self.registry.record(before_url, email, "login_ok")
             return True
         except Exception as exc:  # noqa: BLE001
@@ -3322,6 +3332,12 @@ class AccountFlowManager:
         ))
         if member_way is not None and not int(shape.get("password_count") or 0):
             return self.sign_in_via_page_link("bu portalda hesap kayıtlı (üye girişi)")
+        # Ikano (Salesforce): Register form beside "Login -- Welcome back!
+        # Please enter your email address." No password anywhere, so neither
+        # rule above fired and Register was pressed into "You have registered
+        # already" three times (2026-11-10).
+        if re.search(r"welcome back|already registered|returning (?:user|candidate)", self._text()):
+            return self.sign_in_via_page_link("bu portalda hesap kayıtlı (e-posta girişi)")
         if not int(shape.get("new_password_count") or 0) and not self._registration_form_visible():
             return False
         return self.sign_in_via_page_link("bu portalda hesap kayıtlı")
