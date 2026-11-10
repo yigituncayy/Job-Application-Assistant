@@ -904,6 +904,12 @@ class AccountFlowManager:
             if any(token in text for token in ("country code", "region code", "calling code", "dial code", "prefix")):
                 return "phone_country"
             return "phone"
+        # Siemens (Avature Register): "Current / Last position title *" is
+        # required on the account form; left empty, the account was never
+        # created and the run loops on the login page (2026-11-10).
+        if kind not in {"select", "select-one"} and re.search(
+            r"(?:position|job)\s*title|current\s*(?:/\s*last\s*)?position|organization-title|jobtitle|berufsbezeichnung", text):
+            return "job_title"
         if any(token in text for token in ("country", "region", "residence", "land", "pays", "paese")):
             return "country"
         # A salutation list (Queensland SmartJob: "Title" Mr/Mrs/Ms/Mx; its
@@ -915,6 +921,16 @@ class AccountFlowManager:
         if kind in {"select", "select-one"} and re.search(r"^\s*(?:gender|sex|geschlecht|genre|sexe|g[eé]nero|sexo|geslacht|cinsiyet)\b", text):
             return "gender"
         return ""
+
+    def _latest_job_title(self) -> str:
+        """The record's most recent job title (work_experience[0])."""
+        try:
+            data = dict(getattr(self.profile, "data", {}) or {})
+            rows = list(data.get("work_experience") or [])
+            title = str((rows[0] if rows else {}).get("job_title") or "").strip()
+        except Exception:  # noqa: BLE001
+            title = ""
+        return title or str(self.profile.personal.get("current_position_title") or "")
 
     def _registration_control_inventory(self) -> list[dict]:
         """Return live registration controls with stable semantic labels.
@@ -1072,6 +1088,7 @@ class AccountFlowManager:
             "address_line2": str(personal.get("address_line2") or ""),
             "postal_code": str(personal.get("postal_code") or ""),
             "contact_method": "Email",
+            "job_title": self._latest_job_title(),
             "salutation": str(personal.get("title") or ""),
             "gender": str(personal.get("gender") or ""),
         }
