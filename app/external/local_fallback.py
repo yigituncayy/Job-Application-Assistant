@@ -4275,6 +4275,18 @@ class LocalFallbackProcessor:
                                     if not has_security_challenge(page):
                                         cleared = True
                                         break
+                                    # THE CODE WAS TAKEN; A NOTICE STANDS OVER IT.
+                                    # ADP: after the mailed code an "Employer
+                                    # Privacy Policy" (Disagree / Agree) opened;
+                                    # the code text behind it kept the challenge
+                                    # "on" for the whole 150 s.
+                                    try:
+                                        from .local_engine.ats.flow.action import _close_notice_modal
+                                        if _close_notice_modal(adapter):
+                                            cleared = True
+                                            break
+                                    except Exception as _obs_exc:  # noqa: BLE001
+                                        obs.swallowed(_obs_exc, "unattended.security_wait.notice")
                                     page.wait_for_timeout(3000)
                                 except Exception as _obs_exc:  # noqa: BLE001
                                     obs.swallowed(_obs_exc, "unattended.security_wait")
