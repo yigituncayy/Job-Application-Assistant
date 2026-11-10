@@ -840,6 +840,12 @@ class AccountFlowManager:
         invisible even though the main FormEngine could understand them.
         """
         text = normalize_text(hint)
+        # Siemens (Avature Register): "Current / Last position title *" is
+        # required on the account form; left empty, the account was never
+        # created and the run loops on the login page (2026-11-10).
+        if re.search(
+            r"(?:position|job)\s*title|organization-title|jobtitle|berufsbezeichnung", text):
+            return "job_title"
         if re.search(r"preferred.{0,20}method|preferred contact|contact preference", text) and "language" not in text:
             return "contact_method"
         if re.search(r"\b(?:zip|postal|postcode|postleitzahl)\b", text):
@@ -904,12 +910,6 @@ class AccountFlowManager:
             if any(token in text for token in ("country code", "region code", "calling code", "dial code", "prefix")):
                 return "phone_country"
             return "phone"
-        # Siemens (Avature Register): "Current / Last position title *" is
-        # required on the account form; left empty, the account was never
-        # created and the run loops on the login page (2026-11-10).
-        if kind not in {"select", "select-one"} and re.search(
-            r"(?:position|job)\s*title|current\s*(?:/\s*last\s*)?position|organization-title|jobtitle|berufsbezeichnung", text):
-            return "job_title"
         if any(token in text for token in ("country", "region", "residence", "land", "pays", "paese")):
             return "country"
         # A salutation list (Queensland SmartJob: "Title" Mr/Mrs/Ms/Mx; its
@@ -921,6 +921,13 @@ class AccountFlowManager:
         if kind in {"select", "select-one"} and re.search(r"^\s*(?:gender|sex|geschlecht|genre|sexe|g[eé]nero|sexo|geslacht|cinsiyet)\b", text):
             return "gender"
         return ""
+
+    def _latest_company(self) -> str:
+        try:
+            rows = list(dict(getattr(self.profile, "data", {}) or {}).get("work_experience") or [])
+            return str((rows[0] if rows else {}).get("company") or "").strip()
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _latest_job_title(self) -> str:
         """The record's most recent job title (work_experience[0])."""
@@ -1139,6 +1146,16 @@ class AccountFlowManager:
                         if key == "salutation":
                             want = normalize_text(target_value).strip(" .")
                             choice = next((text for text in offered if normalize_text(text).strip(" .") == want), None)
+                            if not choice:
+                                continue
+                        elif key == "job_title":
+                            # Siemens: the list offers the experience rows
+                            # entered above ("NORTHWIND IT and Software A.S. ...");
+                            # the latest one is the current/last position.
+                            title = normalize_text(target_value)
+                            company = normalize_text(self._latest_company())
+                            choice = next((text for text in offered if title and title in normalize_text(text)), None) \
+                                or next((text for text in offered if company and company[:12] in normalize_text(text)), None)
                             if not choice:
                                 continue
                         elif key == "gender":
