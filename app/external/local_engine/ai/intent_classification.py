@@ -696,6 +696,19 @@ def _classify_intent(
     if _AGE_RANGE_RX.search(own) and sum(bool(re.search(r"\d", str(o))) for o in options or []) >= 3:
         return "AGE_RANGE"
 
+    # HOLDING ANOTHER COUNTRY'S ID NUMBER IS A RECORD TOO, AND IT IS NO.
+    # Morningstar: "Do you currently have a Numero de Identidad de Extranjero
+    # (N.I.E)? Please simply answer yes/no." went to the model with every
+    # route limited and the job stopped. The question asks whether he HOLDS
+    # one, not for the number.
+    if re.search(r"\b(?:do|does) you (?:currently |already )?(?:have|hold|possess|own)\b", own) and re.search(
+        r"\b(?:n ?i ?e|nie number|nif|numero de identidad|identidad de extranjero|pesel|bsn|burgerservicenummer"
+        r"|national insurance number|ni number|social security number|ssn|social insurance number|sin number"
+        r"|tax file number|tfn|ird number|personnummer|cpr number|codice fiscale|steuer ?id|steueridentifikationsnummer"
+        r"|sozialversicherungsnummer|numero de securite sociale|nie card|tie card|residence card)\b", own,
+    ) and not re.search(r"\b(?:what|enter|provide|please state|number is)\b", own):
+        return "FOREIGN_ID_HELD"
+
     # A NATIONAL ID NUMBER IS A RECORD NOBODY MAY INVENT. TEB's "TCKN" was
     # UNKNOWN, went to a model, and came back "TC kimlik numaram: 12345678901".
     # Read from the control's own label only.

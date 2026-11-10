@@ -136,6 +136,22 @@ def resolve(
             }
         return None
 
+    if intent == "FOREIGN_ID_HELD":
+        # Another country's personal number (NIE, PESEL, BSN, SSN...): the
+        # record holds only a Turkish one, so the honest answer is No.
+        if options:
+            choice = no_option(options)
+            if not choice:
+                return None
+            return {"status": "planned", "intent": intent, "action": "select_option",
+                    "value": choice, "confidence": 0.97,
+                    "grounding_keys": ["country_citizenship"],
+                    "short_reason": "no foreign personal ID on record"}
+        return {"status": "planned", "intent": intent, "action": "fill_text",
+                "value": "No", "confidence": 0.95,
+                "grounding_keys": ["country_citizenship"],
+                "short_reason": "no foreign personal ID on record"}
+
     if intent == "PASSPORT":
         # "Do you have a passport?" is a yes/no the profile can answer. "What
         # is your passport number?" is a document number nobody should type on
