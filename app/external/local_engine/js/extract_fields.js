@@ -465,7 +465,11 @@
                 // and every Register control was dropped (0 fields, 6 live).
                 if (!owner || owner===applicationRoot || (applicationRoot && owner.contains(applicationRoot))) return false;
                 const text=plain(owner.innerText||owner.textContent||'').slice(0,4000);
-                const strong=/\b(resume|curriculum vitae|cover letter|cover note|work experience|education|application questions?|candidate information)\b/i.test(text)
+                // A VOLUNTARY-DISCLOSURE STEP IS THE APPLICATION. TD SYNNEX
+                // (Phenom): the gender/EEO <form> carries the privacy notice
+                // ("marketing", "terms") and was dropped as a newsletter --
+                // 0 fields, the required gender held Submit for 8 minutes.
+                const strong=/\b(resume|curriculum vitae|cover letter|cover note|work experience|education|application questions?|candidate information|voluntary (?:self[- ]identification|disclosures?)|gender|ethnicity|veteran|disability)\b/i.test(text)
                   || !!owner.querySelector('input[type="file"]')
                   || [...owner.querySelectorAll('button,input[type="submit"],[role="button"]')]
                     .some(action => sendsApplicationText(action.innerText || action.value || action.getAttribute('aria-label') || ''))
