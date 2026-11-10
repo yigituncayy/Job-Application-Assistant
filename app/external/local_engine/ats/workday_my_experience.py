@@ -281,6 +281,51 @@ def _fill(page: Page, dom_id: str, value: str) -> bool:
         return False
 
 
+_ROW_DATE_SECTIONS_JS = r"""(row) => [...document.querySelectorAll('input[id^="' + row + '--"][id*="dateSection"]')]
+  .map(el => ({id: el.id, value: String(el.value || '')}))"""
+
+
+def _fill_other_row_dates(page: Page, row: str, start: str, end: str) -> int:
+    """Any OTHER date this row draws, from the record's own dates.
+
+    Morningstar's education row asks a full "graduation date" (Day / Month /
+    Year) beside the attended years; the Day stayed empty, the page agent
+    tried six times and the job stopped (2026-11-10). The record stores full
+    dates ("01/01/2025"); a start-like name takes the start, anything else
+    the end. Only empty sections are written.
+    """
+    def parts(text: str) -> dict[str, str]:
+        m = re.match(r"\s*(\d{1,2})[./-](\d{1,2})[./-](\d{4})", text or "")
+        if m:
+            return {"Day": m.group(1), "Month": m.group(2), "Year": m.group(3)}
+        m = re.match(r"\s*(\d{4})-(\d{1,2})(?:-(\d{1,2}))?", text or "")
+        if m:
+            return {"Day": m.group(3) or "", "Month": m.group(2), "Year": m.group(1)}
+        month, year = _month_year(text)
+        return {"Day": "", "Month": str(month or ""), "Year": str(year or "")}
+
+    try:
+        sections = page.evaluate(_ROW_DATE_SECTIONS_JS, row) or []
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_my_experience.row_dates")
+        return 0
+    written = 0
+    for item in sections:
+        dom_id, value = str(item.get("id") or ""), str(item.get("value") or "")
+        if value.strip() or "firstYearAttended" in dom_id or "lastYearAttended" in dom_id:
+            continue
+        m = re.search(r"dateSection(Day|Month|Year)-input$", dom_id)
+        if not m:
+            continue
+        source = start if re.search(r"(?i)start|first|from|begin", dom_id) else end
+        wanted = parts(source).get(m.group(1), "")
+        if wanted and _fill_spinbutton(page, dom_id, wanted):
+            written += 1
+    if written:
+        obs.event("workday.row_dates", row=row, written=written)
+    return written
+
+
 def _fill_spinbutton(page: Page, dom_id: str, value: str) -> bool:
     """A Workday date is two spinbuttons, and neither can be clicked.
 
@@ -883,6 +928,7 @@ def fill_education(page: Page, education: list[dict]) -> int:
         _, end_year = _month_year(str(school.get("end_date") or ""))
         _fill_spinbutton(page, f"{row}--firstYearAttended-dateSectionYear-input", start_year)
         _fill_spinbutton(page, f"{row}--lastYearAttended-dateSectionYear-input", end_year)
+        _fill_other_row_dates(page, row, str(school.get("start_date") or ""), str(school.get("end_date") or ""))
 
         done += 1
         print(f"      [WORKDAY] Education {done}: {name} — {option or '?'} — {field}")
