@@ -219,7 +219,8 @@ _LEGAL = re.compile(
 _BAD_HREF = re.compile(r"privacy|terms|legal|cookie|/logout|/signout|/sign-out|mailto:|tel:", re.I)
 
 
-def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", security: bool = False) -> str:
+def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", security: bool = False,
+                  typed_submit: bool = False) -> str:
     """Why this control is not a form's way forward, or ""."""
     label = aw.unecho(str(text or "")).strip()
     if security:
@@ -242,7 +243,14 @@ def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", s
         return "third_party_channel"
     if aw.is_completed_state(label):
         return "already_done"
-    if aw.is_decoy(label):
+    # THE FORM'S OWN SUBMIT NAMED "Register" FINISHES THE FORM. Constellation
+    # (Eploy): CV, questions and password in one form whose only submit is
+    # "Register"; vetoed as a decoy, the filled form was never sent
+    # (2026-11-10). A typed submit of a pure register caption stays.
+    if aw.is_decoy(label) and not (
+        typed_submit and re.fullmatch(
+            r"\s*(?:register|sign ?up|create (?:an |my )?account|registrieren|registreren|s'inscrire|registrarse)\s*",
+            label, re.I)):
         return "decoy"
     if _BACK.search(label) and not (aw.is_next(label) or aw.is_submit(label)):
         return "back"
@@ -301,6 +309,7 @@ def scan_form_actions(page: Any) -> list[dict[str, Any]]:
                     text, str(row.get("href") or ""),
                     tag=str(row.get("tag") or ""), role=str(row.get("role") or ""),
                     security=bool(row.get("security")),
+                    typed_submit=bool(row.get("typedSubmit")),
                 ),
             })
     found.sort(key=lambda row: -row["score"])
