@@ -1732,6 +1732,13 @@
                 const owned = clean(`${node.getAttribute('aria-controls') || ''} ${node.getAttribute('aria-owns') || ''}`)
                   .split(' ').filter(Boolean).map(id => document.getElementById(id)).filter(Boolean);
                 if (owned.some(el => el.getAttribute('aria-multiselectable') === 'true')) return true;
+                // SmartRecruiters' <spl-multiselect-autocomplete>: the input
+                // lives in its shadow root; read as a single select, every
+                // re-click toggled the chosen row off (Bosch, 2026-11-10).
+                for (let n = node, i = 0; n && i < 6; i++) {
+                  if (/^spl-multiselect/i.test(String(n.tagName || ''))) return true;
+                  n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
+                }
                 try {
                   return Boolean(node.closest(
                     '[class*="value-container--is-multi"],[class*="ValueContainer--is-multi"],'
