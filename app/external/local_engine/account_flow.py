@@ -2699,6 +2699,31 @@ class AccountFlowManager:
         r"glemt\s+(?:dit\s+)?(?:adgangskode|passord|lösenord)", r"şifremi\s+unuttum",
     )
 
+    def _press_workday_aware(self, control) -> None:
+        """Press a button whose real target may be Workday's click_filter.
+
+        Workday draws `<button aria-hidden="true">Reset Password</button>`
+        under a `div[data-automation-id=click_filter][aria-label="Reset
+        Password"]`; a click on the button lands on nothing and the reset
+        mail was never sent (Vantage, Centrica 2026-11-10).
+        """
+        try:
+            hidden = str(control.get_attribute("aria-hidden") or "") == "true"
+            label = " ".join(str(control.inner_text(timeout=1_000) or "").split())
+        except Exception:  # noqa: BLE001
+            hidden, label = False, ""
+        if hidden and label:
+            overlay = self.page.locator(
+                f'[data-automation-id="click_filter"][aria-label="{label}"]'
+            ).first
+            try:
+                if overlay.count() and overlay.is_visible():
+                    overlay.click(timeout=5_000)
+                    return
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "_press_workday_aware.overlay")
+        safe_click(control, timeout=5_000)
+
     def _reset_password(self, credentials: dict[str, str]) -> bool:
         """Reset an employer portal's password to the stored one, from the mail.
 
@@ -2739,7 +2764,7 @@ class AccountFlowManager:
         hosts = self._portal_hosts()
         requested_at = time.time()
         try:
-            safe_click(forgot, timeout=5_000)
+            self._press_workday_aware(forgot)
             self.page.wait_for_timeout(2_500)
             self._fill_first(self.EMAIL_INPUTS, email)
             send = find_clickable(self.page, (
@@ -2750,7 +2775,7 @@ class AccountFlowManager:
             if send is None:
                 return False
             requested_at = time.time()
-            safe_click(send, timeout=5_000)
+            self._press_workday_aware(send)
             self.page.wait_for_timeout(2_000)
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "_reset_password.request")
@@ -2806,7 +2831,7 @@ class AccountFlowManager:
             ), prefer_bottom=True)
             if save is None:
                 return False
-            safe_click(save, timeout=5_000)
+            self._press_workday_aware(save)
             self.page.wait_for_timeout(4_000)
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "_reset_password.save")
