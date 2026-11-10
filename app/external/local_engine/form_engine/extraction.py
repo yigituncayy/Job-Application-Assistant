@@ -1586,6 +1586,12 @@ class FieldExtractionMixin(FormEngineConstants):
                     if value == "Province / State" and re.search(
                             r" state (?:your|the|whether|if|which|what|how|any|all|why|when|where) ", padded):
                         continue
+                    # "Statement" is not a state: IMC's required "Privacy
+                    # Statement" (I Agree) was renamed Province / State and
+                    # typed "Istanbul" until the job stopped (2026-11-10).
+                    if value == "Province / State" and not re.search(
+                            r" (?:province\w*|states?|regions?|bundesland|provincia|estado) ", padded):
+                        continue
                     # "Other nationality" is a second one, and "If the present
                     # nationality is different ..., provide an explanation" is a
                     # condition: renamed "Nationality", both got "Turkey" (NSPA).
