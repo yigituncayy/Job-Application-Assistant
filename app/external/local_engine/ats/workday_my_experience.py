@@ -648,6 +648,18 @@ def _scale_choice(rows, wanted_level: int) -> str:
     applicant, and a blank is the honest outcome.
     """
     ranked = [(level, row) for row in rows if (level := _scale_level(row))]
+    if not ranked:
+        # A NUMBERED SCALE IS A POSITION. Deutsche Bank draws "1 - Low /
+        # 2 - Moderate / 3 - High" for Read/Speak/Write; no word was known and
+        # the step held. The held level (1..6) maps to the same fraction of
+        # the scale, rounded down -- never above what is held.
+        numbered = [(int(m.group(1)), row) for row in rows
+                    if (m := re.match(r"\s*(\d{1,2})\s*[-–.:)]\s*\S", str(row)))]
+        if len(numbered) >= 3:
+            top = max(n for n, _ in numbered)
+            rung = max(1, (wanted_level * top) // 6)
+            hit = [row for n, row in numbered if n == rung]
+            return hit[0] if hit else ""
     fitting = [item for item in ranked if item[0] <= wanted_level]
     if not fitting:
         return ""
