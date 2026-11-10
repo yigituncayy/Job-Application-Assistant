@@ -219,6 +219,52 @@ def _record_contradiction(engine: FormEngine, field: DetectedField, answer: str)
     return str(row)
 
 
+_LANGUAGE_NAMES = (
+    "english", "german", "turkish", "russian", "spanish", "french", "dutch", "italian", "polish",
+    "portuguese", "latvian", "lithuanian", "estonian", "hindi", "mandarin", "chinese", "cantonese",
+    "arabic", "swedish", "danish", "norwegian", "finnish", "czech", "slovak", "romanian", "hungarian",
+    "greek", "japanese", "korean", "ukrainian", "bulgarian", "croatian", "serbian", "slovenian",
+    "hebrew", "persian", "urdu", "bengali", "vietnamese", "thai", "indonesian", "malay",
+)
+
+
+def _held_languages_only(engine: FormEngine, field: DetectedField, answer: str) -> str | None:
+    """None when this is no language list; else the answer cut to held languages.
+
+    3S Money: "What other languages can you speak fluently?" (Latvian /
+    Spanish / Russian / ... / Other), read under the section heading
+    "Education & Experience", was ticked "Russian" -- a language he does not
+    speak (2026-11-10). A language row is a record: only the profile's
+    languages are ticked, else "Other", else nothing.
+    """
+    options = [str(o) for o in (field.options or []) if str(o).strip()]
+    lang_rows = [o for o in options if any(re.search(rf"(?i)\b{n}\b", o) for n in _LANGUAGE_NAMES)]
+    if len(lang_rows) < 3:
+        return None
+    prefs = dict((dict(engine.profile_data or {})).get("preferences") or {})
+    fluent_only = bool(re.search(r"(?i)\bfluent|fluently|proficient|native\b", f"{field.label} {field.context_text}"))
+    held = set()
+    for name in _LANGUAGE_NAMES:
+        level = normalize_text(str(prefs.get(f"{name}_level") or ""))
+        cefr = normalize_text(str(prefs.get(f"{name}_cefr") or ""))
+        if level in {"", "none", "no"} and not cefr:
+            continue
+        # "Speak fluently" is not German A2.
+        if fluent_only and (level in {"basic", "beginner", "elementary"} or cefr in {"a1", "a2"}):
+            continue
+        held.add(name)
+    picked = [p.strip() for p in re.split(r"\|\||,", answer) if p.strip()]
+    def lang_of(text: str) -> str:
+        return next((n for n in _LANGUAGE_NAMES if re.search(rf"(?i)\b{n}\b", text)), "")
+    if all((not lang_of(p)) or lang_of(p) in held for p in picked):
+        return answer
+    keep = [o for o in lang_rows if lang_of(o) in held]
+    if not keep:
+        other = next((o for o in options if re.fullmatch(r"(?i)\s*other\b.*", o)), "")
+        keep = [other] if other and field.kind in {"checkbox_group", "checkbox", "select", "combobox"} else []
+    return "||".join(keep)
+
+
 def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) -> str:
     """Name the untrue statement this answer would make, or "".
 
@@ -2679,6 +2725,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: referans kaydı yok, uydurulmaz")
         return None
     answer = _date_for_part(selected_field, str(answer))
+    honest_languages = _held_languages_only(engine, selected_field, str(answer))
+    if honest_languages is not None and honest_languages != str(answer):
+        print(f"      [TRUTH-GUARD] {str(selected_field.label or '')[:60]}: konuşulmayan dil işaretlenmez "
+              f"({str(answer)[:40]!r} -> {honest_languages[:40]!r})")
+        obs.event("answer.unheld_language_blocked", label=str(selected_field.label or "")[:120],
+                  value=str(answer)[:80], replacement=honest_languages[:80])
+        if not honest_languages:
+            _skip(ignored_optional, selected_field, "kayıtta olmayan dil")
+            return None
+        answer = honest_languages
     untrue = _false_legal_claim(engine, selected_field, str(answer)) or _foreign_pay_quote(
         engine, selected_field, str(answer)
     )
