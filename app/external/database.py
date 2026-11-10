@@ -289,7 +289,10 @@ class ExternalDatabase:
             if not key or not stamp or not self.MAIL_DB.exists():
                 return ""
             at = datetime.fromisoformat(stamp)
-            lo = (at - timedelta(minutes=30)).isoformat(timespec="seconds")
+            # A retried job's updated_at moves past its own receipt (BBHT:
+            # receipt 18:42, retry 19:2x, never settled): the window opens
+            # 12 h back; the role/rival checks below keep it this job's.
+            lo = (at - timedelta(hours=12)).isoformat(timespec="seconds")
             hi = (at + timedelta(hours=3)).isoformat(timespec="seconds")
             title = self._receipt_tokens(row["title"])
             con = sqlite3.connect(f"file:{self.MAIL_DB.as_posix()}?mode=ro", uri=True, timeout=2)
