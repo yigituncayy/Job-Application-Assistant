@@ -186,6 +186,17 @@ def resolve(
             return {"status": "planned", "intent": intent, "action": "select_option", "value": pick,
                     "confidence": 0.95, "grounding_keys": ["willing_to_travel"],
                     "short_reason": "willing to travel; a moderate share of time"}
+        # A DISTANCE IS A NUMBER. Constellation: "Distance willing to travel
+        # (miles):" took "Yes" and answered "must be a valid number" until the
+        # job stopped (2026-11-10). A willing applicant (who also relocates)
+        # states a generous radius.
+        if not options and re.search(r"(?i)\b(?:distance|how far|radius|miles?|km|kilomet\w*)\b", str(question or "")):
+            if _fact(facts, applicant, "willing_to_travel") is not False:
+                unit_km = bool(re.search(r"(?i)\b(?:km|kilomet\w*)\b", str(question or "")))
+                return {"status": "planned", "intent": intent, "action": "fill_number",
+                        "value": "150" if unit_km else "100", "confidence": 0.9,
+                        "grounding_keys": ["willing_to_travel"],
+                        "short_reason": "willing to travel; a distance is a number"}
         value = _fact(facts, applicant, "willing_to_travel")
         if value is None and options and yes_option(options) and no_option(options):
             value = True
