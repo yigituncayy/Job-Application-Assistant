@@ -513,7 +513,9 @@ _LOGIN_CODE_MAIL = re.compile(
     r"|passcode|einmal(?:code|passwort|kennwort)|anmeldecode|best[aä]tigungscode|verifizierungscode"
     r"|code\s+de\s+(?:connexion|v[ée]rification)|c[oó]digo\s+de\s+(?:acceso|verificaci[oó]n)"
     r"|codice\s+(?:di\s+accesso|di\s+verifica)|verificatiecode|inlogcode"
-    r"|(?:giri[sş]|do[gğ]rulama)\s+kodu",
+    r"|(?:giri[sş]|do[gğ]rulama)\s+kodu"
+    # Ikano: "Candidate registration code ... use this 6-digit code".
+    r"|registration\s+code|\b\d-digit\s+code|your\s+code\s*:",
     re.I,
 )
 
@@ -546,7 +548,10 @@ def fetch_verification_code(
             code = _code_in(f"{subject} {body}", length)
             if not code:
                 return ""
-            if not wanted or any(word in haystack for word in wanted):
+            # "ikanopeople" (portal) is "ikano.people@ikano.se" (sender).
+            squashed = re.sub(r"[^a-z0-9]", "", haystack)
+            if not wanted or any(word in haystack or re.sub(r"[^a-z0-9]", "", word) in squashed
+                                 for word in wanted):
                 return code
             if strict:
                 return ""
