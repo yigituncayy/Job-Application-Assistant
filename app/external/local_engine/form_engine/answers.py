@@ -1083,7 +1083,7 @@ class AnswerSelectionMixin(FormEngineConstants):
         """True when a list offers device types rather than numbers."""
         values = [normalize_text(str(option)) for option in list(options or [])]
         values = [v for v in values if v and not cls._PLACEHOLDER_RX.match(v)]
-        if len(values) < 2:
+        if not values:
             return False
         # Workday (Alfa): "Personal Landline" / "Personal Mobile/Cell" -- a
         # device word with an owner word around it is still a device type.
@@ -1102,6 +1102,10 @@ class AnswerSelectionMixin(FormEngineConstants):
                 "secondary", "main", "other", "daytime", "evening", "alternate",
             }
         hits = sum(1 for v in values if device(v))
+        # Murex (Workday): the list offered "Mobile" alone; 5301234566 was
+        # looked for in it and the job stopped as INCOMPLETE.
+        if len(values) == 1:
+            return hits == 1
         return hits >= 2 and hits >= (len(values) + 1) // 2
 
     @staticmethod
