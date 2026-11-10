@@ -37,7 +37,7 @@ PY = str(ROOT / ".venv" / "Scripts" / "python.exe")
 SHOW = re.compile(
     r"✓ |^\s*! |alan atlandı|PAGE-AGENT\] adım|NEXT-STEP|SUBMIT-VERIFY|SONUÇ|Manuel müdahale|\[LOOP\]|STUCK|"
     r"HISTORY-TILE|TRUTH-RECORD|kod |doğrulama|adım \d+: http|starter FAST|SECURITY-HOLD|GÖZETİMSİZ|"
-    r"Submit öncesi|Next öncesi|reddedildi|Traceback|Error:"
+    r"Submit öncesi|Next öncesi|reddedildi|HARD-GATE|Traceback|Error:"
 )
 LOOP = re.compile(r"\[LOOP\]|aynı sayfa durumu|üçüncü kez|aynı engel 2 kez|ilerleme yok")
 
@@ -131,6 +131,10 @@ def run(job_id: str, quiet: float, keep_tab: bool) -> str:
             counts[text.strip()[:70]] += 1
             if counts[text.strip()[:70]] >= 2:
                 kill("same field skipped twice: " + text.strip()[:100])
+        if "HARD-GATE" in text:
+            counts["hard-gate"] += 1
+            if counts["hard-gate"] >= 2:
+                kill("submit gate blocked twice: " + text.strip()[:100])
         if "PAGE-AGENT] adım" in text:
             agent_steps[0] += 1
             if agent_steps[0] > 6:
