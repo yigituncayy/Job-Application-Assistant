@@ -1845,6 +1845,17 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                                 visible_profile_choice = str(row)
                                 print(f"      [PROFILE-FIRST] {field.label[:60]}: adres listesinde şehir satırı seçildi: {row}")
                                 break
+                # A SORTED LIST THAT STOPS BEFORE THE ANSWER IS ITS FIRST PAGE.
+                # EA (Avature) showed Province rows Adana .. Artvin only; Istanbul
+                # sorts after the last one shown and is reached by searching it
+                # (the writer types into lists that lack a row), 2026-11-11.
+                if visible_profile_choice is None and field.kind in {"select", "combobox"} and 5 <= len(real_rows) <= 40:
+                    keys = [normalize_text(str(r)) for r in real_rows]
+                    wanted_key = normalize_text(str(profile_answer))
+                    if keys == sorted(keys) and wanted_key and wanted_key > keys[-1]:
+                        visible_profile_choice = str(profile_answer)
+                        print(f"      [PROFILE-FIRST] {field.label[:60]}: liste ilk sayfası ({len(real_rows)} satır, "
+                              f"son '{real_rows[-1]}'); '{profile_answer}' aranarak seçilecek")
                 if visible_profile_choice is None:
                     if field.required:
                         raise ManualCheckpoint(
