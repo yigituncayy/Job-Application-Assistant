@@ -738,7 +738,51 @@ class ATSAdapter(ABC):
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "handle_cookie_banner")
 
+    def _pass_backup_codes_notice(self) -> bool:
+        """A page that only HANDS OUT 2FA backup codes asks nothing: press Next.
+
+        UniCredit (Avature) shows "Backup codes ... Keep these codes in a safe
+        place" with a Next button after the e-mail-code sign-in; it was read as
+        a 2FA challenge and the signed-in application stopped (2026-11-11).
+        """
+        try:
+            text = str(self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)") or "")
+        except Exception:  # noqa: BLE001
+            return False
+        if not re.search(r"(?i)\bbackup codes?\b", text) or not re.search(r"(?i)keep (?:these|the) codes|safe place|reset your two.factor", text):
+            return False
+        try:
+            if self.page.locator('input:not([type="hidden"]):not([type="submit"]):not([type="button"])').filter(visible=True).count():
+                return False  # a code is being ASKED for; not this notice
+            button = self.page.get_by_role("button", name=re.compile(r"^\s*(next|continue|done|ok|weiter)\s*$", re.I)).first
+            if not button.count():
+                return False
+            # The codes are the applicant's account recovery: kept locally
+            # (data/ is never committed), never printed.
+            try:
+                from pathlib import Path
+                from datetime import datetime
+                codes = re.findall(r"(?m)^\s*(\d{6,10})\s*$", text)
+                if codes:
+                    store = Path("data/external_runtime/account_backup_codes.txt")
+                    store.parent.mkdir(parents=True, exist_ok=True)
+                    host = re.sub(r"^https?://([^/]+).*$", r"\1", str(self.page.url or ""))
+                    with store.open("a", encoding="utf-8") as handle:
+                        handle.write(f"{datetime.now():%Y-%m-%d %H:%M} {host}: {' '.join(codes)}\n")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "backup_codes_notice.save")
+            print("      [ACCOUNT] 2FA yedek kod bildirimi (kodlar data/external_runtime'a kaydedildi); Next basılıyor")
+            obs.event("account.backup_codes_notice", url=str(self.page.url or "")[:160])
+            button.click(timeout=5000)
+            self.page.wait_for_timeout(2500)
+            return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "backup_codes_notice")
+            return False
+
     def check_security(self, *, defer_if_form_unfinished: bool = False) -> None:
+        if self._pass_backup_codes_notice():
+            return
         challenge = has_security_challenge(self.page)
         if challenge == "captcha" and defer_if_form_unfinished:
             # Inline CAPTCHA widgets are often rendered at the bottom before

@@ -296,6 +296,8 @@ class AccountFlowManager:
         "e mail adresse ist bereits",
         # Frequentis: "Es gibt Personen mit diesen Informationen im System."
         "es gibt personen mit diesen informationen",
+        # ...and in English (Avature, UniCredit 2026-11-11).
+        "there are people with this information",
         # Taleo (Agnico Eagle): "This user name cannot be used to create a new
         # candidate record. If you have already used our system as a candidate
         # or a referrer, please log in".

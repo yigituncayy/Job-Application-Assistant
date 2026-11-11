@@ -1072,14 +1072,22 @@ class ValidationMixin(FormEngineConstants):
                             '[class*="field" i],[class*="question" i],'
                             +'[class*="form-group" i],fieldset,div'
                           );
-                          const owner=decorated?.querySelector?.(
+                          // The control that NAMES this message (aria-describedby)
+                          // owns it: Avature's span.WizardFieldError matched
+                          // [class*=field] itself, found no box inside and kept
+                          // the stale "This field is required" of a filled e-mail
+                          // and both passwords as blockers (UniCredit, 2026-11-11).
+                          const described=el.id ? [...document.querySelectorAll('[aria-describedby]')]
+                            .find(n=>String(n.getAttribute('aria-describedby')||'').split(/\s+/).includes(el.id)) : null;
+                          const owner=(described && /^(input|textarea|select)$/i.test(described.tagName) ? described : null)
+                            || decorated?.querySelector?.(
                             'input:not([type="hidden"]),textarea,select'
                           );
                           // A box's value is its constant ("true"/"on"); ticked is the
                           // answer. Recruitee keeps "This field is required" under a
                           // ticked agreement until the next submit re-validates.
                           if(owner && /^(checkbox|radio)$/i.test(owner.type||'')){
-                            const boxes=[...decorated.querySelectorAll('input[type="checkbox"],input[type="radio"]')];
+                            const boxes=[owner, ...(decorated?.querySelectorAll?.('input[type="checkbox"],input[type="radio"]')||[])];
                             if(boxes.some(x=>x.checked)) continue;
                           }else if(owner && clean(owner.value||'')) continue;
                           // An upload whose block lists the attached file is

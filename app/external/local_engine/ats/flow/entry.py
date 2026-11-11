@@ -506,6 +506,26 @@ def require_entry(run: Any) -> PhaseResult:
     if account_flow is not None and account_flow._accept_agreement_page(adapter.click_and_wait):
         return restart("gizlilik sözleşmesi kabul edildi")
 
+    # THE PAGE NAMES ITS WAY IN. UniCredit after sign-in: 'Click on "Continue"
+    # to go on with your application' and only Continue/Cancel (2026-11-11).
+    named = re.search(
+        r"(?i)\b(?:click|press|select|tap)\s+(?:on\s+)?(?:the\s+)?[\"'‘’“”«]([^\"'‘’“”»\n]{2,40})[\"'‘’“”»]"
+        r"(?:\s+button)?\s+to\s+(?:go on|continue|proceed|start|begin|open)\b[^.\n]{0,30}\bapplication\b", body)
+    tried = getattr(adapter, "_page_named_entry", None)
+    if named and tried != str(adapter.page.url or ""):
+        adapter._page_named_entry = str(adapter.page.url or "")
+        try:
+            target = adapter.page.get_by_role("button", name=re.compile(rf"^\s*{re.escape(named.group(1).strip())}\s*$", re.I)).first
+            if not target.count():
+                target = adapter.page.get_by_role("link", name=re.compile(rf"^\s*{re.escape(named.group(1).strip())}\s*$", re.I)).first
+            if target.count():
+                print(f"      [ENTRY] sayfanın söylediği giriş düğmesi: '{named.group(1).strip()}'")
+                obs.event("entry.page_named_button", label=named.group(1).strip()[:60])
+                adapter.click_and_wait(target, "entry")
+                return restart("sayfanın adını verdiği düğme basıldı")
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "entry.page_named_button")
+
     for row in (run.state.refused_entries if run.state else [])[:4]:
         print(f"      [ENTRY-VETO] {row['refused']}: {row['text'][:60]}")
     raise ManualCheckpoint(
