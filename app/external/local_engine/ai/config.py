@@ -534,8 +534,8 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # Z.ai GLM Flash: free, one concurrent request. Removed once for a
         # 26.9 s p50; kept late and bounded so it can never stall a field.
         base_url="https://api.z.ai/api/paas/v4",
-        model="glm-4.7-flash",
-        fallback_models=("glm-4.5-flash", "glm-4.6v-flash"),
+        model="glm-4.6v-flash",
+        fallback_models=("glm-4.7-flash", "glm-4.5-flash"),
         max_completion_tokens=900,
         timeout_seconds=20.0,
         read_timeout=25.0,
