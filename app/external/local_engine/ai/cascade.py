@@ -52,6 +52,8 @@ from .budget import (
     ROLE_SPARK,
     ROLE_QIANFAN,
     ROLE_BYTEPLUS,
+    ROLE_OVH_B,
+    ROLE_MODELSCOPE_B,
 )
 
 
@@ -102,26 +104,28 @@ from .budget import (
 #: OpenRouter, Google.
 TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_FAST,          # Groq qwen3.8-27b
+    ROLE_OVH,           # OVHcloud gpt-oss-120b, no key, 2 rpm per model (2.4 s)
     ROLE_CLOUDFLARE,    # Cloudflare mistral-small-24b -- ~4 s, strict gate (WEAK_ROLES)
-    ROLE_MISTRAL,       # Mistral (key-gated)
     ROLE_HEAVY,         # Groq gpt-oss-120b
-    ROLE_OVH,           # OVHcloud gpt-oss-120b, no key, 2 rpm per model
+    ROLE_MODELSCOPE,    # ModelScope Qwen3.5-122B -- 5/5 real probes, ~2.8 s
     ROLE_NVIDIA,        # NVIDIA -- nemotron, ~3 s
-    ROLE_MODELSCOPE,    # ModelScope Qwen (key-gated)
-    ROLE_SAMBANOVA,     # SambaNova (key-gated)
-    ROLE_GROQ_SMALL,    # Groq gpt-oss-20b -- its own token bucket
     ROLE_KILO,          # Kilo gateway free pool, no key
-    ROLE_BYTEPLUS,      # BytePlus Seed (key-gated)
-    ROLE_GITHUB,        # GitHub Models (key-gated)
-    ROLE_COHERE,        # Cohere trial (key-gated) -- small monthly quota
-    ROLE_NVIDIA_B,      # NVIDIA nemotron nano-omni -- its own per-model meter
+    ROLE_GROQ_SMALL,    # Groq gpt-oss-20b -- its own token bucket
+    ROLE_OVH_B,         # OVHcloud Mistral-Small/Qwen -- other per-model meters
     ROLE_GEMINI,        # Google
-    ROLE_ZAI,           # Z.ai GLM Flash (key-gated)
+    ROLE_NVIDIA_B,      # NVIDIA nemotron nano-omni -- its own per-model meter
+    ROLE_MODELSCOPE_B,  # ModelScope Qwen3.5-27B -- its own per-model meter
+    ROLE_ZAI,           # Z.ai glm-4.6v-flash -- 5/5, 4-12 s, one request at a time
+    ROLE_MISTRAL,       # Mistral (key-gated)
+    ROLE_BYTEPLUS,      # BytePlus (models not activated yet)
+    ROLE_COHERE,        # Cohere trial -- 1000 calls/month
     ROLE_OPENROUTER,    # OpenRouter -- the same nemotron as NVIDIA, ~9 s
     ROLE_NVIDIA_C,      # NVIDIA diffusiongemma -- ~1 s
-    ROLE_SILICONFLOW,   # SiliconFlow (key-gated)
     ROLE_GEMINI_LITE,   # Google
-    ROLE_QWEN,          # Alibaba (key-gated)
+    ROLE_GITHUB,        # GitHub Models (retired)
+    ROLE_QWEN,          # Alibaba DashScope (key-gated)
+    ROLE_SAMBANOVA,     # SambaNova -- 402 since 2026-11
+    ROLE_SILICONFLOW,   # SiliconFlow -- 402 since 2026-11
     ROLE_HUNYUAN,       # Tencent hunyuan-lite (key-gated, weak)
     ROLE_QIANFAN,       # Baidu ERNIE Speed (key-gated, weak)
     ROLE_SPARK,         # iFLYTEK Spark Lite (key-gated, weak)
@@ -136,25 +140,26 @@ TEXT_CASCADE_ROLES: tuple[str, ...] = (
 PROFESSIONAL_TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_HEAVY,         # Groq gpt-oss-120b
     ROLE_GEMINI_LITE,   # Google -- 2-5 s on prose (2026-10-12)
-    ROLE_MISTRAL,       # Mistral (key-gated)
-    ROLE_FAST,          # Groq qwen3.8-27b
     ROLE_OVH,           # OVHcloud gpt-oss-120b, no key
+    ROLE_MODELSCOPE,    # ModelScope Qwen3.5-122B -- 5/5, 445-char prose
+    ROLE_FAST,          # Groq qwen3.8-27b
     ROLE_NVIDIA,        # NVIDIA -- 7-33 s on prose; behind the quick routes
-    ROLE_MODELSCOPE,    # ModelScope Qwen (key-gated)
-    ROLE_BYTEPLUS,      # BytePlus Seed (key-gated)
-    ROLE_SAMBANOVA,     # SambaNova (key-gated)
+    ROLE_ZAI,           # Z.ai glm-4.6v-flash -- 680-char probe answer
+    ROLE_OVH_B,         # OVHcloud Mistral-Small/Qwen
     ROLE_GROQ_SMALL,    # Groq gpt-oss-20b
-    ROLE_GITHUB,        # GitHub Models (key-gated)
-    ROLE_COHERE,        # Cohere trial (key-gated) -- small monthly quota
+    ROLE_MODELSCOPE_B,  # ModelScope Qwen3.5-27B
+    ROLE_MISTRAL,       # Mistral (key-gated)
+    ROLE_BYTEPLUS,      # BytePlus (models not activated yet)
     ROLE_NVIDIA_B,      # NVIDIA nemotron nano-omni
     ROLE_GEMINI,        # Google
-    ROLE_ZAI,           # Z.ai (key-gated)
+    ROLE_COHERE,        # Cohere trial -- small monthly quota
     ROLE_OPENROUTER,    # OpenRouter -- NVIDIA's model, 13-26 s on prose
     ROLE_NVIDIA_C,      # NVIDIA diffusiongemma
     ROLE_KILO,          # Kilo gateway free pool, no key
+    ROLE_GITHUB,        # GitHub Models (retired)
     ROLE_QWEN,          # Alibaba (key-gated)
-    ROLE_CLOUDFLARE,    # Cloudflare -- late here on purpose: a paragraph is
-                        # where an 8B is most outclassed
+    ROLE_SAMBANOVA,     # SambaNova -- 402 since 2026-11
+    ROLE_CLOUDFLARE,    # Cloudflare -- late on purpose: a paragraph from an 8B reads like one
     ROLE_COMPOUND,      # Groq (opt-in)
     ROLE_LOCAL,         # local
 )
@@ -184,15 +189,18 @@ PROFILE_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_PROFILE,       # Groq gpt-oss-120b
     ROLE_OVH,           # OVHcloud gpt-oss-120b, no key
     ROLE_NVIDIA,        # NVIDIA
-    ROLE_MISTRAL,       # Mistral (key-gated)
+    ROLE_MODELSCOPE,    # ModelScope Qwen
     ROLE_GEMINI,        # Google
     ROLE_OPENROUTER,    # OpenRouter -- NVIDIA's twin, kept apart from it
-    ROLE_SAMBANOVA,     # SambaNova (key-gated)
+    ROLE_ZAI,           # Z.ai glm-4.6v-flash
     ROLE_NVIDIA_B,      # NVIDIA nemotron nano-omni
+    ROLE_OVH_B,         # OVHcloud Mistral-Small/Qwen
     ROLE_GEMINI_LITE,   # Google
+    ROLE_MODELSCOPE_B,  # ModelScope Qwen3.5-27B
     ROLE_NVIDIA_C,      # NVIDIA diffusiongemma
     ROLE_KILO,          # Kilo gateway free pool, no key
-    ROLE_MODELSCOPE,    # ModelScope Qwen (key-gated)
+    ROLE_MISTRAL,       # Mistral (key-gated)
+    ROLE_SAMBANOVA,     # SambaNova (402)
     ROLE_QWEN,          # Alibaba (key-gated)
 )
 

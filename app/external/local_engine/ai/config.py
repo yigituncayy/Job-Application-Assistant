@@ -582,9 +582,6 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         base_url="https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
         model="gpt-oss-120b",
         fallback_models=(
-            "Mistral-Small-3.2-24B-Instruct-2506",
-            "Qwen2.5-VL-72B-Instruct",
-            "Qwen3.6-27B",
             "gpt-oss-20b",
         ),
         max_completion_tokens=1100,
@@ -602,7 +599,12 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         env_prefix="KILO",
         base_url="https://api.kilo.ai/api/gateway",
         model="kilo-auto/free",
-        fallback_models=("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",),
+        # dots-3-note:free ok 7.6 s (2026-11-11); ernie-5.5:free upstream 429.
+        fallback_models=(
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "dots-studio/dots-3-note-preview:free",
+            "baidu/ernie-5.5-flash-preview:free",
+        ),
         max_completion_tokens=1100,
         timeout_seconds=20.0,
         read_timeout=25.0,
@@ -611,14 +613,46 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
     # ---- 2026-11-11: Chinese vendors' free tiers (bind when the key is set). ----
     # Ids are best known on the day; <PREFIX>_MODEL overrides, a 404 model is
     # dropped for the run by the startup health check.
+    # SECOND POSITIONS on per-model meters (same idea as nvidia_b): OVH counts
+    # 2 req/min per model per IP, ModelScope 500/day per model, so other
+    # models are capacity, not duplicates. They sit apart from their sibling.
+    IndependentRoute(
+        role="ovh_b",
+        model_key="ovh_endpoints_b",
+        env_prefix="OVH_B",
+        base_url="https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+        model="Mistral-Small-3.2-24B-Instruct-2506",
+        fallback_models=("Qwen2.5-VL-72B-Instruct", "Qwen3.6-27B"),
+        max_completion_tokens=1100,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+        keyless=True,
+    ),
+    IndependentRoute(
+        role="modelscope_b",
+        model_key="modelscope_free_b",
+        env_prefix="MODELSCOPE_B",
+        api_key_env="MODELSCOPE_API_KEY",
+        base_url="https://api-inference.modelscope.ai/v1",
+        # Probe 2026-11-11: Qwen3.5-27B 4/5 ~4.2 s, Qwen3.8-27B 7.0 s.
+        model="Qwen/Qwen3.5-27B",
+        fallback_models=("Qwen/Qwen3.8-27B",),
+        max_completion_tokens=900,
+        supports_reasoning=True,
+        reasoning_effort="none",
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+    ),
     IndependentRoute(
         role="modelscope",
         model_key="modelscope_free",
         env_prefix="MODELSCOPE",
         # ModelScope API-Inference: 2000 req/day, <=500 per model, free.
         base_url="https://api-inference.modelscope.ai/v1",
-        model="Qwen/Qwen3.5-27B",
-        fallback_models=("Qwen/Qwen3.8-27B", "deepseek-ai/DeepSeek-V4.1-Flash", "Qwen/Qwen3.5-35B-A3B"),
+        model="Qwen/Qwen3.5-122B-A10B",
+        # Probe 2026-11-11: only Qwen ids have a provider on the intl host
+        # (DeepSeek/Kimi/GLM/MiniMax/Step: "has no provider supported").
+        fallback_models=("Qwen/Qwen3.5-35B-A3B",),
         max_completion_tokens=900,
         supports_reasoning=True,
         reasoning_effort="none",
