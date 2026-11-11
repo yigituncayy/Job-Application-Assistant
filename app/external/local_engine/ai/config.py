@@ -667,8 +667,8 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # BytePlus ModelArk (ByteDance, international): free token grant per
         # model on a new account.
         base_url="https://ark.ap-southeast.bytepluses.com/api/v3",
-        model="seed-1-6-flash-250715",
-        fallback_models=("deepseek-v3-1-250821", "kimi-k2-250905"),
+        model="deepseek-v4-1-flash-261017",
+        fallback_models=("glm-5-3-flash-260828", "seed-2-0-lite-260428", "seed-2-0-mini-260428"),
         max_completion_tokens=900,
         supports_reasoning=True,
         reasoning_effort="none",
