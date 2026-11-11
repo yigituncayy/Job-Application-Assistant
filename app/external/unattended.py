@@ -345,7 +345,11 @@ class Guard:
             job.novelty_at = time.monotonic() + 130
         elif name.startswith(("file.", "history.", "workday.", "account.", "entry.", "smartrecruiters.")) \
                 or name in {"field.committed_by_advance", "form.lazy_region_loaded", "form.late_mount"}:
-            self._novel((name, _norm(record.get("label") or record.get("slot") or record.get("url") or "")))
+            # Workday's row writes carry a selector and a value, no label: keyed
+            # by name alone only the first counted, and Airbus' second language
+            # row (new selector, new value) died as a stall at 332 s (2026-11-11).
+            self._novel((name, _norm(record.get("label") or record.get("slot") or record.get("url") or ""),
+                         _norm(record.get("selector") or ""), _norm(record.get("wanted") or record.get("language") or "")))
         elif name == "console":
             msg = str(record.get("msg") or "")
             if "GÖZETİMSİZ" in msg:
