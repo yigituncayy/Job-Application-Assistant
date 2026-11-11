@@ -289,6 +289,12 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     if re.search(r"\b1[4-9] (?:years?|yrs?)\b|\blegal (?:working )?age\b|\bvolljahrig\b|\b18 yas", age_probe) and re.search(
             r"\bunder (?:the age of )?1[4-9]\b|\bminors?\b|\blocal legislation\b|\bunter 18\b|\b18 yas(?:indan)? kucuk", age_probe):
         return None
+    # CONFIRMING THE ANSWERS ARE ACCURATE CLAIMS NO STATUS. ndd: "Do you
+    # confirm that the information provided regarding your eligibility and
+    # legal right to work in Italy is accurate ..." -- Yes is the honest
+    # applicant's answer; it went out No as a right-to-work claim.
+    if re.search(r"\b(?:confirm|certify|declare|attest)\w*\b.{0,15}\binformation\b.{0,120}\bis (?:accurate|true|correct|complete)\b", age_probe):
+        return None
     # THE QUESTION IS THE SENTENCE WITH THE QUESTION MARK. Roche asks "Are
     # you authorized to work in the job's location? We will sponsor your VISA
     # if it's needed" -- the note after it read as "need + visa" and the

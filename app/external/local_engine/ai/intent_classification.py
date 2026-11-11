@@ -294,13 +294,18 @@ def _consent_intent(text: str) -> str:
     # The applicant's own attestation: "I hereby declare that the foregoing
     # information is true and complete..." (Husky) went to a quota-less model
     # and the required box stopped the application.
-    if _contains_any(text, (
+    if (_contains_any(text, (
         "true and complete", "true and correct", "true complete and correct",
         "true accurate and complete", "accurate and complete", "complete and accurate",
         "hereby declare", "hereby certify", "hereby confirm that the information",
         "certify that the information", "information provided is true",
         "information i have provided is", "false statement", "falsification",
         "wahrheitsgemass", "wahrheitsgemaess", "naar waarheid",
+    )) or re.search(
+        # "Do you confirm that the information provided regarding your
+        # eligibility ... is accurate and can be verified" (ndd, 2026-11-11)
+        # read as WORK_AUTHORIZATION and went out No.
+        r"\b(?:confirm|certify|declare|attest)\w*\b.{0,15}\binformation\b.{0,120}\bis (?:accurate|true|correct|complete)\b", text
     )) and not re.search(r"\b(?:ai|artificial intelligence|chatgpt|gpt|generative)\b", text):
         # A statement about AI use is the applicant's own (answer_selection).
         return "APPLICATION_PRIVACY_CONSENT"
@@ -349,6 +354,25 @@ def _classify_intent(
     """
     own = _text(label)
     text = _text(label, context)
+
+    # AN ATTESTATION THAT MENTIONS ELIGIBILITY IS STILL AN ATTESTATION: "Do you
+    # confirm that the information provided regarding your eligibility and
+    # legal right to work in Italy is accurate" went out No (ndd, 2026-11-11).
+    if re.search(r"\b(?:confirm|certify|declare|attest)\w*\b.{0,15}\binformation\b.{0,120}\bis (?:accurate|true|correct|complete)\b", own):
+        return "APPLICATION_PRIVACY_CONSENT"
+
+    # THE SALARY'S COMPANIONS ARE NOT THE SALARY. Xebia's "Please specify if the
+    # given salary is in net or gross value", "... provided hourly or monthly"
+    # and "Currency of the salary expectations" each got "146250 PLN"; Nordea's
+    # "Specify the currency" got TRY beside a PLN figure (2026-11-11).
+    if re.search(r"\b(?:net or gross|gross or net|brutto (?:oder|or|czy) netto|netto (?:oder|or|czy) brutto)\b", own):
+        return "SALARY_GROSS_NET"
+    if re.search(r"\b(?:hourly|daily|monthly|yearly|annual(?:ly)?|per hour|per month|per year)\s+or\s+(?:hourly|daily|monthly|yearly|annual(?:ly)?|per hour|per month|per year)\b", own) \
+            and re.search(r"\b(?:salary|pay|rate|compensation|remuneration|expectation\w*|wage)\b", own):
+        return "SALARY_FREQUENCY"
+    if re.match(r"^\W*(?:please\s+)?(?:specify|select|choose|enter|indicate)?\s*(?:the\s+|your\s+)?currency\b", own) \
+            or re.search(r"\b(?:which|what|in which|in what) currency\b", own):
+        return "SALARY_CURRENCY"
 
     # "In which country do you plan to be based?" asks it before its list is
     # read (Bending Spoons); unclassified, the model answered "Türkiye" and no
@@ -426,7 +450,11 @@ def _classify_intent(
     # A BARE "Frequency" WHOSE ROWS ARE PAY PERIODS IS THE SALARY'S PERIOD
     # (Manatal: Salary / Currency / Frequency under "What is your expected
     # salary?"). A model picked "Monthly" beside an annual figure.
-    if own.strip(" :*.-") in {"frequency", "period", "per"} and options and sum(
+    # Koch (Avature) calls it "Preferences" (Hourly / Monthly / Yearly) under
+    # the salary box; the model picked Monthly beside an annual figure.
+    if (own.strip(" :*.-") in {"frequency", "period", "per", "preferences", "preference", "type", "basis", "unit"}
+            or len(own.split()) <= 2 and options and all(_PAY_PERIOD_RX.search(str(o or "")) for o in options if str(o or "").strip())) \
+            and options and sum(
         1 for option in options if _PAY_PERIOD_RX.search(str(option or ""))
     ) >= 2:
         return "SALARY_FREQUENCY"
@@ -1009,6 +1037,7 @@ def _classify_intent(
     if _contains_any(text, (
         "when can you start", "start date", "date available", "available date", "available to start", "availability",
         "available to join", "available to commence",
+        "earliest entry", "possible entry date", "earliest possible date", "earliest date you could start",
         "earliest start", "start availability", "wanneer kun je beginnen", "eintrittstermin",
         # ComAp (jobs.cz) "Start day" went to the model and got a past date.
         "start day", "starting date", "starting day", "joining date", "date of joining",

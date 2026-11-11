@@ -1529,7 +1529,15 @@ class LocalFallbackProcessor:
         bank = getattr(self._ai, "reusable_accepted_answer", None)
         # WHERE HE LIVES IS NOT A HABIT. KBR's "What is your current location?"
         # (ACT / NSW / QLD ...) got "NSW" from an earlier Australian form.
-        if callable(bank) and not re.search(
+        # A ROW FIELD IS A RECORD OF ITS OWN ROW. NOV's single Oracle language
+        # editor held Turkish (row 1); the bank wrote "English (United
+        # Kingdom)" over it and Turkish's "Native" stayed on English.
+        row_field = re.fullmatch(
+            r"(?i)\W*(?:\*\s*)?(?:language\s*\d*|languages?|language name|proficiency|level(?: of language \d+)?|degree|school|university|institution|"
+            r"company|employer|job title|title|field of study|major|discipline|from|to|start date|end date)\W*(?:required)?\W*",
+            str(getattr(field, "label", "") or ""),
+        )
+        if callable(bank) and not row_field and not re.search(
             r"(?i)\b(current(?:ly)? (?:location|based|live|reside)|where (?:do|are) you (?:currently )?(?:live|reside|based|located)|residen\w*)\b",
             str(getattr(field, "label", "") or ""),
         ):

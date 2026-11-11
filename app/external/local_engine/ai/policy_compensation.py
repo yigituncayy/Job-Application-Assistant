@@ -283,6 +283,10 @@ def resolve(
                 "Jährlich", "Jaehrlich", "Jaarlijks",
             ))
             if not choice:
+                # No yearly row (Xebia: hourly / monthly): the amount box
+                # reads the same words and answered per month.
+                choice = _match_any(options, ("Monthly", "Per month", "Monatlich", "Miesięcznie", "Miesiecznie", "Mensual", "Mensuel"))
+            if not choice:
                 return None
             return {
                 "status":"planned", "intent":intent, "action":"select_option",
@@ -290,10 +294,22 @@ def resolve(
                 "grounding_keys":["low_salary_policy.annual"],
                 "short_reason":"salary matrix is stored as annual gross",
             }
+        qn = normalize_text(question)
+        monthly_only = re.search(r"\b(?:monthly|per month)\b", qn) and not re.search(r"\b(?:annual\w*|yearly|per year)\b", qn)
         return {
             "status":"planned", "intent":intent, "action":"fill_text",
-            "value":"Annual", "confidence":0.99,
+            "value":"Monthly" if monthly_only else "Annual", "confidence":0.99,
             "grounding_keys":["low_salary_policy.annual"],
-            "short_reason":"salary matrix is stored as annual gross",
+            "short_reason":"salary period the amount was given in",
         }
+    if intent == "SALARY_GROSS_NET":
+        # The table's figures are gross.
+        if options:
+            choice = _match_any(options, ("Gross", "Brutto", "Brut", "Bruto", "Lordo"))
+            if not choice:
+                return None
+            return {"status":"planned", "intent":intent, "action":"select_option", "value":choice,
+                    "confidence":0.99, "grounding_keys":["low_salary_policy.gross"], "short_reason":"salary table is gross"}
+        return {"status":"planned", "intent":intent, "action":"fill_text", "value":"Gross",
+                "confidence":0.99, "grounding_keys":["low_salary_policy.gross"], "short_reason":"salary table is gross"}
     return UNHANDLED

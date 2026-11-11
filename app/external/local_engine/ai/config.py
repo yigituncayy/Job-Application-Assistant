@@ -336,6 +336,9 @@ class IndependentRoute:
     #: Another route's key: a second position on the same account whose
     #: models are metered on their own (NVIDIA meters every model apart).
     api_key_env: str = ""
+    #: Answers without any key (anonymous, per-IP limits). Bound always; a key
+    #: installed under ``key_env`` is still sent when present.
+    keyless: bool = False
 
     @property
     def key_env(self) -> str:
@@ -532,6 +535,7 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # 26.9 s p50; kept late and bounded so it can never stall a field.
         base_url="https://api.z.ai/api/paas/v4",
         model="glm-4.7-flash",
+        fallback_models=("glm-4.5-flash", "glm-4.6v-flash"),
         max_completion_tokens=900,
         timeout_seconds=20.0,
         read_timeout=25.0,
@@ -562,6 +566,112 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         model="command-a-plus-05-2026",
         fallback_models=("c4ai-aya-vision-32b", "command-a-03-2025", "command-r-plus-08-2024"),
         max_completion_tokens=900,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+    ),
+    # ---- 2026-11-11: no-key public endpoints (anonymous, per-IP limits). ----
+    # OVHcloud AI Endpoints (EU-hosted): anonymous use is 2 req/min per IP PER
+    # MODEL, so every model below is its own bucket; the 429 rotation walks
+    # them. Probe 2026-11-11 (legal JSON): gpt-oss-120b 2.4 s, Mistral-Small
+    # 0.5 s, Qwen2.5-VL-72B 0.5 s, Qwen3.6-27B 6.1 s, gpt-oss-20b 4.9 s;
+    # Llama-3.3-70B and Qwen3.8-27B timed out, Qwen3.5-397B answered empty.
+    IndependentRoute(
+        role="ovh",
+        model_key="ovh_endpoints",
+        env_prefix="OVH",
+        base_url="https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+        model="gpt-oss-120b",
+        fallback_models=(
+            "Mistral-Small-3.2-24B-Instruct-2506",
+            "Qwen2.5-VL-72B-Instruct",
+            "Qwen3.6-27B",
+            "gpt-oss-20b",
+        ),
+        max_completion_tokens=1100,
+        supports_reasoning=True,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+        keyless=True,
+    ),
+    # Kilo Code gateway: free models with no key, 200 req/hour per IP.
+    # kilo-auto/free 1.7-2.6 s, nemotron nano-omni:free 1.4 s (2026-11-11);
+    # nemotron-ultra:free and super-vl:free returned empty content.
+    IndependentRoute(
+        role="kilo",
+        model_key="kilo_free",
+        env_prefix="KILO",
+        base_url="https://api.kilo.ai/api/gateway",
+        model="kilo-auto/free",
+        fallback_models=("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",),
+        max_completion_tokens=1100,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+        keyless=True,
+    ),
+    # ---- 2026-11-11: Chinese vendors' free tiers (bind when the key is set). ----
+    # Ids are best known on the day; <PREFIX>_MODEL overrides, a 404 model is
+    # dropped for the run by the startup health check.
+    IndependentRoute(
+        role="modelscope",
+        model_key="modelscope_free",
+        env_prefix="MODELSCOPE",
+        # ModelScope API-Inference: 2000 req/day, <=500 per model, free.
+        base_url="https://api-inference.modelscope.cn/v1",
+        model="Qwen/Qwen3.5-27B",
+        fallback_models=("Qwen/Qwen3.5-35B-A3B", "Qwen/Qwen3-32B", "deepseek-ai/DeepSeek-V3.2"),
+        max_completion_tokens=900,
+        supports_reasoning=True,
+        reasoning_effort="none",
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+    ),
+    IndependentRoute(
+        role="hunyuan",
+        model_key="hunyuan_lite",
+        env_prefix="HUNYUAN",
+        # Tencent Hunyuan: hunyuan-lite is billed at zero.
+        base_url="https://api.hunyuan.cloud.tencent.com/v1",
+        model="hunyuan-lite",
+        fallback_models=("hunyuan-turbos-latest",),
+        max_completion_tokens=900,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+    ),
+    IndependentRoute(
+        role="spark",
+        model_key="spark_lite",
+        env_prefix="SPARK",
+        # iFLYTEK Spark Lite: free; the key is the console's "APIPassword".
+        base_url="https://spark-api-open.xf-yun.com/v1",
+        model="lite",
+        max_completion_tokens=900,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+    ),
+    IndependentRoute(
+        role="qianfan",
+        model_key="qianfan_ernie_free",
+        env_prefix="QIANFAN",
+        # Baidu Qianfan: ERNIE Speed / Lite are free.
+        base_url="https://qianfan.baidubce.com/v2",
+        model="ernie-speed-128k",
+        fallback_models=("ernie-lite-8k", "ernie-speed-8k"),
+        max_completion_tokens=900,
+        timeout_seconds=20.0,
+        read_timeout=25.0,
+    ),
+    IndependentRoute(
+        role="byteplus",
+        model_key="byteplus_seed",
+        env_prefix="BYTEPLUS",
+        # BytePlus ModelArk (ByteDance, international): free token grant per
+        # model on a new account.
+        base_url="https://ark.ap-southeast.bytepluses.com/api/v3",
+        model="seed-1-6-flash-250715",
+        fallback_models=("deepseek-v3-1-250821", "kimi-k2-250905"),
+        max_completion_tokens=900,
+        supports_reasoning=True,
+        reasoning_effort="none",
         timeout_seconds=20.0,
         read_timeout=25.0,
     ),
@@ -625,7 +735,8 @@ def _inject_independent_routes(config: "AIConfig") -> None:
     for route in INDEPENDENT_ROUTES:
         if route.role in config.routing:
             continue  # an explicit route, empty included, is the operator's
-        if not os.environ.get(route.key_env, "").strip():
+        has_key = bool(os.environ.get(route.key_env, "").strip())
+        if not has_key and not route.keyless:
             continue
         if not _env_enabled(f"ENABLE_{route.env_prefix}", True):
             continue
@@ -651,7 +762,7 @@ def _inject_independent_routes(config: "AIConfig") -> None:
                 name=route.model_key,
                 provider="openai_compatible",
                 base_url=base_url,
-                api_key_env=route.key_env,
+                api_key_env=route.key_env if has_key else "",
                 model=model_id,
                 # The bucket is the model, not the origin: one vendor metering
                 # two models separately must not let a 429 on one suppress the

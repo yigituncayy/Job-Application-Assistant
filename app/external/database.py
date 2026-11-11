@@ -349,6 +349,24 @@ class ExternalDatabase:
         ).fetchall()
         return sum(1 for row in rows if self.settle_by_receipt(row))
 
+    def submitted_twin(self, company: str, title: str, linkedin_job_id: str, days: int = 30) -> str:
+        """Another LinkedIn id of the same company + title sent within ``days``, else ""."""
+        def key(text: str) -> str:
+            text = re.sub(r"\((?:[mwfdx]\s*/\s*){1,3}[mwfdx]\)|\b(?:m|w|f|d)/(?:m|w|f|d)(?:/(?:m|w|f|d))?\b", " ", str(text or "").casefold())
+            return re.sub(r"[^a-z0-9]+", " ", text).strip()
+        company_key, title_key = key(company), key(title)
+        if not company_key or not title_key:
+            return ""
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+        for row in self.conn.execute(
+            "SELECT linkedin_job_id, company, title FROM external_jobs WHERE status='LOCAL_SUBMITTED' "
+            "AND linkedin_job_id<>? AND COALESCE(applied_at, updated_at) >= ?",
+            (str(linkedin_job_id), since),
+        ):
+            if key(row[1]) == company_key and key(row[2]) == title_key:
+                return str(row[0])
+        return ""
+
     def should_skip(self, linkedin_job_id: str) -> bool:
         row = self.get_job(linkedin_job_id)
         if not row:

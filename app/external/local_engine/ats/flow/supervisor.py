@@ -184,6 +184,20 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     if re.search(r"[?&]result=application_limit", str(adapter.page.url or ""), re.I):
         from ...exceptions import ManualCheckpoint
         raise ManualCheckpoint("site başvuru sınırına ulaşıldı (application_limit_reach)", code="application_limit", recoverable=False)
+    # A VENDOR'S OWN WEBSITE IS NOT THE EMPLOYER'S APPLICATION. Vantage Towers'
+    # SuccessFactors error page linked "SuccessFactors"; the run followed it to
+    # sap.com, then registered the applicant for an SAP webcast on ON24 with
+    # marketing opt-in "Both" (2026-11-11). Career subdomains stay allowed.
+    host = re.sub(r"^https?://([^/?#]+).*$", r"\1", str(adapter.page.url or "").casefold())
+    if re.fullmatch(
+        r"(?:www\.)?(?:sap|successfactors|workday|oracle|greenhouse|lever|smartrecruiters|personio|teamtailor|icims|"
+        r"jobvite|bamboohr|recruitee|workable|ashbyhq|softgarden|onlyfy|taleo|avature|eightfold|phenom|"
+        r"cornerstoneondemand|ukg|adp|dayforce|ceridian|breezy|jazzhr|pinpointhq)\.(?:com|io|co|de|net|ai|hr)"
+        r"|(?:[\w-]+\.)*on24\.com|(?:[\w-]+\.)*(?:sap|oracle|workday)\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(?:products|events|webinars?)",
+        host,
+    ):
+        from ...exceptions import ManualCheckpoint
+        raise ManualCheckpoint(f"ATS sağlayıcısının kendi sitesine çıkıldı ({host}); başvuru değil", code="vendor_site", recoverable=False)
     # Adapter hook: a step may open on a screen only that ATS knows how
     # to get past (Workday's three-door apply screen, for one).
     try:

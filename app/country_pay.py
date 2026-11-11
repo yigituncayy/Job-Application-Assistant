@@ -686,7 +686,9 @@ def published_band(
         # based on location and experience level per month" -- read as a
         # year, the floor 12,500 went into a YEARLY box (150,000 meant).
         if not band_period:
-            tail = re.split(r"[.\n]", body[match.end():match.end() + 160], maxsplit=1)[0]
+            # A tag boundary is a line break in page text ("...level</strong>
+            # per month"); only a sentence end or blank line closes it.
+            tail = re.split(r"\.(?:\s|$)|\n\s*\n", body[match.end():match.end() + 160], maxsplit=1)[0]
             later = re.search(_PERIOD_RE, tail, re.I)
             if later:
                 if later.groupdict().get("daily"):

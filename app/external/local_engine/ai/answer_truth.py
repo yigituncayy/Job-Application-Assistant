@@ -214,7 +214,16 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
     # or employment" (Cigna) all went Yes as a technical claim. "To the best of
     # your knowledge are you aware of any conflict of interest" (Blip) read
     # "knowledge" as the skill word.
-    if re.search(r"\bemploy\w*\b|\bconflict\w*\b|\b(?:other|outside|secondary|side) (?:business|employment|job|jobs|work|occupation|activit\w*)\b", q) \
+    # "Have you worked with Envista or an affiliate company under any
+    # capacity?" names the company, not a tool (Yes went out, 2026-11-11).
+    if re.search(r"\bemploy\w*\b|\bconflict\w*\b|\b(?:other|outside|secondary|side) (?:business|employment|job|jobs|work|occupation|activit\w*)\b"
+                 r"|\baffiliat\w*\b|\bsubsidiar\w*\b|\b(?:in|under) any capacity\b|\b(?:intern|contractor|consultant|agency worker)s? (?:at|for|with)\b"
+                 # AN INDUSTRY IS A RECORD: his employers were IT services,
+                 # e-commerce and glass manufacturing. Hikma's "Do you have
+                 # pharmaceutical experience?" went out Yes (2026-11-11).
+                 r"|\b(?:pharma\w*|biotech\w*|life sciences?|medical devices?|clinical|gxp|gmp|hospital|healthcare|banking|bank|"
+                 r"financial services|fintech|insurance|aerospace|aviation|defen[cs]e|military|oil (?:and|&) gas|energy sector|"
+                 r"automotive|maritime|shipping|public sector|government)\b", q) \
             or _named_employer(q) is not None:
         return None
     q = re.sub(r"\bto the best of (?:my|your|our) knowledge\b", " ", q)
@@ -396,6 +405,12 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         if own in {"no", "false"}:
             return "no", "not Aboriginal or Torres Strait Islander (record)"
     if re.search(r"\b(?:valid )?passport\b", q) and not negated and facts.get("has_valid_passport") is True:
+        # A passport of a named country/union is a citizenship claim, not his
+        # Turkish one ("Do you hold an Irish or EU Passport?" went out Yes,
+        # Ministry Brands 2026-11-11).
+        if re.search(r"\b(?:eu|e u|european|eea|schengen|irish|uk|british|us|u s|american|canadian|australian|german|dutch|french|swiss|italian|spanish|portuguese|polish|austrian|belgian|swedish|danish|finnish|norwegian|czech|romanian|hungarian|greek|maltese|luxembourg\w*|member state)\b[^?]{0,30}\bpassport", q) \
+                and not re.search(r"\bturk\w*[^?]{0,15}passport", q):
+            return "no", "the passport on record is Turkish"
         return "yes", "valid passport"
     if re.search(r"\b(?:bachelor\w*|university degree|college degree|undergraduate degree|b ?sc|degree in (?:it|computer|information))\b", q) and not negated:
         if re.search(r"\b(?:master|msc|mba|phd|doctor)\w*\b", q):
