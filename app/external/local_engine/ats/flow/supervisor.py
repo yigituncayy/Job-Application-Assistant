@@ -198,6 +198,30 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     ):
         from ...exceptions import ManualCheckpoint
         raise ManualCheckpoint(f"ATS sağlayıcısının kendi sitesine çıkıldı ({host}); başvuru değil", code="vendor_site", recoverable=False)
+    # SUCCESSFACTORS' DEEP APPLY LINK CAN LAND ON ITS ERROR PAGE ("An error
+    # occurred while processing your request"): G+D, ALDI, Danish Crown,
+    # Vantage Towers (2026-11-11). The posting's own job_listing page carries
+    # a working Apply button; it is opened once per job.
+    url_now = str(adapter.page.url or "")
+    if re.search(r"(?i)successfactors\.|sapsf\.", url_now) and re.search(r"[?&]career_job_req_id=\d+", url_now) \
+            and not getattr(adapter, "_sf_listing_retry", False):
+        try:
+            body = str(adapter.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 4000)") or "")
+        except Exception:  # noqa: BLE001
+            body = ""
+        if re.search(r"(?i)an error occurred while processing your request|error page|page you requested", body):
+            adapter._sf_listing_retry = True
+            listing = re.sub(r"([?&]career_ns=)[a-z_]+", r"\1job_listing", url_now)
+            if "career_ns=" not in listing:
+                listing += "&career_ns=job_listing"
+            print(f"      [SF-ERROR] SuccessFactors hata sayfası; ilan sayfası açılıyor: {listing[:120]}")
+            obs.event("successfactors.error_page_listing", url=listing[:200])
+            try:
+                adapter.page.goto(listing, wait_until="domcontentloaded", timeout=30000)
+                adapter.page.wait_for_timeout(2500)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "sf_error_listing")
+            adapter.stage = "landing"
     # Adapter hook: a step may open on a screen only that ATS knows how
     # to get past (Workday's three-door apply screen, for one).
     try:
