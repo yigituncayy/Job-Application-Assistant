@@ -709,6 +709,14 @@ def _scale_choice(rows, wanted_level: int) -> str:
             rung = max(1, (wanted_level * top) // 6)
             hit = [row for n, row in numbered if n == rung]
             return hit[0] if hit else ""
+        # The same scale without numbers (Avon, Citi: "High / Low /
+        # Moderate", 2026-11-11): Turkish never got its row and the step held.
+        worded = {"low": 1, "moderate": 2, "medium": 2, "high": 3}
+        rungs = [(worded[_norm(row)], row) for row in rows if _norm(row) in worded]
+        if len({n for n, _ in rungs}) >= 3:
+            rung = max(1, (wanted_level * 3) // 6)
+            hit = [row for n, row in rungs if n == rung]
+            return hit[0] if hit else ""
     fitting = [item for item in ranked if item[0] <= wanted_level]
     if not fitting:
         return ""
