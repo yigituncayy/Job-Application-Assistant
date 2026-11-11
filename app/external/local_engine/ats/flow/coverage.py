@@ -110,6 +110,14 @@ def execute(run: Any) -> PhaseResult:
                 + ", ".join(x for x in labels if video_rx.search(str(x)))[:200],
                 code="video_answer_required", recoverable=False,
             )
+        # THE SITE ALREADY KNOWS THIS E-MAIL. Avature (UniCredit) clears both
+        # password boxes and says "There are people with this information in
+        # the system": signing in is the way on, not a fourth fill.
+        from .submit import _sign_in_if_account_exists
+        from .outcome import restart
+
+        if _sign_in_if_account_exists(adapter):
+            return restart("hesap zaten vardı; giriş yapıldı, form yeniden okunacak")
         raise ManualCheckpoint(
             "Next/Submit bloke edildi; cevaplanmamış başvuru alanları: "
             + ", ".join(labels[:10]),

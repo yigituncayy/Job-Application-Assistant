@@ -249,8 +249,15 @@
                 // when its SMS consent says "marketing" and it ends in "Continue":
                 // Slalom's form lost 55, the root shrank to Personal Information
                 // and six sections (password, terms, education...) were never read.
+                // UniCredit's (Avature) last wizard step: CV slots, then "Create
+                // account" (e-mail + password) and "Talent Community", ending in
+                // "Continue". The talent/account words cost the form 55, its
+                // Attachments fieldset won, and e-mail/password were never read:
+                // Continue x3, four jobs lost (2026-11-11). An uploaded CV with
+                // its document words is the application's own proof.
                 const applicationProof = (submitAction && (hasUpload || documentWords)) || identityForm
-                  || (hasUpload && applicationWords && controls.length >= 12);
+                  || (hasUpload && applicationWords && controls.length >= 12)
+                  || (hasUpload && root.matches('form') && (documentWords || /\b(?:cv|attachments?)\b/i.test(text)));
                 // A LINK IS NAVIGATION, NOT THE FORM'S PURPOSE. Mettler Toledo's
                 // (Avature) wizard form carries an "Edit job alert" link; the
                 // newsletter penalty fired, no root won and its four required

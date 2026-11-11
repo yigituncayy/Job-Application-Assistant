@@ -267,6 +267,9 @@ def _consent_intent(text: str) -> str:
         "direct outreach from recruiters", "updates about events",
         # Siemens: "Interested in Siemens communications / news" was ticked Yes.
         "communications / news", "communications and news", "news and communications", "interested in news",
+        # UniCredit: "... happy to participate in a survey" -- optional, ticked.
+        "participate in a survey", "take part in a survey", "participate in surveys", "candidate survey",
+        "feedback survey", "research study", "user research",
     )):
         return "MARKETING_CONSENT"
 
@@ -354,6 +357,12 @@ def _classify_intent(
     """
     own = _text(label)
     text = _text(label, context)
+    # A BARE "Yes" TICK IS ANSWERED BY ITS OWN SENTENCE, the first segment of
+    # its context. UniCredit's survey opt-in ("... participate in a survey |
+    # Joining the Talent Community ...") was read as the talent-pool consent
+    # beside it and ticked (2026-11-11).
+    if own.strip(" *:.") in {"yes", "ja", "oui", "si", "sim", "tak", "evet"} and " | " in str(context or ""):
+        text = _text(label, str(context).split(" | ", 1)[0])
 
     # AN ATTESTATION THAT MENTIONS ELIGIBILITY IS STILL AN ATTESTATION: "Do you
     # confirm that the information provided regarding your eligibility and

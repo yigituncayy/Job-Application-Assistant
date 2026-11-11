@@ -585,6 +585,14 @@ class WriteRecoveryMixin(FormEngineConstants):
                     # A CODE ANSWER IS ITS ROW: "PLN" committed as "zł Polish
                     # Złoty - PLN ×" (Avature chip + remove mark) and was
                     # retried three times, then handed to the models (Koch).
+                    # HIS COUNTRY AND HIS NATIONALITY ARE ONE ANSWER: "Turkey"
+                    # committed as "Turkish" (UniCredit Nationality, 2026-11-11).
+                    from ..country_names import is_turkiye_option
+                    if is_turkiye_option(str(answer)) and any(
+                        is_turkiye_option(str(v or "")) or re.search(r"(?i)\bt[uü]rk(?:ish|isch|ç|ce|iye)?\b", str(v or ""))
+                        for v in [state.get("value"), *list(state.get("selectedValues") or [])]
+                    ):
+                        return
                     code = str(answer).strip()
                     if re.fullmatch(r"[A-Z]{3}", code) and any(
                         re.search(rf"(?<![A-Za-z]){code}(?![A-Za-z])", str(v or ""))

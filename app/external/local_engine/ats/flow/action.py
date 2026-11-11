@@ -209,6 +209,23 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         if action is None and post_next_action in {"click_continue", "click_apply", "run_form"} and target_text:
             action = adapter.find_supervisor_target_fast(target_text)
         if action is None:
+            # THE PAGE NAMES ITS OWN SEND BUTTON. UniCredit's summary: "Please
+            # review ... and click 'Apply now' to submit your application" --
+            # the button is an <a> "Apply Now", read as an entry CTA, and four
+            # finished applications stopped here (2026-11-11).
+            try:
+                said = str(adapter.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 6000)") or "")
+            except Exception:  # noqa: BLE001
+                said = ""
+            named = re.search(
+                r"(?i)\b(?:click|press|select|tap|hit)\s+(?:on\s+)?(?:the\s+)?[\"'‘’“”«]([^\"'‘’“”»\n]{2,40})[\"'‘’“”»]"
+                r"(?:\s+button)?\s+to\s+(?:submit|send|complete|finali[sz]e)\b", said)
+            if named:
+                action = adapter.find_supervisor_target_fast(named.group(1).strip())
+                if action is not None:
+                    print(f"      [ACTION] sayfanın söylediği gönderim düğmesi: '{named.group(1).strip()}'")
+                    obs.event("action.page_named_submit", label=named.group(1).strip()[:60])
+        if action is None:
             # A PAGE WITH NOTHING TO PRESS MAY BE THE THANK-YOU PAGE. Ryanair's
             # /success came after a Submit the engine had recorded as Next,
             # and the run was handed to a human as "no button found".
