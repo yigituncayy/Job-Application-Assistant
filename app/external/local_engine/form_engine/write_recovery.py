@@ -582,6 +582,15 @@ class WriteRecoveryMixin(FormEngineConstants):
                         normalize_text(str(v)) for v in [state.get("value"), *list(state.get("selectedValues") or [])]
                     }:
                         return
+                    # A CODE ANSWER IS ITS ROW: "PLN" committed as "zł Polish
+                    # Złoty - PLN ×" (Avature chip + remove mark) and was
+                    # retried three times, then handed to the models (Koch).
+                    code = str(answer).strip()
+                    if re.fullmatch(r"[A-Z]{3}", code) and any(
+                        re.search(rf"(?<![A-Za-z]){code}(?![A-Za-z])", str(v or ""))
+                        for v in [state.get("value"), *list(state.get("selectedValues") or [])]
+                    ):
+                        return
                     raise RuntimeError(
                         "exact structured state did not commit: "
                         f"value={str(state.get('value') or '')[:100]} "

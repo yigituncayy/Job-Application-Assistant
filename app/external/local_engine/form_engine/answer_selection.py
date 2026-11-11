@@ -213,6 +213,13 @@ def _record_contradiction(engine: FormEngine, field: DetectedField, answer: str)
     row = (yes_option(options) if want == "yes" else no_option(options)) if options else ("Yes" if want == "yes" else "No")
     if not row:
         return ""
+    # The legal gate outranks a record rule: a "correction" it would refuse is
+    # not one (the passport rule flipped a blocked 'Yes' back, Ministry Brands).
+    try:
+        if _false_legal_claim(engine, field, str(row)):
+            return ""
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_record_contradiction.legal")
     obs.event("answer.record_contradiction", level="WARNING", label=str(field.label or "")[:160],
               value=str(answer)[:60], corrected=str(row)[:60], reason=reason[:160])
     print(f"      [TRUTH-RECORD] {str(field.label or '')[:70]}: {str(answer)[:20]!r} kayda aykırı ({reason}); -> {row}")

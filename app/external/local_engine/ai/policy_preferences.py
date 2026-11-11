@@ -264,6 +264,14 @@ def resolve(
             if re.search(r"\b(?:impact|affect|be an? (?:problem|issue|concern)|cause (?:you )?(?:any )?(?:problem|issue)"
                          r"|concerns? (?:about|with)|deal[- ]?breaker|prevent you)\b", q):
                 enabled = not enabled
+            # "ARE YOU BASED IN BELGIUM AND OPEN TO HYBRID ..." is a residence
+            # claim joined by AND: he lives in Istanbul, so the whole answer is
+            # No (Qargo got Yes, 2026-11-11). "based in X OR willing to
+            # relocate" stays a willingness question.
+            based = re.search(r"\b(?:based|located|living|residing|resident|reside|live)\s+(?:in|near|close to|around)\s+(?:the\s+)?([a-z]+)", q)
+            if based and not re.search(r"\b(?:turkey|turkiye|istanbul)\b", based.group(1)) \
+                    and not re.search(r"\bor\b[^?]{0,40}\b(?:relocat\w*|willing|open|move|able)\b", q):
+                enabled = False
             if options:
                 choice = yes_option(options) if enabled else no_option(options)
                 if choice:

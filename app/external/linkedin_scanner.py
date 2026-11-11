@@ -1765,6 +1765,18 @@ class ExternalLinkedInScanner:
                     stats.already_applied+=1; stats.processed+=1
                     print(f"[SKIP] Already Applied — {job.title}")
                     continue
+                # ONE POSTING, MANY LINKEDIN CARDS. Strategy's "Cloud Support
+                # Engineer" (one SmartRecruiters publication) and Sezzle's
+                # "Principal Infrastructure Engineer" (DE/PL/ES cards) were
+                # each applied to 2-3 times on 2026-11-11.
+                twin = self.db.submitted_twin(str(card.get("company") or ""), str(card.get("title") or ""), job_id)
+                if twin:
+                    job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
+                    self.db.upsert_job(job)
+                    self.db.set_status(job_id,"ALREADY_APPLIED",f"Aynı şirket+başlık zaten gönderildi ({twin})")
+                    stats.already_applied+=1; stats.processed+=1
+                    print(f"[SKIP-DUPLICATE] aynı ilan {twin} ile gönderilmiş — {card.get('title')}")
+                    continue
                 candidate=card;break
 
             if candidate is None:

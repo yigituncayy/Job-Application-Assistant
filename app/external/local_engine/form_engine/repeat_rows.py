@@ -415,9 +415,16 @@ class RepeatRowsMixin(FormEngineConstants):
         # label naming only "current" is not a question (2026-10-28).
         row_flag = len(label.split()) <= 4 and _has_word(label, _ROLE_WORDS["common"]["is_current"])
         if not row_flag and ("?" in raw or re.match(
-            r"(?i)^(what|why|how|when|where|which|who|do|does|did|are|is|have|has|can|could|would|will|please|tell|describe|explain)\b",
+            # Sigma's section heading "APPLY FOR THIS POSITION" labelled every
+            # box and the row map typed the job title into First Name.
+            r"(?i)^(what|why|how|when|where|which|who|do|does|did|are|is|have|has|can|could|would|will|please|tell|describe|explain|apply)\b",
             raw,
         )):
+            return ""
+        # THE APPLICANT'S OWN IDENTITY IS NOT A ROW. CoreWeave's "Preferred Last
+        # Name (if different from legal last name)" read "from" as the start
+        # date and got "April 2025" (2026-11-11).
+        if re.search(r"\b(?:first|last|given|family|middle|preferred|legal|full|sur)\s*name\b|\bpronoun|\be ?mail\b|\bphone\b|\bmobile\b", label):
             return ""
         specific = _ROLE_WORDS.get(kind, {})
         # A BARE "Name" IN AN EDUCATION ROW NAMES THE PROGRAMME. Bizneo's

@@ -172,7 +172,10 @@ INTENT_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "disponibilita", "data de inicio", "beschikbaar vanaf", "startdatum",
         "dostepnosc", "termin rozpoczecia", "datum nastupu",
         "kezdes idopontja", "data disponibilitate", "tilltradesdag",
-        "startdato", "aloituspaiva", "ise baslama tarihi"
+        "startdato", "aloituspaiva", "ise baslama tarihi",
+        # "What is your earliest entry date?" got a past NORTHWIND date (2026-11-11).
+        "earliest entry", "earliest possible entry", "possible entry date",
+        "your earliest date", "earliest date you could start", "earliest available date",
     )),
     ("EXPERIENCE_YEARS", (
         "wie viele jahre", "jahre erfahrung", "combien d annees",

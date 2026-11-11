@@ -70,9 +70,12 @@ def asks_former_employee(text: str) -> bool:
     """
     from .semantic_base import _contains_any
 
-    if not _contains_any(text, _FORMER_EMPLOYEE_MARKERS):
+    # "Have you worked with Envista or an affiliate company under any
+    # capacity?": the company plus its affiliates is the employer (2026-11-11).
+    group = re.search(r"\b(?:worked|work|been employed)\b.{0,60}\bor (?:an?|any|its|one of its) (?:affiliat\w*|subsidiar\w*|group compan\w*)", text)
+    if not group and not _contains_any(text, _FORMER_EMPLOYEE_MARKERS):
         return False
-    names_employer = re.search(
+    names_employer = group or re.search(
         r"\b(us|our|here|this (?:company|organi[sz]ation|employer|firm)|the company|rehire|boomerang)\b", text
     )
     names_kind = re.search(

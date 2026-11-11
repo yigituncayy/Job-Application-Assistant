@@ -1379,6 +1379,11 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
         )
     )
     if named_periods > 1:
+        # "hourly or monthly" with no year among them: the year is not on
+        # offer, the month is (Xebia, 2026-11-11: 146250 PLN went out).
+        annual_named = any(t in q for t in ("annual", "yearly", "per year", "jahrlich", "pro jahr", "par an", "per anno", "yillik"))
+        if not annual_named and any(t in q for t in ("monthly", "per month", "monatlich", "pro monat", "par mois", "al mese", "por mes", "aylik")):
+            return _monthly_from_annual(annual, currency), "monthly"
         return int(annual), "annual"
     # "Desired salary p.a." (Thinkproject) normalizes to "p a" and fell to the
     # monthly market habit: 9100 for a yearly figure.

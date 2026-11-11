@@ -1042,7 +1042,8 @@ class OpenAICompatibleProvider:
                 # type 'json_object' requires a JSON schema". Learn it once
                 # per model and ask again in the shape it takes.
                 learned = None
-                if "response_format" in str(exc) and self._json_object_key not in self._json_object_refused:
+                # Kilo's free pool: "does not support structured output".
+                if re.search(r"response_format|structured output", str(exc), re.I) and self._json_object_key not in self._json_object_refused:
                     learned = self._json_object_refused
                 elif (
                     any(name in payload for name in ("reasoning_effort", "reasoning_format", "thinking"))
