@@ -136,7 +136,7 @@
                 || Boolean(finalsRx && finalsRx.test(clean(value)));
               const applicationRx = /\b(application|applicant|candidate|candidature|sollicitatie|bewerbung|bewerbungsunterlagen|bewerber|resume|curriculum vitae|lebenslauf|work experience|employment history|education history)\b/i;
               // A talent-community sign-up on the advert is not the application (Alter Domus).
-              const badRootRx = /\b(newsletter|subscribe|subscription|job alerts?|marketing|promotional|sign[ -]?in|log[ -]?in|create account|member login|talent (?:community|network|pool)|join (?:our )?(?:talent|community)|let'?s connect|get in touch|contact (?:us|sales|our experts)|send (?:us )?(?:a )?message|request (?:a )?demo|talk to (?:sales|an expert))\b/i;
+              const badRootRx = /\b(newsletter|subscribe|subscription|job alerts?|(?:receive|send|for|about)\s+marketing|marketing\s+(?:e-?mails?|communications?|messages?|updates|purposes|consent|information|materials?|offers)|promotional|sign[ -]?in(?!\s+(?:the|a|an|this|that|here|below|where|each)\b)|log[ -]?in|create account|member login|talent (?:community|network|pool)|join (?:our )?(?:talent|community)|let'?s connect|get in touch|contact (?:us|sales|our experts)|send (?:us )?(?:a )?message|request (?:a )?demo|talk to (?:sales|an expert))\b/i;
               const rootCandidates = new Set();
               document.querySelectorAll('form,[role="form"]').forEach(root => {
                 if (rawVisible(root) && inSurface(root)) rootCandidates.add(root);
@@ -229,6 +229,13 @@
                 // seen when the server refused the send.
                 else if (root.matches('form') && actions.some(a => /^(next|continue|next step|weiter|suivant|siguiente|avanti|volgende|dalej|ileri|devam)$/i.test(a))) score += 12;
                 if (controls.some(node => node.matches('input[type="tel"]') || /phone|mobile|telephone/i.test([node.name,node.id,node.getAttribute('autocomplete'),node.getAttribute('aria-label')].join(' ')))) score += 8;
+                // AN AGREEMENT STEP IS ONE REQUIRED TICK AND NEXT. EA's (Avature)
+                // NDA page scored 18, under the 24 bar: nothing was extracted,
+                // the box stayed empty and Next never counted (2026-11-11).
+                if (root.matches('form')
+                    && controls.some(node => node.matches('input[type="checkbox"]') && (node.required || node.getAttribute('aria-required') === 'true'
+                      || /\*\s*$/.test(clean(node.closest('label,div,p,li,fieldset')?.innerText || ''))))
+                    && actions.some(a => /^(next|continue|weiter|submit|suivant|siguiente|avanti|volgende|dalej|ileri|devam)$/i.test(a))) score += 10;
                 // A form that submits AND carries the documents is the
                 // application, whatever opt-in it ends with: Oracle's closing
                 // "I agree to receive marketing communications" cost the whole
@@ -304,8 +311,12 @@
               };
               let applicationRoot = null;
               let applicationScore = 24;
+              // Debug aid: the last scoring, read with live tools when no root wins.
+              const scored = [];
+              window.__eaaRootScores = scored;
               for (const root of rootCandidates) {
                 const score = scoreRoot(root);
+                if (scored.length < 40) scored.push([root.tagName + '.' + String(root.className || '').slice(0, 40), score]);
                 if (score > applicationScore
                     || (score === applicationScore && applicationRoot
                         && root.querySelectorAll(controlSelector).length < applicationRoot.querySelectorAll(controlSelector).length)) {
