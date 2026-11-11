@@ -231,15 +231,25 @@ class ExternalRunner:
                 scanner = ExternalLinkedInScanner(
                     page, db, None, self.config, self.project_root, local_handler=processor.process_job,
                 )
-                scanner.search_template_url = url
                 # A restarted child keeps the rotation where it was (keyword,
                 # region): the resume URL is the locked search of the moment it
-                # stopped. Easy Apply's filter is never part of it.
-                scanner.lock_filters(scanner.without_easy_apply_filter(url))
+                # stopped. Easy Apply's filter is never part of it, and a search
+                # with no role/region (LinkedIn's bare "keywords=jobs") is made
+                # one (unattended_search).
+                locked = scanner.unattended_search(scanner.without_easy_apply_filter(url))
+                if scanner.filter_state(locked) == scanner.filter_state(url):
+                    locked = url  # same search: keep the page it stopped on
+                else:
+                    url = locked
+                scanner.search_template_url = url
+                scanner.lock_filters(locked)
                 scanner.reattach(page, processor.process_job)
                 processor.search_location_provider = scanner.search_location
                 guard.resume_url_provider = lambda: scanner.search_template_url
-                self._end_of_results_hook = lambda: self._retry_pass(db, scanner)
+                # NO RETRY PASS BETWEEN SEARCHES (user, 2026-11-11): failed jobs
+                # rest a week and are tried again only when a search meets them
+                # again; the run keeps reading new postings.
+                self._end_of_results_hook = None
                 print(f"[GÖZETİMSİZ] başladı; sınırlar: ilan {guard.s['job_budget_seconds']} sn, "
                       f"ilerlemesiz {guard.s['stall_seconds']} sn, alan {guard.s['field_budget_seconds']} sn, "
                       f"AI {guard.s['ai_calls_per_job']} çağrı/{guard.s['ai_seconds_per_job']} sn. Rapor: {run_dir}")
@@ -406,10 +416,35 @@ class ExternalRunner:
         return session,processor
 
     def _scan_until_done(self,scanner,total,shortlist_enabled,bridge,db):
+        empty_streak=0
         while True:
             page_no=scanner.current_page_number()
             page_stats=scanner.scan_current_page(); self._merge_stats(total,page_stats)
             self._print_page_stats(page_no,page_stats)
+            # AN EMPTY SEARCH IS NOT THE END OF THE NIGHT (user, 2026-11-11).
+            # A first page with no cards is read once more after a reload; a
+            # blank/throttled LinkedIn (several searches in a row with no
+            # cards) is waited out and the jobs page reloaded, instead of the
+            # rotation spinning through every role every 5 seconds.
+            if page_no==1 and not self._cards_on_page(scanner):
+                print("[ARAMA] ilk sayfada ilan kartı yok; sayfa yenilenip bir kez daha bakılıyor.")
+                self._wait(scanner,10); scanner.reset_to_first_results_page(); scanner.page.wait_for_timeout(3000)
+                if self._cards_on_page(scanner):
+                    continue
+                empty_streak+=1
+                obs.event("linkedin.empty_search",level="WARNING",streak=empty_streak,url=str(scanner.page.url)[:300])
+                print(f"[ARAMA] arama boş döndü ({empty_streak}. kez üst üste); sıradaki aramaya geçiliyor.")
+                if empty_streak>=3:
+                    print("[ARAMA] LinkedIn art arda boş sayfa veriyor; 10 dk bekleniyor, sonra iş sayfası yenilenecek.")
+                    self._wait(scanner,600)
+                    try:
+                        scanner.page.goto("https://www.linkedin.com/jobs/",wait_until="domcontentloaded",timeout=45_000)
+                        scanner.page.wait_for_timeout(3000)
+                    except Exception as exc:  # noqa: BLE001
+                        obs.swallowed(exc,"runner.empty_search_reload")
+                    empty_streak=0
+            elif page_no==1:
+                empty_streak=0
             if shortlist_enabled and bridge is not None:
                 self._process_shortlist_page(bridge,db)
             # IMPORTANT: do not drain LOCAL_PENDING from the database here.
@@ -432,6 +467,14 @@ class ExternalRunner:
             retry=getattr(self,"_end_of_results_hook",None)
             if callable(retry) and retry(): wait=5
             self._wait(scanner,wait); scanner.reset_to_first_results_page()
+
+    @staticmethod
+    def _cards_on_page(scanner) -> int:
+        try:
+            return len(scanner._scan_visible_cards() or [])
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc,"runner.cards_on_page")
+            return 1  # unknown is not empty
 
     def _process_shortlist_page(self,bridge,db):
         if bridge is None:
