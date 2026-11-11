@@ -340,6 +340,40 @@ class ExternalLinkedInScanner:
         ("United States", "103644278"), ("Australia", "101452733"),
     )
 
+    def unattended_search(self, url: str) -> str:
+        """The search an unattended run locks: a real role, a region, a week.
+
+        2026-11-11: started from the menu on LinkedIn's bare /jobs page, the
+        run locked "keywords=jobs" -- no location, no date -- and spent the
+        morning on safety engineers in Berlin and onsite engineers in
+        Vilnius. A keyword outside the rotation list becomes its first role,
+        a search with no location gets the first rotation region, and the
+        rotation's time window is applied.
+        """
+        cfg = dict(dict(self.config.get("external", {}) or {}).get("search_rotation", {}) or {})
+        parts = urlsplit(str(url or ""))
+        if not parts.netloc:
+            return url
+        pairs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                 if k.casefold() not in self._VOLATILE_SEARCH_KEYS]
+        keys = {k for k, _ in pairs}
+        words = [str(w).strip() for w in (cfg.get("keywords") or self.DEFAULT_ROTATION_KEYWORDS) if str(w).strip()]
+        keyword = next((v for k, v in pairs if k == "keywords"), "").strip()
+        if words and keyword.casefold() not in {w.casefold() for w in words}:
+            pairs = [(k, v) for k, v in pairs if k != "keywords"] + [("keywords", words[0])]
+            print(f"[FİLTRE] arama anahtar kelimesi '{keyword or '-'}' rol listesinde yok; '{words[0]}' ile başlanıyor")
+        regions = self._rotation_regions(cfg)
+        if regions and not ({"geoId", "location"} & keys):
+            pairs.append(("geoId", regions[0][1]))
+            print(f"[FİLTRE] aramada konum yok; bölge: {regions[0][0]}")
+        window = str(cfg.get("time_window") or "r604800")
+        if window and "f_TPR" not in keys:
+            pairs.append(("f_TPR", window))
+        base = urlunsplit((parts.scheme or "https", parts.netloc, parts.path, "", ""))
+        if "/jobs/search" not in base:
+            base = "https://www.linkedin.com/jobs/search-results/"
+        return f"{base}?{urlencode(pairs, doseq=True)}"
+
     def _rotation_regions(self, cfg: dict) -> list[tuple[str, str]]:
         raw = cfg.get("regions")
         if raw is None:

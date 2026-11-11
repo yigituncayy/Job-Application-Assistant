@@ -360,9 +360,10 @@ class ExternalDatabase:
         # again on 10-28 from a URL_RESOLVING row.
         # Both counters are one budget: Astreya timed out in five runs (3 scans +
         # 2 retry passes, ~6 min each) on the same three jobs (2026-10-29..11-01).
+        # A FAILED JOB RESTS A WEEK; MET AGAIN AFTER THAT IT IS TRIED ONCE
+        # MORE, AND A SECOND FAILURE ENDS IT (user, 2026-11-11).
         tries = int(row["attempt_count"] or 0) + int(row["retry_count"] or 0)
-        week_ago = (datetime.now(timezone.utc) - timedelta(days=self.RETRY_WINDOW_DAYS)).replace(microsecond=0).isoformat()
-        if tries >= self.MAX_ATTEMPTS or (tries and str(row["discovered_at"] or "") < week_ago):
+        if tries >= self.MAX_ATTEMPTS:
             return True
         return bool(str(row["status"]) in self.TERMINAL_STATUSES or self.resting(row))
 
@@ -398,7 +399,7 @@ class ExternalDatabase:
     )
     MAX_RETRIES = 2
     #: A job is tried at most this many times in all, within this many days.
-    MAX_ATTEMPTS = 3
+    MAX_ATTEMPTS = 2
     RETRY_WINDOW_DAYS = 7
 
     def retry_candidates(self, *, code_since: str = "", limit: int = 20, max_age_days: int = 7) -> list[sqlite3.Row]:
@@ -504,16 +505,9 @@ class ExternalDatabase:
         )
         if status in self.FAILURE_STATUSES:
             from datetime import timedelta
-            # A FAILURE OF THE MOMENT RESTS ONE NIGHT, NOT A WEEK. Every model
-            # rate-limited (semantic_field_unknown), a slow page (TIMEOUT/LOOP
-            # without progress) or a hung call is not the form's verdict:
-            # 2026-10-21 night run lost 8 jobs that passed once AI was back.
-            transient = bool(re.search(
-                r"semantic_field_unknown|AI analizi gereken|bütçesini aştı|ilerleme yok|yanıt vermiyor"
-                r"|TIMEOUT|HUNG|no_model|rate.?limit",
-                str(error or ""), re.I,
-            ))
-            rest = timedelta(hours=10) if transient else timedelta(days=self.FAILURE_COOLDOWN_DAYS)
+            # Every failure rests a full week now (user, 2026-11-11): the run
+            # keeps meeting NEW postings instead of yesterday's failures.
+            rest = timedelta(days=self.FAILURE_COOLDOWN_DAYS)
             until = (datetime.now(timezone.utc) + rest).replace(microsecond=0).isoformat()
             self.conn.execute(
                 "UPDATE external_jobs SET retry_after=? WHERE linkedin_job_id=?",
@@ -527,11 +521,10 @@ class ExternalDatabase:
                 (linkedin_job_id,),
             ).fetchone()
             if row is not None:
-                week_ago = (datetime.now(timezone.utc) - timedelta(days=self.RETRY_WINDOW_DAYS)).replace(microsecond=0).isoformat()
-                if int(row[0] or 0) >= self.MAX_ATTEMPTS or str(row[1] or "") < week_ago:
+                if int(row[0] or 0) >= self.MAX_ATTEMPTS:
                     self.conn.execute(
                         "UPDATE external_jobs SET status='LOCAL_ABANDONED', last_error=? WHERE linkedin_job_id=?",
-                        (f"Vazgecildi ({int(row[0] or 0)} deneme / 7 gun): {str(error or '')[:300]}", linkedin_job_id),
+                        (f"Vazgecildi (ikinci deneme de basarisiz): {str(error or '')[:300]}", linkedin_job_id),
                     )
         self.conn.commit()
         # _run_one has more than a dozen exit points, but every terminal
