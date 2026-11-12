@@ -544,6 +544,19 @@ class ATSAdapter(ABC):
         locator, label = find_listing_card_starter(self.page, title)
         if locator is None or self._starter_is_inside_active_form(locator):
             return None
+        # A JOB'S OWN PAGE LISTS ITS TWINS UNDER "SIMILAR JOBS". TheFork's
+        # jobId=8239312 showed another "Application Security Engineer"
+        # (jobId=8239314); the card was taken for the entry and the job stopped
+        # as "moved to another posting" (2026-11-12). A card whose link names a
+        # different job id than this page is someone else's.
+        try:
+            href = str(locator.evaluate("el => (el.closest('a[href]') || el).getAttribute('href') || ''") or "")
+        except Exception:  # noqa: BLE001
+            href = ""
+        here_ids = set(re.findall(r"\d{5,}", str(self.page.url or "")))
+        card_ids = set(re.findall(r"\d{5,}", href))
+        if here_ids and card_ids and not (here_ids & card_ids):
+            return None
         print(f"      [ENTRY] ilan listesi: '{title[:50]}' kartı seçildi ({label[:30]})")
         obs.event("entry.listing_card", title=title[:120], label=label[:60])
         return locator

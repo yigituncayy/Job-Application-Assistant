@@ -1871,7 +1871,7 @@ class AccountFlowManager:
             try:
                 marked = boxes[-1].evaluate(deep_script(r"""box => {
                   const r = box.getBoundingClientRect();
-                  const fwd = /^(?:(?:verify|confirm) (?:and|&) (?:submit|continue|apply|send)|continue|next|submit|send|verify|confirm|weiter|fortfahren|devam|ileri|g[oö]nder|doorgaan|volgende|continuer|suivant|continuar|siguiente|avanti)$/i;
+                  const fwd = /^(?:(?:verify|confirm) (?:and|&) (?:submit|continue|apply|send)|continue|next|submit(?: (?:my )?application)?|resubmit(?: application)?|send|verify|confirm|weiter|fortfahren|devam|ileri|g[oö]nder|doorgaan|volgende|continuer|suivant|continuar|siguiente|avanti)$/i;
                   const resend = /resend|again|new (?:code|passcode)|erneut|tekrar/i;
                   const hits = [...__EAA.deepQueryAll('button,input[type=submit],input[type=button],[role=button],a')]
                     .filter(el => {
