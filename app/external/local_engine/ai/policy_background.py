@@ -288,6 +288,18 @@ def resolve(
         if m:
             threshold=float(m.group(1).replace(",","."))
             yes=years >= threshold
+            # A NAMED TECHNOLOGY THE RECORD DOES NOT HOLD IS NOT TOTAL YEARS.
+            # OverIT: "at least 3 years of experience as a Cloud Engineer
+            # working with AWS?" took the 3 total years and claimed AWS
+            # (2026-11-12). The threshold is a record: none recorded = No.
+            if not matched and re.search(
+                r"\b(?:aws|amazon web services|gcp|google cloud|kubernetes|k8s|openshift|docker|java|javascript|typescript|"
+                r"golang|go lang|c#|c\+\+|\.net|dotnet|sap|salesforce|servicenow|oracle|splunk|sentinel|qradar|"
+                r"react|angular|node js|nodejs|php|ruby|scala|kotlin|swift|ios|android|mainframe|cobol|"
+                r"palo alto|fortinet|checkpoint|juniper|f5|citrix|intune|sccm|jamf|ansible|puppet|chef|"
+                r"jenkins|gitlab|kafka|spark|hadoop|snowflake|databricks|tableau|power bi)\b", q):
+                yes = False
+                grounding = ["skills_years"]
             if options:
                 choice=yes_option(options) if yes else no_option(options)
                 if choice:
