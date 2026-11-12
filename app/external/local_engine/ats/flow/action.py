@@ -257,6 +257,16 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             # 18 jobs with it; half ended as LOOP after an AI round each.
             adapter.check_location_blocked(allow_dead_end=True)
             _report_candidates(owner_scan, ai_click)
+            # A SUBMIT HELD DISABLED BY A BOT CHECK IS THE PERSON'S STEP.
+            # ENPULSION (Personio): every field filled, "Submit Application"
+            # greyed out under Cloudflare Turnstile -- filed LOOP, not
+            # CAPTCHA_PENDING (2026-11-12).
+            from .submit import _captcha_widget_on_page
+            if _captcha_widget_on_page(adapter.page):
+                raise ManualCheckpoint(
+                    "CAPTCHA/bot doğrulaması gönderim düğmesini tutuyor; çözüp gönder.",
+                    code="captcha", recoverable=False,
+                )
             raise ManualCheckpoint(
                 "Güvenilir Apply/Continue/Next/Submit butonu bulunamadı.",
                 code="action_not_found",
