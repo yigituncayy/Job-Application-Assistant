@@ -1531,6 +1531,32 @@ class ATSAdapter(ABC):
             target = (locator.get_attribute("target") or "").casefold()
             if tag == "a" and href and target in {"_blank", "blank"}:
                 direct_href = href
+            # A DROPDOWN TOGGLE THAT CARRIES THE APPLY URL opens a menu, not the
+            # form: Capgemini's (jobs2web) "Enviar candidatura ahora" was pressed
+            # three times and the job stopped (2026-11-12). Its own href is the
+            # plain apply path the menu's first row leads to.
+            elif tag == "button" and "apply" in href.casefold() \
+                    and (locator.get_attribute("data-toggle") or "").casefold() == "dropdown":
+                # The href alone redirects home; the menu's own row opens the
+                # application. Open the menu and take its first row that is not
+                # a third-party sign-in ("... con LinkedIn").
+                safe_click(locator)
+                self.page.wait_for_timeout(700)
+                row = locator.evaluate_handle(
+                    """el => {
+                      const menu = el.parentElement && el.parentElement.querySelector('.dropdown-menu');
+                      if (!menu) return null;
+                      return [...menu.querySelectorAll('a,button')].find(a => {
+                        const r = a.getBoundingClientRect();
+                        const t = (a.innerText || '').trim();
+                        return r.width > 0 && r.height > 0 && t
+                          && !/linkedin|indeed|google|facebook|xing|apple|seek/i.test(t)
+                          && !/^javascript:/i.test(a.getAttribute('href') || '');
+                      }) || null;
+                    }"""
+                ).as_element()
+                if row is not None:
+                    locator = row
         except Exception:
             direct_href = ""
 
