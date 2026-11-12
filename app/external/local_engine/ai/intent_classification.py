@@ -369,6 +369,10 @@ def _classify_intent(
     # legal right to work in Italy is accurate" went out No (ndd, 2026-11-11).
     if re.search(r"\b(?:confirm|certify|declare|attest)\w*\b.{0,15}\binformation\b.{0,120}\bis (?:accurate|true|correct|complete)\b", own):
         return "APPLICATION_PRIVACY_CONSENT"
+    # THE COUNTRY HE APPLIES TO is the role's (Acronis, 2026-11-12).
+    if re.search(r"\b(?:which|what) country (?:are you|do you|is the (?:role|position|job))\b.{0,20}\b(?:apply|applying|located)\b", own) \
+            or re.search(r"\bcountry (?:you are|you re) applying (?:to|for|in)\b", own):
+        return "APPLYING_COUNTRY"
     # A TIME-ZONE QUESTION IS ARITHMETIC, not residence (YGO, 2026-11-12).
     if re.search(r"\btime ?zones?\b|\bzeitzone\b|\bfuseau horaire\b", own):
         return "TIMEZONE_OVERLAP"

@@ -888,6 +888,17 @@
               const selectToggleCarrier = new Map();
               const popupSelectLabel = new Map();
               const labelFor = (node, container) => {
+                // A WORKDAY PROMPT WHOSE aria-label ECHOES ITS VALUE ("I'm not
+                // authorized to work in this country right now Required") is
+                // named by its fieldset legend. Acronis' "Work Eligibility"
+                // read as "Country" and took "I'm a citizen" (2026-11-12).
+                if (node.matches?.('button[aria-haspopup="listbox"]')) {
+                  const shown = clean(node.innerText || '');
+                  const aria = clean(node.getAttribute('aria-label') || '').replace(/\s*\brequired\b\s*$/i, '').trim();
+                  const legend = node.closest('fieldset')?.querySelector(':scope > legend');
+                  const said = legend ? clean(legend.innerText || '').replace(/\*\s*$/, '').trim() : '';
+                  if (said && shown && aria && (aria === shown || aria.endsWith(shown))) return said;
+                }
                 // A SUCCESSFACTORS QUESTION IS AN INSTRUCTION BLOCK ABOVE AN
                 // EMPTY "*" LABEL. Swiss Re's "Are you authorized/eligible to
                 // work ...?", "worked for any affiliate?", "applied before?"
