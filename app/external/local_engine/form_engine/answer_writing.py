@@ -81,6 +81,9 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                     and normalize_text(left_on) != normalize_text(str(answer))
                     # "Turkish" for "Turkey" is the right row in the list's words (Deloitte).
                     and not engine._value_matches_expected(field, left_on, str(answer))
+                    # "English" for "English (US)" is the same row without its
+                    # region (CSC Oracle language list, 2026-11-12).
+                    and normalize_text(re.sub(r"\s*\([^)]*\)\s*$", "", str(answer))) != normalize_text(left_on)
                     # SuccessFactors shows its EMPTY list as "No Selection" (RINA).
                     and not re.search(r"(?i)^\s*(?:select|choose|please|seçiniz|--|no selection|none selected|keine auswahl|nessuna selezione|aucune s[ée]lection)", left_on)
                 ):
