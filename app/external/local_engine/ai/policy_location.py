@@ -53,6 +53,24 @@ def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    if intent == "APPLYING_COUNTRY":
+        # THE COUNTRY HE APPLIES TO IS THE JOB'S, not his own. Acronis' "What
+        # country are you applying to?" got "Türkiye" for a Spain role
+        # (2026-11-12).
+        from app.country_pay import country_of
+        country = str((job or {}).get("pay_country") or "") or country_of(str((job or {}).get("location") or ""))
+        if not country:
+            return None
+        name = country.title()
+        if options:
+            from .option_matching import find_option as _find
+            choice = _find(name, options)
+            if not choice:
+                return None
+            return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                    "confidence": 0.97, "grounding_keys": ["job.location"], "short_reason": "the role's country"}
+        return {"status": "planned", "intent": intent, "action": "fill_text", "value": name,
+                "confidence": 0.97, "grounding_keys": ["job.location"], "short_reason": "the role's country"}
     if intent == "RESIDENCE_COUNTRY_DETAIL" and residence:
         return {
             "status": "planned", "intent": intent, "action": "fill_text",

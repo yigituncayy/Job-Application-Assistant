@@ -1767,7 +1767,10 @@ class FieldExtractionMixin(FormEngineConstants):
         # got "Turkey" typed into the salary box.
         # A STATUS IS NOT A PLACE: Amazon's "Immigration status in selected
         # country/region:" became Province / State and was answered Istanbul.
-        if hinted and re.search(r"\b(?:status|immigration|visa|permit|authori[sz]\w*|sponsor\w*|citizenship)\b", raw_n) \
+        # Acronis' Workday "Work Eligibility" button echoes its value ("I'm not
+        # authorized to work in this country right now") as its hint and was
+        # renamed Country, then answered "I'm a citizen" (2026-11-12).
+        if hinted and re.search(r"\b(?:status|immigration|visa|permit|authori[sz]\w*|sponsor\w*|citizenship|eligib\w*)\b", f"{raw_n} {hint_n}") \
                 and hinted in {"Province / State", "City", "Country", "Country of Residence", "Address", "Postal Code"}:
             hinted = ""
         if hinted and len(raw) > 60 and (from_hint(raw) != hinted or re.search(
