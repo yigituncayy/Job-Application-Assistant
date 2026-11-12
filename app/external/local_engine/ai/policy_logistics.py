@@ -14,10 +14,53 @@ from .semantic_base import (
 from .policy_support import UNHANDLED
 
 
+#: Offsets from UTC as (standard, summer). The applicant is in Istanbul,
+#: UTC+3 all year.
+_ZONES = {
+    "cet": (1, 2), "cest": (1, 2), "central european": (1, 2), "berlin": (1, 2), "paris": (1, 2),
+    "eet": (2, 3), "eastern european": (2, 3), "gmt": (0, 1), "utc": (0, 0), "bst": (0, 1),
+    "uk": (0, 1), "london": (0, 1), "wet": (0, 1), "est": (-5, -4), "eastern time": (-5, -4),
+    "cst": (-6, -5), "central time": (-6, -5), "pst": (-8, -7), "pacific": (-8, -7),
+    "ist": (5.5, 5.5), "india": (5.5, 5.5), "gst": (4, 4), "dubai": (4, 4), "sgt": (8, 8),
+    "aest": (10, 11), "msk": (3, 3),
+}
+_HOME_UTC = 3
+_NUM_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+
+
+def _timezone_answer(question: str, options) -> dict | None:
+    """Is Istanbul (UTC+3) within N hours of the named zone / willing to overlap?
+
+    YGO: "Are you based in a time zone within three hours of Central European
+    Time?" went out No; Istanbul is two hours ahead of CET (2026-11-12).
+    """
+    q = normalize_text(question)
+    offsets = next((v for k, v in _ZONES.items() if re.search(rf"\b{re.escape(k)}\b", q)), None)
+    m = re.search(r"\b(?:within|up to|max(?:imum)?|less than|no more than|\+/?-?)\s*(\d+|one|two|three|four|five|six)\s*(?:h|hrs?|hours?)\b", q)
+    if offsets is not None and m:
+        hours = float(_NUM_WORDS.get(m.group(1), m.group(1)))
+        yes = min(abs(_HOME_UTC - o) for o in offsets) <= hours
+    elif re.search(r"\b(?:able|willing|comfortable|open|can you|could you)\b.{0,60}\b(?:work|overlap|available)\b", q):
+        yes = True   # working the team's hours is a willingness, and he is
+    elif offsets is not None and re.search(r"\b(?:based|located|living|reside|currently in)\b", q):
+        yes = abs(_HOME_UTC - offsets[0]) < 0.5 or abs(_HOME_UTC - offsets[1]) < 0.5
+    else:
+        return None
+    value = (yes_option(options) if yes else no_option(options)) if options else ("Yes" if yes else "No")
+    if not value:
+        return None
+    return {"status": "planned", "intent": "TIMEZONE_OVERLAP",
+            "action": "select_option" if options else "fill_text", "value": value,
+            "confidence": 0.98, "grounding_keys": ["city"],
+            "short_reason": "Istanbul is UTC+3"}
+
+
 def resolve(
     intent, *, options, facts, applicant, job, required, question, kind,
     residence, citizenship,
 ):
+    if intent == "TIMEZONE_OVERLAP":
+        return _timezone_answer(question, options)
     if intent == "FUTURE_OPPORTUNITIES_CONSENT":
         consent = _fact(facts, applicant, "future_opportunities_consent", "talent_pool_consent")
         if consent is None:

@@ -369,6 +369,9 @@ def _classify_intent(
     # legal right to work in Italy is accurate" went out No (ndd, 2026-11-11).
     if re.search(r"\b(?:confirm|certify|declare|attest)\w*\b.{0,15}\binformation\b.{0,120}\bis (?:accurate|true|correct|complete)\b", own):
         return "APPLICATION_PRIVACY_CONSENT"
+    # A TIME-ZONE QUESTION IS ARITHMETIC, not residence (YGO, 2026-11-12).
+    if re.search(r"\btime ?zones?\b|\bzeitzone\b|\bfuseau horaire\b", own):
+        return "TIMEZONE_OVERLAP"
     # A BARE "I affirm" TICK affirms the statement printed above it (Swiss Re:
     # "I confirm that the information ... is accurate"); the model answered
     # it "LinkedIn" (2026-11-12).

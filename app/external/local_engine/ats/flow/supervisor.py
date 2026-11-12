@@ -222,6 +222,39 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "sf_error_listing")
             adapter.stage = "landing"
+    # AN EMBEDDED ASHBY BOARD NAMES THE POSTING IN ITS URL. YGO's
+    # "careers?ashby_jid=<uuid>" showed only the open-positions list and the
+    # job stopped as action_not_found (2026-11-12). Ashby's own page for that
+    # id is the application; opened once per job.
+    jid = re.search(r"[?&]ashby_jid=([0-9a-f-]{36})", url_now) or re.search(
+        r"[?&]ashby_jid=([0-9a-f-]{36})", str(getattr(getattr(adapter, "job", None), "external_url", "") or ""))
+    # The company page's "Send your application" can lead to Ashby's LIST
+    # (jobs.ashbyhq.com/ygo): the id is still the job's own.
+    on_ashby_list = re.fullmatch(r"https://jobs\.ashbyhq\.com/([A-Za-z0-9_.-]+)/?(?:\?.*)?", url_now)
+    if jid and ("ashbyhq.com" not in url_now or on_ashby_list) and not getattr(adapter, "_ashby_direct_tried", False):
+        adapter._ashby_direct_tried = True
+        try:
+            slug = on_ashby_list.group(1) if on_ashby_list else str(adapter.page.evaluate(r"""() => {
+              const urls = [...document.querySelectorAll('a[href*="ashbyhq.com/"],iframe[src*="ashbyhq.com/"],script[src*="ashbyhq.com/"]')]
+                .map(e => e.href || e.src || '');
+              for (const u of urls) {
+                const m = u.match(/(?:jobs\.)?ashbyhq\.com\/([A-Za-z0-9_.-]+)/);
+                if (m && !/^(api|disclosure|privacy|security|embed|static|images)$/i.test(m[1])) return m[1];
+              }
+              return '';
+            }""") or "")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "ashby_slug")
+            slug = ""
+        if slug:
+            direct = f"https://jobs.ashbyhq.com/{slug}/{jid.group(1)}/application"
+            print(f"      [ASHBY] gömülü liste; ilanın kendi başvuru sayfası açılıyor: {direct}")
+            try:
+                adapter.page.goto(direct, wait_until="domcontentloaded", timeout=30000)
+                adapter.page.wait_for_timeout(2500)
+                adapter.stage = "landing"
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "ashby_direct")
     # Adapter hook: a step may open on a screen only that ATS knows how
     # to get past (Workday's three-door apply screen, for one).
     try:
