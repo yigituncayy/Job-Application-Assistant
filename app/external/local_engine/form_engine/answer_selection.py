@@ -865,7 +865,12 @@ _AI_ATTESTATION_RX = re.compile(
     r"without (?:the )?(?:use of |using )?(?:any )?(?:ai|a\.i\.|artificial intelligence|chatgpt|generative|gpt)\b"
     r"|(?:not|never) (?:use[ds]?|using) (?:any )?(?:ai|chatgpt|generative ai|gpt)\b"
     r"|ai[- ]generated (?:responses?|answers?|content)"
-    r"|(?:yourself|your own words).{0,60}\b(?:ai|chatgpt)\b",
+    r"|(?:yourself|your own words).{0,60}\b(?:ai|chatgpt)\b"
+    # Optro (Ashby): "Are you applying via an automated script or spoofing?"
+    # went out "Yes" (2026-11-12). How the application is made is the
+    # person's declaration, left for him like the AI one.
+    r"|\b(?:automated|automation|script|bot|spoof\w*)\b.{0,40}\b(?:apply|applying|application|submit\w*)\b"
+    r"|\b(?:apply|applying|application)\b.{0,40}\b(?:via|using|through|by|with)\b.{0,20}\b(?:automated|automation|script|bots?|spoof\w*)\b",
     re.I,
 )
 
