@@ -825,8 +825,14 @@ def _classify_intent(
             found = _shape_allows(_lexicon_lookup(label), kind)
         except Exception:  # noqa: BLE001 - classification must never raise
             found = ""
-        if found.startswith("PROFILE_") and len(own) > 120:
+        if found.startswith("PROFILE_") and (
+            len(own) > 120 or len(own.split()) > 10 or ("?" in str(label or "") and len(own.split()) > 5)
+        ):
             # A paragraph that mentions an address is not an address box.
+            # Nor is a question a name box: "ADI has a policy addressing the
+            # employment of relatives. Do you currently have relatives ...?"
+            # read "adi" (Turkish "name") and became first name (Analog
+            # Devices, 2026-11-12).
             found = ""
         return found or "UNKNOWN"
 
