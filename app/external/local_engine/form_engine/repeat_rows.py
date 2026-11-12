@@ -814,6 +814,18 @@ class RepeatRowsMixin(FormEngineConstants):
             used = self._editor_records_used.setdefault(
                 (str(getattr(self.page, "url", "") or "").split("#")[0], kind), set()
             )
+            # A RECORD IS USED ONLY WHILE A BOX STILL CARRIES ITS STAMP. RINA
+            # (SuccessFactors) re-rendered its education editor: the stamp
+            # was gone, "used" still held Anadolu, and School / From / End
+            # of the only degree were left blank (2026-11-12).
+            if used and not observe_only:
+                try:
+                    live_stamps = {int(v) for v in self._scope.locator("[data-eaa-editor-row]").evaluate_all(
+                        "els => els.map(e => e.getAttribute('data-eaa-editor-row'))"
+                    ) if str(v).isdigit()}
+                    used.intersection_update(live_stamps)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_repeat_row_answer.live_stamps")
             # THE BOX ALREADY NAMES ITS RECORD. A CV parser typed "Anadolu
             # University" into Roche's only education row; read as "shown",
             # Anadolu was skipped and Field of Study was left blank as a

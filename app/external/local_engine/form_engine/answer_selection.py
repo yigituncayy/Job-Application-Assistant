@@ -1865,6 +1865,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                         visible_profile_choice = str(profile_answer)
                         print(f"      [PROFILE-FIRST] {field.label[:60]}: liste ilk sayfası ({len(real_rows)} satır, "
                               f"son '{real_rows[-1]}'); '{profile_answer}' aranarak seçilecek")
+                # A POSTAL-CODE SEARCH SHOWS A SUGGESTION, NOT ITS LIST. Oracle's
+                # Postal Code combobox offered one row ("34977, ADALAR") before
+                # anything was typed; Goldman Sachs and Emerson stopped on it
+                # (2026-11-12). The code is typed and its own row is picked.
+                if visible_profile_choice is None and field.kind == "combobox" and len(real_rows) <= 3 and (
+                    protected_semantic in {"postal_code", "zip"}
+                    or re.search(r"(?i)\b(?:postal|post ?code|zip|plz|postleitzahl|code postal)\b", str(field.label or ""))
+                ) and re.fullmatch(r"[\w -]{3,10}", str(profile_answer or "").strip()):
+                    visible_profile_choice = str(profile_answer).strip()
+                    print(f"      [PROFILE-FIRST] {field.label[:60]}: posta kodu listesi öneri gösteriyor; '{profile_answer}' aranarak seçilecek")
                 if visible_profile_choice is None:
                     if field.required:
                         raise ManualCheckpoint(
