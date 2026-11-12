@@ -325,6 +325,21 @@ class FormFillMixin(FormEngineConstants):
                         try:
                             if self._ensure_phone_country_selector():
                                 print("      [PHONE-DIAL] widget sıfırlanmıştı; +90 yeniden seçildi")
+                                # PICKING THE COUNTRY CAN REWRITE THE NUMBER.
+                                # Yourfirm put "+905301234566" in its digits-only
+                                # box when +90 was chosen; the site refused it
+                                # (wilhelm.tel, 2026-11-12). Beside a dial picker
+                                # the box holds the subscriber digits only.
+                                for tel in [f for f in fields if f.kind == "tel"]:
+                                    try:
+                                        box = self._scope.locator(f'[data-eaa-field="{tel.key}"]').first
+                                        shown = str(box.input_value() or "")
+                                        digits = re.sub(r"\D", "", shown)
+                                        if shown.strip().startswith("+90") and len(digits) == 12:
+                                            box.fill(digits[2:])
+                                            print(f"      [PHONE-DIAL] {tel.label[:40]}: +90 kutudan çıkarıldı (ülke kodu ayrı)")
+                                    except Exception as _obs_exc:  # noqa: BLE001
+                                        obs.swallowed(_obs_exc, "fill_visible_form.dial_number_strip")
                             # Re-read either way: choosing a country can clear
                             # the number beside it, and the rescan writes it.
                             continue

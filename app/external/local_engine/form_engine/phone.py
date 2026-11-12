@@ -1554,11 +1554,24 @@ class PhoneNumberMixin(FormEngineConstants):
                         .forEach(el=>el.removeAttribute('data-eaa-phone-trigger'));
 
                       for(const tel of tels.slice(0,8)){
-                        const wrapper=tel.parentElement.closest(
+                        let wrapper=tel.parentElement.closest(
                           '[class*="phone" i], [class*="tel" i], '
                           + '[class*="mobile" i], .form-group, .field, '
                           + '[class*="input-container" i], section, fieldset'
                         ) || tel.parentElement;
+                        // HASHED CLASS NAMES NAME NOTHING. Yourfirm's dial button
+                        // (div role=select > button "+49") is the input box's
+                        // sibling; the box's own parent held only the input and
+                        // the number went in beside +971/+49 (wilhelm.tel). Climb
+                        // while no other typed-in control joins the wrapper.
+                        const dialish='select,button,[role="button"],[role="combobox"],[role="select"],[aria-haspopup]';
+                        for(let up=wrapper, k=0; up && k<3 && !up.querySelector(dialish); k++){
+                          const next=up.parentElement;
+                          if(!next) break;
+                          const others=[...next.querySelectorAll('input:not([type=hidden]),textarea')].filter(x=>x!==tel && visible(x));
+                          if(others.length) break;
+                          wrapper=next; up=next;
+                        }
                         // AN ADDRESS BLOCK'S COUNTRY IS NOT THE PHONE'S. BambooHR's
                         // Phone sits in the same section as Address/City/Province/
                         // Country; "Country" was taken for the dial picker, re-picked
