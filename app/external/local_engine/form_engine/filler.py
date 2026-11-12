@@ -122,6 +122,42 @@ class FormFillMixin(FormEngineConstants):
         self._budget_turn = (key, time.monotonic())
         return False
 
+    _PAY_PERIOD_WORDS = (
+        ("hourly", re.compile(r"\b(?:hour\w*|stunde\w*|heure|hora\w*|godzin\w*|uur)\b")),
+        ("monthly", re.compile(r"\b(?:month\w*|monat\w*|mois|mes|mensual\w*|mensile|miesi\w*|maand\w*|havi)\b")),
+        ("annual", re.compile(r"\b(?:annual\w*|year\w*|yearly|jahr\w*|annuel\w*|anual|anno|rok|jaar\w*)\b")),
+        ("daily", re.compile(r"\b(?:day|daily|tag\w*|jour\w*)\b")),
+    )
+
+    def _note_pay_periods_offered(self, fields) -> None:
+        """Record the periods a pay-period picker on this page offers.
+
+        A bare salary box beside "Is this hourly or annually?" (TAKKT, KUKA)
+        is answered in whatever period the picker can say; the salary policy
+        reads this from the job (``pay_periods_offered``).
+        """
+        if getattr(self.job, "pay_periods_offered", ""):
+            return
+        found: set[str] = set()
+        for field in fields:
+            options = [normalize_text(str(o)) for o in (field.options or []) if str(o).strip()]
+            options = [o for o in options if not re.match(r"^(?:select|choose|please|bitte|--)", o)]
+            if 2 <= len(options) <= 6:
+                hits = [name for o in options for name, rx in self._PAY_PERIOD_WORDS if rx.search(o)]
+                if len(hits) == len(options):
+                    found.update(hits)
+                    continue
+            label = normalize_text(str(field.label or ""))
+            if label and len(label) <= 80 and re.search(r"\b(?:or|oder|ou|o|lub|of)\b", label):
+                named = {name for name, rx in self._PAY_PERIOD_WORDS if rx.search(label)}
+                if len(named) >= 2:
+                    found.update(named)
+        if found:
+            try:
+                self.job.pay_periods_offered = ",".join(sorted(found))
+            except Exception:  # noqa: BLE001 - a foreign job object
+                pass
+
     def _fill_visible_loop(
         self, max_fields, clock, filled, first_snapshot, ignored_optional,
         phone_prepass_done, phone_dial_attempts, successful_answers,
@@ -166,6 +202,7 @@ class FormFillMixin(FormEngineConstants):
                     restored_fields.append(item)
             fields = restored_fields
             self._log_form_snapshot(fields)
+            self._note_pay_periods_offered(fields)
 
             if self._strongly_unsuitable_title(self.job.title) or self._guardian_required(fields):
                 raise SkipCurrentJob(

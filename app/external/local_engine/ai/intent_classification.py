@@ -374,9 +374,14 @@ def _classify_intent(
     # given salary is in net or gross value", "... provided hourly or monthly"
     # and "Currency of the salary expectations" each got "146250 PLN"; Nordea's
     # "Specify the currency" got TRY beside a PLN figure (2026-11-11).
-    if re.search(r"\b(?:net or gross|gross or net|brutto (?:oder|or|czy) netto|netto (?:oder|or|czy) brutto)\b", own):
+    # ...but "What are your salary expectations? (please specify gross or net)"
+    # asks the amount; "Gross" alone went out (Veepee, 2026-11-12).
+    asks_amount = bool(re.search(
+        r"\b(?:what (?:are|is|would be) your|how much|desired|expected|expect\w*)\b[^?]{0,60}"
+        r"\b(?:salary|pay|compensation|remuneration|rate|expectation\w*)", own))
+    if not asks_amount and re.search(r"\b(?:net or gross|gross or net|brutto (?:oder|or|czy) netto|netto (?:oder|or|czy) brutto)\b", own):
         return "SALARY_GROSS_NET"
-    if re.search(r"\b(?:hourly|daily|monthly|yearly|annual(?:ly)?|per hour|per month|per year)\s+or\s+(?:hourly|daily|monthly|yearly|annual(?:ly)?|per hour|per month|per year)\b", own) \
+    if not asks_amount and re.search(r"\b(?:hourly|daily|monthly|yearly|annual(?:ly)?|per hour|per month|per year)\s+or\s+(?:hourly|daily|monthly|yearly|annual(?:ly)?|per hour|per month|per year)\b", own) \
             and re.search(r"\b(?:salary|pay|rate|compensation|remuneration|expectation\w*|wage)\b", own):
         return "SALARY_FREQUENCY"
     if re.match(r"^\W*(?:please\s+)?(?:specify|select|choose|enter|indicate)?\s*(?:the\s+|your\s+)?currency\b", own) \

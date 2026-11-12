@@ -158,6 +158,15 @@ def resolve(
         if _CONTRACTOR_RX.search(normalize_text(question)):
             annual = int(annual * 1.25)
         amount, period = _salary_period_amount(annual, currency, question)
+        # THE FORM'S OWN PERIOD PICKER OUTRANKS THE MARKET HABIT. TAKKT and
+        # KUKA (Budapest, 2026-11-12) asked a bare "desired salary" beside
+        # "Is this hourly or annually?": the monthly 910000 HUF went out
+        # marked Annual. No month on offer = the amount is yearly.
+        offered = str((job or {}).get("pay_periods_offered") or "")
+        if period == "monthly" and offered and "monthly" not in offered and "annual" in offered and not re.search(
+            r"\b(?:month\w*|monat\w*|mois|mes|mensual\w*|mensile|miesi\w*|maand\w*|aylik|havi)\b", normalize_text(question)
+        ):
+            amount, period = int(annual), "annual"
         # THE ROWS SAY THE PERIOD WHEN THE QUESTION DOES NOT. "UoP brutto"
         # offered 6 000 - 25 000 PLN bands, monthly figures, and the annual
         # 117000 picked "above 25 000". A list whose largest row is under a
@@ -222,6 +231,11 @@ def resolve(
         # "What are your compensation expectations?" received a bare
         # "430000": no currency, no period, read as a typo in Sweden.
         formatted = f"{amount} {currency}"
+        if re.search(r"\b(?:gross|net|brutto|netto)\b", q):
+            # "(please specify gross or net)": the answer says which.
+            currency_requested = True
+            per = {"annual": "per year", "monthly": "per month", "hourly": "per hour"}.get(period, "")
+            formatted = f"{amount} {currency} gross {per}".strip()
         if str(kind or "").casefold() == "textarea":
             currency_requested = True
             per = {"annual": "per year", "monthly": "per month", "hourly": "per hour"}.get(period, "")

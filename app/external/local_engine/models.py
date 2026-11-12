@@ -40,6 +40,9 @@ class JobContext:
     #: The location the applicant's LinkedIn search filtered on ("Canada").
     #: Last resort for the pay country, after the advert's own location.
     search_location: str = ""
+    #: Pay periods the form's own picker offers ("annual,hourly"); set by
+    #: the fill loop. No "monthly" in it = the amount box is yearly.
+    pay_periods_offered: str = ""
 
     @property
     def host(self) -> str:

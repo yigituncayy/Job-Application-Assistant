@@ -222,6 +222,7 @@ def plan_from_profile_object(
         "advert": str(getattr(job, "description", "") or ""),
         "pay_country": str(getattr(job, "pay_country", "") or ""),
         "search_location": str(getattr(job, "search_location", "") or ""),
+        "pay_periods_offered": str(getattr(job, "pay_periods_offered", "") or ""),
     }
     return policy_action(
         intent, options=options, facts=facts, applicant=applicant, job=job_dict,

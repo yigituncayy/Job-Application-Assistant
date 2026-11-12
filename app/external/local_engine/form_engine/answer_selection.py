@@ -249,7 +249,13 @@ def _held_languages_only(engine: FormEngine, field: DetectedField, answer: str) 
     if len(lang_rows) < 3:
         return None
     prefs = dict((dict(engine.profile_data or {})).get("preferences") or {})
-    fluent_only = bool(re.search(r"(?i)\bfluent|fluently|proficient|native\b", f"{field.label} {field.context_text}"))
+    # The QUESTION says "fluently", not the neighbours: BNP's "LANGUAGE 3"
+    # row read "Fluent" from the level list beside it, German A2 was refused
+    # and English went into row 3 a second time (2026-11-12).
+    label_text = str(field.label or "")
+    asks = label_text if not re.search(r"(?i)\?|\b(?:which|what|speak|do you)\b", str(field.context_text or "")[:200]) or "?" in label_text \
+        else f"{label_text} {str(field.context_text or '')[:200]}"
+    fluent_only = bool(re.search(r"(?i)\bfluent|fluently|proficient|native\b", asks))
     held = set()
     for name in _LANGUAGE_NAMES:
         level = normalize_text(str(prefs.get(f"{name}_level") or ""))
@@ -265,6 +271,9 @@ def _held_languages_only(engine: FormEngine, field: DetectedField, answer: str) 
         return next((n for n in _LANGUAGE_NAMES if re.search(rf"(?i)\b{n}\b", text)), "")
     if all((not lang_of(p)) or lang_of(p) in held for p in picked):
         return answer
+    # A single-language row holds ONE record; the held list is not its answer.
+    if not getattr(field, "multiple", False) and field.kind in {"select", "combobox", "radio"}:
+        return ""
     keep = [o for o in lang_rows if lang_of(o) in held]
     if not keep:
         other = next((o for o in options if re.fullmatch(r"(?i)\s*other\b.*", o)), "")
