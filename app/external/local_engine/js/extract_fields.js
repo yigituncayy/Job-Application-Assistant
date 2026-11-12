@@ -2719,6 +2719,12 @@
                 // rows each carry "I currently work here"; grouped, the list
                 // was named after the next label ("From") and given a date.
                 if (new Set(options.map(option => clean(option).toLowerCase())).size === 1) continue;
+                // EVERY BOX REQUIRED ON ITS OWN IS A SET OF SEPARATE TICKS, NOT A
+                // LIST. eBay's fieldset "termAndConditions" held the T&C consent
+                // and the privacy "Agree", each `required`; grouped, one answer
+                // could never satisfy both and the job looped (2026-11-12).
+                if (controls.length <= 4 && controls.every(control =>
+                    control.matches('input') && (control.required || control.getAttribute('aria-required') === 'true'))) continue;
                 controls.forEach(control => handledControls.add(control));
                 const checked = controls.filter(control => control.matches('input')
                   ? Boolean(control.checked)
