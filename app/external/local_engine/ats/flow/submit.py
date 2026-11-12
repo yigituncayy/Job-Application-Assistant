@@ -248,6 +248,10 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 f"CAPTCHA/bot doğrulaması '{run.action_label}' düğmesini tutuyor; çözüp devam et.",
                 code="captcha", recoverable=False,
             )
+        # THE REGISTRATION SAID THE ACCOUNT EXISTS: sign in, do not press it again
+        # (Fujitsu SuccessFactors "Email already exists", 2026-11-12).
+        if _sign_in_if_account_exists(adapter):
+            return restart("account exists; signed in")
         raise ManualCheckpoint(
             f"Aynı düğme aynı sayfada üçüncü kez: {run.action_label}; ilerleme yok",
             code="action_loop", recoverable=False,
