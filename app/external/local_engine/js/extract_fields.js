@@ -579,7 +579,7 @@
                 const proxy = choiceProxy(node);
                 return Boolean(proxy) && visible(proxy);
               };
-              const placeholderRx = /^\s*[-–—_:]*\s*(required|valj(?: ett varde)?|select a value|choose a value|wahle einen wert|kies een waarde|selecteer een waarde|choisir une valeur|selectionner une valeur|seleccione un valor|seleziona un valore|wybierz wartosc|vaelg en vaerdi|vælg en værdi|velg en verdi|valitse arvo|vyberte hodnotu|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|please choose an option|please select an option|select one option|bitte wahle eine option|wahle eine option|bitte wahlen sie eine option|bitte eine option wahlen|lutfen bir secenek secin|no answer|no response|not answered|no selection made|nothing selected|not specified|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz|seleziona|scegli|seleccionar|seleccione|selecionar|selecione|selectionner|choisir|auswahlen|wahlen|selecteer|kies|wybierz|valj|velg)\s*[-–—_:]*\s*$/i;
+              const placeholderRx = /^\s*[-–—_:]*\s*(required|valj(?: ett varde)?|select a value|choose a value|wahle einen wert|kies een waarde|selecteer een waarde|choisir une valeur|selectionner une valeur|seleccione un valor|seleziona un valore|wybierz wartosc|vaelg en vaerdi|vælg en værdi|velg en verdi|valitse arvo|vyberte hodnotu|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|please choose an option|please select an option|select one option|bitte wahle eine option|wahle eine option|bitte wahlen sie eine option|bitte eine option wahlen|lutfen bir secenek secin|no answer|no response|not answered|no selection made|no selection|nothing selected|not specified|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz|seleziona|scegli|seleccionar|seleccione|selecionar|selecione|selectionner|choisir|auswahlen|wahlen|selecteer|kies|wybierz|valj|velg)\s*[-–—_:]*\s*$/i;
               // Accents are not part of the meaning. A German tenant's
               // "- Bitte auswählen -" is the same empty selection as
               // "auswahlen", and testing the raw text let that placeholder
@@ -664,7 +664,7 @@
                     || /\b(is|are) required\.?$/i.test(text) && text.split(/\s+/).length <= 6) return '';
                 // A widget's type is not its question: HR4 labels every list
                 // aria-label="custom selector"; Province read as that name.
-                if (/^(custom selector|custom select|dropdown|select|selector|combobox|select an option|please select\.*)$/i.test(text)) return '';
+                if (/^(custom selector|custom select|dropdown|select|selector|combobox|select an option|please select\.*|no selection)$/i.test(text)) return '';
                 // A link's call to action names nothing (jobposting.pro: the motivation
                 // box took "click here!" from the privacy line beside it).
                 if (/^(click here|here|read more|more info|cliquez ici|ici|hier klicken|klicken sie hier|haga clic aqu[ií]|clicca qui)[!.]?$/i.test(text)) return '';
@@ -692,7 +692,7 @@
                 // covers every path, and the caller simply moves on to the next
                 // strategy, which finds the real label above the row.
                 if (/^\(\s*\+?\s*\d{1,4}\s*\)$|^\+\s*\d{1,4}$/.test(text)) return '';
-                if (/^[-–—\s]*(none|null|n\/a|select|choose|select one|select an option|please select|choose one|please choose an option|please select an option|(?:bitte )?w(?:ä|a)hle eine option|bitte w(?:ä|a)hlen sie eine option|seciniz|seçiniz|lütfen seçiniz|selecteer|auswählen|bitte wählen|choisir|sélectionner|seleccionar|selezionar[ae])[-–—\s]*$/i.test(text)) return '';
+                if (/^[-–—\s]*(none|null|n\/a|no selection|select|choose|select one|select an option|please select|choose one|please choose an option|please select an option|(?:bitte )?w(?:ä|a)hle eine option|bitte w(?:ä|a)hlen sie eine option|seciniz|seçiniz|lütfen seçiniz|selecteer|auswählen|bitte wählen|choisir|sélectionner|seleccionar|selezionar[ae])[-–—\s]*$/i.test(text)) return '';
 
                 // A few legacy forms wrap the entire application in one label-ish
                 // container. Never use a concatenation of Name/Email/Phone/CV/etc
@@ -888,6 +888,27 @@
               const selectToggleCarrier = new Map();
               const popupSelectLabel = new Map();
               const labelFor = (node, container) => {
+                // A SUCCESSFACTORS QUESTION IS AN INSTRUCTION BLOCK ABOVE AN
+                // EMPTY "*" LABEL. Swiss Re's "Are you authorized/eligible to
+                // work ...?", "worked for any affiliate?", "applied before?"
+                // each read as "No Selection" (2026-11-12).
+                const rcm = node.closest?.('.RCMFormField');
+                if (rcm && !rcm.classList.contains('instructionField')) {
+                  const ownLab = rcm.querySelector(':scope > label.rcmFormFieldLabel');
+                  const ownSaid = clean(ownLab?.textContent || '').replace(/[*\s]+/g, ' ').trim();
+                  // ...or a label that only says the box is optional (Swiss Re's
+                  // salary question was labelled "This question is optional").
+                  if (ownLab && (!ownSaid || /^(?:this (?:question|field) is )?(?:optional|required|mandatory)\.?$/i.test(ownSaid))) {
+                    const col = rcm.closest('[class*="col-"]') || rcm;
+                    let sib = col.previousElementSibling;
+                    for (let k = 0; sib && k < 4; k += 1, sib = sib.previousElementSibling) {
+                      if (sib.querySelector('input,select,textarea')) break;
+                      const note = sib.querySelector('.instructionField .fieldComponentInput');
+                      const said = note ? clean(note.innerText || note.textContent || '') : '';
+                      if (said) return said;
+                    }
+                  }
+                }
                 // A COMBOBOX WHOSE LABEL IS ITS WRAPPER'S SIBLING. Bending Spoons:
                 // <div><label>Question</label></div><div id=slug>react-select</div>;
                 // with no for= the box took the page's "Back to job description

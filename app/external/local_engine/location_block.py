@@ -192,6 +192,12 @@ def _dead_end_hit(raw: str, url: str) -> str:
     normalized = normalize_text(raw)
     if len(normalized) > _DEAD_END_MAX_CHARS:
         return ""
+    # SUCCESSFACTORS' "not authorized to access the functionality" is a deep
+    # apply link opened without a session, not a region block: Swiss Re and
+    # RINA were filed LOCATION_BLOCKED for good (2026-11-12). The supervisor
+    # opens the posting's job_listing page instead.
+    if re.search(r"(?i)successfactors\.|sapsf\.", url or "") and "not authorized to access the functionality" in normalized:
+        return ""
     lines = [line.strip() for line in raw.splitlines() if line.strip()]
     for line in lines:
         if _DEAD_END_RE.search(normalize_text(line)):

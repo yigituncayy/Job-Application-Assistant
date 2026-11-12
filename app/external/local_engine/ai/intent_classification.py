@@ -369,6 +369,13 @@ def _classify_intent(
     # legal right to work in Italy is accurate" went out No (ndd, 2026-11-11).
     if re.search(r"\b(?:confirm|certify|declare|attest)\w*\b.{0,15}\binformation\b.{0,120}\bis (?:accurate|true|correct|complete)\b", own):
         return "APPLICATION_PRIVACY_CONSENT"
+    # A BARE "I affirm" TICK affirms the statement printed above it (Swiss Re:
+    # "I confirm that the information ... is accurate"); the model answered
+    # it "LinkedIn" (2026-11-12).
+    if _norm_kind(kind) == "checkbox" and re.fullmatch(
+        r"\W*i (?:affirm|confirm|certify|acknowledge|declare|attest|agree|accept)\W*", own
+    ):
+        return "APPLICATION_PRIVACY_CONSENT"
 
     # THE SALARY'S COMPANIONS ARE NOT THE SALARY. Xebia's "Please specify if the
     # given salary is in net or gross value", "... provided hourly or monthly"
@@ -1065,7 +1072,9 @@ def _classify_intent(
     )) or _START_WHEN_RX.search(own):
         return "START_AVAILABILITY"
 
-    if _contains_any(text, (
+    # The field's OWN label: Swiss Re's "Title" and "Company" boxes sat in a
+    # block whose text began "* Salutation" and both got "Mr" (2026-11-12).
+    if _contains_any(own, (
         "salutation", "how should we address you", "form of address",
         "anrede", "titre de civilite", "civilite", "tratamiento", "aanhef",
         "hitap", "unvan",
