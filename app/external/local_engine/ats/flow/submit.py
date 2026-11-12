@@ -678,11 +678,20 @@ def _is_recruitee(page) -> bool:
 
 def _captcha_widget_on_page(page) -> bool:
     """Is a CAPTCHA / bot-check widget mounted anywhere on the page?"""
+    # Cloudflare Turnstile mounts its iframe inside a closed shadow root on
+    # Personio (SQUER, ENPULSION): no selector sees it, the frame list does.
+    try:
+        if any(re.search(r"challenges\.cloudflare\.com|recaptcha|hcaptcha\.com|/captcha", str(getattr(f, "url", "") or ""), re.I)
+               for f in list(getattr(page, "frames", []) or [])):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
     try:
         return bool(page.evaluate(
             r"""() => !!document.querySelector(
               '.cf-turnstile,[data-sitekey],.g-recaptcha,.h-captcha,iframe[src*="challenges.cloudflare.com"],'
-              + 'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="/captcha"]')"""
+              + 'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="/captcha"],'
+              + 'input[name="cf-turnstile-response"],[name="g-recaptcha-response"],[name="h-captcha-response"]')"""
         ))
     except Exception:  # noqa: BLE001
         return False

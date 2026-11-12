@@ -1042,7 +1042,7 @@ def misplaced_bare_answer(label: str, kind: str, options: list | None, answer: s
         return True
     return bool(
         not re.search(r"\?\s*\*?\s*$|^\s*\*?\s*(?:are|do|does|did|have|has|had|is|was|were|will|would|can|could|should|may|must)\b"
-                      r"|\b(?:willing|able|available|eligible|authori[sz]ed|consent|agree|require|need)\b", label, re.I)
+                      r"|\b(?:willing(?:ness)?|able|available|availability|eligible|eligibility|authori[sz]ed|consent|agree|require|need)\b", label, re.I)
         or re.search(r"(?i)^\W*(?:why|how|what|which|where|when|who)\b"
                      r"|\b(specify|please state|describe|explain|which|what|name of|please name|please provide|please enter|please mention|list)\b",
                      label)
