@@ -209,7 +209,7 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             body = str(adapter.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 4000)") or "")
         except Exception:  # noqa: BLE001
             body = ""
-        if re.search(r"(?i)an error occurred while processing your request|error page|page you requested", body):
+        if re.search(r"(?i)an error occurred while processing your request|error page|page you requested|not authorized to access the functionality", body):
             adapter._sf_listing_retry = True
             listing = re.sub(r"([?&]career_ns=)[a-z_]+", r"\1job_listing", url_now)
             if "career_ns=" not in listing:

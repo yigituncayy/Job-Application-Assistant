@@ -59,6 +59,22 @@ class FieldStateMixin(FormEngineConstants):
         if not current or not expected:
             return False
 
+        # A MONTH RECORD IS THE WHOLE MONTH. The profile holds "May 2026"; the
+        # engine writes 01/05/2026 and SuccessFactors' CV parser had typed
+        # 31/05/2026. Read as damage, the three identical "End Date" boxes of
+        # Swiss Re's history were rewritten across rows (2026-11-12).
+        def _ymd(text: str):
+            m = re.fullmatch(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})", text)
+            if m:
+                return int(m.group(3)), int(m.group(2)), int(m.group(1))
+            m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text)
+            if m:
+                return int(m.group(1)), int(m.group(2)), int(m.group(3))
+            return None
+        cur_d, exp_d = _ymd(current), _ymd(expected)
+        if cur_d and exp_d and exp_d[2] == 1 and cur_d[:2] == exp_d[:2]:
+            return True
+
         if field.kind == "file":
             # The DOM only ever shows the basename of an upload, so a
             # full local path can never equal it.
