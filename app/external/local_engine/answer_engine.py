@@ -772,7 +772,11 @@ class AnswerEngine:
         if self._is_marketing(q):
             return "No"
 
-        language = self._language_from_question(q)
+        # "Which languages are you proficient in at a business level (e.g.,
+        # English, German, Spanish)?" asks for a LIST; the names after "e.g."
+        # are examples. It got English's level "Professional" (osapiens).
+        asks_list = re.search(r"\b(?:which|what) (?:other )?languages\b|\blanguages? (?:do|can) you speak\b", q)
+        language = "" if asks_list else self._language_from_question(re.sub(r"\b(?:e g|eg|for example|such as)\b.*$", "", q))
         if language and self._contains(q, ("proficiency", "level", "vaardigheid", "niveau", "kenntnisse", "sprachkenntnisse", "sprachniveau", "maitrise", "livello")):
             value = prefs.get(f"{language}_level")
             if value:

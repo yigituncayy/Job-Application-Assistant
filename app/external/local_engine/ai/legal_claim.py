@@ -281,6 +281,14 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # in Sweden?"; "required ... work permit" was read as PERMIT_NEEDED and
     # the applicant claimed a Swedish permit he does not hold.
     question = _UI_REQUIRED_MARK_RX.sub(" ", str(question or ""))
+    # A BRACKETED NOTE IS NOT THE QUESTION. LSEG: "Are you legally authorized
+    # ... in the country for which you are applying? (Please note: ... you may
+    # be required to present validation of this right to work ...)?" -- the
+    # note read as PERMIT_NEEDED and the applicant claimed a French right to
+    # work (2026-11-12).
+    question = re.sub(
+        r"\s*\(\s*(?:please\s+)?(?:note|nb|n\.b\.|hinweis|remarque|nota)\b[^()]*\)\s*\??", " ", question, flags=re.I,
+    ).strip() or question
     # AN AGE CONFIRMATION IS NOT A STATUS QUESTION. ABB: "I confirm that I'm
     # 18 years old or elder, or, according to local legislation, I am
     # permitted to work in the job ... even if I am under 18" -- the minor's
