@@ -1918,8 +1918,23 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # policy/LLM so provider rate limits cannot block the form.
     # A control inside a repeated row box (experience / education / language)
     # is answered from the row it sits in -- see repeat_rows.py.
-    if chosen is None:
-        row_answer = engine._repeat_row_answer(field)
+    # A SITE'S INTERFACE-LANGUAGE PICKER IS NOT A SPOKEN-LANGUAGE ROW. The
+    # SuccessFactors header "Language" (rows "English UK (English UK)",
+    # "Türkçe (Turkish)", "Deutsch (German)") took the first spoken language
+    # and turned the career site Turkish (BASF/Surventis, 2026-11-12).
+    if chosen is None and normalize_text(str(field.label or "")) in {"language", "sprache", "langue", "idioma", "dil"}:
+        rows = [str(o) for o in (field.options or []) if str(o).strip()]
+        locale_rows = [o for o in rows if re.search(r"\S\s*[‎‏]?\s*\([^)]+\)\s*[‎‏]?\s*$", o)]
+        if len(rows) >= 5 and len(locale_rows) >= 0.7 * len(rows):
+            english = [o for o in rows if re.match(r"(?i)\s*english", o)]
+            pick = next((o for o in english if re.search(r"(?i)\b(?:us|uk|united|international)\b", o)), english[0] if english else "")
+            if pick:
+                if normalize_text(str(field.value or "")).startswith("english"):
+                    _skip(ignored_optional, field, "site dili zaten İngilizce")
+                    engine._mark_deliberate_blank(field)
+                    return None
+                print(f"      [SITE-LANG] {field.label[:40]}: arayüz dili listesi; {pick.strip()} seçiliyor")
+                chosen = (field, pick)
         if row_answer is not None:
             verdict, row_value = row_answer
             if verdict == "reference":
