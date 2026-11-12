@@ -166,10 +166,33 @@ def rate_limited_for_run(model) -> bool:
         return False
 
 
+#: 429s that come back soon after the last one ended. A per-day quota on a
+#: rolling window (Groq "tokens per day") answers each 429 with a short
+#: Retry-After (98 s): 2026-11-12 qwen3.8 was asked 48 more times after 07:51
+#: and refused every time. A repeat within the window doubles the wait.
+_LIMIT_REPEAT_WINDOW = 2700.0
+_LIMIT_BASE_SECONDS = 300.0
+_MAX_COOLDOWN_SECONDS = 14400.0
+_limit_strikes: dict[str, int] = {}
+_limit_last: dict[str, float] = {}
+
+
 def remember_rate_limit(model, seconds: float) -> None:
     with _lock:
         _load()
         key = _key(model)
+        now = time.time()
+        last = _limit_last.get(key, 0.0)
+        if last and now - last <= _LIMIT_REPEAT_WINDOW + max(0.0, _resets.get(key, 0) - last):
+            strikes = _limit_strikes.get(key, 0) + 1
+            _limit_strikes[key] = strikes
+            escalated = min(_MAX_COOLDOWN_SECONDS, _LIMIT_BASE_SECONDS * (2 ** strikes))
+            if escalated > seconds:
+                seconds = escalated
+                print(f"[AI-HEALTH] {getattr(model, 'name', key)} ({getattr(model, 'model', '')}) {strikes + 1}. kez 429; {int(seconds // 60)} dk kapalı", flush=True)
+        else:
+            _limit_strikes[key] = 0
+        _limit_last[key] = now
         _disabled.add(key)
         _resets[key] = max(_resets.get(key, 0), time.time() + max(1, seconds))
         try:
@@ -192,6 +215,12 @@ _INVALID_COOLDOWN_SECONDS = 1200.0
 #: a reopened route goes out on its first failure: gemini_lite timed out 20
 #: times in 131 minutes (6 cycles x 3), about 7 minutes of 20 s waits.
 _cooldowns_served: dict[str, int] = {}
+#: Failures among the last calls, per route. Timeouts that alternate with
+#: answers never make a streak: 2026-11-12 OVH gpt-oss-120b timed out 28 of
+#: 200 calls (20 s each) and was never paused. 4 of the last 10 is enough.
+_RECENT_WINDOW = 10
+_RECENT_FAILURE_LIMIT = 4
+_recent: dict[str, list[bool]] = {}
 
 
 def note_route_outcome(model, *, ok: bool) -> None:
@@ -199,22 +228,28 @@ def note_route_outcome(model, *, ok: bool) -> None:
         return
     with _lock:
         key = _key(model)
+        recent = _recent.setdefault(key, [])
+        recent.append(ok)
+        del recent[:-_RECENT_WINDOW]
         if ok:
             _invalid_streak.pop(key, None)
+            _limit_strikes.pop(key, None)
             return
         _invalid_streak[key] = _invalid_streak.get(key, 0) + 1
         served = _cooldowns_served.get(key, 0)
         limit = _INVALID_STREAK_LIMIT if served == 0 else 1
-        if _invalid_streak[key] >= limit and not _is_out(key):
+        failing = recent.count(False) >= _RECENT_FAILURE_LIMIT
+        if (_invalid_streak[key] >= limit or failing) and not _is_out(key):
             # Out for a while, not for the run: a slow hour at the provider
             # is weather (nvidia timed out all morning, answered after).
             _invalid_streak.pop(key, None)
+            _recent.pop(key, None)
             _disabled.add(key)
             _cooldowns_served[key] = served + 1
-            _resets[key] = max(_resets.get(key, 0), time.time() + _INVALID_COOLDOWN_SECONDS * (2 ** served))
+            _resets[key] = max(_resets.get(key, 0), time.time() + min(_MAX_COOLDOWN_SECONDS, _INVALID_COOLDOWN_SECONDS * (2 ** served)))
             # The next separately metered model on the same key takes over
             # (rate_limited_for_run rotates into fallback_models).
-            print(f"[AI-HEALTH] {getattr(model, 'name', key)} ({getattr(model, 'model', '')}) {limit} bozuk cevap/zaman aşımı; {int(20 * 2 ** served)} dk kapalı, yedek modele geçilecek", flush=True)
+            print(f"[AI-HEALTH] {getattr(model, 'name', key)} ({getattr(model, 'model', '')}) {limit} bozuk cevap/zaman aşımı; {int(min(_MAX_COOLDOWN_SECONDS, _INVALID_COOLDOWN_SECONDS * 2 ** served) // 60)} dk kapalı, yedek modele geçilecek", flush=True)
 
 
 def disable_for_run(model, reason: str) -> None:
