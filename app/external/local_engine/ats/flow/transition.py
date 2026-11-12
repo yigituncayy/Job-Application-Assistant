@@ -113,6 +113,11 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     answer_bearing_before = [
         field for field in run.substantive_before
         if field.kind != "file" and not adapter._is_page_language_selector(field)
+        # A job-alert widget is the site's, not the application's: Capgemini's
+        # "frecuencia ... para recibir una alerta" (prefilled 7) made its job
+        # page's "Enviar candidatura ahora" a final submit (2026-11-12).
+        and not re.search(r"(?i)\b(?:alert\w*|alerta\w*|benachrichtigung\w*|newsletter|job agent|jobagent)\b",
+                          str(getattr(field, "label", "") or ""))
     ]
     # WHAT THE ENGINE WROTE ON THIS PAGE COUNTS TOO. SuccessFactors (Beyond
     # Gravity, 2026-10-07) opened with its sections shut: the step started on
@@ -137,6 +142,12 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         str(value or "").strip()
         for value in dict(getattr(adapter.form, "_completed_operations", {}) or {}).values()
     )
+    # A "SEND APPLICATION" ON A PAGE WITH NOTHING TO SEND IS THE ENTRY. Capgemini's
+    # job page says "Enviar candidatura ahora"; pressed as the final submit it
+    # opened the form and the job ended UNCONFIRMED with nothing sent
+    # (2026-11-12).
+    if submit_like and not answer_bearing_before and not wrote_this_job:
+        submit_like = False
     if hard_submit and not run.form_started and wrote_this_job:
         submit_like = True
     elif hard_submit and not run.form_started:
