@@ -1935,6 +1935,8 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     return None
                 print(f"      [SITE-LANG] {field.label[:40]}: arayüz dili listesi; {pick.strip()} seçiliyor")
                 chosen = (field, pick)
+    if chosen is None:
+        row_answer = engine._repeat_row_answer(field)
         if row_answer is not None:
             verdict, row_value = row_answer
             if verdict == "reference":
