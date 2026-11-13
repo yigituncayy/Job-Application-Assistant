@@ -25,11 +25,13 @@ import email
 import email.utils
 import html
 import imaplib
+import json
 import os
 import re
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from email.header import decode_header, make_header
 from typing import Callable, Iterable
 from urllib.parse import parse_qsl, urljoin, urlsplit
@@ -520,6 +522,39 @@ _LOGIN_CODE_MAIL = re.compile(
 )
 
 
+_USED_CODES_FILE = Path(__file__).resolve().parents[3] / "data" / "external_runtime" / "used_email_codes.json"
+
+
+def _used_codes() -> set[str]:
+    """Codes typed in the last day (kept as hashes; the codes are never stored)."""
+    try:
+        rows = json.loads(_USED_CODES_FILE.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return set()
+    cutoff = time.time() - 86400
+    return {h for h, at in dict(rows).items() if float(at) >= cutoff}
+
+
+def _code_hash(code: str) -> str:
+    import hashlib
+    return hashlib.sha256(str(code).encode("utf-8")).hexdigest()[:24]
+
+
+def _remember_code(code: str) -> None:
+    try:
+        rows = json.loads(_USED_CODES_FILE.read_text(encoding="utf-8")) if _USED_CODES_FILE.exists() else {}
+    except Exception:  # noqa: BLE001
+        rows = {}
+    cutoff = time.time() - 86400
+    rows = {h: at for h, at in dict(rows).items() if float(at) >= cutoff}
+    rows[_code_hash(code)] = time.time()
+    try:
+        _USED_CODES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _USED_CODES_FILE.write_text(json.dumps(rows), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def fetch_verification_code(
     senders: Iterable[str],
     *,
@@ -539,6 +574,7 @@ def fetch_verification_code(
     ``_LOGIN_CODE_MAIL``.
     """
     wanted = [str(s).strip().casefold() for s in senders if str(s).strip()]
+    used = _used_codes()
 
     def pick_with(strict: bool) -> Callable[[object], str]:
         def pick(message) -> str:
@@ -546,7 +582,10 @@ def fetch_verification_code(
             haystack = f"{_header(message, 'From')} {subject}".casefold()
             body = _text_of(message)
             code = _code_in(f"{subject} {body}", length)
-            if not code:
+            # A CODE ALREADY TYPED IS SPENT. Two TheFork applications a minute
+            # apart: the second took the first one's code (same subject, still
+            # inside the time window) and was refused (2026-11-13).
+            if not code or _code_hash(code) in used:
                 return ""
             # "ikanopeople" (portal) is "ikano.people@ikano.se" (sender).
             squashed = re.sub(r"[^a-z0-9]", "", haystack)
@@ -581,6 +620,7 @@ def fetch_verification_code(
             fresh_after=fresh_after,
         )
     if code:
+        _remember_code(code)
         print(f"      -> e-posta doğrulama kodu alındı ({len(code)} karakter)")
         obs.event("account.email_code_found", digits=len(code))
         return code
