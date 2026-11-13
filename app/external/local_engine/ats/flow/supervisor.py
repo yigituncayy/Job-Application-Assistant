@@ -222,6 +222,40 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "sf_error_listing")
             adapter.stage = "landing"
+    # A SUCCESSFACTORS SEARCH PAGE IS NOT THE FORM. Belden's and BASF's links
+    # land on "careers?company=..." with Keywords / Distance / Postal Code:
+    # the engine filled the search as an application and the page agent looped
+    # (2026-11-13). The posting's own title is searched once and its result
+    # row opened.
+    if re.search(r"(?i)successfactors\.|sapsf\.", url_now) and "career_job_req_id" not in url_now \
+            and not getattr(adapter, "_sf_search_tried", False):
+        try:
+            keyword = adapter.page.locator('input[name="keyword"], input[aria-label="Keywords"]').first
+            has_search = keyword.count() > 0 and keyword.is_visible()
+        except Exception:  # noqa: BLE001
+            has_search = False
+        title = str(getattr(getattr(adapter, "job", None), "title", "") or "").strip()
+        if has_search and title:
+            adapter._sf_search_tried = True
+            try:
+                keyword.fill(title)
+                keyword.press("Enter")
+                adapter.page.wait_for_timeout(4500)
+                wanted = re.compile(rf"^\s*{re.escape(title)}\s*$", re.I)
+                hit = adapter.page.locator("a").filter(has_text=wanted).first
+                if hit.count() == 0:
+                    loose = re.compile(re.escape(re.sub(r"\s*\((?:m|f|w|d|x)(?:/[mfwdx])+\)\s*$", "", title, flags=re.I)), re.I)
+                    hit = adapter.page.locator("a").filter(has_text=loose).first
+                if hit.count():
+                    print(f"      [SF-SEARCH] arama sayfası; ilan arandı ve açılıyor: {title[:60]}")
+                    obs.event("successfactors.search_open", title=title[:120])
+                    hit.click()
+                    adapter.page.wait_for_timeout(3000)
+                    adapter.stage = "landing"
+                else:
+                    print(f"      [SF-SEARCH] arama sayfasında '{title[:60]}' bulunamadı")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "sf_search_open")
     # AN EMBEDDED ASHBY BOARD NAMES THE POSTING IN ITS URL. YGO's
     # "careers?ashby_jid=<uuid>" showed only the open-positions list and the
     # job stopped as action_not_found (2026-11-12). Ashby's own page for that
