@@ -413,6 +413,14 @@
                     if (/^\s*(?:email this job|share this job|send this job|refer a friend|save (?:this )?job|job alerts?)\b/i.test(said)) return true;
                     if (said.length > 300) break;
                   }
+                  // A "JOIN OUR TALENT COMMUNITY ... create your job alert" block
+                  // is a sign-up, not this application: Alter Domus' posting page
+                  // had its Job Category / Location / Email filled (2026-11-13).
+                  for (let up = node.parentElement, d = 0; up && d < 9; d += 1, up = up.parentElement) {
+                    if (applicationRoot && up.contains(applicationRoot)) break;
+                    const head = String(up.innerText || '').slice(0, 260);
+                    if (/\bjoin (?:our )?talent (?:community|network)\b|\bcreate (?:your|a) job alert\b|\bsign up today to stay up to date\b/i.test(head)) return true;
+                  }
                 }
                 // A LIST'S OWN FILTER BOX IS NOT A QUESTION. talentglade's dial
                 // popover holds <input aria-label="Search country or code"> over

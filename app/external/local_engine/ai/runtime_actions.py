@@ -848,6 +848,23 @@ class FieldActionMixin:
             self._form_agent_plan_cache[cache_key] = dict(plan)
             self._form_agent_failure_cache.pop(cache_key, None)
             return plan
+        # A RECORD IS NEVER TAKEN FROM A PLAN NO ROUTE BELIEVED. Alter Domus'
+        # address Country got "United States" at conf=0.00 when the cascade
+        # ran out of time (2026-11-13). Below 0.35, or on a record/legal
+        # intent, the field goes back to the deterministic paths or a human.
+        if best_plan is not None:
+            plan_intent = str(best_plan.get("intent") or intent or "")
+            plan_conf = float(best_plan.get("confidence") or 0.0)
+            if plan_conf < 0.35 or plan_intent.startswith("PROFILE_") or plan_intent in {
+                "RESIDENCE_COUNTRY", "RESIDENCE_COUNTRY_DETAIL", "NATIONALITY", "CITIZENSHIP",
+                "WORK_AUTHORIZATION", "VISA_SPONSORSHIP", "RESIDES_IN_COUNTRY", "EDUCATION_DEGREE",
+                "SALARY_EXPECTATION", "CURRENT_SALARY", "EXPERIENCE_YEARS", "APPLYING_COUNTRY",
+            }:
+                self.log(
+                    f"[FORM-AGENT] below-gate plan refused for {plan_intent or 'record'} "
+                    f"(conf={plan_conf:.2f}); not written"
+                )
+                best_plan = None
         if best_plan is not None:
             # Every firewall already passed on this plan - intent lock, action
             # compatibility, exact visible option, semantic check - and the

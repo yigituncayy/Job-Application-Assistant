@@ -1940,6 +1940,20 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                     return None
                 print(f"      [SITE-LANG] {field.label[:40]}: arayüz dili listesi; {pick.strip()} seçiliyor")
                 chosen = (field, pick)
+    # THE LABEL NAMES ITS ANSWER. Alter Domus: "Phone Type (Please select
+    # Private Mobile)" got "Business Mobile" (2026-11-13). An instruction that
+    # names one offered row is followed.
+    if chosen is None and field.kind in {"select", "combobox", "radio"}:
+        told = re.search(r"(?i)\(\s*please (?:select|choose|pick|use)\s+[\"'“]?([^)\"'”]{2,40})[\"'”]?\s*\)",
+                         f"{field.label or ''} {str(getattr(field, 'context_text', '') or '').split(' | ')[0][:200]}")
+        if told:
+            # Rows not read yet: the named row goes to the writer, which picks
+            # it from the live list (or fails, and the normal path runs).
+            named = find_option(told.group(1).strip(), list(field.options or [])) if field.options \
+                else told.group(1).strip()
+            if named:
+                print(f"      [LABEL-SAYS] {field.label[:50]}: etiket '{named}' istiyor")
+                chosen = (field, named)
     if chosen is None:
         row_answer = engine._repeat_row_answer(field)
         if row_answer is not None:
