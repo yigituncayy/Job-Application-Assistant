@@ -216,6 +216,25 @@ def resolve(
                         "confidence": 0.99, "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
                         "short_reason": "work authorization policy"}
             return None
+        # "ON WHAT BASIS are you allowed to work in Europe?" asks the basis, in a
+        # text box: a bare "No" was refused by the shape guard and the page
+        # agent looped six times (Docplanner, 2026-11-13). The basis, in words.
+        qn = _text(question)
+        if str(kind or "").casefold() in {"text", "textarea"} and re.search(
+            r"\b(?:on what basis|what basis|what is your (?:current )?(?:work|visa|immigration|residence) (?:status|permit|basis)|"
+            r"which (?:visa|permit)|what (?:visa|permit|type of (?:visa|permit)))\b", qn,
+        ):
+            citizenship_name = str(citizenship or "Turkish").strip() or "Turkish"
+            value = (
+                "I am currently authorized to work there." if authorized else
+                f"I am a {citizenship_name if citizenship_name.lower() not in {'turkey', 'türkiye', 'turkiye'} else 'Turkish'} citizen "
+                "living in Istanbul and do not currently hold a work permit for this location; "
+                "I would require visa sponsorship."
+            )
+            return {"status": "planned", "intent": intent, "action": "fill_text", "value": value,
+                    "confidence": 0.97,
+                    "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
+                    "short_reason": "work authorization basis, stated"}
         return {"status": "planned", "intent": intent, "action": "fill_text",
                 "value": "Yes" if authorized else "No", "confidence": 0.94,
                 "grounding_keys": ["turkiye_work_authorized" if turkiye_role else "eu_work_authorized"],
