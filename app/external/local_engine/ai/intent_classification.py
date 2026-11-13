@@ -270,6 +270,11 @@ def _consent_intent(text: str) -> str:
         # UniCredit: "... happy to participate in a survey" -- optional, ticked.
         "participate in a survey", "take part in a survey", "participate in surveys", "candidate survey",
         "feedback survey", "research study", "user research",
+        # Stripe: "Do you opt-in to receive WhatsApp messages from Stripe
+        # Recruiting?" went Yes from a saved answer (2026-11-13). A messaging
+        # opt-in is optional unless the form makes the box required.
+        "whatsapp messages", "messages via whatsapp", "via whatsapp", "by whatsapp", "on whatsapp",
+        "sms or whatsapp", "whatsapp or sms", "sms messages", "text messages", "via sms", "by sms",
     )):
         return "MARKETING_CONSENT"
 
@@ -371,7 +376,8 @@ def _classify_intent(
         return "APPLICATION_PRIVACY_CONSENT"
     # THE COUNTRY HE APPLIES TO is the role's (Acronis, 2026-11-12).
     if re.search(r"\b(?:which|what) country (?:are you|do you|is the (?:role|position|job))\b.{0,20}\b(?:apply|applying|located)\b", own) \
-            or re.search(r"\bcountry (?:you are|you re) applying (?:to|for|in)\b", own):
+            or re.search(r"\bcountry (?:you are|you re) applying (?:to|for|in)\b", own) \
+            or re.search(r"\bcountr(?:y|ies)\b.{0,30}\b(?:anticipate|expect|plan|intend)\w* (?:to )?(?:work\w*|be working)\b.{0,40}\b(?:role|position|job)\b", own):
         return "APPLYING_COUNTRY"
     # A TIME-ZONE QUESTION IS ARITHMETIC, not residence (YGO, 2026-11-12).
     if re.search(r"\btime ?zones?\b|\bzeitzone\b|\bfuseau horaire\b", own):
