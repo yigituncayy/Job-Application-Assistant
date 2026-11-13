@@ -1723,8 +1723,17 @@ class AccountFlowManager:
         """The code boxes on this page, in order, or an empty list."""
         # A late Workday challenge keeps the application URL and can have a
         # single input. Never infer OTP from four ordinary profile inputs.
+        # STRIPE EMBEDS GREENHOUSE IN A FRAME: its eight code boxes were
+        # never seen, the run waited for a link and the application was
+        # left unsent twice (2026-11-12/13). App frames are searched too.
         try:
-            inputs = self.page.locator('input')
+            from .probe.vendor_frames import app_frames
+            scopes = [self.page] + [f for f in app_frames(self.page) if f is not self.page.main_frame]
+        except Exception:  # noqa: BLE001
+            scopes = [self.page]
+        for scope in scopes:
+          try:
+            inputs = scope.locator('input')
             indices = inputs.evaluate_all(r"""nodes => {
               const words=/verification code|security code|authentication code|one.time code|enter.{0,30}code|code.{0,60}(?:sent|email)|\*{2,}[^\s@]*@|doğrulama kodu|dogrulama kodu|bestätigungscode/i;
               const pageCode=words.test(document.body?.innerText||'')
@@ -1752,9 +1761,11 @@ class AccountFlowManager:
                 return explicit || (pageCode && (/\bcode\b/i.test(label)||el.maxLength===1||shaped)) ? [i] : [];
               });
             }""")
-            return [inputs.nth(i) for i in indices]
-        except Exception:
-            return []
+            if indices:
+                return [inputs.nth(i) for i in indices]
+          except Exception:  # noqa: BLE001
+            continue
+        return []
 
     def _verification_step_visible(self) -> bool:
         return bool(self._verification_inputs())
@@ -1891,7 +1902,12 @@ class AccountFlowManager:
                   return true;
                 }"""))
                 if marked:
-                    submit = self.page.locator('[data-eaa-code-submit="1"]').first
+                    # In the code boxes' own frame (Stripe's Greenhouse embed).
+                    try:
+                        owner_frame = boxes[-1].element_handle().owner_frame() or self.page.main_frame
+                    except Exception:  # noqa: BLE001
+                        owner_frame = self.page.main_frame
+                    submit = owner_frame.locator('[data-eaa-code-submit="1"]').first
             except Exception as exc:  # noqa: BLE001
                 obs.swallowed(exc, "verification.submit_near")
         if submit is not None:
