@@ -223,7 +223,12 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
                  # pharmaceutical experience?" went out Yes (2026-11-11).
                  r"|\b(?:pharma\w*|biotech\w*|life sciences?|medical devices?|clinical|gxp|gmp|hospital|healthcare|banking|bank|"
                  r"financial services|fintech|insurance|aerospace|aviation|defen[cs]e|military|oil (?:and|&) gas|energy sector|"
-                 r"automotive|maritime|shipping|public sector|government)\b", q) \
+                 r"automotive|maritime|shipping|public sector|government)\b"
+                 # TAKING PART IN AN EMPLOYER'S PROGRAMME IS A RECORD. Boston
+                 # Scientific's "Have you participated in BSC co-op programme?"
+                 # went Yes as a technical claim (2026-11-13).
+                 r"|\bparticipat\w*\b|\bco ?op\b|\bprogram(?:me)?s?\b|\bscheme\b|\binternships?\b|\bapprenticeship\w*\b"
+                 r"|\balumn\w*\b|\b(?:graduate|trainee) (?:program\w*|scheme)\b", q) \
             or _named_employer(q) is not None:
         return None
     q = re.sub(r"\bto the best of (?:my|your|our) knowledge\b", " ", q)
@@ -412,7 +417,15 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
                 and not re.search(r"\bturk\w*[^?]{0,15}passport", q):
             return "no", "the passport on record is Turkish"
         return "yes", "valid passport"
-    if re.search(r"\b(?:bachelor\w*|university degree|college degree|undergraduate degree|b ?sc|degree in (?:it|computer|information))\b", q) and not negated:
+    # "BSC" can be a company (Boston Scientific's "Have you participated in BSC
+    # co-op programme?" got Yes as the B.Sc., 2026-11-13): an abbreviation
+    # beside programme/employee words is not the degree.
+    if not negated and re.search(r"\b(?:participat\w*|been (?:part|a member) of|enrolled in|member of)\b.{0,50}\b(?:co ?op|program(?:me)?|scheme)\b", q):
+        return "no", "no employer programme participation on record"
+    bsc_is_company = bool(re.search(r"\bb ?sc\b", q)) and bool(re.search(
+        r"\b(?:program(?:me)?s?|co ?op|employees?|participat\w*|worked|work for|interview\w*|internship\w*)\b", q))
+    if re.search(r"\b(?:bachelor\w*|university degree|college degree|undergraduate degree|b ?sc|degree in (?:it|computer|information))\b", q) \
+            and not negated and not (bsc_is_company and not re.search(r"\b(?:bachelor\w*|degree)\b", q)):
         if re.search(r"\b(?:master|msc|mba|phd|doctor)\w*\b", q):
             return "no", "highest degree is a bachelor's"
         return "yes", "B.Sc. Computer Engineering, Anadolu University (2025)"
