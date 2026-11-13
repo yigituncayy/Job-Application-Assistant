@@ -542,9 +542,13 @@ class MultiSelectMixin(FormEngineConstants):
             exact = {normalize_text(n) for n in names}
             # A longer row only when it barely adds to the name: "Networking"
             # is not "Brocade Fibre Channel Networking".
+            # ...and not a different trade: "Business Networking" is not the
+            # applicant's networking (Siemens skills, 2026-11-13).
+            soft = {"business", "social", "sales", "event", "events", "professional", "people", "community", "media"}
             row = next((t for t in texts if normalize_text(t) in exact), None) or next(
                 (t for t in texts if any(rx.search(normalize_text(t)) for rx in name_rx)
-                 and len(normalize_text(t).split()) <= max(len(normalize_text(n).split()) for n in names) + 1), None)
+                 and len(normalize_text(t).split()) <= max(len(normalize_text(n).split()) for n in names) + 1
+                 and not (set(normalize_text(t).split()) - set(normalize_text(item).split())) & soft), None)
             if row and self._click_visible_dropdown_choice(target, row, [row]) and self._await_multi_chip(target, row):
                 print(f"      [MULTI-SELECT] {field.label[:50]}: arandı ({term}) ve eklendi: {row[:40]}")
                 return row
