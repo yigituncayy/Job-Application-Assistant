@@ -541,9 +541,18 @@ class AutocompleteMixin(FormEngineConstants):
             # drew nothing, and the ladder spent 11 s on a nudge, an Enter and
             # "İstanbul" before leaving the typed text -- which it then kept.
             # Workday prompts search on Enter and still get their turn below.
+            # ...except a country's own name: Angular Material (Alter Domus)
+            # closes its panel on "Türkiye" and opens it on "Turkey"/"Tur"; the
+            # typed "Türkiye" was kept and the required Country stayed empty.
+            try:
+                from ..country_names import is_turkiye_option as _is_tr
+                country_term = bool(_is_tr(str(term))) and len(terms) > 1
+            except Exception:  # noqa: BLE001
+                country_term = False
             if (
                 index == 0 and not options and not said_empty and not submitted
                 and not enter_search and self._popup_expanded_state(target) == "false"
+                and not country_term
             ):
                 print(
                     f"      [AUTOCOMPLETE] {field.label[:60]}: öneri listesi hiç açılmadı; "
