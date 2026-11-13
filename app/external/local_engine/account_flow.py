@@ -1736,7 +1736,13 @@ class AccountFlowManager:
                 const label=[el.name,el.id,el.getAttribute('aria-label'),el.placeholder,
                   ...[...(el.labels||[])].map(x=>x.innerText)].join(' ');
                 if(/postal|postcode|zip|country|phone number/i.test(label)) return [];
-                const explicit=el.autocomplete==='one-time-code'||/otp|(?:verification|authentication|security).?code|passcode|one.?time.?(?:password|code)/i.test(label);
+                // Eightfold stamps autocomplete=one-time-code on EVERY box to
+                // stop autofill; Eaton's Middle Name / City / LinkedIn read as
+                // code boxes and the run waited for a code never sent
+                // (2026-11-13). The attribute counts only on a box whose own
+                // label names nothing else.
+                const otherField=/name|address|city|linkedin|url|e-?mail|phone|number|street|company|title|salary|website/i.test(label);
+                const explicit=(el.autocomplete==='one-time-code' && !otherField)||/otp|(?:verification|authentication|security).?code|passcode|one.?time.?(?:password|code)/i.test(label);
                 // SuccessFactors masks its mailed passcode: type=password counts
                 // only when the box names itself a code.
                 if(el.type==='password' && !explicit) return [];

@@ -939,6 +939,19 @@ def _compute_security_challenge(page: Page) -> str | None:
     # inside the challenge frame, so page_text(page) alone misses them.
     for scope in iter_scopes(page):
         text = rendered_body_text(scope)
+        # A FIELD'S LABEL IS NOT A MESSAGE. Eaton's (Eightfold) form has a
+        # "Verify your Email" box under Email; read as a challenge, the run
+        # waited for a link nobody sent (2026-11-13).
+        try:
+            labels = scope.evaluate(
+                "() => [...document.querySelectorAll('label')]"
+                ".filter(l => l.control || l.htmlFor).map(l => (l.innerText || '').trim()).filter(Boolean)"
+            ) or []
+        except Exception:  # noqa: BLE001
+            labels = []
+        for label in sorted({str(x) for x in labels}, key=len, reverse=True):
+            if 3 <= len(label) <= 80:
+                text = text.replace(label, " ")
         kind = classify_security_challenge_text(text, active_captcha=active)
         if kind == "captcha" and solved:
             # The iframe can still say "I'm not a robot" after the checkbox is
