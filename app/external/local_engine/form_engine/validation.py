@@ -852,9 +852,14 @@ class ValidationMixin(FormEngineConstants):
                             // real blockers out of the truncated gate message.
                             if(seenRadioGroups.has(name)) continue;
                             seenRadioGroups.add(name);
-                            group=[...document.querySelectorAll(
+                            const named=[...document.querySelectorAll(
                               `input[type="radio"][name="${(window.__eaaEsc||CSS.escape)(name)}"]`
-                            )].filter(visible);
+                            )];
+                            // Eightfold paints its own dots over hidden inputs:
+                            // with none visible, the checked one still answers
+                            // (Boston Scientific's location preferences, 2026-11-13).
+                            group=named.filter(visible);
+                            if(!group.length) group=named;
                           }else{
                             const wrapper=el.closest?.(
                               'fieldset,[role="radiogroup"],[role="group"],'
@@ -1057,6 +1062,10 @@ class ValidationMixin(FormEngineConstants):
                           // it lives inside a label, or the field it belongs
                           // to already holds a value.
                           if(el.closest?.('label')) continue;
+                          // ...nor a layout wrapper holding only that label
+                          // (Eightfold grid row/col around "please select your
+                          // first preference", Boston Scientific 2026-11-13).
+                          { const lab=el.querySelector?.('label'); if(lab && clean(lab.innerText||lab.textContent||'')===text) continue; }
                           // A SECTION'S INSTRUCTION IS NOT A FAULT. Oracle
                           // heads its address block with <legend> ... <p
                           // class="apply-flow-block__instructions">Please enter
