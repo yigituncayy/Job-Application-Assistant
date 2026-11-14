@@ -342,6 +342,10 @@ class LocalFallbackProcessor:
         # talentglade: "Position not found / This role may have closed or moved."
         r"|^\s*(?:position|job|role|vacancy|posting)\s+not\s+found\s*\.?\s*$"
         r"|\b(?:role|position|job|posting)\s+may\s+have\s+(?:closed|expired|been\s+filled)\b"
+        # A dead Greenhouse short link (grnh.se, HTTP 404): "Sorry, but we
+        # can't find that page." -- two Coherent jobs looked for Apply on it.
+        r"|^\s*sorry,?\s+but\s+we\s+(?:can\s?t|cannot)\s+find\s+that\s+page\s*\.?\s*$"
+        r"|^\s*(?:404\s*)?page\s+not\s+found\s*\.?\s*$"
     )
 
     @classmethod
