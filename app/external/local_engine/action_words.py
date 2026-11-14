@@ -288,6 +288,13 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "join community", "join talent community", "join our talent community", "join talent network",
     "join our talent network", "join the talent pool", "join talent pool",
     "refer a friend", "contact us", "apply later", "später bewerben",
+    # A SPONTANEOUS APPLICATION IS NOT THIS JOB'S. Richemont's Workday header
+    # "Spontaneous Application" was taken as the starter over the posting's
+    # Apply: three jobs sent the general CRM form instead (2026-11-14).
+    "spontaneous application", "unsolicited application", "speculative application",
+    "open application", "general application", "introduce yourself",
+    "initiativbewerbung", "candidature spontanée", "candidature spontanee",
+    "candidatura espontánea", "candidatura espontanea", "open sollicitatie",
     # A LIST'S PAGINATION IS NOT A FORM STEP. Cognizant's link landed on the
     # job list and "Next page" was pressed three times; Service Global's
     # portal got "Load More" the same way.
