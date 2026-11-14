@@ -273,8 +273,13 @@ def resolve(
                 choice = _match_any(options, (_CURRENCY_NAMES[currency],))
             if not choice and len(options) >= 10:
                 # A long list shows its first rows only (Hibob: 14 dollar
-                # currencies, no EUR); the writer searches it for the code.
-                choice = currency
+                # currencies, no EUR); the writer searches it for the code --
+                # or for the NAME when its rows carry no codes (Lenovo's
+                # select2 "Afghani, Algerian Dinar..." found nothing for RON).
+                import re as _re
+                # Most rows, not one: "CFA Franc BCEAO" is a name.
+                coded = sum(bool(_re.search(r"(?<![A-Za-z])[A-Z]{3}(?![a-z])", str(o or ""))) for o in options) * 2 >= len(options)
+                choice = currency if coded or currency not in _CURRENCY_NAMES else _CURRENCY_NAMES[currency]
             if not choice:
                 return None
             return {

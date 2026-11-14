@@ -111,6 +111,28 @@ _ACTION_FIELDS = {
 }
 
 
+def _contradicts_policy(form: Any, field: Any, chosen: str) -> str:
+    """Why a row the agent picked is not the engine's own policy answer, or ''.
+
+    Lenovo: the currency answer was lost upstream, and the agent clicked
+    "Australian Dollar" for a Romania job; it was sent (2026-11-14). Where the
+    policy has an answer for the field, the agent may only pick that row.
+    """
+    try:
+        from ..utils import find_option, normalize_text as _norm
+
+        plan = form._agent_policy_plan(field)
+        wanted = str((plan or {}).get("value") or "").strip()
+        if not wanted or str((plan or {}).get("action") or "") not in {"select_option", "check"}:
+            return ""
+        row = find_option(wanted, list(field.options or [])) if field.options else wanted
+        if row and _norm(str(row)) != _norm(str(chosen)) and _norm(wanted) != _norm(str(chosen)):
+            return f"the policy answers this {str((plan or {}).get('intent') or '')} with {wanted[:40]!r}"
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "page_agent.policy_gate")
+    return ""
+
+
 @dataclass(slots=True)
 class PageAgentResult:
     progressed: bool = False
@@ -336,6 +358,8 @@ class PageAgentMixin:
                                 )
                             ):
                                 lie = f"the engine answered this legal question {str(given)[:40]!r}"
+                        if not lie:
+                            lie = _contradicts_policy(form, detected, full)
                         break
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "page_agent.click_legal_gate")
@@ -356,6 +380,8 @@ class PageAgentMixin:
                     from .semantic_base import normalize_text
 
                     lie = _false_legal_claim(form, ref.detected, str(raw.get("value") or raw.get("option_text") or ""))
+                    if not lie and name == "select_option":
+                        lie = _contradicts_policy(form, ref.detected, str(raw.get("value") or raw.get("option_text") or ""))
                     # Zscaler: the agent typed "Maslak Mah. Buyukdere Cad.
                     # No: 255, Sariyer, 34398" -- an address nobody has. A
                     # profile box takes the profile's own value or nothing.
