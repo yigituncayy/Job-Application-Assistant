@@ -2860,7 +2860,34 @@ class AccountFlowManager:
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "_login_with_stored.remember")
                 return True
+        # BOTH PASSWORDS REFUSED ON AN EXISTING ACCOUNT: the portal's own
+        # "Forgot password" mail resets it to the stored one (user, 2026-11-10).
+        # DHL (Avature): "The username or password may be incorrect" -- the
+        # reset was only reached on a second account-creation pass, which a
+        # portal without a visible sign-up link never gets to (2026-11-15).
+        if getattr(self, "_last_login_rejected", False) and self._page_says_wrong_password():
+            if self._reset_password(credentials):
+                getattr(self, "_login_attempted_hosts", set()).discard(host)
+                self._last_login_rejected = False
+                if self._login_form_visible() and self._login_with_stored_once(credentials):
+                    return True
         return False
+
+    _WRONG_PASSWORD_RX = re.compile(
+        r"wrong (?:email address or )?password|incorrect password|might be locked|password (?:is )?(?:incorrect|wrong)"
+        r"|(?:username|user name|e-?mail|login) (?:and|or) password (?:may be|is|are|was|were) (?:incorrect|invalid|wrong)"
+        r"|invalid (?:username|user name|e-?mail|login|credentials)(?: or password)?|incorrect (?:username|user name|e-?mail)(?: or password)?"
+        r"|password errata|credenziali non valide|falsches passwort|benutzername oder passwort (?:ist )?(?:falsch|ung[üu]ltig)"
+        r"|contraseña incorrecta|mot de passe incorrect",
+        re.I,
+    )
+
+    def _page_says_wrong_password(self) -> bool:
+        try:
+            said = str(self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 5000)") or "")
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(self._WRONG_PASSWORD_RX.search(said))
 
     _FORGOT_RX = (
         r"forgot\s+(?:your\s+)?password", r"reset\s+(?:your\s+)?password", r"trouble\s+signing\s+in",
