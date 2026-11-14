@@ -1839,6 +1839,7 @@ class FileUploadMixin(FormEngineConstants):
         # (ansøgning / ansökan / søknad / hakemus); nothing went into it and
         # the submit was refused.
         if blob.strip(" *:") in {
+            "letter",  # an input named just "letter" beside "resume"
             "application", "application letter", "your application", "ansogning", "ansøgning",
             "ansokan", "ansökan", "soknad", "søknad", "hakemus", "hakemuskirje",
         }:
