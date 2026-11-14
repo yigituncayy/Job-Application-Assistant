@@ -186,3 +186,5 @@ class ProgressSnapshot:
     field_count: int
     unanswered_required: int
     timestamp: float
+    #: The visible text before the press (success text already there is no proof).
+    text: str = ""
