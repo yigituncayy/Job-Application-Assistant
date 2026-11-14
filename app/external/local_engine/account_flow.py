@@ -2441,6 +2441,13 @@ class AccountFlowManager:
         # A mailed code is part of this step, not a different kind of gate.
         if self._verification_step_visible():
             self._clear_verification_step(pressed_at)
+        elif not (self._login_form_visible() or self._registration_form_visible()):
+            # "Use password / one-time code" chooser behind the e-mail (BCG).
+            if self._choose_password_path():
+                for _ in range(8):
+                    if self._login_form_visible() or self._registration_form_visible():
+                        break
+                    self.page.wait_for_timeout(300)
         return True
 
     def _reveal_email_step(self) -> bool:
@@ -2500,6 +2507,15 @@ class AccountFlowManager:
                 safe_click(create_button, timeout=5_000)
             if self._wait_for_registration_form(4.0):
                 return True
+            # A CONSENT PAGE STANDS IN FRONT OF THE FORM. BCG (Phenom) shows
+            # "Please review before continuing" with one marketing box and
+            # Submit before its e-mail sign-up; the run reported no
+            # registration form twice (2026-11-14).
+            if self._pass_consent_interstitial() and (
+                self._wait_for_registration_form(5.0)
+                or (self._advance_email_step(str(credentials.get("email") or "")) and self._wait_for_registration_form(5.0))
+            ):
+                return True
             # A LINK'S ADDRESS IS ITS DESTINATION. SuccessFactors (E.S. Fox,
             # Deloitte) swallows every click after a failed sign-in: the
             # "Create an account" anchor was pressed, no navigation, no
@@ -2511,6 +2527,10 @@ class AccountFlowManager:
             if self._advance_email_step(str(credentials.get("email") or "")):
                 if self._wait_for_registration_form(5.0):
                     return True
+            # "Create Password / OR Use a one-time code" (BCG, Phenom): the
+            # password form is one press behind the e-mail step.
+            if self._choose_password_path() and self._wait_for_registration_form(5.0):
+                return True
             if self._registration_form_visible():
                 return True
         # THE LINK THAT SAYS WHERE IT GOES. Vetropack (SuccessFactors) showed
@@ -2538,6 +2558,58 @@ class AccountFlowManager:
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "account._open_registration_form.href")
         return self._registration_form_visible()
+
+    def _choose_password_path(self) -> bool:
+        """Press "Create Password" where a sign-up offers it beside a one-time code."""
+        try:
+            if self.page.locator('input[type="password"]').filter(visible=True).count():
+                return False
+            choice = self.page.get_by_role("button", name=re.compile(r"^\s*(?:create|set|use a|choose a|use|enter|use your|enter your|sign in with|log ?in with|continue with)\s+(?:a\s+)?password\s*$", re.I)).first
+            if not choice.count():
+                choice = self.page.get_by_text(re.compile(r"^\s*(?:create|set|use a|choose a|use|enter|use your|enter your|sign in with|log ?in with|continue with)\s+(?:a\s+)?password\s*$", re.I)).first
+            if not choice.count() or not choice.is_visible():
+                return False
+            print("      -> hesap: parola yolu seçiliyor (Create Password)")
+            safe_click(choice, timeout=5_000)
+            self.page.wait_for_timeout(1_500)
+            return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "account._choose_password_path")
+            return False
+
+    def _pass_consent_interstitial(self) -> bool:
+        """Press the only button of a page that holds nothing but consent boxes.
+
+        Optional marketing stays unticked (user rule); a box the page marks
+        required is ticked by the consent pass that runs on every form.
+        """
+        try:
+            state = self.page.evaluate(r"""() => {
+              const vis = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
+                return r.width > 1 && r.height > 1 && s.display !== 'none' && s.visibility !== 'hidden'; };
+              const typing = [...document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea,select')].filter(vis);
+              const boxes = [...document.querySelectorAll('input[type=checkbox]')].filter(e => vis(e) || vis(e.parentElement || e));
+              const buttons = [...document.querySelectorAll('button,input[type=submit],[role=button]')].filter(vis)
+                .filter(b => /^(submit|continue|next|proceed|confirm|weiter|continuer|continuar)$/i.test(String(b.innerText || b.value || '').trim()));
+              const text = String(document.body && document.body.innerText || '');
+              const says = /please review before continuing|review (?:and|&) (?:accept|confirm)|before you continue/i.test(text);
+              if (typing.length || buttons.length !== 1 || !(boxes.length || says)) return '';
+              buttons[0].setAttribute('data-eaa-consent-gate', '1');
+              return String(buttons[0].innerText || buttons[0].value || '').trim();
+            }""")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "account._pass_consent_interstitial")
+            return False
+        if not state:
+            return False
+        print(f"      -> hesap: onay ara sayfası geçiliyor ({state[:30]})")
+        try:
+            safe_click(self.page.locator('[data-eaa-consent-gate="1"]').first, timeout=5_000)
+            self.page.wait_for_timeout(2_500)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "account._pass_consent_interstitial.click")
+            return False
+        return True
 
     #: The sentence AROUND a control that says it registers: "Don't have an
     #: account? [Create one now.]" (Dayforce), "New here? [Start]", "Not
