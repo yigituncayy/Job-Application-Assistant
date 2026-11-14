@@ -658,6 +658,8 @@ class ATSAdapter(ABC):
             self.page,
             (
                 r"^accept all(?: cookies)?$", r"^allow all(?: cookies)?$", r"^accept(?: cookies)?$",
+                # CCM19 (EOS, softgarden): SAVE / DECLINE / ACCEPT EVERYTHING.
+                r"^accept everything$", r"^allow everything$", r"^alles akzeptieren$",
                 r"^allow(?: cookies)?$", r"^i accept$", r"^i agree$", r"^agree$", r"^got it$",
                 r"^alle akzeptieren$", r"^akzeptieren$", r"^zustimmen$",
                 r"^alle cookies (?:akzeptieren|zulassen|erlauben)$", r"^tout accepter$", r"^accepter$",
@@ -684,7 +686,7 @@ class ATSAdapter(ABC):
             self.page,
             (
                 # English / German / French / Italian / Spanish / Portuguese / Dutch / Polish
-                r"^reject all$", r"^only necessary$", r"^essential only$",
+                r"^reject all$", r"^only necessary$", r"^essential only$", r"^decline(?: all)?$",
                 r"^reject optional$", r"^refuse all$", r"^alle ablehnen$",
                 r"^tout refuser$", r"^rifiuta(?: tutto)?$", r"^rechazar todo$",
                 r"^cookies ablehnen, die nicht notwendig sind$", r"^nur notwendige cookies(?: verwenden)?$",
@@ -985,6 +987,7 @@ class ATSAdapter(ABC):
             before_field_count=before.field_count if before else 0,
             after_field_count=after_fields,
             submitted=submitted,
+            before_text=str(getattr(before, "text", "") or "") if before else "",
         )
         # ATS-specific success patterns remain useful, but are now only one
         # signal inside a broader multilingual detector.
@@ -1665,6 +1668,7 @@ class ATSAdapter(ABC):
             field_count=field_count,
             unanswered_required=required,
             timestamp=time.monotonic(),
+            text=text,
         )
 
     @staticmethod

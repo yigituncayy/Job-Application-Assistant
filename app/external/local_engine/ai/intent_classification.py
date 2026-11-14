@@ -818,6 +818,14 @@ def _classify_intent(
     # Ashby search box went to a human (OpenAI).
     if re.match(r"^\W*where (?:are you|do you)\b[^?]{0,30}\b(?:located|based|live|living|reside|residing)\b", own):
         return "CURRENT_LOCATION"
+    # AN OFFICE-ATTENDANCE RULE ASKED AS "DOES THAT WORK FOR YOU?" IS WORK
+    # MODE. EOS: "We have a min. 60% office attendance rate per month. Does
+    # that work for you?" stopped at the long-label guard below, a model said
+    # No and it was sent (2026-11-14).
+    if re.search(r"\b(office attendance|attendance rate|office presence|in (?:the|our) office|days? (?:a|per) week (?:in|at) (?:the|our) office|on ?site|in person|hybrid)\b", own) and re.search(
+        r"\b(work for you|works for you|suit you|ok (?:for|with) you|okay (?:for|with) you|are you (?:ok|okay|fine|comfortable|willing|able)|can you|would you be|is (?:that|this) (?:ok|okay|possible|acceptable))\b", own
+    ):
+        return "WORK_MODE"
     if len(own) >= 24 and not label_is_chooser_furniture:
         if _is_read_acknowledgement(own):
             return "APPLICATION_PRIVACY_CONSENT"
@@ -1111,6 +1119,10 @@ def _classify_intent(
     if _contains_any(text, (
         "remote work", "work remotely", "hybrid work", "on-site", "on site", "onsite",
         "present on site", "be present on site", "work from office", "days per week in our office", "office days", "five days a week",
+        # EOS: "We have a min. 60% office attendance rate per month. Does that
+        # work for you?" fell to the model, which answered No (2026-11-14).
+        "office attendance", "attendance rate", "office presence", "in the office", "days in the office",
+        "office-based", "office based", "präsenzpflicht", "prasenzpflicht", "anwesenheit im büro", "anwesenheit im buro",
     )):
         return "WORK_MODE"
 

@@ -519,8 +519,10 @@ class SubmissionSuccessDetector:
         after_field_count: int | None = None,
         submitted: bool = False,
         page_closed: bool = False,
+        before_text: str = "",
     ) -> SuccessEvidence:
         normalized = normalize_text(text)
+        before_normalized = normalize_text(before_text) if before_text else ""
         ntitle = normalize_text(title)
         nurl = str(url or "").casefold()
         score = 0
@@ -536,6 +538,18 @@ class SubmissionSuccessDetector:
                 if not cls.CONDITIONAL_PREFIX_RE.search(normalized[: match.start()]):
                     strong_hits = ["ats_reports_existing_application"]
                     break
+        # THE THANK-YOU THAT WAS ALREADY THERE PROVES NOTHING. softgarden (EOS)
+        # renders "Thank you, we have successfully received your application!"
+        # in its template; Submit behind an unsolved FriendlyCaptcha was
+        # called confirmed with the form still on screen (2026-11-14).
+        if strong_hits and before_normalized and after_field_count not in (None, 0) and all(
+            (hit in before_normalized) if hit in normalized and hit not in {
+                "thanks_for_submitting_application", "application_reported_submitted", "ats_reports_existing_application"}
+            else bool(cls.STRONG_RE.search(before_normalized) or cls._reports_submitted(before_normalized))
+            for hit in strong_hits
+        ):
+            strong_hits = []
+            reasons.append("confirmation_text_present_before_submit")
         if strong_hits:
             score += 100
             reasons.append("strong_confirmation_text")
@@ -622,6 +636,7 @@ class SubmissionSuccessDetector:
         before_field_count: int = 0,
         after_field_count: int | None = None,
         submitted: bool = False,
+        before_text: str = "",
     ) -> SuccessEvidence:
         if page.is_closed():
             return cls.assess_text(
@@ -665,4 +680,5 @@ class SubmissionSuccessDetector:
             after_field_count=after_field_count,
             submitted=submitted,
             page_closed=False,
+            before_text=before_text,
         )
