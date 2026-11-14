@@ -400,6 +400,21 @@ class ExternalDatabase:
         self.conn.execute("UPDATE external_jobs SET retry_after=? WHERE linkedin_job_id=?", (until, linkedin_job_id))
         self.conn.commit()
 
+    def maintenance_rest(self, linkedin_job_id: str, note: str, *, hours: float = 3) -> None:
+        """The site was down, not the form: rest a few hours, spend no try.
+
+        Workday's weekend window sent 16 jobs to its maintenance page after
+        the Apply click (2026-11-14); seven were recorded as failures and one
+        Fidelity job was abandoned for good."""
+        self.set_status(linkedin_job_id, "LOCAL_SKIPPED", note)
+        self.conn.execute(
+            "UPDATE external_jobs SET status='LOCAL_SKIPPED', last_error=?,"
+            " attempt_count=MAX(0, COALESCE(attempt_count,0)-1) WHERE linkedin_job_id=?",
+            (note, linkedin_job_id),
+        )
+        self.conn.commit()
+        self.rest_for(linkedin_job_id, hours=hours)
+
     # A FAILURE THE ENGINE CAN OUTGROW IS TRIED AGAIN (2026-10-25). Of 2295
     # jobs since 10-16 only 143 ever ran twice: a job failed once on a bug
     # fixed the next day stayed failed for good. A retry is owed when the

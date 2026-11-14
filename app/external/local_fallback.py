@@ -75,6 +75,7 @@ Kind regards,
 
 
 
+_MAINTENANCE_URL = re.compile(r"maintenance[-_]?page|/maintenance(?:[/?#]|$)", re.I)
 _PERMANENT_SITE_ERROR_RX = re.compile(r"net::ERR_(?:CERT_[A-Z_]+|SSL_[A-Z_]+|BAD_SSL_CLIENT_AUTH_CERT)")
 
 
@@ -1950,6 +1951,13 @@ class LocalFallbackProcessor:
                 page_url = str(getattr(self._current_page, "url", "") or "")
             except Exception:  # noqa: BLE001
                 page_url = ""
+            # The Apply click can land on the maintenance page too (Workday
+            # weekend window): the site was down, the job is not a failure.
+            if status != "LOCAL_SUBMITTED" and _MAINTENANCE_URL.search(page_url):
+                message = f"site bakımda, 3 saat sonra tekrar: {page_url[:120]}"
+                self.tracking_db.maintenance_rest(job_id, message, hours=3)
+                status = "LOCAL_SKIPPED"
+                obs.event("job.site_maintenance", url=page_url[:200])
             guard.job_finished(status, message, debug_path=self._last_capture_path, page_url=page_url)
             if self._nobody_watching():
                 self._unattended_session_check()
@@ -2994,10 +3002,9 @@ class LocalFallbackProcessor:
             # weekend window sends every tenant to
             # community.workday.com/maintenance-page; four jobs were recorded
             # NO_APPLY_BUTTON and rested for 7 days (2026-10-17). A few hours.
-            if re.search(r"maintenance[-_]?page|/maintenance(?:[/?#]|$)", str(page.url or ""), re.I):
+            if _MAINTENANCE_URL.search(str(page.url or "")):
                 note = f"site bakımda, 3 saat sonra tekrar: {str(page.url)[:120]}"
-                self.tracking_db.set_status(str(job_id), "LOCAL_SKIPPED", note)
-                self.tracking_db.rest_for(str(job_id), hours=3)
+                self.tracking_db.maintenance_rest(str(job_id), note, hours=3)
                 memory_db.set_job_status(job_id, "LOCAL_SKIPPED", note)
                 print(f"[SKIP] {note}")
                 obs.event("job.site_maintenance", url=str(page.url)[:200])
