@@ -122,6 +122,12 @@ class FieldStateMixin(FormEngineConstants):
                 return False
             if semantically_equivalent(current, expected):
                 return True
+            # "He/him/his" is the row for "He/Him" (Malwarebytes, Rippling).
+            if "/" in current and "/" in expected:
+                want_parts = {normalize_text(x) for x in expected.split("/") if x.strip()}
+                have_parts = {normalize_text(x) for x in current.split("/") if x.strip()}
+                if want_parts and want_parts <= have_parts:
+                    return True
             if field.options:
                 have = find_option(current, field.options)
                 want = find_option(expected, field.options)

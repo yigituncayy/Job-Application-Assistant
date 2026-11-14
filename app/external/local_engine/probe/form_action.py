@@ -235,6 +235,11 @@ def refuse_reason(text: str, href: str = "", *, tag: str = "", role: str = "", s
         and not target.startswith(("#", "javascript:")) and not worded
     ):
         return "navigation_link"
+    # A FILE'S NAME OPENS THE FILE. Oracle lists the uploaded CV as a link
+    # "Candidate_CV.pdf"; pressed as Next it left for /downloader and the
+    # application was lost (2026-11-14).
+    if re.search(r"(?i)\.(?:pdf|docx?|odt|rtf|txt|jpe?g|png)\s*$", label):
+        return "file_link"
     if aw.is_session_exit(label):
         return "session_exit"
     if aw.is_resend_code(label):

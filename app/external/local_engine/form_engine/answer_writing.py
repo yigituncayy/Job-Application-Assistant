@@ -19,6 +19,30 @@ if TYPE_CHECKING:
     from .engine import FormEngine
 
 
+_OTHER_ROW_RX = re.compile(r"(?i)^\s*(?:other|others|andere|anders|autre|autres|otro|otra|altro|outro|diğer|diger)\b")
+_OWN_NAME_LIST_RX = re.compile(r"(?i)\b(school|university|universit\w*|institution|college|hochschule|employer|company|firma)\b")
+
+
+def _same_row_in_list_words(field, answer: str, left_on: str, off_list: bool) -> bool:
+    """The row the list kept says the answer in the list's own words.
+
+    Bending Spoons kept "On-site (Madrid)" for "Madrid (Spain)", Malwarebytes
+    "He/him/his" for "He/Him", Oracle "Other" for a school its 399 rows do not
+    carry (2026-11-14): each stopped the job as a wrong row.
+    """
+    from ..ai.semantic_base import is_bare_boolean
+
+    if is_bare_boolean(answer) or is_bare_boolean(left_on):
+        return False
+    have = set(normalize_text(left_on).replace("/", " ").split())
+    head = normalize_text(re.sub(r"\([^)]*\)", " ", answer)).replace("/", " ").split()
+    if head and all(word in have for word in head):
+        return True
+    if off_list and _OTHER_ROW_RX.match(left_on) and _OWN_NAME_LIST_RX.search(str(field.label or "")):
+        return True
+    return False
+
+
 def write_answer(engine: FormEngine, decision: AnswerDecision,
                  ignored_optional: set[str]) -> AnswerDecision | None:
     """Return the accepted answer/provenance, or None for a deferred optional field."""
@@ -86,6 +110,7 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                     and normalize_text(re.sub(r"\s*\([^)]*\)\s*$", "", str(answer))) != normalize_text(left_on)
                     # SuccessFactors shows its EMPTY list as "No Selection" (RINA).
                     and not re.search(r"(?i)^\s*(?:select|choose|please|seçiniz|--|no selection|none selected|keine auswahl|nessuna selezione|aucune s[ée]lection)", left_on)
+                    and not _same_row_in_list_words(field, str(answer), left_on, off_list)
                 ):
                     raise ManualCheckpoint(
                         f"Liste yazımı başarısız oldu ve başka bir satırda kaldı: {field.label[:80]} = {left_on[:80]} "
