@@ -581,6 +581,19 @@ _IMMEDIATE_ROWS = {
 }
 
 
+_CURRENCY_NAMES: dict[str, tuple[str, ...]] = {
+    "EUR": ("Euro", "Euros"), "USD": ("US Dollar", "U.S. Dollar", "United States Dollar", "US Dollars"),
+    "GBP": ("Pound Sterling", "British Pound", "UK Pound", "British Pound Sterling"),
+    "CHF": ("Swiss Franc",), "PLN": ("Zloty", "Polish Zloty", "Polish Złoty"),
+    "CZK": ("Czech Koruna",), "HUF": ("Forint", "Hungarian Forint"), "RON": ("Romanian Leu", "New Romanian Leu", "Leu"),
+    "BGN": ("Bulgarian Lev", "Lev"), "SEK": ("Swedish Krona",), "DKK": ("Danish Krone",), "NOK": ("Norwegian Krone",),
+    "CAD": ("Canadian Dollar",), "AUD": ("Australian Dollar",), "NZD": ("New Zealand Dollar",),
+    "TRY": ("Turkish Lira", "New Turkish Lira"), "INR": ("Indian Rupee",), "JPY": ("Yen", "Japanese Yen"),
+    "SGD": ("Singapore Dollar",), "AED": ("UAE Dirham", "United Arab Emirates Dirham"), "ILS": ("New Israeli Sheqel", "Israeli Shekel", "New Israeli Shekel"),
+    "RSD": ("Serbian Dinar",), "ISK": ("Iceland Krona", "Icelandic Krona"), "UAH": ("Hryvnia", "Ukrainian Hryvnia"),
+}
+
+
 def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> str | None:
     if not options:
         return answer
@@ -615,6 +628,17 @@ def find_option(answer: str, options: list[str], *, threshold: float = 0.72) -> 
 
 
     raw = str(answer or "")
+    # A CURRENCY CODE AGAINST A LIST OF CURRENCY NAMES. Lenovo (Workday)
+    # offers "Romanian Leu" etc.; "RON" matched nothing and the job stopped
+    # (2026-11-14). A row carrying the code itself still wins below.
+    code = raw.strip().upper()
+    if re.fullmatch(r"[A-Z]{3}", code) and code in _CURRENCY_NAMES and not any(
+        re.search(rf"\b{code}\b", str(o)) for o in options
+    ):
+        for name in _CURRENCY_NAMES[code]:
+            hit = next((o for o in options if normalize_text(str(o)) == normalize_text(name)), None)
+            if hit:
+                return hit
     # A NUMBER IS MATCHED WHOLE. Talent-C's (recruitcrm) postal-code search
     # listed "Singapore 340000" first and "Başıbüyük Mahallesi, 34000 Kadikoy,
     # Turkey" fourth; the prefix took Singapore. A digit answer must stand as

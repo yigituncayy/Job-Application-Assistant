@@ -245,6 +245,14 @@ def _held_languages_only(engine: FormEngine, field: DetectedField, answer: str) 
     languages are ticked, else "Other", else nothing.
     """
     options = [str(o) for o in (field.options or []) if str(o).strip()]
+    # A CURRENCY LIST IS NO LANGUAGE LIST. Lenovo's "Romanian Leu" was cut to
+    # nothing as the language Romanian; the page agent then picked
+    # "Australian Dollar" and the application went out with it (2026-11-14).
+    _money_row = re.compile(r"(?i)\b(dollar|euro|pound|franc|krona|krone|kroner|zloty|złoty|forint|koruna|leu|lev|lira|peso|rupee|yen|yuan|dinar|dirham|rand|real|ruble|rouble|shekel|sheqel|won|baht|ringgit|dram|manat|afghani)\b")
+    if re.search(r"(?i)\b(currency|währung|devise|moneda|valuta|para birimi)\b", str(field.label or "")) or (
+        options and sum(bool(_money_row.search(o)) for o in options) * 3 >= len(options)
+    ):
+        return None
     lang_rows = [o for o in options if any(re.search(rf"(?i)\b{n}\b", o) for n in _LANGUAGE_NAMES)]
     if len(lang_rows) < 3:
         return None
