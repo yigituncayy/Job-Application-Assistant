@@ -610,6 +610,9 @@ class FormEngineConstants:
         ("cover", (
             "cover letter", "coverletter", "cover-letter",
             "motivation letter", "motivationletter", "motivation statement",
+            # The Tech Collective: "Letter of motivation", input name="letter";
+            # the CV went into it (2026-11-14).
+            "letter of motivation", "motivational letter", "letter of interest", "letter of intent",
             "anschreiben", "motivationsschreiben", "bewerbungsschreiben", "sollicitatiebrief", "covering letter", "lettre de motivation",
             "lettera di presentazione", "carta de presentacion",
             "carta de motivacion", "motivatiebrief", "list motywacyjny",
