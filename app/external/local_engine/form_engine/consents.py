@@ -99,9 +99,9 @@ class ConsentMixin(FormEngineConstants):
                           .replace(/\s*\n\s*/g,''), 'i');
                       const legal=/(privacy|data processing|personal data|data protection|consent statement|privacy notice|datenschutz|personendaten|persoonsgegevens|privacidad|protection des donnees)/i;
                       const marketing=/(newsletter|marketing|campaigns?|promotional|advertis|job alert|product update|commercial communication)/i;
-                      const accept=/^(accept|accept all|accept and continue|agree|i agree|acknowledge|consent|continue|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren|kabul et|kabul ediyorum)(?:\s*(?:&|and)\s*continue)?$/i;
+                      const accept=/^(accept|accept all|accept and continue|agree|i agree|acknowledge|consent|continue|proceed|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren|kabul et|kabul ediyorum)(?:\s*(?:&|and)\s*continue)?$/i;
                       const reject=/^(decline|reject|disagree|print|cancel|close|back|weigern|ablehnen|reddet)$/i;
-                      const openerRx=/(read and accept|accept|acknowledge).{0,40}(privacy|data)|data privacy statement/i;
+                      const openerRx=/(read and accept|accept|acknowledge).{0,40}(privacy|data)|data privacy statement|provide consent to create|consent to create my (?:candidate )?profile/i;
 
                       const actionsIn=root=>[...root.querySelectorAll(
                         'button,[role="button"],input[type="button"],input[type="submit"]'

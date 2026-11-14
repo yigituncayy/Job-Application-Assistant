@@ -296,7 +296,11 @@ class PageAgentMixin:
             # THE SEND IS THE ENGINE'S. Poolar's "Upload + Send" and HPA's
             # "Senden" were pressed by the agent past every submit gate; the
             # agent answers done and the engine presses it after its checks.
-            if name == "click" and _SEND_RX.search(target.split(" (in:")[0]):
+            # A bare "Apply" under a filled form sends it (Allianz,
+            # SuccessFactors, 2026-11-14); on a posting it opens the form.
+            bare_apply = bool(re.fullmatch(r"\s*(?:apply|bewerben|postuler|candidatar|aplicar)\s*", target.split(" (in:")[0], re.I)) \
+                and bool(getattr(form, "_completed_operations", None))
+            if name == "click" and (bare_apply or _SEND_RX.search(target.split(" (in:")[0])):
                 history.append({"step": str(step), "did": f"click {target}"[:160],
                                 "result": "refused: submitting is done by the engine; answer done"})
                 previous = None
@@ -490,6 +494,18 @@ class PageAgentMixin:
             result.steps.append(did[:160])
             history.append({"step": str(step), "did": did[:160], "result": "?"})
             previous = observation
+            # A CONSENT LINK THE AGENT OPENED IS ACCEPTED BY THE ENGINE.
+            # Allianz (SuccessFactors) opens its required "Consent to create
+            # my candidate profile" dialog only once the form is complete; the
+            # agent opened it and clicked the link behind it seven times
+            # (2026-11-14). The engine's accepter presses its Proceed/Accept.
+            if name == "click" and re.search(r"(?i)consent|privacy|data protection|datenschutz", target):
+                try:
+                    page.wait_for_timeout(900)
+                    if form.accept_privacy_dialog():
+                        history[-1]["result"] = "privacy dialog accepted by the engine"
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "page_agent.privacy_dialog")
             # A CLICK THAT OPENS A TAB MOVED THE APPLICATION THERE. BNP's
             # "APPLY (OPENS IN A NEW TAB)" was pressed three times; each tab
             # was left behind, read as a page that did not change, and closed
