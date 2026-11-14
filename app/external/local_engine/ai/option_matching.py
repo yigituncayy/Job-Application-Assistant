@@ -711,6 +711,11 @@ def _is_job_location_preference(question: str) -> bool:
         return False
     if _contains_any(q, ("current", "currently", "reside", "residence", "citizen", "nationality")):
         return False
+    # A permit question naming the sites is not a site picker: Qonto's "Do
+    # you need a visa sponsorship to work in one of our locations?" was owed
+    # every row and blocked Submit (2026-11-14).
+    if _contains_any(q, ("visa", "sponsor", "sponsorship", "work permit", "permit", "authoriz", "authoris", "right to work")):
+        return False
     return _contains_any(q, (
         "locations", "preferred location", "location preference", "preferred office",
         "which location", "which office", "work location", "job location",

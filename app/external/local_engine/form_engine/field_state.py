@@ -113,6 +113,13 @@ class FieldStateMixin(FormEngineConstants):
                     any(FieldStateMixin._value_matches_expected(single, got, item) for got in have)
                     for item in wanted
                 )
+            # A TICK LIST IS THE SET IT SHOWS: extra ticked rows are not the
+            # answer (Qonto: five visa rows ticked read as "already correct").
+            if (
+                field.kind == "checkbox_group" and "||" in current and "||" not in expected
+                and any(normalize_text(str(o)) == normalize_text(expected) for o in (field.options or []))
+            ):
+                return False
             if semantically_equivalent(current, expected):
                 return True
             if field.options:

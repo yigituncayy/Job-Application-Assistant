@@ -558,8 +558,16 @@ class ChoiceWriterMixin(FormEngineConstants):
         # "Yes", nothing matched it, and the model ticked only the first.
         # Marketing opt-ins are never implied by it.
         yes_no_rows = {"yes", "no", "evet", "hayir", "ja", "nein", "oui", "non", "si", "true", "false"}
+        # An OPTION that opens with Yes is one answer, not a bare Yes: Qonto's
+        # "Yes - I need a visa and I would like to relocate" ticked all five
+        # visa rows, "No - I already have a European nationality" among them
+        # (2026-11-14).
+        is_an_option = any(
+            normalize_text(str(o)) == normalize_text(requested[0]) for o in (field.options or [])
+        ) if requested else False
         if (
             len(requested) == 1
+            and not is_an_option
             and checkbox_intent(requested[0]) is True
             and len(field.options or []) >= 2
             and not any(normalize_text(str(o)) in yes_no_rows for o in field.options)
