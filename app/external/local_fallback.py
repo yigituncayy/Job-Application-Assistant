@@ -1979,6 +1979,11 @@ class LocalFallbackProcessor:
         # (a Google Forms application must not inherit it).
         if base == "google.com":
             return "google.com/about/careers" if "/about/careers" in split.path else host
+        # A shared ATS host is many employers: the cap is the tenant's
+        # (jobs.ashbyhq.com/elevenlabs), never every Ashby job.
+        if base in {"ashbyhq.com", "lever.co", "greenhouse.io", "workable.com", "smartrecruiters.com", "personio.de", "recruitee.com", "teamtailor.com"}:
+            first = next((seg for seg in split.path.split("/") if seg), "")
+            return f"{host}/{first.casefold()}" if first and host.startswith(("jobs.", "boards.", "apply.", "job-boards.")) else host
         return base
 
     # SITES THAT RATION APPLICATIONS (user, 2026-10-26): Google Careers takes
@@ -2029,7 +2034,10 @@ class LocalFallbackProcessor:
         r"reached the (?:maximum number|limit) of (?:\d+ )?(?:job )?applications"
         r"|hit the limit of \d+ (?:job )?applications"
         r"|you can'?t submit an application at this time"
-        r"|maximum number of (?:active )?applications",
+        r"|maximum number of (?:active )?applications"
+        r"|reached the application limit"
+        r"|limiting applications"
+        r"|applied for a position in this \w+ within the last \d+ days",
         re.I,
     )
 
@@ -3534,17 +3542,17 @@ class LocalFallbackProcessor:
                     # applications ... limit of 10" (summary?result=
                     # application_limit_reach). UNCONFIRMED is terminal; this
                     # job is owed another try once a slot frees up.
-                    try:
-                        capped = bool(re.search(r"[?&]result=application_limit", str(page.url or ""), re.I)) or bool(
-                            page.evaluate(r"""() => /reached the maximum number of (?:job )?applications|hit the limit of \d+ (?:job )?applications/i
-                              .test((document.body && document.body.innerText || '').slice(0, 6000))"""))
-                    except Exception:  # noqa: BLE001
-                        capped = False
-                    if capped:
-                        self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", "site: başvuru sınırı (maximum number of job applications)")
-                        self.tracking_db.rest_for(job_id, hours=48)
-                        self._note_site_cap(str(page.url or ""))
-                        print("      ! Site aktif başvuru sınırında; gönderilmedi, ilan 48 saat sonra yeniden denenecek.")
+                    # Ashby says it in a sentence: ICEYE "You have reached the
+                    # application limit for this period", ElevenLabs "you have
+                    # applied ... within the last 90 days" (2026-11-14).
+                    cap_line, cap_hours = self._landing_reports_application_cap(page)
+                    if re.search(r"[?&]result=application_limit", str(page.url or ""), re.I) and not cap_line:
+                        cap_line, cap_hours = "result=application_limit", self._SITE_CAP_HOURS
+                    if cap_line:
+                        self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"site: başvuru sınırı: {cap_line}")
+                        self.tracking_db.rest_for(job_id, hours=cap_hours)
+                        self._note_site_cap(str(page.url or ""), cap_hours)
+                        print(f"      ! Site başvuru sınırında ({cap_line[:90]}); gönderilmedi, site {int(cap_hours)} saat atlanacak.")
                         return False
                     self.tracking_db.set_status(job_id, "LOCAL_UNCONFIRMED", result.message)
                     # Second route to the same unresolved outcome, and it needs
