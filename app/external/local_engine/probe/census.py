@@ -56,7 +56,21 @@ _CENSUS_JS = (
       // chatbot) are not an application: counted, ABB's advert read as an
       // open form and its "Apply now" was never pressed.
       const widgetRx = /save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert|chatbot|talent[-_ ]?community/i;
-      const widget = el => widgetRx.test([el.id, el.name, el.getAttribute && el.getAttribute('aria-label'), el.getAttribute && el.getAttribute('placeholder')].join(' '));
+      // Arm: a "Get Job Alerts ... be notified as soon as new jobs" block and
+      // its "AI-Powered Search" box read as an open form; Apply was never
+      // pressed (2026-11-15). The block is named by its own heading.
+      const alertBlockRx = /^\s*get job alerts\b|\bbe notified (?:as soon as|when) new jobs\b|\bjoin (?:our )?talent (?:community|network)\b|\bcreate (?:your|a) job alert\b/i;
+      const inAlertBlock = el => {
+        for (let up = el.parentElement, d = 0; up && d < 9; d += 1, up = up.parentElement) {
+          const head = String(up.innerText || '').slice(0, 260);
+          if (alertBlockRx.test(head)) return true;
+          if (head.length >= 260 && d > 5) break;
+        }
+        return false;
+      };
+      const widget = el => widgetRx.test([el.id, el.name, el.getAttribute && el.getAttribute('aria-label'), el.getAttribute && el.getAttribute('placeholder')].join(' '))
+        || /^search[-_ ]?query$|^(?:rai-)?chatbot[-_ ]?search$/i.test(String(el.id || ''))
+        || inAlertBlock(el);
       const controls = E.deepQueryAll(SELECTOR).filter(el =>
         (E.live(el, 0, 0, S) || (S && E.fileControl(el, S))) && !widget(el));
       const typeOf = el => String(el.type || '').toLowerCase();
