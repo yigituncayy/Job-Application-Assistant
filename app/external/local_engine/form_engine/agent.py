@@ -893,9 +893,18 @@ class FieldAgentMixin(FormEngineConstants):
             and len(normalize_text(str(item.label or "")).strip(" *")) >= 4
             and normalize_text(str(item.label or "")).strip(" *") in child
         ]
-        if named:
-            before = [item for item in named if fields.index(item) < idx]
-            parent = (before or named)[-1 if before else 0]
+        # Only a list ABOVE the child: Camunda's "... work and live in that
+        # Country" bound itself to the address "Country" further down, never
+        # answered, and the required status list stopped the job (2026-11-14).
+        # A list below counts only when its name is more than one word
+        # ("School/Institution Name"), not a bare "Country".
+        before = [item for item in named if fields.index(item) < idx]
+        after = [item for item in named if fields.index(item) > idx
+                 and len(normalize_text(str(item.label or "")).strip(" *").split()) >= 2]
+        if before:
+            parent = before[-1]
+        elif after:
+            parent = after[0]
         for item in ([] if parent is not None else reversed(fields[:idx])):
             if item.kind in structured:
                 parent = item
