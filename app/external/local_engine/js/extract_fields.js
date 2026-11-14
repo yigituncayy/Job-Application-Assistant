@@ -405,6 +405,8 @@
                   // Each attribute alone: id "..._email" + name "job_application[...]" joined read
                   // "email job" and PFISTERER's (MHM) e-mail box vanished as a share-job widget.
                   const own = [node.id, node.name, node.getAttribute?.('aria-label'), node.getAttribute?.('placeholder')].filter(Boolean);
+                  // The site's own job search ("AI-Powered Search", textarea#search-query).
+                  if (/^search[-_ ]?query$|^(?:rai-)?chatbot[-_ ]?search$/i.test(String(node.id || ''))) return true;
                   if (own.some(said => /save[-_ ]?job|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job|refer[-_ ]?a[-_ ]?friend|chatbot|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|chat[-_ ]?(?:input|box|message)|talent[-_ ]?community|job[-_ ]?alert/i.test(said))) return true;
                   let near = node.parentElement;
                   for (let d = 0; near && d < 4; d += 1, near = near.parentElement) {
@@ -419,7 +421,10 @@
                   for (let up = node.parentElement, d = 0; up && d < 9; d += 1, up = up.parentElement) {
                     if (applicationRoot && up.contains(applicationRoot)) break;
                     const head = String(up.innerText || '').slice(0, 260);
-                    if (/\bjoin (?:our )?talent (?:community|network)\b|\bcreate (?:your|a) job alert\b|\bsign up today to stay up to date\b/i.test(head)) return true;
+                    // Arm (careers.arm.com): "Get Job Alerts ... Register to be
+                    // notified as soon as new jobs become available" was filled as
+                    // the application; Apply was never pressed (2026-11-15).
+                    if (/\bjoin (?:our )?talent (?:community|network)\b|\bcreate (?:your|a) job alert\b|\bsign up today to stay up to date\b|^\s*get job alerts\b|\bbe notified (?:as soon as|when) new jobs\b/i.test(head)) return true;
                   }
                 }
                 // A LIST'S OWN FILTER BOX IS NOT A QUESTION. talentglade's dial

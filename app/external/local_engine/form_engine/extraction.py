@@ -110,7 +110,10 @@ class FieldExtractionMixin(FormEngineConstants):
     #: job alert, chatbot): never part of an application.
     _JOB_PAGE_WIDGET_RX = re.compile(
         r"save[-_ ]?job|saved job|to job cart|job[-_ ]?cart|email[-_ ]?(?:this[-_ ]?)?job|share[-_ ]?(?:this[-_ ]?)?job"
-        r"|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert|chatbot|talent[-_ ]?community",
+        r"|notif(?:y|ied)[-_ ]?(?:me[-_ ]?)?email|job[-_ ]?alert|chatbot|talent[-_ ]?community"
+        # Arm's shadow-DOM "AI-Powered Search" (textarea#search-query) made the
+        # job page read as an open form; Apply was never looked for (2026-11-15).
+        r"|^search[-_ ]?query$|ai[-_ ]?powered search",
         re.I,
     )
 
