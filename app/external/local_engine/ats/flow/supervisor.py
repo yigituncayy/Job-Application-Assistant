@@ -237,15 +237,39 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         title = str(getattr(getattr(adapter, "job", None), "title", "") or "").strip()
         if has_search and title:
             adapter._sf_search_tried = True
+            missing = False
             try:
                 keyword.fill(title)
                 keyword.press("Enter")
                 adapter.page.wait_for_timeout(4500)
                 wanted = re.compile(rf"^\s*{re.escape(title)}\s*$", re.I)
-                hit = adapter.page.locator("a").filter(has_text=wanted).first
+                loose = re.compile(re.escape(re.sub(r"\s*\((?:m|f|w|d|x)(?:/[mfwdx])+\)\s*$", "", title, flags=re.I)), re.I)
+
+                def _hit():
+                    found = adapter.page.locator("a").filter(has_text=wanted).first
+                    return found if found.count() else adapter.page.locator("a").filter(has_text=loose).first
+
+                hit = _hit()
+                # Enter does not search on every tenant (EY: the count stayed
+                # at 417); the page's own "Search Jobs" button does.
                 if hit.count() == 0:
-                    loose = re.compile(re.escape(re.sub(r"\s*\((?:m|f|w|d|x)(?:/[mfwdx])+\)\s*$", "", title, flags=re.I)), re.I)
-                    hit = adapter.page.locator("a").filter(has_text=loose).first
+                    button = adapter.page.get_by_role("button", name=re.compile(r"^\s*search jobs\s*$", re.I)).first
+                    if button.count() and button.is_visible():
+                        # A missing result is the verdict even if the read
+                        # below fails: the click may navigate away.
+                        missing = True
+                        button.click()
+                        adapter.page.wait_for_timeout(5000)
+                        try:
+                            adapter.page.wait_for_load_state("domcontentloaded", timeout=10000)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        # EY's button leaves for its public site (careers.ey.com),
+                        # whose search does not know the LinkedIn title either.
+                        if not re.search(r"(?i)successfactors\.|sapsf\.", str(adapter.page.url or "")):
+                            raise LookupError("search left the SuccessFactors site")
+                        hit = _hit()
+                missing = hit.count() == 0
                 if hit.count():
                     print(f"      [SF-SEARCH] arama sayfası; ilan arandı ve açılıyor: {title[:60]}")
                     obs.event("successfactors.search_open", title=title[:120])
@@ -256,6 +280,16 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                     print(f"      [SF-SEARCH] arama sayfasında '{title[:60]}' bulunamadı")
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "sf_search_open")
+            # THE POSTING IS NOT ON THE SITE: nothing to apply to. EY's Polish
+            # LinkedIn ads link to the bare search; the titles exist nowhere
+            # on EY's site and the engine filled the search form as an
+            # application, six jobs in one run (2026-11-14).
+            if missing:
+                from ...exceptions import ManualCheckpoint
+                raise ManualCheckpoint(
+                    f"ilan sitede bulunamadı (SuccessFactors araması: {title[:80]})",
+                    code="posting_not_found", recoverable=False,
+                )
     # AN EMBEDDED ASHBY BOARD NAMES THE POSTING IN ITS URL. YGO's
     # "careers?ashby_jid=<uuid>" showed only the open-positions list and the
     # job stopped as action_not_found (2026-11-12). Ashby's own page for that
