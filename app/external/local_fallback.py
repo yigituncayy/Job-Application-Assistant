@@ -76,6 +76,27 @@ Kind regards,
 
 
 _MAINTENANCE_URL = re.compile(r"maintenance[-_]?page|/maintenance(?:[/?#]|$)", re.I)
+#: The page's own line that the site is down (Cezanne/occupop: "Offline for
+#: maintenance ... Please check back with us in an hour", 2026-11-14).
+_MAINTENANCE_LINE = re.compile(
+    r"^\s*(?:(?:we are |we're |site is |currently )?(?:offline|down) for (?:scheduled )?maintenance"
+    r"|(?:scheduled|planned) maintenance in progress"
+    r"|.{0,40}\bis currently undergoing (?:some )?(?:essential|scheduled|planned) (?:updates|maintenance)"
+    r"|(?:wir f[uü]hren|aufgrund von) wartungsarbeiten.{0,60}"
+    r"|en (?:cours de )?maintenance)\b.{0,80}$",
+    re.I,
+)
+
+
+def _page_in_maintenance(page) -> bool:
+    """The page is a maintenance notice: by its address or its own sentence."""
+    try:
+        if _MAINTENANCE_URL.search(str(getattr(page, "url", "") or "")):
+            return True
+        text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)") or "")
+    except Exception:  # noqa: BLE001
+        return False
+    return any(_MAINTENANCE_LINE.search(line) for line in text.splitlines()[:40] if line.strip())
 _PERMANENT_SITE_ERROR_RX = re.compile(r"net::ERR_(?:CERT_[A-Z_]+|SSL_[A-Z_]+|BAD_SSL_CLIENT_AUTH_CERT)")
 
 
@@ -1957,7 +1978,10 @@ class LocalFallbackProcessor:
                 page_url = ""
             # The Apply click can land on the maintenance page too (Workday
             # weekend window): the site was down, the job is not a failure.
-            if status != "LOCAL_SUBMITTED" and _MAINTENANCE_URL.search(page_url):
+            if status != "LOCAL_SUBMITTED" and (
+                _MAINTENANCE_URL.search(page_url)
+                or (status not in {"CAPTCHA_PENDING", "LOCAL_UNCONFIRMED"} and _page_in_maintenance(self._current_page))
+            ):
                 message = f"site bakımda, 3 saat sonra tekrar: {page_url[:120]}"
                 self.tracking_db.maintenance_rest(job_id, message, hours=3)
                 status = "LOCAL_SKIPPED"
@@ -3014,7 +3038,7 @@ class LocalFallbackProcessor:
             # weekend window sends every tenant to
             # community.workday.com/maintenance-page; four jobs were recorded
             # NO_APPLY_BUTTON and rested for 7 days (2026-10-17). A few hours.
-            if _MAINTENANCE_URL.search(str(page.url or "")):
+            if _page_in_maintenance(page):
                 note = f"site bakımda, 3 saat sonra tekrar: {str(page.url)[:120]}"
                 self.tracking_db.maintenance_rest(str(job_id), note, hours=3)
                 memory_db.set_job_status(job_id, "LOCAL_SKIPPED", note)
