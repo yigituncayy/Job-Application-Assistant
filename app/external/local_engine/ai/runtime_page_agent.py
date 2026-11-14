@@ -296,6 +296,56 @@ class PageAgentMixin:
                 raw["milliseconds"] = 1500
             did = f"{name} {target}".strip() + (f" = {raw.get('value') or raw.get('option_text')}" if raw.get("value") or raw.get("option_text") else "")
             lie = ""  # Cpl: a fill with no detected field read it unset (UnboundLocalError)
+            # A CLICK ON AN OPTION IS AN ANSWER TOO. Camunda: the agent clicked
+            # "Yes" under "Are you legally eligible to work in the country...",
+            # then "I am a citizen / permanent resident" (2026-11-14) -- the
+            # gate below read only fill/select_option.
+            if name == "click" and ref is not None:
+                try:
+                    from ..form_engine.answer_selection import _false_legal_claim
+                    from .semantic_base import normalize_text
+
+                    question = normalize_text(target.split(" (in: ", 1)[1].rstrip(")")) if " (in: " in target else ""
+                    option = normalize_text(str(ref.label or "").strip().rstrip("…."))[:60]
+                    for detected in form.extract_fields():
+                        label = normalize_text(str(detected.label or ""))
+                        if not label or not option or (question and not (
+                            question.startswith(label[:70]) or label.startswith(question[:70])
+                        )):
+                            continue
+                        full = next((str(o) for o in (detected.options or [])
+                                     if normalize_text(str(o)).startswith(option)), "")
+                        if not full:
+                            continue
+                        lie = _false_legal_claim(form, detected, full) or ""
+                        # THE ENGINE'S LEGAL ANSWER IS NOT THE AGENT'S TO FLIP.
+                        # Camunda's "legally eligible ... the country where
+                        # you're planning to work from" names no country, so
+                        # Yes is not provably false -- the agent still turned
+                        # the policy's No into Yes to unlock a follow-up.
+                        if not lie:
+                            from .legal_claim import read_legal_claim
+
+                            given = getattr(form, "_completed_operations", {}).get(form._operation_key(detected))
+                            if (
+                                given and normalize_text(str(given)) != normalize_text(full)
+                                and (
+                                    read_legal_claim(str(detected.label or ""), str(detected.context_text or "")) is not None
+                                    or re.search(r"(?i)\b(eligib\w*|authori[sz]\w*|permit|visa|sponsor\w*|citizen\w*|right to work|legally)\b",
+                                                 str(detected.label or ""))
+                                )
+                            ):
+                                lie = f"the engine answered this legal question {str(given)[:40]!r}"
+                        break
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "page_agent.click_legal_gate")
+                    lie = ""
+                if lie:
+                    history.append({"step": str(step), "did": f"click {target}"[:160],
+                                    "result": f"refused: false legal claim ({str(lie)[:80]}); leave it as the engine answered"})
+                    obs.event("ai.page_agent_lie_refused", target=target[:120], reason=str(lie)[:160])
+                    previous = None
+                    continue
             # THE AGENT TELLS NO LIE THE ENGINE WOULD NOT. Marriott (Oracle):
             # "Fix work authorization to Yes for applicant's country" -- the
             # agent turned the engine's No into a right-to-work claim

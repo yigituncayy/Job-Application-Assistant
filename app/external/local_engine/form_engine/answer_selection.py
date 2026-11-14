@@ -23,7 +23,7 @@ from ..ai.intent_classification import _is_read_acknowledgement
 from ..exceptions import LocationBlocked, ManualCheckpoint
 from ..manual_security import is_one_time_code_field
 from ..models import DetectedField
-from ..utils import canonical_gender, checkbox_intent, find_option, normalize_text, stable_hash
+from ..utils import bool_value, canonical_gender, checkbox_intent, find_option, normalize_text, stable_hash
 from .constants import FormEngineConstants
 
 if TYPE_CHECKING:
@@ -493,6 +493,15 @@ def _truthful_replacement(engine: FormEngine, field: DetectedField) -> str:
                 and not is_affirmative_answer(str(option))
                 and not _false_legal_claim(engine, field, str(option))):
             return str(option)
+    # A STATUS LIST'S TRUE ROW IS THE ONE THAT NEEDS THE PERMIT. Camunda's
+    # "select the status that allows you to work and live in that Country"
+    # offers citizen / work visa / "I require sponsorship"; the citizen row
+    # was refused and nothing replaced it (2026-11-14).
+    status_rows = [str(o) for o in (field.options or [])]
+    if len(status_rows) >= 2 and not any(bool_value(r) is not None for r in status_rows):
+        for row in status_rows:
+            if answer_states_permit_need(row) and not _false_legal_claim(engine, field, row):
+                return row
     # THE QUESTION'S OWN TRUTH IS NO: its "No, ..." row says it. team.blue's
     # "legal right to work ... without requiring employer visa sponsorship?"
     # offered "No, I would require visa sponsorship"; that row reads as the

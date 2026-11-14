@@ -386,6 +386,15 @@ class FormFillMixin(FormEngineConstants):
             ]
 
             dep_state, dep_parent = self._agent_dependency_state(fields, field)
+            # A REQUIRED LIST THE SITE STILL SHOWS IS ANSWERED whatever its
+            # condition: Camunda keeps "If you are eligible, please select the
+            # status..." required under an eligibility No and refuses Submit
+            # without it; "I require sponsorship" is a true row (2026-11-14).
+            if (
+                dep_state == "inactive" and field.required
+                and field.kind in {"radio", "select", "combobox", "checkbox_group"} and field.options
+            ):
+                dep_state = "active"
             # A STARRED FOLLOW-UP WHOSE CONDITION IS OFF STILL WANTS TEXT.
             # Shopware's required "Wenn Ja:" under a permit question answered
             # "Nein" held the final gate empty; the site refuses it empty too.
@@ -423,6 +432,21 @@ class FormFillMixin(FormEngineConstants):
                     f"{field.label[:100]}"
                 )
                 continue
+            # A REQUIRED LIST UNDER AN ANSWERED PARENT IS STILL A QUESTION.
+            # Camunda's required "If you are eligible, please select the status
+            # ..." sits under an eligibility No; its own rows hold the true
+            # answer ("I require sponsorship"), and the last legal gate keeps
+            # the untrue ones out (2026-11-14).
+            if (
+                dep_state == "unknown" and dep_parent is not None and field.required
+                and field.kind in {"radio", "select", "combobox", "checkbox_group"} and field.options
+                and (
+                    str(getattr(dep_parent, "value", "") or "").strip()
+                    # The observation is older than the parent's write.
+                    or self._operation_key(dep_parent) in getattr(self, "_completed_operations", {})
+                )
+            ):
+                dep_state = "active"
             if dep_state == "unknown" and dep_parent is not None and field.required:
                 # A required conditional child without a resolved parent is not
                 # safe to guess. Normally the parent appears earlier and will be
