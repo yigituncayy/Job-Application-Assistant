@@ -4215,8 +4215,10 @@ class LocalFallbackProcessor:
                                     obs.swallowed(_obs_exc, f"captcha_leave_open.{probe_name}")
                             from .local_engine.form_engine.answer_selection import _AI_ATTESTATION_RX
                             # The AI attestation is the person's tick, not a gap.
+                            # The CAPTCHA itself is the person's step, not a gap.
                             return list(dict.fromkeys(
-                                g for g in gaps if g.strip() and not _AI_ATTESTATION_RX.search(g)))
+                                g for g in gaps if g.strip() and not _AI_ATTESTATION_RX.search(g)
+                                and not re.fullmatch(r"(?i)\s*(?:re)?captcha\s*", g)))
 
                         missing = leave_gaps()
                         if missing:

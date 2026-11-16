@@ -390,6 +390,10 @@
               if (applicationRoot) applicationRoot.setAttribute('data-eaa-application-root', '1');
               const excludedRegion = node => {
                 if (!node) return true;
+                // A CAPTCHA'S TEXT BOX IS NOT A QUESTION. Keka's image captcha
+                // (input#captcha, placeholder "Captcha") took the consent label
+                // beside it and was reported as an unanswered consent (2026-11-17).
+                if (/captcha/i.test([node.id, node.name, node.getAttribute?.('placeholder'), node.getAttribute?.('aria-label')].filter(Boolean).join(' '))) return true;
                 // AN OPEN PICKER'S ROWS ARE NOT QUESTIONS. Workday's
                 // Nationality prompt draws its rows as checkboxes while open;
                 // read mid-pick they became two "Please specify your Gender"
