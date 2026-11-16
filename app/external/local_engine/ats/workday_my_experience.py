@@ -131,9 +131,12 @@ SECTION_TITLES = {
         "istruzione", "formazione", "educación", "formación", "educação", "formação",
         "wykształcenie", "eğitim",
     ),
+    # "Language", "Language Skills", "Language Proficiency" (singular
+    # headings): matched only as "languages", those tenants got no language
+    # row at all (Motorola, Smith+Nephew, 2026-11-16 -- "0 dil").
     "languages": (
-        "languages", "sprachen", "sprachkenntnisse", "langues", "talen", "lingue",
-        "idiomas", "języki", "diller",
+        "language", "languages", "sprache", "sprachen", "sprachkenntnisse", "langue", "langues", "taal", "talen",
+        "lingua", "lingue", "idioma", "idiomas", "język", "języki", "dil", "diller", "jazyk", "nyelv", "limb",
     ),
 }
 
@@ -961,6 +964,15 @@ def fill_languages(page: Page, languages: list[tuple[str, str, bool]]) -> int:
     if not languages:
         return 0
     rows = _ensure_rows(page, "language", "languages", len(languages))
+    if not rows:
+        try:
+            headings = page.evaluate(
+                "() => [...document.querySelectorAll('h2,h3,h4,h5,[role=group][aria-labelledby]')]"
+                ".map(e => (e.innerText || e.getAttribute('aria-labelledby') || '').trim().slice(0, 40)).filter(Boolean).slice(0, 20)")
+        except Exception:  # noqa: BLE001
+            headings = []
+        print(f"      [WORKDAY] dil bölümü bulunamadı; sayfa başlıkları: {headings}")
+        obs.event("workday.languages_section_missing", headings=headings)
     # A ROW ALREADY HOLDING ONE OF THE APPLICANT'S LANGUAGES KEEPS IT. Writing
     # record N into row N over a draft in another order passes through a
     # moment where two rows say the same language; Workday flags both as
