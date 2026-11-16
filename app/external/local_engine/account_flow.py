@@ -2909,11 +2909,21 @@ class AccountFlowManager:
             label = " ".join(str(control.inner_text(timeout=1_000) or "").split())
         except Exception:  # noqa: BLE001
             hidden, label = False, ""
-        if hidden and label:
-            overlay = self.page.locator(
-                f'[data-automation-id="click_filter"][aria-label="{label}"]'
+        if hidden:
+            # The overlay is the button's own sibling, and its label need not
+            # match: Dedalus' "Sign In" sits under aria-label="Submit"; looked
+            # up by label, the click timed out and the stored password read as
+            # refused (2026-11-16).
+            sibling = control.locator(
+                'xpath=preceding-sibling::*[@data-automation-id="click_filter"]'
+                ' | following-sibling::*[@data-automation-id="click_filter"]'
             ).first
+            overlay = sibling
             try:
+                if not sibling.count() and label:
+                    overlay = self.page.locator(
+                        f'[data-automation-id="click_filter"][aria-label="{label}"]'
+                    ).first
                 if overlay.count() and overlay.is_visible():
                     overlay.click(timeout=5_000)
                     return
@@ -3098,7 +3108,10 @@ class AccountFlowManager:
 
         before_url = str(self.page.url or "")
         if login is not None:
-            safe_click(login, timeout=5_000)
+            # Workday's "Sign In" is an aria-hidden button under a click_filter
+            # overlay: the plain click timed out, the password was never sent,
+            # and the run read it as refused (Dedalus, 2026-11-16).
+            self._press_workday_aware(login)
         else:
             password_box.press("Enter", timeout=3_000)
         # A login is a server round trip: SuccessFactors took ~2 s, and the
