@@ -3690,7 +3690,11 @@
                   input_type: clean(node.getAttribute?.('type') || ''),
                   // The box's own format example ("MM/YYYY"): the only place a
                   // Paylocity history date says which shape it takes.
-                  placeholder: clean(node.getAttribute?.('placeholder') || '').slice(0, 80),
+                  // A validator's declared date format is the box's format hint
+                  // (Hirebridge: data-fv-date-format="MM/DD/YYYY", no placeholder;
+                  // ISO 2026-11-17 stayed "Required", 2026-11-17).
+                  placeholder: clean(node.getAttribute?.('placeholder') || node.getAttribute?.('data-fv-date-format')
+                    || node.getAttribute?.('data-date-format') || node.getAttribute?.('data-format') || '').slice(0, 80),
                   // A native select still sitting on its first option: the
                   // page's own loading state, not a choice anyone made.
                   default_selection: defaultSelection,

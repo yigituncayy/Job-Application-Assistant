@@ -33,6 +33,27 @@ def execute(run: Any) -> PhaseResult:
     # extract_fields()/AI semantics: no final action discovery or click
     # is allowed while the rendered page still contains required blanks
     # or visible required-validation errors.
+    # A FILLED BOX STILL MARKED INVALID IS ASKED TO RE-VALIDATE. Hirebridge
+    # (ASP.NET postback + FormValidation): the start date held "11/17/2026"
+    # under a stale "Required" and Submit stayed disabled (2026-11-17). An
+    # input event on a box that already holds its value re-runs the check.
+    try:
+        refreshed = int(adapter.page.evaluate(r"""() => {
+          let n = 0;
+          const bad = el => el.getAttribute('aria-invalid') === 'true'
+            || !!document.querySelector(`[data-fv-for="${(el.name || '').replace(/"/g, '\\"')}"][data-fv-result="INVALID"]`);
+          for (const el of document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]),textarea')) {
+            if (!String(el.value || '').trim() || !bad(el)) continue;
+            for (const t of ['input', 'change', 'blur']) el.dispatchEvent(new Event(t, {bubbles: true}));
+            n += 1;
+          }
+          return n;
+        }""") or 0)
+        if refreshed:
+            print(f"      [HARD-GATE] dolu ama geçersiz işaretli {refreshed} kutu yeniden doğrulatıldı")
+            adapter.page.wait_for_timeout(400)
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "hard_gate.revalidate_filled")
     hard_issues = adapter.form.hard_required_dom_issues()
     hard_issues.extend(adapter.form.application_coverage_issues())
     hard_issues = list(dict.fromkeys(x for x in hard_issues if x))

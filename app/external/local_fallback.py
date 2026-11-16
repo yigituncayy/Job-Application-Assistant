@@ -2494,6 +2494,9 @@ class LocalFallbackProcessor:
             close_when_done = bool(
                 self.manual_tab_cfg.get("close_successful_tabs", True)
             )
+        # The operator chose these tabs by hand: the search's title filter
+        # ("senior", "architect", ...) is not his choice to overrule here.
+        self._open_tabs_mode = True
 
         # SEKME SIRASI.
         #
@@ -2969,7 +2972,7 @@ class LocalFallbackProcessor:
 
         from .job_filters import blocked_title_word
 
-        title_word = blocked_title_word(str(row["title"] or ""), self.config)
+        title_word = "" if getattr(self, "_open_tabs_mode", False) else blocked_title_word(str(row["title"] or ""), self.config)
         if title_word:
             self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"skipped title word: {title_word}")
             obs.event("job.skipped_title", word=title_word, title=str(row["title"] or "")[:160])

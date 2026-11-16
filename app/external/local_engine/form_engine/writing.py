@@ -1123,6 +1123,15 @@ class FieldWriterMixin(FormEngineConstants):
                     target.press("End")
                 except Exception as _obs_exc:
                     obs.swallowed(_obs_exc, "_fill_textual_keyup")
+                # A VALIDATOR THAT WATCHES change/blur NEVER SAW THE DATE.
+                # Hirebridge (FormValidation): "11/17/2026" sat in the box,
+                # marked Required, and Submit stayed disabled (2026-11-17).
+                if field.kind == "date":
+                    try:
+                        target.evaluate("el => { el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true}));"
+                                        " el.dispatchEvent(new Event('blur', {bubbles: true})); }")
+                    except Exception as _obs_exc:
+                        obs.swallowed(_obs_exc, "_fill_textual_date_commit")
             except Exception:
                 target.click(force=True)
                 target.press("Control+A")

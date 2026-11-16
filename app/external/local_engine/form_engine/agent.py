@@ -1170,13 +1170,23 @@ class FieldAgentMixin(FormEngineConstants):
             date_shaped = policy_field.kind == "date" or any(token in date_hint for token in (
                 "mm/dd/yyyy", "dd/mm/yyyy", "yyyy-mm-dd", "start date",
                 "date available", "available date",
-            ))
+            )) or bool(re.search(r"(?i)\b(?:mm|dd|yyyy)\b", str(getattr(policy_field, "placeholder", "") or "")))
             if plan and intent == "START_AVAILABILITY" and date_shaped:
                 value = normalize_text(str(plan.get("value") or ""))
                 if value in {"immediately", "immediate", "now", "as soon as possible", "asap"}:
                     plan["action"] = "fill_date" if policy_field.kind == "date" else "fill_text"
-                    plan["value"] = date.today().isoformat()
+                    # Today in the box's own format (MM/DD/YYYY on Hirebridge);
+                    # a native date input still gets ISO.
+                    from .common import _format_birth_date_for_field
+                    plan["value"] = _format_birth_date_for_field(
+                        date.today().isoformat(), policy_field, str(getattr(self.job, "location", "") or ""))
                     plan["short_reason"] = "immediate availability mapped to today's date"
+                elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(plan.get("value") or "").strip()) \
+                        and str(getattr(policy_field, "input_type", "") or "").lower() != "date":
+                    # An ISO date in a TEXT box is retyped in the box's format.
+                    from .common import _format_birth_date_for_field
+                    plan["value"] = _format_birth_date_for_field(
+                        str(plan["value"]).strip(), policy_field, str(getattr(self.job, "location", "") or ""))
         except Exception:
             return None
         if not plan:
