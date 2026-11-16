@@ -3965,6 +3965,33 @@ class LocalFallbackProcessor:
                                 repeats=stuck_repeats, message=str(exc)[:300],
                                 url=str(getattr(page, "url", ""))[:300],
                             )
+                            # THE PAGE THE JOB IS STUCK ON MAY BE ITS RECEIPT.
+                            # Frequentis ended on /careers/Success ("THANK YOU
+                            # ... for your interest"), Schaeffler on its "already
+                            # submitted" portal: both were recorded as "no Apply
+                            # button" (2026-11-16). An entry/action checkpoint
+                            # on a confirmed success page is the outcome.
+                            if checkpoint_code in {"application_entry_not_found", "action_not_found"}:
+                                try:
+                                    from .local_engine.submission_state import SubmissionSuccessDetector as _SSD
+                                    evidence = _SSD.assess_page(page, submitted=True, after_field_count=0)
+                                    already = _SSD.reports_existing_application(
+                                        str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 20000)") or ""))
+                                except Exception as _obs_exc:  # noqa: BLE001
+                                    obs.swallowed(_obs_exc, "_run_one.stuck_receipt")
+                                    evidence, already = None, False
+                                if already:
+                                    self.tracking_db.set_status(job_id, "ALREADY_APPLIED", "site: application exists (stuck page)")
+                                    memory_db.set_job_status(job_id, "ALREADY_APPLIED", "site: application exists")
+                                    print("      ! Takılınan sayfa başvurunun zaten var olduğunu söylüyor; ilan geçiliyor.")
+                                    return False
+                                if evidence is not None and evidence.confirmed:
+                                    note = f"başarı sayfasında kalındı ({', '.join(evidence.reasons)[:120]})"
+                                    self.tracking_db.set_status(job_id, "LOCAL_SUBMITTED", note)
+                                    memory_db.set_job_status(job_id, "LOCAL_SUBMITTED", note)
+                                    obs.event("apply.receipt_on_stuck_page", url=str(page.url)[:200], reasons=evidence.reasons)
+                                    print(f"LOCAL SONUÇ: SUBMITTED — {note}")
+                                    return True
                             if stuck_repeats >= 3 or self._nobody_watching():
                                 capture = self.debug.capture(
                                     page, job=job, stage=f"stuck_{checkpoint_code}", error=exc,
