@@ -141,7 +141,8 @@ def run(job_id: str, quiet: float, keep_tab: bool) -> str:
                 kill("page agent past 6 steps")
     proc.wait()
     log.close()
-    if verdict[0] == "finished" or not keep_tab:
+    # A job that stopped without sending keeps its tab for inspection.
+    if (verdict[0] == "finished" and status_of(job_id) in {"LOCAL_SUBMITTED", "ALREADY_APPLIED", "LOCAL_SKIPPED"}) or not keep_tab:
         close_new_tabs(before)
     return f"{job_id} | {status_of(job_id)} | {verdict[0]} | {last[1]}"
 
