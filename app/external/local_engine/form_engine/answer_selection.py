@@ -1289,7 +1289,12 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         label_n = f" {' '.join(label_words)} "
         whole = [o for o in field.options
                  if normalize_text(str(o)).strip() and f" {normalize_text(str(o)).strip()} " in label_n]
-        if len(whole) >= 2 and all(w in option_words or w in filler for w in label_words):
+        # ROWS THAT ARE WHOLE STATEMENTS NAME THEIR OWN QUESTION. Hirebridge's
+        # OFCCP block "YES I am a veteran / NO I am not a veteran / I choose to
+        # not disclose" has no label of its own; skipped as unreadable, the
+        # site refused Submit (2026-11-17). Such rows go to the policies.
+        statements = sum(1 for o in field.options if len(str(o).split()) >= 3)
+        if len(whole) >= 2 and statements < 2 and all(w in option_words or w in filler for w in label_words):
             if not field.required:
                 _skip(ignored_optional, field, "etiketsiz secim (yalniz secenekler)")
                 engine._mark_deliberate_blank(field)

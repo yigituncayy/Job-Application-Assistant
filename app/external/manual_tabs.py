@@ -192,6 +192,11 @@ def classify_snapshot(
     if _APPLICATION_PATH_RX.search(path) and _JOB_TEXT_RX.search(joined):
         if _APPLY_TEXT_RX.search(joined) or _RESUME_TEXT_RX.search(joined):
             return TAB_CAREER_JOB, "career-page-positive-evidence"
+    # A TAB THE OPERATOR OPENED ON A CAREERS/APPLY ADDRESS IS A JOB. Proxify's
+    # /apply (a script-drawn page) and SearchAPI's careers?ashby_jid=... were
+    # refused as "no positive evidence" (2026-11-16); the address says it.
+    if re.search(r"[?&](?:ashby_jid|gh_jid|lever-source|jobid|job_id|jid|jobreqid)=", raw_url, re.I)             or re.search(r"/(?:apply|application|applyjob|jobs?/\d+|careers?/[^/]+)(?:/|$|\?)", path, re.I):
+        return TAB_CAREER_JOB, "career-address-opened-by-operator"
 
     return TAB_UNKNOWN, "no-positive-application-evidence"
 
