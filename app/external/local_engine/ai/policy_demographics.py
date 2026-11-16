@@ -302,6 +302,27 @@ def resolve(
         }
 
     if intent == "APPLICATION_PRIVACY_CONSENT":
+        # ROWS THAT STATE A HEALTH OR IDENTITY STATUS ARE NOT A CONSENT. Airbus
+        # (Workday) labels its disability question "By selecting 'yes,' you
+        # consent to the processing of this personal data..." and the rows are
+        # "Yes, I have an officially recognized disability of 33% or more" /
+        # "No ..." -- the consent policy picked the Yes row and two applications
+        # claimed a disability (2026-11-16). The applicant's record has none:
+        # the row that negates the status, else the decline row, else nothing.
+        status_rx = re.compile(
+            r"\b(disab\w*|handicap\w*|behinder\w*|schwerbehinder\w*|impairment|veteran|ethnic\w*|race|"
+            r"pregnan\w*|sexual orientation|transgender|minority|indigenous)", re.I)
+        if options and sum(bool(status_rx.search(str(o))) for o in options) >= 1:
+            negating = [o for o in options if status_rx.search(str(o)) and re.search(
+                r"(?i)^\s*(?:no|nein|non|nee|hay[ıi]r)\b|\b(?:do not|don'?t|not|no)\b\s+(?:have|identify|am|a)\b|\bkeine?\b", str(o))]
+            declining = [o for o in options if re.search(
+                r"(?i)prefer not|do not wish|don'?t wish|decline|not to (?:say|answer|disclose)|keine angabe", str(o))]
+            choice = (negating or declining or [None])[0]
+            if not choice:
+                return None
+            return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                    "confidence": 0.97, "grounding_keys": ["disability"],
+                    "short_reason": "status rows answered from the record, never as a consent"}
         consent = _fact(facts, applicant, "application_privacy_consent")
         if consent is None:
             consent = True

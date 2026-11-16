@@ -62,7 +62,7 @@
     ],
     "progress_poll_seconds": 8,
     "progress_max_minutes": 20,
-    "global_default_salary": 38000,
+    "global_default_salary": 41500,
     "dynamic_profile_before_prefill": true,
     "restore_europe_profile_after_prefill": true,
     "prefill_lock_timeout_seconds": 45,
@@ -139,12 +139,12 @@
       "currency": "TRY"
     },
     "europe_default": {
-      "annual": 38000,
-      "monthly": 3167,
+      "annual": 41500,
+      "monthly": 3450,
       "currency": "EUR",
       "annual_range": [
-        35000,
-        40000
+        41500,
+        46000
       ]
     },
     "ambiguous_period": {

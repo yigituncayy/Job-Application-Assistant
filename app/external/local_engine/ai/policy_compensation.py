@@ -202,7 +202,10 @@ def resolve(
         )
         band = _published_band(advert, currency, period)
         if band:
-            amount = band[0]
+            # The band's floor, but never below the work-permit figure while
+            # the band reaches it (user, 2026-11-16): a sponsor cannot hire
+            # under the permit minimum.
+            amount = max(band[0], min(amount, band[1]))
         # AN AUSTRALIAN PACKAGE INCLUDES SUPER. The table and a "+ super" band
         # are base salary; a question asking the package / "including super"
         # / total remuneration gets the 12 % superannuation on top.

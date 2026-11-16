@@ -27,7 +27,7 @@ import unicodedata
 
 #: Fallback when the role's country cannot be resolved. Matches the value the
 #: external engine has always used for an unrecognised country.
-DEFAULT_ANNUAL_SALARY: tuple[int, str] = (28_000, "EUR")
+DEFAULT_ANNUAL_SALARY: tuple[int, str] = (41_500, "EUR")  # roughly the median EU work-permit minimum (2026)
 
 #: Currencies whose monthly figures are rounded to a coarser step, because a
 #: 3-significant-figure amount in HUF or TRY reads as a typo.
@@ -36,57 +36,68 @@ _MEDIUM_MONTHLY = {"CZK", "DKK", "NOK", "SEK", "PLN", "RON", "BGN", "MDL",
                    "GEL", "AZN", "BYN"}
 
 
+# THE FLOOR IS THE WORK PERMIT (user, 2026-11-16). The applicant needs a work
+# permit everywhere outside Türkiye, and each permit has a statutory minimum
+# salary; an expectation below it asks the employer for a hire it cannot
+# sponsor. Germany: the EU Blue Card needs EUR 50,700 in 2026, the table said
+# 44,000. Each figure below is the 2026 standard minimum of the permit he
+# would use (EU Blue Card unless a national skilled route is the usual one),
+# rounded up a little; where the old figure was already above it, it stays.
+# Sources (checked 2026-11-16): arbeitsagentur.de (DE), IND via Grant Thornton
+# (NL HSM under 30: EUR 4,357/month), DETE/citizensinformation.ie (IE CSEP),
+# UDI (NO bachelor), ep-advisory.com and routeeuropa.com aggregates for the
+# rest; CEE figures there are partly derived (1.5x average wage).
 COUNTRY_ANNUAL_SALARY: dict[str, tuple[int, str]] = {
     "albania": (2_000_000, "ALL"),
     "andorra": (31_000, "EUR"),
     "armenia": (6_200_000, "AMD"),
-    "austria": (43_000, "EUR"),
+    "austria": (56_000, "EUR"),        # Blue Card 55,678 (incl. 13th/14th)
     "azerbaijan": (31_000, "AZN"),
     "belarus": (39_000, "BYN"),
-    "belgium": (44_000, "EUR"),
+    "belgium": (57_000, "EUR"),        # Blue Card Brussels 56,976; regions in _REGIONAL_FLOORS
     "bosnia and herzegovina": (39_000, "BAM"),
-    "bulgaria": (47_000, "BGN"),
-    "croatia": (26_000, "EUR"),
-    "cyprus": (30_000, "EUR"),
-    "czechia": (780_000, "CZK"),
-    "denmark": (390_000, "DKK"),
-    "estonia": (31_000, "EUR"),
-    "finland": (42_000, "EUR"),
-    "france": (39_000, "EUR"),
+    "bulgaria": (25_000, "EUR"),       # euro since 2026; Blue Card ~1.5x average (~24,600)
+    "croatia": (36_500, "EUR"),        # Blue Card ~36,288
+    "cyprus": (44_000, "EUR"),         # Blue Card 43,632
+    "czechia": (890_000, "CZK"),       # Blue Card CZK 73,823/month
+    "denmark": (552_000, "DKK"),       # Pay Limit Scheme DKK 552,000
+    "estonia": (38_000, "EUR"),        # Blue Card 37,656
+    "finland": (47_500, "EUR"),        # specialist / Blue Card EUR 3,937/month
+    "france": (59_500, "EUR"),         # Blue Card 59,373 (Talent salarie qualifie needs a French master's)
     "georgia": (47_000, "GEL"),
-    "germany": (44_000, "EUR"),
-    "greece": (23_000, "EUR"),
-    "hungary": (10_900_000, "HUF"),
+    "germany": (51_000, "EUR"),        # Blue Card 50,700 (user: "I need the Blue Card")
+    "greece": (32_500, "EUR"),         # Blue Card 31,919 (last published)
+    "hungary": (12_100_000, "HUF"),    # Blue Card HUF 12,012,576
     "iceland": (8_600_000, "ISK"),
-    "ireland": (44_000, "EUR"),
-    "italy": (34_000, "EUR"),
+    "ireland": (44_000, "EUR"),        # Critical Skills permit 40,904 (already above)
+    "italy": (36_500, "EUR"),          # Blue Card ~33,500-36,279
     "kazakhstan": (7_800_000, "KZT"),
     "kosovo": (23_000, "EUR"),
-    "latvia": (26_000, "EUR"),
+    "latvia": (33_000, "EUR"),         # Blue Card 32,676
     "liechtenstein": (72_000, "CHF"),
-    "lithuania": (30_000, "EUR"),
-    "luxembourg": (47_000, "EUR"),
-    "malta": (29_000, "EUR"),
+    "lithuania": (38_000, "EUR"),      # Blue Card ~38,000
+    "luxembourg": (66_000, "EUR"),     # Blue Card 65,652
+    "malta": (39_000, "EUR"),          # Blue Card ~38,600
     "moldova": (310_000, "MDL"),
     "monaco": (46_000, "EUR"),
     "montenegro": (23_000, "EUR"),
-    "netherlands": (44_000, "EUR"),
+    "netherlands": (53_000, "EUR"),    # highly skilled migrant under 30: EUR 4,357/month x 12
     "north macedonia": (1_170_000, "MKD"),
-    "norway": (580_000, "NOK"),
-    "poland": (117_000, "PLN"),
-    "portugal": (25_000, "EUR"),
-    "romania": (109_000, "RON"),
+    "norway": (580_000, "NOK"),        # skilled worker (bachelor) NOK 545,400 (already above)
+    "poland": (161_000, "PLN"),        # Blue Card PLN 13,355/month
+    "portugal": (30_500, "EUR"),       # Blue Card EUR 2,157/month, 14 salaries
+    "romania": (118_000, "RON"),       # Blue Card ~RON 110,000-117,000
     "russia": (1_600_000, "RUB"),
     "san marino": (32_000, "EUR"),
     "serbia": (2_300_000, "RSD"),
-    "slovakia": (23_000, "EUR"),
-    "slovenia": (29_000, "EUR"),
-    "spain": (32_000, "EUR"),
-    "sweden": (430_000, "SEK"),
+    "slovakia": (24_000, "EUR"),       # Blue Card ~23,300
+    "slovenia": (31_000, "EUR"),       # Blue Card ~30,432
+    "spain": (41_500, "EUR"),          # Blue Card 41,356 (June 2026)
+    "sweden": (430_000, "SEK"),        # work permit SEK 34,470/month (already above)
     "switzerland": (78_000, "CHF"),
     "turkiye": (1_140_000, "TRY"),  # 95.000 TL/ay (kullanıcı, 2026-10-25)
     "ukraine": (620_000, "UAH"),
-    "united kingdom": (39_000, "GBP"),
+    "united kingdom": (42_000, "GBP"), # Skilled Worker GBP 41,700
     "vatican city": (39_000, "EUR"),
     # North America. The table was Europe-only, so a New York role resolved to
     # nothing and was quoted DEFAULT_ANNUAL_SALARY -- 28000, read by the
@@ -521,6 +532,18 @@ def _city_multiplier(country: str, location: str) -> float:
     return region_factor(country, location)
 
 
+#: Belgium's Blue Card minimum is regional (2026): Brussels 56,976 (the
+#: national figure), Flanders 63,586, Wallonia 55,052 under three years of
+#: experience.
+_REGIONAL_FLOORS: dict[str, tuple[tuple[str, int], ...]] = {
+    "belgium": (
+        (r"antwerp|antwerpen|ghent|gent|leuven|mechelen|bruges|brugge|kortrijk|hasselt|genk|aalst"
+         r"|sint|flanders|flemish|vlaanderen|vlaams|zaventem|diegem|machelen|vilvoorde|lier|ostend|oostende|roeselare|herentals|turnhout|geel", 64_000),
+        (r"liege|liège|namur|charleroi|mons|wallonia|walloon|wallonie|louvain-la-neuve|wavre|nivelles|tournai|mont-saint-guibert|gosselies", 55_500),
+    ),
+}
+
+
 def annual_for(
     country: str,
     *,
@@ -535,6 +558,11 @@ def annual_for(
     figure; every other country keeps its single national number.
     """
     flat = COUNTRY_ANNUAL_SALARY.get(country, DEFAULT_ANNUAL_SALARY)
+    # A permit whose minimum depends on the region (Belgium).
+    for pattern, amount in _REGIONAL_FLOORS.get(country, ()):
+        if re.search(pattern, _normalize(location), re.I):
+            flat = (amount, flat[1])
+            break
     table = ROLE_ANNUAL_SALARY.get(country)
     if not table:
         return flat
