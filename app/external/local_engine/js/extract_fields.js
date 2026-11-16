@@ -2747,7 +2747,13 @@
                 // LIST. eBay's fieldset "termAndConditions" held the T&C consent
                 // and the privacy "Agree", each `required`; grouped, one answer
                 // could never satisfy both and the job looped (2026-11-12).
-                if (controls.length <= 4 && controls.every(control =>
+                // ...unless they share one name: ATG's "What is your preferred
+                // work location?" marks both sites `required` under
+                // name="candidate.locations.value" -- one list, not two ticks;
+                // split, each box got its own site name as its answer and the
+                // job stopped (2026-11-16).
+                const oneName = controls.every(control => control.name && control.name === controls[0].name);
+                if (!oneName && controls.length <= 4 && controls.every(control =>
                     control.matches('input') && (control.required || control.getAttribute('aria-required') === 'true'))) continue;
                 controls.forEach(control => handledControls.add(control));
                 const checked = controls.filter(control => control.matches('input')
