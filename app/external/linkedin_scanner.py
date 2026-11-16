@@ -327,8 +327,7 @@ class ExternalLinkedInScanner:
     DEFAULT_ROTATION_KEYWORDS = (
         "system administrator", "network engineer", "IT support", "systems engineer",
         "infrastructure engineer", "cloud engineer", "devops engineer",
-        "technical support engineer", "IT specialist", "security engineer",
-        "site reliability engineer", "linux administrator", "IT administrator",
+        "IT specialist", "linux administrator", "IT administrator",
         "help desk", "data center technician", "network administrator",
         "IT operations", "service desk", "azure engineer", "microsoft 365",
     )
@@ -336,7 +335,7 @@ class ExternalLinkedInScanner:
     #: LinkedIn geoIds, in order; overridden by
     #: external.search_rotation.regions ([[name, geoId], ...]).
     DEFAULT_ROTATION_REGIONS = (
-        ("Europe", "91000000"), ("Canada", "101174742"),
+        ("Europe", "91000000"), ("Dubai", "106204383"), ("Canada", "101174742"),
         ("United States", "103644278"), ("Australia", "101452733"),
     )
 

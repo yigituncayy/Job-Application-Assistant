@@ -1131,6 +1131,7 @@ class AnswerEngine:
             ("cyprus", ("cyprus", "kypros")),
             ("malta", ("malta",)),
             ("turkey", ("turkey", "türkiye", "turkiye")),
+            ("united arab emirates", ("united arab emirates", "uae", "dubai", "abu dhabi", "sharjah")),
         )
 
         padded = f" {value} "
