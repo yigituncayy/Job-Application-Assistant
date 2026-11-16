@@ -32,7 +32,7 @@ DEFAULT_ANNUAL_SALARY: tuple[int, str] = (41_500, "EUR")  # roughly the median E
 #: Currencies whose monthly figures are rounded to a coarser step, because a
 #: 3-significant-figure amount in HUF or TRY reads as a typo.
 _COARSE_MONTHLY = {"HUF", "ISK", "RSD", "AMD", "UAH", "TRY", "ALL", "MKD"}
-_MEDIUM_MONTHLY = {"CZK", "DKK", "NOK", "SEK", "PLN", "RON", "BGN", "MDL",
+_MEDIUM_MONTHLY = {"CZK", "DKK", "NOK", "SEK", "PLN", "RON", "BGN", "MDL", "AED",
                    "GEL", "AZN", "BYN"}
 
 
@@ -96,6 +96,10 @@ COUNTRY_ANNUAL_SALARY: dict[str, tuple[int, str]] = {
     "sweden": (430_000, "SEK"),        # work permit SEK 34,470/month (already above)
     "switzerland": (78_000, "CHF"),
     "turkiye": (1_140_000, "TRY"),  # 95.000 TL/ay (kullanıcı, 2026-10-25)
+    # Dubai / UAE (user, 2026-11-16). No statutory minimum for an employment
+    # visa (the employer sponsors it); adverts quote AED per month, tax free.
+    # 14,000 AED/month: low for a systems/network role there, above entry level.
+    "united arab emirates": (168_000, "AED"),
     "ukraine": (620_000, "UAH"),
     "united kingdom": (42_000, "GBP"), # Skilled Worker GBP 41,700
     "vatican city": (39_000, "EUR"),
@@ -164,6 +168,8 @@ COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
     "sweden": ("sweden", "sverige", "stockholm", "gothenburg"),
     "switzerland": ("switzerland", "schweiz", "suisse", "zurich", "zürich", "geneva", "basel"),
     "turkiye": ("turkiye", "türkiye", "turkey", "istanbul", "ankara", "izmir", "bursa", "kocaeli", "gebze"),
+    "united arab emirates": ("united arab emirates", "uae", "u.a.e", "emirates", "dubai", "abu dhabi", "sharjah",
+                             "ajman", "ras al khaimah", "fujairah", "jebel ali"),
     "ukraine": ("ukraine", "kyiv", "kiev", "lviv"),
     "united kingdom": ("united kingdom", "great britain", "england", "scotland", "wales", "northern ireland", "london", "manchester", "birmingham", "edinburgh", "glasgow"),
     "vatican city": ("vatican", "vatican city"),
@@ -822,6 +828,7 @@ EUR_RATES: dict[str, float] = {
     "MDL": 19.5,
     "AUD": 1.66,
     "NZD": 1.82,
+    "AED": 3.97,     # pegged to USD (3.6725)
 }
 
 #: Symbols and local names that identify a currency inside a question label.
@@ -846,6 +853,7 @@ _CURRENCY_MARKERS: dict[str, tuple[str, ...]] = {
     "UAH": ("uah", "hryvnia"),
     "GEL": ("gel", "lari"),
     "MDL": ("mdl", "moldovan leu"),
+    "AED": ("aed", "dirham", "dirhams", "dhs"),
 }
 
 

@@ -1438,6 +1438,7 @@ def _salary_period_amount(annual: int, currency: str, question: str) -> tuple[in
 _MONTHLY_NORM_CURRENCIES = frozenset({
     "PLN", "CZK", "HUF", "RON", "BGN", "RSD", "UAH", "TRY", "BAM", "MKD", "ALL",
     "MDL", "GEL", "AZN", "BYN", "AMD", "RUB", "SEK", "DKK",
+    "AED",  # UAE adverts quote pay per month
 })
 
 
