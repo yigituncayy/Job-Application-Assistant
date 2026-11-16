@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import os
 import signal
 import threading
 import time
@@ -2972,7 +2973,7 @@ class LocalFallbackProcessor:
 
         from .job_filters import blocked_title_word
 
-        title_word = "" if getattr(self, "_open_tabs_mode", False) else blocked_title_word(str(row["title"] or ""), self.config)
+        title_word = "" if (getattr(self, "_open_tabs_mode", False) or os.environ.get("EAA_OPEN_TABS_MODE") == "1") else blocked_title_word(str(row["title"] or ""), self.config)
         if title_word:
             self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"skipped title word: {title_word}")
             obs.event("job.skipped_title", word=title_word, title=str(row["title"] or "")[:160])

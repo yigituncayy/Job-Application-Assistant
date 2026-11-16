@@ -93,6 +93,8 @@ def run(job_id: str, quiet: float, keep_tab: bool) -> str:
     log = (out / f"{job_id}.log").open("w", encoding="utf-8")
     before = tab_urls()
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    if job_id.startswith("tab_"):
+        env["EAA_OPEN_TABS_MODE"] = "1"  # a hand-opened tab: no title filter (mode 2)
     proc = subprocess.Popen(
         [PY, "-u", str(ROOT / "tools" / "live_external_audit.py"), job_id, "--unattended"],
         cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
