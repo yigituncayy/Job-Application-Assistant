@@ -418,7 +418,13 @@
                   // A "JOIN OUR TALENT COMMUNITY ... create your job alert" block
                   // is a sign-up, not this application: Alter Domus' posting page
                   // had its Job Category / Location / Email filled (2026-11-13).
-                  for (let up = node.parentElement, d = 0; up && d < 9; d += 1, up = up.parentElement) {
+                  // ...but a REQUIRED question inside the application is still a
+                  // question: Saab (Workday) asks "Would you like to stay in
+                  // touch?*" under "Join our Talent Community"; hidden, Next was
+                  // pressed three times into its error (2026-11-16).
+                  const requiredHere = Boolean(node.required) || node.getAttribute?.('aria-required') === 'true'
+                    || /\brequired\b/i.test(String(node.getAttribute?.('aria-label') || ''));
+                  for (let up = node.parentElement, d = 0; !requiredHere && up && d < 9; d += 1, up = up.parentElement) {
                     if (applicationRoot && up.contains(applicationRoot)) break;
                     const head = String(up.innerText || '').slice(0, 260);
                     // Arm (careers.arm.com): "Get Job Alerts ... Register to be
