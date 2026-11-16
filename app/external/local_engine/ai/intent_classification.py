@@ -275,6 +275,14 @@ def _consent_intent(text: str) -> str:
         # opt-in is optional unless the form makes the box required.
         "whatsapp messages", "messages via whatsapp", "via whatsapp", "by whatsapp", "on whatsapp",
         "sms or whatsapp", "whatsapp or sms", "sms messages", "text messages", "via sms", "by sms",
+        # 2026-11-15/16 runs, all sent Yes by a model: Capgemini "contacted via
+        # WhatsApp", Qoria/Trane "text message updates" / "communication via
+        # text", Oracle "Use SMS for communication", In The Pocket "stay
+        # informed about our events", P&G "share my personal information with
+        # its advertising partners".
+        "contacted via whatsapp", "contacted by whatsapp", "text message", "communication via text",
+        "communications via text", "via text message", "sms for communication", "use sms",
+        "advertising partners", "advertising purposes", "informed about our events", "stay informed about",
     )):
         return "MARKETING_CONSENT"
 
@@ -838,7 +846,7 @@ def _classify_intent(
         # which ticked it against marketing_opt_in=false.
         # A Yes/No question is a consent too: Sony's radio "Do you wish to be
         # considered for other roles?" reached a model with no quota left.
-        if len(own) > 120 or _norm_kind(kind) in {"checkbox", "radio", "select"}:
+        if len(own) > 120 or _norm_kind(kind) in {"checkbox", "radio", "select", "combobox"}:
             consent = _consent_intent(own)
             if consent:
                 return consent

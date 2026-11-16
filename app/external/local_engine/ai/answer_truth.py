@@ -426,7 +426,12 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         r"\b(?:program(?:me)?s?|co ?op|employees?|participat\w*|worked|work for|interview\w*|internship\w*)\b", q))
     if re.search(r"\b(?:bachelor\w*|university degree|college degree|undergraduate degree|b ?sc|degree in (?:it|computer|information))\b", q) \
             and not negated and not (bsc_is_company and not re.search(r"\b(?:bachelor\w*|degree)\b", q)):
-        if re.search(r"\b(?:master|msc|mba|phd|doctor)\w*\b", q):
+        # "bachelor OR master's" is satisfied by the bachelor's (Ericsson:
+        # "completed your bachelor or master's studies ... by August 2027"
+        # went No twice, 2026-11-15/16). Only "bachelor AND master" or a
+        # master's asked alone is beyond the record.
+        if re.search(r"\b(?:master|msc|mba|phd|doctor)\w*\b", q) and not re.search(
+                r"\b(?:bachelor\w*|b ?sc|undergraduate)\b\s*(?:\w+\s+){0,2}(?:or|and/or|/)\s+(?:a\s+)?(?:master|msc|mba|phd|doctor)", q):
             return "no", "highest degree is a bachelor's"
         return "yes", "B.Sc. Computer Engineering, Anadolu University (2025)"
     if re.search(r"\b(?:master\w*|msc|mba|ph ?d|doctorate)\b.{0,20}\bdegree\b|\bdo you have an? (?:master|msc|mba|phd)", q) and not negated:

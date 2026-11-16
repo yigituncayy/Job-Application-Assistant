@@ -1281,7 +1281,9 @@ class AnswerEngine:
                 advert = ""
             band = published_band(advert, currency, period)
             if band:
-                in_band = band[0]
+                # Floor of the band, but not below the work-permit figure
+                # while the band reaches it (user, 2026-11-16).
+                in_band = max(band[0], min(amount, band[1]))
                 obs.event(
                     "salary.published_band",
                     label=label,
