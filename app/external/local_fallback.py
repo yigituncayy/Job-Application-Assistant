@@ -115,6 +115,8 @@ def _failure_status(exc: BaseException) -> str:
 
 #: Note of a CAPTCHA_PENDING job left on a registration page (not the form).
 ACCOUNT_CAPTCHA_NOTE = "kayıt sayfasında CAPTCHA"
+#: Note of a job whose registration CAPTCHA the person passed; it runs again.
+ACCOUNT_OPENED_NOTE = "hesap açıldı; başvuru yeniden"
 
 class LocalFallbackProcessor:
     """Isolated local ATS fallback for jobs Shortlist cannot handle.
@@ -368,6 +370,9 @@ class LocalFallbackProcessor:
         # can't find that page." -- two Coherent jobs looked for Apply on it.
         r"|^\s*sorry,?\s+but\s+we\s+(?:can\s?t|cannot)\s+find\s+that\s+page\s*\.?\s*$"
         r"|^\s*(?:404\s*)?page\s+not\s+found\s*\.?\s*$"
+        # SuccessFactors after sign-in: "This job cannot be viewed at the
+        # moment. It has either been filled or ..." (ESA, 2026-11-17).
+        r"|\bjob\s+cannot\s+be\s+viewed\s+at\s+the\s+moment\b"
     )
 
     @classmethod
@@ -381,6 +386,9 @@ class LocalFallbackProcessor:
             return ""
         for line in text.splitlines():
             line = line.strip()
+            # A notice is a short line, or the first sentence of a short paragraph.
+            if len(line) > 160 and len(line) <= 400:
+                line = re.split(r"(?<=[.!?])\s+", line, maxsplit=1)[0]
             if line and len(line) <= 160 and cls._CLOSED_POSTING_RX.search(_norm(line)):
                 return line
         return ""
@@ -1091,6 +1099,11 @@ class LocalFallbackProcessor:
         """
         if not getattr(self._ai, "enabled", False):
             return False
+        try:
+            if self._landing_reports_closed_posting(page):
+                return False
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "ai_recover.closed_posting")
         try:
             form = getattr(adapter, "form", None)
             from urllib.parse import urlparse
@@ -2232,7 +2245,13 @@ class LocalFallbackProcessor:
                 continue
             for candidate in list(self.context.pages):
                 try:
-                    if not candidate.is_closed() and self._url_key(str(candidate.url or "")) == self._url_key(url):
+                    # A shared host serves every employer from one path
+                    # (career8.successfactors.com/career): SPX FLOW's open
+                    # tab was adopted as Fiery's. The stored address is the
+                    # tab's own, query included, when it has one.
+                    current = str(candidate.url or "")
+                    same = (current == url) if "?" in url else (self._url_key(current) == self._url_key(url))
+                    if not candidate.is_closed() and same:
                         guard.captcha_tabs.append({"job_id": job_id, "url": url, "page": candidate, "open": True, "account": True})
                         print(f"[GÖZETİMSİZ] kayıt CAPTCHA sekmesi yeniden bulundu: {job_id}")
                         break
@@ -2252,28 +2271,170 @@ class LocalFallbackProcessor:
             if not (tab.get("open") and tab.get("account")):
                 continue
             page = tab.get("page")
+            solved_here = None
             try:
                 if page is not None and not page.is_closed():
                     if self._url_key(str(page.url or "")) == self._url_key(tab.get("url", "")) and page.locator(
                             "input[type=password]:visible").count():
-                        continue
-                    page.close()
+                        # THE PERSON'S PART IS THE TICK (user, 2026-11-17:
+                        # "when I solve the captcha it never goes to the page
+                        # again"). The token on the host page says the tick
+                        # is in: the engine accepts the terms, presses Create
+                        # Account and fills the application in this tab.
+                        from .local_engine.dom_utils import _captcha_solution_present
+                        if not _captcha_solution_present(page):
+                            continue
+                        solved_here = page
+                    else:
+                        page.close()
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "resume_account_captchas.page")
+                if solved_here is None and page is not None and not page.is_closed():
+                    continue
             tab["open"] = False
             job_id = str(tab.get("job_id") or "")
             row = self.tracking_db.get_job(job_id)
             if row is None or str(row["status"] or "") != "CAPTCHA_PENDING":
                 continue
-            print(f"[GÖZETİMSİZ] kayıt CAPTCHA'sı geçildi; başvuru yeniden dolduruluyor: {job_id}")
-            obs.event("unattended.account_captcha_resumed", job_id=job_id)
-            self.tracking_db.set_status(job_id, "LOCAL_PENDING", "hesap açıldı; başvuru yeniden")
-            self._process_job_unattended(job_id)
+            print(f"[GÖZETİMSİZ] kayıt CAPTCHA'sı geçildi; başvuru yeniden dolduruluyor: {job_id}"
+                  + (" (aynı sekmede, hesap açılıyor)" if solved_here is not None else ""))
+            obs.event("unattended.account_captcha_resumed", job_id=job_id, same_tab=solved_here is not None)
+            self._solved_captcha_page = (job_id, solved_here) if solved_here is not None else None
+            self.tracking_db.set_status(job_id, "LOCAL_PENDING", ACCOUNT_OPENED_NOTE)
+            self._rerun_opened_account(job_id)
+        # Jobs an earlier process marked "account opened" and never ran: the
+        # rerun was refused as "bu çalışmada zaten denendi" and the job rested
+        # a week with its account ready (Eutelsat, SPX FLOW, 2026-11-17).
+        if not getattr(self, "_opened_accounts_swept", False):
+            self._opened_accounts_swept = True
+            try:
+                rows = self.tracking_db.conn.execute(
+                    "select linkedin_job_id from external_jobs where status='LOCAL_PENDING' and last_error=?",
+                    (ACCOUNT_OPENED_NOTE,)).fetchall()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "resume_account_captchas.sweep")
+                rows = []
+            for (job_id,) in rows:
+                print(f"[GÖZETİMSİZ] hesabı açılmış, bekleyen başvuru yeniden dolduruluyor: {job_id}")
+                self._rerun_opened_account(str(job_id))
+        self._resume_opened_tenants()
+
+    def _resume_opened_tenants(self) -> None:
+        """THE ACCOUNT BELONGS TO THE EMPLOYER'S PORTAL, NOT TO ONE TAB.
+
+        44 jobs waited on a registration CAPTCHA (2026-11-17), several per
+        employer (Deutsche Börse 6, BT 4, ESA 3, Eutelsat 3), and the only
+        signal was the in-memory tab: after a restart, or once the person had
+        passed ONE of an employer's CAPTCHAs, nothing ran the others. The
+        registry (ats_accounts) is the memory: a portal recorded as holding
+        an account reruns every job waiting on it. A portal still recorded
+        as waiting, with no tab of ours left on its registration page, is
+        asked once a day with its newest job -- the sign-in tells whether the
+        person opened the account while the program was closed.
+        """
+        if getattr(self, "_tenant_resume_running", False):
+            return
+        now = time.time()
+        if now - getattr(self, "_tenant_resume_at", 0.0) < 120:
+            return
+        self._tenant_resume_at = now
+        guard = self.unattended
+        from .local_engine.account_registry import site_key
+        try:
+            import json as _json
+            conn = self.tracking_db.conn
+            rows = conn.execute(
+                "select linkedin_job_id, final_url, external_url from external_jobs"
+                " where status='CAPTCHA_PENDING' and last_error like ? and updated_at >= datetime('now','-14 day')"
+                " order by updated_at desc", (f"%{ACCOUNT_CAPTCHA_NOTE}%",)).fetchall()
+            if not rows:
+                return
+            accounts = {str(k): (str(s or ""), float(u or 0.0)) for k, s, u in conn.execute(
+                "select site_key, status, updated_at from ats_accounts").fetchall()}
+            store = Path(__file__).resolve().parents[2] / "data" / "captcha_tabs.json"
+            left_on = dict(_json.loads(store.read_text(encoding="utf-8"))) if store.exists() else {}
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "resume_opened_tenants")
+            return
+        watched = {str(t.get("job_id")) for t in guard.captcha_tabs if t.get("open") and t.get("account")}
+        done = self.__dict__.setdefault("_tenant_rerun_jobs", set())
+        probed = self.__dict__.setdefault("_tenant_probed", set())
+        self._tenant_resume_running = True
+        try:
+            for job_id, final_url, external_url in rows:
+                job_id = str(job_id)
+                if job_id in done:
+                    continue
+                key = ""
+                for url in (left_on.get(job_id), final_url, external_url):
+                    key = site_key(str(url or ""))
+                    if "?" in key:
+                        break
+                status, seen = accounts.get(key, ("", 0.0))
+                if status in {"login_ok", "created", "exists"}:
+                    reason = "portalda hesap artık kayıtlı"
+                elif (status == "captcha_pending" and key not in probed and job_id not in watched
+                        and now - seen > 24 * 3600):
+                    probed.add(key)
+                    reason = "kayıt sekmesi yok; hesap açıldı mı diye giriş deneniyor"
+                else:
+                    continue
+                fresh = self.tracking_db.get_job(job_id)
+                if fresh is None or str(fresh["status"] or "") != "CAPTCHA_PENDING":
+                    continue
+                done.add(job_id)
+                for tab in guard.captcha_tabs:
+                    if str(tab.get("job_id")) == job_id:
+                        tab["open"] = False
+                print(f"[GÖZETİMSİZ] {reason}; başvuru yeniden dolduruluyor: {job_id} ({key})")
+                obs.event("unattended.account_tenant_resumed", job_id=job_id, site=key[:120], status=status)
+                self.tracking_db.set_status(job_id, "LOCAL_PENDING", ACCOUNT_OPENED_NOTE)
+                self._rerun_opened_account(job_id)
+                # The rerun rewrote the registry (login_ok, or waiting again).
+                try:
+                    accounts = {str(k): (str(s or ""), float(u or 0.0)) for k, s, u in self.tracking_db.conn.execute(
+                        "select site_key, status, updated_at from ats_accounts").fetchall()}
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "resume_opened_tenants.reload")
+        finally:
+            self._tenant_resume_running = False
+
+    def _rerun_opened_account(self, job_id: str) -> None:
+        """The person opened the account: this run's "already tried" and the
+        failure rest do not apply to the application behind it."""
+        guard = self.unattended
+        guard.attempted.discard(str(job_id))
+        try:
+            # THE PAGE THE PERSON WAS LEFT ON CARRIES THE POSTING. LinkedIn's
+            # link to SuccessFactors is stored as "careers?company=esa" -- the
+            # search page; the posting lives only in the registration page's
+            # own address (requestParams=...). Run from the stored address
+            # ESA's job was "ilan sitede bulunamadı" (2026-11-17).
+            import json as _json
+            from urllib.parse import urlsplit as _split
+            store = Path(__file__).resolve().parents[2] / "data" / "captcha_tabs.json"
+            left_on = str(dict(_json.loads(store.read_text(encoding="utf-8"))).get(str(job_id)) or "") if store.exists() else ""
+            row = self.tracking_db.get_job(str(job_id))
+            known = str(row["final_url"] or row["external_url"] or "") if row is not None else ""
+            if (left_on and left_on != known and _split(left_on).query
+                    and (_split(left_on).hostname or "") == (_split(known).hostname or "")
+                    and len(_split(left_on).query) > len(_split(known).query)):
+                self.tracking_db.conn.execute(
+                    "UPDATE external_jobs SET final_url=? WHERE linkedin_job_id=?", (left_on, str(job_id)))
+            self.tracking_db.conn.execute(
+                "UPDATE external_jobs SET retry_after=NULL WHERE linkedin_job_id=?", (str(job_id),))
+            self.tracking_db.conn.commit()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "rerun_opened_account.rest")
+        self._process_job_unattended(str(job_id))
 
     def _unattended_tab_hygiene(self) -> None:
         """Close what earlier jobs left behind, except the CAPTCHA tabs kept for the person."""
         guard = self.unattended
         kept = {id(t.get("page")) for t in guard.captcha_tabs if t.get("open")}
+        solved = getattr(self, "_solved_captcha_page", None)
+        if solved:
+            kept.add(id(solved[1]))
         # A FILLED FORM WAITING FOR ITS CAPTCHA OUTLIVES THE PROCESS THAT FILLED
         # IT. captcha_tabs lives in memory; after the supervisor restarted the
         # child (or a new run began) every complete form waiting for the
@@ -2355,8 +2516,12 @@ class LocalFallbackProcessor:
         company = str(row["company"] or "-")
         print(f"\n[LOCAL NOW] {title} — {company}")
 
+        # A registration tab whose CAPTCHA the person just ticked is run in
+        # place (_resume_account_captchas): a new tab would lose the tick.
+        solved = self.__dict__.pop("_solved_captcha_page", None)
+        solved_page = solved[1] if solved and solved[0] == str(linkedin_job_id) else None
         try:
-            return bool(self._run_one(row))
+            return bool(self._run_one(row, page=solved_page))
         except (HotSkip, KeyboardInterrupt) as exc:
             from .unattended import UnattendedStop
 
@@ -3684,6 +3849,20 @@ class LocalFallbackProcessor:
                             "edildi; deneme sayaçları sıfırlandı."
                         )
 
+                    # THE SITE SAID THE POSTING IS GONE; NOTHING ON THAT PAGE
+                    # IS THE WAY IN. ESA's SuccessFactors showed "This job
+                    # cannot be viewed at the moment" after sign-in and the
+                    # page agent clicked "Back to Job Listings", then looked
+                    # for Apply on the careers search (user, 2026-11-17: "it
+                    # clicks the wrong things").
+                    if not bool(getattr(getattr(self.unattended, 'job', None), 'submit_attempted', False)):
+                        closed_now = self._landing_reports_closed_posting(page)
+                        if closed_now:
+                            self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"posting closed: {closed_now[:120]}")
+                            obs.event("job.posting_closed", url=str(page.url)[:200], phrase=closed_now[:160], stage="checkpoint")
+                            print(f"      ! İlan kapanmış: {closed_now}")
+                            return False
+
                     # A CAPTCHA may mount between the adapter's last DOM read
                     # and this exception.  Promote any live challenge before
                     # action_not_found/navigation recovery can refresh, rescan
@@ -3692,7 +3871,12 @@ class LocalFallbackProcessor:
                         live_security = str(has_security_challenge(page) or "").strip()
                     except Exception:
                         live_security = ""
-                    if live_security and checkpoint_code not in SECURITY_CHECKPOINT_CODES:
+                    # ...except where the site itself closed the door: a
+                    # registration list without Türkiye cannot be completed by
+                    # anyone, and Eutelsat's was left for the person as "solve
+                    # the CAPTCHA + open the account" (2026-11-17).
+                    if (live_security and checkpoint_code not in SECURITY_CHECKPOINT_CODES
+                            and checkpoint_code != "account_value_not_offered"):
                         exc = ManualCheckpoint(
                             "CAPTCHA/güvenlik doğrulamasını aynı tarayıcı sekmesinde manuel tamamla.",
                             code=live_security,
