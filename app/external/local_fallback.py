@@ -375,6 +375,24 @@ class LocalFallbackProcessor:
         r"|\bjob\s+cannot\s+be\s+viewed\s+at\s+the\s+moment\b"
     )
 
+    @staticmethod
+    def _posting_address_went_home(asked: str, landed: str) -> str:
+        """A posting's own address answered with a bare home page: it is gone.
+
+        job.hdi.group/job/Hannover-Platform-Engineer-Azure/1428660833/ lands
+        on https://www.hdi.global/ -- three HDI jobs looked for Apply on the
+        insurer's front page (2026-11-14..16). Only a deep address that ends
+        on "/" with no query and no route counts; a tracker that forwards to
+        the real posting does not.
+        """
+        from urllib.parse import urlsplit
+        a, b = urlsplit(str(asked or "")), urlsplit(str(landed or ""))
+        deep = len([s for s in a.path.split("/") if s]) >= 2
+        home = b.scheme in {"http", "https"} and b.path.strip("/") == "" and not b.query and not b.fragment
+        if deep and home and (a.hostname or "") and (b.hostname or ""):
+            return f"ilan adresi ana sayfaya yönleniyor ({b.hostname})"
+        return ""
+
     @classmethod
     def _landing_reports_closed_posting(cls, page) -> str:
         """The page's own line saying the posting is closed, or ""."""
@@ -3279,6 +3297,8 @@ class LocalFallbackProcessor:
                 return False
 
             closed = self._landing_reports_closed_posting(page)
+            if not closed:
+                closed = self._posting_address_went_home(final_url, str(page.url or ""))
             if closed:
                 memory_db.set_job_status(job_id, "LOCAL_SKIPPED", f"posting closed: {closed[:120]}")
                 self.tracking_db.set_status(str(job_id), "LOCAL_SKIPPED", f"posting closed: {closed[:120]}")
