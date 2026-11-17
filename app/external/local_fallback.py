@@ -4045,7 +4045,14 @@ class LocalFallbackProcessor:
                     # "We use cookies" over the form after the CV upload; First
                     # Name never took and the run stopped. Once per job, a
                     # stuck field gets the banner dismissed and the page re-read.
-                    if checkpoint_code not in SECURITY_CHECKPOINT_CODES and getattr(self, "_cookie_retry_done", "") != job_id:
+                    # A VERDICT IS NOT A STUCK FIELD. NetApp's SuccessFactors
+                    # search said "posting not found"; this retry re-read the
+                    # careers home page under the banner and filled its talent-
+                    # community sign-up as the application (2026-11-17).
+                    if checkpoint_code not in SECURITY_CHECKPOINT_CODES \
+                            and getattr(exc, "recoverable", True) is not False \
+                            and checkpoint_code not in {"posting_not_found", "vendor_site", "already_applied", "application_limit"} \
+                            and getattr(self, "_cookie_retry_done", "") != job_id:
                         try:
                             covered = bool(page.evaluate(r"""() => [...document.querySelectorAll('div,section,aside,dialog')].some(el => {
                               const r = el.getBoundingClientRect(), s = getComputedStyle(el);
