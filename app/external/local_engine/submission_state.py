@@ -90,6 +90,11 @@ class SubmissionSuccessDetector:
             "keep an eye on your email to see what comes next",
             # Cpl (Salesforce perFORM): "Thank you! Your response has been submitted."
             "your response has been submitted",
+            # SuccessFactors' new wizard (Hiab): a "Success" dialog says "Your
+            # application for <title> has been submitted. Additionally, your
+            # profile has been updated" -- the title splits every phrase above
+            # and the sent application stopped as "no button" (2026-11-17).
+            "additionally your profile has been updated with this information",
             # An explicit acknowledgement of receipt is a confirmation, even
             # when the page immediately asks for more. jobposting.pro answers
             # a finished application with "We acknowledge receipt of your
@@ -413,6 +418,9 @@ class SubmissionSuccessDetector:
     #: sent was skipped by hand and stored as LOCAL_SKIPPED.
     SUBMITTED_RE = re.compile(
         r"\b(?:your|the|this)\s+(?:job\s+)?application\s+"
+        # "Your application for Technical Support Specialist has been
+        # submitted" (SuccessFactors' new wizard, Hiab 2026-11-17).
+        r"(?:for\s+(?:(?!\b(?:before|after|until|unless|when|once|if|it|will|be)\b)[^.!?;\n]){2,90}?\s+(?=(?:has|have|had) been\b|was\b))?"
         r"(?:has been|have been|had been|was|were|is)\s+"
         r"(?:successfully\s+)?"
         r"(?:submitted|sent|received|registered|recorded|forwarded)\b"
