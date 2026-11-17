@@ -98,6 +98,27 @@ def _page_in_maintenance(page) -> bool:
     except Exception:  # noqa: BLE001
         return False
     return any(_MAINTENANCE_LINE.search(line) for line in text.splitlines()[:40] if line.strip())
+
+
+def _is_applicant_address(address: str) -> bool:
+    """The applicant's own e-mail is never the employer's application inbox.
+
+    Hiab's SuccessFactors header shows the signed-in account's address after
+    registration; the e-mail-apply detector read it as "send your CV to ..."
+    and the job was closed as e-mail only (2026-11-17).
+    """
+    wanted = str(address or "").strip().casefold()
+    if not wanted:
+        return False
+    try:
+        data = json.loads((Path(__file__).resolve().parent / "profile.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return False
+    personal = dict(data.get("personal") or data)
+    own = {str(personal.get(k) or "").strip().casefold() for k in ("email", "email_address", "contact_email")}
+    return wanted in own
+
+
 _PERMANENT_SITE_ERROR_RX = re.compile(r"net::ERR_(?:CERT_[A-Z_]+|SSL_[A-Z_]+|BAD_SSL_CLIENT_AUTH_CERT)")
 
 
@@ -2555,7 +2576,7 @@ class LocalFallbackProcessor:
             # The way in was a mailto: link (Kestrel Eight, 3 jobs): the advert
             # takes applications by e-mail only; that is its verdict, not an error.
             mailto = re.search(r"mailto:([^?\s]+)", str(exc))
-            if mailto:
+            if mailto and not _is_applicant_address(mailto.group(1)):
                 self.tracking_db.set_status(str(linkedin_job_id), "SKIPPED", f"Email application only: {mailto.group(1)}")
                 print(f"[EMAIL-APPLY] ilan yalnız e-postayla başvuru kabul ediyor ({mailto.group(1)}); kaydedildi, geçiliyor.")
                 return False
@@ -3967,6 +3988,8 @@ class LocalFallbackProcessor:
                               return m ? m[1] : '';
                             }""") or ""
                         except Exception:  # noqa: BLE001
+                            mail_apply = ""
+                        if mail_apply and _is_applicant_address(mail_apply):
                             mail_apply = ""
                         if mail_apply:
                             self.tracking_db.set_status(job_id, "SKIPPED", f"Email application only: {mail_apply}")
