@@ -1225,6 +1225,68 @@ SIGNATURE = (
 NEXT_BUTTON = '[data-automation-id="pageFooterNextButton"]'
 
 
+def _category_chosen(text: str) -> bool:
+    """Does the Category field show a chosen row?
+
+    Drawn either "1 item selected, <row>" or, collapsed, "Minimized <row>";
+    clicking the row again on a multi-select removes it.
+    """
+    rest = re.sub(r"(?i)category\s*\*?|expanded|minimized|0 items? selected|error:.*$", " ", str(text or ""))
+    return bool(re.search(r"(?i)\b[1-9]\d* items? selected", text)) or len(rest.strip()) > 2
+
+
+def fill_attachment_categories(page: Page) -> int:
+    """Give every uploaded extra document the category Workday demands.
+
+    Tobii: each file under "Additional attachments" carries a required
+    "Category" prompt; the cover letter went up, its category stayed empty
+    and Next stood still twice (2026-11-17). The letter is a cover letter
+    where the tenant says so, else the tenant's "additional/other documents".
+    """
+    from . import workday_widgets as widgets
+
+    done = 0
+    try:
+        ids = [str(x) for x in (page.evaluate(
+            "() => [...document.querySelectorAll('input[id^=\"additionalAttachments\"][id$=\"--category\"]')].map(e => e.id)"
+        ) or [])]
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "workday_my_experience.attachment_categories")
+        return 0
+    for dom_id in ids:
+        selector = f'[id="{dom_id}"]'
+        # This multi-select shows "1 item selected, <row>" -- no selectedItem
+        # chip for the shared reader, so the field's own words are the receipt.
+        owner_text = (
+            "(sel) => { const e = document.querySelector(sel);"
+            " const f = e && e.closest('[data-automation-id^=\"formField\"]');"
+            " return f ? f.innerText.replace(/\\s+/g, ' ') : ''; }"
+        )
+        try:
+            if _category_chosen(str(page.evaluate(owner_text, selector) or "")):
+                continue
+            box = page.locator(selector).first
+            box.scroll_into_view_if_needed(timeout=2_000)
+            box.click(timeout=3_000)
+            page.wait_for_timeout(1_200)
+            rows = [r for r in widgets._rows(page) if r.strip()]
+            pick = next((r for r in rows if re.search(r"(?i)cover\s*letter|anschreiben|motivation", r)), "") \
+                or next((r for r in rows if re.search(r"(?i)\b(additional|other|supporting)\b.*\bdocuments?\b|\bdocuments?\b", r)), "")
+            option = page.locator('[data-automation-id="promptOption"]').filter(has_text=pick) if pick else None
+            visible = [i for i in range(option.count()) if option.nth(i).is_visible()] if option is not None else []
+            if visible:
+                option.nth(visible[0]).click(timeout=3_000)
+                page.wait_for_timeout(1_000)
+            else:
+                page.keyboard.press("Escape")
+            if pick and _category_chosen(str(page.evaluate(owner_text, selector) or "")):
+                done += 1
+                print(f"      [WORKDAY] ek belge kategorisi: {pick}")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.attachment_category")
+    return done
+
+
 def press_next(page: Page) -> bool:
     """Advance once Workday itself reports no error on this step.
 
@@ -1232,6 +1294,14 @@ def press_next(page: Page) -> bool:
     panel; that panel is better evidence than any coverage map this engine
     could build, and it is what a person would read before pressing Next.
     """
+    if fill_attachment_categories(page):
+        # Close the prompt first: an open list swallowed Next's click.
+        try:
+            page.keyboard.press("Escape")
+            page.locator("body").click(position={"x": 5, "y": 5}, timeout=1_500)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_my_experience.close_category")
+        page.wait_for_timeout(800)
     try:
         errors = page.locator('[data-automation-id="errorMessage"]')
         for index in range(min(errors.count(), 8)):
