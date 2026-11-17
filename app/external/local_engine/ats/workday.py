@@ -426,6 +426,30 @@ class WorkdayAdapter(GenericAdapter):
                 names += " " + path.name.casefold()
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_upload_workday_documents.set")
+        # A SECOND, REQUIRED UPLOAD BOX TAKES THE COVER LETTER. Tobii's
+        # "Additional attachments: Upload a file (5MB max)*" sat empty below
+        # the CV's and Workday refused Next (2026-11-17).
+        if cover:
+            try:
+                count = self.page.locator(self._DOCUMENT_INPUT).count()
+                for index in range(1, min(count, 4)):
+                    owner = self.page.locator(self._DOCUMENT_INPUT).nth(index).locator(
+                        'xpath=ancestor::*[starts-with(@data-automation-id,"formField")][1]')
+                    if not owner.count():
+                        continue
+                    text = " ".join((owner.first.inner_text(timeout=800) or "").split())
+                    has_file = owner.first.locator('[data-automation-id="file-upload-item-name"]').count() > 0
+                    if has_file or "*" not in text.split("Drop files")[0]:
+                        continue
+                    path = Path(str(self.form._pdf_twin(cover)))
+                    if not path.is_file():
+                        break
+                    self.page.locator(self._DOCUMENT_INPUT).nth(index).set_input_files(str(path), timeout=5_000)
+                    self.page.wait_for_timeout(2_500)
+                    print(f"      [WORKDAY] belge yüklendi (zorunlu ek): {path.name}")
+                    obs.event("workday.document_uploaded", slot="required_attachment", name=path.name)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_upload_workday_documents.required_extra")
 
     def _forget_the_previous_step(self) -> None:
         """The page moved; nothing observed on the old one is still true.
