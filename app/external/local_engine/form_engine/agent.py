@@ -1370,6 +1370,30 @@ class FieldAgentMixin(FormEngineConstants):
         # the shape of the answer is what is wrong with it. The sponsorship
         # policy wrote "Yes" into "...authorized to work there? (If you require
         # visa sponsorship ..., please provide a brief explanation.)".
+        # A LEGAL-STATUS QUESTION IN A TEXT BOX GETS THE STANDING AS A SENTENCE.
+        # VOIS: "Are you eligible to work in Romania, or would you need a work
+        # permit?" -- a bare Yes was refused below and nothing else answered,
+        # so the job stopped (2026-11-17). The legal reader decides the facts.
+        if (
+            (is_boolean_intent(intent) or is_bare_boolean(value))
+            and field.kind in {"text", "textarea"}
+            and not field.options
+        ):
+            try:
+                from ..ai.legal_claim import read_legal_claim, PERMIT_NEEDED, RIGHT_TO_WORK
+                claim = read_legal_claim(field.label, field.context_text[:300])
+            except Exception:  # noqa: BLE001
+                claim = None
+            if claim is not None and claim.topic in {PERMIT_NEEDED, RIGHT_TO_WORK}:
+                country = str(claim.country or "").strip()
+                place = country.replace("_", " ").title() if country else "the country of this role"
+                if country in {"turkiye", "turkey"}:
+                    value = "I am a Turkish citizen and fully authorized to work in Türkiye; no work permit is needed."
+                else:
+                    value = (f"I would need a work permit to work in {place}. I am a Turkish citizen based in "
+                             "Istanbul and would require employer visa sponsorship; I am ready to relocate.")
+                plan["value"] = value
+                print(f"      [LEGAL-PROSE] {field.label[:44]}: durum cümleyle yazılıyor")
         if (
             (is_boolean_intent(intent) or is_bare_boolean(value))
             and field.kind in {"text", "textarea"}
