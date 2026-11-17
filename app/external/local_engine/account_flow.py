@@ -3453,6 +3453,20 @@ class AccountFlowManager:
             )
         return True
 
+    def _person_passed_captcha_here(self) -> bool:
+        """The registration form in front of us holds a CAPTCHA the person solved.
+
+        The portal is "known" from the moment its registration CAPTCHA was
+        left for the person (captcha_pending), and a known portal is signed
+        into: the engine would walk away from the solved form to a sign-in
+        that cannot succeed -- the account is this very form, unsent.
+        """
+        try:
+            return bool(self._registration_form_visible() and _captcha_solution_present(self.page))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "person_passed_captcha_here")
+            return False
+
     def sign_in_if_known(self) -> bool:
         """A portal that already holds an account is signed into, not joined.
 
@@ -3460,6 +3474,8 @@ class AccountFlowManager:
         form, alone or inside the application) and offers a sign-in link.
         """
         if not self.registry.known(str(self.page.url or "")):
+            return False
+        if self._person_passed_captcha_here():
             return False
         shape = self._form_shape()
         # ...or where the form itself offers the member's way in: GetHired
@@ -3565,7 +3581,8 @@ class AccountFlowManager:
         # (user, 2026-10-20: "hala register olmaya çalışıyor"). Workday's
         # "Apply Manually" lands on Create Account: DXC, Astreya, ArianeGroup
         # and HR Hub were registered again on every advert.
-        if self._registration_form_visible() and self.registry.known(str(self.page.url or "")):
+        if (self._registration_form_visible() and self.registry.known(str(self.page.url or ""))
+                and not self._person_passed_captcha_here()):
             if self.sign_in_via_page_link("bu portalda hesap kayıtlı; kayıt yerine giriş"):
                 return True
         # "I AM A NEW USER / I ALREADY HAVE A USER PROFILE -> LOG IN." Deutsche
