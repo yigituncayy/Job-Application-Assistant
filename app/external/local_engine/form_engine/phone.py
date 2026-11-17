@@ -1963,6 +1963,17 @@ class PhoneNumberMixin(FormEngineConstants):
         answer: str,
     ) -> list[str]:
         """Return deterministic phone formats in the site's most likely order."""
+        # REACT-PHONE-NUMBER-INPUT READS THE COUNTRY FROM THE "+". Clearing its
+        # box resets the country select to the default (US); the subscriber
+        # digits then became "+1 905301234566" (dLocal / nodi.global,
+        # 2026-11-17). "+90..." typed in full sets Türkiye itself.
+        try:
+            rpni = bool(target.evaluate("n => n.classList.contains('PhoneInputInput')"))
+        except Exception:  # noqa: BLE001
+            rpni = False
+        if rpni:
+            # The writer appends these digits after the widget's own "+90".
+            return [self._format_phone_for_widget(answer, split_prefix=True)]
         split = self._phone_has_separate_prefix_selector(target)
         try:
             state = target.evaluate(

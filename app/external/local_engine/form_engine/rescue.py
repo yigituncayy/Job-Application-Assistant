@@ -504,7 +504,27 @@ class FieldRescueMixin(FormEngineConstants):
                                 fill_value = candidates[0]
                         except Exception as _obs_exc:  # noqa: BLE001
                             obs.swallowed(_obs_exc, "_rescue_core_contact_fields.phone_format")
-                loc.fill(fill_value, timeout=1200)
+                rpni = False
+                if semantic == "phone":
+                    try:
+                        rpni = bool(loc.evaluate("n => n.classList.contains('PhoneInputInput')"))
+                    except Exception:  # noqa: BLE001
+                        rpni = False
+                if rpni:
+                    # react-phone-number-input: emptying the box resets its
+                    # country to US ("+1 905..."); country first, digits after
+                    # the "+90" it then shows (dLocal, 2026-11-17).
+                    country = loc.locator(
+                        "xpath=ancestor::*[contains(@class,'PhoneInput')][1]//select[contains(@class,'PhoneInputCountrySelect')]"
+                    ).first
+                    if country.count():
+                        country.select_option("TR", timeout=3_000)
+                        self.page.wait_for_timeout(300)
+                    loc.click(timeout=1200)
+                    loc.press("End")
+                    loc.press_sequentially(self._format_phone_for_widget(value, split_prefix=True), delay=30)
+                else:
+                    loc.fill(fill_value, timeout=1200)
                 try:
                     loc.press("Tab", timeout=500)
                 except Exception as _obs_exc:

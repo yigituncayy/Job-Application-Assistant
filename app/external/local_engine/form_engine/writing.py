@@ -996,6 +996,40 @@ class FieldWriterMixin(FormEngineConstants):
                 return
         # Taleo draws its phone boxes as type=text: the number is still a
         # phone number, and the page's mask (999-999-9999) still applies.
+        # REACT-PHONE-NUMBER-INPUT: COUNTRY FIRST, THEN DIGITS, NEVER CLEARED.
+        # Emptying the box resets its country to the default (US) and every
+        # typed form became "+1 905301234566" (dLocal / nodi.global). Its own
+        # <select> takes TR, the box then shows "+90", and the subscriber
+        # digits are appended after it (2026-11-17).
+        if field.kind in {"tel", "text"}:
+            try:
+                rpni = bool(target.evaluate("n => n.classList.contains('PhoneInputInput')"))
+            except Exception:  # noqa: BLE001
+                rpni = False
+            if rpni:
+                digits = self._format_phone_for_widget(answer, split_prefix=True)
+                country = target.locator(
+                    "xpath=ancestor::*[contains(@class,'PhoneInput')][1]//select[contains(@class,'PhoneInputCountrySelect')]"
+                ).first
+                if country.count():
+                    country.select_option("TR", timeout=3_000)
+                    target.page.wait_for_timeout(300)
+                shown = re.sub(r"\D", "", target.input_value(timeout=1_000) or "")
+                if shown.endswith(digits):
+                    return
+                target.click(timeout=3_000)
+                if shown not in {"", "90"}:
+                    # Leave only the "+90" the widget owns.
+                    target.press("End")
+                    for _ in range(len(target.input_value(timeout=1_000) or "")):
+                        target.press("Backspace")
+                    country.select_option("TR", timeout=3_000) if country.count() else None
+                    target.page.wait_for_timeout(300)
+                    target.click(timeout=3_000)
+                target.press("End")
+                target.press_sequentially(digits, delay=30)
+                target.page.wait_for_timeout(300)
+                return
         if field.kind == "tel" or (
             field.kind == "text" and self._operation_key(field) == "phone:number"
         ):
