@@ -780,6 +780,42 @@ class ChoiceWriterMixin(FormEngineConstants):
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_fill_combobox.react_multi")
             raise RuntimeError(f"multiselect-react-dropdown seçmedi: {answer}")
+        # A UI5 VALUE-HELP INPUT TAKES A ROW, NOT TEXT. SuccessFactors' new
+        # apply page (Hiab, "How did you hear about this position?"): typed
+        # "LinkedIn" stood in the box, its suggestion row stayed open and
+        # Next stayed disabled (2026-11-17). The row is clicked.
+        try:
+            ui5_input = bool(target.evaluate(
+                "el => { const h = el.getRootNode && el.getRootNode().host;"
+                " return !!h && /^UI5-INPUT/.test(h.tagName); }"))
+        except Exception:  # noqa: BLE001
+            ui5_input = False
+        if ui5_input and "||" not in str(answer):
+            wanted = normalize_text(str(answer))
+            target.click(timeout=3_000)
+            target.fill("")
+            target.press_sequentially(str(answer), delay=35)
+            self.page.wait_for_timeout(900)
+            rows = self.page.locator("li[role=option]")
+            pick = None
+            for i in range(min(rows.count(), 80)):
+                row = rows.nth(i)
+                try:
+                    if not row.is_visible():
+                        continue
+                    said = normalize_text(row.inner_text(timeout=500) or "")
+                except Exception:  # noqa: BLE001
+                    continue
+                if said == wanted:
+                    pick = row
+                    break
+                if pick is None and wanted and wanted in said:
+                    pick = row
+            if pick is None:
+                raise RuntimeError(f"UI5 öneri listesinde satır yok: {answer}")
+            pick.click(timeout=3_000)
+            self.page.wait_for_timeout(600)
+            return
         # A WORKDAY PROMPT TAKES A CHIP, NOT TEXT. McKesson's Voluntary
         # Disclosures "Race/Ethnicity" (data-uxi-widget-type=selectinput):
         # "White" was typed, no row was committed, the box emptied and the

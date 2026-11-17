@@ -232,9 +232,25 @@ class FieldExtractionMixin(FormEngineConstants):
                   // CV slot "Resume / CV" was never fed (2026-11-17).
                   if(String(el.getAttribute('type')||'').toLowerCase()==='file' && root.host
                      && /file-uploader/i.test(root.host.tagName+' '+(root.host.getAttribute('data-testid')||''))){
-                    for(let up=root.host.parentElement, d=0; up && d<12; up=up.parentElement, d+=1){
-                      if(up.querySelectorAll('[data-testid="file-uploader"],[ui5-file-uploader]').length>1) break;
-                      const said=clean(String(up.innerText||'').replace(/\bBrowse\b/gi,' ')).slice(0,220);
+                    // The uploader's own furniture ("Browse", "Uploaded On: 17
+                    // Nov 2026 · File Size: 91.5 KB") is not a name.
+                    const bare=t=>clean(String(t||'').replace(/Browse/gi,' ')
+                      .replace(/Uploaded On:[^·\n]*·?/gi,' ')
+                      .replace(/File Size:\s*[\d.,]+\s*[KMG]?B/gi,' '));
+                    for(let up=root.host.parentElement, prev=root.host, d=0; up && d<12; prev=up, up=up.parentElement, d+=1){
+                      if(up.querySelectorAll('[data-testid="file-uploader"],[ui5-file-uploader]').length>1){
+                        // Two slots in one block (Cover Letter + Others): this
+                        // slot's words are the siblings just above its branch.
+                        const parts=[];
+                        for(let sib=prev.previousElementSibling; sib && parts.length<3; sib=sib.previousElementSibling){
+                          if(sib.querySelector('[data-testid="file-uploader"],[ui5-file-uploader]')) break;
+                          const t=bare(sib.innerText||''); if(t) parts.unshift(t);
+                        }
+                        const said=clean(parts.join(' ')).slice(0,220);
+                        if(said.length>=3) labels.push(said);
+                        break;
+                      }
+                      const said=bare(up.innerText||'').slice(0,220);
                       if(said.length>=3){ labels.push(said); break; }
                     }
                   }

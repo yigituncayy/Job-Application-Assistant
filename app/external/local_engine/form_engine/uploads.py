@@ -2354,6 +2354,15 @@ class FileUploadMixin(FormEngineConstants):
         # "CV / Resume" by the fallback they took 61 refused CV uploads.
         if re.search(r"(^|\s)(video|videos|recording|camcorder|webcam)(\s|$)", label):
             return "blocked"
+        # BOTH WORDS: THE SLOT'S NAME COMES FIRST. SuccessFactors (Hiab):
+        # "Cover Letter -- Complement your resume with a cover letter ..." took
+        # the CV because "resume" was checked first (2026-11-17).
+        if contains(label, resume_tokens) and contains(label, cover_tokens):
+            def first(tokens: tuple[str, ...]) -> int:
+                spots = [m.start() for t in tokens for m in re.finditer(
+                    r"(?:^|(?<=\s))cv(?=\s|$)" if t == "cv" else re.escape(t), label)]
+                return min(spots) if spots else 10**6
+            return "cover" if first(cover_tokens) < first(resume_tokens) else "resume"
         if contains(label, resume_tokens):
             return "resume"
         if contains(label, cover_tokens):

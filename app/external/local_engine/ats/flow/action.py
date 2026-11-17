@@ -225,6 +225,19 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                 if action is not None:
                     print(f"      [ACTION] sayfanın söylediği gönderim düğmesi: '{named.group(1).strip()}'")
                     obs.event("action.page_named_submit", label=named.group(1).strip()[:60])
+            # THE REVIEW STEP OF A STARTED APPLICATION SENDS WITH "APPLY".
+            # SuccessFactors' new wizard (Hiab): steps 1-4 filled, step "5.
+            # Review" shows the answers read-only over one bare "Apply" -- read
+            # as an entry CTA, the finished application stopped (2026-11-17).
+            if action is None and (run.form_started or getattr(adapter, "_application_form_started", False)) \
+                    and re.search(r"(?im)^\s*(?:\d+\.\s*)?(?:review|review (?:and|&) submit|überprüfen|zusammenfassung"
+                                  r"|summary|revisar|riepilogo|récapitulatif|controleren)\s*$", said):
+                for word in ("Apply", "Apply now", "Bewerben", "Jetzt bewerben", "Postuler", "Solicitar", "Candidati"):
+                    action = adapter.find_supervisor_target_fast(word)
+                    if action is not None:
+                        print(f"      [ACTION] inceleme adımının gönderim düğmesi: '{word}'")
+                        obs.event("action.review_step_apply", label=word)
+                        break
         if action is None:
             # A PAGE WITH NOTHING TO PRESS MAY BE THE THANK-YOU PAGE. Ryanair's
             # /success came after a Submit the engine had recorded as Next,
