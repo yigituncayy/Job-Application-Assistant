@@ -905,6 +905,11 @@ _SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
       "autochtone", "premieres nations"),
      ("indigenous",)),
     (("veteran",), ("veteran_status",)),
+    # User, 2026-11-17: "I'm single." edara's required "Marital Status"
+    # stopped the job as an unrecorded sensitive fact.
+    (("marital", "civil status", "familienstand", "etat civil", "medeni hal", "medeni durum",
+      "estado civil", "stato civile", "burgerlijke staat", "stan cywilny", "rodinny stav"),
+     ("marital_status",)),
     # German forms ask "Schwerbehinderung/Gleichstellung" (Hamburg Wasser):
     # the recorded "No" answers it, not a human.
     # Perth Airport: "Are there any medical conditions, health issues or
@@ -954,6 +959,10 @@ DEMOGRAPHIC_SYNONYMS: tuple[tuple[str, ...], ...] = (
      "Heterosexual or straight"),
     ("Male", "Man", "M", "Homme", "Masculin", "Hombre", "Masculino"),
     ("Female", "Woman", "F", "Femme", "Féminin", "Mujer", "Femenino"),
+    # Marital status (record: Single).
+    ("Single", "Never married", "Unmarried", "Not married", "Bekar", "Bekâr", "Ledig", "Célibataire",
+     "Celibataire", "Soltero", "Soltera", "Solteiro", "Celibe", "Nubile", "Ongehuwd", "Alleenstaand",
+     "Kawaler", "Panna", "Svobodný", "Single (never married)"),
 )
 
 
