@@ -226,6 +226,18 @@ class FieldExtractionMixin(FormEngineConstants):
                   // With nothing else inside, the label is looked for beside
                   // the host ("Telefonnummer").
                   const ownShown=clean(el.innerText||el.textContent||'');
+                  // A UI5 FILE UPLOADER IS NAMED BY THE BLOCK AROUND ITS HOST.
+                  // SuccessFactors' new apply page (Hiab): the geometric search
+                  // below picked the page's "Skip to main content" link and the
+                  // CV slot "Resume / CV" was never fed (2026-11-17).
+                  if(String(el.getAttribute('type')||'').toLowerCase()==='file' && root.host
+                     && /file-uploader/i.test(root.host.tagName+' '+(root.host.getAttribute('data-testid')||''))){
+                    for(let up=root.host.parentElement, d=0; up && d<12; up=up.parentElement, d+=1){
+                      if(up.querySelectorAll('[data-testid="file-uploader"],[ui5-file-uploader]').length>1) break;
+                      const said=clean(String(up.innerText||'').replace(/\bBrowse\b/gi,' ')).slice(0,220);
+                      if(said.length>=3){ labels.push(said); break; }
+                    }
+                  }
                   for(const scope of [root, root.host ? root.host.getRootNode?.() : null]){
                   if(labels.length || !scope || !scope.querySelectorAll) continue;
                   if(true){

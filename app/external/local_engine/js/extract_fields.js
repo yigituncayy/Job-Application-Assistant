@@ -911,6 +911,22 @@
               const selectToggleCarrier = new Map();
               const popupSelectLabel = new Map();
               const labelFor = (node, container) => {
+                // A UI5 FILE UPLOADER'S INPUT LIVES IN ITS OWN SHADOW ROOT.
+                // Nothing there names it; the name is the block around the
+                // <ui5-file-uploader> host. SuccessFactors' new apply page
+                // (Hiab, "Resume / CV ... uploading your CV ... Browse") was
+                // read as "Skip to main content" and the CV never went up
+                // (2026-11-17).
+                if (node.tagName === 'INPUT' && String(node.type || '').toLowerCase() === 'file') {
+                  const host = node.getRootNode && node.getRootNode().host;
+                  if (host && /file-uploader/i.test(host.tagName + ' ' + (host.getAttribute('data-testid') || ''))) {
+                    for (let up = host.parentElement, d = 0; up && d < 12; up = up.parentElement, d += 1) {
+                      if (up.querySelectorAll('[data-testid="file-uploader"],[ui5-file-uploader]').length > 1) break;
+                      const said = clean(String(up.innerText || '').replace(/\bBrowse\b/gi, ' ')).slice(0, 220);
+                      if (said.length >= 3) return said;
+                    }
+                  }
+                }
                 // A WORKDAY PROMPT WHOSE aria-label ECHOES ITS VALUE ("I'm not
                 // authorized to work in this country right now Required") is
                 // named by its fieldset legend. Acronis' "Work Eligibility"

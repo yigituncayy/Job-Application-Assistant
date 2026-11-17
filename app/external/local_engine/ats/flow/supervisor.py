@@ -267,7 +267,19 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                         # EY's button leaves for its public site (careers.ey.com),
                         # whose search does not know the LinkedIn title either.
                         if not re.search(r"(?i)successfactors\.|sapsf\.", str(adapter.page.url or "")):
-                            raise LookupError("search left the SuccessFactors site")
+                            # ...but a SuccessFactors career site (RMK
+                            # "/search") is the same tenant, and the click
+                            # dropped the keyword: Hiab's careers.hiab.com
+                            # listed all 83 jobs for "" (2026-11-17). Its own
+                            # search takes ?q=.
+                            from urllib.parse import quote, urlsplit
+                            public = urlsplit(str(adapter.page.url or ""))
+                            if not re.match(r"(?i)^/search", public.path or ""):
+                                raise LookupError("search left the SuccessFactors site")
+                            plain = re.sub(r"\s*\((?:m|f|w|d|x)(?:/[mfwdx])+\)\s*$", "", title, flags=re.I)
+                            adapter.page.goto(f"{public.scheme}://{public.netloc}/search/?q={quote(plain)}",
+                                              wait_until="domcontentloaded", timeout=30000)
+                            adapter.page.wait_for_timeout(3000)
                         hit = _hit()
                 missing = hit.count() == 0
                 if hit.count():
@@ -280,6 +292,10 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                     print(f"      [SF-SEARCH] arama sayfasında '{title[:60]}' bulunamadı")
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "sf_search_open")
+                # A slow site is not a missing posting: Hiab's search timed
+                # out (504 minutes earlier) and the job was closed for good.
+                if not isinstance(_obs_exc, LookupError):
+                    missing = False
             # THE POSTING IS NOT ON THE SITE: nothing to apply to. EY's Polish
             # LinkedIn ads link to the bare search; the titles exist nowhere
             # on EY's site and the engine filled the search form as an
