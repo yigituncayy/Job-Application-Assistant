@@ -274,7 +274,9 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
                             # search takes ?q=.
                             from urllib.parse import quote, urlsplit
                             public = urlsplit(str(adapter.page.url or ""))
-                            if not re.match(r"(?i)^/search", public.path or ""):
+                            # IDEMIA's button lands on the site's home page
+                            # (careers.idemia.com/); its search is /search too.
+                            if not public.netloc:
                                 raise LookupError("search left the SuccessFactors site")
                             plain = re.sub(r"\s*\((?:m|f|w|d|x)(?:/[mfwdx])+\)\s*$", "", title, flags=re.I)
                             adapter.page.goto(f"{public.scheme}://{public.netloc}/search/?q={quote(plain)}",
