@@ -451,6 +451,28 @@ class LocalFallbackProcessor:
         return ""
 
     @staticmethod
+    def _redirected_to_search_without_posting(page, row) -> str:
+        """A job link that landed on the site's search, without the job in it.
+
+        Transport for NSW: /job/... redirected to /search/?q=Cloud+DevOps+Engineer
+        listing 33 other jobs; the run looked for Apply twice (2026-11-17).
+        """
+        try:
+            from urllib.parse import urlsplit as _us, parse_qs as _pq
+            u = _us(str(page.url or ""))
+            q = " ".join(_pq(u.query).get("q", []) + _pq(u.query).get("keyword", []))
+            want = re.sub(r"\s*\((?:[mfwdx]\s*/\s*)+[mfwdx]\)\s*", " ", str(row["title"] or ""), flags=re.I).strip()
+            if not (re.search(r"(?i)/search\b", u.path or "") and q.strip() and want):
+                return ""
+            links = page.evaluate("() => [...document.querySelectorAll('a')].map(a => (a.innerText||'').trim().toLowerCase())") or []
+            if any(want.casefold() in str(t) for t in links):
+                return ""
+            return f"job link redirected to site search ({q[:60]}); posting not listed"
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "closed_posting.search_redirect")
+            return ""
+
+    @staticmethod
     def _landing_reports_existing_application(page) -> bool:
         """An "already applied" page with no form on it ends the job at once."""
         try:
@@ -4053,6 +4075,8 @@ class LocalFallbackProcessor:
                             print("      ! Site bu ilana zaten başvurulmuş diyor (Applied); ilan geçiliyor.")
                             return False
                         closed_late = self._landing_reports_closed_posting(page)
+                        if not closed_late:
+                            closed_late = self._redirected_to_search_without_posting(page, row)
                         if closed_late:
                             self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"posting closed: {closed_late[:120]}")
                             obs.event("job.posting_closed", url=str(page.url)[:200], phrase=closed_late[:160])
@@ -4227,6 +4251,12 @@ class LocalFallbackProcessor:
                             # submitted" portal: both were recorded as "no Apply
                             # button" (2026-11-16). An entry/action checkpoint
                             # on a confirmed success page is the outcome.
+                            if checkpoint_code == "application_entry_not_found":
+                                gone = self._redirected_to_search_without_posting(page, row)
+                                if gone:
+                                    self.tracking_db.set_status(job_id, "LOCAL_SKIPPED", f"posting closed: {gone[:120]}")
+                                    print(f"      ! İlan kapanmış: {gone}")
+                                    return False
                             if checkpoint_code in {"application_entry_not_found", "action_not_found"}:
                                 try:
                                     from .local_engine.submission_state import SubmissionSuccessDetector as _SSD
