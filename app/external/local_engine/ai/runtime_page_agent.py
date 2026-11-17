@@ -322,6 +322,26 @@ class PageAgentMixin:
                 raw["milliseconds"] = 1500
             did = f"{name} {target}".strip() + (f" = {raw.get('value') or raw.get('option_text')}" if raw.get("value") or raw.get("option_text") else "")
             lie = ""  # Cpl: a fill with no detected field read it unset (UnboundLocalError)
+            # LEGAL STATUS IS NEVER THE AGENT'S TO SET. edara (Oracle): the agent
+            # opened the Turkish citizenship card and chose "Expired" for
+            # Citizenship Status to clear "Fields to fix" (2026-11-18). Any
+            # click/fill/select inside a citizenship, nationality, visa, permit,
+            # residency or work-authorisation question is refused outright.
+            if name in {"click", "fill", "select_option"}:
+                _scope_text = " ".join([
+                    target,
+                    str(getattr(getattr(ref, "detected", None), "label", "") or "") if ref is not None else "",
+                ])
+                if re.search(
+                    r"(?i)\b(citizenship|nationality|staatsangeh|vatanda[sş]l[ıi]k|visa|work permit|residence permit|"
+                    r"residency status|immigration|work authori[sz]ation|right to work|authori[sz]ed to work|"
+                    r"eligible to work|legally (?:permitted|eligible|authori[sz]ed)|sponsorship)\b", _scope_text
+                ) and not re.search(r"(?i)^\s*(?:save|ok|done|close|cancel|edit)\b", target):
+                    history.append({"step": str(step), "did": f"{name} {target}"[:160],
+                                    "result": "refused: legal-status questions are answered only by the engine's policy"})
+                    obs.event("ai.page_agent_legal_refused", target=target[:160])
+                    previous = None
+                    continue
             # A CLICK ON AN OPTION IS AN ANSWER TOO. Camunda: the agent clicked
             # "Yes" under "Are you legally eligible to work in the country...",
             # then "I am a citizen / permanent resident" (2026-11-14) -- the
