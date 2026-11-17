@@ -300,6 +300,12 @@ DECOY_ACTION_WORDS: tuple[str, ...] = (
     "open application", "general application", "introduce yourself",
     "initiativbewerbung", "candidature spontanée", "candidature spontanee",
     "candidatura espontánea", "candidatura espontanea", "open sollicitatie",
+    # ...nor is the talent pool's door or the candidate's own area: OutSystems
+    # "Apply for future opportunities", Roche "Candidate Hub" and Fiserv
+    # "Candidate Resources" (pressed three times) were taken as the starter
+    # (2026-11-13..16).
+    "apply for future opportunities", "future opportunities",
+    "candidate hub", "candidate resources", "candidate home", "candidate zone",
     # A LIST'S PAGINATION IS NOT A FORM STEP. Cognizant's link landed on the
     # job list and "Next page" was pressed three times; Service Global's
     # portal got "Load More" the same way.
