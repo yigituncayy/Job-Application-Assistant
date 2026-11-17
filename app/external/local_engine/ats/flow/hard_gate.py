@@ -27,8 +27,49 @@ def applies(run: Any) -> bool:
     return run.form_is_open
 
 
+def _false_legal_answers(adapter: Any) -> list[str]:
+    """Labels whose CURRENT value claims a standing the applicant lacks."""
+    from ...form_engine.answer_selection import _false_legal_claim
+
+    found: list[str] = []
+    try:
+        fields = adapter.form.extract_fields()
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "hard_gate.legal_audit_extract")
+        return found
+    for field in fields:
+        value = str(getattr(field, "value", "") or "").strip()
+        if not value or field.kind in {"file", "password"}:
+            continue
+        try:
+            if _false_legal_claim(adapter.form, field, value):
+                found.append(str(field.label or field.key)[:80])
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "hard_gate.legal_audit")
+    return found
+
+
 def execute(run: Any) -> PhaseResult:
     adapter = run.adapter
+    # NO FALSE LEGAL ANSWER LEAVES THE PAGE, WHOEVER WROTE IT. SuccessFactors
+    # (Swiss Re) restored "Are you authorized/eligible to work in the job
+    # location? Yes" from the candidate profile; the ordered fill stopped at
+    # an earlier field and never re-read it (2026-11-17). Every visible value
+    # is audited before any Next/Submit: one re-fill, else stop.
+    lies = _false_legal_answers(adapter)
+    if lies:
+        print("      [LEGAL-AUDIT] yanlış hukuki cevap sayfada: " + ", ".join(lies[:4]) + "; yeniden dolduruluyor")
+        obs.event("legal_audit.false_value", level="WARNING", labels="; ".join(lies)[:300])
+        try:
+            adapter.form.fill_visible_form()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "hard_gate.legal_refill")
+        lies = _false_legal_answers(adapter)
+        if lies:
+            raise ManualCheckpoint(
+                "Gönderim durduruldu: sayfadaki hukuki statü cevabı doğru değil: " + ", ".join(lies[:4]),
+                code="false_legal_answer", recoverable=False,
+            )
     # HARD FINAL DOM GATE. This is intentionally independent from
     # extract_fields()/AI semantics: no final action discovery or click
     # is allowed while the rendered page still contains required blanks
