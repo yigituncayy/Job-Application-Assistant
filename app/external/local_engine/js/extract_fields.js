@@ -882,8 +882,25 @@
                       const aboveGap = nr.top - item.rect.bottom;
                       const horizontalOverlap = Math.min(nr.right, item.rect.right)
                         - Math.max(nr.left, item.rect.left);
-                      const directlyAbove = aboveGap >= -4 && aboveGap <= 180
+                      // An intl-tel-input wrapper rises 6px into its heading
+                      // (Levi9 "Phone number*"): a little overlap is still above.
+                      const directlyAbove = aboveGap >= -12 && aboveGap <= 180
                         && horizontalOverlap > Math.min(40, nr.width * 0.25);
+                      // A LABEL STANDING OVER ANOTHER FIELD IS THAT FIELD'S.
+                      // Levi9's two-column grid: the phone box's row also holds
+                      // "Email address*" 336px to the left, which won, and the
+                      // e-mail address was typed into the phone box (2026-11-17).
+                      if (sameRow && !directlyAbove && leftGap > 120) {
+                        const owned = [...document.querySelectorAll('input:not([type="hidden"]),select,textarea')]
+                          .some(c => {
+                            if (c === node || !rawVisible(c)) return false;
+                            const cr = c.getBoundingClientRect();
+                            const gap = cr.top - item.rect.bottom;
+                            const over = Math.min(cr.right, item.rect.right) - Math.max(cr.left, item.rect.left);
+                            return gap >= -12 && gap <= 80 && over > 20;
+                          });
+                        if (owned) return false;
+                      }
                       return sameRow || directlyAbove;
                     })
                     .map(item => {
