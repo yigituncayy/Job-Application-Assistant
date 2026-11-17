@@ -1188,6 +1188,19 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             chosen_meta = {"source": "TRUTH_RECORD", "intent": "PERMIT_DETAIL"}
             print(f"      [PERMIT-DETAIL] {str(field.label or '')[:60]}: izin yok (kayıt)")
 
+    # A CITIZENSHIP HE HOLDS HAS NO END DATE. edara (Oracle): the citizenship
+    # card's optional "To Date" got his birth date, Oracle then demanded status
+    # "Expired" and the page agent tried to set it (2026-11-18). An end/to
+    # date inside a citizenship or nationality block stays empty.
+    citizenship_block = re.search(r"(?i)\b(citizenship|nationality|staatsangeh\w*|vatanda[sş]l[ıi]k)\b",
+                                  f"{field.label} {str(field.context_text or '')[:300]}")
+    if chosen is None and citizenship_block and not field.required and re.search(
+            r"(?i)^\W*(?:to|end|until|expir\w*)\s*(?:date)?\b", str(field.label or "")):
+        engine._mark_deliberate_blank(field)
+        _skip(ignored_optional, field, "vatandaslik bitis tarihi yok")
+        print(f"      [CITIZENSHIP] {str(field.label or '')[:60]}: süresiz vatandaşlık, boş bırakıldı")
+        return None
+
     # AN OPTIONAL "IF IT IS DIFFERENT, EXPLAIN" BOX ANSWERS A CONDITION HE DOES
     # NOT MEET. NSPA: "If the present nationality is different from the
     # nationality at birth, provide an explanation" got "Türkiye" -- his
