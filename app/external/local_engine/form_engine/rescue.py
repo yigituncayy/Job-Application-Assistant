@@ -254,6 +254,18 @@ class FieldRescueMixin(FormEngineConstants):
                       const text=clean(lab?.innerText||lab?.textContent||'');
                       if(text) return text;
                     }
+                    // THE FIELD'S OWN BLOCK, HOWEVER DEEP THE WIDGET. Levi9's
+                    // phone box sits four wrappers under <h6 class="input-field
+                    // __label">Phone number*</h6>; the geometric guess took
+                    // "Email address*" from the next column and the e-mail was
+                    // written into the phone box on every pass (2026-11-17).
+                    for(let up=el.parentElement, d=0; up && d<6; up=up.parentElement, d+=1){
+                      // The dial picker beside the number is part of this field.
+                      if([...up.querySelectorAll('input:not([type="hidden"]),textarea,select')].filter(visible).length>1) break;
+                      const lab=[...up.querySelectorAll('label,legend,h1,h2,h3,h4,h5,h6,[class*="label" i]')]
+                        .find(n=>!n.contains(el) && clean(n.innerText||n.textContent||''));
+                      if(lab) return clean(lab.innerText||lab.textContent||'');
+                    }
                     return geometricText(el);
                   };
 
@@ -676,6 +688,18 @@ class FieldRescueMixin(FormEngineConstants):
                       const lab=wrap.querySelector?.('label,legend,[class*="label" i]');
                       const text=clean(lab?.innerText||lab?.textContent||'');
                       if(text) return text;
+                    }
+                    // THE FIELD'S OWN BLOCK, HOWEVER DEEP THE WIDGET. Levi9's
+                    // phone box sits four wrappers under <h6 class="input-field
+                    // __label">Phone number*</h6>; the geometric guess took
+                    // "Email address*" from the next column and the e-mail was
+                    // written into the phone box on every pass (2026-11-17).
+                    for(let up=el.parentElement, d=0; up && d<6; up=up.parentElement, d+=1){
+                      // The dial picker beside the number is part of this field.
+                      if([...up.querySelectorAll('input:not([type="hidden"]),textarea,select')].filter(visible).length>1) break;
+                      const lab=[...up.querySelectorAll('label,legend,h1,h2,h3,h4,h5,h6,[class*="label" i]')]
+                        .find(n=>!n.contains(el) && clean(n.innerText||n.textContent||''));
+                      if(lab) return clean(lab.innerText||lab.textContent||'');
                     }
                     return geometricText(el);
                   };

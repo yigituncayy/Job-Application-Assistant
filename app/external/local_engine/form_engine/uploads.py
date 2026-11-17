@@ -1805,7 +1805,10 @@ class FileUploadMixin(FormEngineConstants):
         if not accept:
             return True
         suffix = path.suffix.casefold()
-        tokens = [token.strip().casefold() for token in accept.split(",") if token.strip()]
+        # A token that names no type ("." on Levi9's "Additional files")
+        # restricts nothing (2026-11-17).
+        tokens = [token.strip().casefold() for token in accept.split(",")
+                  if re.search(r"[a-z0-9*]", token.strip().casefold())]
         if not tokens:
             return True
         # A bare "*" or "*.*" means any file (InnoTech key.work: accept="*"
@@ -2927,6 +2930,11 @@ class FileUploadMixin(FormEngineConstants):
         """
         document = self._pdf_twin(document)
         accept = str(field.accept or "").casefold().strip()
+        # An accept list that names no type ("." on Levi9's required
+        # "Additional files") restricts nothing; read literally it refused every
+        # document and the required slot stopped the application (2026-11-17).
+        if not re.search(r"[a-z0-9*]", accept):
+            accept = ""
         if not accept or self._file_allowed_by_accept(document, accept):
             return document
         # Only PDF is worth synthesising: it is the one format every ATS takes
