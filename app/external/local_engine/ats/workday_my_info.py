@@ -340,6 +340,10 @@ def fill_my_information(page: Page, personal: dict) -> tuple[dict[str, str], lis
                 ok = bool(chip) or widgets.select_prompt_with_chip(
                     page, f"#{dom_id}", list(SOURCE_PATH)
                 )
+                if not ok:
+                    # No LinkedIn row on this tenant (BD): the careers site.
+                    site = widgets.select_career_site_source(page, f"#{dom_id}")
+                    ok, value = bool(site), (site or value)
             else:
                 chip = widgets.select_dial_code(page, f"#{dom_id}", DIAL_NUMBER, DIAL_SEARCH)
                 value = chip or DIAL_CODE

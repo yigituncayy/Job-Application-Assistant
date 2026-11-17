@@ -539,3 +539,47 @@ def select_prompt_with_chip(
         path=" > ".join(labels)[:80],
     )
     return ok
+
+
+#: Where an advert found on LinkedIn is applied to when a tenant's source tree
+#: has no LinkedIn row: the employer's own careers site.
+CAREER_SITE_CATEGORIES: tuple[str, ...] = (
+    "Career Site", "Careers Site", "Company Website", "Company Career Site",
+    "Corporate Website", "Website", "Karriereseite", "Unternehmenswebsite",
+)
+
+
+def select_career_site_source(page: Page, selector: str) -> str:
+    """Pick the tenant's own careers-site row; return its chip text or "".
+
+    BD's tree (Job Board: Flexa, Glassdoor, Monster...; Social Network:
+    Facebook, Twitter, Xing) has no LinkedIn at all. "LinkedIn" was typed,
+    no row committed, and My Information never passed (2026-11-17). The
+    application itself is made on the career site, so that row is true.
+    """
+    if not _await_control(page, selector, what="prompt"):
+        return ""
+    box = page.locator(selector).first
+    for category in CAREER_SITE_CATEGORIES:
+        try:
+            box.click(timeout=3_000)
+            if not _wait_for_rows(page, category):
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+                continue
+            top = {_norm(r) for r in _rows(page)}
+            if not _click_row(page, category):
+                page.keyboard.press("Escape")
+                continue
+            page.wait_for_timeout(1_200)
+            chip = str(page.evaluate(_CHIP_JS, selector) or "")
+            if _norm(chip) == _norm(category):
+                return chip  # the category was itself a leaf
+            leaves = [r for r in _rows(page) if _norm(r) not in top and "(+" not in r]
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+            if leaves and select_prompt_with_chip(page, selector, [category, leaves[0]]):
+                return leaves[0]
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday_widgets.career_site_source")
+    return ""
