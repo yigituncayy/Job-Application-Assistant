@@ -194,6 +194,7 @@ class AccountFlowManager:
         # stored password was never submitted and Sign up said "exists".
         r"^(?:sign|log) ?in with (?:e-?mail|password|email address)$", r"^sign in now$",
         r"^log p[aå]$", r"^logga in$", r"^logg inn$", r"^kirjaudu(?: sis[aä][aä]n)?$",
+        r"^log ?in\s*/\s*se connecter$", r"^sign in\s*/\s*(?:se connecter|connexion)$",
         r"^zaloguj(?: si[eę])?$", r"^p[rř]ihl[aá]sit(?: se)?$", r"^bejelentkez[eé]s$", r"^giri[sş] yap$",
         # SuccessFactors register page (Fujitsu): "Have an account already?" --
         # unmatched, "Email already exists" was submitted three times (2026-11-17).
@@ -206,6 +207,8 @@ class AccountFlowManager:
     #: but it has the same word-order problem, so the same shape is used.
     SUBMIT_CREATE_PATTERNS = (
         r"^\s*create\b.{0,24}\baccount\s*$", r"^\s*register\s*$",
+        # Compugen (Salesforce fRecruit): "Register/Registre" (2026-11-18).
+        r"^\s*register\s*/\s*\w+\s*$",
         r"^\s*sign ?up\s*$", r"^\s*submit\b.{0,24}\bregistration\s*$",
         r"^\s*konto\b.{0,24}\berstellen\s*$", r"^\s*erstellen\b.{0,24}\bkonto\s*$",
         r"^\s*registrieren\s*$", r"^\s*konto\b.{0,24}\banlegen\s*$",

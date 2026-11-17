@@ -906,12 +906,27 @@ def unecho(label: str) -> str:
     return match.group(1) if match else probe
 
 
+def _bilingual_halves(label: str) -> list[str]:
+    """ "Register/Registre", "Submit / Soumettre": each half is the caption.
+
+    Canadian portals (Compugen, Salesforce fRecruit) print every button in
+    English and French; no anchored matcher accepted the pair (2026-11-18).
+    """
+    probe = unecho(label)
+    parts = [p.strip() for p in re.split(r"\s*/\s*", probe)]
+    if len(parts) == 2 and all(1 < len(p) <= 40 for p in parts):
+        return parts
+    return []
+
+
 def is_next(label: str) -> bool:
-    return bool(next_pattern().fullmatch(unecho(label)))
+    return bool(next_pattern().fullmatch(unecho(label))) or any(
+        next_pattern().fullmatch(part) for part in _bilingual_halves(label))
 
 
 def is_submit(label: str) -> bool:
-    return bool(submit_pattern().fullmatch(unecho(label))) or sends_application(label)
+    return bool(submit_pattern().fullmatch(unecho(label))) or sends_application(label) or any(
+        submit_pattern().fullmatch(part) for part in _bilingual_halves(label))
 
 
 def apply_entry_alternation() -> str:
