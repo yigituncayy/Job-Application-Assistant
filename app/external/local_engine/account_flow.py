@@ -195,6 +195,10 @@ class AccountFlowManager:
         r"^(?:sign|log) ?in with (?:e-?mail|password|email address)$", r"^sign in now$",
         r"^log p[aå]$", r"^logga in$", r"^logg inn$", r"^kirjaudu(?: sis[aä][aä]n)?$",
         r"^zaloguj(?: si[eę])?$", r"^p[rř]ihl[aá]sit(?: se)?$", r"^bejelentkez[eé]s$", r"^giri[sş] yap$",
+        # SuccessFactors register page (Fujitsu): "Have an account already?" --
+        # unmatched, "Email already exists" was submitted three times (2026-11-17).
+        r"^(?:already have an account|have an account already|already registered)\s*\??\s*(?:(?:sign|log) ?in)?\s*\??$",
+        r"^(?:bereits registriert|sie haben bereits ein konto|vous avez d[eé]j[aà] un compte|ya tienes una cuenta)\s*\??",
     )
 
     #: The button that SUBMITS the registration form. Kept tighter than
@@ -675,7 +679,10 @@ class AccountFlowManager:
         for scope, selector in ((s, sel) for sel in selectors for s in scopes):
             try:
                 matches = scope.locator(selector)
-                count = min(matches.count(), 8)
+                # Gigya (SAP, Fujitsu) renders every screen's boxes at once:
+                # the visible sign-in password was the 10th password input
+                # and a cap of 8 never reached it (2026-11-17).
+                count = min(matches.count(), 40)
             except Exception:
                 continue
             # The first match in DOM order can sit behind a dialog that
@@ -3095,6 +3102,20 @@ class AccountFlowManager:
         tried.add(host)
         self._fill_first(self.EMAIL_INPUTS, email)
         self._fill_first((self.ACCOUNT_PASSWORD_INPUT,), password)
+        # AN EMPTY SIGN-IN IS NOT AN ATTEMPT. Fujitsu's SuccessFactors boxes
+        # loaded after the first look: Sign In was pressed over empty fields
+        # ("This field is required"), the one attempt per site was spent, and
+        # the real sign-in never ran (2026-11-17).
+        try:
+            # Gigya (SAP) keeps a dozen hidden password boxes on the page:
+            # only the visible one is this sign-in's.
+            boxes = self.page.locator(self.ACCOUNT_PASSWORD_INPUT + ":visible")
+            typed = any((boxes.nth(i).input_value(timeout=800) or "").strip() for i in range(min(boxes.count(), 4)))
+        except Exception:  # noqa: BLE001
+            typed = False
+        if not typed:
+            tried.discard(host)
+            return False
         login = find_clickable(self.page, self.LOGIN_PATTERNS)
         if login is None and not self._registration_form_visible():
             login = find_clickable(self.page, self.PASSWORD_STEP_SUBMIT, prefer_bottom=True)
@@ -3625,6 +3646,15 @@ class AccountFlowManager:
             tried_doors.add(host_now)
             if self.sign_in_via_page_link("mevcut kullanıcı kapısı; önce kayıtlı hesapla giriş"):
                 return True
+        # A SIGN-IN FORM THAT IS STILL LOADING IS NOT "NO FORM". Fujitsu's
+        # SuccessFactors drew its email/password boxes a moment late; the gate
+        # took "Don't have an account yet?", registered an existing e-mail and
+        # stopped as an account loop (2026-11-17).
+        for _ in range(8):
+            if self._login_form_visible() or self._registration_form_visible():
+                break
+            self.page.wait_for_timeout(400)
+        print(f"      [ACCOUNT] kapı: giriş formu={self._login_form_visible()} kayıt formu={self._registration_form_visible()}")
         if not self._registration_form_visible():
             if self._login_form_visible():
                 tried_login = True
@@ -3849,6 +3879,16 @@ class AccountFlowManager:
             safe_click(submit, timeout=6_000)
             self.page.wait_for_timeout(900)
             post = self._text()
+            # THE SITE'S ANSWER CAN TAKE SECONDS. SuccessFactors (Fujitsu) drew
+            # "Email already exists" after the 900ms read; the account was
+            # recorded as created and the job stopped on a verification mail
+            # that never comes (2026-11-17).
+            for _ in range(8):
+                if any(marker in post for marker in self.ACCOUNT_EXISTS_MARKERS) \
+                        or any(marker in post for marker in self.EMAIL_VERIFY_MARKERS):
+                    break
+                self.page.wait_for_timeout(400)
+                post = self._text()
 
             # Create-first ATS flows (notably Workday) may reveal that this
             # email already owns an account only AFTER submit. Treat that as a
