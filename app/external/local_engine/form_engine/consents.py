@@ -99,7 +99,9 @@ class ConsentMixin(FormEngineConstants):
                           .replace(/\s*\n\s*/g,''), 'i');
                       const legal=/(privacy|data processing|personal data|data protection|consent statement|privacy notice|datenschutz|personendaten|persoonsgegevens|privacidad|protection des donnees)/i;
                       const marketing=/(newsletter|marketing|campaigns?|promotional|advertis|job alert|product update|commercial communication)/i;
-                      const accept=/^(accept|accept all|accept and continue|agree|i agree|acknowledge|consent|continue|proceed|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren|kabul et|kabul ediyorum)(?:\s*(?:&|and)\s*continue)?$/i;
+                      // "I ACKNOWLEDGE" (Netflix/Eightfold's Candidate Privacy
+                      // dialog over the whole form, 2026-11-17).
+                      const accept=/^(accept|i accept|accept all|accept and continue|agree|i agree|acknowledge|i acknowledge|i understand|consent|i consent|continue|proceed|ok|accepteren|akkoord|accepter|aceptar|accetta|zustimmen|akzeptieren|kabul et|kabul ediyorum)(?:\s*(?:&|and)\s*continue)?$/i;
                       const reject=/^(decline|reject|disagree|print|cancel|close|back|weigern|ablehnen|reddet)$/i;
                       const openerRx=/(read and accept|accept|acknowledge).{0,40}(privacy|data)|data privacy statement|provide consent to create|consent to create my (?:candidate )?profile/i;
 
