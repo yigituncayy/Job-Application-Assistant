@@ -238,15 +238,32 @@ class ExternalDatabase:
             # the same application too: Revolut lists one position under two
             # LinkedIn ids, and the second filled the CAPTCHA_PENDING form
             # again from the top.
-            "SELECT linkedin_job_id, external_url, final_url FROM external_jobs WHERE linkedin_job_id<>? AND status IN "
+            "SELECT linkedin_job_id, external_url, final_url, title FROM external_jobs WHERE linkedin_job_id<>? AND status IN "
             "('LOCAL_SUBMITTED','SHORTLIST_APPLIED','CAPTCHA_PENDING','LOCAL_UNCONFIRMED','ALREADY_APPLIED')"
             " AND (external_url LIKE ? OR final_url LIKE ?)",
             (linkedin_job_id, base + "%", base + "%"),
         ).fetchall()
+        # THE URL MAY NAME ONLY THE EMPLOYER. SuccessFactors adverts arrive as
+        # careers?company=capgemitecP3 and UST's as one ripplehire token: one
+        # sent Sogeti application made every Capgemini job "submitted
+        # elsewhere" and 109 open jobs were never tried (2026-11-17). Two
+        # LinkedIn ids for one posting carry the same title; different titles
+        # are different jobs.
+        own_title = self._title_key(str((row["title"] if row else "") or ""))
         for hit in rows:
             if key in (self._posting_key(hit[1] or ""), self._posting_key(hit[2] or "")):
+                other = self._title_key(str(hit[3] or ""))
+                if own_title and other and own_title != other:
+                    continue
                 return str(hit[0])
         return ""
+
+    @staticmethod
+    def _title_key(title: str) -> str:
+        """A title without its gender tag, location tail and punctuation."""
+        text = re.sub(r"\((?:[mfwdxhn]\s*/\s*)+[mfwdxhn]\)|\b[mfwdxhn](?:/[mfwdxhn])+\b", " ", str(title or ""), flags=re.I)
+        text = re.split(r"\s[-–|@]\s", text)[0]
+        return " ".join(re.sub(r"[^\w]+", " ", text.casefold()).split())
 
     # THE EMPLOYER'S RECEIPT OUTRANKS THE ENGINE'S VERDICT (2026-11-09). Mail
     # from 10 days held ~50 "we received your application" receipts for jobs
@@ -260,7 +277,11 @@ class ExternalDatabase:
         "the and group gmbh ltd inc llc careers career technologies technology solutions services company for your "
         "application thank you limited international global corporation holding plc s.a sas spa bank systems "
         "software consulting digital engineering job jobs position role team energy portugal netherlands germany "
-        "australia spain france italy poland romania hungary belgium malta ireland nordics benelux iberica".split()
+        "australia spain france italy poland romania hungary belgium malta ireland nordics benelux iberica "
+        # An institution's kind is not its name: "University of Vienna" was
+        # settled by Wageningen University's portal mail (2026-11-17).
+        "university universitat universiteit universidad universita universite research institute college "
+        "school foundation centre center hospital council ministry national".split()
     )
     _OPEN_STATUSES = ("LOCAL_MANUAL_REQUIRED", "LOCAL_FAILED", "LOCAL_TIMEOUT", "LOCAL_SKIPPED",
                       "LOCAL_UNCONFIRMED", "LOCAL_ABANDONED", "LOCAL_INCOMPLETE")
