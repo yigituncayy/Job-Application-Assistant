@@ -192,6 +192,21 @@ class ConsentMixin(FormEngineConstants):
                           dialogs=legalDialogs();
                         }
                       }
+                      // A STATEMENT THAT OFFERS "REVOKE" IS ALREADY ACCEPTED.
+                      // SuccessFactors' profile step (Belden, Terma): the link
+                      // opened Print / Revoke / Close; with no Accept it was
+                      // left open over the page and every Next hit the dialog
+                      // (2026-11-17). It is closed and counted as done.
+                      if(!dialogs.length&&opener){
+                        const open=[...document.querySelectorAll('[role="dialog"],[aria-modal="true"],.modal,[class*="dialog" i],[class*="popup" i]')]
+                          .filter(visible)
+                          .find(d=>actionsIn(d).some(b=>/^revoke$|^widerrufen$|^r[ée]voquer$|^revocar$/i.test(clean(b.innerText||b.value||''))));
+                        if(open){
+                          const close=actionsIn(open).find(b=>/^(close|ok|schlie(ß|ss)en|fermer|cerrar|chiudi)$/i.test(clean(b.innerText||b.value||b.getAttribute('aria-label')||'')));
+                          if(close){ close.click(); await new Promise(r=>setTimeout(r,300)); }
+                          return {status:'already', receipt:'statement offers Revoke'};
+                        }
+                      }
                       if(!dialogs.length){
                         // A CONSENT THAT WILL NOT OPEN MAY BE WAITING FOR THE
                         // FORM. SuccessFactors says so in its own source:

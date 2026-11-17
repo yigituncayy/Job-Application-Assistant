@@ -229,9 +229,20 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
     # row opened.
     if re.search(r"(?i)successfactors\.|sapsf\.", url_now) and "career_job_req_id" not in url_now \
             and not getattr(adapter, "_sf_search_tried", False):
+        search_box = ('input[name="keyword"], input[aria-label="Keywords"], input[aria-label="Title" i], '
+                      'input[placeholder="Title" i], input[name*="keyword" i]')
         try:
-            keyword = adapter.page.locator('input[name="keyword"], input[aria-label="Keywords"]').first
+            keyword = adapter.page.locator(search_box).first
             has_search = keyword.count() > 0 and keyword.is_visible()
+            # Belden's career home shows a "Job Search" tab, not the box: the
+            # page agent then searched by hand for seven steps (2026-11-17).
+            if not has_search:
+                tab = adapter.page.get_by_role("link", name=re.compile(r"^\s*job search\s*$", re.I)).first
+                if tab.count() and tab.is_visible():
+                    tab.click(timeout=5_000)
+                    adapter.page.wait_for_timeout(3_000)
+                    keyword = adapter.page.locator(search_box).first
+                    has_search = keyword.count() > 0 and keyword.is_visible()
         except Exception:  # noqa: BLE001
             has_search = False
         title = str(getattr(getattr(adapter, "job", None), "title", "") or "").strip()

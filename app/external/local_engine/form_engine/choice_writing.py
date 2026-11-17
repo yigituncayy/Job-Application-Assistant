@@ -19,6 +19,17 @@ from ..probe import eval_deep
 class ChoiceWriterMixin(FormEngineConstants):
     def _fill_checkbox(self, target: Locator, answer: str, field: DetectedField | None = None) -> None:
         wanted = checkbox_intent(answer)
+        # A BOX NAMED IN THE ANSWER IS TICKED. Belden's availability page is a
+        # row of single boxes ("Afternoons", "Nights", "Saturdays", days); the
+        # answer names the chosen ones ("Monday||...||Friday", "Afternoons")
+        # and every box was skipped as "no state" (2026-11-17).
+        if wanted is None and field is not None:
+            own = {normalize_text(str(field.label or "").rstrip(" :*"))}
+            own |= {normalize_text(str(o or "")) for o in (field.options or [])}
+            own.discard("")
+            parts = {normalize_text(p) for p in re.split(r"\|\||,|;", str(answer or "")) if p.strip()}
+            if own and parts:
+                wanted = bool(own & parts)
         if wanted is None:
             # A sentence that neither opens with yes/no nor names a state is
             # not an instruction for a tick box; writing "no" for it is how an
