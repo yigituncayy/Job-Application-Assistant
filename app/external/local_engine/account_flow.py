@@ -273,7 +273,10 @@ class AccountFlowManager:
         r"\W+(?:\w+\W+){0,5}?(?:password|passwort|kennwort|mot de passe|contrase[nñ]a|senha|wachtwoord"
         r"|hasło|haslo|şifre|sifre|parola|credentials|anmeldedaten|zugangsdaten)\b"
         r"|\b(?:password|passwort|credentials|login|log in|sign in)\W+(?:\w+\W+){0,2}?"
-        r"(?:invalid|incorrect|wrong|failed|ungültig|falsch)\b",
+        r"(?:invalid|incorrect|wrong|failed|ungültig|falsch)\b"
+        # The adjective after the noun: "Correo o contraseña inválidos" (Altia).
+        r"|\b(?:contrase[nñ]a|mot de passe|wachtwoord|şifre|sifre|senha|password)\W+(?:\w+\W+){0,2}?"
+        r"(?:inv[aá]lid\w*|incorrect\w*|err[oó]ne\w*|ongeldig|onjuist|hatal\w*|yanl[ıi]\w*|errat\w*|non valid\w*)",
         re.I,
     )
 
@@ -2878,13 +2881,21 @@ class AccountFlowManager:
         r"|(?:username|user name|e-?mail|login) (?:and|or) password (?:may be|is|are|was|were) (?:incorrect|invalid|wrong)"
         r"|invalid (?:username|user name|e-?mail|login|credentials)(?: or password)?|incorrect (?:username|user name|e-?mail)(?: or password)?"
         r"|password errata|credenziali non valide|falsches passwort|benutzername oder passwort (?:ist )?(?:falsch|ung[üu]ltig)"
-        r"|contraseña incorrecta|mot de passe incorrect",
+        r"|contraseña incorrecta|mot de passe incorrect"
+        # "Correo o contraseña inválidos" (Altia, 2026-11-17) and its siblings.
+        r"|(?:correo|usuario|e-?mail)\s+o\s+contraseña\s+(?:no\s+)?(?:inv[aá]lid|incorrect|err[oó]ne)"
+        r"|(?:e-?mail|identifiant|adresse e-?mail)\s+ou\s+mot de passe\s+(?:invalide|incorrect)|identifiants? invalides?"
+        r"|e-?mail(?:adresse)?\s+oder\s+passwort\s+(?:ist\s+)?(?:falsch|ung[üu]ltig)"
+        r"|e-?mail(?:adres)?\s+of\s+wachtwoord\s+(?:is\s+)?(?:onjuist|ongeldig)|email\s+o\s+password\s+(?:non\s+)?(?:valid|errat)"
+        r"|(?:kullan[ıi]c[ıi] ad[ıi]|e-?posta)\s+veya\s+[şs]ifre\s+(?:hatal|yanl[ıi][şs])",
         re.I,
     )
 
     def _page_says_wrong_password(self) -> bool:
         try:
-            said = str(self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 5000)") or "")
+            # The sign-in panel can sit under a long advert: Altia's "Correo o
+            # contraseña inválidos" came after 5000 characters (2026-11-17).
+            said = str(self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 80000)") or "")
         except Exception:  # noqa: BLE001
             return False
         return bool(self._WRONG_PASSWORD_RX.search(said))
@@ -2978,6 +2989,10 @@ class AccountFlowManager:
                 r"reset\s+password", r"send(?:\s+(?:reset|link|email|e-mail))?", r"submit", r"continue",
                 r"zur[üu]cksetzen", r"senden", r"absenden", r"weiter", r"envoyer", r"enviar", r"invia",
                 r"verstuur", r"gönder", r"next",
+                # Altia: "Solicitar nueva contraseña" (2026-11-17).
+                r"request(?:\s+(?:a\s+)?(?:new\s+)?(?:password|link|reset))?", r"solicitar", r"restablecer",
+                r"r[ée]initialiser", r"demander", r"richiedi", r"reimposta", r"aanvragen", r"anfordern",
+                r"new\s+password", r"nueva\s+contrase", r"talep",
             ), prefer_bottom=True)
             if send is None:
                 return False
@@ -3367,9 +3382,11 @@ class AccountFlowManager:
         if signed_in:
             try:
                 now = str(self.page.url or "")
-                job = re.search(r"(?i)[?&](?:jobid|job_id|reqid|requisitionid)=([\w-]+)", url)
+                job = re.search(r"(?i)[?&](?:jobid|job_id|reqid|requisitionid)=([\w-]+)", url) \
+                    or re.search(r"(?i)/(?:jobs?|offers?|ofertas?|vacanc\w*|positions?)/([\w-]{6,})", url)
+                # Altia (Bizneo) signs in onto /cv/<name>/candidacies (2026-11-17).
                 if (job and job.group(1) not in now
-                        and re.search(r"(?i)profile|dashboard|myaccount|my-account|home|applications\b", now)):
+                        and re.search(r"(?i)profile|dashboard|myaccount|my-account|home|applications\b|/cv/|candidac|perfil", now)):
                     print("      [ACCOUNT] giriş panele indi; başvuru sayfasına dönülüyor")
                     self.page.goto(url, wait_until="domcontentloaded", timeout=45_000)
                     self.page.wait_for_timeout(2_500)
