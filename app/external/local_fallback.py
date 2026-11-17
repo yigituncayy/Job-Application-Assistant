@@ -101,21 +101,25 @@ def _page_in_maintenance(page) -> bool:
     # career sites (Hiab, Swiss Re) answered "504 Gateway Time-out / The server
     # didn't respond in time"; the job ended as application_entry_not_found
     # (2026-11-17). One reload; still down = rest the job like maintenance.
-    if len(text.strip()) < 400 and _GATEWAY_ERROR.search(text):
+    if len(text.strip()) < 1200 and _GATEWAY_ERROR.search(text):
         try:
             page.reload(wait_until="domcontentloaded", timeout=30_000)
             page.wait_for_timeout(4_000)
             text = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)") or "")
         except Exception:  # noqa: BLE001
             return True
-        if len(text.strip()) < 400 and _GATEWAY_ERROR.search(text):
+        if len(text.strip()) < 1200 and _GATEWAY_ERROR.search(text):
             return True
     return any(_MAINTENANCE_LINE.search(line) for line in text.splitlines()[:40] if line.strip())
 
 
 _GATEWAY_ERROR = re.compile(
     r"\b50[234]\b.{0,20}(?:gateway time-?out|bad gateway|service (?:temporarily )?unavailable)"
-    r"|the server didn'?t respond in time", re.I)
+    r"|the server didn'?t respond in time"
+    # A CLOUDFLARE FIREWALL BLOCK IS THE BROWSER'S, NOT THE JOB'S. MTA:
+    # "Sorry, you have been blocked ... Cloudflare Ray ID" read as "no Apply
+    # button" (2026-11-18). Rested and retried like a server error.
+    r"|sorry, you have been blocked|you are unable to access [\w.-]+\.\w+", re.I)
 
 
 def _is_applicant_address(address: str) -> bool:
