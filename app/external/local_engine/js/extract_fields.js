@@ -3463,6 +3463,11 @@
                 // from being routed into float conversion merely because a
                 // pattern, min/max, or validation message contains digits.
                 else if (type === 'email' || emailHintRx.test(semanticHint)) kind = 'email';
+                // THE PICKER'S CLASS BEATS A WORD IN THE LABEL. The Talent
+                // Hunter's "Last time on the phone:" is a flatpickr date box;
+                // read as a phone, the number was typed into a calendar and
+                // the job stopped (2026-11-17).
+                else if (looksLikeDateWidget && type !== 'tel' && type !== 'phone') kind = 'date';
                 else if (type === 'tel' || type === 'phone' || telHintRx.test(semanticHint)) kind = 'tel';
                 else if (type === 'url' || urlHintRx.test(semanticHint)) kind = 'url';
                 else if (dateHintRx.test(semanticHint)) kind = 'date';
