@@ -2140,7 +2140,9 @@ class AccountFlowManager:
             return False
 
     _SEND_CODE_RX = (
-        r"get\s+(?:an?\s+)?(?:otp|code|one[- ]time\s+(?:password|code))",
+        # PwC: "Get verification code" (2026-11-17).
+        r"get\s+(?:an?\s+|the\s+|my\s+)?(?:(?:verification|confirmation|access|security|login)\s+)?(?:otp|code|one[- ]time\s+(?:password|code))",
+        r"(?:verifizierungs|best[äa]tigungs|sicherheits)?code\s+(?:erhalten|zusenden)",
         r"send\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:otp|code|verification\s+code|one[- ]time)",
         r"request\s+(?:an?\s+)?(?:otp|code)",
         r"(?:code|otp)\s+(?:senden|anfordern|g[öo]nder)",
