@@ -810,6 +810,8 @@ class RepeatRowsMixin(FormEngineConstants):
             # first record no earlier box on this page has used.
             if kind != "language":
                 outside += " " + normalize_text(str(info.get("cards") or ""))
+                outside += " " + str((getattr(self, "_pre_editor_text", None) or {}).get(
+                    str(getattr(self.page, "url", "") or "").split("#")[0], ""))
             stamp = str(info.get("stamp") or "")
             used = self._editor_records_used.setdefault(
                 (str(getattr(self.page, "url", "") or "").split("#")[0], kind), set()

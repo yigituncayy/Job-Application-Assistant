@@ -1121,6 +1121,16 @@ class RepeatableSectionMixin(FormEngineConstants):
             body = normalize_text(self.page.locator("body").inner_text(timeout=1200))
         except Exception:
             body = ""
+        # WHAT WAS SAVED BEFORE THE EDITOR OPENS. Oracle removes its timeline
+        # cards while an "Add Experience" editor is open; with no card in
+        # view every new editor took NORTHWIND again and edara's draft held three
+        # NORTHWIND jobs, no Contoso, no Fabrikam (2026-11-17). The page as it
+        # stood before the editor is kept for the record choice.
+        if body:
+            seen = getattr(self, "_pre_editor_text", None)
+            if not isinstance(seen, dict):
+                seen = self._pre_editor_text = {}
+            seen[str(getattr(self.page, "url", "") or "").split("#")[0]] = body
         # A row being edited names its employer/school in input.value, which
         # innerText leaves out: UltiPro's School Name held "Anadolu
         # University", the page "had no school", and "Add Education" was
@@ -1487,7 +1497,11 @@ class RepeatableSectionMixin(FormEngineConstants):
         # parser drew three work rows whose "Company" the classifier did not
         # call an employer; "Add Position" was pressed three more times, each
         # new row deleted as surplus, five steps spent, one blank row sent.
-        if profile_rows and self._repeat_rows_shown("work_experience") >= len(profile_rows):
+        # ...UNLESS THE CARDS NAME ONE EMPLOYER AND MISS ANOTHER. Oracle's
+        # timeline held NORTHWIND three times: three rows, so "enough", while
+        # Contoso and Fabrikam were never added (edara, 2026-11-17).
+        names_missing = bool(known_companies) and any(n and n in body for n in known_companies)             and any(n and n not in body and n not in represented for n in known_companies)
+        if profile_rows and self._repeat_rows_shown("work_experience") >= len(profile_rows) and not names_missing:
             return False
         if not profile_rows or work_attempt >= len(profile_rows):
             return False
