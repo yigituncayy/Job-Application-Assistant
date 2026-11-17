@@ -966,6 +966,65 @@ class FieldWriterMixin(FormEngineConstants):
         obs.event("field.calendar_day_clicked", label=str(field.label or "")[:120], day=str(verdict.get("text") or ""))
         return True
 
+    def _retry_refused_date_format(self, target: Locator, field: DetectedField, answer: str, value: str) -> bool:
+        """A date box that refused the written date gets the SAME date in the
+        other common shapes, first one it keeps wins.
+
+        bpost (Cornerstone): a Belgian advert, so 15/01/2000 was written; the
+        box only reads MM/DD/YYYY or ISO, emptied itself, said "Please enter a
+        valid date" and the job stopped (2026-11-17). Only a date known
+        unambiguously (ISO answer, or a day above 12) is re-shaped.
+        """
+        try:
+            target.page.wait_for_timeout(350)
+            state = target.evaluate(
+                "el => { let w = el; for (let k = 0; k < 4 && w.parentElement; k++) w = w.parentElement;"
+                " return {v: el.value || '', bad: el.getAttribute('aria-invalid') === 'true',"
+                " said: (w.innerText || '').slice(0, 400)}; }") or {}
+        except Exception:  # noqa: BLE001
+            return False
+        refused = bool(state.get("bad")) or not str(state.get("v") or "").strip() \
+            or bool(re.search(r"(?i)valid date|g[üu]ltiges datum|date valide|fecha v[aá]lida|data valida|geldige datum", str(state.get("said") or "")))
+        if not refused:
+            return False
+        iso = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", str(answer or "")) or re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", str(value or ""))
+        if iso:
+            y, m, d = int(iso.group(1)), int(iso.group(2)), int(iso.group(3))
+        else:
+            parts = re.match(r"\s*(\d{1,2})[./-](\d{1,2})[./-](\d{4})\s*$", str(value or ""))
+            if not parts:
+                return False
+            a, b, y = int(parts.group(1)), int(parts.group(2)), int(parts.group(3))
+            if a > 12 and b <= 12:
+                d, m = a, b
+            elif b > 12 and a <= 12:
+                m, d = a, b
+            else:
+                return False
+        tried = {str(value or "").strip()}
+        for shape in (f"{m:02d}/{d:02d}/{y}", f"{y}-{m:02d}-{d:02d}", f"{d:02d}.{m:02d}.{y}", f"{d:02d}/{m:02d}/{y}"):
+            if shape in tried:
+                continue
+            tried.add(shape)
+            try:
+                target.click(timeout=2_000)
+                target.fill("")
+                target.press_sequentially(shape, delay=25)
+                target.press("Tab")
+                target.page.wait_for_timeout(500)
+                now = target.evaluate(
+                    "el => { let w = el; for (let k = 0; k < 4 && w.parentElement; k++) w = w.parentElement;"
+                    " return {v: el.value || '', bad: el.getAttribute('aria-invalid') === 'true', said: (w.innerText || '').slice(0, 400)}; }") or {}
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_retry_refused_date_format")
+                continue
+            if str(now.get("v") or "").strip() and not now.get("bad") and not re.search(
+                    r"(?i)valid date|g[üu]ltiges datum|date valide|fecha v[aá]lida|data valida|geldige datum", str(now.get("said") or "")):
+                print(f"      [DATE-FORMAT] {str(field.label)[:40]}: kutu {value} kabul etmedi; {shape} yazıldı")
+                obs.event("date.format_retry", label=str(field.label)[:80], refused=str(value)[:20], kept=shape)
+                return True
+        return False
+
     def _fill_textual(self, target: Locator, field: DetectedField, answer: str) -> None:
         value = answer
         # A CKEDITOR TEXTAREA IS HIDDEN; THE EDITOR OWNS THE TEXT. ELMO's
@@ -1110,6 +1169,11 @@ class FieldWriterMixin(FormEngineConstants):
                 target.press("Delete")
                 target.type(value, delay=25)
                 widget_typed = True
+                try:
+                    target.press("Tab")
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_fill_textual_date_keys.tab")
+                self._retry_refused_date_format(target, field, str(answer), str(value))
             except Exception as _obs_exc:
                 obs.swallowed(_obs_exc, "_fill_textual_date_keys")
         if not widget_typed:
@@ -1166,6 +1230,7 @@ class FieldWriterMixin(FormEngineConstants):
                                         " el.dispatchEvent(new Event('blur', {bubbles: true})); }")
                     except Exception as _obs_exc:
                         obs.swallowed(_obs_exc, "_fill_textual_date_commit")
+                    self._retry_refused_date_format(target, field, str(answer), str(value))
             except Exception:
                 target.click(force=True)
                 target.press("Control+A")
