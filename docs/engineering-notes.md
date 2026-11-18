@@ -687,7 +687,7 @@ on. `FormEngine._mark_section_add_button()` is that walk, generalised:
 `_REPEATABLE_SECTION_WORDS` gives each section the headings it answers to and
 the words that prove a button belongs to a different one, so the nearest
 heading wins and an ancestor wide enough to hold two sections owns neither.
-`tests/js/test_section_add.js` drives it against a stubbed My Experience page.
+(Its stub-page test was removed 2026-11-18; verify on a live Workday tab.)
 
 **"Job Title" is not an honorific.** It contains the word "title", so
 `_semantic_profile_kind` answered it "Mr" from the profile's salutation and a

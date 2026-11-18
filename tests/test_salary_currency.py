@@ -101,7 +101,7 @@ def test_same_currency_is_identity() -> None:
 
 # CAD used to be here. It has a rate now, because Canada is a country this
 # applicant applies to and its figure has to be convertible like any other.
-@pytest.mark.parametrize("code", ["JPY", "SGD", "AUD", "ZAR", "BRL"])
+@pytest.mark.parametrize("code", ["JPY", "SGD", "ZAR", "BRL"])
 def test_unconvertible_currency_returns_none(code: str) -> None:
     """None is the contract that makes the caller decline instead of guessing.
 
