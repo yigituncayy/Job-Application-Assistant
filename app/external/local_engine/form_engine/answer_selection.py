@@ -892,6 +892,32 @@ _AI_ATTESTATION_RX = re.compile(
 )
 
 
+#: A text box that ASKS about AI/automation use (a declaration in prose form).
+_AI_USE_QUESTION_RX = re.compile(
+    r"^\W*(?:have|did|do|are|were|was|will)\s+you\b.{0,120}"
+    r"\b(?:ai|a\.i\.|artificial intelligence|chatgpt|gpt|generative|automated|automation|script|bots?)\b",
+    re.I,
+)
+
+
+def _is_ai_attestation(field: DetectedField) -> bool:
+    """A statement the applicant signs about HOW the application was made.
+
+    A choice (checkbox, Yes/No, select) is that statement. A text box is a
+    question with an instruction attached -- "Describe (in English and
+    without using AI) a gotcha you met with Meraki/Cisco/Juniper", "use your
+    own words and avoid using AI" -- and is answered like any other question
+    (user, 2026-11-18: "that's not a rule I give the program; it must answer
+    them all"). Only a text box whose question IS the AI use stays his.
+    """
+    label = str(field.label or "")
+    if not _AI_ATTESTATION_RX.search(label):
+        return False
+    if field.kind in {"text", "textarea"}:
+        return bool(_AI_USE_QUESTION_RX.search(label))
+    return True
+
+
 def _skip(ignored_optional: set, field: DetectedField, reason: str) -> None:
     """Every field the pass leaves alone says why, once (no silent skips)."""
     ignored_optional.add(field.fingerprint)
@@ -1418,7 +1444,7 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     # AI-generated responses?" -- the engine's answers ARE generated, so "Yes"
     # would be a false statement signed in the applicant's name. It is never
     # answered automatically; the person decides.
-    if _AI_ATTESTATION_RX.search(str(field.label or "")):
+    if _is_ai_attestation(field):
         # Everything else first: the stop comes on a finished form.
         others_pending = any(
             other is not field and other.required and other.kind != "file"
