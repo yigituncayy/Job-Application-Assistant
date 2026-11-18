@@ -536,7 +536,18 @@ class SubmissionSuccessDetector:
         score = 0
         reasons: list[str] = []
 
-        strong_hits = [marker for marker in cls.STRONG_TEXT if marker and marker in normalized]
+        # "ONCE your application has been submitted you will receive..." is an
+        # instruction, not a receipt: a phrase counts only where no
+        # conditional word (once/when/after/if...) introduces it.
+        def _asserted(marker: str) -> bool:
+            start = normalized.find(marker)
+            while start >= 0:
+                if not cls.CONDITIONAL_PREFIX_RE.search(normalized[max(0, start - 40): start]):
+                    return True
+                start = normalized.find(marker, start + 1)
+            return False
+
+        strong_hits = [marker for marker in cls.STRONG_TEXT if marker and _asserted(marker)]
         if not strong_hits and cls.STRONG_RE.search(normalized):
             strong_hits = ["thanks_for_submitting_application"]
         if not strong_hits and cls._reports_submitted(normalized):

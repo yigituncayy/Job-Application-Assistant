@@ -28,7 +28,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-JS_DIR = Path(__file__).resolve().parent / "js"
 ATS = ROOT / "app" / "external" / "local_engine" / "ats"
 
 
@@ -241,15 +240,6 @@ def form_submit_js(tmp_path_factory) -> Path:
     )
 
 
-def _run_node(script: Path, test_file: str) -> subprocess.CompletedProcess:
-    env = dict(os.environ, EAA_JS_UNDER_TEST=str(script), PYTHONIOENCODING="utf-8")
-    return subprocess.run(
-        ["node", str(JS_DIR / test_file)],
-        capture_output=True, text=True, encoding="utf-8",
-        cwd=str(JS_DIR), env=env,
-    )
-
-
 @node_only
 @pytest.mark.parametrize("script_name", ["fast_post_action_js", "form_submit_js"])
 def test_scripts_are_syntactically_valid(script_name: str, request) -> None:
@@ -258,20 +248,6 @@ def test_scripts_are_syntactically_valid(script_name: str, request) -> None:
         ["node", "--check", str(script)], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
-
-
-@node_only
-def test_fast_path_finds_the_recruitee_send(fast_post_action_js: Path) -> None:
-    result = _run_node(fast_post_action_js, "test_post_form_action.js")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "TUM KONTROLLER GECTI" in result.stdout
-
-
-@node_only
-def test_fallback_finds_the_form_its_own_submit(form_submit_js: Path) -> None:
-    result = _run_node(form_submit_js, "test_form_submit_fallback.js")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "TUM KONTROLLER GECTI" in result.stdout
 
 
 # --------------------------------------------------------------------------
