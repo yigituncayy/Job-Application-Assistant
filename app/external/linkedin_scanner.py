@@ -193,14 +193,19 @@ class ExternalLinkedInScanner:
                 for (const el of document.querySelectorAll('input[type=text],input[type=search],input:not([type])')) {
                     if (seen(el) && String(el.value || '').trim()) out.push(String(el.value).trim());
                 }
-                // Location chip / pill in the search header (above the list).
-                for (const el of document.querySelectorAll('button,[role=button],[role=combobox]')) {
-                    const r = el.getBoundingClientRect();
-                    if (!seen(el) || r.top > 230) continue;
+                // The location button beside "99+ results" ("📍 Dubai, United
+                // Arab Emirates"): first, so it wins over anything else.
+                const near = [];
+                for (const el of document.querySelectorAll('button,a,[role=button],[role=combobox]')) {
+                    if (!seen(el) || el.closest('[componentkey^="job-card-component-ref-"],li[data-occludable-job-id],[data-job-id]')) continue;
                     const t = String(el.innerText || el.getAttribute('aria-label') || '').trim();
-                    if (t && t.length < 80) out.push(t);
+                    if (!t || t.length > 80) continue;
+                    const box = el.parentElement && el.parentElement.parentElement;
+                    const around = String((box && box.innerText) || '');
+                    if (/\bresults?\b|sonuç/i.test(around) && around.length < 200 && !/\bresults?\b/i.test(t)) near.push(t);
+                    else if (el.getBoundingClientRect().top < 450) out.push(t);
                 }
-                return out.slice(0, 60);
+                return near.concat(out).slice(0, 80);
             }""") or [])]
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "page_location_texts")
@@ -420,16 +425,18 @@ class ExternalLinkedInScanner:
         keys = {k for k, _ in pairs}
         words = [str(w).strip() for w in (cfg.get("keywords") or self.DEFAULT_ROTATION_KEYWORDS) if str(w).strip()]
         keyword = next((v for k, v in pairs if k == "keywords"), "").strip()
-        if words and keyword.casefold() not in {w.casefold() for w in words}:
+        # THE OPERATOR'S SEARCH RUNS AS SET (user, 2026-11-18: "if I set it
+        # with jobs it should stay jobs; if I set Dubai it starts with
+        # Dubai"). The role list and the region rotation take over only when
+        # this search has been read to the end (_rotate_search). Only a
+        # search with no keyword at all gets the first role.
+        if words and not keyword:
             pairs = [(k, v) for k, v in pairs if k != "keywords"] + [("keywords", words[0])]
-            print(f"[FİLTRE] arama anahtar kelimesi '{keyword or '-'}' rol listesinde yok; '{words[0]}' ile başlanıyor")
+            print(f"[FİLTRE] aramada anahtar kelime yok; '{words[0]}' ile başlanıyor")
         regions = self._rotation_regions(cfg)
         if regions and not ({"geoId", "location"} & keys):
             pairs.append(("geoId", regions[0][1]))
             print(f"[FİLTRE] aramada konum yok; bölge: {regions[0][0]}")
-        window = str(cfg.get("time_window") or "r604800")
-        if window and "f_TPR" not in keys:
-            pairs.append(("f_TPR", window))
         base = urlunsplit((parts.scheme or "https", parts.netloc, parts.path, "", ""))
         if "/jobs/search" not in base:
             base = "https://www.linkedin.com/jobs/search-results/"
@@ -499,7 +506,7 @@ class ExternalLinkedInScanner:
         if regions and geo in region_ids:
             region = regions[(index // len(words)) % len(regions)]
             drop |= {"geoId", "location"}
-            if index % len(words) == 0:
+            if index % len(words) == 0 and region[1] != geo:
                 obs.event("linkedin.region_rotated", region=region[0])
                 print(f"[FİLTRE] bölgenin tüm rolleri bitti; sıradaki bölge: {region[0]}")
         pairs = [(k, v) for k, v in lock["pairs"] if k not in drop]
