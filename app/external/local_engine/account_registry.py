@@ -96,17 +96,79 @@ class AccountRegistry:
         except Exception as exc:  # noqa: BLE001 - bookkeeping never ends a run
             obs.swallowed(exc, "AccountRegistry.record")
 
-    def known(self, url: str) -> str:
-        """The recorded status for this portal, or ""."""
+    def _row(self, url: str) -> tuple[str, float]:
         key = self._key(url)
         if not key:
-            return ""
+            return "", 0.0
         try:
             with self._conn() as conn:
                 row = conn.execute(
-                    "SELECT status FROM ats_accounts WHERE site_key=?", (key,)
+                    "SELECT status, updated_at FROM ats_accounts WHERE site_key=?", (key,)
                 ).fetchone()
-            return str(row[0]) if row else ""
+            return (str(row[0] or ""), float(row[1] or 0.0)) if row else ("", 0.0)
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "AccountRegistry.known")
-            return ""
+            return "", 0.0
+
+    def known(self, url: str) -> str:
+        """The recorded status for this portal when it HOLDS an account, or ""."""
+        status, _ = self._row(url)
+        return "" if status in NO_ACCOUNT_STATUSES else status
+
+    def cannot_register(self, url: str) -> str:
+        """Why this portal's account cannot be opened (recent record), or "".
+
+        A tenant whose registration list has no Türkiye refused every advert
+        the same way, each after a full form fill (SuccessFactors: Acuity,
+        Ronal, 2236044P twice; 2026-11). Kept 30 days, then tried again: the
+        engine may have learned the list by then.
+        """
+        status, updated = self._row(url)
+        if status in NO_ACCOUNT_STATUSES and time.time() - updated < NO_ACCOUNT_DAYS * 86400:
+            return status
+        return ""
+
+    def backfill_from_submissions(self, conn: sqlite3.Connection) -> int:
+        """Sites applied to through an account before the registry knew them.
+
+        Workday and SuccessFactors never take an application without a
+        candidate account, so a submission there IS an account: 79 Workday
+        tenants and 33 SuccessFactors tenants were missing (2026-11-18), each
+        one a full registration form ending in "account already exists".
+        """
+        added = 0
+        try:
+            rows = conn.execute(
+                "SELECT ats, coalesce(final_url, external_url) FROM external_jobs WHERE status='LOCAL_SUBMITTED'"
+            ).fetchall()
+            with self._conn() as reg:
+                have = {str(r[0]) for r in reg.execute("SELECT site_key FROM ats_accounts")}
+                now = time.time()
+                for ats, url in rows:
+                    url = str(url or "")
+                    low = url.casefold()
+                    key = site_key(url)
+                    if not key or key in have:
+                        continue
+                    account_site = (
+                        str(ats or "") == "workday" or "myworkdayjobs.com" in low or "myworkdaysite.com" in low
+                        or (("successfactors." in low or "sapsf." in low) and "?company=" in key)
+                        or "taleo.net" in low or ".icims.com" in low
+                    )
+                    if not account_site:
+                        continue
+                    reg.execute(
+                        "INSERT OR IGNORE INTO ats_accounts(site_key, host, email, status, created_at, updated_at)"
+                        " VALUES(?,?,?,?,?,?)", (key, key.split("?")[0], "", "applied", now, now))
+                    have.add(key)
+                    added += 1
+            if added:
+                obs.event("account.registry_backfilled", added=added)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "AccountRegistry.backfill")
+        return added
+
+
+#: Statuses that record a portal WITHOUT an account for the applicant.
+NO_ACCOUNT_STATUSES = frozenset({"no_account_possible"})
+NO_ACCOUNT_DAYS = 30

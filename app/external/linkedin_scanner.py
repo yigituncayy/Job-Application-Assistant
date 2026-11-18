@@ -210,6 +210,7 @@ class ExternalLinkedInScanner:
             print("2. Jobs sayfasında istediğin keyword/location/date/experience filtrelerini ayarla.")
             print("3. External ilanları görebilmek için Easy Apply filtresi KAPALI olmalı.")
             print("4. /jobs/search/ sekmesini açık bırak.")
+            self._setup_urls = self._search_tab_urls()
             input("Hazır olduğunda ENTER'a bas: ")
 
         page = self._find_search_page()
@@ -416,6 +417,10 @@ class ExternalLinkedInScanner:
                       if w.casefold() == str(current.get("keywords") or "").casefold()), -1)
             r = region_ids.index(geo) if geo in region_ids else 0
             self._rotation_index = r * len(words) + k
+            # A location of the operator's own (a city, a country): its roles
+            # run first, then the region rotation takes over (user,
+            # 2026-11-18: "start with my filters, then the next location").
+            self._own_location = bool(geo or current.get("location")) and geo not in region_ids
         index = int(self._rotation_index) + 1
         self._rotation_index = index
         keyword = words[index % len(words)]
@@ -424,6 +429,12 @@ class ExternalLinkedInScanner:
         # Europe -> Canada -> United States -> Australia -> Europe: regions
         # rotate only when the operator searched one of them; a search set on
         # a city or country of its own stays there.
+        if regions and getattr(self, "_own_location", False) and index >= len(words):
+            # The operator's own location has had every role: rotation from here.
+            self._own_location = False
+            self._rotation_index = index = 0
+            keyword = words[0]
+            geo = region_ids[0]
         if regions and geo in region_ids:
             region = regions[(index // len(words)) % len(regions)]
             drop |= {"geoId", "location"}
@@ -499,6 +510,16 @@ class ExternalLinkedInScanner:
             lock["pairs"] = [(k, v) for k, v in parse_qsl(urlsplit(self.page.url).query, keep_blank_values=True)
                              if k.casefold() not in self._VOLATILE_SEARCH_KEYS]
 
+    def _search_tab_urls(self) -> dict[int, str]:
+        out: dict[int, str] = {}
+        for page in self.context.pages:
+            try:
+                if not page.is_closed():
+                    out[id(page)] = str(page.url or "")
+            except Exception:
+                continue
+        return out
+
     def _find_search_page(self) -> Page | None:
         candidates: list[Page] = []
         for page in self.context.pages:
@@ -509,6 +530,24 @@ class ExternalLinkedInScanner:
                 continue
         if not candidates:
             return None
+        # THE TAB THE OPERATOR JUST SET UP. ENTER is pressed in the console,
+        # so no tab has focus any more and the last search tab won -- an old
+        # "keywords=jobs" tab with no location, which the run then sent to
+        # Europe although Dubai had been chosen (user, 2026-11-18). The tab
+        # whose search changed while the menu waited is the operator's; a
+        # search that names a location beats one that does not.
+        before = dict(getattr(self, "_setup_urls", None) or {})
+        if before:
+            def _rank(page: Page) -> tuple[int, int]:
+                url = str(page.url or "")
+                keys = {k for k, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True)}
+                changed = id(page) not in before or self.filter_state(before[id(page)]) != self.filter_state(url)
+                return int(changed), int(bool({"geoId", "location"} & keys))
+            best = max(_rank(p) for p in candidates)
+            if best != (0, 0):
+                chosen = [p for p in candidates if _rank(p) == best][-1]
+                print(f"[FİLTRE] ayarlanan arama sekmesi: {str(chosen.url)[:160]}")
+                return chosen
         for page in reversed(candidates):
             # "Is this tab focused?" is a question a live page answers in
             # single-digit milliseconds. Asked without a bound it inherits
@@ -1788,6 +1827,15 @@ class ExternalLinkedInScanner:
                 self.page.wait_for_timeout(400);continue
 
             empty_rounds=0
+            # R pressed (registration tabs): done here, between two cards.
+            hook=getattr(self,"between_jobs_hook",None)
+            if hook is not None:
+                try:
+                    hook()
+                except Exception as _obs_exc:  # noqa: BLE001
+                    if type(_obs_exc).__name__ in {"UnattendedStop","KeyboardInterrupt"}:
+                        raise
+                    obs.swallowed(_obs_exc, "between_jobs_hook")
             job_id=str(candidate["job_id"])
             job=ExternalJob(
                 linkedin_job_id=job_id,

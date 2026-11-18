@@ -57,6 +57,7 @@ class ManualPauseController:
     _WM_APP_TOGGLE = 0x8001  # WM_APP + 1, posted by the low level hook
     _WM_APP_P_TAP = 0x8002  # a lone P; confirmed if no key follows it
     _WM_APP_P_ECHO = 0x8003  # a P inside typing; only marks the console echo
+    _WM_APP_R = 0x8004  # a lone R; counts only when this console has focus
     _MOD_ALT = 0x0001
     _MOD_CONTROL = 0x0002
     _MOD_NOREPEAT = 0x4000
@@ -69,6 +70,7 @@ class ManualPauseController:
     _VK_CONTROL = 0x11
     _VK_MENU = 0x12
     _VK_P = 0x50
+    _VK_R = 0x52
     _VK_SHIFT = 0x10
     _VK_LWIN = 0x5B
     _VK_RWIN = 0x5C
@@ -151,6 +153,10 @@ class ManualPauseController:
         self._hook_p_at_drain = 0
         #: A prompt reading this console owns its keystrokes (console_prompt).
         self._console_prompts = 0
+        #: R in this window: "I passed the registration CAPTCHAs, do them now"
+        #: (user, 2026-11-18). Set by the hook or the console, consumed by the
+        #: main thread between jobs.
+        self._register_request = threading.Event()
 
     # ---- state ---------------------------------------------------------
 
@@ -220,6 +226,35 @@ class ManualPauseController:
                 kernel32.CloseHandle(handle)
         except Exception:  # noqa: BLE001 - unknown is "not the browser"
             return ""
+
+    def _console_focused(self) -> bool:
+        """Is the focused window this program's console? (R is a letter
+        everywhere else: a game, a browser field.)"""
+        if os.name != "nt":
+            return False
+        try:
+            import ctypes
+
+            foreground = ctypes.windll.user32.GetForegroundWindow()
+            console = ctypes.windll.kernel32.GetConsoleWindow()
+            if console and foreground == console:
+                return True
+        except Exception:  # noqa: BLE001
+            return False
+        return self._foreground_exe() in {"windowsterminal.exe", "openconsole.exe", "conhost.exe"}
+
+    def request_registration_check(self, source: str) -> None:
+        if self._register_request.is_set():
+            return
+        self._register_request.set()
+        print(f"\n[R] kayıt sekmeleri kontrolü istendi ({source}); sıradaki ilandan önce yapılacak.")
+
+    def consume_registration_check(self) -> bool:
+        """True once per R press, for the main thread."""
+        if self._register_request.is_set():
+            self._register_request.clear()
+            return True
+        return False
 
     def consume_resume(self) -> bool:
         """True once per resume, for the caller that resets its own counters."""
@@ -364,6 +399,12 @@ class ManualPauseController:
             if vk == self._VK_P:
                 self._p_down = False
             return 0
+        if vk == self._VK_R and down:
+            self._last_key_at = now
+            self._key_seq += 1
+            if ctrl or alt or other_mod:
+                return 0
+            return self._WM_APP_R
         if vk == self._VK_P and self._p_down:
             return 0  # auto-repeat of a held P is not a second press
         if vk == self._VK_P:
@@ -494,6 +535,8 @@ class ManualPauseController:
             self._hotkey_echo.clear()
         if not pending:
             return False
+        if any(key.casefold() == "r" for key in pending):
+            self.request_registration_check("console")
         console_presses = sum(1 for key in pending if key.casefold() in self._CONSOLE_KEYS)
         if not console_presses:
             # Typed while waiting, not a command. Swallowed, never a toggle.
@@ -601,7 +644,7 @@ class ManualPauseController:
                             ctypes.cast(l_param, ctypes.POINTER(KBDLLHOOKSTRUCT))
                             .contents.vkCode
                         )
-                        is_p_down = vk == self._VK_P and message in down_messages
+                        is_p_down = vk in (self._VK_P, self._VK_R) and message in down_messages
                         post_code = self._key_event(
                             vk,
                             message in down_messages,
@@ -693,6 +736,9 @@ class ManualPauseController:
                     self._schedule_tap(int(message.wParam))
                 elif code == self._WM_APP_P_ECHO:
                     self._mark_global_press()
+                elif code == self._WM_APP_R:
+                    if not self._console_prompts and self._console_focused():
+                        self.request_registration_check("R")
                 elif code == self._WM_TIMER:
                     self.warn_if_slow()
                     if not self._registered:
