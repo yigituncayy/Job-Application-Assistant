@@ -38,6 +38,32 @@ def _windows_console_utf8() -> None:
         pass
 
 
+def disable_console_quick_edit() -> None:
+    """A click in the console window must not freeze the run.
+
+    conhost's QuickEdit starts a selection on any click, and while it is
+    open every WriteConsole BLOCKS: the engine finished a LinkedIn card in
+    8.5 s, then sat 26 min on the next print until a key was pressed; the
+    watchdog's own HUNG line waited too (2026-11-18). Mouse selection is
+    switched off for this console; nothing else changes.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = wintypes.DWORD()
+        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            return
+        ENABLE_QUICK_EDIT_MODE, ENABLE_EXTENDED_FLAGS = 0x0040, 0x0080
+        kernel32.SetConsoleMode(handle, (mode.value & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS)
+    except Exception:
+        pass
+
+
 def force_utf8_streams() -> None:
     """Idempotently make ``sys.stdout``/``sys.stderr`` UTF-8 and unbreakable."""
     global _APPLIED
@@ -46,6 +72,7 @@ def force_utf8_streams() -> None:
     _APPLIED = True
 
     _windows_console_utf8()
+    disable_console_quick_edit()
 
     for name in ("stdout", "stderr"):
         stream = getattr(sys, name, None)
