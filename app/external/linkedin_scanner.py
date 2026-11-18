@@ -184,60 +184,94 @@ class ExternalLinkedInScanner:
         "australia": ("australia", "avustralya"),
     }
 
-    def _page_location_texts(self) -> list[str]:
-        """What the search bar says: input values and the header's chips."""
+    def _page_location_texts(self) -> dict[str, list[str]]:
+        """What the page says about the location: the button beside "N results"
+        ("Dubai, United Arab Emirates") first, then the search inputs."""
         try:
-            return [str(x) for x in (self.page.evaluate(r"""() => {
-                const out = [];
+            got = self.page.evaluate(r"""() => {
                 const seen = el => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
+                const near = [], inputs = [];
                 for (const el of document.querySelectorAll('input[type=text],input[type=search],input:not([type])')) {
-                    if (seen(el) && String(el.value || '').trim()) out.push(String(el.value).trim());
+                    if (seen(el) && String(el.value || '').trim()) inputs.push(String(el.value).trim());
                 }
-                // The location button beside "99+ results" ("📍 Dubai, United
-                // Arab Emirates"): first, so it wins over anything else.
-                const near = [];
                 for (const el of document.querySelectorAll('button,a,[role=button],[role=combobox]')) {
                     if (!seen(el) || el.closest('[componentkey^="job-card-component-ref-"],li[data-occludable-job-id],[data-job-id]')) continue;
                     const t = String(el.innerText || el.getAttribute('aria-label') || '').trim();
-                    if (!t || t.length > 80) continue;
+                    if (!t || t.length > 80 || /\bresults?\b|sonuç/i.test(t)) continue;
                     const box = el.parentElement && el.parentElement.parentElement;
                     const around = String((box && box.innerText) || '');
-                    if (/\bresults?\b|sonuç/i.test(around) && around.length < 200 && !/\bresults?\b/i.test(t)) near.push(t);
-                    else if (el.getBoundingClientRect().top < 450) out.push(t);
+                    if (/\bresults?\b|sonuç/i.test(around) && around.length < 200) near.push(t);
                 }
-                return near.concat(out).slice(0, 80);
-            }""") or [])]
+                return {near, inputs};
+            }""") or {}
+            return {"near": [str(x) for x in got.get("near") or []], "inputs": [str(x) for x in got.get("inputs") or []]}
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "page_location_texts")
-            return []
+            return {"near": [], "inputs": []}
+
+    def _geo_id_for(self, text: str) -> str:
+        """LinkedIn's own location lookup (the box's typeahead): name -> geoId.
+        Measured 2026-11-18: "Dubai, United Arab Emirates" 106204383, "Germany"
+        101282230, "European Union" 91000000."""
+        try:
+            hits = self.page.evaluate(r"""async (q) => {
+                const m = document.cookie.match(/JSESSIONID="?([^";]+)"?/);
+                const url = '/voyager/api/graphql?variables=(keywords:' + encodeURIComponent(q)
+                  + ',query:(typeaheadFilterQuery:(geoSearchTypes:List(POSTCODE_1,POSTCODE_2,POPULATED_PLACE,ADMIN_DIVISION_1,ADMIN_DIVISION_2,COUNTRY_REGION,MARKET_AREA,COUNTRY_CLUSTER)),typeaheadUseCase:JOBS),type:GEO)'
+                  + '&queryId=voyagerSearchDashReusableTypeahead.4c7caa85341b17b470153ad3d1a29caf';
+                const r = await fetch(url, {headers: {'csrf-token': m ? m[1] : '', 'accept': 'application/vnd.linkedin.normalized+json+2.1'}, credentials: 'include'});
+                if (!r.ok) return [];
+                const j = await r.json();
+                const els = (((j.data || {}).data || {}).searchDashReusableTypeaheadByType || {}).elements || [];
+                return els.slice(0, 6).map(e => [((e.title || {}).text) || '', String(e.trackingUrn || '')]);
+            }""", text) or []
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "geo_id_for")
+            return ""
+        want = re.sub(r"\s+", " ", text).strip().casefold()
+        ranked = sorted(hits, key=lambda h: str(h[0]).strip().casefold() != want)
+        for title, urn in ranked:
+            m = re.search(r"urn:li:geo:(\d+)", str(urn))
+            if m:
+                return m.group(1)
+        return ""
 
     def _with_page_location(self, url: str) -> str:
         """The location the operator set ON THE PAGE, put into the search.
 
-        LinkedIn's new results page keeps the location box out of the address:
-        the operator searched "jobs" in Dubai, the URL said only
-        keywords=jobs, and the run went to Europe (user, 2026-11-18). A search
-        address without a location takes it from the page: a rotation region
-        named there becomes its geoId.
+        LinkedIn's new results page keeps the location out of the address
+        (it remembers it): the operator searched "jobs" in Dubai, the URL said
+        only keywords=jobs, and the run went to Europe (user, 2026-11-18).
+        ANY location works: the name on the location button is looked up with
+        LinkedIn's own location typeahead and its geoId goes into the search.
         """
         parts = urlsplit(str(url or ""))
         pairs = parse_qsl(parts.query, keep_blank_values=True)
         if {"geoId", "location"} & {k for k, _ in pairs}:
             return url
+        found = self._page_location_texts()
+
+        def with_geo(geo: str, text: str, how: str) -> str:
+            print(f"[FİLTRE] adreste konum yok; sayfadaki konum '{text[:60]}' -> geoId {geo} ({how})")
+            obs.event("linkedin.page_location", text=text[:80], geo=geo, how=how)
+            return urlunsplit((parts.scheme, parts.netloc, parts.path,
+                               urlencode(pairs + [("geoId", geo)], doseq=True), parts.fragment))
+
+        for text in found["near"]:
+            geo = self._geo_id_for(text)
+            if geo:
+                return with_geo(geo, text, "LinkedIn konum araması")
+        # The lookup failed (LinkedIn changed it): rotation regions by name.
         cfg = dict(dict(self.config.get("external", {}) or {}).get("search_rotation", {}) or {})
-        regions = self._rotation_regions(cfg)
-        texts = self._page_location_texts()
-        for text in texts:
+        for text in found["near"] + found["inputs"]:
             low = f" {re.sub(r'[^a-z0-9ığüşöç]+', ' ', text.casefold())} "
-            for name, geo in regions:
+            for name, geo in self._rotation_regions(cfg):
                 aliases = self._REGION_ALIASES.get(name.casefold(), (name.casefold(),))
                 if any(f" {a} " in low for a in aliases):
-                    print(f"[FİLTRE] adreste konum yok; sayfadaki konum '{text[:40]}' -> bölge {name}")
-                    obs.event("linkedin.page_location", text=text[:80], region=name)
-                    pairs.append(("geoId", geo))
-                    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs, doseq=True), parts.fragment))
-        if texts:
-            obs.event("linkedin.page_location_unmatched", texts=" | ".join(texts)[:400])
+                    return with_geo(geo, text, f"bölge {name}")
+        obs.event("linkedin.page_location_unmatched", texts=" | ".join(found["near"] + found["inputs"])[:400])
+        if found["near"]:
+            print(f"[FİLTRE] UYARI: sayfadaki konum '{found['near'][0][:60]}' çözülemedi; LinkedIn'in hatırladığı konumla aranacak")
         return url
 
     @staticmethod
@@ -433,10 +467,8 @@ class ExternalLinkedInScanner:
         if words and not keyword:
             pairs = [(k, v) for k, v in pairs if k != "keywords"] + [("keywords", words[0])]
             print(f"[FİLTRE] aramada anahtar kelime yok; '{words[0]}' ile başlanıyor")
-        regions = self._rotation_regions(cfg)
-        if regions and not ({"geoId", "location"} & keys):
-            pairs.append(("geoId", regions[0][1]))
-            print(f"[FİLTRE] aramada konum yok; bölge: {regions[0][0]}")
+        # No location in the address is NOT "no location": LinkedIn searches
+        # the one it remembers (the operator's last choice). It is kept.
         base = urlunsplit((parts.scheme or "https", parts.netloc, parts.path, "", ""))
         if "/jobs/search" not in base:
             base = "https://www.linkedin.com/jobs/search-results/"
@@ -488,7 +520,7 @@ class ExternalLinkedInScanner:
             # A location of the operator's own (a city, a country): its roles
             # run first, then the region rotation takes over (user,
             # 2026-11-18: "start with my filters, then the next location").
-            self._own_location = bool(geo or current.get("location")) and geo not in region_ids
+            self._own_location = geo not in region_ids
         index = int(self._rotation_index) + 1
         self._rotation_index = index
         keyword = words[index % len(words)]
