@@ -174,6 +174,67 @@ class ExternalLinkedInScanner:
             self._last_search_location = found
         return found or str(getattr(self, "_last_search_location", "") or "")
 
+    #: Words that name a rotation region on the page ("Dubai" in the
+    #: location box, "jobs in UAE" in the search box).
+    _REGION_ALIASES = {
+        "europe": ("europe", "european union", "avrupa"),
+        "dubai": ("dubai", "uae", "united arab emirates", "emirates", "birleşik arap emirlikleri"),
+        "canada": ("canada", "kanada"),
+        "united states": ("united states", "usa", "amerika"),
+        "australia": ("australia", "avustralya"),
+    }
+
+    def _page_location_texts(self) -> list[str]:
+        """What the search bar says: input values and the header's chips."""
+        try:
+            return [str(x) for x in (self.page.evaluate(r"""() => {
+                const out = [];
+                const seen = el => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
+                for (const el of document.querySelectorAll('input[type=text],input[type=search],input:not([type])')) {
+                    if (seen(el) && String(el.value || '').trim()) out.push(String(el.value).trim());
+                }
+                // Location chip / pill in the search header (above the list).
+                for (const el of document.querySelectorAll('button,[role=button],[role=combobox]')) {
+                    const r = el.getBoundingClientRect();
+                    if (!seen(el) || r.top > 230) continue;
+                    const t = String(el.innerText || el.getAttribute('aria-label') || '').trim();
+                    if (t && t.length < 80) out.push(t);
+                }
+                return out.slice(0, 60);
+            }""") or [])]
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "page_location_texts")
+            return []
+
+    def _with_page_location(self, url: str) -> str:
+        """The location the operator set ON THE PAGE, put into the search.
+
+        LinkedIn's new results page keeps the location box out of the address:
+        the operator searched "jobs" in Dubai, the URL said only
+        keywords=jobs, and the run went to Europe (user, 2026-11-18). A search
+        address without a location takes it from the page: a rotation region
+        named there becomes its geoId.
+        """
+        parts = urlsplit(str(url or ""))
+        pairs = parse_qsl(parts.query, keep_blank_values=True)
+        if {"geoId", "location"} & {k for k, _ in pairs}:
+            return url
+        cfg = dict(dict(self.config.get("external", {}) or {}).get("search_rotation", {}) or {})
+        regions = self._rotation_regions(cfg)
+        texts = self._page_location_texts()
+        for text in texts:
+            low = f" {re.sub(r'[^a-z0-9ığüşöç]+', ' ', text.casefold())} "
+            for name, geo in regions:
+                aliases = self._REGION_ALIASES.get(name.casefold(), (name.casefold(),))
+                if any(f" {a} " in low for a in aliases):
+                    print(f"[FİLTRE] adreste konum yok; sayfadaki konum '{text[:40]}' -> bölge {name}")
+                    obs.event("linkedin.page_location", text=text[:80], region=name)
+                    pairs.append(("geoId", geo))
+                    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(pairs, doseq=True), parts.fragment))
+        if texts:
+            obs.event("linkedin.page_location_unmatched", texts=" | ".join(texts)[:400])
+        return url
+
     @staticmethod
     def without_current_job(url: str) -> str:
         parts = urlsplit(str(url))
@@ -232,7 +293,7 @@ class ExternalLinkedInScanner:
             self._safe_linkedin_goto(current, wait_until="domcontentloaded", timeout=45_000)
             self.page.wait_for_timeout(800)
 
-        self.search_template_url = self.without_current_job(self.page.url)
+        self.search_template_url = self._with_page_location(self.without_current_job(self.page.url))
         self.lock_filters(self.search_template_url)
         self._scan_visible_cards()
         try:
