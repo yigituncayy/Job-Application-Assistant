@@ -64,14 +64,17 @@ DEFAULTS: dict[str, Any] = {
     "ai_calls_per_job": 60,
     "ai_seconds_per_job": 240,
     "heartbeat_timeout_seconds": 180,
-    "idle_heartbeat_timeout_seconds": 900,
+    "idle_heartbeat_timeout_seconds": 300,
     "hang_exit_seconds": 120,
     "email_verification_wait_seconds": 150,
     "max_open_captcha_tabs": 40,
     "max_open_tabs": 12,
     "consecutive_failure_limit": 5,
-    "ats_cooldown_failures": 3,
-    "ats_cooldown_minutes": 45,
+    # Two failures on one site, then the site rests the night (user,
+    # 2026-11-18: Convergint failed four times in one evening, McElhanney,
+    # Bombardier, Thumbtack twice each -- "it loops between applications").
+    "ats_cooldown_failures": 2,
+    "ats_cooldown_minutes": 720,
     "max_hours": 0,
     "max_jobs": 0,
     "report_interval_minutes": 30,
@@ -284,6 +287,29 @@ class Guard:
     def beat(self) -> None:
         self.last_beat = time.monotonic()
         self._hang_since = 0.0
+
+    _stack_logged_at = -1.0
+
+    def _log_main_stack(self, silent: int) -> None:
+        try:
+            import traceback
+
+            frame = sys._current_frames().get(threading.main_thread().ident)
+            if frame is None:
+                return
+            stack = traceback.extract_stack(frame)
+            root = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).casefold()
+            ours = [f for f in stack if os.path.abspath(f.filename).casefold().startswith(root)]
+            where = ours[-1] if ours else stack[-1]
+            short = f"{os.path.basename(where.filename)}:{where.lineno} {where.name}"
+            chain = " <- ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in reversed(ours[-6:]))
+            obs.event("unattended.stall_stack", level="WARNING", silent_s=silent, where=short,
+                      stack=chain[:1500], innermost=f"{os.path.basename(stack[-1].filename)}:{stack[-1].lineno} {stack[-1].name}")
+            limit = int(self.s["heartbeat_timeout_seconds"] if self.job is not None else self.s["idle_heartbeat_timeout_seconds"])
+            print(f"\n[GÖZETİMSİZ] {silent} sn yanıt yok; bekleniyor (takıldığı yer: {short}). "
+                  f"{limit} sn'de kendiliğinden kurtarılır, pencereyi kapatma.")
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "unattended.stall_stack")
 
     def touch(self, *, budget: bool = True) -> None:
         """New evidence from outside the engine (a manual pause): start over."""
@@ -699,6 +725,13 @@ class Guard:
         limit = float(self.s["heartbeat_timeout_seconds"] if job is not None
                       else self.s["idle_heartbeat_timeout_seconds"])
         silent = now - self.last_beat
+        # WHERE IT IS STUCK, WRITTEN BEFORE ANYONE CLOSES THE WINDOW (user,
+        # 2026-11-18: "the program froze" -- the log stopped at a Workday step
+        # and nothing said which call held it). After a minute of silence the
+        # main thread's stack goes to the log and the screen, once per stall.
+        if silent >= 60 and self._stack_logged_at != self.last_beat:
+            self._stack_logged_at = self.last_beat
+            self._log_main_stack(int(silent))
         if silent < limit:
             return
         if not self._hang_since:
@@ -781,8 +814,24 @@ def ats_key_of(ats: str, url: str) -> str:
     on three different employers put the whole run on hold and every later
     advert was skipped (2026-10-14). One tenant failing says nothing about
     another tenant of the same ATS either."""
-    m = re.match(r"https?://([^/]+)", str(url or ""))
-    return m.group(1).casefold() if m else (str(ats or "").casefold() or "unknown")
+    m = re.match(r"https?://([^/]+)(/[^?#]*)?", str(url or ""))
+    if not m:
+        return str(ats or "").casefold() or "unknown"
+    host = m.group(1).casefold()
+    # A SHARED BOARD names the employer in the path: two failures at one
+    # SmartRecruiters company must not hold back every other company there.
+    if host in _SHARED_BOARDS:
+        first = next((seg for seg in (m.group(2) or "").split("/") if seg), "")
+        return f"{host}/{first.casefold()}" if first else host
+    return host
+
+
+_SHARED_BOARDS = frozenset({
+    "jobs.smartrecruiters.com", "careers.smartrecruiters.com", "jobs.ashbyhq.com",
+    "boards.greenhouse.io", "job-boards.greenhouse.io", "job-boards.eu.greenhouse.io",
+    "jobs.lever.co", "jobs.eu.lever.co", "apply.workable.com", "ats.rippling.com",
+    "join.com", "jobs.jobvite.com", "emp.jobylon.com",
+})
 
 
 def render_report(records: list[dict[str, Any]], *, started: float, final: bool,

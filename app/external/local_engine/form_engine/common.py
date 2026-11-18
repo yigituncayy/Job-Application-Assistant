@@ -563,3 +563,17 @@ el => {
   return real.length === 0;
 }
 """
+
+
+#: Answers the pre-submit truth sweep corrected, by question (label + options).
+#: CNRL (Oracle, 2026-11-18): "Are you able to provide proof of your education
+#: and certifications?" -- the fill wrote No, the sweep wrote Yes, the next
+#: pass wrote No again; five minutes of ping-pong until the job budget ended
+#: it. A correction made against the record holds for every later write.
+TRUTH_OVERRIDES: dict[str, str] = {}
+
+
+def truth_key(label: Any, options: Any) -> str:
+    text = re.sub(r"[^a-z0-9]+", " ", str(label or "").casefold()).strip()
+    opts = "|".join(sorted(re.sub(r"\s+", " ", str(o)).strip().casefold() for o in (options or []) if str(o).strip()))
+    return f"{text}#{opts}"

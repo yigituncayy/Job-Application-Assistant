@@ -1082,6 +1082,8 @@ def pre_submit_truth_sweep(engine: FormEngine) -> list[str]:
             obs.event("form.truth_sweep", level="WARNING", label=label, answer=answer[:80], fix=str(fix)[:80])
             if fix and normalize_text(fix) != normalize_text(answer):
                 print(f"      [TRUTH-SWEEP] {label}: {answer[:40]!r} {why}")
+                from .common import TRUTH_OVERRIDES, truth_key
+                TRUTH_OVERRIDES[truth_key(field.label, field.options)] = str(fix)
                 engine.fill_field(field, str(fix))
                 continue
             print(f"      [TRUTH-SWEEP] {label}: {answer[:40]!r} düzeltilemedi")
