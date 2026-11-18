@@ -876,48 +876,6 @@ def _rating_ladder(engine: FormEngine, field: DetectedField) -> tuple[str, str] 
     return options[index], "PROFILE_RATING"
 
 
-#: "Did you answer without AI?" -- a statement about how the answers were made.
-_AI_ATTESTATION_RX = re.compile(
-    # Husky: "...reflects my own work ... without the use of Artificial Intelligence (AI)".
-    r"without (?:the )?(?:use of |using )?(?:any )?(?:ai|a\.i\.|artificial intelligence|chatgpt|generative|gpt)\b"
-    r"|(?:not|never) (?:use[ds]?|using) (?:any )?(?:ai|chatgpt|generative ai|gpt)\b"
-    r"|ai[- ]generated (?:responses?|answers?|content)"
-    r"|(?:yourself|your own words).{0,60}\b(?:ai|chatgpt)\b"
-    # Optro (Ashby): "Are you applying via an automated script or spoofing?"
-    # went out "Yes" (2026-11-12). How the application is made is the
-    # person's declaration, left for him like the AI one.
-    r"|\b(?:automated|automation|script|bot|spoof\w*)\b.{0,40}\b(?:apply|applying|application|submit\w*)\b"
-    r"|\b(?:apply|applying|application)\b.{0,40}\b(?:via|using|through|by|with)\b.{0,20}\b(?:automated|automation|script|bots?|spoof\w*)\b",
-    re.I,
-)
-
-
-#: A text box that ASKS about AI/automation use (a declaration in prose form).
-_AI_USE_QUESTION_RX = re.compile(
-    r"^\W*(?:have|did|do|are|were|was|will)\s+you\b.{0,120}"
-    r"\b(?:ai|a\.i\.|artificial intelligence|chatgpt|gpt|generative|automated|automation|script|bots?)\b",
-    re.I,
-)
-
-
-def _is_ai_attestation(field: DetectedField) -> bool:
-    """A statement the applicant signs about HOW the application was made.
-
-    A choice (checkbox, Yes/No, select) is that statement. A text box is a
-    question with an instruction attached -- "Describe (in English and
-    without using AI) a gotcha you met with Meraki/Cisco/Juniper", "use your
-    own words and avoid using AI" -- and is answered like any other question
-    (user, 2026-11-18: "that's not a rule I give the program; it must answer
-    them all"). Only a text box whose question IS the AI use stays his.
-    """
-    label = str(field.label or "")
-    if not _AI_ATTESTATION_RX.search(label):
-        return False
-    if field.kind in {"text", "textarea"}:
-        return bool(_AI_USE_QUESTION_RX.search(label))
-    return True
-
-
 def _skip(ignored_optional: set, field: DetectedField, reason: str) -> None:
     """Every field the pass leaves alone says why, once (no silent skips)."""
     ignored_optional.add(field.fingerprint)
@@ -1439,29 +1397,9 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         _skip(ignored_optional, field, "captcha kutusu")
         return None
 
-    # AN ATTESTATION ABOUT AI IS THE APPLICANT'S TO MAKE. Arago (Ashby) asks
-    # "Have you answered all required questions yourself, without using
-    # AI-generated responses?" -- the engine's answers ARE generated, so "Yes"
-    # would be a false statement signed in the applicant's name. It is never
-    # answered automatically; the person decides.
-    if _is_ai_attestation(field):
-        # Everything else first: the stop comes on a finished form.
-        others_pending = any(
-            other is not field and other.required and other.kind != "file"
-            and not engine._field_effectively_answered(other)
-            for other in fields
-        )
-        if field.required and others_pending:
-            _skip(ignored_optional, field, "zorunlu ama baska zorunlu alanlar bekliyor (sonra)")
-            return None
-        if field.required:
-            raise ManualCheckpoint(
-                f"Yapay zekâ beyanı (cevabı başvuran verir): {field.label}",
-                code="ai_attestation", recoverable=True,
-            )
-        _skip(ignored_optional, field, "AI beyani opsiyonel")
-        engine._mark_deliberate_blank(field)
-        return None
+    # NO QUESTION IS LEFT FOR THE APPLICANT (user, 2026-11-18: "remove that
+    # rule; the program can answer everything by itself"). A declaration about
+    # AI or automated applying is answered like any other question.
 
     # AN OPTIONAL "WHO WOULD YOU NOT WORK FOR" BOX STAYS EMPTY. Randstad's
     # "Undesirable clients / Nemkívánatos ügyfelek" got a model's invented

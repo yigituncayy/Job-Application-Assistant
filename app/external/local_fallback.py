@@ -4105,22 +4105,6 @@ class LocalFallbackProcessor:
                         checkpoint_code = live_security
                         print(f"[SECURITY-HOLD] live challenge promoted: {live_security}")
 
-                    # THE AI ATTESTATION IS THE PERSON'S, LIKE A CAPTCHA. Husky
-                    # (4 jobs a night) asks "...reflects my own work ... without
-                    # the use of Artificial Intelligence"; the engine never ticks
-                    # it, the gate held Submit on it and the filled form was
-                    # closed as LOOP. It is left open for the person instead.
-                    if checkpoint_code in {"ai_attestation", "application_questions_remaining",
-                                           "hard_required_fields_remaining"}:
-                        from .local_engine.form_engine.answer_selection import _AI_ATTESTATION_RX
-                        if _AI_ATTESTATION_RX.search(str(exc)):
-                            exc = ManualCheckpoint(
-                                "Yapay zekâ beyanı ve gönderim sende: form dolu.",
-                                code="captcha", recoverable=False,
-                            )
-                            checkpoint_code = "captcha"
-                            print("[SECURITY-HOLD] AI beyanı kişiye bırakıldı; form CAPTCHA gibi açık bekleyecek")
-
                     # AN ADVERT THAT ASKS FOR AN E-MAIL HAS NO FORM TO FIND.
                     # EngineSoft: "Inviare la propria candidatura ed il CV ... a
                     # recruiting@enginsoft.com"; the run looked for an Apply
@@ -4646,11 +4630,9 @@ class LocalFallbackProcessor:
                                     gaps += [str(x) for x in (getattr(adapter.form, probe_name)() or [])]
                                 except Exception as _obs_exc:  # noqa: BLE001
                                     obs.swallowed(_obs_exc, f"captcha_leave_open.{probe_name}")
-                            from .local_engine.form_engine.answer_selection import _AI_ATTESTATION_RX
-                            # The AI attestation is the person's tick, not a gap.
                             # The CAPTCHA itself is the person's step, not a gap.
                             return list(dict.fromkeys(
-                                g for g in gaps if g.strip() and not _AI_ATTESTATION_RX.search(g)
+                                g for g in gaps if g.strip()
                                 and not re.fullmatch(r"(?i)\s*(?:re)?captcha\s*", g)))
 
                         missing = leave_gaps()
