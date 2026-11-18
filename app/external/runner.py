@@ -220,6 +220,13 @@ class ExternalRunner:
                 from .local_fallback import LocalFallbackProcessor
                 processor = LocalFallbackProcessor(session.context, db, self.config, self.project_root)
                 guard = unattended.Guard(self.config, run_dir, cdp_endpoint=session.endpoint)
+                try:
+                    from .local_engine.account_registry import AccountRegistry
+                    added = AccountRegistry(self.db_path).backfill_from_submissions(db.conn)
+                    if added:
+                        print(f"[HESAP-DB] {added} başvurulmuş portal hesap kaydına eklendi (kayıt yerine giriş yapılacak)")
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "runner.account_backfill")
                 unattended.install(guard)
                 processor.unattended = guard
                 guard.start(cancel_event=processor._hot_skip_event)
@@ -245,6 +252,8 @@ class ExternalRunner:
                 scanner.lock_filters(locked)
                 scanner.reattach(page, processor.process_job)
                 processor.search_location_provider = scanner.search_location
+                scanner.between_jobs_hook = processor.between_jobs
+                print("[GÖZETİMSİZ] R: kayıt CAPTCHA'larını tikledikten sonra bu pencerede R'ye bas; kayıt sekmeleri sırayla bitirilir.")
                 guard.resume_url_provider = lambda: scanner.search_template_url
                 # NO RETRY PASS BETWEEN SEARCHES (user, 2026-11-11): failed jobs
                 # rest a week and are tried again only when a search meets them
@@ -502,6 +511,8 @@ class ExternalRunner:
             chunk=min(5,left); time.sleep(chunk); left-=chunk
             from .unattended import beat
             beat()
+            hook=getattr(scanner,"between_jobs_hook",None)
+            if hook is not None: hook()
 
     def _cli_mode(self) -> str:
         """``--mode 1|2|3`` on the command line answers the menu."""

@@ -3815,6 +3815,9 @@ class AccountFlowManager:
                         field=str(unofferable[0])[:120],
                         wanted=str(unofferable[1])[:120],
                     )
+                    # Every advert of this employer would fill the same form
+                    # into the same refusal: the portal is recorded.
+                    self.registry.record(self.page.url, str(credentials.get("email") or ""), "no_account_possible")
                     raise ManualCheckpoint(
                         f"Kayıt formu profil değerini sunmuyor: {unofferable[0]} "
                         f"= {unofferable[1]}; bu işveren için hesap açılamaz.",
@@ -3900,6 +3903,8 @@ class AccountFlowManager:
             # state transition, not a registration failure: switch to Sign In
             # and reuse the same configured credentials.
             if any(marker in post for marker in self.ACCOUNT_EXISTS_MARKERS):
+                # Next advert on this portal signs in before any form is filled.
+                self.registry.record(self.page.url, str(credentials.get("email") or ""), "exists")
                 sign_in = find_clickable(self.page, self.LOGIN_PATTERNS, prefer_bottom=True)
                 if sign_in is not None:
                     safe_click(sign_in, timeout=5_000)
