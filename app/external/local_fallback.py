@@ -2389,7 +2389,8 @@ class LocalFallbackProcessor:
         return False
 
     def between_jobs(self) -> None:
-        """Main-thread checkpoint between LinkedIn cards: the R key."""
+        """Main-thread checkpoint between LinkedIn cards: the R key, the heartbeat."""
+        unattended_beat()
         pause = self._manual_pause
         try:
             pause.poll()

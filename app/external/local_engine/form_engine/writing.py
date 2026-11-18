@@ -388,6 +388,12 @@ class FieldWriterMixin(FormEngineConstants):
         # studies" and it was typed into the box, one click from Submit.
         if STATUS_SENTINEL_RX.fullmatch(str(answer or "").strip()):
             raise RuntimeError(f"Durum kelimesi cevap değildir; yazılmadı: {answer!r}")
+        # A truth-sweep correction outranks whoever writes this question again.
+        from .common import TRUTH_OVERRIDES, truth_key
+        corrected = TRUTH_OVERRIDES.get(truth_key(field.label, field.options))
+        if corrected and normalize_text(corrected) != normalize_text(str(answer or "")):
+            print(f"      [TRUTH-SWEEP] {str(field.label or '')[:60]}: {str(answer)[:30]!r} yerine düzeltilmiş cevap {corrected!r}")
+            answer = corrected
         # A list left open by the option read is only this write's to use.
         self._close_discovered_list(
             keep_key=str(field.key or "") if self._discovered_list_reusable(field) else ""
