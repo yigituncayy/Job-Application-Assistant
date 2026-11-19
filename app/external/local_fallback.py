@@ -2032,7 +2032,8 @@ class LocalFallbackProcessor:
         if row is None or str(row["status"] or "") not in {"LOCAL_PENDING", "LOCAL_FAILED"}:
             return self._process_job_core(job_id)
         url = str(row["final_url"] or row["external_url"] or "")
-        skip = guard.should_skip(job_id, ats_key_of(str(row["ats"] or ""), url))
+        operator_rerun = job_id in self.__dict__.get("_operator_reruns", set())
+        skip = "" if operator_rerun else guard.should_skip(job_id, ats_key_of(str(row["ats"] or ""), url))
         if skip:
             print(f"[GÖZETİMSİZ] ilan atlandı: {skip}")
             return False
@@ -2052,6 +2053,8 @@ class LocalFallbackProcessor:
                     barren = "bu işverenin kayıt formu profil değerini sunmuyor (hesap açılamaz, DB kaydı)"
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "account_registry.cannot_register")
+        if barren and operator_rerun:
+            barren = ""
         if barren:
             print(f"[GÖZETİMSİZ] ilan atlandı: {barren}")
             obs.event("unattended.host_skip", job_id=job_id, reason=barren)
@@ -2401,81 +2404,123 @@ class LocalFallbackProcessor:
         self._registration_pass()
 
     def _registration_pass(self) -> None:
-        """R (user, 2026-11-18): "I passed the CAPTCHAs on the register sites;
-        do them, then go on as normal."
+        """R (user, 2026-11-18/19): "I ticked the CAPTCHAs; do them, then go on
+        as normal."
 
-        Every registration tab still waiting is taken in turn: brought to the
-        front, its tick waited for if it is not in (reCAPTCHA expires after
-        two minutes, so a morning's ticks may be gone), then the account is
-        opened and the application filled in that tab. CAPTCHAs the reruns
-        meet are waited for too while the person is here.
+        EVERY tab left for the person is taken in turn -- registration pages
+        and application pages alike (Equans/iCIMS: the e-mail page waits for
+        its CAPTCHA before Suivant). Each is brought to the front; a tick that
+        is not in (reCAPTCHA expires after two minutes) is waited for; then
+        the job runs IN THAT TAB and presses on. A tab is never closed here:
+        the first R closed seven ticked tabs because their page had no
+        password box. While the pass runs the per-job auto-resume stays out,
+        and the person's reruns skip the site rest and the failure rest.
         """
         guard = self.unattended
         if guard is None:
-            print("[R] yalnız gözetimsiz modda kayıt sekmeleri tutulur.")
+            print("[R] yalnız gözetimsiz modda CAPTCHA sekmeleri tutulur.")
+            return
+        if getattr(self, "_registration_pass_running", False):
             return
         from .local_engine.dom_utils import _captcha_solution_present
 
+        self._registration_pass_running = True
         self._operator_present_until = time.monotonic() + self._R_PRESENT_S
-        self._account_tabs_adopted = False
-        self._adopt_account_captcha_tabs()
-        tabs = [t for t in guard.captcha_tabs if t.get("open") and t.get("account")]
-        print(f"\n[R] {len(tabs)} kayıt sekmesi sırayla işleniyor.")
-        obs.event("unattended.registration_pass", tabs=len(tabs))
-        done = 0
-        for number, tab in enumerate(tabs, 1):
-            page = tab.get("page")
-            job_id = str(tab.get("job_id") or "")
-            row = self.tracking_db.get_job(job_id)
-            if row is None or str(row["status"] or "") != "CAPTCHA_PENDING":
-                tab["open"] = False
-                continue
-            solved_here = None
-            try:
-                if page is None or page.is_closed():
-                    solved_here = None  # closed by the person: the account exists or not, the rerun signs in
-                elif self._url_key(str(page.url or "")) != self._url_key(tab.get("url", "")) \
-                        or not page.locator("input[type=password]:visible").count():
-                    # The person already pressed Create Account: the browser
-                    # holds the session; the job is run from the top.
-                    page.close()
-                else:
-                    page.bring_to_front()
-                    print(f"[R] {number}/{len(tabs)} {str(row['company'] or '')[:40]}: ", end="")
-                    if not _captcha_solution_present(page):
-                        play_soft_alert()
-                        print(f"CAPTCHA'yı tikle ({self._R_TICK_WAIT_S} sn bekleniyor)")
-                        deadline = time.monotonic() + self._R_TICK_WAIT_S
-                        while time.monotonic() < deadline and not page.is_closed():
-                            page.wait_for_timeout(1_500)
-                            unattended_beat()
-                            if _captcha_solution_present(page) or not page.locator(
-                                    "input[type=password]:visible").count():
-                                break
-                        else:
-                            print("[R] tiklenmedi; sekme açık kalıyor, sıradakine geçiliyor.")
+        try:
+            self._account_tabs_adopted = False
+            self._adopt_account_captcha_tabs()
+            self._adopt_waiting_captcha_tabs()
+            tabs = [t for t in guard.captcha_tabs if t.get("open")]
+            print(f"\n[R] {len(tabs)} CAPTCHA sekmesi sırayla işleniyor.")
+            obs.event("unattended.registration_pass", tabs=len(tabs))
+            done = 0
+            for number, tab in enumerate(tabs, 1):
+                page = tab.get("page")
+                job_id = str(tab.get("job_id") or "")
+                row = self.tracking_db.get_job(job_id)
+                if row is None or str(row["status"] or "") != "CAPTCHA_PENDING":
+                    tab["open"] = False
+                    continue
+                label = f"[R] {number}/{len(tabs)} {str(row['company'] or '')[:40]}"
+                run_here = None
+                try:
+                    if page is None or page.is_closed():
+                        if not tab.get("account"):
+                            # Closed by the person: sent by hand or given up.
+                            print(f"{label}: sekme kapatılmış; dokunulmuyor.")
+                            tab["open"] = False
                             continue
+                        # A closed registration tab: the account is there or
+                        # not; the rerun signs in or registers again.
+                        print(f"{label}: kayıt sekmesi kapatılmış; başvuru baştan, giriş yapılarak.")
                     else:
-                        print("CAPTCHA geçilmiş; hesap açılıyor")
-                    if not page.is_closed() and page.locator("input[type=password]:visible").count():
-                        solved_here = page
-            except Exception as _obs_exc:  # noqa: BLE001
-                obs.swallowed(_obs_exc, "registration_pass.tab")
+                        page.bring_to_front()
+                        solved = bool(_captcha_solution_present(page)) or not has_security_challenge(page)
+                        if not solved:
+                            play_soft_alert()
+                            print(f"{label}: CAPTCHA'yı tikle ({self._R_TICK_WAIT_S} sn bekleniyor)")
+                            deadline = time.monotonic() + self._R_TICK_WAIT_S
+                            while time.monotonic() < deadline and not page.is_closed():
+                                page.wait_for_timeout(1_500)
+                                unattended_beat()
+                                if _captcha_solution_present(page) or not has_security_challenge(page):
+                                    solved = True
+                                    break
+                        if not solved:
+                            print(f"{label}: tiklenmedi; sekme açık kalıyor, sıradakine geçiliyor.")
+                            continue
+                        print(f"{label}: CAPTCHA geçildi; bu sekmede devam ediliyor")
+                        run_here = page if not page.is_closed() else None
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "registration_pass.tab")
+                    continue
+                tab["open"] = False
+                self._solved_captcha_page = (job_id, run_here) if run_here is not None else None
+                self.tracking_db.set_status(job_id, "LOCAL_PENDING", ACCOUNT_OPENED_NOTE)
+                obs.event("unattended.account_captcha_resumed", job_id=job_id, same_tab=run_here is not None, via="R")
+                try:
+                    self._rerun_opened_account(job_id, operator=True)
+                    done += 1
+                except Exception as exc:  # noqa: BLE001 - one tab never ends the pass
+                    if type(exc).__name__ in {"UnattendedStop", "KeyboardInterrupt"}:
+                        raise
+                    obs.swallowed(exc, "registration_pass.rerun")
+            left = len([t for t in guard.captcha_tabs if t.get("open")])
+            print(f"[R] bitti: {done} başvuru sürdürüldü, {left} sekme hâlâ bekliyor. Normal akışa dönülüyor.\n")
+        finally:
+            self._registration_pass_running = False
+
+    def _adopt_waiting_captcha_tabs(self) -> None:
+        """Open tabs of CAPTCHA_PENDING jobs the run does not track (an earlier
+        process left them): found by the page each was left on."""
+        guard = self.unattended
+        try:
+            import json as _json
+            store = Path(__file__).resolve().parents[2] / "data" / "captcha_tabs.json"
+            left_on = dict(_json.loads(store.read_text(encoding="utf-8"))) if store.exists() else {}
+            rows = self.tracking_db.conn.execute(
+                "select linkedin_job_id, last_error from external_jobs where status='CAPTCHA_PENDING'"
+                " and updated_at >= datetime('now','-14 day')").fetchall()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "adopt_waiting_captcha_tabs")
+            return
+        known = {str(t.get("job_id")) for t in guard.captcha_tabs if t.get("open")}
+        pages = [p for p in list(self.context.pages) if not p.is_closed()]
+        for job_id, note in rows:
+            job_id = str(job_id)
+            url = str(left_on.get(job_id) or "")
+            if not url or job_id in known:
                 continue
-            tab["open"] = False
-            self._solved_captcha_page = (job_id, solved_here) if solved_here is not None else None
-            self.tracking_db.set_status(job_id, "LOCAL_PENDING", ACCOUNT_OPENED_NOTE)
-            obs.event("unattended.account_captcha_resumed", job_id=job_id, same_tab=solved_here is not None, via="R")
-            try:
-                self._rerun_opened_account(job_id)
-                done += 1
-            except Exception as exc:  # noqa: BLE001 - one tab never ends the pass
-                if type(exc).__name__ in {"UnattendedStop", "KeyboardInterrupt"}:
-                    raise
-                obs.swallowed(exc, "registration_pass.rerun")
-        self._resume_opened_tenants()
-        left = len([t for t in guard.captcha_tabs if t.get("open") and t.get("account")])
-        print(f"[R] kayıt sekmeleri bitti: {done} başvuru yeniden dolduruldu, {left} sekme hâlâ bekliyor. Normal akışa dönülüyor.\n")
+            for candidate in pages:
+                try:
+                    current = str(candidate.url or "")
+                    if (current == url) if "?" in url else (self._url_key(current) == self._url_key(url)):
+                        guard.captcha_tabs.append({"job_id": job_id, "url": url, "page": candidate, "open": True,
+                                                   "account": ACCOUNT_CAPTCHA_NOTE in str(note or "")})
+                        known.add(job_id)
+                        break
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "adopt_waiting_captcha_tabs.page")
 
     def _resume_account_captchas(self) -> None:
         """Run again the jobs whose registration CAPTCHA the person has passed.
@@ -2485,6 +2530,8 @@ class LocalFallbackProcessor:
         browser holds its session: the job is run from the top and signs in.
         """
         guard = self.unattended
+        if getattr(self, "_registration_pass_running", False):
+            return
         self._adopt_account_captcha_tabs()
         for tab in list(guard.captcha_tabs):
             if not (tab.get("open") and tab.get("account")):
@@ -2493,8 +2540,9 @@ class LocalFallbackProcessor:
             solved_here = None
             try:
                 if page is not None and not page.is_closed():
-                    if self._url_key(str(page.url or "")) == self._url_key(tab.get("url", "")) and page.locator(
-                            "input[type=password]:visible").count():
+                    # Still on the page it was left on = still waiting, password
+                    # box or not (Equans/iCIMS registration is an e-mail page).
+                    if self._url_key(str(page.url or "")) == self._url_key(tab.get("url", "")):
                         # THE PERSON'S PART IS THE TICK (user, 2026-11-17:
                         # "when I solve the captcha it never goes to the page
                         # again"). The token on the host page says the tick
@@ -2618,7 +2666,7 @@ class LocalFallbackProcessor:
         finally:
             self._tenant_resume_running = False
 
-    def _rerun_opened_account(self, job_id: str) -> None:
+    def _rerun_opened_account(self, job_id: str, *, operator: bool = False) -> None:
         """The person opened the account: this run's "already tried" and the
         failure rest do not apply to the application behind it."""
         guard = self.unattended
@@ -2645,6 +2693,9 @@ class LocalFallbackProcessor:
             self.tracking_db.conn.commit()
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "rerun_opened_account.rest")
+        if operator:
+            # The person pressed R and ticked: no rest of any kind holds this job.
+            self.__dict__.setdefault("_operator_reruns", set()).add(str(job_id))
         self._process_job_unattended(str(job_id))
 
     def _unattended_tab_hygiene(self) -> None:

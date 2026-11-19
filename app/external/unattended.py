@@ -300,6 +300,23 @@ class Guard:
             stack = traceback.extract_stack(frame)
             root = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).casefold()
             ours = [f for f in stack if os.path.abspath(f.filename).casefold().startswith(root)]
+            if not ours:
+                # Playwright's sync API parks the engine's own code in a
+                # greenlet while the main thread waits in the event loop
+                # ("windows_events.py _poll"): the useful stack is in there.
+                try:
+                    import gc
+
+                    import greenlet
+
+                    for obj in gc.get_objects():
+                        if isinstance(obj, greenlet.greenlet) and obj.gr_frame is not None:
+                            cand = traceback.extract_stack(obj.gr_frame)
+                            mine = [f for f in cand if os.path.abspath(f.filename).casefold().startswith(root)]
+                            if len(mine) > len(ours):
+                                stack, ours = cand, mine
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "unattended.stall_stack.greenlet")
             where = ours[-1] if ours else stack[-1]
             short = f"{os.path.basename(where.filename)}:{where.lineno} {where.name}"
             chain = " <- ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in reversed(ours[-6:]))
@@ -696,7 +713,21 @@ class Guard:
             keep_awake(False, release=True)
 
     def _watch(self) -> None:
+        last = time.monotonic()
         while not self._stop.wait(5):
+            # THE COMPUTER SLEPT, NOTHING HUNG. Six sleeps on 2026-11-19 (lid /
+            # power button: "Sleep Reason: Button or Lid"): the 5 s tick came
+            # back 85 min late, the run read it as a hang and restarted. A
+            # sleep is reported for what it is and the job's clocks restart.
+            now = time.monotonic()
+            gap, last = now - last, now
+            if gap > 60:
+                minutes = int(gap // 60)
+                print(f"\n[GÖZETİMSİZ] bilgisayar ~{minutes} dk uykudaydı (kapak/güç düğmesi); "
+                      "program bu sürede çalışamaz. Kaldığı yerden devam ediliyor.")
+                obs.event("unattended.system_slept", level="WARNING", minutes=minutes)
+                self.touch(budget=True)
+                continue
             try:
                 self._watch_once()
             except Exception as exc:  # noqa: BLE001 - the watchdog never dies
