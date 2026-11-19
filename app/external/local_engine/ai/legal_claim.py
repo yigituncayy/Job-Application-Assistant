@@ -488,6 +488,23 @@ def answer_asserts_standing(answer: str) -> bool:
     return False
 
 
+def names_required_permit(answer: str) -> bool:
+    """A bare row that NAMES a permit type, under "will you require ...?".
+
+    CI Financial (Workday): "Will you require work authorization or visa
+    sponsorship now or in the future?" offers Not Required / Work Permit /
+    Other. "Work Permit" is what he will require -- the honest row -- but it
+    was refused as claiming a held permit and the job looped (2026-11-19).
+    Only a bare noun: "I have a work permit" is still a claim of holding.
+    """
+    said = normalize_text(answer)
+    return bool(re.fullmatch(
+        r"(?:an? )?(?:(?:work|employment|working|residence|resident|temporary|skilled|business)\s+)?"
+        r"(?:permit|visa|authori[sz]ation|sponsorship)(?: (?:required|needed|sponsorship))?",
+        said,
+    ))
+
+
 def answer_states_permit_need(answer: str) -> bool:
     """True when a prose answer says the applicant NEEDS the permit/sponsorship.
 
@@ -499,6 +516,8 @@ def answer_states_permit_need(answer: str) -> bool:
     from .intent_legal import is_affirmative_answer
 
     if is_affirmative_answer(answer):
+        return True
+    if names_required_permit(answer):
         return True
     said = normalize_text(answer)
     if not said or _WITHOUT_RX.search(said):

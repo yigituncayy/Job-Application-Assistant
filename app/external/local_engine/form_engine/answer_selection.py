@@ -16,6 +16,7 @@ from ..ai.legal_claim import (
     PERMIT_NEEDED,
     answer_asserts_standing,
     answer_states_permit_need,
+    names_required_permit,
     read_legal_claim,
 )
 from ..ai.semantic_guard import legal_truth_from_profile, plan_from_profile_object
@@ -375,7 +376,7 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
             # NEEDING IT LATER IS NOT HOLDING IT NOW. FLSmidth: "I am
             # authorized to work now, but will require sponsorship in the
             # future." states a need AND a current right he does not have.
-            if truth and answer_asserts_standing(answer):
+            if truth and answer_asserts_standing(answer) and not names_required_permit(answer):
                 job_data = {"location": str(getattr(engine.job, "location", "") or "")}
                 if not (_job_is_turkiye(job_data) or _role_scope_covers_turkiye(job_data)):
                     return "a legal standing the applicant does not hold (authorized now)"

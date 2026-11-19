@@ -324,6 +324,20 @@ def resolve(
                         "grounding_keys": ["requires_visa_sponsorship"],
                         "short_reason": "country-specific sponsorship policy",
                     }
+            if required_sponsorship:
+                # "Not Required / Work Permit / Other" (CI Financial): the row
+                # naming the permit type is the need.
+                from .legal_claim import names_required_permit
+
+                named_row = next((o for o in options if names_required_permit(str(o))), None)
+                if named_row and not any(re.match(r"(?i)\s*yes\b", str(o)) for o in options):
+                    return {
+                        "status": "planned", "intent": intent,
+                        "action": "select_option", "value": named_row,
+                        "confidence": 0.99,
+                        "grounding_keys": ["requires_visa_sponsorship"],
+                        "short_reason": "the permit the applicant will require",
+                    }
             semantic_choice = _rank_sponsorship_option(
                 options, required_now=required_sponsorship
             )
