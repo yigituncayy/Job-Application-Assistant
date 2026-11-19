@@ -1816,6 +1816,17 @@ class AccountFlowManager:
         labels = host.split(".")
         if len(labels) >= 2 and len(labels[-2]) >= 4 and labels[-2] not in extra:
             extra.append(labels[-2])
+        # A SHARED HOST NAMES ITS EMPLOYER IN THE ADDRESS: SuccessFactors'
+        # career5.successfactors.eu/careers?company=Bombardier mails from
+        # BTALENT@bombardier.com. The tenant the page (or the run) named.
+        try:
+            tenant_key = self.registry._key(str(self.page.url or ""))
+            tenant = re.sub(r"[^a-z]", "", tenant_key.split("=", 1)[1]) if "?company=" in tenant_key else ""
+            tenant = re.sub(r"(?:p\d*|prod|hcm\d*|careers?)$", "", tenant)
+            if len(tenant) >= 4 and tenant not in extra:
+                extra.append(tenant)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_code_senders.tenant")
         return [s for s in [host, ".".join(host.split(".")[-2:])] + parts[:1] + extra if s]
 
     def _clear_verification_step(
@@ -2892,7 +2903,17 @@ class AccountFlowManager:
             # no account -- not one mail from those sites since 2026-11-10 --
             # and each job died waiting (2026-11-19). Where the account
             # database knows no account, the account is created instead.
-            if not self.registry.known(str(self.page.url or "")):
+            # ...UNLESS THE SITE ITSELF SAYS THE USER EXISTS (user, 2026-11-19:
+            # "if the site says there is a user, reset"). Then the account
+            # database learns it and the reset runs.
+            try:
+                says_exists = any(marker in self._text() for marker in self.ACCOUNT_EXISTS_MARKERS)
+            except Exception:  # noqa: BLE001
+                says_exists = False
+            if says_exists and not self.registry.has_account(str(self.page.url or "")):
+                self.registry.record(str(self.page.url or ""), str(credentials.get("email") or ""), "exists")
+                print("      -> site bu e-postayla hesap olduğunu söylüyor; DB'ye yazıldı, parola sıfırlanıyor")
+            if not self.registry.has_account(str(self.page.url or "")):
                 print("      -> bu sitede kayıtlı hesap yok (DB); parola sıfırlama yerine hesap oluşturulacak")
                 obs.event("account.reset_skipped_no_account", host=host)
                 return False
@@ -3731,6 +3752,8 @@ class AccountFlowManager:
                 # Both of the applicant's passwords failed: the portal's own
                 # "Forgot password" mail resets it to the stored one (the
                 # applicant's instruction, 2026-11-10), then he signs in.
+                # Registration said the account exists: the database knows it.
+                self.registry.record(str(self.page.url or ""), str(credentials.get("email") or ""), "exists")
                 if self._reset_password(credentials):
                     return True
                 raise ManualCheckpoint(

@@ -1262,6 +1262,13 @@ def degree_option(
     # Arts or Science)" was unreadable, "High School" was the only row read,
     # and a B.Sc. holder was sent as a high-school graduate (2026-11-05).
     if best_level < held:
+        # A LIST OF SCHOOL TYPES, NOT DEGREE LEVELS. Bombardier's "Degree Type"
+        # offers Apprenticeship / College / High School / ... / University; a
+        # B.Sc. was left blank (2026-11-20). A university degree is "University".
+        if held >= 2:
+            uni = next((v for v in values if re.fullmatch(r"(?i)\s*(?:university|universit[äa]t|universit[ée]|universidad|[üu]niversite)\s*", v)), "")
+            if uni:
+                return uni
         return ""
     return best
 

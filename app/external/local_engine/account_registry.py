@@ -40,10 +40,18 @@ def site_key(url: str) -> str:
         values = query.get(name)
         if values and str(values[0]).strip():
             return f"{host}?{name}={str(values[0]).strip().casefold()}"
+    # A SHARED SIGN-IN HOST NAMES NO EMPLOYER. UltiPro's signin-ca.ultipro.ca/u/
+    # login served every tenant; keyed "?path=u", one employer's login made
+    # every other UltiPro employer "known" -- MDA Space and Peoples Group were
+    # sent to password resets for accounts that never existed (2026-11-19).
+    # Its tenant is the one the run's careers page named (AccountRegistry._key).
+    if host.startswith(("signin-", "signin.", "login.", "auth.")) and any(m in host for m in _PATH_TENANT_HOSTS):
+        return ""
     if any(mark in host for mark in _PATH_TENANT_HOSTS):
         for segment in parts.path.split("/"):
             seg = segment.strip().casefold()
-            if not seg or seg in _PATH_NOISE or len(seg) == 2 or (len(seg) == 5 and seg[2] == "-"):
+            if (not seg or seg in _PATH_NOISE or len(seg) <= 2 or (len(seg) == 5 and seg[2] == "-")
+                    or seg in {"login", "signin", "reset-password", "request", "account", "u"}):
                 continue
             return f"{host}?path={seg}"
     return host
@@ -61,9 +69,18 @@ class AccountRegistry:
     def _key(self, url: str) -> str:
         key = site_key(url)
         host = key.split("?", 1)[0]
+        if "?path=" in key:
+            # The tenant a careers page named, for the shared sign-in host it
+            # sends the applicant to next (UltiPro: recruiting -> signin-ca).
+            self._tenant_of["__path_tenant__"] = key
         if "?" in key:
             self._tenant_of[host] = key
             return key
+        if not key:
+            sign_in_host = (urlsplit(str(url or "")).hostname or "").casefold()
+            if sign_in_host and any(m in sign_in_host for m in _PATH_TENANT_HOSTS):
+                return self._tenant_of.get("__path_tenant__", "")
+            return ""
         return self._tenant_of.get(host, key)
 
     def observe(self, url: str) -> None:
@@ -114,6 +131,11 @@ class AccountRegistry:
         """The recorded status for this portal when it HOLDS an account, or ""."""
         status, _ = self._row(url)
         return "" if status in NO_ACCOUNT_STATUSES else status
+
+    def has_account(self, url: str) -> bool:
+        """The site is KNOWN to hold an account (not merely a filled sign-up form)."""
+        status, _ = self._row(url)
+        return status in ACCOUNT_STATUSES
 
     def cannot_register(self, url: str) -> str:
         """Why this portal's account cannot be opened (recent record), or "".
@@ -172,3 +194,5 @@ class AccountRegistry:
 #: Statuses that record a portal WITHOUT an account for the applicant.
 NO_ACCOUNT_STATUSES = frozenset({"no_account_possible"})
 NO_ACCOUNT_DAYS = 30
+#: Statuses that mean an account EXISTS on the site.
+ACCOUNT_STATUSES = frozenset({"created", "login_ok", "exists", "applied"})

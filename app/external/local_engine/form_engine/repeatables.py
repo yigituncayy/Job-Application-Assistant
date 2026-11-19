@@ -359,6 +359,24 @@ class RepeatableSectionMixin(FormEngineConstants):
                           and re.search(rf"\b{re.escape(normalize_text(str(row[0])))}\b", own)), None)
             if named is not None:
                 preceding, numbered = [], None
+            # A LANGUAGE THE QUESTION NAMES AND THE RECORD DOES NOT HOLD IS
+            # NONE. Bombardier: "...proficiency in writing and speaking
+            # French?" took English's row by order and went out "Advanced";
+            # the record says French: None (2026-11-20).
+            if named is None:
+                asked = re.search(
+                    r"\b(english|german|french|spanish|italian|dutch|portuguese|polish|russian|arabic|chinese|mandarin|"
+                    r"cantonese|japanese|korean|hindi|swedish|danish|norwegian|finnish|czech|slovak|romanian|hungarian|"
+                    r"greek|hebrew|ukrainian|bulgarian|croatian|serbian|turkish|deutsch|francais|espanol)\b", own)
+                if asked:
+                    if field.options:
+                        for word in ("none", "no knowledge", "not applicable", "no", "nil", "beginner", "basic",
+                                     "elementary", "a1", "limited"):
+                            hit = next((o for o in field.options if re.match(rf"(?i)\s*{re.escape(word)}\b", str(o))), None)
+                            if hit:
+                                return hit
+                        return None
+                    return "None"
             if named is None and not preceding and not numbered:
                 # A bare "Overall" or "Reading" with no Language control above
                 # it is not a language column. Do not answer it from the
