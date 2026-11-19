@@ -97,6 +97,12 @@ _CODE_WORDS = (
     "code", "verification", "verify", "confirm", "one-time", "otp", "passcode",
     "security code", "kod", "doğrulama", "dogrulama", "bestätigung",
     "bestatigung", "verificatie", "vérification", "verification code",
+    # SuccessFactors (Bombardier): "One-Time Password for External Candidate
+    # Account Creation ... Please use the below to set your password: 144951".
+    # "one-time" sits in the subject, 200 characters away; six such mails were
+    # read as "no code" and every account creation timed out (2026-11-18/19).
+    "password", "passwort", "kennwort", "mot de passe", "contraseña", "contrasena",
+    "parola", "şifre", "sifre", "one time", "pin",
 )
 
 #: The link is read from the HTML part's href as well as from the plain text:
