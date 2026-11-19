@@ -130,7 +130,7 @@ class AccountRegistry:
     def known(self, url: str) -> str:
         """The recorded status for this portal when it HOLDS an account, or ""."""
         status, _ = self._row(url)
-        return "" if status in NO_ACCOUNT_STATUSES else status
+        return "" if status in NO_ACCOUNT_STATUSES or status == "reset_no_mail" else status
 
     def has_account(self, url: str) -> bool:
         """The site is KNOWN to hold an account (not merely a filled sign-up form)."""
