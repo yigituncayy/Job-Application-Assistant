@@ -679,6 +679,12 @@
                 const text = clean(value);
                 if (!text) return '';
                 if (/^(required|verplicht|erforderlich|obligatoire|obbligatorio|obrigatorio|requerido|wymagane|\*)$/i.test(text)) return '';
+                // A QUESTION NUMBER IS NOT THE QUESTION. Taleo prescreening puts
+                // "1." in its own cell before "Please indicate what type of
+                // eligibility you have to work in Canada"; labelled "1.", the
+                // legal reader took the permit note below for the question and
+                // refused the honest "Not eligible" row (City of Edmonton).
+                if (/^[(\[]?\s*(?:\d{1,3}|[a-z])\s*[.):\]]?\s*$/i.test(text)) return '';
                 // A VALIDATION MESSAGE IS NOT THE QUESTION. Google Careers prints
                 // "The answer is required" under each radio group; the trimmed
                 // "The answer is" named both legal questions and the legal

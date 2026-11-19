@@ -1671,6 +1671,24 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 field = prepared_profile_field
         except Exception as _obs_exc:
             obs.swallowed(_obs_exc, "fill_visible_form")
+    # A LIST OF SENTENCES IS NOT A LIST OF PLACES. City of Edmonton's "Please
+    # indicate your City of Edmonton ... employment history" read as the city
+    # question ("City of"), and "Istanbul" was searched among "I have never
+    # worked for the City of Edmonton ..." rows (2026-11-19).
+    if protected_semantic in {"city", "state", "country", "street_address", "postal_code"} and field.options:
+        real = [str(o) for o in field.options if str(o).strip()]
+        if real and all(len(o.split()) > 5 for o in real):
+            protected_semantic = ""
+    # A LEGAL-STATUS LIST IS THE LEGAL RULE'S. "Please indicate what type of
+    # eligibility you have to work in Canada" (Citizen / Permanent Resident /
+    # Work Permit ... / Not eligible) took the citizenship fact, found no
+    # "Turkey" row and was skipped as optional (City of Edmonton).
+    if protected_semantic and field.options:
+        try:
+            if read_legal_claim(str(field.label or "")) is not None:
+                protected_semantic = ""
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "profile_first.legal_list")
     # A LONE CHECKBOX IS NOT A GENDER QUESTION: IQVIA's Voluntary Disclosures
     # box under "...on the basis of race, sex..." was given "Male" (2026-10-19).
     if protected_semantic in {"gender", "sex"} and field.kind == "checkbox" and not field.options:

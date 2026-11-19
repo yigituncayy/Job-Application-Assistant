@@ -201,6 +201,22 @@ def resolve(
                         "Keine Arbeitserlaubnis",
                         "No",
                     ))
+                if not choice:
+                    # A STATUS LIST'S DENIAL ROW, in any wording. City of
+                    # Edmonton (Taleo): Citizen / Permanent Resident / Work
+                    # Permit ... / "Not eligible to work in Canada at this
+                    # time" -- matched nothing above, the policy fell through
+                    # and five models picked the row at confidence 0.00, all
+                    # refused (2026-11-19).
+                    choice = next((
+                        str(o) for o in options
+                        if re.match(
+                            r"(?i)\s*(?:i\s+am\s+)?(?:not|currently\s+not)\s+(?:currently\s+)?(?:eligible|authori[sz]ed|permitted|entitled)\b"
+                            r"|\s*(?:i\s+)?(?:do\s+not|don'?t)\s+(?:have|hold)\s+(?:the\s+)?(?:right|authori[sz]ation|eligibility|permit)"
+                            r"|\s*none of the above\b",
+                            str(o),
+                        )
+                    ), None)
                 if choice and _claims_free_movement(choice):
                     # Never let a "no permit needed" row answer for an
                     # applicant who needs one, however it was matched.
