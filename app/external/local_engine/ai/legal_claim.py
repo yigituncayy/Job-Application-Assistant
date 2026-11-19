@@ -136,9 +136,13 @@ _WHERE_RX = re.compile(
     r"|wo |ou |o\u00f9 |donde|d\u00f3nde|onde|dove|nerede)\b"
 )
 
-#: Needing the permit rather than holding it.
+#: Needing the permit rather than holding it. "require" the verb, never the
+#: noun "requirement(s)": CIBC's "Are you legally eligible to work ... and
+#: hold a valid work permit ... that allows you to fulfill the REQUIREMENTS of
+#: this role?" read as "do you need a permit", so "Yes" passed every gate as
+#: honest and went out (2026-11-19).
 _NEED_RX = re.compile(
-    r"\b(?:require\w*|requiring|need|needs|needed|necessary|necessit\w*|obtain"
+    r"\b(?:require(?!ments?\b)\w*|requiring|need|needs|needed|necessary|necessit\w*|obtain"
     r"|benotig\w*|brauch\w*|erforderlich|besoin|necesit\w*|precis\w*|gerek\w*"
     r"|nodig|richiede|bisogno)\b"
 )
