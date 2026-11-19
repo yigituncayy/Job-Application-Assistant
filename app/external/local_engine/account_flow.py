@@ -1262,8 +1262,8 @@ class AccountFlowManager:
                   const clean=v=>String(v||'').replace(/\s+/g,' ').trim();
                   const norm=v=>clean(v).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
                   const visible=el=>{if(!el)return false;const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
-                  const legal=/(privacy|terms|data processing|personal data|consent|privacy statement|datenschutz|nutzungsbedingungen|creat\w*\s+(?:an?\s+|this\s+|my\s+)?account)/;  // Workday createAccountCheckbox: "I agree to creat(e|ing) this account"
-                  const strongLegal=/(i\s+(?:have\s+)?(?:read|agree|accept|consent)|i\s+confirm|privacy statement|privacy policy|terms of use|terms and conditions)/;
+                  const legal=/(privacy|terms|data processing|personal data|consent|privacy statement|datenschutz|nutzungsbedingungen|applicable notice|privacy notice|i acknowledge|acknowledg\w* having read|creat\w*\s+(?:an?\s+|this\s+|my\s+)?account)/;  // Workday createAccountCheckbox: "I agree to creat(e|ing) this account"
+                  const strongLegal=/(i\s+(?:have\s+)?(?:read|agree|accept|consent|acknowledge|understood)|i\s+confirm|have read and understood|privacy statement|privacy policy|terms of use|terms and conditions)/;
                   // E.S. Fox (SuccessFactors) "Hear more about career opportunities"
                   // (fbclc_campaignEmailEnabled) came ticked and stayed ticked.
                   const marketing=/(notification|job posting notification|newsletter|marketing|promotional|job alerts|email updates|sms|hear (?:more )?(?:about|from)|keep me (?:informed|updated|posted)|stay (?:informed|in touch|up to date)|subscribe|campaign|news and|latest news)/;
