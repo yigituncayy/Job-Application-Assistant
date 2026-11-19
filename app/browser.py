@@ -166,6 +166,25 @@ def _never_raise_window() -> None:
         obs.swallowed(_obs_exc, "_never_raise_window")
 
 
+
+def page_answers(page: Any, timeout_ms: int = 1500) -> bool:
+    """Does this tab answer at all? Bounded, so a hung tab cannot hang the run.
+
+    ``page.evaluate`` has NO timeout: a tab whose renderer is stuck (or held by
+    a dialog) never answers, and the run that asked waits forever. Twice the
+    recovery after a closed LinkedIn tab asked every open tab ``evaluate("1")``
+    and the run stood still on "arama sayfasına dönülüyor" (2026-11-18 18:15).
+    ``wait_for_function`` honours its timeout.
+    """
+    try:
+        if page.is_closed():
+            return False
+        page.wait_for_function("() => true", timeout=timeout_ms)
+        return True
+    except Exception:  # noqa: BLE001 - closed, detached, hung: not alive
+        return False
+
+
 def background_page(context: BrowserContext) -> Any:
     """A new tab that does not activate the browser window.
 

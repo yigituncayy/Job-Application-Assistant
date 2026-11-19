@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from playwright.sync_api import sync_playwright
-from app.browser import background_page, launch_browser
+from app.browser import background_page, launch_browser, page_answers
 from .database import ExternalDatabase
 from .linkedin_scanner import ExternalLinkedInScanner, ScanStats
 from .. import obs
@@ -167,13 +167,8 @@ class ExternalRunner:
         when no real page is open, and a new tab only when none is left.
         """
         def alive(p) -> bool:
-            try:
-                if p.is_closed():
-                    return False
-                p.evaluate("1")
-                return True
-            except Exception:  # noqa: BLE001 - closed or detached
-                return False
+            # Bounded: one hung tab must not hang the recovery (page_answers).
+            return page_answers(p)
 
         pages = [p for p in list(context.pages) if alive(p)]
         blank = lambda p: str(p.url or "").split(":", 1)[0] in {"about", "chrome", "brave", "edge"} or not p.url
@@ -401,11 +396,8 @@ class ExternalRunner:
             for page in list(session.context.pages):
                 if page.is_closed():
                     continue
-                try:
-                    page.evaluate("1")
+                if page_answers(page):
                     return True
-                except Exception:
-                    continue
         except Exception:
             return False
         return False
