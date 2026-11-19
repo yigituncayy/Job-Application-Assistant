@@ -631,6 +631,11 @@ class AccountFlowManager:
         'input[id*="OPRNAME" i]:not([type="password"])',
         'input[id*="OPRID" i]:not([type="password"])',
         'input[id*="USERID" i]:not([type="password"])',
+        # Taleo's SIGN-IN box is dialogTemplate-dialogForm-login-name1: unmatched,
+        # Login was never tried and the registered user name was refused at
+        # registration (City of Edmonton, 2026-11-19).
+        'input[id$="login-name1" i]:not([type="password"])',
+        'input[name$="login-name1" i]:not([type="password"])',
         'input[name*="email" i]',
         'input[id*="email" i]',
         'input[data-automation-id*="email" i]',

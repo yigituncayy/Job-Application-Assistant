@@ -68,6 +68,7 @@ def prepare_fill_pass(
     # the end is the one failure that wastes a completed application.
     try:
         documents = int(engine.documents_first_pass(initial_fields) or 0)
+        documents += int(engine.select_profile_attachments() or 0)
     except Exception as _obs_exc:
         obs.swallowed(_obs_exc, "fill_visible_form.documents_first")
         documents = 0

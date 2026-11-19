@@ -4289,6 +4289,34 @@ class LocalFallbackProcessor:
                             technical_attempt = 0
                             continue
 
+                    # A LOST REDIRECT IS NOT A DEAD JOB. Taleo (City of Edmonton,
+                    # Agnico Eagle): the failed sign-in re-posted login.jsf
+                    # without its redirectionURI, registration then landed on
+                    # unsupported.ftl "Page cannot be displayed ... not supported
+                    # directly" and three jobs ended as "no Apply button"
+                    # (2026-11-19). The account exists now: the job's own link
+                    # is opened once more and its Apply leads to the form.
+                    if checkpoint_code not in SECURITY_CHECKPOINT_CODES and getattr(self, "_lost_redirect_done", "") != job_id:
+                        try:
+                            lost_body = str(page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)") or "")
+                        except Exception:  # noqa: BLE001
+                            lost_body = ""
+                        if re.search(r"/unsupported\.ftl", str(page.url or ""), re.I) or re.search(
+                            r"not supported directly|page cannot be displayed.{0,200}outdated link", lost_body, re.I | re.S
+                        ):
+                            job_link = str(row["external_url"] or row["final_url"] or "")
+                            if job_link:
+                                self._lost_redirect_done = job_id
+                                print("[LOST-REDIRECT] site yönlendirmeyi kaybetti ('not supported directly'); ilan bağlantısı yeniden açılıyor.")
+                                obs.event("job.lost_redirect_reopen", url=str(page.url)[:200])
+                                try:
+                                    page.goto(job_link, wait_until="domcontentloaded", timeout=45_000)
+                                    page.wait_for_timeout(2_500)
+                                except Exception as _obs_exc:  # noqa: BLE001
+                                    obs.swallowed(_obs_exc, "lost_redirect_reopen")
+                                technical_attempt = 0
+                                continue
+
                     # THE PAGE ITSELF SAYS "REFRESH". Workday (Nadara): "Something
                     # went wrong. Please refresh the page and then try again." --
                     # the run looked for an Apply button on an error screen until

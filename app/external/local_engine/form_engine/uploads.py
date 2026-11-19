@@ -924,6 +924,54 @@ class FileUploadMixin(FormEngineConstants):
         obs.event("upload.taleo_cws_resume", file=Path(str(resume)).name)
         return 1
 
+    def select_profile_attachments(self) -> int:
+        """Tick the CV in a list of files ALREADY ON THE PROFILE.
+
+        Taleo's attachments step lists the files the candidate record holds
+        ("Relevant Files" / "Resume" columns) and refuses Next with "select at
+        least one relevant file" until the CV row's two boxes are ticked. They
+        carry no question, so no answer path ever ticked them; the page agent
+        did, seven steps later (City of Edmonton, 2026-11-19). The row is
+        recognised by its own file name: the CV the engine uploads.
+        """
+        resume = str(getattr(getattr(self, "files", None), "resume", "") or "")
+        name = Path(resume).name if resume else ""
+        try:
+            ids = self.page.evaluate(
+                r"""(name) => {
+                  const out = [];
+                  const boxes = [...document.querySelectorAll('input[type=checkbox]')];
+                  for (const box of boxes) {
+                    if (box.checked || box.disabled) continue;
+                    const lab = ((box.labels && box.labels[0] && box.labels[0].innerText) || box.title || box.getAttribute('aria-label') || '').trim();
+                    const id = box.id || '';
+                    const pick = /:selectionid$/i.test(id) || /^select the file\b/i.test(lab);
+                    const resumeBox = /:resumeselectionid$/i.test(id) || /^document is a (?:resume|cv)\b/i.test(lab);
+                    if (!pick && !resumeBox) continue;
+                    const row = box.closest('tr') || box.parentElement;
+                    const text = ((row && row.innerText) || '') + ' ' + lab;
+                    const ours = name ? text.includes(name) : /\b(?:cv|resume|lebenslauf)\b/i.test(text);
+                    if (ours && id) out.push(id);
+                  }
+                  return out;
+                }""",
+                name,
+            ) or []
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "select_profile_attachments.read")
+            return 0
+        ticked = 0
+        for box_id in ids:
+            try:
+                self.page.locator(f'[id="{box_id}"]').first.check(timeout=4_000)
+                ticked += 1
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "select_profile_attachments.check")
+        if ticked:
+            print(f"      [UPLOAD] profildeki CV dosyası bu başvuru için işaretlendi ({ticked} kutu)")
+            obs.event("upload.profile_attachment_selected", boxes=ticked)
+        return ticked
+
     def documents_first_pass(
         self, fields: list[DetectedField] | None = None
     ) -> int:
