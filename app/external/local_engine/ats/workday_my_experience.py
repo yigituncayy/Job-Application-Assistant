@@ -666,6 +666,19 @@ def fill_school(page: Page, row: str, name: str) -> bool:
         if typed and not written.get("prompt") and _fill(page, typed, name):
             print(f"      [WORKDAY] School or University: listede yok, elle yazıldı: {name}")
             return True
+    # THE LOOKUP'S OWN "OTHER". BDO: "If you do not find your school listed
+    # please type 'Other'" -- no not-listed box, Anadolu University not in the
+    # list, the required box stayed empty and Next never moved (2026-11-20).
+    for other in ("Other", "Others", "Other School", "Other University", "Andere", "Autre", "Otro", "Diğer"):
+        chip = widgets.search_prompt_for(page, f"#{dom_id}", other)
+        if chip and re.search(r"(?i)\b(other|andere|autre|otro|diğer|diger)\b", chip):
+            try:
+                page.keyboard.press("Escape")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "workday_my_experience.school_other_escape")
+            print(f"      [WORKDAY] School or University: listede yok, '{chip}' seçildi")
+            obs.event("workday.school_other", wanted=name[:40], chip=chip[:40])
+            return True
     print(f"      [WORKDAY] School or University yazılamadı: {name}")
     return False
 
