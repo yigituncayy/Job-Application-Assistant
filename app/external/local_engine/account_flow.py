@@ -24,6 +24,12 @@ from .utils import find_option, normalize_text
 from ... import obs
 
 
+def normalize_text_keep_q(text: str) -> str:
+    """normalize_text that keeps question marks (a phrase used as a question)."""
+    parts = str(text or "").split("?")
+    return " ? ".join(normalize_text(part) for part in parts)
+
+
 class MailboxWatch:
     """A mailbox read running beside a human hold.
 
@@ -348,6 +354,31 @@ class AccountFlowManager:
 
     def _text(self) -> str:
         return normalize_text(page_text(self.page, limit=30_000))
+
+    def says_account_exists(self) -> bool:
+        """Does the page STATE that this e-mail already has an account?
+
+        A phrase used as a link or question is not that statement: every
+        Workday sign-up page carries "Already have an account? Sign In", and
+        read as "account exists" it recorded FLIR as holding an account the
+        portal never had -- the sign-in failed, the reset sent no mail, the
+        job looped (2026-11-19). Questions ("...?"), conditions ("if you have
+        already ...") and option labels do not count.
+        """
+        try:
+            raw = str(page_text(self.page, limit=30_000) or "")
+        except Exception:  # noqa: BLE001
+            return False
+        flat = re.sub(r"[^\w?]+", " ", raw.casefold())
+        flat = normalize_text_keep_q(flat)
+        for marker in self.ACCOUNT_EXISTS_MARKERS:
+            for match in re.finditer(re.escape(marker), flat):
+                after = flat[match.end(): match.end() + 3]
+                before = flat[max(0, match.start() - 14): match.start()]
+                if "?" in after or re.search(r"\bif (?:you )?(?:have )?$|\bif you\b", before):
+                    continue
+                return True
+        return False
 
     def _form_shape(self) -> dict[str, int | bool]:
         """Cheap structural auth-state probe; labels/text are only secondary."""
@@ -2907,7 +2938,7 @@ class AccountFlowManager:
             # "if the site says there is a user, reset"). Then the account
             # database learns it and the reset runs.
             try:
-                says_exists = any(marker in self._text() for marker in self.ACCOUNT_EXISTS_MARKERS)
+                says_exists = self.says_account_exists()
             except Exception:  # noqa: BLE001
                 says_exists = False
             if says_exists and not self.registry.has_account(str(self.page.url or "")):
@@ -3937,7 +3968,7 @@ class AccountFlowManager:
             # recorded as created and the job stopped on a verification mail
             # that never comes (2026-11-17).
             for _ in range(8):
-                if any(marker in post for marker in self.ACCOUNT_EXISTS_MARKERS) \
+                if self.says_account_exists() \
                         or any(marker in post for marker in self.EMAIL_VERIFY_MARKERS):
                     break
                 self.page.wait_for_timeout(400)
@@ -3947,7 +3978,7 @@ class AccountFlowManager:
             # email already owns an account only AFTER submit. Treat that as a
             # state transition, not a registration failure: switch to Sign In
             # and reuse the same configured credentials.
-            if any(marker in post for marker in self.ACCOUNT_EXISTS_MARKERS):
+            if self.says_account_exists():
                 # Next advert on this portal signs in before any form is filled.
                 self.registry.record(self.page.url, str(credentials.get("email") or ""), "exists")
                 sign_in = find_clickable(self.page, self.LOGIN_PATTERNS, prefer_bottom=True)
