@@ -2881,6 +2881,16 @@ class AccountFlowManager:
         # reset was only reached on a second account-creation pass, which a
         # portal without a visible sign-up link never gets to (2026-11-15).
         if getattr(self, "_last_login_rejected", False) and self._page_says_wrong_password():
+            # NO ACCOUNT KNOWN, NO RESET. brainhunter (PHSA x5), UltiPro (MDA,
+            # Peoples) and GetHired answer an unknown e-mail with the same
+            # "wrong password"; the reset mail never comes because there is
+            # no account -- not one mail from those sites since 2026-11-10 --
+            # and each job died waiting (2026-11-19). Where the account
+            # database knows no account, the account is created instead.
+            if not self.registry.known(str(self.page.url or "")):
+                print("      -> bu sitede kayıtlı hesap yok (DB); parola sıfırlama yerine hesap oluşturulacak")
+                obs.event("account.reset_skipped_no_account", host=host)
+                return False
             if self._reset_password(credentials):
                 getattr(self, "_login_attempted_hosts", set()).discard(host)
                 self._last_login_rejected = False
@@ -3016,7 +3026,9 @@ class AccountFlowManager:
             return False
         print("      -> sıfırlama maili bekleniyor")
         link = fetch_verification_link(
-            hosts, since=requested_at - 5, timeout_seconds=180.0, fresh_after=requested_at - 5,
+            # 100 s: inside the 140 s no-progress watchdog, which killed every
+            # 180 s wait as a LOOP. A reset mail that comes at all comes in one.
+            hosts, since=requested_at - 5, timeout_seconds=100.0, fresh_after=requested_at - 5,
             stop=self._mail_wait_stop,
         )
         if not link:
