@@ -94,7 +94,7 @@ def _sign_in_if_account_exists(adapter: Any) -> bool:
         text = flow._text()
     except Exception:  # noqa: BLE001
         return False
-    if not any(marker in text for marker in flow.ACCOUNT_EXISTS_MARKERS):
+    if not flow.says_account_exists():
         return False
     url = str(getattr(adapter.page, "url", "") or "")
     try:
