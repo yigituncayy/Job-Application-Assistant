@@ -2085,6 +2085,11 @@ class AccountFlowManager:
         # instructions". The code is the account's first password.
         if "taleo.net" in url.casefold() and self._taleo_access_code_login():
             return True
+        # WHERE SHOULD THE CODE GO? ADP Workforce Now: "Where would you like to
+        # receive a verification code? +90-537... / <e-mail> / Send". Nothing
+        # was chosen, nothing was sent, and the mailbox was read for 90 s in
+        # vain (DCM, Userful, Beanfield). The e-mail row is picked and sent.
+        self._choose_code_delivery_email()
         # A CODE NOT YET ASKED FOR. Roche (Phenom) opens with "verify your
         # email address": an e-mail box and "Get OTP". The mailbox was read
         # for a link nobody had sent; the box is filled and the code asked
@@ -2197,6 +2202,60 @@ class AccountFlowManager:
         r"request\s+(?:an?\s+)?(?:otp|code)",
         r"(?:code|otp)\s+(?:senden|anfordern|g[öo]nder)",
     )
+
+    def _choose_code_delivery_email(self) -> bool:
+        """A "send the code to: phone / e-mail" chooser: pick e-mail, press Send."""
+        try:
+            text = self._text()
+        except Exception:  # noqa: BLE001
+            return False
+        if not re.search(
+            r"where (?:would|do) you (?:like|want) to (?:receive|get) (?:a|the|your) (?:verification |security )?code"
+            r"|how (?:would|do) you (?:like|want) to (?:receive|get) (?:a|the|your) (?:verification |security )?code"
+            r"|choose (?:where|how) to (?:receive|send)|send (?:the )?code to",
+            text,
+        ):
+            return False
+        email = str(self.profile.personal.get("email") or "").strip().casefold()
+        if not email:
+            return False
+        try:
+            picked = bool(self.page.evaluate(
+                deep_script(r"""
+                (email) => {
+                  const nodes = [...__EAA.deepQueryAll('label,[role=radio],[role=option],button,li,div,span')]
+                    .filter(el => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; });
+                  const own = nodes.filter(el => (el.innerText || '').trim().toLowerCase() === email
+                    || ((el.innerText || '').toLowerCase().includes(email) && (el.innerText || '').length < email.length + 40));
+                  const target = own.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length)[0];
+                  if (!target) return false;
+                  const radio = target.querySelector?.('input[type=radio]') || target.closest?.('label')?.querySelector?.('input[type=radio]');
+                  (radio || target).click();
+                  return true;
+                }
+                """),
+                email,
+            ))
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "verification.delivery_choice")
+            return False
+        if not picked:
+            return False
+        self.page.wait_for_timeout(400)
+        send = find_clickable(self.page, (r"^\s*send(?:\s+(?:code|otp))?\s*$", r"^\s*continue\s*$", r"^\s*next\s*$",
+                                          r"^\s*senden\s*$", r"^\s*envoyer\s*$", r"^\s*enviar\s*$"))
+        if send is None:
+            return False
+        self._code_requested_at = time.time()
+        try:
+            safe_click(send, timeout=5_000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "verification.delivery_send")
+            return False
+        print("      -> doğrulama kodu e-postaya gönderilmesi seçildi (telefon değil)")
+        obs.event("account.code_delivery_email", portal=(urlsplit(str(self.page.url or "")).hostname or ""))
+        self.page.wait_for_timeout(1_500)
+        return True
 
     def _request_code_step(self) -> bool:
         """Fill the applicant's e-mail and press "Get OTP", once per page."""
