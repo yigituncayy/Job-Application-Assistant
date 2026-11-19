@@ -432,6 +432,14 @@ def _poll_mailbox(
 
     while time.monotonic() < deadline and not stopped():
         best, best_stamp = "", 0.0
+        # A mailbox wait is work, not a hang: the unattended watchdog killed a
+        # live verification-code wait at 180 s (2026-11-19 09:07).
+        try:
+            from ..unattended import beat
+
+            beat()
+        except Exception:  # noqa: BLE001
+            pass
         try:
             conn = imaplib.IMAP4_SSL(GMAIL_HOST, GMAIL_PORT, timeout=30)
             try:
