@@ -749,6 +749,12 @@ class FileUploadMixin(FormEngineConstants):
                       const scoped=ownCard?clean(ownCard.innerText||ownCard.textContent):'';
                       if(!scoped || other.test(scoped) || !wanted.test(scoped)) continue;
                     }
+                    // A STEP LINK IS NOT AN ATTACH CARD. Taleo's progress bar
+                    // reads "Go to page: Cover Letter and Resume Upload";
+                    // clicking it from the eligibility step sent the flow back
+                    // to step 3 four times (City of Edmonton, 2026-11-19).
+                    if(/^(go to (?:page|step)|step \d|gehe zu|aller [àa])\b/i.test(own)
+                       || el.closest('nav,[role=navigation],[class*="progress" i],[class*="stepper" i],[class*="breadcrumb" i],[id*="flowHeader" i],[id*="navigation" i]')) continue;
                     // The control that ACTS, not the text that describes it.
                     const acts = el.tagName==='BUTTON'
                       || el.getAttribute('role')==='button'
@@ -1011,6 +1017,22 @@ class FileUploadMixin(FormEngineConstants):
         if page_key in done:
             return 0
         done.add(page_key)
+        # THE CV ALREADY LISTED ON THIS PAGE IS NOT UPLOADED AGAIN. Taleo keeps
+        # the candidate's files: a second upload asks "This file has already
+        # been attached. Are you sure that you want to overwrite it?", the
+        # answer reverts, and the step looped four times (City of Edmonton,
+        # 2026-11-19). The listed file is selected instead.
+        try:
+            resume_name = Path(str(getattr(self.files, "resume", "") or "")).name
+            if resume_name and self.page.evaluate(
+                "(n) => { const t = document.body ? document.body.innerText : '';"
+                " return t.includes(n) && /relevant files|attached files|attachments|my documents/i.test(t); }",
+                resume_name,
+            ):
+                print(f"      [UPLOAD] CV ({resume_name}) bu sayfada zaten ekli; yeniden yüklenmiyor")
+                return int(self.select_profile_attachments() or 0)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "documents_first_pass.already_listed")
         uploaded = 0
         # A SHUT SECTION HIDES ITS UPLOAD CARD. SuccessFactors (Lincoln
         # Electric) showed "My Documents" closed: this pass found no slot, the

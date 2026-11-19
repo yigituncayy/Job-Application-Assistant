@@ -558,6 +558,24 @@ class ChoiceWriterMixin(FormEngineConstants):
             default={},
         )
         if not result.get("ok"):
+            # THE GROUP WAS RE-RENDERED, NOT REFUSED. Taleo (City of Edmonton)
+            # redraws the prescreening page after a choice; the stamped radio
+            # group was gone (options=[]) and "Not eligible to work in Canada"
+            # was never clicked, three passes in a row. Find the same question
+            # again and pick the row once more.
+            if not result.get("options") and not getattr(field, "_radio_relocated", False):
+                relocated = None
+                try:
+                    relocated = self._relocate_field(field)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_fill_radio.relocate")
+                if relocated is not None and str(relocated.key) != str(field.key):
+                    try:
+                        setattr(relocated, "_radio_relocated", True)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    print(f"      [RADIO] grup yeniden çizilmiş; soru yeniden bulundu, tekrar seçiliyor: {str(field.label or '')[:60]}")
+                    return self._fill_radio(relocated, answer)
             raise RuntimeError(
                 f"Radio seçilemedi: {answer}; seçenekler={result.get('options', [])}"
             )
