@@ -660,6 +660,10 @@ class ExternalLinkedInScanner:
             except Exception as _obs_exc:  # noqa: BLE001
                 obs.swallowed(_obs_exc, "_find_search_page_timeout")
                 continue
+            from ..browser import page_answers
+
+            if not page_answers(page):
+                continue  # a hung tab is never asked anything unbounded
             try:
                 if page.evaluate("() => document.visibilityState === 'visible' && document.hasFocus()"):
                     return page

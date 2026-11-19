@@ -2757,13 +2757,12 @@ class LocalFallbackProcessor:
         print(f"[GÖZETİMSİZ] art arda aynı hata ({signature[:100]}); kurtarma deneniyor.")
         obs.event("unattended.session_recover", level="WARNING", signature=signature[:200])
         alive = False
+        from ..browser import page_answers
+
         for candidate in list(self.context.pages):
-            try:
-                candidate.evaluate("1")
+            if page_answers(candidate):
                 alive = True
                 break
-            except Exception:  # noqa: BLE001
-                continue
         if not alive:
             # The runner relaunches a dead browser on the next scanner call.
             raise RuntimeError("browser not responding (unattended session check)")
