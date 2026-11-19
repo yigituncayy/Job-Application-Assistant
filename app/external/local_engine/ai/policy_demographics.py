@@ -222,6 +222,31 @@ def resolve(
         if consent_plan:
             return consent_plan
 
+    if intent == "SENSITIVE_MANUAL" and options:
+        # AN AGREEMENT TO BE CHECKED IS NOT THE FACT CHECKED. CI Financial
+        # (Workday): "...background check ... criminal record ... Please
+        # indicate your agreement with this requirement" -- the recorded
+        # criminal-record "No" was matched to "Do Not Agree" (2026-11-19).
+        # Asked to agree/consent/authorize, the willing applicant agrees.
+        q = normalize_text(question)
+        if re.search(
+            r"\b(?:indicate your (?:agreement|consent)|do you (?:agree|consent|authori[sz]e|accept)"
+            r"|i (?:agree|consent|authori[sz]e|accept)|(?:agree|consent) to|authori[sz]e (?:us|the company|\w+ to)"
+            r"|willing to (?:undergo|complete|submit to|consent))\b",
+            q,
+        ):
+            agree = next(
+                (o for o in options if re.match(r"(?i)\s*(?:i\s+)?(?:agree|consent|accept|authori[sz]e|yes)\b", str(o))
+                 and not re.search(r"(?i)\b(?:not|don't|do not|disagree|decline)\b", str(o))),
+                None,
+            )
+            if agree:
+                return {
+                    "status": "planned", "intent": intent, "action": "select_option",
+                    "value": agree, "confidence": 0.99, "grounding_keys": [],
+                    "short_reason": "agreement to a background check / screening",
+                }
+
     if intent == "SENSITIVE_MANUAL":
         # The applicant's own recorded answer comes first. Still never inferred
         # -- but where he has stated it himself, writing "Decline" over it is
