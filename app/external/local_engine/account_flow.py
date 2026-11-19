@@ -3059,6 +3059,11 @@ class AccountFlowManager:
         )
         if not link:
             obs.event("account.password_reset_no_mail", host=host)
+            # A portal that sends no reset mail holds no account for this
+            # e-mail (Workday Boeing/FLIR/AESO/Vantage, UltiPro, brainhunter:
+            # not one reset mail in the box). The database stops claiming one,
+            # so the next advert there registers instead of resetting again.
+            self.registry.record(url, email, "reset_no_mail")
             return False
         try:
             remember_opened(link)
