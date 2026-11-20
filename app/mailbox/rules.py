@@ -147,6 +147,8 @@ REJECTION = _rx(
     r"\b(?:decided|chosen|opted) not to invite\b", r"\bnot to invite you\b", r"\bwill not invite you\b",
     r"\bwe (?:wont|will not|cannot|cant) be able to invite you\b",
     r"\b(?:position|role|vacancy) is no longer (?:available|open)\b", r"\bpause the recruitment\b",
+    r"\b(?:decision|decided) to close (?:this|the) (?:role|position|vacancy)\b", r"\bnot (?:be )?conducting further (?:candidate )?interviews\b",
+    r"\bnot taking (?:it|your application) forward\b", r"\bwe will not invite you\b",
     r"\b(?:application|candidacy) (?:has been|was) (?:declined|rejected)\b",
     r"\bnot (?:to )?progress(?:ing)? your application\b", r"\bnot (?:taking|take) your application (?:any )?further\b",
     # German
@@ -338,7 +340,8 @@ ASSESSMENT = _rx(
     r"\bcomplete your interview\b", r"\bstart (?:the |your )?screening\b",
     r"\b(?:answer|complete|fill(?: out| in)?) (?:the |your |our |these )?(?:\w+ )?screening (?:questions|questionnaire)\b",
     r"\bscreening (?:assessment|test)\b", r"\binterview (?:is )?(?:still )?pending\b", r"\bcoding (?:challenge|test|assignment|exercise)\b",
-    r"\btake-home (?:task|assignment|test|challenge|exercise)", r"\b(?:online|video|ai) interview (?:invitation|link)",
+    r"\b(?:complete|submit|start|finish|receive[ds]?|sending you|attached is) (?:the |your |a |our |this )?take-home (?:task|assignment|test|challenge|exercise)",
+    r"\b(?:online|video|ai) interview (?:invitation|link)",
     r"\b(?:einen |den )?(?:online-?)?test (?:absolvieren|durchfuhren|ausfullen)", r"\beignungstest\b",
     r"\b(?:personliga|personlige) (?:lank|link)\b.{0,40}\btest", r"\bbjudit in dig till nasta steg\b",
 )
@@ -789,7 +792,7 @@ CONDITIONAL = _rx(
     r"^(?:hinweis|note|nb|ps|p\.s\.)\W+(?:wenn|if|falls|should)\b",
     r"\bgood news: we will\b", r"\btwo outcomes\b", r"\bless favou?rable news\b",
     r"\bif (?:an?|you|your|we|there|this|the|selected|successful|shortlisted|interested|not|so|needed|necessary|applicable)\b",
-    r"\b(?:we|i|they|recruiters?|our team|the team|someone|hiring managers?)(?:ll| will| shall| may| might) (?:\w+ ){0,2}(?:be in touch|contact|reach out|get back|invite|let you know|review|inform|notify|call)",
+    r"\b(?:we|i|they|recruiters?|our team|the team|someone|hiring managers?)(?:ll| will| shall| may| might) (?!not\b|be not\b)(?:\w+ ){0,2}(?:be in touch|contact|reach out|get back|invite|let you know|review|inform|notify|call)",
     r"\bin the meantime\b", r"\bwhile you wait\b", r"\bmeanwhile\b", r"\bin der zwischenzeit\b",
     r"\bentretemps\b", r"\bnel frattempo\b", r"\bmientras tanto\b", r"\bondertussen\b",
     r"\b(?:to ensure|make sure) you (?:do(?:nt| not) )?(?:miss|receive)\b", r"\bcheck your (?:spam|junk|inbox)",
@@ -820,6 +823,8 @@ PROCESS_TALK = _rx(
     r"\bexpo\b", r"\bconference\b", r"\bbooth\b", r"\bfair\b", r"\bwebinar\b", r"\bmeetup\b", r"\bopen day\b",
     r"\bkeep an eye\b", r"\bfollow us\b", r"\bjoin our talent\b", r"\btalent (?:pool|community)\b",
     r"\bapply for the vacancy\b", r"\breceive everything you need\b",
+    r"\bmay be invited\b", r"\bwill be sent\b", r"\bif (?:you|your)\b",
+    r"\bsign in to (?:view|access|check|see)\b", r"\bview your application status\b", r"\bcreate job alerts\b",
     r"\bupdate your\b", r"\bcalendar\b.{0,20}\bsync\b",
 )
 
@@ -944,13 +949,13 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
     # conditional sentences ("if shortlisted we will invite you").
     # A booking link in a template or a signature is nobody's invitation
     # unless the words around it say so.
-    if scheduling and (person or invite or MEETING_WORD.search(subject)) and not marketing:
+    if scheduling and (person or ((invite or MEETING_WORD.search(subject)) and not board)) and not marketing:
         signals.append("scheduling_link")
         return "INTERVIEW"
     # Conditional invitations ("if shortlisted we will invite you") were
     # removed with the other hypotheticals, so an invitation still standing
     # is extended -- even under a receipt's "Vielen Dank fur Ihre Bewerbung".
-    if invite:
+    if invite and not (board and not person):
         signals.append(f"invite:{invite.group(0)[:40]}")
         return "INTERVIEW"
     if meeting and person and MEETING_WORD.search(addressed):
@@ -986,6 +991,9 @@ def _decide(mail: MailMessage, subject: str, text: str, opening: str,
     # is phrased as a condition ("if you'd like to stay in consideration,
     # please complete..."), so the nag is read from the whole body.
     nag = re.search(r"\b(?:reminder|pending|incomplete|still interested|stay in consideration|erinnerung|hatirlatma)\b", subject)
+    if nag and not board and not received and re.search(r"\binterview|\bassessment\b|\bscreening\b|\btest\b|\bmulakat|\bgesprach", subject):
+        signals.append("subject_reminder")
+        return "ASSESSMENT"
     if nag and (assessment or assessment_link or ASSESSMENT.search(fold(mail.body or ""))):
         signals.append("assessment_reminder")
         # A board's AI interview nags by the dozen; an employer's reminder is
@@ -1148,6 +1156,12 @@ def analyze(mail: MailMessage, *, now: datetime | None = None) -> Triage:
 
     # 2. A parsed calendar invite is a fact.
     event = _live_event(mail)
+    if event is not None and mail.list_unsubscribe and NEWSLETTER.search(
+        fold(f"{mail.subject}\n{event.summary}\n{(mail.body or '')[:600]}")
+    ) and not INVITE_ANY_JOB.search(fold(f"{mail.subject}\n{event.summary}")):
+        signals.append("webinar_invite")
+        triage.category = "NEWSLETTER"
+        return _summarise(triage, mail, now, active_body)
     if event is not None:
         return _event_triage(triage, mail, event, now)
 
@@ -1247,6 +1261,9 @@ SUBJECT_INVITATION = _rx(
     r"\bassessment\b", r"\bscreening\b", r"\bnext steps?\b", r"\bresponse required\b", r"\baction required\b", r"\boffer\b",
     r"\bfehlende unterlagen\b", r"\bmissing documents\b",
 )
+
+#: An event title that is about the applicant's own process.
+INVITE_ANY_JOB = _rx(r"\binterview", r"\bgesprach", r"\bmulakat", r"\bgorusme", r"\bkennenlernen\b", r"\bassessment\b", r"\bcall with\b")
 
 #: The low shelves a named person's mail is double-checked on.
 _SUSPECT_FROM = {"RECEIVED", "STATUS", "NEWSLETTER", "JOB_ALERT"}
