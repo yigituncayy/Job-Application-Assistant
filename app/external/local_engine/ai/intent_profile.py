@@ -142,6 +142,12 @@ def _own_profile_intent(label: str, kind: str = "") -> str:
     # NUMBERED ADDRESS LINES (CoreHR "Address 1..5"): line 1 is the street,
     # line 2 the city, the rest stay empty -- a model wrote "Kadikoy" into
     # four of them.
+    # "Additional Address" (Workday GE Vernova, Kyndryl) is the address's
+    # second line: a model wrote "I live in the same place as my work
+    # address" and a relocation paragraph into it (2026-11-19/20).
+    if re.fullmatch(r"(?:additional|supplementary|second|extra) address(?: line| details)?|address (?:supplement|addition)"
+                    r"|adresszusatz|address(?: line)? (?:2|two) optional|apartment|suite|apt(?: suite)?|unit(?: number)?", own.strip()):
+        return "ADDRESS_EXTRA_LINE"
     numbered = re.fullmatch(r"address(?: line)? ?([1-9])", own.strip())
     if numbered:
         n = int(numbered.group(1))

@@ -48,7 +48,9 @@ _LEVEL_ROW = re.compile(
     r"anadil|ileri|orta|baslangic)\b"
 )
 _EXCLUSIVE_ROW = re.compile(
-    r"^(none\b.*|others?\b.*|n a|na|not applicable|neither|no experience|"
+    # Emirates: "No wide-body experience" was ticked beside four aircraft
+    # types (2026-11-19): any row that opens with "no"/"not"/"never" denies.
+    r"^(none\b.*|others?\b.*|n a|na|not applicable|neither|no\b.*|not\b.*|never\b.*|without\b.*|"
     r"prefer not.*|i (do not|don t|have not|haven t).*|keine.*|ninguno.*|"
     r"ninguna.*|hicbiri.*|aucun.*|nessun.*|geen.*|sonstige.*|otro.*|autre.*)$"
 )
