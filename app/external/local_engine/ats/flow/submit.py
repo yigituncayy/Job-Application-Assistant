@@ -317,6 +317,7 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             label=str(run.action_label or "")[:80], submit_like=bool(run.submit_like),
         )
         return restart("buton tıklanmadan kayboldu; sayfa yeniden okunacak")
+    _clear_cover(adapter, action)
     adapter.click_and_wait(action, f"{adapter.name} step {step}")
     if run.submit_like:
         run.submitted_once = adapter._submission_attempted = True
@@ -860,3 +861,59 @@ def _visible_error_dialog(page) -> str:
         ) or "")
     except Exception:  # noqa: BLE001 - a closed page answers nothing
         return ""
+
+
+_COVER_JS = r"""(el) => {
+  el.scrollIntoView({block: 'center'});
+  const r = el.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+  if (!hit || hit === el || el.contains(hit) || hit.contains(el)) return '';
+  let node = hit, depth = 0;
+  while (node && node !== document.body && depth < 8) {
+    const s = getComputedStyle(node);
+    if (s.position === 'fixed' || s.position === 'sticky') {
+      return (node.outerHTML || '').slice(0, 300);
+    }
+    node = node.parentElement; depth++;
+  }
+  return '';
+}"""
+
+
+def _clear_cover(adapter: Any, action: Any) -> None:
+    """A FIXED BANNER OVER THE BUTTON TAKES THE CLICK. Factorial's Finsweet
+    cookie bar (fs-cc="banner") sat on "Send my application": three presses
+    hit the banner and the job ended "same button three times" (icligo,
+    Lumibird, 2026-11-20). The banner is cleared first, by its own button."""
+    try:
+        cover = str(action.evaluate(_COVER_JS) or "")
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "submit.cover_probe")
+        return
+    if not cover:
+        return
+    print(f"      [submit] düğmenin üstünde sabit katman var; kaldırılıyor: {cover[:90]!r}")
+    obs.event("action.covered", cover=cover[:200])
+    try:
+        adapter._cookie_banner_done = None
+        adapter.handle_cookie_banner()
+        adapter.page.wait_for_timeout(400)
+        if not str(action.evaluate(_COVER_JS) or ""):
+            return
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "submit.cover_cookie")
+    # Still covered by a consent bar with no button the engine knows: it is
+    # furniture, hidden so the click reaches the form.
+    if re.search(r"(?i)cookie|consent|fs-cc|cmp|gdpr|privacy", cover):
+        try:
+            action.evaluate(r"""(el) => {
+              const r = el.getBoundingClientRect();
+              let n = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+              while (n && n !== document.body) {
+                const s = getComputedStyle(n);
+                if (s.position === 'fixed' || s.position === 'sticky') { n.style.display = 'none'; return; }
+                n = n.parentElement;
+              }
+            }""")
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "submit.cover_hide")

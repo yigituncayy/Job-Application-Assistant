@@ -634,6 +634,8 @@ class ATSAdapter(ABC):
             '#didomi-notice-agree-button',
             '[data-testid="uc-accept-all-button"]',
             '[data-action="accept-all"]',
+            # Finsweet Cookie Consent (Factorial career pages).
+            '[fs-cc="allow"]',
         )
 
         def click_selector(selectors: tuple[str, ...]) -> bool:
