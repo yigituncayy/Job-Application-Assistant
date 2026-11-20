@@ -49,6 +49,19 @@ def _stated_answer_plan(intent, question, facts, applicant, options, *, reason):
         choice = ethnic_origin_option(stated, options)
     if not choice:
         return None
+    # A YES/NO TOPIC TAKES A YES/NO ROW. BCI's 2SLGBTQIA+ question read the
+    # ethnicity checklist's rows ("07 - Latin American ... not checked") and
+    # the recorded "No" landed on the row with "not" in it (2026-11-20).
+    if key in {"lgbtq", "visible_minority", "indigenous", "transgender", "cisgender", "identifies_as_woman",
+               "related_to_employee", "politically_exposed", "government_official", "criminal_record"} and not re.match(
+            r"(?i)\s*(?:yes|no|non|oui|ja|nein|evet|hayir|prefer|decline|i\b|i'm|not\b|none|n/a)", str(choice)):
+        return None
+    # A DENIAL NEVER LANDS ON THE THING DENIED. "Not Hispanic or Latino" was
+    # placed on "07 - Latin American / Hispanic" (BCI, 2026-11-20).
+    said, row = normalize_text(stated), normalize_text(choice)
+    if re.match(r"(?:not|no|non|none|i am not|i do not)\b", said) and not re.search(
+            r"\b(?:not|no|non|none|never|decline|prefer|do not|don t)\b", row):
+        return None
     return {
         "status": "planned", "intent": intent,
         "action": "select_option", "value": choice,

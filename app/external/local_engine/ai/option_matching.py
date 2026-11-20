@@ -931,6 +931,9 @@ _SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     # identity" both contain the word "gender", so the gender row used to
     # claim them and offer "Male" -- which no Yes/No transgender question can
     # take, and the field fell through to a decline.
+    # A 2SLGBTQIA+ MEMBERSHIP question lists orientations and "Transgender"
+    # as examples; read by those rows first it fell to a decline (BCI).
+    (("lgbt", "2slgbt", "two spirit", "two-spirit"), ("lgbtq",)),
     (("sexual orientation", "orientation sexuelle", "orientacion sexual",
       "sexuelle orientierung", "seksuele gerichtheid", "cinsel yonelim"),
      ("sexual_orientation",)),
@@ -941,7 +944,6 @@ _SENSITIVE_FACT_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
       "same as the gender you were assigned", "same as the gender assigned"),
      ("cisgender",)),
     (("transgender", "trans gender"), ("transgender",)),
-    (("lgbt", "2slgbt", "two spirit", "two-spirit"), ("lgbtq",)),
     (("identify as a woman", "identify as woman", "are you a woman",
       "identify as female", "self identify as a woman", "vous identifiez comme femme",
       "vous identifiez comme une femme"),
@@ -959,6 +961,8 @@ DEMOGRAPHIC_SYNONYMS: tuple[tuple[str, ...], ...] = (
      "Heterosexual or straight"),
     ("Male", "Man", "M", "Homme", "Masculin", "Hombre", "Masculino"),
     ("Female", "Woman", "F", "Femme", "Féminin", "Mujer", "Femenino"),
+    # Canada's lists say "04 - Caucasian (e.g., British, German ...)" (BCI).
+    ("White", "Caucasian", "White/Caucasian", "Caucasian/White", "White or Caucasian", "European"),
     # Marital status (record: Single).
     ("Single", "Never married", "Unmarried", "Not married", "Bekar", "Bekâr", "Ledig", "Célibataire",
      "Celibataire", "Soltero", "Soltera", "Solteiro", "Celibe", "Nubile", "Ongehuwd", "Alleenstaand",

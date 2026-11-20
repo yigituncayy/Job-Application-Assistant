@@ -15,8 +15,42 @@ from .common import _EMPTY_SELECT_JS
 from .constants import FormEngineConstants
 from ..probe import eval_deep
 
+#: Other names a tenant's row uses for the same answer (Workday prompts).
+_PROMPT_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "white": ("Caucasian", "European", "White European"),
+    "male": ("Man",),
+    "female": ("Woman",),
+    "no": ("None", "Not applicable"),
+}
+
 
 class ChoiceWriterMixin(FormEngineConstants):
+    def _drop_other_prompt_chips(self, prompt_id: str, spellings: list[str]) -> None:
+        """A single answer leaves one chip: a stale wrong chip from an earlier
+        attempt stays beside the right one otherwise (BCI kept "02 - Asian"
+        next to "04 - Caucasian", 2026-11-20)."""
+        wanted = [normalize_text(s) for s in spellings if normalize_text(s)]
+        container = self.page.locator('[data-automation-id="multiSelectContainer"]').filter(
+            has=self.page.locator(f'[id="{prompt_id}"]')
+        )
+        for _ in range(6):
+            try:
+                chips = container.locator('[data-automation-id="selectedItem"]')
+                stale = None
+                for i in range(chips.count()):
+                    text = normalize_text(chips.nth(i).inner_text(timeout=500) or "")
+                    if not any(re.search(rf"\b{re.escape(w)}\b", text) for w in wanted):
+                        stale = chips.nth(i)
+                        break
+                if stale is None:
+                    return
+                print(f"      [WORKDAY-PROMPT] eski yanlış seçim kaldırılıyor: {(stale.inner_text(timeout=500) or '')[:60]}")
+                stale.locator('[data-automation-id="DELETE_charm"]').first.click(force=True, timeout=2_000)
+                self.page.wait_for_timeout(500)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_drop_other_prompt_chips")
+                return
+
     def _fill_checkbox(self, target: Locator, answer: str, field: DetectedField | None = None) -> None:
         wanted = checkbox_intent(answer)
         # A BOX NAMED IN THE ANSWER IS TICKED. Belden's availability page is a
@@ -858,9 +892,36 @@ class ChoiceWriterMixin(FormEngineConstants):
         if prompt and "||" not in str(answer):
             from ..ats import workday_widgets
 
-            chip = workday_widgets.search_prompt_for(self.page, f'[id="{prompt}"]', str(answer))
-            if chip:
-                return
+            # THE CHIP MUST BE THE ANSWER. Workday's search is fuzzy: BCI's
+            # Canadian ethnicity list has no "White" row, the search chipped
+            # "02 - Asian" and it was accepted as written (2026-11-20). A chip
+            # that does not say the answer (or its synonym) is removed.
+            spellings = [str(answer), *_PROMPT_SYNONYMS.get(normalize_text(str(answer)), ())]
+            for spelled in spellings:
+                chip = workday_widgets.search_prompt_for(self.page, f'[id="{prompt}"]', spelled)
+                if not chip:
+                    continue
+                said = normalize_text(chip)
+                if any(normalize_text(s) and re.search(rf"\b{re.escape(normalize_text(s))}\b", said) for s in spellings):
+                    self._drop_other_prompt_chips(prompt, spellings)
+                    # LEFT OPEN, ITS ROWS BECOME THE NEXT QUESTION'S OPTIONS
+                    # (BCI: the 2SLGBTQIA+ list read the ethnicity rows).
+                    try:
+                        if self.page.locator('[data-automation-id="promptOption"]').first.is_visible():
+                            self.page.keyboard.press("Escape")
+                            self.page.wait_for_timeout(250)
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_fill_combobox.prompt_close")
+                    return
+                print(f"      [WORKDAY-PROMPT] '{spelled}' araması yanlış satır verdi ({chip[:60]}); kaldırılıyor")
+                try:
+                    self.page.locator('[data-automation-id="multiSelectContainer"]').filter(
+                        has=self.page.locator(f'[id="{prompt}"]')
+                    ).locator('[data-automation-id="DELETE_charm"]').last.click(force=True, timeout=2_000)
+                    self.page.wait_for_timeout(500)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_fill_combobox.prompt_unchip")
+                    raise RuntimeError(f"Workday prompt chipped a wrong row: {chip[:60]}")
             # The tenant's word for Türkiye. Saxo, Magnum, U.S. Bank, Maersk: the
             # row reads "Citizen (Türkiye)", a search for "Turkey" returned nothing
             # and the job stopped on Nationality (2026-10..11).

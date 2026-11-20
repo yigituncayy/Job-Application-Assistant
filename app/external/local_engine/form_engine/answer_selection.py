@@ -219,6 +219,21 @@ def _record_contradiction(engine: FormEngine, field: DetectedField, answer: str)
                 return row
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "_record_contradiction.gender")
+    # A RACE ROW HIS RECORD DOES NOT HOLD. BCI's Workday prompt kept a stale
+    # "02 - Asian" chip beside "04 - Caucasian" for a record that says White
+    # (2026-11-20).
+    try:
+        race = str(dict((engine.profile_data or {}).get("personal") or {}).get("race") or "").strip()
+        said = normalize_text(str(answer))
+        if race and re.search(r"(?i)\b(?:ethnic\w*|race|racial)\b", str(field.label or "")) and said:
+            own = normalize_text(race)
+            others = re.findall(r"\b(asian|black|african|arab|middle eastern|hispanic|latin\w*|indigenous|aboriginal|"
+                                r"first nations|pacific islander|south asian|jewish|mixed|multiple)\b", said)
+            if others and not any(o in own for o in others):
+                print(f"      [TRUTH-RECORD] {str(field.label or '')[:70]}: {str(answer)[:40]!r} kayda aykırı (race {race}); -> {race}")
+                return race
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_record_contradiction.race")
     try:
         options = [str(o) for o in (field.options or [])]
         verdict = contradiction(str(field.label or ""), options, str(answer), dict(getattr(engine, "profile_data", {}) or {}))
@@ -2368,6 +2383,20 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             engine._mark_deliberate_blank(field)
             print(f"      [FORM-AGENT] optional-section sensitive field left blank: {field.label[:100]}")
             return None
+        # A DECLINE BOX IS LEFT UNTICKED WHEN THE RECORD ANSWERS. The CC-305
+        # disability form draws its three rows as separate check boxes; "No, I
+        # do not have a disability" was ticked from the record and "I do not
+        # want to answer" stopped the job as a sensitive fact (Semtech).
+        if policy_action_name == "manual_required" and field.kind == "checkbox" and re.search(
+            r"(?i)^\s*(?:i\s+(?:do not|don't)\s+(?:want|wish)\s+to\s+(?:answer|disclose|say)|prefer not to\s+(?:answer|say|disclose)"
+            r"|i\s+(?:choose|decline)\s+(?:not\s+)?to\s+(?:self[- ]identify|disclose|answer))\b",
+            str(field.label or ""),
+        ):
+            chosen = (field, "No")
+            chosen_meta = {"source": "PROFILE_RECORD", "intent": "DECLINE_BOX_UNTICKED"}
+            print(f"      [RECORD] {str(field.label or '')[:60]}: kayıt cevaplıyor; reddetme kutusu boş")
+            policy_plan = None
+            policy_action_name = ""
         # AN ACKNOWLEDGEMENT THAT A DOCUMENT MAY BE ASKED FOR IS NOT THE
         # DOCUMENT. Julius Baer: "I acknowledge that I might be asked to provide
         # a criminal record / an extract from the debt collection register" --
