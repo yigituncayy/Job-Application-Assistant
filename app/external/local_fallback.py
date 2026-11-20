@@ -2365,30 +2365,59 @@ class LocalFallbackProcessor:
     _R_PRESENT_S = 30 * 60
 
     def _operator_ticks_captcha(self, page) -> bool:
-        """While the person is doing the registration tabs, wait for the tick."""
+        """While the person is doing the registration tabs, wait for the tick.
+
+        A rerun is only worth it when the page CHANGED: a tick that was not
+        there before, or a new address. The Lever form (its hCaptcha opens
+        after Submit) and an iCIMS page already ticked read as "passed" at
+        once and the same form was filled three times over (2026-11-20). A
+        page that is ticked but still held is the person's: they press the
+        button; the wait ends when the page moves on.
+        """
         if time.monotonic() >= float(getattr(self, "_operator_present_until", 0.0) or 0.0):
             return False
         from .local_engine.dom_utils import _captcha_solution_present
 
+        job_id = str(getattr(self, "_current_job_id", "") or "")
+        tries = self.__dict__.setdefault("_operator_tick_tries", {})
+        try:
+            start_url = str(page.url or "")
+            ticked_before = bool(_captcha_solution_present(page))
+            widget_before = bool(has_security_challenge(page))
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "operator_ticks_captcha.start")
+            return False
+        key = (job_id, start_url.split("#")[0])
+        if tries.get(key, 0) >= 2:
+            print("[R] bu sayfa iki kez sürdürüldü, ilerlemedi; sekme sende kalıyor.")
+            return False
+        tries[key] = tries.get(key, 0) + 1
         try:
             page.bring_to_front()
         except Exception as _obs_exc:  # noqa: BLE001
             obs.swallowed(_obs_exc, "operator_ticks_captcha.front")
         play_soft_alert()
-        print(f"[R] bu sekmede CAPTCHA var; tiklemen bekleniyor ({self._R_TICK_WAIT_S} sn).")
+        if ticked_before or not widget_before:
+            print(f"[R] form dolu; CAPTCHA/gönder sende (Submit'e bas, çıkan CAPTCHA'yı çöz) -- "
+                  f"sayfa ilerleyince devam ({self._R_TICK_WAIT_S} sn).")
+        else:
+            print(f"[R] bu sekmede CAPTCHA var; tiklemen bekleniyor ({self._R_TICK_WAIT_S} sn).")
         deadline = time.monotonic() + self._R_TICK_WAIT_S
         while time.monotonic() < deadline:
             try:
                 page.wait_for_timeout(1_500)
-                if _captcha_solution_present(page) or not has_security_challenge(page):
-                    print("[R] CAPTCHA geçildi; devam ediliyor.")
+                moved = str(page.url or "").split("#")[0] != start_url.split("#")[0]
+                ticked_now = (not ticked_before and widget_before
+                              and (_captcha_solution_present(page) or not has_security_challenge(page)))
+                if moved or ticked_now:
+                    print("[R] sayfa ilerledi; devam ediliyor." if moved else "[R] CAPTCHA geçildi; devam ediliyor.")
                     self._operator_present_until = time.monotonic() + self._R_PRESENT_S
                     return True
             except Exception as _obs_exc:  # noqa: BLE001 - a closed tab ends the wait
                 obs.swallowed(_obs_exc, "operator_ticks_captcha")
                 return False
             unattended_beat()
-        print("[R] CAPTCHA tiklenmedi; sekme açık bırakılıyor.")
+        print("[R] sayfa değişmedi; sekme açık bırakılıyor.")
         return False
 
     def between_jobs(self) -> None:
@@ -2445,14 +2474,22 @@ class LocalFallbackProcessor:
                 run_here = None
                 try:
                     if page is None or page.is_closed():
-                        if not tab.get("account"):
-                            # Closed by the person: sent by hand or given up.
-                            print(f"{label}: sekme kapatılmış; dokunulmuyor.")
-                            tab["open"] = False
-                            continue
-                        # A closed registration tab: the account is there or
-                        # not; the rerun signs in or registers again.
-                        print(f"{label}: kayıt sekmesi kapatılmış; başvuru baştan, giriş yapılarak.")
+                        # THE SAME PAGE MAY BE OPEN UNDER ANOTHER HANDLE (moved to
+                        # the CAPTCHA window, a restarted child). Found by its
+                        # address it is run in place.
+                        page = self._open_tab_on(str(tab.get("url") or ""), job_id)
+                        if page is not None:
+                            tab["page"] = page
+                    if page is None or page.is_closed():
+                        # R NEVER GOES BACK TO THE START (user, 2026-11-20: "R
+                        # opens the first login page again; continue from the
+                        # open sites"). A closed tab was sent or given up by the
+                        # person; the job waits for the search to meet it again.
+                        print(f"{label}: sekme kapalı; baştan açılmıyor, atlanıyor.")
+                        tab["open"] = False
+                        if tab.get("account"):
+                            self.tracking_db.set_status(job_id, "LOCAL_FAILED", "kayıt sekmesi R'den önce kapandı; hesap DB'de, sonraki denemede giriş")
+                        continue
                     else:
                         page.bring_to_front()
                         solved = bool(_captcha_solution_present(page)) or not has_security_challenge(page)
@@ -2489,6 +2526,41 @@ class LocalFallbackProcessor:
             print(f"[R] bitti: {done} başvuru sürdürüldü, {left} sekme hâlâ bekliyor. Normal akışa dönülüyor.\n")
         finally:
             self._registration_pass_running = False
+
+    def _open_tab_on(self, url: str, job_id: str):
+        """An open tab showing the page a CAPTCHA job was left on, if any."""
+        if not url:
+            try:
+                import json as _json
+                store = Path(__file__).resolve().parents[2] / "data" / "captcha_tabs.json"
+                url = str(dict(_json.loads(store.read_text(encoding="utf-8"))).get(str(job_id)) or "") if store.exists() else ""
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "open_tab_on.store")
+        if not url:
+            return None
+        taken = {id(t.get("page")) for t in self.unattended.captcha_tabs if t.get("open") and str(t.get("job_id")) != str(job_id)}
+        for candidate in list(self.context.pages):
+            try:
+                if candidate.is_closed() or id(candidate) in taken:
+                    continue
+                current = str(candidate.url or "")
+                if (current == url) if "?" in url else (self._url_key(current) == self._url_key(url)):
+                    return candidate
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "open_tab_on.page")
+        # The page moved on after the tick: the one untracked tab on that site.
+        from urllib.parse import urlsplit as _split
+
+        host = (_split(url).hostname or "").casefold()
+        same_host = []
+        for candidate in list(self.context.pages):
+            try:
+                if (not candidate.is_closed() and id(candidate) not in taken
+                        and (_split(str(candidate.url or "")).hostname or "").casefold() == host):
+                    same_host.append(candidate)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "open_tab_on.host")
+        return same_host[0] if host and len(same_host) == 1 else None
 
     def _adopt_waiting_captcha_tabs(self) -> None:
         """Open tabs of CAPTCHA_PENDING jobs the run does not track (an earlier

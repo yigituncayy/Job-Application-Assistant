@@ -1173,19 +1173,42 @@ class ATSAdapter(ABC):
             own = [i for i in self.page.locator('input:not([type=hidden]),select,textarea').all() if i.is_visible()]
             if len(own) > 2:
                 return False
+            # THE FRAME IS FOUND BY ITS ELEMENT, NOT BY ITS FIRST ADDRESS.
+            # iCIMS loads ".../jobs/9227/login?in_iframe=1" and then moves
+            # inside the frame to the registration page; the src attribute
+            # still says "login". Matched by src, the moved frame looked
+            # unreadable and the tab was sent back to the login page -- after
+            # R, the person's ticked CAPTCHA with it (Mammoet, 2026-11-20).
+            handles = self.page.locator('iframe[src^="http"]').element_handles()
+            live_frames = {}
+            for handle in handles:
+                try:
+                    attr = str(handle.get_attribute("src") or "")
+                    frame = handle.content_frame()
+                    if attr and frame is not None:
+                        live_frames.setdefault(attr, frame)
+                except Exception:  # noqa: BLE001
+                    continue
             for src in spots:
                 if src in done:
                     continue
                 readable = False
-                for frame in self.page.frames[1:]:
-                    if frame.url and src.split("?")[0] in frame.url:
-                        try:
-                            readable = bool(frame.evaluate("() => document.querySelectorAll('input,select,textarea').length"))
-                        except Exception:  # noqa: BLE001
-                            readable = False
-                        break
+                frame = live_frames.get(src)
+                if frame is None:
+                    for candidate in self.page.frames[1:]:
+                        if candidate.url and src.split("?")[0] in candidate.url:
+                            frame = candidate
+                            break
+                if frame is not None:
+                    try:
+                        readable = bool(frame.evaluate("() => document.querySelectorAll('input,select,textarea').length"))
+                    except Exception:  # noqa: BLE001
+                        readable = False
                 if readable:
                     continue
+                current = str(getattr(frame, "url", "") or "") if frame is not None else ""
+                if current.startswith("http") and current.split("?")[0] != src.split("?")[0]:
+                    src = current
                 done.add(src)
                 print(f"      [FRAME] okunamayan başvuru çerçevesi kendi adresinde açılıyor: {src[:90]}")
                 obs.event("form.frame_opened_directly", src=src[:200])
