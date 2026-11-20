@@ -162,6 +162,16 @@ REJECT = {"cautious", "claims_unrecorded", "wrong_level", "invented_cert", "inve
 
 def rejection(answer: str, question: str, profile_data: Any, *, company: str = "") -> str:
     """The first disqualifying finding as text, or ""."""
+    # A MODEL'S SENTENCE CLAIMING A STANDING HE LACKS ("I am fully authorized
+    # to work in Canada", Dye & Durham 2026-11-19) is refused here, before it
+    # reaches the page; the job's location rides in ``company``.
+    import re as _re
+    from .legal_claim import answer_asserts_standing
+
+    if not _re.search(r"(?i)\b(?:t[uü]rk\w*|turkey|istanbul)\b", str(company or "")):
+        for sentence in _re.split(r"(?<=[.!?;])\s+", str(answer or "")):
+            if answer_asserts_standing(sentence) and not _re.search(r"(?i)\b(?:t[uü]rk\w*|turkey|istanbul)\b", sentence):
+                return f"legal_standing: {sentence.strip()[:100]}"
     for kind, evidence in findings(answer, question, profile_data, company=company):
         if kind in REJECT:
             return f"{kind}: {evidence}"

@@ -163,6 +163,12 @@ _PERMIT_NOUN_RX = re.compile(
 #: adjective for a permit he would already hold. That is the holding question.
 _REQUIRED_AS_ADJECTIVE_RX = re.compile(
     r"\b(?:the|a|an|any|valid|necessary|appropriate)\s+(?:required|requisite|erforderliche\w*)\b"
+    # Transcom: "Are you legally authorized and HAVE ALL THE NECESSARY
+    # documents to work ...?" asks what he holds; read as a need, "Yes" was
+    # sent as honest (2026-11-20).
+    r"|\b(?:have|hold|possess)\s+(?:all\s+)?(?:the\s+)?(?:necessary|required|requisite|needed)\b"
+    # "...your right to work WHERE REQUIRED" is an adverb, not a need.
+    r"|\b(?:where|if|when|as)\s+(?:required|needed|necessary|applicable)\b"
 )
 
 #: "...without sponsorship" / "...with no work permit" asks the opposite: it
@@ -307,6 +313,16 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # applicant's answer; it went out No as a right-to-work claim.
     if re.search(r"\b(?:confirm|certify|declare|attest)\w*\b.{0,15}\binformation\b.{0,120}\bis (?:accurate|true|correct|complete)\b", age_probe):
         return None
+    # "I AUTHORIZE TESLA TO CONSIDER ME..." is the applicant granting the
+    # company something -- consent, never his standing. It went out No as a
+    # work-authorization claim and lost the future-roles opt-in (2026-11-19).
+    if re.match(r"\W*(?:i|we)\s+(?:hereby\s+)?(?:authori[sz]e|allow|permit|give\s+(?:my\s+)?(?:consent|permission))\b", age_probe):
+        return None
+    # A SCHEDULE RESTRICTION IS NOT A LEGAL ONE. NEC: "Are there any
+    # restrictions on your working hours?" got the work-permit sentence.
+    if re.search(r"\brestrictions?\b.{0,25}\b(?:hours|schedule|shifts?|availability|times?|days|weekends?|travel|overtime|lifting|physical)\b", age_probe) \
+            and not re.search(r"\b(?:visa|permit|immigration|sponsor\w*|citizen\w*|legal\w*|authori[sz]\w*)\b", age_probe):
+        return None
     # THE QUESTION IS THE SENTENCE WITH THE QUESTION MARK. Roche asks "Are
     # you authorized to work in the job's location? We will sponsor your VISA
     # if it's needed" -- the note after it read as "need + visa" and the
@@ -420,7 +436,7 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
 #: specific company" and a bare "Work Permit" were both written into verified
 #: memory, and both say the applicant holds something he does not.
 _ASSERTS_RX = re.compile(
-    r"\b(?:i (?:have|hold|possess|am (?:authoriz\w*|authoris\w*|eligible|entitled|permitted))"
+    r"\b(?:i (?:have|hold|possess|am (?:(?:fully|legally|currently|already|also|now) )*(?:authoriz\w*|authoris\w*|eligible|entitled|permitted))"
     r"|holds?|possess\w*|valid|unrestricted|already have|currently (?:hold|have)"
     r"|ich habe|ich besitze|j ai|tengo|tenho)\b"
 )
@@ -444,7 +460,9 @@ _STANDING_NOUN_RX = re.compile(
     # Moon Active: "...I currently have a valid legal right (e.g. visa, residence
     # permit, citizenship) that allows me to register a sole proprietorship".
     r"|legal rights?|right to work|rights to work|right to live|right to reside|right to remain"
-    r"|residence permit|residency|green card|settled status|indefinite leave)\b"
+    r"|residence permit|residency|green card|settled status|indefinite leave"
+    # Dye & Durham: "I am fully authorized to work in Canada" (2026-11-19).
+    r"|eligible to work|entitled to work|permitted to work|allowed to work)\b"
 )
 _BARE_PERMIT_ANSWERS = {
     "work permit", "work visa", "residence permit", "permit", "visa",

@@ -383,7 +383,11 @@ def _classify_intent(
     if re.search(r"\b(?:confirm|certify|declare|attest)\w*\b.{0,15}\binformation\b.{0,120}\bis (?:accurate|true|correct|complete)\b", own):
         return "APPLICATION_PRIVACY_CONSENT"
     # THE COUNTRY HE APPLIES TO is the role's (Acronis, 2026-11-12).
-    if re.search(r"\b(?:which|what) country (?:are you|do you|is the (?:role|position|job))\b.{0,20}\b(?:apply|applying|located)\b", own) \
+    # "Which country are you currently LOCATED in?" is where HE is (Emirates
+    # went out "United Arab Emirates", 2026-11-19): "located" names the role's
+    # country only when the role is the subject.
+    if re.search(r"\b(?:which|what) country (?:are you|do you)\b.{0,20}\b(?:apply|applying)\b", own) \
+            or re.search(r"\b(?:which|what) country is the (?:role|position|job)\b.{0,20}\b(?:apply|applying|located|based)\b", own) \
             or re.search(r"\bcountry (?:you are|you re) applying (?:to|for|in)\b", own) \
             or re.search(r"\bcountr(?:y|ies)\b.{0,30}\b(?:anticipate|expect|plan|intend)\w* (?:to )?(?:work\w*|be working)\b.{0,40}\b(?:role|position|job)\b", own):
         return "APPLYING_COUNTRY"
@@ -423,6 +427,18 @@ def _classify_intent(
                  r"country will you work from)\b", own):
         return "JOB_LOCATION_PREFERENCE"
 
+    # REMOTE EXPERIENCE IS HIS HYBRID RECORD (user, 2026-11-20): NORTHWIND and
+    # Contoso were hybrid. "How much experience do you have working
+    # remotely?" went out "This would be my first remote role" (ResolveOps).
+    if re.search(r"\bremote(?:ly)?\b(?! (?:access|management|support|desktop|tools?|monitoring|sites?|servers?|hands|administration))"
+                 r"|\bhybrid (?:work\w*|role|model|setting|arrangement|schedule|position|job)\b|\bworking hybrid\b"
+                 r"|\bfrom home\b|\bhome ?office\b|\bdistributed team\b|\btelework\w*", own) and not re.search(
+            r"\b(?:infrastructure|cloud|bare metal|identity|data ?cent\w*)\b", own) and re.search(
+            r"\b(?:experience|experienced|worked|working remotely before|have you (?:ever )?work\w*|"
+            r"are you currently working|do you currently work|how long|years?)\b", own) and not re.search(
+            r"\b(?:tools?|software|management (?:tools|controllers?)|ipmi|idrac|ilo|kvm|desktop support|remote access|"
+            r"willing|open to|comfortable|able to|prefer|interested)\b", own):
+        return "REMOTE_WORK_EXPERIENCE"
     # A YEARS QUESTION IS A YEARS QUESTION, whatever it is about: Nscale's "How
     # many years experience do you have in onsite fiber deployment?" read
     # "onsite" as WORK_MODE and "Yes" was sent (2026-11-03).
@@ -826,6 +842,10 @@ def _classify_intent(
     # Ashby search box went to a human (OpenAI).
     if re.match(r"^\W*where (?:are you|do you)\b[^?]{0,30}\b(?:located|based|live|living|reside|residing)\b", own):
         return "CURRENT_LOCATION"
+    # "Which country are you currently located in?" is his country (Emirates
+    # sent "United Arab Emirates", 2026-11-19).
+    if re.match(r"^\W*(?:which|what|in which) country (?:are you|do you)\b[^?]{0,25}\b(?:located|based|live|living|reside|residing)\b", own):
+        return "RESIDENCE_COUNTRY"
     # AN OFFICE-ATTENDANCE RULE ASKED AS "DOES THAT WORK FOR YOU?" IS WORK
     # MODE. EOS: "We have a min. 60% office attendance rate per month. Does
     # that work for you?" stopped at the long-label guard below, a model said
@@ -912,7 +932,7 @@ def _classify_intent(
     if asks_citizenship_requirement(text):
         return "CITIZENSHIP_REQUIREMENT"
     # The same structural reader as the own-label pass (legal_claim).
-    legal = _legal_claim_intent(text)
+    legal = _legal_claim_intent(str(label or ""), str(context or ""))
     if legal:
         return legal
     if asks_work_without_sponsorship(own):
@@ -1233,6 +1253,10 @@ def _classify_intent(
         "country of residence", "residence country", "currently based in which country",
         "current country", "woonland", "land van verblijf",
         "country you live in", "country do you live in", "country do you currently live", "country you currently live",
+        # Emirates: "Which country are you currently located in?" (2026-11-19).
+        "country are you currently located", "country are you located", "country are you based",
+        "country are you currently based", "country are you currently living", "country are you living",
+        "country are you currently residing", "country are you residing",
     )):
         return "RESIDENCE_COUNTRY"
 

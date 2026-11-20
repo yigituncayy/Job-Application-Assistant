@@ -150,8 +150,64 @@ def resolve(
                     "confidence":0.995,"grounding_keys":["notice_period_days", "start_availability"],
                     "short_reason":"profile notice period converted to start delay days"}
 
+    if intent == "REMOTE_WORK_EXPERIENCE":
+        return _remote_experience(intent, options=options, facts=facts, applicant=applicant, kind=kind)
+
     if intent == "WEEKLY_AVAILABILITY_HOURS":
         return {"status":"planned","intent":intent,"action":"fill_number","value":"40",
                 "confidence":0.98,"grounding_keys":["permanent_employment"],
                 "short_reason":"full-time weekly availability policy"}
     return UNHANDLED
+
+
+def _remote_experience(intent, *, options, facts, applicant, kind):
+    """His remote record: hybrid (remote + on-site) at NORTHWIND and Contoso,
+    about two years (user, 2026-11-20). A "first remote role" / "none" row
+    is never his answer."""
+    import re
+
+    years = _fact(facts, applicant, "remote_work_experience_years")
+    try:
+        years = float(years)
+    except (TypeError, ValueError):
+        years = 2.0
+    detail = str(_fact(facts, applicant, "remote_work_experience") or
+                 "Hybrid (remote + on-site) at NORTHWIND IT and Contoso")
+    grounding = ["remote_work_experience", "remote_work_experience_years"]
+    rows = [str(o) for o in options or [] if str(o).strip()]
+    if rows:
+        def score(row: str) -> float:
+            text = normalize_text(row)
+            if re.search(r"\b(first|never|none|no experience|not yet|0 years?|zero|entirely on ?site|only on ?site|fully on ?site)\b", text) \
+                    or re.match(r"^(no|nein|non|nee|hayir)\b", text):
+                return -10.0
+            if re.search(r"\bhybrid\b|\bpartly\b|\bpartially\b|\bmix", text):
+                return 6.0
+            numbers = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", text)]
+            if numbers:
+                low = numbers[0]
+                high = numbers[1] if len(numbers) > 1 else (99.0 if re.search(r"\+|more|over|plus|above", text) else low)
+                if low <= years <= high:
+                    return 5.0
+                return 2.0 - min(abs(low - years), abs(high - years))
+            if re.match(r"^(yes|ja|oui|si|sim|evet|tak)\b", text):
+                return 4.0
+            if re.search(r"\b(less than|under|some|limited)\b", text):
+                return 1.0
+            return 0.0
+        best = max(rows, key=score)
+        if score(best) <= 0:
+            return UNHANDLED
+        return {"status": "planned", "intent": intent, "action": "select_option", "value": best,
+                "confidence": 0.95, "grounding_keys": grounding,
+                "short_reason": "hybrid record at NORTHWIND and Contoso"}
+    norm = _norm_kind(kind)
+    if norm in {"number"}:
+        return {"status": "planned", "intent": intent, "action": "fill_number", "value": str(int(years)),
+                "confidence": 0.95, "grounding_keys": grounding, "short_reason": "remote/hybrid years"}
+    if norm in {"checkbox"}:
+        return {"status": "planned", "intent": intent, "action": "check", "value": "Yes",
+                "confidence": 0.95, "grounding_keys": grounding, "short_reason": "has hybrid experience"}
+    return {"status": "planned", "intent": intent, "action": "fill_text",
+            "value": f"About {int(years)} years: {detail}.",
+            "confidence": 0.93, "grounding_keys": grounding, "short_reason": "remote/hybrid record"}

@@ -269,7 +269,14 @@ def resolve(
             # No (Qargo got Yes, 2026-11-11). "based in X OR willing to
             # relocate" stays a willingness question.
             based = re.search(r"\b(?:based|located|living|residing|resident|reside|live)\s+(?:in|near|close to|around)\s+(?:the\s+)?([a-z]+)", q)
-            if based and not re.search(r"\b(?:turkey|turkiye|istanbul)\b", based.group(1)) \
+            # ...but "TD REQUIRES THAT YOU CONTINUE TO RESIDE IN CANADA for the
+            # duration of the role -- please confirm" is a condition of the job
+            # he will meet by relocating, not a claim about today; it went out
+            # "No, I will not be able to meet this requirement" (2026-11-19).
+            requirement = re.search(r"\b(?:requires?|required|must|need to|continue to|for the duration|while (?:you are )?in (?:this|the) role"
+                                    r"|please confirm|confirm that you understand)\b", q) \
+                and not re.search(r"\b(?:are|do) you (?:currently |presently |already )?(?:based|located|living|residing|live|reside)\b", q)
+            if based and not requirement and not re.search(r"\b(?:turkey|turkiye|istanbul)\b", based.group(1)) \
                     and not re.search(r"\bor\b[^?]{0,40}\b(?:relocat\w*|willing|open|move|able)\b", q):
                 enabled = False
             if options:

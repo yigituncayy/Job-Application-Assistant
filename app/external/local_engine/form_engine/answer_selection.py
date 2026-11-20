@@ -408,7 +408,32 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
             if re.search(r"(?i)\b(?:already|currently)\s+(?:live|reside|based|located)\b", str(answer)) and not re.search(
                 r"(?i)\b(?:not|don.?t|do not|outside)\b.{0,20}\b(?:live|reside|based|located)\b", str(answer)):
                 return "lives there, which he does not (the row itself)"
+    # PROSE SPEAKS FOR HIM TOO, WHATEVER THE BOX ASKS. Dye & Durham's
+    # "Additional Details" went out "...I am fully authorized to work in
+    # Canada..." from a model (2026-11-19): no legal label, so nothing above
+    # read it. A sentence that claims a standing he lacks, or denies the
+    # sponsorship he needs, is refused for a job outside Türkiye.
+    if not field.options and len(str(answer or "")) >= 25:
+        job_data = {"location": str(getattr(engine.job, "location", "") or "")}
+        if not (_job_is_turkiye(job_data) or _role_scope_covers_turkiye(job_data)):
+            said = normalize_text(answer)
+            for sentence in re.split(r"(?<=[.!?;])\s+", str(answer)):
+                if answer_asserts_standing(sentence) and not re.search(
+                        r"(?i)\b(?:t[uü]rk\w*|turkey|turkiye|istanbul)\b", sentence):
+                    return f"a legal standing the applicant does not hold (in the text: {sentence.strip()[:80]})"
+            if re.search(r"\b(?:do not|don t|dont|will not|won t|would not|never|no longer)\s+(?:require|need)\w*\b.{0,40}\b(?:sponsor\w*|visa|work permit|permit)\b", said):
+                return "denies the sponsorship he needs (in the text)"
     return ""
+
+
+def _without_false_sentences(engine: FormEngine, field: DetectedField, answer: str) -> str:
+    """The prose with every sentence the last gate refuses taken out, or ""."""
+    kept = [s for s in re.split(r"(?<=[.!?;])\s+", str(answer or "").strip())
+            if s.strip() and not _false_legal_claim(engine, field, s if len(s) >= 25 else s + " " * 25)]
+    text = " ".join(kept).strip()
+    if len(text) < 20 or _false_legal_claim(engine, field, text):
+        return ""
+    return text
 
 
 def _option_claim(engine: FormEngine, option: str) -> tuple[Any, bool | None]:
@@ -1074,6 +1099,8 @@ def pre_submit_truth_sweep(engine: FormEngine) -> list[str]:
             why = f"kayıtla çelişiyor -> {fix}" if fix else ""
             if not fix and _false_legal_claim(engine, field, answer):
                 fix = _truthful_replacement(engine, field)
+                if not fix and not field.options:
+                    fix = _without_false_sentences(engine, field, answer)
                 why = f"yanlış hukuki beyan -> {fix or '?'}"
             bare = misplaced_bare_answer(str(field.label or ""), str(field.kind or ""), list(field.options or []), answer)
             junk = re.fullmatch(r"(?i)\s*no (?:matches|results|options)(?: found)?\.?\s*", answer)
