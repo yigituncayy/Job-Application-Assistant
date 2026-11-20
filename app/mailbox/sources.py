@@ -151,6 +151,7 @@ JOB_BOARD_DOMAINS = (
     "profession.hu", "karrierportal.hu", "infojobs.net", "trabajos.com",
     "nationalevacaturebank.nl", "werkzoeken.nl", "jobbird.com", "stepstone.be",
     "michaelpage.de", "hays.de", "hays.com", "mercor.com", "micro1.ai", "micro1.io", "thesmartjobs.com",
+    "instaffo.com", "hosco.com", "jobsik.cz", "remotehunter.com", "adzuna.com.au", "refer.io",
 )
 
 
