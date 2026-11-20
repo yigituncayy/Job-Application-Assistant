@@ -2414,6 +2414,19 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         ) and re.search(r"(?i)add (?:a |your )?(?:bachelor|master|degree|education)", str(getattr(field, "context_text", "") or "")):
             policy_action_name = ""  # the degree editor's GPA: see [GPA] below
             policy_plan = None
+        # A LIST WHOSE ONLY ROW IS "NOT APPLICABLE" IS ANSWERED BY IT. Nokia's
+        # Oracle "Disability information > Category" offers just that row;
+        # left empty, the server refused the send three times ("The
+        # disability category doesn't exist", PER-1530147, 2026-11-20).
+        sole = [str(o) for o in (field.options or []) if str(o).strip()
+                and not re.fullmatch(r"(?i)\s*(?:select(?: one| an option)?|please select|choose|--+|-)\s*", str(o))]
+        if policy_action_name == "skip_optional" and len(sole) == 1 and re.fullmatch(
+                r"(?i)\s*(?:not applicable|n/?a|none|keine|nicht zutreffend|non applicable|no aplica|nao se aplica)\s*\.?", sole[0]):
+            print(f"      [FORM-AGENT] tek satır '{sole[0]}' seçiliyor: {field.label[:80]}")
+            policy_action_name = ""
+            policy_plan = {"status": "planned", "intent": "SOLE_NOT_APPLICABLE", "action": "select_option",
+                           "value": sole[0], "confidence": 0.99, "grounding_keys": [],
+                           "short_reason": "the list's only row says not applicable"}
         if policy_action_name == "skip_optional" and not field.required:
             _skip(ignored_optional, field, "politika skip_optional")
             engine._mark_deliberate_blank(field)
