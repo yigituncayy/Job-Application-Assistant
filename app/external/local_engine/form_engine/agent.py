@@ -1074,7 +1074,16 @@ class FieldAgentMixin(FormEngineConstants):
                 # below the label (Ashby: "annual gross ... and the currency").
                 # Include bounded local context only for this domain; other
                 # policy fields retain own-label dominance.
-                policy_question = f"{policy_question} {str(policy_field.context_text or '')[:900]}".strip()
+                # ...but a label that names its own period or component keeps
+                # it: q.beyond's "Desired monthly gross" borrowed "p.a." and
+                # "Desired salary (variable)" borrowed "(fix)" from the box
+                # beside it, and both went out 23500 (2026-11-20).
+                if not re.search(
+                    r"(?i)\b(?:month\w*|monthly|annual\w*|yearly|p\.?\s?a\.?|per (?:year|annum|month|hour)|hour\w*"
+                    r"|variable|bonus|commission|fix(?:ed)?|base)\b|\bmonat|\bjahr",
+                    policy_question,
+                ):
+                    policy_question = f"{policy_question} {str(policy_field.context_text or '')[:900]}".strip()
             plan=plan_from_profile_object(
                 intent, options=policy_options,
                 profile=self.answer_engine.profile, job=self.job, required=policy_field.required,

@@ -245,6 +245,17 @@ def resolve(
             formatted = f"{amount:,} {currency} gross {per}".strip() if per else f"{amount:,} {currency}"
             if period == "annual":
                 formatted += f" (about {_monthly_from_annual(amount, currency):,} {currency} per month)"
+        # "(FIGURE ONLY)" MEANS THE FIGURE. q.beyond's "Desired salary (fix)
+        # p.a. EUR (figure only)" refused "23500 EUR gross per year" three
+        # times and the job looped (2026-11-20).
+        if re.search(r"\b(?:figures?|numbers?|digits?|numeric|zahl\w*|ziffern?|chiffres?)\s+only\b|\bonly\s+(?:figures?|numbers?|digits?)\b"
+                     r"|\bnur (?:zahlen|ziffern)\b|\bwithout (?:currency|text)\b", q):
+            currency_requested = False
+            formatted = str(amount)
+        # A VARIABLE/BONUS COMPONENT IS NOT THE SALARY AGAIN: the same 23500
+        # went into "Desired salary (variable) per year". He asks no bonus.
+        if re.search(r"\b(?:variable|bonus|commission|provision)\b", q) and not re.search(r"\b(?:fix|fixed|base|basic|total)\b", q):
+            amount, formatted, currency_requested = 0, "0", False
         return {
             "status":"planned", "intent":intent, "action":"fill_number",
             "value":str(amount), "formatted_value":formatted,

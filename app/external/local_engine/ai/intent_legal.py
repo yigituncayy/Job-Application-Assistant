@@ -935,6 +935,9 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
         "rate of pay", "desired rate", "expected rate", "wage", "wages", "minimum pay",
         "remuneration", "how much do you expect", "how much would you like to earn",
         "gehaltsvorstellung", "gehaltswunsch", "wunschgehalt",
+        # q.beyond: "Desired monthly gross (number only)" went to a model (3500).
+        "desired monthly gross", "desired annual gross", "desired yearly gross", "desired gross",
+        "expected gross", "expected monthly gross", "expected annual gross",
     ):
         return "SALARY_EXPECTATION"
     if has("relocat", "relocation", "umzug") and has("which country", "which countries", "which city",
