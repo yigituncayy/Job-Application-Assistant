@@ -1104,6 +1104,12 @@ def pre_submit_truth_sweep(engine: FormEngine) -> list[str]:
                 why = f"yanlış hukuki beyan -> {fix or '?'}"
             bare = misplaced_bare_answer(str(field.label or ""), str(field.kind or ""), list(field.options or []), answer)
             junk = re.fullmatch(r"(?i)\s*no (?:matches|results|options)(?: found)?\.?\s*", answer)
+            # A CONDITIONAL BOX THAT DOES NOT APPLY TAKES "N/A", NOT A BARE
+            # "No": Vestas' "Vestas Initials (if Current/Previous Employee)"
+            # held the send (2026-11-20).
+            if bare and not fix and not field.options and re.search(r"(?i)\(\s*if\b|\bif (?:applicable|current|previous|yes|any)\b", str(field.label or "")) \
+                    and normalize_text(answer) in {"no", "none", "nein", "non", "nee", "hayir"}:
+                fix, why = "N/A", "koşullu kutu uygulanmıyor -> N/A"
             if not why and not bare and not junk:
                 continue
             label = str(field.label or "")[:70]
@@ -1880,7 +1886,9 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                         r"new york|texas|ontario|quebec|british columbia|alberta|"
                         # Australia: a state list with no overseas row.
                         r"australia|new south wales|queensland|victoria|tasmania|western australia|"
-                        r"south australia|northern territory|australian capital territory)\s*", str(r), re.I)]
+                        r"south australia|northern territory|australian capital territory"
+                        # Oracle's province codes (SE Health: CA-AB, CA-BC ...).
+                        r"|(?:ca|us|au)-[a-z]{2,3})\s*", str(r), re.I)]
                     if len(na_rows) >= 2 or (protected_semantic != "state" and na_rows and len(real_rows) <= 4):
                         raise LocationBlocked(
                             f"Adres listesi yalnız ABD/Kanada kabul ediyor: {field.label[:60]} = {profile_answer}",
@@ -1927,6 +1935,18 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 ) and re.fullmatch(r"[\w -]{3,10}", str(profile_answer or "").strip()):
                     visible_profile_choice = str(profile_answer).strip()
                     print(f"      [PROFILE-FIRST] {field.label[:60]}: posta kodu listesi öneri gösteriyor; '{profile_answer}' aranarak seçilecek")
+                # AN OFFICE LIST ASKED AS "CITY" IS WHERE HE WOULD WORK. DataArt
+                # offered Belgrade / Cluj-Napoca / Dnipro / ... with no
+                # Istanbul and stopped (2026-11-20): the posting's own city is
+                # the row.
+                if visible_profile_choice is None and protected_semantic in {"city", "location", "current_location"}:
+                    job_loc = normalize_text(str(getattr(engine.job, "location", "") or ""))
+                    for row in real_rows:
+                        key = normalize_text(str(row)).split(",")[0].strip()
+                        if key and len(key) >= 3 and re.search(rf"\b{re.escape(key)}\b", job_loc):
+                            visible_profile_choice = str(row)
+                            print(f"      [PROFILE-FIRST] {field.label[:60]}: ofis listesi; ilanın şehri seçildi: {row}")
+                            break
                 if visible_profile_choice is None:
                     if field.required:
                         raise ManualCheckpoint(
@@ -2139,6 +2159,14 @@ def choose_answer(engine: FormEngine, field: DetectedField,
             words = synonyms.get(group, (stated,))
             row = next((str(o) for o in field.options
                         if any(normalize_text(w) in normalize_text(str(o)) for w in words)), None)
+            # "HAVE YOU SERVED IN THE MILITARY?" over Yes/No: deferred, exempt
+            # or not done is No, completed is Yes (Lockheed Martin stopped on
+            # "Askerlik durumu kayıtta yok", 2026-11-20).
+            if row is None and group:
+                from ..ai.option_matching import no_option, yes_option
+
+                row = (yes_option(list(field.options)) if group == "completed"
+                       else no_option(list(field.options)))
             if row:
                 chosen = (field, row)
                 chosen_meta = {"source": "PROFILE_RECORD", "intent": "MILITARY_SERVICE"}
