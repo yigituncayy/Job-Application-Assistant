@@ -957,6 +957,56 @@ class RepeatableSectionMixin(FormEngineConstants):
             return False
         return False
 
+    _DUP_TILE_JS = r"""
+    () => {
+      const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      for (const old of document.querySelectorAll('[data-eaa-dup-tile]')) old.removeAttribute('data-eaa-dup-tile');
+      // Oracle draws its history as tiles whose Edit/Remove appear on hover.
+      const tiles = [...document.querySelectorAll('[data-profile-item-tile]')].filter(vis);
+      const seen = new Set();
+      for (const tile of tiles) {
+        const text = (tile.innerText || '').replace(/\s+/g, ' ').trim();
+        if (!text || text.length > 400) continue;
+        const empty = /\b(unnamed|untitled)\b/i.test(text) && /no date provided/i.test(text);
+        const key = text.toLowerCase();
+        if (empty || seen.has(key)) {
+          tile.setAttribute('data-eaa-dup-tile', '1');
+          return text.slice(0, 120);
+        }
+        seen.add(key);
+      }
+      return '';
+    }
+    """
+
+    def _delete_duplicate_or_empty_tile(self) -> bool:
+        counter = self.__dict__.setdefault("_dup_tile_deletes", [0])
+        if counter[0] >= 6:
+            return False
+        try:
+            text = str(self.page.evaluate(self._DUP_TILE_JS) or "")
+            if not text:
+                return False
+            counter[0] += 1
+            tile = self.page.locator('[data-eaa-dup-tile="1"]').first
+            tile.scroll_into_view_if_needed(timeout=2000)
+            tile.hover(timeout=2000)
+            self.page.wait_for_timeout(300)
+            remove = tile.locator('button[class*="delete" i], button[aria-label="Remove" i], button[title="Remove" i], button[aria-label*="delete" i], button[title*="delete" i]').first
+            remove.click(timeout=2000)
+            self.page.wait_for_timeout(700)
+            confirm = self.page.locator('[role="dialog"]:visible, [role="alertdialog"]:visible').get_by_role("button", name=re.compile(r"^\s*(?:yes|delete|remove|ok|confirm|evet|sil)\s*$", re.I))
+            if confirm.count() and confirm.first.is_visible():
+                confirm.first.click(timeout=2000)
+                self.page.wait_for_timeout(700)
+            print(f"      [HISTORY-TILE] kopya/boş kart silindi: {text[:90]}")
+            obs.event("history.duplicate_tile_deleted", tile=text[:160])
+            self.__dict__.pop("_repeat_row_cache", None)
+            return True
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_delete_duplicate_or_empty_tile")
+            return False
+
     def _open_invalid_history_tile(self) -> bool:
         attempts = self.__dict__.setdefault("_invalid_tile_attempts", {})
         try:
@@ -993,6 +1043,12 @@ class RepeatableSectionMixin(FormEngineConstants):
         schools = [normalize_text(str(row.get("school") or "")) for row in
                    list((dict(getattr(self, "profile_data", {}) or {})).get("education") or [])
                    if isinstance(row, dict) and str(row.get("school") or "").strip()]
+        # A COPY OF A CARD AND AN EMPTY CARD ARE NOT HIS RECORD EITHER. Vertiv
+        # (Oracle) held "System & Network Assistant Specialist / NORTHWIND" three
+        # times and an "Unnamed Major / From No date provided" education card
+        # left by earlier attempts; the empty one blocked SUBMIT (2026-11-20).
+        if self._delete_duplicate_or_empty_tile():
+            return True
         for index, text in enumerate(tiles):
             said = normalize_text(str(text))
             named = re.search(r"\b(?:university|universit[aäeé]t?|college|institute|school|universidad|universita|üniversite|universite)\b", said)
@@ -1011,7 +1067,7 @@ class RepeatableSectionMixin(FormEngineConstants):
                     if deleted:
                         self.page.locator('[data-eaa-foreign-tile-delete="1"]').first.click(timeout=2000)
                         self.page.wait_for_timeout(700)
-                        confirm = self.page.get_by_role("button", name=re.compile(r"^\s*(?:yes|delete|remove|ok|confirm|evet|sil)\s*$", re.I))
+                        confirm = self.page.locator('[role="dialog"]:visible, [role="alertdialog"]:visible').get_by_role("button", name=re.compile(r"^\s*(?:yes|delete|remove|ok|confirm|evet|sil)\s*$", re.I))
                         if confirm.count() and confirm.first.is_visible():
                             confirm.first.click(timeout=2000)
                             self.page.wait_for_timeout(700)
