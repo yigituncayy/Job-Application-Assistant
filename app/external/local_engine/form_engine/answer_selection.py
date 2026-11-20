@@ -202,6 +202,23 @@ def _record_contradiction(engine: FormEngine, field: DetectedField, answer: str)
     from ..ai.answer_truth import contradiction
     from ..ai.option_matching import no_option, yes_option
 
+    # A GENDER THE SITE PRESET IS NOT HIS. Factorial's optional "Gender to
+    # which you identify as" arrives set to "Female" (its first row) and was
+    # counted as answered (icligo, 2026-11-20).
+    try:
+        from ..utils import canonical_gender
+
+        rows = [str(o) for o in (field.options or [])]
+        mine = canonical_gender(str(dict((engine.profile_data or {}).get("personal") or {}).get("gender") or ""))
+        said = canonical_gender(str(answer))
+        if (rows and mine in {"male", "female"} and said in {"male", "female"} and said != mine
+                and re.search(r"(?i)\b(?:gender|sex|geschlecht|genre|sexo|cinsiyet)\b", str(field.label or ""))):
+            row = next((r for r in rows if canonical_gender(r) == mine), "")
+            if row:
+                print(f"      [TRUTH-RECORD] {str(field.label or '')[:70]}: {answer!r} kayda aykırı; -> {row}")
+                return row
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "_record_contradiction.gender")
     try:
         options = [str(o) for o in (field.options or [])]
         verdict = contradiction(str(field.label or ""), options, str(answer), dict(getattr(engine, "profile_data", {}) or {}))
