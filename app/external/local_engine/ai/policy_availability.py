@@ -56,10 +56,22 @@ def resolve(
         # The day the applicant signs is today. Never a profile date, and never
         # a model's guess at one.
         from datetime import date as _today_date
+        import re as _re
 
+        today = _today_date.today()
+        # A split date box takes only its own part (Workday CC-305:
+        # "Signature Date (Month)" / "(Day)" / "(Year)").
+        part = _re.search(r"\((month|day|year)\)\s*$", str(question or ""), _re.I)
+        if part:
+            value = {"month": f"{today.month:02d}", "day": f"{today.day:02d}", "year": str(today.year)}[part.group(1).lower()]
+            return {
+                "status": "planned", "intent": intent, "action": "fill_text",
+                "value": value, "confidence": 0.99,
+                "grounding_keys": [], "short_reason": "a signature is dated today (one part)",
+            }
         return {
             "status": "planned", "intent": intent, "action": "fill_text",
-            "value": _today_date.today().isoformat(), "confidence": 0.99,
+            "value": today.isoformat(), "confidence": 0.99,
             "grounding_keys": [], "short_reason": "a signature is dated today",
         }
 

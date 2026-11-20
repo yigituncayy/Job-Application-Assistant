@@ -248,6 +248,15 @@ class FieldAgentMixin(FormEngineConstants):
             # became this question's options.
             if target_meta.get("expanded") != "true":
                 self._safe_escape()
+            # THE LIST THIS CLICK OPENS IS THE ONE THAT WAS NOT THERE BEFORE.
+            # Workday's 2SLGBTQIA+ button names no list (no aria-controls);
+            # the ethnicity checklist open beside it gave its rows instead.
+            try:
+                self.page.evaluate("""() => { for (const l of document.querySelectorAll('[role="listbox"]')) {
+                  const r = l.getBoundingClientRect(); if (r.height > 0) l.setAttribute('data-eaa-preopen', '1');
+                  else l.removeAttribute('data-eaa-preopen'); } }""")
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_discover_live_options.preopen")
             try:
                 if target_meta.get("expanded") != "true":
                     target.click(force=True, timeout=1000)
@@ -284,6 +293,21 @@ class FieldAgentMixin(FormEngineConstants):
                     # page-level read below matched ids document-wide, and
                     # Red Bull names every list "listbox" -- "How did you
                     # hear about this job?" got the previous Yes/No.
+                    if not target_meta.get("ids"):
+                        try:
+                            fresh = self.page.evaluate("""() => {
+                              const lists = [...document.querySelectorAll('[role="listbox"]:not([data-eaa-preopen])')]
+                                .filter(l => l.getBoundingClientRect().height > 0
+                                  && l.getAttribute('data-automation-id') !== 'selectedItemList');
+                              if (lists.length !== 1) return null;
+                              return [...lists[0].querySelectorAll('[role="option"]')]
+                                .map(o => (o.innerText || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
+                            }""")
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "_discover_live_options.fresh")
+                            fresh = None
+                        if fresh:
+                            return [str(x) for x in fresh]
                     try:
                         raw_owned = self._own_popup_option_texts(target)
                     except Exception as _obs_exc:  # noqa: BLE001
@@ -307,6 +331,9 @@ class FieldAgentMixin(FormEngineConstants):
                     return [str(x).strip() for x in rows if str(x).strip()]
 
                 options = read_rows()
+                # A ROW'S STATE IS NOT ITS TEXT: Workday checklists append
+                # "checked" / "not checked" to every row (BCI ethnicity).
+                options = [re.sub(r"(?i)\s+(?:not\s+)?(?:checked|selected)\s*$", "", o).strip() or o for o in options]
                 # AN OPEN LIST SAYS WHETHER IT TAKES SEVERAL. Nebius (Gravity
                 # UI g-select) marks nothing on the closed control; its rows
                 # carry a tick icon only in multiple mode. Read as single,

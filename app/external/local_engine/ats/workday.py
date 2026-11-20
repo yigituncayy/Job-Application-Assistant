@@ -758,8 +758,39 @@ class WorkdayAdapter(GenericAdapter):
             self._entered_form = True
             self._seal_the_exit()
             self._answer_workday_widgets()
+            self._sign_today()
         elif self._entered_form and "/apply" not in url:
             self._walk_back_into_the_application()
+
+    def _sign_today(self) -> None:
+        """THE SIGNATURE DATE IS TODAY. The CC-305 disability form (Self
+        Identify) draws "Date*" as three spin boxes whose only name is
+        "Month"/"Day"/"Year"; the id says dateSignedOn. Read as a birth date,
+        the model refused it and Semtech stopped (2026-11-20)."""
+        try:
+            parts = self.page.locator('input[id*="dateSignedOn" i][id$="Month-input"]')
+            if not parts.count() or not parts.first.is_visible():
+                return
+            month = parts.first
+            from datetime import date as _date
+
+            today = _date.today()
+            values = self.page.evaluate(
+                "() => [...document.querySelectorAll('input[id*=\"dateSignedOn\" i]')].map(e => e.value)")
+            if values[:3] == [f"{today.month:02d}", f"{today.day:02d}", str(today.year)]:
+                return
+            # The spin box sits outside the viewport (Workday draws its own
+            # display over it): click() waits forever, focus() reaches it.
+            month.focus()
+            self.page.keyboard.press("Backspace")
+            self.page.keyboard.press("Backspace")
+            self.page.keyboard.type(f"{today.month:02d}{today.day:02d}{today.year}", delay=60)
+            self.page.keyboard.press("Tab")
+            self.page.wait_for_timeout(300)
+            print(f"      [WORKDAY] imza tarihi bugün: {today.isoformat()}")
+            obs.event("workday.signature_date", date=today.isoformat())
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "workday._sign_today")
 
     def _wizard_on_screen(self) -> bool:
         """Is an application step (not the advert or the door) on screen?"""

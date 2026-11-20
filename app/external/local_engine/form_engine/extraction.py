@@ -1240,7 +1240,14 @@ class FieldExtractionMixin(FormEngineConstants):
                 error=str(row.get("error", "")),
                 page_slot=page_slot,
             )
-            birth_part = _birth_date_part(str(row.get("dom_id", "")))
+            # THE SIGNATURE DATE'S PARTS ARE NAMED BY THEIR ID (Workday CC-305
+            # "dateSignedOn-dateSectionMonth"): read as "Month" alone the
+            # birth month 07 went into it (Semtech, 2026-11-20).
+            signed = re.search(r"(?i)(?:datesignedon|signedon|signaturedate|datesigned)(?:datesection)?(month|day|year)",
+                               re.sub(r"[^A-Za-z]", "", str(row.get("dom_id", ""))))
+            if signed:
+                label = f"Signature Date ({signed.group(1).capitalize()})"
+            birth_part = "" if signed else _birth_date_part(str(row.get("dom_id", "")))
             if birth_part:
                 # Allibo's day inherited the neighbouring phone label; its
                 # year inherited the month menu. The owning ID is explicit.

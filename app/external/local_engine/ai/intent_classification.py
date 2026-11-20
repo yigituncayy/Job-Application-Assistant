@@ -467,6 +467,9 @@ def _classify_intent(
     # A SIGNED DATE BOX FIRST. Astreya's NDA ends "please include these items:
     # Signature: Candidate Name: Date:"; the box labelled "Date:" took the
     # agreement's consent meaning and was answered "No".
+    # The extractor names a signed-on date part from its id (Workday CC-305).
+    if re.fullmatch(r"signature date \(?(?:month|day|year)\)?", own.strip(" :*")):
+        return "SIGNATURE_DATE"
     if own.strip(" :*") in {
         "date", "date signed", "signature date", "date of signature", "tarih", "datum", "fecha",
     } and str(kind or "").casefold() in {"", "text", "textarea", "date"} and _contains_any(text, (
