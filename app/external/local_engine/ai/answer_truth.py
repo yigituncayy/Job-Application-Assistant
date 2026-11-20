@@ -91,6 +91,13 @@ _WILLING = re.compile(
     r"happy|ok|okay|flexible|ready)\b|^(?:can|could|will|would) you\s+(?:work|travel|commute|start|lift|be on call|"
     r"participate|attend|accommodate|support|perform|handle|cover|join|relocate|go)\b"
 )
+_LANGUAGE_NAMES = (
+    "english|german|turkish|dutch|flemish|french|spanish|italian|swedish|danish|norwegian|finnish|icelandic|"
+    "polish|portuguese|czech|slovak|hungarian|romanian|bulgarian|croatian|serbian|slovenian|bosnian|albanian|"
+    "greek|russian|ukrainian|belarusian|estonian|latvian|lithuanian|georgian|armenian|azerbaijani|kazakh|"
+    "arabic|hebrew|persian|farsi|urdu|hindi|bengali|punjabi|tamil|chinese|mandarin|cantonese|japanese|korean|"
+    "thai|vietnamese|indonesian|malay|tagalog|filipino|swahili|catalan|basque|galician|luxembourgish|maltese|irish|welsh"
+)
 _CHECKS = re.compile(r"\b(?:background|criminal record|drug|reference|credit|police|national police|federal police)\s+(?:checks?|screen\w*|test\w*|verification)\b")
 
 
@@ -465,14 +472,22 @@ def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
         return "no", "not referred"
 
     # -- languages ---------------------------------------------------------
-    lang = re.search(r"\b(?:speak|fluent|fluency|proficient|proficiency|command)\b.{0,30}\b(english|german|turkish|dutch|french|spanish|italian)\b|"
-                     r"\b(english|german|turkish|dutch|french|spanish|italian)\b.{0,30}\b(?:fluent|fluency|proficien\w*|speaker|native)\b", q)
+    # EVERY LANGUAGE NAME, not only the ones he holds: "Do you speak both
+    # Russian and English?" knew only English and went Yes; "communicate
+    # FLUENTLY in French" missed "fluent" and the willing-stance rule said Yes
+    # (Fundraise Up, Toast, 2026-11-19/20).
+    _langs = _LANGUAGE_NAMES
+    lang = re.search(r"\b(?:speak\w*|fluen\w*|proficien\w*|command|communicat\w*|converse|write|read)\b.{0,40}\b(?:" + _langs + r")\b|"
+                     r"\b(?:" + _langs + r")\b.{0,40}\b(?:fluen\w*|proficien\w*|speaker|native|skills?|level|knowledge)\b", q)
     if lang and not negated:
         # EVERY language the sentence asks for: "fluent in Dutch and English"
         # is No with no Dutch, whatever the English.
-        names = list(dict.fromkeys(re.findall(r"\b(english|german|turkish|dutch|french|spanish|italian|swedish|danish|norwegian|finnish|polish|portuguese|czech)\b", q)))
+        names = list(dict.fromkeys(re.findall(r"\b(" + _langs + r")\b", q)))
         native = bool(re.search(r"\bnative\b|\bmother tongue\b", q))
         need = 5 if re.search(r"\bfluen\w*|business|professional|full\b", q) else 3
+        # "basic German skills" is what A2 is.
+        if re.search(r"\b(?:basic|elementary|beginner|some|any|a1|a2)\b", q) and not re.search(r"\bfluen\w*", q):
+            need = 1
         verdicts = []
         for name in names:
             cefr = str(prefs.get(f"{name}_cefr") or "").upper()

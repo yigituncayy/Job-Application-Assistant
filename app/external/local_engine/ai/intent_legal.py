@@ -577,7 +577,7 @@ def asks_self_identification(label: str) -> bool:
     return len(own) <= 40 or bool(_SELF_IDENTITY_RX.search(own))
 
 
-def _legal_claim_intent(text: str) -> str:
+def _legal_claim_intent(text: str, context: str = "") -> str:
     """The intent of a standing question, read structurally. "" when none.
 
     Citizenship stays with ``asks_citizenship_requirement`` above: it knows
@@ -585,7 +585,11 @@ def _legal_claim_intent(text: str) -> str:
     """
     from .legal_claim import CITIZENSHIP, claim_intent, read_legal_claim
 
-    claim = read_legal_claim(text)
+    # THE RAW LABEL, NOT ITS NORMALIZED FORM: normalize_text drops the "?"
+    # that tells the reader which sentence is asked. Moneris' preamble
+    # "...are eligible for employment with Moneris... Do you have family
+    # members working at Moneris?" read as a work-authorization question.
+    claim = read_legal_claim(text, context)
     if claim is None or claim.topic == CITIZENSHIP:
         return ""
     return claim_intent(claim)
@@ -645,7 +649,7 @@ def _own_high_confidence_intent(label: str, kind: str = "", options: list[str] |
     # below only recognise wordings somebody has already met; this reads the
     # sentence's shape, so "legally authorized ... to work and live in
     # Portugal" and "Beschikt u over een werkvergunning" are the same question.
-    legal = _legal_claim_intent(own)
+    legal = _legal_claim_intent(str(label or ""))
     if legal:
         return legal
     if asks_work_without_sponsorship(own):
