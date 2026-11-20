@@ -1221,6 +1221,15 @@ class FieldExtractionMixin(FormEngineConstants):
             ):
                 required = True
             context = str(row.get("context_text", ""))
+            # TALEO WRITES "Required" RIGHT AFTER THE QUESTION, in its own
+            # span: "1. Gender: . Required | - Prefer not to say Male ...".
+            # The control carries no marker (Cognizant, 2026-11-20).
+            own_label = str(row.get("label", "")).strip()
+            if not required and len(own_label) >= 3 and re.search(
+                re.escape(own_label) + r"[\s.:*]{0,6}(?:required|mandatory|obligatoire|erforderlich|pflichtfeld)\b",
+                context, re.I,
+            ):
+                required = True
             kind = str(row.get("kind", "text"))
             semantic_hint = str(row.get("semantic_hint", ""))
             label = self._repair_extracted_label(

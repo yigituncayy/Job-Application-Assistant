@@ -608,9 +608,12 @@
               // "auswahlen", and testing the raw text let that placeholder
               // count as an answered country -- which is how a required
               // chooser the engine had never touched looked filled.
+              // A row that is only a dash IS the empty choice: Taleo's required
+              // "1. Gender" / "2. Age" opened on "-", read as answered, and
+              // "Save and Continue" was refused three times (Cognizant).
               const isPlaceholder = value => placeholderRx.test(
                 String(value || '').normalize('NFKD').replace(/[̀-ͯ]/g, '')
-              );
+              ) || /^[\s\-–—_.:*]+$/.test(String(value || ''));
               const marketingRx = /(follow .*page|stay up to date|newsletter|marketing|promotional|job alerts|job notifications|email updates|receive emails|send me emails|email me|email communications|sms updates|text messages)/i;
               const resumeRx = /\.(pdf|docx?|rtf)\b/i;
 

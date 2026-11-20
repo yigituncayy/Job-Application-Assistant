@@ -779,7 +779,9 @@ def _classify_intent(
 
     # "What is your age range?" over bracket rows ("21-29", "60 or older")
     # is the birth date placed on a scale, not a sensitive decline.
-    if _AGE_RANGE_RX.search(own) and sum(bool(re.search(r"\d", str(o))) for o in options or []) >= 3:
+    # Taleo labels it only "2. Age: ." (Cognizant, 2026-11-20).
+    if (_AGE_RANGE_RX.search(own) or re.fullmatch(r"\W*(?:\d+\W*)?(?:age|alter|yas|edad|eta|leeftijd)\W*", own)) \
+            and sum(bool(re.search(r"\d", str(o))) for o in options or []) >= 3:
         return "AGE_RANGE"
 
     # HOLDING ANOTHER COUNTRY'S ID NUMBER IS A RECORD TOO, AND IT IS NO.
