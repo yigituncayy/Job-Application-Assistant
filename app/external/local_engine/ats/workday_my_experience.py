@@ -688,6 +688,11 @@ def _scale_level(row: str) -> int:
     text = _norm(row)
     if not text:
         return 0
+    # "3. INTERMEDIATE OR LOWER" covers every rung below it: it is the row
+    # for German A2 (European Energy, 2026-11-20: left blank, then the
+    # generic engine wrote "1. Fluent" there).
+    if re.search(r"\b(?:or|and) (?:lower|less|below|under)\b|\bor less\b|\bbelow\b", text):
+        return 1
     level = _SCALE_LEVELS.get(text, 0)
     if level:
         return level
