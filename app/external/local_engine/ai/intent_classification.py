@@ -64,6 +64,13 @@ def classify_intent(
         intent = _classify_intent_cached(key)
     except TypeError:  # unhashable input: classify without the cache
         intent = _classify_intent(label, context, kind=kind, options=options)
+    # "WHERE ARE YOU LOCATED AND ARE YOU AVAILABLE TO WORK FROM OUR OFFICE 5
+    # DAYS A WEEK?" asks two things; a free-text box got only "Istanbul"
+    # (Dyflexis, 2026-11-20). The model answers both in a sentence.
+    if intent == "CURRENT_LOCATION" and not options and str(kind or "").casefold() in {"", "text", "textarea"} \
+            and re.search(r"(?i)\band (?:are|can|would|will|do|could|is) you\b|\bwilling to relocate\b|\bopen to relocat",
+                          str(label or "")):
+        return "UNKNOWN"
     # A LEGAL MEANING IS NEVER BORROWED BY A BOX THAT NAMES SOMETHING ELSE.
     # SpaceX (Greenhouse): "Full Legal Name", "Google Scholar" and "Your
     # Location" took VISA_SPONSORSHIP from a neighbouring question in their
