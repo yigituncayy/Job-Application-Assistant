@@ -21,6 +21,11 @@ _PROMPT_SYNONYMS: dict[str, tuple[str, ...]] = {
     "male": ("Man",),
     "female": ("Woman",),
     "no": ("None", "Not applicable"),
+    # Medline's "Citizenship Status" prompt lists "Türkiye" only; the search
+    # for "Turkey" came back empty and the job looped (2026-11-21).
+    "turkey": ("Türkiye", "Turkiye", "Turkish", "Türkei"),
+    "turkiye": ("Turkey", "Türkiye", "Turkish"),
+    "turkish": ("Türkiye", "Turkey", "Turkiye"),
 }
 
 
@@ -933,6 +938,28 @@ class ChoiceWriterMixin(FormEngineConstants):
                         continue
                     if workday_widgets.search_prompt_for(self.page, f'[id="{prompt}"]', spelled):
                         return
+                # A STATUS LIST WITHOUT TÜRKİYE IS ASKED ABOUT THE JOB'S
+                # COUNTRY. Medline's "Citizenship Status" offers "Citizen /
+                # Non-citizen (<country>)" and the Türkiye folder is empty; the
+                # true row is "Non-citizen (Slovakia)" (2026-11-21).
+                if re.search(r"(?i)citizen|nationalit", f"{field.label} {prompt}"):
+                    try:
+                        from app.country_pay import country_of
+
+                        country = str(country_of(str(getattr(self.job, "location", "") or "")) or "")
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_fill_combobox.prompt_job_country")
+                        country = ""
+                    if country and normalize_text(country) not in {"turkey", "turkiye"}:
+                        for spelled in (f"Non-citizen ({country.title()})", f"Non-Citizen ({country.title()})"):
+                            chip = workday_widgets.search_prompt_for(self.page, f'[id="{prompt}"]', spelled)
+                            if chip and re.search(r"(?i)\bnon[- ]?citizen\b", chip) \
+                                    and normalize_text(country) in normalize_text(chip):
+                                print(f"      [WORKDAY-PROMPT] {field.label}: Türkiye yok; '{chip}'")
+                                self._SUBSTITUTED_ROWS[(normalize_text(field.label), normalize_text(str(answer)))] = chip
+                                return
+                            if chip:
+                                self._drop_other_prompt_chips(prompt, [spelled])
             raise RuntimeError(f"Workday prompt did not take the row: {field.label}")
         owned_result = self._select_owned_button_listbox(target, answer)
         if owned_result is not None:
