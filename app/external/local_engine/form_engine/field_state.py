@@ -75,6 +75,16 @@ class FieldStateMixin(FormEngineConstants):
         if cur_d and exp_d and exp_d[2] == 1 and cur_d[:2] == exp_d[:2]:
             return True
 
+        # A NUMBER MASK KEEPS THE FIGURE. Workable's salary box turns "3650
+        # EUR gross per month" into "3,650"; read as a failed write, FP
+        # Markets looped on it (2026-11-21). The box holding exactly the
+        # answer's first figure is the answer.
+        if field.kind in {"text", "number"} and re.fullmatch(r"[\d.,\s' ]+", current):
+            first = re.search(r"\d[\d.,\s' ]*", expected)
+            digits = lambda s: re.sub(r"[^\d]", "", s)
+            if first and digits(current) and digits(current) == digits(first.group(0).strip()):
+                return True
+
         if field.kind == "file":
             # The DOM only ever shows the basename of an upload, so a
             # full local path can never equal it.
