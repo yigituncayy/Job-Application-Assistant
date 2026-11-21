@@ -390,6 +390,19 @@ class RepeatableSectionMixin(FormEngineConstants):
             # them belong to English and German, whatever order the record
             # lists its languages in.
             shown = str(fields[preceding[-1]].value or "").strip() if preceding else ""
+            # A NUMBERED LEVEL UNDER A LANGUAGE LIST belongs to that list's
+            # N-th chip. Tieto (SmartRecruiters): "Languages" = English||
+            # Turkish||German, then "Level for , language entry 1" took the
+            # record's first row (Turkish) and English went out "Native"
+            # (2026-11-21).
+            if not shown and named is None and numbered:
+                lists = [i for i, item in enumerate(fields)
+                         if i < field_index and self._is_language_list_field(item)]
+                if lists:
+                    chips = [c.strip() for c in str(fields[lists[-1]].value or "").split("||") if c.strip()]
+                    n = int(numbered.group(1)) - 1
+                    if 0 <= n < len(chips):
+                        shown = chips[n]
             if named is not None:
                 language, level, cefr = named
             elif shown:

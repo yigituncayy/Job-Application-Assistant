@@ -346,6 +346,18 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
             and not any(read_legal_claim(s) for s in asked[:-1])
         ):
             return None
+    # A DECLARATION OF SEVERAL FULL SENTENCES IS READ SENTENCE BY SENTENCE.
+    # Univers' privacy consent ("...my job application. I acknowledge that
+    # Univers and its authorized third-party ...") was read across the full
+    # stop as "application + authorized" and the consent tick was refused as
+    # a right-to-work claim (2026-11-21).
+    statements = [s.strip() for s in re.split(r"(?<=[.!;])\s+", question) if s.strip()]
+    if "?" not in question and len(statements) > 1 and all(len(s.split()) >= 6 for s in statements):
+        for sentence in statements:
+            head = read_legal_claim(sentence)
+            if head is not None:
+                return LegalClaim(head.topic, head.country, head.evidence, question)
+        return None
     sentences = [s.strip() for s in re.split(r"(?<=\?)\s+", question) if s.strip()]
     if len(sentences) > 1:
         for sentence in sentences:

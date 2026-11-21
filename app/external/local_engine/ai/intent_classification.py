@@ -862,8 +862,8 @@ def _classify_intent(
     # MODE. EOS: "We have a min. 60% office attendance rate per month. Does
     # that work for you?" stopped at the long-label guard below, a model said
     # No and it was sent (2026-11-14).
-    if re.search(r"\b(office attendance|attendance rate|office presence|in (?:the|our) office|days? (?:a|per) week (?:in|at) (?:the|our) office|on ?site|in person|hybrid)\b", own) and re.search(
-        r"\b(work for you|works for you|suit you|ok (?:for|with) you|okay (?:for|with) you|are you (?:ok|okay|fine|comfortable|willing|able)|can you|would you be|is (?:that|this) (?:ok|okay|possible|acceptable))\b", own
+    if re.search(r"\b(office attendance|attendance rate|office presence|(?:in|at|from) (?:the |our )?office|days? (?:a|per) week (?:in|at) (?:the|our) office|(?:\d|five|four|three) days?\b.{0,25}\boffice|on ?site|in person|hybrid)\b", own) and re.search(
+        r"\b(work for you|works for you|suit you|ok (?:for|with) you|okay (?:for|with) you|are you (?:ok|okay|fine|comfortable|willing|able|open)|can you|would you be|do you accept|do you agree|is (?:that|this) (?:ok|okay|possible|acceptable))\b", own
     ):
         return "WORK_MODE"
     if len(own) >= 24 and not label_is_chooser_furniture:
