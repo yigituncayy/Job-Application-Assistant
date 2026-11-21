@@ -3019,6 +3019,13 @@
                 // class="dropdown_title"> No </div> became a textarea twin.
                 if (node.getAttribute?.('role') === 'textbox' && !/^(INPUT|TEXTAREA)$/.test(node.tagName)
                     && node.parentElement?.closest?.('[role="combobox"]')) continue;
+                // ...and a rich-text DISPLAY is not a box. Ashby draws its
+                // consent text and radio labels as tiptap editors with
+                // contenteditable="false" role="textbox"; read as textareas,
+                // "Yes - I consent to receiving text messages" became a
+                // question that could never be typed into (Neko Health).
+                if (node.getAttribute?.('role') === 'textbox' && !/^(INPUT|TEXTAREA)$/.test(node.tagName)
+                    && norm(node.getAttribute('contenteditable')) === 'false') continue;
                 // A disabled dependent control is not an unanswered question.
                 // It may become active after its parent is selected; the strict
                 // re-observation loop will then discover it in the right order.
