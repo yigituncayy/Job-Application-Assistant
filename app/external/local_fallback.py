@@ -423,6 +423,9 @@ class LocalFallbackProcessor:
         # SuccessFactors after sign-in: "This job cannot be viewed at the
         # moment. It has either been filled or ..." (ESA, 2026-11-17).
         r"|\bjob\s+cannot\s+be\s+viewed\s+at\s+the\s+moment\b"
+        # Peoplise /Application/LinkExpired: "Linkinizin suresi doldu" (Aygaz).
+        r"|^\s*linkinizin\s+suresi\s+doldu\s*\.?\s*$"
+        r"|^\s*(?:bu\s+)?ilan(?:in)?\s+(?:suresi\s+doldu|yayindan\s+kaldirildi|kapandi|kapatilmistir|sona\s+erdi)\b"
     )
 
     @staticmethod
