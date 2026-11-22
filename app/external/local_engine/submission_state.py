@@ -119,6 +119,11 @@ class SubmissionSuccessDetector:
             "details of your candidacy",
             "already applied for this job",
             "you are already applied",
+            # Teamtailor (tr) re-renders the form after the send with "Bu is
+            # icin zaten basvurdunuz"; read as a rejection, the page agent
+            # refilled it (Ticimax, 2026-11-22).
+            "zaten basvurdunuz",
+            "you have already applied for this job",
             # Taleo lands on "My Jobs" after the send: "Positions to which you
             # have applied: System Admin, Level 2" (Crane NXT went unrecognised).
             "positions to which you have applied",

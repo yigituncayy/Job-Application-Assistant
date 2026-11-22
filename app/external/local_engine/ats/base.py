@@ -667,7 +667,7 @@ class ATSAdapter(ABC):
                 r"^alle cookies (?:akzeptieren|zulassen|erlauben)$", r"^tout accepter$", r"^accepter$",
                 r"^j'accepte$", r"^accetta(?: tutt[io])?$", r"^aceptar(?: todo| todas)?$",
                 r"^alles accepteren$", r"^accepteren$", r"^aceitar(?: todos)?$",
-                r"^zaakceptuj(?: wszystkie)?$", r"^akceptuj(?: wszystkie)?$", r"^kabul et$", r"^t[uü]m[uü]n[uü] kabul et$",
+                r"^zaakceptuj(?: wszystkie)?$", r"^akceptuj(?: wszystkie)?$", r"^kabul et$", r"^t[uü]m[uü]n[uü] kabul et$", r"^t[uü]m [cç]erezleri kabul et$", r"^[cç]erezleri kabul et$",
                 r"^accepter alle(?: cookies)?$", r"^godkend alle$", r"^acceptera alla(?: cookies)?$",
                 r"^godta alle$", r"^hyv[aä]ksy kaikki$", r"^p[rř]ijmout v[sš]e$", r"^elfogad(?:om)?$",
                 r"^[oö]sszes elfogad[aá]sa$", r"^accept[aă] tot$",
@@ -707,6 +707,7 @@ class ATSAdapter(ABC):
                 # and it sits over the page's own footer links.
                 r"^nee,? bedankt$", r"^nee,? dank je$", r"^no,? thanks$",
                 r"^nein,? danke$", r"^non,? merci$", r"^hayir,? te[sş]ekk[uü]rler$",
+                r"^gerekli olmayan (?:t[uü]m )?[cç]erezleri reddet$", r"^t[uü]m[uü]n[uü] reddet$",
                 # Danish / Swedish / Norwegian / Finnish
                 r"^afvis alle ikke[- ]n[oø]dvendige cookies$", r"^afvis alle$", r"^kun n[oø]dvendige cookies$",
                 r"^avvisa alla$", r"^endast n[oö]dv[aä]ndiga$", r"^avvis alle$", r"^kun n[oø]dvendige$",
