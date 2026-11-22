@@ -2001,7 +2001,10 @@ class PhoneNumberMixin(FormEngineConstants):
                       ...[...(node.labels || [])].map(l => l.innerText)].join(' ');
                     let near = '';
                     for (let n = node.parentElement, d = 0; n && d < 2; d += 1, n = n.parentElement) near += ' ' + (n.innerText || '').slice(0, 300);
-                    return /nur ziffern|only digits|digits only|numbers only|only numbers|numeric only|solo n[uú]meros|s[oó]lo d[ií]gitos|uniquement des chiffres|chiffres uniquement|alleen cijfers|tylko cyfry|sadece rakam|solo cifre/i.test(named + ' ' + near);
+                    // Siemens Energy (Avature): "Please don't use any special
+                    // characters and include a maximum of 15 digits" refused
+                    // "+905301234566" at registration (2026-11-21).
+                    return /nur ziffern|only digits|digits only|numbers only|only numbers|numeric only|solo n[uú]meros|s[oó]lo d[ií]gitos|uniquement des chiffres|chiffres uniquement|alleen cijfers|tylko cyfry|sadece rakam|solo cifre|(?:do ?n[o']?t|do not|don’t) use (?:any )?special characters|no special characters|keine sonderzeichen/i.test(named + ' ' + near);
                   })(),
                   // Serco (Phenom): "Please enter you country code and phone
                   // number following this example format +country code000000000".

@@ -1168,6 +1168,13 @@ class AccountFlowManager:
                     continue
                 if str(info.get("type") or "") == "checkbox" or str(info.get("role") or "") == "checkbox":
                     continue
+                # "Please don't use any special characters" (Siemens Energy,
+                # Avature) refused "+905301234566": digits only there.
+                if key == "phone" and re.search(
+                    r"special characters|only digits|digits only|numbers only|nur ziffern|sonderzeichen",
+                    f"{info.get('label','')} {info.get('error','')}", re.I,
+                ):
+                    wanted = re.sub(r"\D", "", wanted)
                 current = str(info.get("value") or "")
                 # An exact value match is complete for population purposes even
                 # when React/browser validity is temporarily false. This is the
@@ -1361,10 +1368,17 @@ class AccountFlowManager:
                     for(let depth=0;root&&depth<7;depth++,root=root.parentElement){
                       const inside=els.every(x=>root.contains(x));
                       const t=norm(root.innerText||'');
-                      if(inside&&t.length<2600&&/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles)|consider my (?:candidate )?profile for)/.test(t)) break;
+                      if(inside&&t.length<2600&&/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles)|consider my (?:candidate )?profile for|make my data (?:only )?accessible)/.test(t)) break;
                     }
                     const context=norm(root?.innerText||'');
-                    if(!/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles)|consider my (?:candidate )?profile for)/.test(context)) continue;
+                    if(!/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles)|consider my (?:candidate )?profile for|make my data (?:only )?accessible)/.test(context)) continue;
+                    // Siemens Energy (Avature): "Make my data accessible to all relevant
+                    // group companies worldwide to consider me for open positions" is the
+                    // future-opportunities consent he gives (2026-11-22).
+                    if(/make my data (?:only )?accessible/.test(context)){
+                      const wide=els.find(el=>/all relevant|worldwide|consider me for open positions/.test(norm(textFor(el))));
+                      if(wide){ try{wide.click();}catch(_){} if(wide.checked||wide.getAttribute('aria-checked')==='true') changed++; continue; }
+                    }
                     const ranked=els.map(el=>({el,text:norm(textFor(el))})).sort((a,b)=>{
                       const score=x=>/only.*(?:recruiter.*)?(?:jobs?|positions?).*(?:apply|applied)/.test(x)?0:
                         /(?:recruiter|companies).*(?:country|region)/.test(x)?1:
