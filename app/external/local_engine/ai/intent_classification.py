@@ -64,6 +64,13 @@ def classify_intent(
         intent = _classify_intent_cached(key)
     except TypeError:  # unhashable input: classify without the cache
         intent = _classify_intent(label, context, kind=kind, options=options)
+    # A PARSED SKILL ROW'S "TYPE" (Cornerstone: "Skill - Advanced /
+    # Intermediate / Beginner / Certification / License"). medmix parsed the
+    # CV into 130 rows; one model call each would never finish (2026-11-22).
+    if options and normalize_text(str(label or "")).strip(" *") in {"type", "level", "skill type", "proficiency"}:
+        rows = [normalize_text(str(o)) for o in options]
+        if any(r.startswith("skill") and "intermediate" in r for r in rows) and any("certif" in r for r in rows):
+            return "SKILL_ROW_LEVEL"
     # "WHERE ARE YOU LOCATED AND ARE YOU AVAILABLE TO WORK FROM OUR OFFICE 5
     # DAYS A WEEK?" asks two things; a free-text box got only "Istanbul"
     # (Dyflexis, 2026-11-20). The model answers both in a sentence.
