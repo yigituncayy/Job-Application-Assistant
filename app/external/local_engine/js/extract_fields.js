@@ -1386,6 +1386,32 @@
                 // legacy two-column rows where the label is to the LEFT. This
                 // prevents a previous row's Name label from being assigned to
                 // the current Email input.
+                // THE QUESTION RIGHT BEFORE THE CONTROL'S OWN WRAPPER WINS
+                // OVER GEOMETRY. Helsing draws two columns: the office
+                // dropdown sat beside German's long CEFR description, geometry
+                // named it after that description and the model sent "Berlin"
+                // for a Munich role (2026-11-22). A wrapper holding only this
+                // control, preceded by a control-free question text, is the
+                // structure saying which text names it.
+                const tightQuestion = (() => {
+                  const controlSel = 'input:not([type="hidden"]), textarea, select, button[aria-haspopup], [role="combobox"], [role="radio"], [role="checkbox"]';
+                  let cur = node;
+                  for (let depth = 0; cur && depth < 4; depth += 1) {
+                    const prev = cur.previousElementSibling;
+                    if (prev) {
+                      if (!visible(prev) || prev.querySelector?.(controlSel)) return '';
+                      if (cur.querySelectorAll?.(controlSel).length > 1) return '';
+                      const text = clean(prev.innerText || prev.textContent || '');
+                      if (!text || text.length > 1200) return '';
+                      return /[?*:]/.test(text.split('\n')[0]) || /\?/.test(text) ? text : '';
+                    }
+                    cur = cur.parentElement;
+                  }
+                  return '';
+                })();
+                const tight = usableLabelText(tightQuestion);
+                if (tight && agreesWithOwn(tight)) return tight;
+
                 const geometric = usableLabelText(geometricLabelFor(node));
                 if (geometric && agreesWithOwn(geometric)) return geometric;
 
@@ -1481,7 +1507,12 @@
                   if (asks.length >= 2 && asks.every(a => a === asks[0])) return asks[0].slice(0, 700);
                 }
                 const direct = usableLabelText(groupLabelFor(common));
-                if (direct && !optionLabels.has(direct) && direct.length <= 180) {
+                // THE OPTIONS READ TOGETHER ARE NOT THE QUESTION. Helsing's
+                // Metaview consent group came out as "No Yes" and was left to
+                // a model that could not tell what it asked (2026-11-21).
+                const onlyOptions = direct && direct.split(/\s+/).join(' ')
+                  === [...optionLabels].join(' ').split(/\s+/).join(' ');
+                if (direct && !onlyOptions && !optionLabels.has(direct) && direct.length <= 180) {
                   return direct;
                 }
                 // The group's own ARIA name is the question, however long:
@@ -1511,9 +1542,19 @@
                   if (foreign) break;
                   stop = parent;
                 }
-                const preceding = usableLabelText(
-                  precedingQuestionText(common || controls?.[0], stop)
-                );
+                const precedingRaw = precedingQuestionText(common || controls?.[0], stop);
+                const preceding = usableLabelText(precedingRaw);
+                // A LONG QUESTION IS STILL THE QUESTION. Helsing's Metaview
+                // consent is a 600-character paragraph ending in "*" right
+                // before its No/Yes; refused for length, the group was named
+                // "No Yes". Its own starred/asked line names it.
+                if (!preceding && precedingRaw) {
+                  const raw = clean(precedingRaw);
+                  const starred = raw.match(/^(.{12,1200}?)\s*\*/);
+                  const asked = starred ? `${starred[1]} *`
+                    : (raw.match(/[^.?!]{12,400}\?/) || [])[0] || '';
+                  if (asked && !optionLabels.has(asked)) return asked.slice(0, 1200);
+                }
                 if (preceding) {
                   const lines = preceding
                     .split(/\n|\|/)
