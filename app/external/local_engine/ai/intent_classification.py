@@ -879,6 +879,11 @@ def _classify_intent(
         r"\b(work for you|works for you|suit you|ok (?:for|with) you|okay (?:for|with) you|are you (?:ok|okay|fine|comfortable|willing|able|open)|can you|would you be|do you accept|do you agree|is (?:that|this) (?:ok|okay|possible|acceptable))\b", own
     ):
         return "WORK_MODE"
+    # "Please indicate your nationality:" (33 chars) is the identity field,
+    # not a long question: it fell past the guard below to the model, whose
+    # 'Turkish' the firewall refused, and Canonical stopped (2026-11-22).
+    if re.match(r"^\W*(?:please\s+)?(?:indicate|state|select|specify|enter|provide|choose|tell us|confirm)\s+(?:your\s+)?(?:current\s+|primary\s+)?nationalit(?:y|ies)\W*$", own):
+        return "NATIONALITY"
     if len(own) >= 24 and not label_is_chooser_furniture:
         if _is_read_acknowledgement(own):
             return "APPLICATION_PRIVACY_CONSENT"

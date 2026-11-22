@@ -2929,6 +2929,10 @@ def choose_answer(engine: FormEngine, field: DetectedField,
     if (selected_field.kind in {"text", "textarea", "email", "tel"}
             and re.search(r"(?i)\b(references?|referees?|referenz\w*|referans\w*)\b", str(selected_field.label or ""))
             and not re.search(r"(?i)\b(job|requisition|posting|vacancy|stellen|number|no\.?|id|code)\b", str(selected_field.label or ""))
+            # "Make reference to state scoring systems..." is a verb in a
+            # question, not a referee box (Canonical's high-school rationale
+            # stayed empty and the job looped, 2026-11-22).
+            and not re.search(r"(?i)\b(?:make|making|with|in|for|by) reference to\b", str(selected_field.label or ""))
             and not list((dict(engine.profile_data or {})).get("references") or [])):
         engine._mark_deliberate_blank(selected_field)
         _skip(ignored_optional, selected_field, "referans kaydi yok")
