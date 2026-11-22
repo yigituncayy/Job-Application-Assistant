@@ -1410,6 +1410,11 @@ class ATSAdapter(ABC):
                 # A link behind an open modal is not the way forward.
                 if loc.evaluate(deep_script("el => window.__EAA.inert(el)")):
                     continue
+                # THE FOOTER IS NOT THE WAY ON. Siemens Energy's CV step was
+                # left through the footer's "Labor Condition Application"
+                # link to a US compliance page (2026-11-22).
+                if loc.evaluate("el => !!el.closest('footer,[role=\"contentinfo\"]')"):
+                    continue
                 href = str(loc.get_attribute("href") or "")
                 if not href or href == current:
                     continue
