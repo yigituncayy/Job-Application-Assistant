@@ -1961,11 +1961,14 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 # Postal Code combobox offered one row ("34977, ADALAR") before
                 # anything was typed; Goldman Sachs and Emerson stopped on it
                 # (2026-11-12). The code is typed and its own row is picked.
-                if visible_profile_choice is None and field.kind == "combobox" and len(real_rows) <= 3 and (
+                if visible_profile_choice is None and field.kind == "combobox" and (
                     protected_semantic in {"postal_code", "zip"}
                     or re.search(r"(?i)\b(?:postal|post ?code|zip|plz|postleitzahl|code postal)\b", str(field.label or ""))
                 ) and re.fullmatch(r"[\w -]{3,10}", str(profile_answer or "").strip()):
                     visible_profile_choice = str(profile_answer).strip()
+                    # EPTA's Oracle list showed Türkiye's first twelve codes
+                    # (01010 Seyhan, Adana ...) and stopped the job; any
+                    # length of list is searched by the code (2026-11-21).
                     print(f"      [PROFILE-FIRST] {field.label[:60]}: posta kodu listesi öneri gösteriyor; '{profile_answer}' aranarak seçilecek")
                 # AN OFFICE LIST ASKED AS "CITY" IS WHERE HE WOULD WORK. DataArt
                 # offered Belgrade / Cluj-Napoca / Dnipro / ... with no
