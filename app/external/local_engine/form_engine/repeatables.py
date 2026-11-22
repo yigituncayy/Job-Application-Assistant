@@ -474,6 +474,14 @@ class RepeatableSectionMixin(FormEngineConstants):
         for part, words in cls._DATE_SECTION_WORDS.items():
             if label in words:
                 return part
+        # "Start Date Month" / "End Date Year" (Oracle, ICAO): the part is
+        # the label's last word after a date word (2026-11-21: the whole
+        # "01/01/2020" was searched in a month list).
+        tail = label.split()[-1] if label.split() else ""
+        if re.search(r"\b(?:date|from|to|start|end|since|until)\b", label):
+            for part, words in cls._DATE_SECTION_WORDS.items():
+                if tail in words:
+                    return part
         return ""
 
     @staticmethod
@@ -505,6 +513,14 @@ class RepeatableSectionMixin(FormEngineConstants):
         if part == "year":
             return f"{year:04d}"
         if part == "month" and month:
+            # A list of month NAMES takes the name (Oracle: January...).
+            import calendar
+            name = calendar.month_name[month]
+            if any(normalize_text(str(o)) == normalize_text(name) for o in (field.options or [])):
+                return name
+            short = calendar.month_abbr[month]
+            if any(normalize_text(str(o)) == normalize_text(short) for o in (field.options or [])):
+                return short
             return f"{month:02d}"
         if part == "day" and day:
             return f"{day:02d}"
