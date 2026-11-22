@@ -92,6 +92,23 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                 live_options = list(((refreshed or field).options) or [])
                 off_list = bool(live_options) and find_option(str(answer), live_options) is None
                 answer_rejected = bool(site_error) or off_list
+                # THE SITE NAMED THE DATE SHAPE. medmix (Cornerstone): "April
+                # 2025" -> "Please enter a valid date in the format of
+                # mm/yyyy"; the same record is rewritten in that shape once,
+                # before any model is asked (2026-11-22).
+                if site_error and field.kind in {"text", "date"} and re.search(r"(?i)\b(?:mm|dd|yyyy)\b", site_error):
+                    from .common import _format_history_date_for_field
+
+                    reshaped = _format_history_date_for_field(
+                        str(answer), replace(refreshed or field, error=site_error))
+                    if reshaped and reshaped != str(answer):
+                        print(f"      [DATE-SHAPE] {field.label[:60]}: '{answer}' -> '{reshaped}' (sitenin istediği biçim)")
+                        try:
+                            engine._fill_field_with_recovery(refreshed or field, reshaped)
+                            return AnswerDecision(field=refreshed or field, answer=reshaped,
+                                                  metadata=chosen_meta, from_ai=chosen_from_ai)
+                        except Exception as _obs_exc:  # noqa: BLE001
+                            obs.swallowed(_obs_exc, "write_answer.date_shape")
                 # A FAILED PICK MUST NOT LEAVE ANOTHER ROW CHOSEN. Revolut's
                 # "How did you hear about our job posting?" was empty, the
                 # write of "Social media ... (LinkedIn ...)" failed, and the
