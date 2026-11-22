@@ -290,6 +290,25 @@ def resolve(
                     "short_reason":"no employee referral in the record"}
         return None
 
+    if intent == "EVENT_ATTENDANCE_DETAIL":
+        # He attended no recruiting event: he applies online from Istanbul.
+        if options:
+            choice = next((o for o in options if re.match(
+                r"\W*(?:no\b|none|n/?a\b|not applicable|did not|i did not|have not)", normalize_text(o))), None)
+            if not choice:
+                return None
+            return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                    "confidence": 0.97, "grounding_keys": ["application_channel"],
+                    "short_reason": "no recruiting event attended"}
+        if not required:
+            return {"status": "planned", "intent": intent, "action": "skip_optional", "value": "",
+                    "confidence": 0.98, "grounding_keys": ["application_channel"],
+                    "short_reason": "no recruiting event attended"}
+        return {"status": "planned", "intent": intent, "action": "fill_text",
+                "value": "N/A - I did not attend a job fair; I applied online.",
+                "confidence": 0.97, "grounding_keys": ["application_channel"],
+                "short_reason": "no recruiting event attended"}
+
     if intent == "NON_COMPETE":
         explicit = _fact(facts, applicant, "non_compete", "subject_to_non_compete")
         if explicit is None:
