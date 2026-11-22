@@ -383,6 +383,14 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     if _NAMING_RX.search(probe) and not re.match(
         r"(are|do|does|have|has|can|could|will|would|is|did|am)\b", probe
     ):
+        # "PLEASE STATE YOUR CURRENT RIGHT TO WORK IN IRELAND" names a status
+        # in a named country: he holds none there. Qualtrics got "Istanbul"
+        # typed into it (2026-11-22).
+        named = _named_country(probe)
+        status = re.search(r"\b(?:right to work|work authori[sz]ation|work permit status|immigration status|visa status"
+                           r"|eligibility to work|permission to work)\b", probe)
+        if status and named and named not in {"turkiye", "turkey"}:
+            return LegalClaim(RIGHT_TO_WORK, named, status.group(0), question)
         return None
 
     country = _named_country(probe)
