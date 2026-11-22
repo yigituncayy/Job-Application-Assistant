@@ -34,6 +34,12 @@ def is_vendor_challenge_frame(frame: Any) -> bool:
 def app_frames(page: Any) -> list[Any]:
     """``page.frames`` without challenge-vendor frames (main frame included)."""
     try:
-        return [frame for frame in page.frames if not is_vendor_challenge_frame(frame)]
+        main = page.main_frame
+        # A child frame with no URL has not committed a document: evaluate()
+        # on it waits for an execution context that never comes (Peoplise
+        # ETI hung 300 s in the landing location check, 2026-11-22).
+        return [frame for frame in page.frames
+                if not is_vendor_challenge_frame(frame)
+                and (frame is main or str(getattr(frame, "url", "") or ""))]
     except Exception:  # noqa: BLE001
         return []
