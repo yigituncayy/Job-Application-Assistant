@@ -102,8 +102,12 @@ _CENSUS_JS = (
       // The provider buttons are the signal these pages do have: an auth verb
       // plus somebody else's name, or the provider name standing alone.
       const ssoRx = /^(?:continue|proceed|sign ?in|sign ?up|log ?in|connect|weiter|anmelden|registrieren|doorgaan|continuar|continuer|accedi|devam)\b.{0,16}\b(?:with|mit|met|con|avec|using|via|ile)\b|^(?:google|microsoft(?: sso)?|linkedin|apple|facebook|okta|single sign[- ]?on|sso)$/i;
+      // A footer's "Folgen Sie uns: Instagram / Facebook / LinkedIn" links are
+      // not sign-in buttons: Norsk Hydro's logged-in history step read as an
+      // account wall from them (2026-11-22).
       const ssoActions = E.deepQueryAll(ACTIONS)
         .filter(el => E.live(el, 0, 0, S))
+        .filter(el => !E.closestDeep(el, 'footer,[role="contentinfo"]'))
         .filter(el => ssoRx.test(E.actionText(el)))
         .length;
       // THE PAGE ONLY OFFERS AN ACCOUNT. Dayforce's flowSelection step is
