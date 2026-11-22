@@ -858,6 +858,12 @@ def _classify_intent(
     # sent "United Arab Emirates", 2026-11-19).
     if re.match(r"^\W*(?:which|what|in which) country (?:are you|do you)\b[^?]{0,25}\b(?:located|based|live|living|reside|residing)\b", own):
         return "RESIDENCE_COUNTRY"
+    # "IF YOU ATTENDED OUR JOB FAIR, PLEASE PROVIDE ITS NAME AND DATE" is a
+    # record he does not have: he applied online from Istanbul. ActioNet
+    # stopped on it for a human (2026-11-21).
+    if re.search(r"\b(?:job|career|hiring|recruit\w*) (?:fair|event|day)s?\b|\bopen house\b|\bjob expo\b", own) \
+            and re.search(r"\bif (?:you|yes)\b|\bplease (?:provide|list|specify|name|enter)\b|\bwhich\b|\bname of\b", own):
+        return "EVENT_ATTENDANCE_DETAIL"
     # AN OFFICE-ATTENDANCE RULE ASKED AS "DOES THAT WORK FOR YOU?" IS WORK
     # MODE. EOS: "We have a min. 60% office attendance rate per month. Does
     # that work for you?" stopped at the long-label guard below, a model said
