@@ -274,6 +274,15 @@
                   const said = plain(link.innerText || '');
                   if (said) purposeText = purposeText.replace(said, ' ');
                 }
+                // AN ANSWER ROW IS NOT THE FORM'S PURPOSE. Qualtrics' "Where
+                // have you seen Qualtrics?" offers "I am a member of the
+                // Qualtrics Talent Community"; read as a talent-community
+                // sign-up, the screening form lost its root and 0 fields were
+                // extracted (2026-11-22).
+                for (const box of root.querySelectorAll('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="radio"]')) {
+                  const said = plain(box.closest('label')?.innerText || box.getAttribute('aria-label') || '');
+                  if (said && said.length < 200) purposeText = purposeText.replace(said, ' ');
+                }
                 if (badRootRx.test(purposeText) && !sendsApplication && !applicationProof) score -= 55;
                 else if (signsIn(root) && !sendsApplication) score -= 55;
                 // A SALES CONTACT FORM HAS NAMES AND AN EMAIL TOO. Service Global's
@@ -505,7 +514,13 @@
                 // root was the Register table, the form's text said "log in",
                 // and every Register control was dropped (0 fields, 6 live).
                 if (!owner || owner===applicationRoot || (applicationRoot && owner.contains(applicationRoot))) return false;
-                const text=plain(owner.innerText||owner.textContent||'').slice(0,4000);
+                let text=plain(owner.innerText||owner.textContent||'').slice(0,4000);
+                // An answer row is not the region's purpose (Qualtrics: "I am a
+                // member of the Qualtrics Talent Community" dropped the form).
+                for (const box of owner.querySelectorAll('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="radio"]')) {
+                  const said = plain(box.closest('label')?.innerText || box.getAttribute('aria-label') || '');
+                  if (said && said.length < 200) text = text.replace(said, ' ');
+                }
                 // A VOLUNTARY-DISCLOSURE STEP IS THE APPLICATION. TD SYNNEX
                 // (Phenom): the gender/EEO <form> carries the privacy notice
                 // ("marketing", "terms") and was dropped as a newsletter --
@@ -2740,6 +2755,18 @@
               // consent pass. A group holding more other fields than boxes is
               // a form section, not the boxes' question.
               const explicitGroupFor = checkbox => {
+                // A LIST A <label for> NAMES IS ITS OWN GROUP. Phenom wraps the
+                // whole step in one <fieldset>; Qualtrics' "Where have you
+                // seen Qualtrics?" and "Have you ever worked at Qualtrics?"
+                // became one 19-box list named "Apply" (2026-11-22). Each list
+                // is div#question_N under <label for="question_N">.
+                for (let up = checkbox.parentElement, d = 0; up && d < 6; up = up.parentElement, d += 1) {
+                  if (up.matches('fieldset,[role="group"],form')) break;
+                  if (!up.id) continue;
+                  const named = document.querySelector(`label[for="${(window.__eaaEsc || CSS.escape)(up.id)}"]`);
+                  if (named && !named.contains(checkbox)
+                      && up.querySelectorAll('input[type="checkbox"],[role="checkbox"]').length >= 2) return up;
+                }
                 const group = checkbox.closest('fieldset, [role="group"]');
                 if (!group) return null;
                 const boxes = group.querySelectorAll('input[type="checkbox"],[role="checkbox"]').length;

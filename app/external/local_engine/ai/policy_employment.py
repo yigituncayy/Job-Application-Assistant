@@ -74,6 +74,12 @@ def resolve(
         company = _text(job.get("company")) or "this employer"
         if options:
             choice = no_option(options)
+            # "I have not worked for Qualtrics or Press Ganey Forsta in the
+            # past" is the No of a capacity list (2026-11-22).
+            if not choice:
+                choice = next((o for o in options if re.search(
+                    r"^\W*(?:i\s+)?(?:have\s+|has\s+)?(?:not|never)\b.{0,20}\b(?:worked|been employed|employed)\b"
+                    r"|^\W*none of the above\b|^\W*not applicable\b", normalize_text(o))), None)
             if not choice:
                 return None
             return {
