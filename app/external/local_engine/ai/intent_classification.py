@@ -884,6 +884,13 @@ def _classify_intent(
     # 'Turkish' the firewall refused, and Canonical stopped (2026-11-22).
     if re.match(r"^\W*(?:please\s+)?(?:indicate|state|select|specify|enter|provide|choose|tell us|confirm)\s+(?:your\s+)?(?:current\s+|primary\s+)?nationalit(?:y|ies)\W*$", own):
         return "NATIONALITY"
+    # Turkish school/department questions are records: "Hangi üniversiteden
+    # mezunsun?" went to a model with the first 20 rows of a searchable list
+    # and "Yurt Dışı" (abroad) was sent for Anadolu (Anadolu Hayat, 2026-11-22).
+    if re.match(r"^\W*(?:hangi\s+)?(?:[uü]niversite(?:den|niz|n)?|okul(?:dan|unuz|un)?)\s*(?:ad[iı]\s*)?(?:mezun\w*)?\W*$", own):
+        return "EDUCATION_SCHOOL"
+    if re.match(r"^\W*(?:hangi\s+)?b[oö]l[uü]m(?:den|[uü]n[uü]z|[uü]n)?\s*(?:ad[iı]\s*)?(?:mezun\w*)?\W*$", own):
+        return "EDUCATION_DISCIPLINE"
     if len(own) >= 24 and not label_is_chooser_furniture:
         if _is_read_acknowledgement(own):
             return "APPLICATION_PRIVACY_CONSENT"

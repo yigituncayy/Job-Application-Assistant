@@ -129,7 +129,9 @@ def resolve(
         row = education[0] if education else {}
         if intent == "EDUCATION_SCHOOL":
             value = str(row.get("school") or "").strip()
-            candidates = (value,) if value else ()
+            # A Turkish list names it "Anadolu Üniversitesi" (Anadolu Hayat).
+            turkish = re.sub(r"(?i)^(.+?)\s+university$", r"\1 Üniversitesi", value) if value else ""
+            candidates = tuple(x for x in (value, turkish if turkish != value else "") if x)
             grounding = "education.0.school"
         elif intent == "EDUCATION_DEGREE_NAME":
             value = str(row.get("major") or row.get("field") or row.get("degree") or "").strip()
@@ -141,7 +143,8 @@ def resolve(
         else:
             value = str(row.get("major") or row.get("field") or "").strip()
             candidates = tuple(x for x in (
-                value, "Computer Engineering", "Computer Science", "Information Technology", "Engineering"
+                value, "Computer Engineering", "Computer Science", "Information Technology", "Engineering",
+                "Bilgisayar Mühendisliği", "Bilgisayar Bilimleri",
             ) if x)
             grounding = "education.0.major"
         if not value:
