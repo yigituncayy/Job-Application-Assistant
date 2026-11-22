@@ -715,6 +715,10 @@ class FieldAgentMixin(FormEngineConstants):
                   };
                   const key=node.getAttribute('data-eaa-field');
                   if(!key) return shape;
+                  // A TICK LIST IS NOT A SELECT'S WRAPPER. Qualtrics' "gender
+                  // identity (mark all that apply)" checkboxes were rebound to
+                  // the transgender <select> below them and the run looped.
+                  if(node.querySelector('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="radio"]')) return shape;
                   let candidates=[...node.querySelectorAll('select')].filter(visible);
                   if(candidates.length!==1){
                     const root=node.closest(

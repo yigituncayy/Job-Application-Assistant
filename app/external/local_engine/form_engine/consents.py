@@ -642,6 +642,13 @@ class ConsentMixin(FormEngineConstants):
                         ].filter(Boolean).join(' ')).slice(0,2200);
                         if(!futureRx.test(text)) continue;
                         if(communicationRx.test(text)) continue;
+                        // A FACT ROW IN A LIST IS NOT A CONSENT. Qualtrics'
+                        // "Where have you seen Qualtrics?" offers "I am a member
+                        // of the Qualtrics Talent Community"; ticking it claimed
+                        // a membership he does not have (2026-11-22).
+                        const own=clean(clickable?.innerText || el.getAttribute('aria-label') || '');
+                        if(/^\s*i\s+(?:am|have|was|attended|learned|found|googled|used|read)\b/i.test(own)
+                           && !/\b(?:agree|consent|allow|would like|wish|want|authori[sz]e|permit)\b/i.test(own)) continue;
                         const checked=el.matches('input') ? !!el.checked : el.getAttribute('aria-checked')==='true';
                         if(checked) continue;
                         try { clickable.click(); } catch(_) { try { el.click(); } catch(__) { continue; } }

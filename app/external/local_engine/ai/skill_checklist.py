@@ -40,7 +40,13 @@ _OWNED_ELSEWHERE = re.compile(
     # will only be used to ensure compliance with U.S. sanctions and export
     # controls" -- "used" made it a skill list, and every row (citizen of
     # Cuba, resident of Crimea, Russia...) was ticked; the guard blocked it.
-    r"sanctions?|export controls?|compliance|applies to you)\b"
+    r"sanctions?|export controls?|compliance|applies to you|"
+    # WHO HE WORKED FOR IS A RECORD. Qualtrics: "Have you ever worked at
+    # Qualtrics or Press Ganey Forsta in the following capacities? (check all
+    # that apply)" ticked Employee, Intern, Vendor... for both companies and
+    # was sent (2026-11-22). The true row is "I have not worked for ...".
+    r"worked (?:at|for)|work(?:ed|ing)? (?:at|for) (?:us|our)|employed|employees?|employer|capacit\w*|"
+    r"interns?|internship|former|previously|relatives?|related to)\b"
 )
 _LEVEL_ROW = re.compile(
     r"\b(native|mother tongue|bilingual|fluent|advanced|intermediate|basic|beginner|elementary|"
