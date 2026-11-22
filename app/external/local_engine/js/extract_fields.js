@@ -2166,7 +2166,11 @@
                   const requiredToken = /(^|[\s_-])(required|mandatory)([\s_-]|$)/i;
                   const optionalToken = /(^|[\s_-])(optional|not[-_]?required|non[-_]?mandatory)([\s_-]|$)/i;
                   const classMarked = element => {
-                    const tokens = String(element?.className || '');
+                    // Angular's state classes are not markers: every input of
+                    // Jobvite carries "ng-valid-required", and INNIO's optional
+                    // Middle Name stopped the job as a required identity field.
+                    const tokens = String(element?.className || '').split(/\s+/)
+                      .filter(token => !/^ng-/.test(token)).join(' ');
                     return Boolean(tokens)
                       && requiredToken.test(tokens)
                       && !optionalToken.test(tokens);
