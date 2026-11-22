@@ -344,7 +344,14 @@
                 for (let depth = 0; node && depth < 18; depth += 1, node = node.parentElement) {
                   if (!inSurface(node) || node.matches?.('body,html')) break;
                   const count = node.querySelectorAll?.(controlSelector)?.length || 0;
-                  if (count > 120) break;
+                  // ...unless the wider box is still ONE application: medmix
+                  // (Cornerstone) parsed the CV into 130 skill rows; capped at
+                  // 120, the root stayed on work history and the empty First
+                  // Name / Last Name / Email above it held Next (2026-11-22).
+                  if (count > 600) break;
+                  if (count > 120 && !(node.querySelector?.('input[type="file"]')
+                      && node.querySelector?.('input[type="email"]')
+                      && !node.querySelector?.('input[type="password"]'))) continue;
                   const score = scoreRoot(node);
                   if (score > applicationScore) {
                     applicationRoot = node;
