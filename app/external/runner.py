@@ -428,6 +428,9 @@ class ExternalRunner:
             # cards) is waited out and the jobs page reloaded, instead of the
             # rotation spinning through every role every 5 seconds.
             if page_no==1 and not self._cards_on_page(scanner):
+                waiter=getattr(scanner,"await_session",None)
+                if callable(waiter) and waiter("boş ilk sayfa"):
+                    continue
                 print("[ARAMA] ilk sayfada ilan kartı yok; sayfa yenilenip bir kez daha bakılıyor.")
                 self._wait(scanner,10); scanner.reset_to_first_results_page(); scanner.page.wait_for_timeout(3000)
                 if self._cards_on_page(scanner):
