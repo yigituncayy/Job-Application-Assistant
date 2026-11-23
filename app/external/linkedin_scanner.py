@@ -352,6 +352,11 @@ class ExternalLinkedInScanner:
         "start", "currentjobid", "origin", "refresh", "trk", "trackingid", "refid",
         "lipi", "position", "pagenum", "ebp", "sessionid", "originalsubdomain",
         "spellcorrectionenabled", "discover", "discoveryorigin", "savedsearchid",
+        # LinkedIn's own bookkeeping, never a filter: a lost session lands on
+        # /jobs/search/?sessionRedirect=<the search>&original_referer= and the
+        # drift guard ADOPTED it as the locked search, nesting it deeper on
+        # every page until every role read empty (2026-11-23).
+        "searchresultsorigin", "original_referer", "sessionredirect",
     }
 
     @classmethod
@@ -578,7 +583,10 @@ class ExternalLinkedInScanner:
     def _guard_filters(self, where: str) -> None:
         """Put the tab back on the locked search when LinkedIn changed it."""
         lock = getattr(self, "locked_search", None)
-        if not lock or not self.is_search_url(self.page.url):
+        if not lock:
+            return
+        self.await_session(where)
+        if not self.is_search_url(self.page.url):
             return
         current = self.filter_state(self.page.url)
         if current == lock["filters"]:
@@ -592,11 +600,15 @@ class ExternalLinkedInScanner:
         obs.event("linkedin.filter_drift", level="WARNING", where=where, diff=diff,
                   url=str(self.page.url)[:400], repairs=self._filter_drift_repairs)
         print(f"[FİLTRE] LinkedIn filtreleri değişmiş ({where}): {diff}; kilitli aramaya dönülüyor.")
-        target = self.locked_url(self._start_of(self.page.url))
+        # The page the run is on is the template's: a redirect rewrites
+        # start=0, and the run went back to page 1 mid-search.
+        target = self.locked_url(self._start_of(self.search_template_url) or self._start_of(self.page.url))
         self.page.goto(target, wait_until="domcontentloaded", timeout=45_000)
         self.page.wait_for_timeout(900)
         self.search_template_url = self.without_current_job(target)
         self.list_scroll_top = 0
+        if self.await_session(where):
+            return
         after = self.filter_state(self.page.url)
         if after != locked:
             # LinkedIn rewrote the locked URL itself (a renamed filter value):
@@ -735,6 +747,72 @@ class ExternalLinkedInScanner:
         except Exception as _obs_exc:  # noqa: BLE001 - analysis must never block scanning
             obs.swallowed(_obs_exc, "_capture_job_text")
 
+    # A DROPPED SESSION IS NOT THE END OF THE SEARCH (2026-11-23). LinkedIn
+    # signs the tab out mid-run: the next goto lands on linkedin.com/ or on
+    # /jobs/search/?sessionRedirect=..., the page has no cards, and every role
+    # was called "searched to the end" in ~40 s. The run waits for the
+    # session instead; it never signs in itself (the operator does).
+    _SESSION_LOST_RX = re.compile(
+        r"[?&]session_?redirect=|/(?:authwall|uas/login|login|signup)(?:[/?#]|$)", re.I)
+
+    def _session_cookie(self) -> bool:
+        try:
+            return any(c.get("name") == "li_at" and c.get("value")
+                       for c in self.context.cookies("https://www.linkedin.com"))
+        except Exception as _obs_exc:  # noqa: BLE001 - unknown is not "lost"
+            obs.swallowed(_obs_exc, "session_cookie")
+            return True
+
+    def session_lost(self) -> bool:
+        url = str(self.page.url or "")
+        if "linkedin.com" not in url.casefold():
+            return False
+        return bool(self._SESSION_LOST_RX.search(url)) or not self._session_cookie()
+
+    def await_session(self, where: str) -> bool:
+        """Wait until LinkedIn is signed in again; True when it had dropped.
+
+        The tab goes back to the locked search at the page the run was on.
+        With the cookie present the search is reloaded at most every 2 min
+        (a stale redirect clears); without it nothing is navigated -- the
+        operator signs in on the open tab.
+        """
+        if not self.session_lost():
+            return False
+        start = self._start_of(self.search_template_url)
+        obs.event("linkedin.session_lost", level="WARNING", where=where,
+                  url=str(self.page.url)[:300], cookie=self._session_cookie())
+        print(f"[OTURUM] LinkedIn oturumu düştü ({where}): {str(self.page.url)[:120]}. "
+              "Arama bitmiş sayılmıyor; oturum dönene kadar bekleniyor "
+              "(gerekirse açık sekmede LinkedIn'e giriş yap).")
+        began = time.monotonic()
+        last_try = -1e9
+        last_note = began
+        while True:
+            now = time.monotonic()
+            if self._session_cookie() and now - last_try >= 120:
+                last_try = now
+                try:
+                    self.page.goto(self.locked_url(start) if getattr(self, "locked_search", None)
+                                   else self.search_template_url,
+                                   wait_until="domcontentloaded", timeout=45_000)
+                    self.page.wait_for_timeout(2_500)
+                except Exception as _obs_exc:  # noqa: BLE001 - checked below
+                    obs.swallowed(_obs_exc, "await_session.goto")
+                if not self.session_lost() and self.is_search_url(self.page.url):
+                    waited = int(time.monotonic() - began)
+                    obs.event("linkedin.session_back", where=where, waited_s=waited)
+                    print(f"[OTURUM] LinkedIn oturumu geri geldi ({waited} sn); arama sayfa "
+                          f"{start // max(1, self.results_page_size) + 1}'den sürüyor.")
+                    if getattr(self, "locked_search", None):
+                        self.search_template_url = self.without_current_job(self.locked_url(start))
+                    self.list_scroll_top = 0
+                    return True
+            if now - last_note >= 300:
+                last_note = now
+                print(f"[OTURUM] hâlâ LinkedIn oturumu bekleniyor ({int(now - began) // 60} dk).")
+            self.page.wait_for_timeout(15_000)
+
     def _stop_on_security_page(self) -> None:
         value = str(self.page.url or "").casefold()
         if any(token in value for token in ("/checkpoint/", "/challenge/", "/uas/login")):
@@ -849,18 +927,32 @@ class ExternalLinkedInScanner:
         if getattr(self,"locked_search",None):
             next_url=self.locked_url(current_start+max(1,self.results_page_size))
         print(f"Sonuç sayfası {current_page} tamamlandı; {next_page}. sayfaya geçiliyor...")
+        self.search_template_url=self.without_current_job(next_url)
         self._safe_linkedin_goto(next_url,wait_until="domcontentloaded",timeout=45_000)
         self.page.wait_for_timeout(900)
         self._guard_filters("sonraki sayfa")
         self.search_template_url=self.without_current_job(next_url)
         self.list_scroll_top=0
-        deadline=time.monotonic()+8
         cards=[]
-        while time.monotonic()<deadline:
-            cards=self._scan_visible_cards()
-            if cards: break
-            self.page.wait_for_timeout(250)
-        if not cards: return False
+        # AN EMPTY PAGE IS THE END ONLY WHEN IT IS READ TWICE SIGNED IN: a
+        # dropped session or a half-drawn page ended every search at page 2-3.
+        for attempt in range(2):
+            deadline=time.monotonic()+8
+            while time.monotonic()<deadline:
+                cards=self._scan_visible_cards()
+                if cards: break
+                self.page.wait_for_timeout(250)
+            if cards or attempt: break
+            if not self.await_session("boş sonraki sayfa"):
+                try:
+                    self.page.goto(next_url,wait_until="domcontentloaded",timeout=45_000)
+                    self.page.wait_for_timeout(2_000)
+                except Exception as _obs_exc:  # noqa: BLE001 - read below
+                    obs.swallowed(_obs_exc,"next_page.reload")
+                self.await_session("boş sonraki sayfa")
+        if not cards:
+            obs.event("linkedin.results_end",url=str(self.page.url)[:300],page=next_page)
+            return False
         new_ids={str(c.get("job_id") or "") for c in cards if str(c.get("job_id") or "")}
         return not (new_ids and new_ids.issubset(processed_ids))
 
@@ -988,7 +1080,15 @@ class ExternalLinkedInScanner:
             # Not _safe_linkedin_goto: it drops a goto that differs only in
             # currentJobId, which is exactly this one.
             target = self.url_for_job(job_id)
-            self.page.goto(target, wait_until="domcontentloaded", timeout=20_000)
+            try:
+                self.page.goto(target, wait_until="domcontentloaded", timeout=20_000)
+            except Exception:
+                # "interrupted by another navigation to linkedin.com/": a
+                # signed-out tab, not a broken advert.
+                self.page.wait_for_timeout(1_500)
+                if not self.await_session("ilan açılışı"):
+                    raise
+                self.page.goto(self.url_for_job(job_id), wait_until="domcontentloaded", timeout=20_000)
             self.page.wait_for_timeout(180)
             self._wait_detail_ready(job_id, 6.0)
             print(
@@ -2144,6 +2244,7 @@ class ExternalLinkedInScanner:
         first=urlunsplit((parts.scheme,parts.netloc,parts.path,urlencode(base,doseq=True),parts.fragment))
         if getattr(self,"locked_search",None):
             first=self.locked_url(0)
+        self.search_template_url=self.without_current_job(first)
         self._safe_linkedin_goto(first,wait_until="domcontentloaded",timeout=45_000)
         self.page.wait_for_timeout(900)
         self._guard_filters("ilk sayfaya dönüş")
