@@ -42,6 +42,9 @@ def main() -> int:
     if "--unattended-child" in sys.argv:
         # Mode 3's worker: started and restarted by unattended.supervise().
         run_dir = Path(sys.argv[sys.argv.index("--unattended-child") + 1])
+        from app.browser import enable_foreground_mode, foreground_mode
+        if foreground_mode():
+            enable_foreground_mode()  # mode 4: keep Windows awake in the child too
         return ExternalRunner(config, ROOT).run_unattended_child(run_dir)
     print(f"LinkedIn Apply Assistant v{version} — EXTERNAL APPLY")
     print("Easy Apply modülü bu proseste import edilmez.")

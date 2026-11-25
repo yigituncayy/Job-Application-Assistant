@@ -52,6 +52,11 @@ class ExternalRunner:
                 # often among them (TargetClosedError on the first goto).
                 page = self._live_page(session.context)
 
+                if source_mode == "unattended_fg":
+                    from app.browser import enable_foreground_mode
+                    enable_foreground_mode()
+                    print("[MOD 4] tarayıcı ön planda çalışacak; ekran ve uyku kapanmaz.")
+                    source_mode = "unattended"
                 if source_mode == "unattended":
                     return self._hand_off_unattended(page, db, bridge, session)
 
@@ -512,7 +517,7 @@ class ExternalRunner:
     def _cli_mode(self) -> str:
         """``--mode 1|2|3`` on the command line answers the menu."""
         value = str(dict(self.config.get("_cli") or {}).get("mode") or "").strip()
-        return {"1": "linkedin_scan", "2": "open_tabs", "3": "unattended"}.get(value, "")
+        return {"1": "linkedin_scan", "2": "open_tabs", "3": "unattended", "4": "unattended_fg"}.get(value, "")
 
     def _cli_search_url(self) -> str:
         """``--search-url`` opens that LinkedIn search and needs no ENTER."""
@@ -531,9 +536,12 @@ class ExternalRunner:
         print("[3] Gözetimsiz mod (sen yokken)")
         print("    LinkedIn taraması; hiçbir şey insan beklemez, takılan ilan atlanır,")
         print("    CAPTCHA'lar açık sekmede birikir, sonunda data\\unattended\\<tarih>\\report.md.")
+        print("[4] Gözetimsiz mod, ön planda")
+        print("    Mod 3 ile aynı, ama tarayıcı arka plana atılmaz: sekmeler önde açılır,")
+        print("    çalışılan sekme öne gelir, PC uyumaz. Uzun çalışmada donmaya karşı.")
         while True:
             try:
-                choice = input("\nSeçim [1/2/3]: ").strip()
+                choice = input("\nSeçim [1/2/3/4]: ").strip()
             except EOFError:
                 return "linkedin_scan"
             if choice in {"", "1"}:
@@ -542,6 +550,8 @@ class ExternalRunner:
                 return "open_tabs"
             if choice == "3":
                 return "unattended"
+            if choice == "4":
+                return "unattended_fg"
             print("Geçersiz seçim.")
 
     @staticmethod
