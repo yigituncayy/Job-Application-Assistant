@@ -896,6 +896,13 @@ def _classify_intent(
         return "EDUCATION_SCHOOL"
     if re.match(r"^\W*(?:hangi\s+)?b[oö]l[uü]m(?:den|[uü]n[uü]z|[uü]n)?\s*(?:ad[iı]\s*)?(?:mezun\w*)?\W*$", own):
         return "EDUCATION_DISCIPLINE"
+    # A LIST OF DEGREE LEVELS ANSWERS A LEVEL, whatever the label says. Jumbo
+    # Maritime's "Tell us about your educational background" offered "HBO /
+    # BA / BSc" and "WO / MA / MSc"; unclassified, a model picked the master's
+    # row for a B.Sc. holder (2026-10-14).
+    if options and re.search(r"(?i)\beducation\w*\b|\bdegree\b|\bqualification", own) and sum(
+            1 for o in options if re.search(r"(?i)\b(?:b\.?sc|bachelor|m\.?sc|master|hbo|wo|mbo|ph\.?d|doctor)\b", str(o))) >= 2:
+        return "HIGHEST_EDUCATION"
     if len(own) >= 24 and not label_is_chooser_furniture:
         if _is_read_acknowledgement(own):
             return "APPLICATION_PRIVACY_CONSENT"

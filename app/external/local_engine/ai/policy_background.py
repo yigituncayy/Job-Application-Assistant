@@ -116,6 +116,11 @@ def resolve(
             candidates=(explicit,) if explicit else ()
         if options and candidates:
             choice=_match_any(options,candidates)
+            # A row that NAMES the level among others: Dutch "HBO / BA / BSc"
+            # beside "WO / MA / MSc" (Jumbo Maritime got the master's row).
+            if not choice and "Bachelor" in candidates:
+                choice=next((o for o in options if re.search(r"\b(?:bsc|b sc|bachelor\w*|ba)\b", normalize_text(str(o)))
+                             and not re.search(r"\b(?:msc|m sc|master\w*|ma|phd)\b", normalize_text(str(o)))), None)
             if choice:
                 return {"status":"planned","intent":intent,"action":"select_option","value":choice,
                         "confidence":0.995,"grounding_keys":["education"],"short_reason":"highest documented education"}
