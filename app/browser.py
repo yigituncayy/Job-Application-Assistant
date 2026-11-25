@@ -156,8 +156,13 @@ def _never_raise_window() -> None:
 
         if getattr(Page.bring_to_front, "__eaa_quiet__", False):
             return
+        real = Page.bring_to_front
 
-        def _quiet(self: Any) -> None:  # noqa: ARG001
+        def _quiet(self: Any) -> None:
+            # Mode 4 owns the screen: the working tab really comes forward.
+            if foreground_mode():
+                _restore_window(self)
+                return real(self)
             return None
 
         _quiet.__eaa_quiet__ = True  # type: ignore[attr-defined]
@@ -165,6 +170,52 @@ def _never_raise_window() -> None:
     except Exception as _obs_exc:  # noqa: BLE001
         obs.swallowed(_obs_exc, "_never_raise_window")
 
+
+
+# MODE 4 = MODE 3 IN THE FOREGROUND (user, 2026-11-25). Long mode-3 runs
+# froze the browser: a covered/minimised window is still throttled by
+# Windows and Chromium despite the launch flags. In mode 4 the PC is given
+# to the run: tabs open in front, the working tab is raised, a minimised
+# window is restored, and Windows is kept from sleeping or blanking the
+# display. The env var carries the choice into the supervised child.
+FOREGROUND_ENV = "EAA_FOREGROUND"
+
+
+def foreground_mode() -> bool:
+    return os.environ.get(FOREGROUND_ENV) == "1"
+
+
+def enable_foreground_mode() -> None:
+    os.environ[FOREGROUND_ENV] = "1"
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            # ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x1 | 0x2)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "enable_foreground_mode")
+
+
+def _restore_window(page: Any) -> None:
+    """Un-minimise the browser window that holds ``page`` (mode 4)."""
+    session = None
+    try:
+        session = page.context.new_cdp_session(page)
+        info = session.send("Browser.getWindowForTarget")
+        if str(dict(info.get("bounds") or {}).get("windowState")) == "minimized":
+            session.send("Browser.setWindowBounds",
+                         {"windowId": info["windowId"], "bounds": {"windowState": "normal"}})
+            session.send("Browser.setWindowBounds",
+                         {"windowId": info["windowId"], "bounds": {"windowState": "maximized"}})
+    except Exception as _obs_exc:  # noqa: BLE001 - raising still works
+        obs.swallowed(_obs_exc, "_restore_window")
+    finally:
+        if session is not None:
+            try:
+                session.detach()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "_restore_window.detach")
 
 
 def page_answers(page: Any, timeout_ms: int = 1500) -> bool:
@@ -191,7 +242,10 @@ def background_page(context: BrowserContext) -> Any:
     Playwright's new_page() is CDP Target.createTarget without "background":
     Chrome activates the new tab and Windows raises the whole window over the
     user's game. The same call with background=true opens it behind.
+    Mode 4 wants the tab in front: a plain new_page().
     """
+    if foreground_mode():
+        return context.new_page()
     try:
         anchor = context.pages[0] if context.pages else None
         if anchor is not None:
