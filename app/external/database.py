@@ -290,6 +290,68 @@ class ExternalDatabase:
     def _receipt_tokens(cls, text: str) -> set[str]:
         return {t for t in re.findall(r"[a-z0-9]{3,}", str(text or "").casefold()) if t not in cls._RECEIPT_STOP}
 
+    # Hosts that send for many employers: their labels never name one.
+    _MAIL_VENDOR_LABELS = frozenset(
+        "workday myworkday myworkdayjobs lever greenhouse smartrecruiters jobvite icims taleo successfactors "
+        "sapsf oraclecloud teamtailor personio recruitee workable jobylon join bamboohr ashbyhq breezy "
+        "applytojob employmenthero jobteaser softgarden rexx dvinci eightfold phenom avature cornerstone csod "
+        "talent careers career jobs job mail email msg hire notification notifications noreply reply "
+        "workflow sender recruiting recruitment apply com net org www".split())
+    _ROLE_IN_MAIL_RX = re.compile(
+        r"(?:\b(?:role|position|poste|ruolo|posizione|stelle|puesto|vacancy)\s+(?:of|de|di|als|as|for)\s+"
+        r"|\b(?:appl(?:y|ying|ied|ication)|interest)\s+(?:for|to|in)\s+(?:(?:the|our)\s+)?)"
+        # "(Configuration/Test)" is part of the role; "(ID: 123)" / "(530476)" is not.
+        r"(?:the\s+|our\s+|an?\s+)?([^.!;\n\[\]]{3,90}?)"
+        r"(?=\s*\((?:id\b|ref|req|job|\d)|\s+(?:with|at|in|and|bei|chez|presso|position|role|job|opening|vacancy)\b"
+        r"|\s+-\s+\d|,\s+(?:yigit|we|you|and|our)\b|[.!;\n]|$)",
+        re.I,
+    )
+
+    @classmethod
+    def _sender_tokens(cls, address: str, names: str) -> set[str]:
+        domain = str(address or "").rpartition("@")[2].casefold()
+        labels = {p for p in re.split(r"[.\-]", domain) if p and p not in cls._MAIL_VENDOR_LABELS}
+        return (cls._receipt_tokens(" ".join(labels)) | cls._receipt_tokens(names)) - cls._MAIL_VENDOR_LABELS
+
+    # "If you are still working on the application..." is sent when one starts.
+    _NOT_A_RECEIPT_RX = re.compile(
+        r"still working on (?:the|your) application|if you have completed the application"
+        r"|si todav[ií]a est[aá]s trabajando|si has completado la solicitud"
+        r"|si vous n.avez pas encore termin|se non hai ancora completato", re.I)
+
+    @classmethod
+    def _roles_in_mail(cls, text: str, key: str = "") -> list[set[str]]:
+        """The roles a receipt names; [] when it names none ("a position at NKT").
+        "interest in joining Eurovision Services" names the employer, not a role."""
+        out = []
+        for m in cls._ROLE_IN_MAIL_RX.finditer(str(text or "")):
+            toks = cls._receipt_tokens(m.group(1)) - {"position", "role", "job", "joining", "working"}
+            if toks and not (key and any(t.startswith(key) for t in toks)):
+                out.append(toks)
+        return out
+
+    @classmethod
+    def _role_in_mail(cls, text: str) -> str:
+        roles = cls._roles_in_mail(text)
+        return " ".join(sorted(roles[0])) if roles else ""
+
+    @staticmethod
+    def _same_role(title: set[str], role: set[str]) -> bool:
+        if not title or not role:
+            return False
+        generic = {"engineer", "specialist", "technician", "analyst", "administrator", "manager",
+                   "developer", "consultant", "support", "senior", "junior", "lead", "expert", "officer"}
+        both = title & role
+        shared = len(both)
+        # One shared word ("engineer") is not the same role when both name more,
+        # and the mail's role must be mostly this one: Parsons' "Structure
+        # Engineer (Infrastructure / Wet Utilities)" is not "MEP Engineer (Wet
+        # Utilities)"; GE's "Systems Engineer" is not "SaaS Platform Engineer".
+        floor = 2 if min(len(title), len(role)) >= 2 else 1
+        return (bool(both - generic)
+                and shared >= max(floor, -(-min(len(title), len(role)) * 3 // 5))
+                and shared * 4 >= len(role) * 3)
+
     def _company_key(self, company: str) -> str:
         toks = [t for t in re.findall(r"[a-z0-9]{3,}", str(company or "").casefold()) if t not in self._RECEIPT_STOP]
         return toks[0] if toks else ""
@@ -315,25 +377,47 @@ class ExternalDatabase:
             # 12 h back; the role/rival checks below keep it this job's.
             lo = (at - timedelta(hours=12)).isoformat(timespec="seconds")
             hi = (at + timedelta(hours=3)).isoformat(timespec="seconds")
+            # A job that never reached its form has no receipt: a form skipped
+            # for its language (GOT BAG, Sectra, Thales) was "settled" by
+            # another employer's mail (2026-11-25).
+            if re.search(r"form dili|yerel al[iı]m|language", str(row["last_error"] or ""), re.I):
+                return ""
             title = self._receipt_tokens(row["title"])
             con = sqlite3.connect(f"file:{self.MAIL_DB.as_posix()}?mode=ro", uri=True, timeout=2)
             try:
                 mails = con.execute(
-                    "SELECT subject, from_email, COALESCE(company,''), COALESCE(role,''), COALESCE(snippet,'') "
-                    "FROM messages WHERE category='RECEIVED' AND sent_at>=? AND sent_at<=?",
+                    "SELECT subject, from_email, COALESCE(company,''), COALESCE(role,''), COALESCE(snippet,''), "
+                    "COALESCE(from_name,'') FROM messages WHERE category='RECEIVED' AND sent_at>=? AND sent_at<=?",
                     (lo, hi),
                 ).fetchall()
             finally:
                 con.close()
             rivals = None
-            for subject, sender, mcompany, role, snippet in mails:
-                if key not in self._receipt_tokens(f"{subject} {sender} {mcompany}"):
+            for subject, sender, mcompany, role, snippet, from_name in mails:
+                # THE SENDER NAMES THE EMPLOYER, NOT THE SUBJECT: "We've GOT
+                # your application" settled GOT BAG with DayOne's receipt, and
+                # an employer named Workday took every Workday tenant's mail.
+                if self._NOT_A_RECEIPT_RX.search(f"{subject} {snippet}"):
                     continue
-                text = self._receipt_tokens(f"{subject} {role} {snippet}")
-                if title and len(title & text) >= min(len(title), max(2, -(-len(title) * 3 // 5))):
-                    return str(subject or "receipt")
-                if self._receipt_tokens(role) - title:
-                    continue  # names another role
+                # "eurovisionservices.teamtailor-mail.com" names Eurovision Services.
+                in_sender = any(t == key or (len(key) >= 5 and t.startswith(key))
+                                for t in self._sender_tokens(sender, f"{mcompany} {from_name}"))
+                if not in_sender and key not in self._receipt_tokens(subject):
+                    continue
+                named = ([{t for t in self._receipt_tokens(role) if not t.startswith(key)}]
+                         if str(role or "").strip()
+                         else self._roles_in_mail(f"{subject}. {snippet}", key))
+                if named:
+                    # The mail names its role: it must be THIS role, both ways
+                    # (Emirates "Aircraft Technician - Line Maintenance" is not
+                    # "Maintenance Technician"; AWS's Italian "IT Support
+                    # Engineer" receipt is not a Calgary network technician).
+                    if any(self._same_role(title, r) for r in named):
+                        self.last_receipt = (subject, sender, snippet[:200])
+                        return str(subject or "receipt")
+                    continue
+                if not in_sender:
+                    continue
                 if rivals is None:
                     rivals = [
                         r for r in self.conn.execute(
@@ -343,6 +427,7 @@ class ExternalDatabase:
                         if self._company_key(r[0]) == key
                     ]
                 if not rivals:
+                    self.last_receipt = (subject, sender, snippet[:200])
                     return str(subject or "receipt")
         except Exception as _obs_exc:  # noqa: BLE001 - never block the run
             obs.swallowed(_obs_exc, "mail_receipt")
