@@ -95,6 +95,11 @@ def _upload_instruction_answer(field: DetectedField) -> str:
         return ""
     if "?" in label:
         return ""
+    # "conditions ... ATTACHED TO your current authorization" (Dentons) asks
+    # for the right to work, not for a file: "Please see the attached
+    # documents" went out for documents he does not have (2026-11-24).
+    if re.search(r"(?i)\battached to\b|\bright to work\b|\bwork permit\b|\bauthori[sz]ation\b|\bvisa\b", label):
+        return ""
     german = re.search(r"(?i)\b(bitte|unter|hochladen|unterlagen|zeugnis)\b", label)
     return "Siehe beigefügte Unterlagen." if german else "Please see the attached documents."
 
