@@ -1319,6 +1319,18 @@ class FieldExtractionMixin(FormEngineConstants):
             occurrence = semantic_occurrences.get(occurrence_key, 0)
             semantic_occurrences[occurrence_key] = occurrence + 1
             fingerprint = stable_hash(identity, label, kind_key, str(occurrence))
+            # A CHOICE'S VALUE IS ITS OPTION, NOT THE QUESTION. Workable names
+            # each radio by "<question> <option>" (aria-labelledby); the value
+            # read "Do you have a valid working permit for Italy? NO" and the
+            # legal gate took the question's own words as a claim (Sécheron).
+            _opts = [str(item) for item in row.get("options", []) if str(item).strip()]
+            _val = normalize_text(str(row.get("value", "")))
+            _lab = normalize_text(label)
+            if _opts and _lab and kind_key in {"radio", "select", "combobox"} and _val.startswith(_lab):
+                _rest = _val[len(_lab):].strip()
+                _hit = next((o for o in _opts if normalize_text(o) == _rest), "")
+                if _hit:
+                    row = {**row, "value": _hit}
             result.append(
                 DetectedField(
                     key=str(row.get("key", "")),
