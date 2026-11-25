@@ -593,6 +593,26 @@ class WriteRecoveryMixin(FormEngineConstants):
                         for v in [state.get("value"), *list(state.get("selectedValues") or [])]
                     ):
                         return
+                    # A WORKDAY LISTBOX SHOWS ITS ANSWER ON THE BUTTON. Moneris'
+                    # "country where you were born" is keyed to a hidden input
+                    # holding a GUID; the button beside it said "Türkiye" and
+                    # the field was retried until the job stopped (2026-11-25).
+                    try:
+                        shown_button = str(self._scope.locator(
+                            f'[data-eaa-field="{target_field.key}"]'
+                        ).first.evaluate(
+                            "n => { const f = n.closest('[data-automation-id^=\"formField\"]');"
+                            " const b = f && f.querySelector('button[aria-haspopup=\"listbox\"]');"
+                            " return b ? b.innerText : ''; }"
+                        ) or "").strip()
+                    except Exception as _obs_exc:  # noqa: BLE001
+                        obs.swallowed(_obs_exc, "_fill_field_with_recovery.listbox_button")
+                        shown_button = ""
+                    if shown_button and (
+                        normalize_text(shown_button) == normalize_text(str(answer))
+                        or (is_turkiye_option(str(answer)) and is_turkiye_option(shown_button))
+                    ):
+                        return
                     code = str(answer).strip()
                     if re.fullmatch(r"[A-Z]{3}", code) and any(
                         re.search(rf"(?<![A-Za-z]){code}(?![A-Za-z])", str(v or ""))

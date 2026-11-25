@@ -58,6 +58,13 @@ class FieldStateMixin(FormEngineConstants):
             return True
         if not current or not expected:
             return False
+        # A ROW THE TENANT SUFFIXES WITH ITS COUNTRY IS THE SAME ROW. Moneris
+        # (Workday, Canada) shows "White" as "White (Canada)"; the guard called
+        # it damage and re-answered it in a loop (2026-11-25).
+        if field.kind in {"combobox", "select", "radio", "multiselect", "multi_select"}:
+            bare = re.sub(r"\s*\([^()]{2,40}\)\s*$", "", current).strip()
+            if bare and bare != current and normalize_text(bare) == normalize_text(expected):
+                return True
 
         # A MONTH RECORD IS THE WHOLE MONTH. The profile holds "May 2026"; the
         # engine writes 01/05/2026 and SuccessFactors' CV parser had typed
@@ -1096,7 +1103,7 @@ class FieldStateMixin(FormEngineConstants):
             #
             # Greenhouse marks Email required the moment the form is touched
             # and clears that flag only on its own next validation pass. The
-            # box then held candidate@example.com, React's own state held it
+            # box then held the applicant's address, React's own state held it
             # too, checkValidity() was true -- and the run still declared the
             # field unrecoverable, spent three AI rounds on it and stopped for
             # manual intervention, twice.

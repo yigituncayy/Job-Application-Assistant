@@ -21,6 +21,11 @@ _PROMPT_SYNONYMS: dict[str, tuple[str, ...]] = {
     "male": ("Man",),
     "female": ("Woman",),
     "no": ("None", "Not applicable"),
+    # Moneris (Workday, Canada) lists "Yes (Canada)" / "No (Canada)" / "Prefer
+    # not to answer (Canada)"; the profile's sentence searched fuzzily and
+    # chipped "Prefer not to answer" (2026-11-25).
+    "no, i do not have a disability": ("No", "I do not have a disability", "No Disability",
+                                       "I don't have a disability"),
     # Medline's "Citizenship Status" prompt lists "Türkiye" only; the search
     # for "Turkey" came back empty and the job looped (2026-11-21).
     "turkey": ("Türkiye", "Turkiye", "Turkish", "Türkei"),
