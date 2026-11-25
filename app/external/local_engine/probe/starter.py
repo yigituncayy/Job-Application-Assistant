@@ -173,6 +173,11 @@ def refuse_reason(text: str, href: str = "") -> str:
         return "site_furniture"
     if is_completed_state(text):
         return "already_done"
+    # "APPLICATIONS" NAMES A LIST OR A THING, NOT THE WAY INTO ONE. K2's
+    # SuccessFactors skill chip "Oracle (Applications) Informative entry" and
+    # its read-only "View Applications" were pressed as Apply (2026-11-25).
+    if re.search(r"(?i)\bapplications\b|\binformative entry\b", text) and not is_apply_entry(text):
+        return "not_an_entry"
     # AN APPLY THAT GOES THROUGH THE SITE'S LOGIN AND COMES BACK IS THE WAY
     # IN. ELMO's only "Apply" is /login/?redirectURL=<the form>; vetoed, the
     # nav link "Application Disclosure" was pressed three times instead.

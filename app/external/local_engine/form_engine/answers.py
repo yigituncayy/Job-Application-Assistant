@@ -247,6 +247,14 @@ class AnswerSelectionMixin(FormEngineConstants):
             shown = normalize_text(str(field.value or ""))
             if wanted and shown and wanted.split(",")[0].strip() not in shown:
                 return True
+        # A POSTAL CODE WITHOUT A DIGIT IS A CITY. Atlas Copco's stored
+        # SuccessFactors profile held "Istanbul" in "ZIP / City Code"; read as
+        # answered, it would have gone out instead of 34000 (2026-11-25).
+        if field.kind in {"text", ""} and self._semantic_profile_kind(field) == "postal_code":
+            wanted = str(self._deterministic_profile_answer(field) or "")
+            shown = str(field.value or "").strip()
+            if shown and re.search(r"\d", wanted) and not re.search(r"\d", shown):
+                return True
         # AN IDENTITY FACT IN A QUESTION'S BOX IS NOT ITS ANSWER. EOS (Greenhouse):
         # "Do you require any reasonable adjustments ...? If so, please state
         # below." held "Istanbul" -- the City autocomplete's text landed in it

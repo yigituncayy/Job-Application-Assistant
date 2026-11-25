@@ -3185,6 +3185,18 @@
                       || /^(q|query|keywords?|locationsearch|location|search|s)$/i.test(node.name || '')
                       || /^\s*search\b|\bsearch by\b|^\s*suche\b|^\s*rechercher\b|^\s*buscar\b/i.test(
                         `${node.getAttribute('aria-label') || ''} ${node.placeholder || ''}`.trim()))) continue;
+                // SuccessFactors' UI5 "Search Skills Input" (placeholder
+                // "Search", optional) adds chips to a skill list the CV already
+                // filled (95 rows); answering it vanished the box and Atlas
+                // Copco / K2 stopped on it (2026-11-25).
+                {
+                  const host = node.getRootNode && node.getRootNode().host;
+                  if (host && /^UI5-/i.test(host.tagName || '')
+                      && !node.required && norm(node.getAttribute('aria-required')) !== 'true'
+                      && norm(host.getAttribute && host.getAttribute('required')) !== 'true'
+                      && /^\s*search\b/i.test(node.getAttribute('aria-label') || '')
+                      && /^\s*search\b/i.test(node.placeholder || host.getAttribute('placeholder') || '')) continue;
+                }
 
                 // V98 ARIA-READONLY PRESENTATION SURROGATE.
                 //

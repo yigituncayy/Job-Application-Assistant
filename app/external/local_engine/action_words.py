@@ -203,6 +203,10 @@ APPLY_ENTRY_WORDS: tuple[str, ...] = (
     "apply here", "apply online", "start application", "start your application",
     "begin application", "begin your application", "apply manually",
     "apply as guest", "continue application", "continue as guest",
+    # A saved draft resumes here; SuccessFactors' "My Applications" offers
+    # "Continue Applying" beside a read-only "View Applications" whose Next is
+    # disabled (K2/Kuok stood still on it, 2026-11-25).
+    "continue applying", "resume application", "continue your application",
     "i'm interested", "i am interested", "im interested", "interested",
     "join us", "submit your cv", "submit your resume",
     "send your cv", "send your resume", "send cv",
