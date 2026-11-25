@@ -951,9 +951,19 @@ class ChoiceWriterMixin(FormEngineConstants):
                         obs.swallowed(_obs_exc, "_fill_combobox.prompt_job_country")
                         country = ""
                     if country and normalize_text(country) not in {"turkey", "turkiye"}:
-                        for spelled in (f"Non-citizen ({country.title()})", f"Non-Citizen ({country.title()})"):
+                        # Centrica's tenant splits it: "Non Citizen EU (Denmark)"
+                        # / "Non Citizen Non-EU (Denmark)" (2026-11-25). The EU
+                        # row would claim EU citizenship: never taken.
+                        c = country.title()
+                        for spelled in (f"Non Citizen Non-EU ({c})", f"Non-citizen Non-EU ({c})",
+                                        f"Non-EU Citizen ({c})", f"Non-citizen ({c})", f"Non-Citizen ({c})",
+                                        f"Non Citizen ({c})"):
                             chip = workday_widgets.search_prompt_for(self.page, f'[id="{prompt}"]', spelled)
-                            if chip and re.search(r"(?i)\bnon[- ]?citizen\b", chip) \
+                            if chip and re.search(r"(?i)\bnon[- ]?citizen\s+eu\b|\beu\s+citizen\b", chip) \
+                                    and not re.search(r"(?i)\bnon[- ]?eu\b", chip):
+                                self._drop_other_prompt_chips(prompt, [spelled])
+                                continue
+                            if chip and re.search(r"(?i)\bnon[- ]?citizen\b|\bnon[- ]?eu\b", chip) \
                                     and normalize_text(country) in normalize_text(chip):
                                 print(f"      [WORKDAY-PROMPT] {field.label}: Türkiye yok; '{chip}'")
                                 self._SUBSTITUTED_ROWS[(normalize_text(field.label), normalize_text(str(answer)))] = chip
