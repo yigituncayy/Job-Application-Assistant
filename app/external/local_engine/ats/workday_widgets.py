@@ -59,7 +59,7 @@ _ROWS_JS = """(scope) => {
     // answers already given, not rows of the list that is open.
     if (!vis(el) || el.closest('nav,header,footer,[data-automation-id="selectedItemList"]')) return;
     const t = clean(el.innerText);
-    if (t && t.length <= 60) out.push(t);
+    if (t && t.length <= 200) out.push(t);
   });
   return [...new Set(out)];
 }"""
@@ -123,11 +123,21 @@ def _wait_for_rows(page: Page, wanted: str) -> bool:
     target = _norm(wanted)
     while deadline > 0:
         rows = _rows(page)
-        if any(_norm(row).split(":")[-1].strip() == target for row in rows):
+        if any(_tail(row) == target for row in rows):
             return True
         page.wait_for_timeout(step)
         deadline -= step
     return False
+
+
+def _tail(value: str) -> str:
+    """A row's own words: 'Job Board: LinkedIn' -> 'linkedin'.
+
+    Only a colon OUTSIDE brackets is a path separator. Visa's degree row
+    'Bachelor's or Equivalent First-Degree (ISCED 6: BA, BSc, ...)' was cut
+    to 'ba, bsc, ...' and no row could be clicked (2026-11-25).
+    """
+    return re.sub(r"^(?:[^():]*:\s*)+", "", _norm(value)).strip()
 
 
 def _norm(value: str) -> str:
@@ -150,7 +160,7 @@ def _click_row(page: Page, wanted: str, scope: str = "") -> bool:
             rows = page.locator(f"{scope} {selector}" if scope else selector)
             matches = rows.evaluate_all(r"""(nodes,wanted)=>nodes.flatMap((el,i)=>{
               const r=el.getBoundingClientRect(),s=getComputedStyle(el);
-              const text=(el.innerText||'').replace(/\s+/g,' ').trim().toLowerCase().split(':').pop().trim();
+              const text=(el.innerText||'').replace(/\s+/g,' ').trim().toLowerCase().replace(/^(?:[^():]*:\s*)+/,'').trim();
               if(!(r.width>2&&r.height>2&&s.visibility!=='hidden'&&text===wanted)) return [];
               if(el.closest('[data-automation-id="selectedItemList"]')) return [];
               const hit=document.elementFromPoint(r.x+r.width/2, r.y+r.height/2);
@@ -273,7 +283,7 @@ def select_listbox_button(page: Page, selector: str, wanted, *, containing=(), c
     scrolls = 0
     words = [_norm(word) for word in _choices(containing)]
     while deadline > 0 and not row:
-        shown_rows = [_norm(item).split(":")[-1].strip() for item in _rows(page, scope)]
+        shown_rows = [_tail(item) for item in _rows(page, scope)]
         shown = set(shown_rows)
         row = next((choice for choice in choices if _norm(choice) in shown), "")
         if not row and words:
@@ -361,7 +371,7 @@ def select_dial_code(page: Page, selector: str, dial: str, names) -> str:
             if code in chip():
                 return chip()
             rows = [row for row in _rows(page) if code in row]
-            if rows and _click_row(page, rows[0].split(":")[-1].strip()):
+            if rows and _click_row(page, _tail(rows[0])):
                 page.wait_for_timeout(300)
                 if code in chip():
                     return chip()
@@ -433,7 +443,7 @@ def search_prompt_for(page: Page, selector: str, term: str) -> str:
     while deadline > 0:
         if wanted in _norm(chip()):
             return chip()
-        rows = [_norm(row).split(":")[-1].strip() for row in _rows(page)]
+        rows = [_tail(row) for row in _rows(page)]
         exact = [row for row in rows if row == wanted]
         containing = [row for row in rows if wanted in row]
         pick = exact[0] if exact else _best_containing(list(dict.fromkeys(containing)))
