@@ -602,6 +602,13 @@ class SubmissionSuccessDetector:
         if any(token in nurl for token in cls.URL_TOKENS):
             score += 65
             reasons.append("confirmation_url")
+        # THE ATS NAMED THE APPLICATION IT CREATED. Teamtailor sends the
+        # applicant on to /jobs/<id>/surveys?job_application_id=<uuid> once the
+        # application exists; the optional survey page has no thank-you text
+        # and Eurovision Services was left UNCONFIRMED (2026-11-25).
+        if submitted and re.search(r"[?&]job_application_id=[0-9a-f-]{16,}", nurl):
+            score += 90
+            reasons.append("ats_application_created_url")
 
         confirmation = ""
         m = cls.CONFIRMATION_RE.search(text or "")
