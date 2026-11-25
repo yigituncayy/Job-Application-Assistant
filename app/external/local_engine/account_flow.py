@@ -1309,6 +1309,10 @@ class AccountFlowManager:
                     // A bare "I Agree" names its consent in its own id (Workday
                     // createAccountCheckbox, Accenture): the account consent.
                     if(want===null&&required&&/create.?account|accept.?terms|terms.?(and|&).?conditions|privacy/i.test(`${box.id||''} ${box.name||''} ${box.getAttribute?.('data-automation-id')||''}`)) want=true;
+                    // Workday's createAccountCheckbox gates the Create Account
+                    // button whatever it says: "Yes, I would like to create an
+                    // account" (Centrica, Vantage) has no agree/confirm word.
+                    if(want===null&&/^createAccountCheckbox$/i.test(box.getAttribute?.('data-automation-id')||'')) want=true;
                     if(want===null||stateOf(box)===want) continue;
                     const before=stateOf(box);
                     try{box.click();}catch(_){}
