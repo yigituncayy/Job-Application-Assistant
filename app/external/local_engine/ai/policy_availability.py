@@ -69,9 +69,23 @@ def resolve(
                 "value": value, "confidence": 0.99,
                 "grounding_keys": [], "short_reason": "a signature is dated today (one part)",
             }
+        # The US form (CC-305) is dated MM/DD/YYYY: Sentar's ClearCompany
+        # refused "2026-11-24" ("Signature date is required in MM/DD/YYYY
+        # format") and a page agent then typed 05/16/2024 (2026-11-24).
+        value = today.isoformat()
+        hint = str(question or "").casefold()
+        try:
+            from app.country_pay import country_of as _country_of
+            where = _country_of(str((job or {}).get("location") or "")) if isinstance(job, dict) else ""
+        except Exception:  # noqa: BLE001
+            where = ""
+        if _re.search(r"mm\s*/\s*dd\s*/\s*yyyy", hint) or where in {"united states", "usa", "us", "canada"}:
+            value = f"{today.month:02d}/{today.day:02d}/{today.year}"
+        elif _re.search(r"dd\s*[/.]\s*mm\s*[/.]\s*yyyy", hint):
+            value = f"{today.day:02d}/{today.month:02d}/{today.year}"
         return {
             "status": "planned", "intent": intent, "action": "fill_text",
-            "value": today.isoformat(), "confidence": 0.99,
+            "value": value, "confidence": 0.99,
             "grounding_keys": [], "short_reason": "a signature is dated today",
         }
 

@@ -500,6 +500,9 @@ def _classify_intent(
         "date", "date signed", "signature date", "date of signature", "tarih", "datum", "fecha",
     } and str(kind or "").casefold() in {"", "text", "textarea", "date"} and _contains_any(text, (
         "signature", "sign below", "by signing", "certify", "candidate name",
+        # HRMDirect's VEVRAA form: "Signed:" then "Date :"; the date was a
+        # made-up 2026-05-20 (Sentar, 2026-11-25).
+        "signed", "self identify", "self-identify", "self identification", "invitation to self",
     )):
         if _contains_any(text, ("candidate name", "full name", "print name")) and str(kind or "").casefold() != "date":
             return "SIGNATURE_BLOCK"

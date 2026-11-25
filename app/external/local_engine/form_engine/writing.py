@@ -1033,6 +1033,26 @@ class FieldWriterMixin(FormEngineConstants):
 
     def _fill_textual(self, target: Locator, field: DetectedField, answer: str) -> None:
         value = answer
+        # AN ISO DATE GOES IN THE SHAPE THE BOX NAMES. ClearCompany's CC-305
+        # signature box says it in a tooltip ("Signature date is required in
+        # MM/DD/YYYY format"); "2026-11-24" was refused and a page agent then
+        # typed a wrong day (Sentar, 2026-11-24).
+        iso = re.fullmatch(r"\s*(\d{4})-(\d{2})-(\d{2})\s*", str(answer or ""))
+        if iso and field.kind in {"text", ""}:
+            try:
+                named = str(target.evaluate(
+                    "n => [n.getAttribute('tooltiptext'), n.getAttribute('title'), n.getAttribute('placeholder'),"
+                    " n.getAttribute('data-format'), n.getAttribute('aria-label')].filter(Boolean).join(' ')"
+                ) or "")
+            except Exception:  # noqa: BLE001
+                named = ""
+            named = f"{named} {field.label or ''} {field.error or ''}".casefold()
+            y, m, d = iso.groups()
+            if re.search(r"mm\s*/\s*dd\s*/\s*yyyy", named):
+                value = answer = f"{m}/{d}/{y}"
+            elif re.search(r"dd\s*[/.]\s*mm\s*[/.]\s*yyyy", named):
+                sep = "." if re.search(r"dd\s*\.\s*mm", named) else "/"
+                value = answer = f"{d}{sep}{m}{sep}{y}"
         # A CKEDITOR TEXTAREA IS HIDDEN; THE EDITOR OWNS THE TEXT. ELMO's
         # "What motivated you" box: fill() on the display:none textarea did
         # nothing and the required question blocked Next. setData + the
