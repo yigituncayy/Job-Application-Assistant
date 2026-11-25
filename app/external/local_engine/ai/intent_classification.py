@@ -465,6 +465,11 @@ def _classify_intent(
     # applicant who has always lived in Türkiye.
     if re.search(r"\b(resided|reside|lived|living|live|residence|stayed)\b.{0,30}\boutside( of)?\b", own):
         return "RESIDED_OUTSIDE"
+    # IS THE JOB ABROAD? "...a role that is located in a different country
+    # than your current residence?" is answered by the job's location.
+    if re.search(r"\b(?:role|job|position|vacancy|opportunity)\b.{0,40}\b(?:in|from)\s+(?:a\s+)?(?:different|another)\s+country\s+"
+                 r"(?:than|from|to)\s+(?:your|where you)", own):
+        return "JOB_IN_OTHER_COUNTRY"
     # A RESIDENCE BOX NAMES A PLACE. meteocontrol's "Current Residence" took
     # the sponsorship question beside it and "Yes" was sent (2026-10-31).
     if own.strip(" :*") in {

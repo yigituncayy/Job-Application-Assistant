@@ -1300,7 +1300,7 @@ class AccountFlowManager:
                   const boxes=[...__EAA.deepQueryAll('input[type=checkbox],[role=checkbox]')].filter(b=>visible(b)||visible(b.closest?.('label')));  // a 0x0 box drawn by its <label> (wherewework.bg terms)
                   for(const box of boxes){
                     const text=textFor(box);
-                    const required=!!box.required||box.getAttribute?.('aria-required')==='true'||/\*/.test(text)||strongLegal.test(text)||/\b(agree|consent|accept|einverstanden|zustimm|akkoord|acepto)\w*/.test(text);  // Workday: "I hereby provide my consent and agree to proceeding..."
+                    const required=!!box.required||box.getAttribute?.('aria-required')==='true'||/\*/.test(text)||strongLegal.test(text)||/\b(agree|consent|accept|confirm|einverstanden|zustimm|akkoord|acepto)\w*/.test(text);  // Workday: "I hereby provide my consent and agree to proceeding..."; Global Payments: "Check the box to confirm you wish to move forward with creating an account" (2026-11-25)
                     let want=null;
                     if(marketing.test(text)&&!future.test(text)) want=false;
                     if(want===null&&!box.required&&/campaign|marketing|newsletter|opt.?in|promo/i.test(`${box.id||''} ${box.name||''}`)) want=false;
