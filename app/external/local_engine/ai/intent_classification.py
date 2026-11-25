@@ -10,7 +10,14 @@ _LEGAL_AGE_RX = re.compile(
     r"|\b(?:over|older than|at least|mindestens|uber|ueber)\s+(?:the\s+age\s+of\s+)?(?:16|18|21)\b"
     r"|\bage of (?:16|18|21)\b|\bvolljahrig|\blegal (?:working )?age\b|\bage of majority\b"
     r"|\b(?:16|18|21) yasindan buyuk"
+    # Equinix: "Do you meet the minimum age requirement for unrestricted
+    # employment in the country...?" was WORK_AUTHORIZATION and three
+    # applications said No (2026-11-24). A minimum age is an age.
+    r"|\bminimum (?:working |legal )?age(?: requirements?)?\b|\bage requirements?\b"
 )
+# "If you do not meet the minimum age ..., do you have the relevant work
+# authorization?" asks about authorization; he is of age, the answer is No.
+_UNDER_AGE_FOLLOWUP_RX = re.compile(r"\bif you (?:do not|don t|dont|are not|aren t) (?:meet|of)\b")
 from .intent_history import (
     _FORMER_EMPLOYEE_MARKERS,
     asks_current_pay,
@@ -154,7 +161,7 @@ def classify_intent(
     # applications said No (under 18).
     if intent in _LEGAL_FAMILY:
         asked = [s for s in re.split(r"(?<=[.!?])\s+", str(label or "")) if s.strip().endswith("?")]
-        if asked and _LEGAL_AGE_RX.search(normalize_text(asked[-1])):
+        if asked and _LEGAL_AGE_RX.search(normalize_text(asked[-1])) and not _UNDER_AGE_FOLLOWUP_RX.search(normalize_text(asked[-1])):
             intent = "LEGAL_AGE"
     # A LANGUAGE NAMED OVER A LEVEL SCALE IS A LEVEL QUESTION, in whatever
     # language the form asks it ("¿Cuál es tu nivel de inglés?").
@@ -762,6 +769,10 @@ def _classify_intent(
     # neighboring questions (Teamtailor put Visa Sponsorship above First Name,
     # causing First Name/Last Name/Email/Phone all to become ``Yes``).  Resolve
     # any explicit current-field wording before context is allowed to contribute.
+    # "If you do not meet the minimum age ..., do you have the relevant work
+    # authorization?" asks whether he HOLDS authorization (Equinix said Yes).
+    if _UNDER_AGE_FOLLOWUP_RX.search(own) and re.search(r"authori[sz]\w*|permit|eligib\w*|right to work", own):
+        return "WORK_AUTHORIZATION"
     own_intent = _own_high_confidence_intent(label, kind, options)
     if own_intent != "UNKNOWN":
         return own_intent
@@ -796,7 +807,7 @@ def _classify_intent(
     # AN AGE THRESHOLD IS A YES/NO ABOUT THE BIRTH DATE, NOT THE DATE.
     # "Are you 18 years or older?" was UNKNOWN and cost a model call on every
     # SuccessFactors application.
-    if _LEGAL_AGE_RX.search(own):
+    if _LEGAL_AGE_RX.search(own) and not _UNDER_AGE_FOLLOWUP_RX.search(own):
         return "LEGAL_AGE"
 
     # "What is your age range?" over bracket rows ("21-29", "60 or older")
