@@ -247,6 +247,17 @@ class AnswerSelectionMixin(FormEngineConstants):
             shown = normalize_text(str(field.value or ""))
             if wanted and shown and wanted.split(",")[0].strip() not in shown:
                 return True
+        # A PREFILLED SENTENCE IS HELD TO THE RECORD LIKE A NEW ONE. A degree
+        # he does not hold ("... | MSc Computer Engineering", Sécheron's
+        # Workable headline from an earlier pass) stayed because it was filled.
+        if field.kind in {"text", "textarea", ""} and len(str(field.value or "").strip()) >= 12:
+            try:
+                from ..ai.prose_truth import untrue_prose
+                if untrue_prose(str(field.value), str(field.label or ""), None).startswith("invented_degree"):
+                    print(f"      [PREFILL] kayda aykırı derece: {str(field.label or '')[:50]}")
+                    return True
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "prefill.prose_truth")
         # A POSTAL CODE WITHOUT A DIGIT IS A CITY. Atlas Copco's stored
         # SuccessFactors profile held "Istanbul" in "ZIP / City Code"; read as
         # answered, it would have gone out instead of 34000 (2026-11-25).

@@ -40,6 +40,10 @@ _CERT_CLAIM = re.compile(
 _CERT_HONEST = re.compile(r"\b(?:not (?:yet )?(?:taken|sat|passed)|without taking|studied|preparing|plan to take|working towards)\b")
 _METRIC = re.compile(r"\b\d{1,3}(?:[.,]\d+)?\s?%|\b(?:saved|saving|reduced|cut|increased|improved)\b[^.]{0,30}\b(?:by )?\d+")
 _DEGREE = re.compile(r"\b(?:my |a |an )?(?:master s|masters|msc|m sc|mba|ph ?d|doctorate)\b(?! program)")
+_DEGREE_TITLE = re.compile(
+    r"\b(?:msc|m sc|ms|master s|masters|master|mba|ph ?d|meng|m eng)\s+(?:degree\s+)?(?:in\s+|of\s+)?"
+    r"(?:computer|information|engineering|science|network\w*|cyber\w*|software|it|electrical|electronics|telecom\w*|data|cloud|business)\b"
+)
 _YEARS = re.compile(r"\b(\d{1,2})\s?\+?\s?(?:years?|yrs?)\b(?:\s+of)?\s+(?:\w+\s+){0,3}?(?:experience|expertise|working)")
 _LEAK = re.compile(
     r"\[[^\]\n]{3,}\]|\{\{?[^}]{3,}\}|(?<![\w])[a-z]+(?:_[a-z0-9]+)+\s*[:=]\s*\d|\bmanual_required\b|\bskip_optional\b|"
@@ -139,6 +143,13 @@ def findings(answer: str, question: str, profile_data: Any, *, company: str = ""
             out.append(("invented_cert", sentence.strip()[:120]))
         if _DEGREE.search(s) and re.search(r"\bi (?:have|hold|earned|completed|obtained|graduated)\b", s) and not re.search(
                 r"\b(?:not|no|never|plan|planning|consider\w*|future|pursue|pursuing|would like)\b", s):
+            out.append(("invented_degree", sentence.strip()[:120]))
+        # A DEGREE NAMED AS A TITLE IS A CLAIM, VERB OR NOT. Sécheron's
+        # Workable "Headline" went out as "Systems Engineer | ... | MSc
+        # Computer Engineering" for a B.Sc. holder (2026-11-25).
+        elif _DEGREE_TITLE.search(s) and not re.search(r"\b(?:plan|planning|pursue|pursuing|future|would like|not)\b", s) \
+                and not re.search(r"master|msc|phd|doctor", normalize_text(str(
+                    dict(profile.get("facts") or {}).get("highest_education") or ""))):
             out.append(("invented_degree", sentence.strip()[:120]))
     if _METRIC.search(normalize_text(text)) and not re.search(r"%|percent|how much|how many|salary|budget|number", q):
         m = _METRIC.search(normalize_text(text))
