@@ -830,6 +830,18 @@ class FieldExtractionMixin(FormEngineConstants):
                         if (/^\s*(?:create (?:a )?job alert|job alerts?|email this job|get notified|stay informed|join our (?:talent )?(?:network|community))/i.test(said)) return null;
                       }
                     }
+                    // AN OPTIONAL UI5 SEARCH BOX IS NOT A QUESTION.
+                    // SuccessFactors' "Search Skills Input" (placeholder
+                    // "Search") adds chips to the skill list the CV filled;
+                    // answering it stalled Atlas Copco and K2 (2026-11-25).
+                    {
+                      const host = root.host;
+                      if (/^UI5-/i.test(host.tagName || '') && !el.required
+                          && String(el.getAttribute('aria-required') || '').toLowerCase() !== 'true'
+                          && !host.hasAttribute('required')
+                          && /^\s*search\b/i.test(el.getAttribute('aria-label') || '')
+                          && /^\s*search\b/i.test(el.getAttribute('placeholder') || host.getAttribute('placeholder') || '')) return null;
+                    }
                     // A RADIX TWIN IS NOT A SECOND QUESTION. Radix draws a
                     // button[role=combobox|checkbox] and a hidden native
                     // select/input beside it; read alone, Currency's select
