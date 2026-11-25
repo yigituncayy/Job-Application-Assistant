@@ -107,6 +107,29 @@ def resolve(
         return {"status": "planned", "intent": intent, "action": "fill_text", "value": "Yes" if bool(consent) else "No",
                 "confidence": 0.94, "grounding_keys": ["marketing_opt_in"], "short_reason": "marketing policy; options not observable"}
 
+    if intent == "JOB_IN_OTHER_COUNTRY":
+        # "Are you applying for a role that is located in a different country
+        # than your current residence?" -- the job's own location answers it.
+        # Global Payments (Dublin) got "No" from the model for an applicant in
+        # Istanbul (2026-11-25).
+        from app.country_pay import country_of as _country_of
+
+        where = str((job or {}).get("location") or "")
+        named = _country_of(where) if where else ""
+        if not named:
+            return None
+        abroad = named not in {"turkey", "turkiye"}
+        if options:
+            choice = yes_option(options) if abroad else no_option(options)
+            if not choice:
+                return None
+            return {"status": "planned", "intent": intent, "action": "select_option", "value": choice,
+                    "confidence": 0.98, "grounding_keys": ["country_residence"],
+                    "short_reason": "lives in Türkiye; the job's country decides"}
+        return {"status": "planned", "intent": intent, "action": "fill_text", "value": "Yes" if abroad else "No",
+                "confidence": 0.96, "grounding_keys": ["country_residence"],
+                "short_reason": "lives in Türkiye; the job's country decides"}
+
     if intent == "RESIDED_OUTSIDE":
         # "outside Canada" names the country; he lives in Türkiye, so every
         # other country is one he has lived outside of, for all the years asked.
