@@ -769,6 +769,59 @@ class ExternalLinkedInScanner:
             return False
         return bool(self._SESSION_LOST_RX.search(url)) or not self._session_cookie()
 
+    # SIGN BACK IN WITH GOOGLE (user, 2026-11-25: "if it requires login login
+    # with google"). LinkedIn drops li_at mid-run; its login page offers
+    # Google's button (a GSI iframe) that opens Google's account chooser in a
+    # popup. The browser is signed in to Google, so choosing the applicant's
+    # row is the whole step. No password is ever typed: a chooser with several
+    # accounts, or a Google password/challenge page, is left to the operator.
+    _GOOGLE_RELOGIN_EVERY_S = 600
+
+    def _relogin_with_google(self) -> bool:
+        last = float(getattr(self, "_google_relogin_at", -1e9))
+        if time.monotonic() - last < self._GOOGLE_RELOGIN_EVERY_S:
+            return False
+        self._google_relogin_at = time.monotonic()
+        popup = None
+        try:
+            if "/login" not in str(self.page.url or "").casefold():
+                self.page.goto("https://www.linkedin.com/login", wait_until="domcontentloaded", timeout=45_000)
+                self.page.wait_for_timeout(2_500)
+            if self._session_cookie() and "/login" not in str(self.page.url or "").casefold():
+                return True
+            button = self.page.frame_locator('iframe[src*="accounts.google.com/gsi/button"], '
+                                             'iframe[title*="Google" i]').locator('[role=button]').first
+            with self.context.expect_page(timeout=20_000) as info:
+                button.click(timeout=10_000)
+            popup = info.value
+            popup.wait_for_load_state("domcontentloaded", timeout=20_000)
+            popup.wait_for_timeout(2_000)
+            if not popup.is_closed():
+                if "/challenge/" in popup.url or popup.locator('input[type=password]').count():
+                    print("[OTURUM] Google parola istiyor; Google hesabına tarayıcıda bir kez giriş yap.")
+                    return False
+                rows = popup.locator('[role=link]').filter(has_text="@")
+                if rows.count() != 1:
+                    print(f"[OTURUM] Google hesap seçicide {rows.count()} hesap var; seçim operatöre bırakıldı.")
+                    return False
+                rows.first.click(timeout=10_000)
+            for _ in range(30):
+                self.page.wait_for_timeout(1_000)
+                if self._session_cookie():
+                    obs.event("linkedin.google_relogin", ok=True)
+                    print("[OTURUM] LinkedIn'e Google ile yeniden girildi.")
+                    return True
+        except Exception as _obs_exc:  # noqa: BLE001 - the wait loop goes on
+            obs.swallowed(_obs_exc, "relogin_with_google")
+        finally:
+            try:
+                if popup is not None and not popup.is_closed():
+                    popup.close()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "relogin_with_google.close")
+        obs.event("linkedin.google_relogin", level="WARNING", ok=False)
+        return False
+
     def await_session(self, where: str) -> bool:
         """Wait until LinkedIn is signed in again; True when it had dropped.
 
@@ -789,6 +842,16 @@ class ExternalLinkedInScanner:
         last_try = -1e9
         last_note = began
         while True:
+            # Waiting for the session is the scanner working, not a hung call:
+            # the watchdog closed the job's tabs every 5 min (HUNG).
+            try:
+                from . import unattended as _unattended
+
+                _unattended.beat()
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "await_session.beat")
+            if not self._session_cookie() and self._relogin_with_google():
+                last_try = -1e9
             now = time.monotonic()
             if self._session_cookie() and now - last_try >= 120:
                 last_try = now
