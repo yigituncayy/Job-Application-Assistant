@@ -705,7 +705,16 @@ class ExternalLinkedInScanner:
 
     def _ensure_search_page(self) -> None:
         if self.search_page is None or self.search_page.is_closed():
-            raise RuntimeError("External modun kilitlediği LinkedIn Search sekmesi kapatıldı")
+            # A CLOSED SEARCH TAB IS REOPENED, NOT EVERY JOB'S FAILURE. The
+            # watchdog (or the operator) closed it on 2026-11-26 and the next
+            # 11 adverts were each marked FAILED within seconds. The search
+            # lives in search_template_url; the database knows what was done.
+            if not self.search_template_url:
+                raise RuntimeError("External modun kilitlediği LinkedIn Search sekmesi kapatıldı")
+            obs.event("linkedin.search_tab_reopened", level="WARNING", url=self.search_template_url[:300])
+            print("[RECOVERY] LinkedIn arama sekmesi kapanmış; aynı arama yeni sekmede açılıyor.")
+            self.reattach(self.context.new_page(), getattr(self, "local_handler", None))
+            return
         self.page = self.search_page
         self.page.bring_to_front()
         if not self.is_search_url(self.page.url) or "/post-apply/" in self.page.url.casefold():
