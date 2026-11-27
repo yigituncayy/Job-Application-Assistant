@@ -43,6 +43,23 @@ def text_language(text: str) -> tuple[str, float]:
     return best, counts["en"] / max(1, counts[best])
 
 
+def non_english_labels(text: str) -> str:
+    """A form's question labels: short, so fewer function words decide.
+
+    Country lists (Deutschland, España...) and the applicant's own language
+    rows are options too; they carry no function words and do not count.
+    """
+    # A consent/privacy paragraph is the site's legal text, not the form's
+    # questions (Consort: English questions under a French consent box).
+    words = [w.casefold() for part in str(text or "").split(" . ")
+             for w in _WORD.findall(part)[:40] if len(_WORD.findall(part)) <= 40]
+    counts = {lang: sum(1 for w in words if w in stops) for lang, stops in _STOPWORDS.items()}
+    best = max(counts, key=counts.get)
+    if counts[best] < 8 or best in {"en", "tr"}:
+        return ""
+    return best if counts["en"] / max(1, counts[best]) < 0.6 else ""
+
+
 def non_english(text: str) -> str:
     """The advert's language code when it is clearly not English, else ''."""
     best, en_share = text_language(text)

@@ -155,6 +155,54 @@ def _skip_non_english_form(adapter: Any) -> None:
         obs.swallowed(_obs_exc, "fill.form_language")
         return
     language = non_english(text)
+    if not language:
+        language = _form_questions_language(adapter)
     if language:
         obs.event("job.language_skipped", language=language, url=str(adapter.page.url or "")[:200])
         raise SkipCurrentJob(f"Form dili İngilizce değil ({language}); yerel alım, atlandı")
+
+
+def _form_questions_language(adapter: Any) -> str:
+    """The language the form's OWN questions are written in, when not English.
+
+    The page text is the advert, menus and an English cookie banner too: a
+    Swedish question list (Kjell & Company), a Spanish consent form
+    (Arquetipo) and a French one (Orange Business) read as English and were
+    filled (2026-11-26). The question labels and their options are the form.
+    Read once per step; frames are part of extract_fields.
+    """
+    form = getattr(adapter, "form", None)
+    if form is None:
+        return ""
+    # One check per step: a single-page form (softgarden) keeps its URL while
+    # step 3 asks the German questions, so the control count is in the key.
+    try:
+        controls = int(adapter.page.evaluate(
+            "() => document.querySelectorAll('input:not([type=hidden]),select,textarea').length") or 0)
+    except Exception:  # noqa: BLE001
+        controls = -1
+    url = (str(adapter.page.url or "").split("#")[0], controls)
+    seen = getattr(adapter, "_form_language_checked", None)
+    if not isinstance(seen, set):
+        seen = set()
+        adapter._form_language_checked = seen
+    if url in seen:
+        return ""
+    try:
+        fields = list(form.extract_fields() or [])
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "fill.form_questions_language")
+        return ""
+    if not fields:
+        return ""
+    seen.add(url)
+    from ....language_gate import non_english_labels
+
+    parts: list[str] = []
+    for field in fields:
+        # A lone consent box speaks the site's legal language, not the form's.
+        if "checkbox" in str(getattr(field, "kind", "")).casefold() and len(getattr(field, "options", []) or []) <= 1:
+            continue
+        parts.append(str(getattr(field, "label", "") or ""))
+        parts.extend(str(o or "") for o in list(getattr(field, "options", []) or [])[:12])
+    return non_english_labels(" . ".join(parts))
