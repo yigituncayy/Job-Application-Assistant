@@ -90,6 +90,10 @@ class SubmissionSuccessDetector:
             "keep an eye on your email to see what comes next",
             # Cpl (Salesforce perFORM): "Thank you! Your response has been submitted."
             "your response has been submitted",
+            # Teamdash embedded form (Insly, 2026-11-27): "Thank you! Your
+            # details have been sent!" inside the iframe; the sent form was
+            # left as "no Apply/Next button".
+            "your details have been sent",
             # SuccessFactors' new wizard (Hiab): a "Success" dialog says "Your
             # application for <title> has been submitted. Additionally, your
             # profile has been updated" -- the title splits every phrase above
