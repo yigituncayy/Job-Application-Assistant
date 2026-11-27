@@ -64,6 +64,30 @@ def _owner_changed(adapter: Any) -> SubmissionResult | None:
     )
 
 
+_LISTING_PATH_RX = re.compile(
+    r"/(?:jobs?|careers?|vacanc\w*|positions|openings|stellen\w*|ofertas)(?:/(?:all|search|list|index))?/?$", re.I)
+_POSTING_ID_RX = re.compile(r"(?<![0-9a-f])(\d{4,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9a-f])", re.I)
+
+
+def _posting_redirected_to_list(adapter: Any) -> None:
+    from urllib.parse import urlsplit
+
+    job = getattr(adapter, "job", None)
+    start = urlsplit(str(getattr(job, "external_url", "") or ""))
+    here = urlsplit(str(adapter.page.url or ""))
+    if not start.netloc or (here.hostname or "") != (start.hostname or ""):
+        return
+    ids = _POSTING_ID_RX.findall(start.path)
+    if not ids or not _LISTING_PATH_RX.search(here.path):
+        return
+    if any(i.casefold() in str(adapter.page.url).casefold() for i in ids):
+        return
+    from ...exceptions import ManualCheckpoint
+
+    obs.event("job.posting_redirected_to_list", start=str(start.geturl())[:200], now=str(adapter.page.url)[:200])
+    raise ManualCheckpoint("ilan kaldırılmış: site iş listesine yönlendirdi", code="posting_removed", recoverable=False)
+
+
 def execute(run: Any) -> PhaseResult | SubmissionResult:
     adapter = run.adapter
     handoff = _owner_changed(adapter)
@@ -173,6 +197,11 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
         print("[SUBMIT-VERIFY] AI submitted hint ignored; success evidence yok.")
 
     print(f"    {adapter.name} adım {step}: {adapter.page.url}")
+    # A POSTING THAT SENDS YOU TO THE JOB LIST IS GONE. emagine redirected
+    # /jobs/182434/... to /jobs/all; the supervisor called the list an
+    # application form and typed the answers into its search filter
+    # (2026-11-26). The advert's own id missing from a listing URL ends it.
+    _posting_redirected_to_list(adapter)
     # THE SITE SAYS THIS IS A REPEAT. Amazon answers Apply on a job already
     # applied to with .../summary?result=duplicate; the run then pressed
     # "Applications" until the loop guard stopped it (2026-10-25).
