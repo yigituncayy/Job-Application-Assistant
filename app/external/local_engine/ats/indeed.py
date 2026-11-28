@@ -362,6 +362,14 @@ class IndeedApplyAdapter(GenericAdapter):
                 self._raise_zero_to_minimum()
             button, label = self._await_forward_button(final=False)
             if button is None:
+                # A DISABLED CONTINUE IS A WRONG ANSWER ON SCREEN. Indeed's own
+                # "Tell Indeed why you're applying" prints its limit only once
+                # exceeded ("624 / 500 tekens", Swiss IT 2026-11-28); one more
+                # pass reads it and fits the box, then the button is looked for again.
+                self.form.fill_visible_form()
+                self._raise_zero_to_minimum()
+                button, label = self._await_forward_button(final=False, seconds=6.0)
+            if button is None:
                 raise ManualCheckpoint(f"Indeed ekranında devam düğmesi yok: {module}", code="action_not_found")
             self._press(button, label)
         raise ManualCheckpoint("Indeed başvurusu 30 ekranda bitmedi", code="indeed_stuck")
