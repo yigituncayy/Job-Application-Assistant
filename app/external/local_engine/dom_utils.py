@@ -447,6 +447,17 @@ def capture_png(page: Page, path: str, *, full_page: bool = True) -> bool:
     # Chromium: minimised -> the call did not return in 40 s.
     if _window_minimized(page):
         return False
+    # THE DEVTOOLS CAPTURE HAS NO DEADLINE, EVEN IN A NORMAL WINDOW. Dexcom
+    # (Workday via Indeed, 2026-11-28): the capture before Submit never
+    # returned, HUNG after 184 s, the filled application was lost. Only
+    # Playwright's own capture is bounded: a slow page costs 4 s and a
+    # missing picture, never the job.
+    try:
+        page.screenshot(path=str(path), full_page=full_page, timeout=4_000, animations="disabled")
+        return True
+    except Exception as _obs_exc:  # noqa: BLE001 - evidence, never fatal
+        obs.swallowed(_obs_exc, "capture_png.bounded")
+        return False
     try:
         session = page.context.new_cdp_session(page)
         try:
