@@ -212,6 +212,7 @@ class LocalFallbackProcessor:
         self._last_capture_path = ""
         self._hot_skip_event = threading.Event()
         self._manual_pause = ManualPauseController()
+        self._manual_pause.bind_browser_port(int(dict(config.get("browser", {}) or {}).get("remote_debugging_port") or 0))
         if self._manual_pause.start():
             print(
                 f"[MANUAL] {self._manual_pause.HOTKEY_LABEL}: "
