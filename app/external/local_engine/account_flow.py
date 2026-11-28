@@ -1363,6 +1363,14 @@ class AccountFlowManager:
                     const bits=[];
                     if(el.id){const l=document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(el.id)}"]`);if(l)bits.push(l.innerText||l.textContent||'');}
                     bits.push(el.getAttribute('aria-label')||'',el.closest('label')?.innerText||'');
+                    // No label at all (Ørsted SuccessFactors): the radio's own box, the
+                    // nearest ancestor holding this radio alone, carries its text.
+                    if(!clean(bits.join(''))){
+                      let n=el.parentElement;
+                      for(let i=0;n&&i<4;i++,n=n.parentElement){
+                        if(n.querySelectorAll('input[type=radio]').length===1&&clean(n.innerText).length>10){bits.push(n.innerText);break;}
+                      }
+                    }
                     return clean(bits.filter(Boolean).join(' '));
                   };
                   let changed=0;
@@ -1372,10 +1380,10 @@ class AccountFlowManager:
                     for(let depth=0;root&&depth<7;depth++,root=root.parentElement){
                       const inside=els.every(x=>root.contains(x));
                       const t=norm(root.innerText||'');
-                      if(inside&&t.length<2600&&/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles)|consider my (?:candidate )?profile for|make my data (?:only )?accessible)/.test(t)) break;
+                      if(inside&&t.length<2600&&/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles)|consider my (?:candidate )?profile for|make my data (?:only )?accessible|profile being made available|made available (?:only )?to relevant)/.test(t)) break;
                     }
                     const context=norm(root?.innerText||'');
-                    if(!/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles)|consider my (?:candidate )?profile for|make my data (?:only )?accessible)/.test(context)) continue;
+                    if(!/(make my profile visible|profile visib|visibility of my profile|visible to|considered for (?:similar|other) (?:positions|jobs|roles)|consider my (?:candidate )?profile for|make my data (?:only )?accessible|profile being made available|made available (?:only )?to relevant)/.test(context)) continue;
                     // Siemens Energy (Avature): "Make my data accessible to all relevant
                     // group companies worldwide to consider me for open positions" is the
                     // future-opportunities consent he gives (2026-11-22).
@@ -1384,12 +1392,13 @@ class AccountFlowManager:
                       if(wide){ try{wide.click();}catch(_){} if(wide.checked||wide.getAttribute('aria-checked')==='true') changed++; continue; }
                     }
                     const ranked=els.map(el=>({el,text:norm(textFor(el))})).sort((a,b)=>{
-                      const score=x=>/only.*(?:recruiter.*)?(?:jobs?|positions?).*(?:apply|applied)/.test(x)?0:
+                      const narrow=x=>/only.*(?:recruiter.*)?(?:jobs?|positions?).*(?:apply|applied)/.test(x)||/only to relevant employees (?:handling|managing) my (?:job )?application/.test(x);
+                      const score=x=>narrow(x)?0:
                         /(?:recruiter|companies).*(?:country|region)/.test(x)?1:
                         /worldwide|any company recruiter/.test(x)?2:9;
                       return score(a.text)-score(b.text);
                     });
-                    const pick=ranked.find(x=>/only.*(?:recruiter.*)?(?:jobs?|positions?).*(?:apply|applied)/.test(x.text)) ||
+                    const pick=ranked.find(x=>/only.*(?:recruiter.*)?(?:jobs?|positions?).*(?:apply|applied)/.test(x.text)||/only to relevant employees (?:handling|managing) my (?:job )?application/.test(x.text)) ||
                                ranked.find(x=>/(?:recruiter|companies).*(?:country|region)/.test(x.text)) ||
                                ranked.find(x=>/worldwide|any company recruiter/.test(x.text));
                     if(!pick) continue;
@@ -4010,6 +4019,16 @@ class AccountFlowManager:
                     code="account_security_questions",
                     recoverable=False,
                 )
+            # A POLICY DIALOG OVER THE ACCOUNT FORM owns the page: Ørsted's
+            # SuccessFactors opens "Please confirm that you have read the
+            # policy" there, and Create Account behind it was never found
+            # (account_create_action_not_found, 2026-11-28). Answered first.
+            try:
+                from .ats.flow.action import _close_notice_modal
+
+                _close_notice_modal(self)
+            except Exception as _obs_exc:  # noqa: BLE001
+                obs.swallowed(_obs_exc, "account.policy_dialog")
             submit = find_clickable(self.page, self.SUBMIT_CREATE_PATTERNS, prefer_bottom=True)
             if submit is None:
                 # The form's own submit, whatever it says ("Continue" on

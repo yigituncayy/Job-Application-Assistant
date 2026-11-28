@@ -391,6 +391,12 @@ def _classify_intent(
     """
     own = _text(label)
     text = _text(label, context)
+    # THE PARENTHESIS IS A NOTE. Ørsted: "Nationality (Not applicable for US
+    # based roles, please choose “Prefer not to say” below)" fell to the long-
+    # label guard; a model followed the note and chose "Prefer not to say"
+    # for a Turkish applicant (2026-11-28).
+    if re.match(r"^\W*(?:your\s+)?nationalit(?:y|ies)\s*(?:[(:\-–]|$)", str(label or "").strip(), re.I):
+        return "NATIONALITY"
     # A BARE "Yes" TICK IS ANSWERED BY ITS OWN SENTENCE, the first segment of
     # its context. UniCredit's survey opt-in ("... participate in a survey |
     # Joining the Talent Community ...") was read as the talent-pool consent
