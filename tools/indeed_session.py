@@ -31,11 +31,12 @@ def main() -> int:
         proc = b._launch_brave_debug(b._find_brave(bc.get("executable_path") or None), profile, 9332, "about:blank")
         b._wait_for_cdp(9332, proc)
     with sync_playwright() as p:
+        dst = p.chromium.connect_over_cdp("http://127.0.0.1:9332")
+        signed_in = bool({c["name"] for c in dst.contexts[0].cookies("https://www.indeed.com")} & {"SHOE", "PPID"})
         cookies = []
-        if b._read_cdp_version(9331):
+        if not signed_in and b._read_cdp_version(9331):
             src = p.chromium.connect_over_cdp("http://127.0.0.1:9331")
             cookies = [c for c in src.contexts[0].cookies() if "indeed.com" in c["domain"]]
-        dst = p.chromium.connect_over_cdp("http://127.0.0.1:9332")
         ctx = dst.contexts[0]
         if cookies:
             ctx.add_cookies(cookies)

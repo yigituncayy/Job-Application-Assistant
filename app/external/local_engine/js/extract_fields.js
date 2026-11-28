@@ -624,7 +624,7 @@
                 const proxy = choiceProxy(node);
                 return Boolean(proxy) && visible(proxy);
               };
-              const placeholderRx = /^\s*[-–—_:]*\s*(required|valj(?: ett varde)?|select a value|choose a value|wahle einen wert|kies een waarde|selecteer een waarde|choisir une valeur|selectionner une valeur|seleccione un valor|seleziona un valore|wybierz wartosc|vaelg en vaerdi|vælg en værdi|velg en verdi|valitse arvo|vyberte hodnotu|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|please choose an option|please select an option|select one option|bitte wahle eine option|wahle eine option|bitte wahlen sie eine option|bitte eine option wahlen|lutfen bir secenek secin|no answer|no response|not answered|no selection made|no selection|nothing selected|not specified|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz|seleziona|scegli|seleccionar|seleccione|selecionar|selecione|selectionner|choisir|auswahlen|wahlen|selecteer|kies|wybierz|valj|velg)\s*[-–—_:]*\s*$/i;
+              const placeholderRx = /^\s*[-–—_:]*\s*(required|valj(?: ett varde)?|select a value|choose a value|wahle einen wert|kies een waarde|selecteer een waarde|choisir une valeur|selectionner une valeur|seleccione un valor|seleziona un valore|wybierz wartosc|vaelg en vaerdi|vælg en værdi|velg en verdi|valitse arvo|vyberte hodnotu|select|select one|choose one|please choose|required selection|select an option|choose an option|please select|please choose an option|please select an option|select one option|bitte wahle eine option|wahle eine option|eine option auswahlen|option auswahlen|eine option wahlen|wybierz opcje|wybierz opcję|selecciona una opcion|seleziona un'?opzione|valj ett alternativ|vaelg en mulighed|vælg en mulighed|velg et alternativ|vyberte moznost|valassz egy lehetoseget|valasszon egy lehetoseget|selecteaza o optiune|valitse vaihtoehto|bitte wahlen sie eine option|bitte eine option wahlen|lutfen bir secenek secin|no answer|no response|not answered|no selection made|no selection|nothing selected|not specified|selecteer een optie|kies een optie|selecionar opcao|selecione uma opcao|selectionner une option|choisir une option|auswahlen|bitte auswahlen|auswahl treffen|bitte wahlen|seleziona un opzione|scegli un opzione|seleccione una opcion|bir secenek sec|seciniz|seleziona|scegli|seleccionar|seleccione|selecionar|selecione|selectionner|choisir|auswahlen|wahlen|selecteer|kies|wybierz|valj|velg)\s*[-–—_:]*\s*$/i;
               // Accents are not part of the meaning. A German tenant's
               // "- Bitte auswählen -" is the same empty selection as
               // "auswahlen", and testing the raw text let that placeholder
@@ -746,7 +746,7 @@
                 // covers every path, and the caller simply moves on to the next
                 // strategy, which finds the real label above the row.
                 if (/^\(\s*\+?\s*\d{1,4}\s*\)$|^\+\s*\d{1,4}$/.test(text)) return '';
-                if (/^[-–—\s]*(none|null|n\/a|no selection|select|choose|select one|select an option|please select|choose one|please choose an option|please select an option|(?:bitte )?w(?:ä|a)hle eine option|bitte w(?:ä|a)hlen sie eine option|seciniz|seçiniz|lütfen seçiniz|selecteer|auswählen|bitte wählen|choisir|sélectionner|seleccionar|selezionar[ae])[-–—\s]*$/i.test(text)) return '';
+                if (/^[-–—\s]*(none|null|n\/a|no selection|select|choose|select one|select an option|please select|choose one|please choose an option|please select an option|(?:bitte )?w(?:ä|a)hle eine option|eine option ausw(?:ä|a)hlen|bitte w(?:ä|a)hlen sie eine option|seciniz|seçiniz|lütfen seçiniz|selecteer|auswählen|bitte wählen|choisir|sélectionner|seleccionar|selezionar[ae])[-–—\s]*$/i.test(text)) return '';
 
                 // A few legacy forms wrap the entire application in one label-ish
                 // container. Never use a concatenation of Name/Email/Phone/CV/etc
@@ -3594,6 +3594,11 @@
                 else if (
                   type === 'number'
                   || ['numeric','decimal'].includes(norm(node.getAttribute('inputmode')))
+                  // Indeed Apply draws its number question as a text box whose own
+                  // id/testid says so ("number-input-_r_9a_"): read as text, the salary
+                  // got "51000 EUR gross per year" and Weiter was refused (2026-11-28).
+                  || /^number-input-/.test(node.id || '')
+                  || /(?:^|\s)number-question-helper-text-/.test(node.getAttribute('aria-describedby') || '')
                   // Only a NUMBER bounds a number: Scripps' schema-form puts
                   // step="any" on every text box, and First Name became numeric.
                   // A step alone is not a bound: emply (NSPA) puts step="0.1"

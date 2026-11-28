@@ -425,7 +425,63 @@ class ManualPauseController:
         """A lone P becomes a toggle only if nothing was typed after it."""
         if self._key_seq == seq and not self._stop.is_set():
             self._tap_foreground = self._foreground_exe()
+            if not self._tap_is_mine():
+                return
             self._trigger("P")
+
+    # TWO RUNS, ONE KEYBOARD (LinkedIn on Brave 9331 + Indeed on 9332, user
+    # 2026-11-28). The hook sees every P; a P in the Indeed browser must not
+    # pause the LinkedIn run. A browser window belongs to the Brave main
+    # process serving this run's debug port; a console to this process.
+    own_browser_pids: set[int] = set()
+
+    def bind_browser_port(self, port: int) -> None:
+        """Learn (in the background) which Brave process is this run's browser."""
+        if os.name != "nt" or not port:
+            return
+
+        def learn() -> None:
+            import subprocess
+
+            try:
+                out = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command",
+                     "Get-CimInstance Win32_Process -Filter \"name='brave.exe'\" | "
+                     "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }"],
+                    capture_output=True, text=True, timeout=60,
+                ).stdout
+            except Exception:  # noqa: BLE001 - unknown keeps the old behaviour
+                return
+            flag = f"--remote-debugging-port={int(port)}"
+            self.own_browser_pids = {
+                int(line.split("	", 1)[0]) for line in out.splitlines()
+                if "	" in line and flag in line and "--type=" not in line and line.split("	", 1)[0].isdigit()
+            }
+
+        threading.Thread(target=learn, daemon=True).start()
+
+    def _tap_is_mine(self) -> bool:
+        if os.name != "nt":
+            return True
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            foreground = user32.GetForegroundWindow()
+            console = ctypes.windll.kernel32.GetConsoleWindow()
+            if console and foreground == console:
+                return True
+            exe = self._tap_foreground
+            if exe == "brave.exe" and self.own_browser_pids:
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(foreground, ctypes.byref(pid))
+                return int(pid.value) in self.own_browser_pids
+            if exe == "conhost.exe" and console:
+                return False  # another program's console window
+        except Exception:  # noqa: BLE001
+            return True
+        return True
 
     def _schedule_tap(self, seq: int) -> None:
         timer = threading.Timer(self._TAP_QUIET_AFTER_S, self._confirm_tap, args=(seq,))

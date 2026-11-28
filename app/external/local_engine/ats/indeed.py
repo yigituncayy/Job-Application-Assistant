@@ -125,13 +125,35 @@ class IndeedApplyAdapter(GenericAdapter):
                 return button, label
             self.page.wait_for_timeout(400)
 
+    def _close_menus(self) -> None:
+        """An open menu covers the screen's button (the engine's first pass opens
+        "Lebenslaufoptionen"/"Resume options"; Weiter's click then never lands)."""
+        try:
+            opened = self.page.locator('[aria-expanded="true"][data-testid=ResumeOptionsMenu], '
+                                       'button[aria-expanded="true"][aria-haspopup]')
+            if opened.count():
+                self.page.keyboard.press("Escape")
+                self.page.wait_for_timeout(250)
+                if opened.count():
+                    opened.first.click(timeout=2000)
+                    self.page.wait_for_timeout(250)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed._close_menus")
+
     def _press(self, button, label: str) -> bool:
         before = str(self.page.url or "")
+        self._close_menus()
         try:
             button.scroll_into_view_if_needed(timeout=2000)
-            button.click(timeout=4000)
+            try:
+                button.click(timeout=4000)
+            except Exception:  # noqa: BLE001 - covered: close what covers it, then once more
+                self.page.keyboard.press("Escape")
+                self.page.wait_for_timeout(300)
+                button.click(timeout=4000)
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "indeed._press")
+            print(f"      [INDEED] {label} basılamadı: {type(exc).__name__}: {str(exc)[:120]}")
             return False
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
