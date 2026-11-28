@@ -350,6 +350,11 @@ def _false_legal_claim(engine: FormEngine, field: DetectedField, answer: str) ->
     # the application stopped.
     if _is_read_acknowledgement(label):
         return ""
+    # AN AGE BRACKET IS NOT A STATUS CLAIM, even led by "If you require a work
+    # permit": ASML's "under 30 / above 30" (Dutch HSM threshold, 2026-11-28).
+    from ..ai.legal_claim import asks_age_bracket
+    if asks_age_bracket(label):
+        return ""
     # WHERE HE WILL WORK FROM IS A PLACE, NOT A PASSPORT. Finom's "Which
     # location do you plan to work from?" offers "European Union (EU) / EEA";
     # the relocation answer was refused as a citizenship claim three runs in
