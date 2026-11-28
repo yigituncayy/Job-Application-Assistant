@@ -224,10 +224,20 @@ class IndeedApplyAdapter(GenericAdapter):
             self.page.wait_for_timeout(400)
             if module.startswith("review"):
                 if getattr(self, "_submission_attempted", False):
-                    for _wait in range(60):
+                    # Indeed's invisible reCAPTCHA can open a picture challenge
+                    # after the send (Ardee Coach Trim, 2026-11-28: still on
+                    # review, "UNCONFIRMED"). That is the person's step: the
+                    # tab stays open as CAPTCHA_PENDING, the send is not pressed again.
+                    from .flow.submit import _visible_captcha_challenge
+
+                    for _wait in range(180):
                         self.page.wait_for_timeout(250)
                         if self.is_success() or not self._module().startswith("review"):
                             break
+                        if _visible_captcha_challenge(self.page):
+                            obs.event("apply.captcha_after_submit", frame="indeed_review")
+                            raise ManualCheckpoint("Indeed: gönderimden sonra CAPTCHA açıldı; çözüp gönder.",
+                                                   code="captcha", recoverable=False)
                     if self.is_success():
                         continue
                     if self._module().startswith("review"):
