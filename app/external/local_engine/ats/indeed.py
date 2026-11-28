@@ -103,6 +103,9 @@ class IndeedApplyAdapter(GenericAdapter):
         # Unknown wording: the screen's lowest remaining button is its way on
         # (Indeed draws exactly one primary button per module).
         row, label = named[0] if named else max(candidates, key=lambda c: c[0]["y"])
+        tid = str(row["tid"] or "")
+        if tid in {"continue-button", "submit-application-button"}:
+            return self.page.locator(f'button[data-testid="{tid}"]').first, label
         # Tagged, not counted: Playwright's button list is not the DOM's
         # (hidden/shadow buttons shift it) -- nth(i) pressed "Lebenslaufoptionen"
         # instead of "Weiter" and the CV screen never moved (2026-11-28).
@@ -118,6 +121,7 @@ class IndeedApplyAdapter(GenericAdapter):
 
     def _await_forward_button(self, *, final: bool, seconds: float = 12.0):
         """The module renders after its URL: wait for its forward button."""
+        self._close_menus()  # before tagging: closing re-renders the screen
         deadline = time.monotonic() + seconds
         while True:
             button, label = self._forward_button(final=final)
@@ -142,7 +146,6 @@ class IndeedApplyAdapter(GenericAdapter):
 
     def _press(self, button, label: str) -> bool:
         before = str(self.page.url or "")
-        self._close_menus()
         try:
             button.scroll_into_view_if_needed(timeout=2000)
             try:
