@@ -291,6 +291,12 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # in Sweden?"; "required ... work permit" was read as PERMIT_NEEDED and
     # the applicant claimed a Swedish permit he does not hold.
     question = _UI_REQUIRED_MARK_RX.sub(" ", str(question or ""))
+    # AN AGE QUESTION IS NOT A STATUS QUESTION, even led by "If you require a
+    # work permit, ...": ASML asks "under 30 years or above 30 years old" (the
+    # Dutch HSM age threshold); the gate refused the true "Under 30" (2026-11-28).
+    if re.search(r"(?:are you|you are)\s+(?:under|below|above|over|younger than|older than)\s+\d{2}\s*(?:years?|yrs?)?.{0,60}(?:years? old|of age)",
+                 question, re.I):
+        return None
     # A BRACKETED NOTE IS NOT THE QUESTION. LSEG: "Are you legally authorized
     # ... in the country for which you are applying? (Please note: ... you may
     # be required to present validation of this right to work ...)?" -- the
