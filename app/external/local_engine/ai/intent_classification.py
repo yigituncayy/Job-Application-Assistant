@@ -403,6 +403,13 @@ def _classify_intent(
     # legal right to work in Italy is accurate" went out No (ndd, 2026-11-11).
     if re.search(r"\b(?:confirm|certify|declare|attest)\w*\b.{0,15}\binformation\b.{0,120}\bis (?:accurate|true|correct|complete)\b", own):
         return "APPLICATION_PRIVACY_CONSENT"
+    # AN AGE BRACKET IS THE BIRTH DATE, WHATEVER CLAUSE LEADS IN. ASML's "If you
+    # require a work permit, can you specify if you are under 30 years or above
+    # 30 years old?" (Dutch HSM threshold) was read as sponsorship and left to
+    # the person (2026-11-28); its rows "Under 30" / "Above 30" are ages.
+    if re.search(r"\b(?:under|below|above|over|younger than|older than)\s+\d{2}\s*(?:years?|yrs?)?\b.{0,60}\b(?:years? old|of age|old)\b", own) \
+            and sum(bool(re.search(r"\d", str(o))) for o in options or []) >= 2:
+        return "AGE_RANGE"
     # THE COUNTRY HE APPLIES TO is the role's (Acronis, 2026-11-12).
     # "Which country are you currently LOCATED in?" is where HE is (Emirates
     # went out "United Arab Emirates", 2026-11-19): "located" names the role's
