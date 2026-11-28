@@ -218,7 +218,11 @@ class GenericAdapter(ATSAdapter):
         if not re.search(r"(?i)search|/jobs/?(?:\?|$)|joblist|vacancies/?(?:\?|$)|results|stellenangebote", url):
             return False
         if re.search(r"(?i)\b(?:apply|bewerb|sollicit|postul|candidat|aplikuj|continue|next|weiter|start|"
-                     r"submit|sign|log ?in|register|accept|agree)\b", wanted):
+                     r"submit|sign|log ?in|register|accept|agree|confirm|bestätig|ok|save|proceed|done|yes)\b", wanted):
+            return False
+        # A one-word control is an action, never a posting's title (Ørsted's
+        # privacy "Confirm" on a SuccessFactors URL carrying JOB_SEARCH).
+        if len(re.findall(r"\w+", wanted)) < 2:
             return False
         def words(text: str) -> set[str]:
             return {w for w in re.findall(r"[a-zà-ÿ0-9]{3,}", str(text or "").casefold())
