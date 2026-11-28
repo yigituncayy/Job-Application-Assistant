@@ -376,9 +376,23 @@ class ExternalRunner:
             scanner.prefer_newest()
             if scanner.country_index == 0 and scanner.keyword_index == 0:
                 print(f"\n[INDEED] bütün ülke x rol aramaları bitti; {rest // 60} dk sonra baştan.")
-                self._wait(scanner, rest)
+                self._indeed_wait(scanner, rest)
             else:
-                self._wait(scanner, 5)
+                self._indeed_wait(scanner, 5)
+
+    def _indeed_wait(self, scanner, seconds) -> None:
+        """_wait, but a closed search tab is a fault to recover, not Ctrl+C.
+
+        _wait raises KeyboardInterrupt on a closed tab (the attended run's
+        "the person closed it"); unattended, Indeed's Brave closing with the
+        last job tab (2026-11-28 17:12, J&J) ended the whole run as "stopped".
+        """
+        try:
+            self._wait(scanner, seconds)
+        except KeyboardInterrupt:
+            if getattr(self, "_indeed_unattended", False) and (scanner.search_page is None or scanner.search_page.is_closed()):
+                raise RuntimeError("Indeed arama sekmesi/tarayıcı kapandı") from None
+            raise
 
     def _run_indeed(self, page, db, processor) -> int:
         scanner = self._indeed_scanner(page, db, processor)
@@ -397,6 +411,7 @@ class ExternalRunner:
         print(f"[GÖZETİMSİZ/INDEED] başladı: {scanner.search_location()} — {scanner.keyword}. Rapor: {guard.run_dir}")
         total = ScanStats()
         recoveries = 0
+        self._indeed_unattended = True
         while True:
             try:
                 self._indeed_rounds(scanner, total)
