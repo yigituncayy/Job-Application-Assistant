@@ -97,7 +97,7 @@ _DOTTED_DATE_COUNTRIES = frozenset({
 # A lookahead, so matches overlap: in "Desired Start Date d MMM yyyy" the
 # first triple is "date d mmm" (not a mask) and would otherwise swallow it.
 _DATE_MASK_RX = re.compile(
-    r"(?=(?<![a-z])([a-z]{1,4})\s*([./-]|\s)\s*([a-z]{1,4})\s*([./-]|\s)\s*([a-z]{1,4})(?![a-z]))"
+    r"(?=(?<![a-z])([a-z]{1,4})\s*([./,-]|\s)\s*([a-z]{1,4})\s*([./,-]|\s)\s*([a-z]{1,4})(?![a-z]))"
 )
 _MONTH_ABBR = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _MONTH_FULL = ("January", "February", "March", "April", "May", "June", "July",
@@ -112,7 +112,7 @@ def render_date_mask(hint: str, yyyy: str, mm: str, dd: str) -> str | None:
     empty and the step went to a human. Numeric masks keep the old path.
     """
     for match in _DATE_MASK_RX.finditer(str(hint or "").casefold()):
-        if match.group(2) != match.group(4):
+        if match.group(2) != match.group(4) and {match.group(2), match.group(4)} - {" ", ","}:
             continue
         tokens = [match.group(1), match.group(3), match.group(5)]
         if not any(token in {"mmm", "mmmm"} for token in tokens):
@@ -131,7 +131,9 @@ def render_date_mask(hint: str, yyyy: str, mm: str, dd: str) -> str | None:
                 out = []
                 break
         if len(out) == 3:
-            return match.group(2).join(out)
+            # "MMM d, yyyy" (UI5 en-US): each separator as written, a comma with its space.
+            seps = [", " if s == "," else s for s in (match.group(2), match.group(4))]
+            return out[0] + seps[0] + out[1] + seps[1] + out[2]
     return None
 _MASK_DAY_TOKENS = frozenset({"d", "dd", "g", "gg", "t", "tt", "j", "jj"})
 _MASK_MONTH_TOKENS = frozenset({"m", "mm", "mmm", "mmmm"})
@@ -185,7 +187,7 @@ def date_mask(hint: str) -> tuple[str, str] | None:
 
 def _date_mask_tokens(hint: str) -> tuple[str, str] | None:
     for match in _DATE_MASK_RX.finditer(str(hint or "").casefold()):
-        if match.group(2) != match.group(4):
+        if match.group(2) != match.group(4) and {match.group(2), match.group(4)} - {" ", ","}:
             continue
         tokens = [match.group(1), match.group(3), match.group(5)]
         roles = []
@@ -514,6 +516,13 @@ def _format_history_date_for_field(value: str, field) -> str:
     input_type = str(getattr(field, "input_type", "") or "").casefold()
     if kind == "date" or input_type == "date":
         return f"{year:04d}-{month or 1:02d}-{day or 1:02d}"
+    # A MASK THAT NAMES THE MONTH ("From Date MMM d, yyyy", SuccessFactors
+    # UI5, Hydro 2026-11-28) takes the whole date; read as "yyyy" alone it
+    # got "2023" and the widget refused it.
+    raw = " ".join(str(getattr(field, name, "") or "") for name in ("label", "placeholder", "error"))
+    named = render_date_mask(raw, f"{year:04d}", f"{month or 1:02d}", f"{day or 1:02d}")
+    if named:
+        return named
     hint = normalize_text(" ".join(
         str(getattr(field, name, "") or "")
         # The control's own validation message names the shape too:

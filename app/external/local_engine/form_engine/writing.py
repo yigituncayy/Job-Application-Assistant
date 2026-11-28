@@ -1145,6 +1145,16 @@ class FieldWriterMixin(FormEngineConstants):
                     f"Numeric field received a non-numeric answer: {field.label!r}"
                 ) from exc
             value = candidate
+        # "IMMEDIATELY" INTO A DATE BOX IS TODAY. Hydro's UI5 "Availability to
+        # start new position MMM d, yyyy" got the word, the widget refused it,
+        # and the page agent "fixed" it with a past date (Jan 1, 2025).
+        if re.fullmatch(r"(?i)\s*(?:immediately|asap|as soon as possible|now|right away|sofort|ab sofort|hemen|direct|immédiatement)\.?\s*", str(answer or "")) and (
+            field.kind == "date" or (field.kind == "text" and date_mask(
+                f"{target.get_attribute('placeholder') or ''} {field.label}".casefold()))
+        ):
+            import datetime as _dt
+            answer = _dt.date.today().isoformat()
+            value = answer
         if field.kind == "date":
             input_type = (target.get_attribute("type") or "").casefold()
             placeholder = str(target.get_attribute("placeholder") or "")
