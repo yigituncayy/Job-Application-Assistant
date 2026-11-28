@@ -36,6 +36,23 @@ def main() -> int:
         if flag in sys.argv[:-1]:
             cli[key] = sys.argv[sys.argv.index(flag) + 1]
     config["_cli"] = cli
+    # SECOND SOURCE (user, 2026-11-28): --source indeed runs the Indeed scanner
+    # in its own Brave (own port + profile), so it can run beside the LinkedIn
+    # run; a second CDP client on one browser freezes its new tabs. A
+    # restarted unattended child reads the source from its run's state.json.
+    source = sys.argv[sys.argv.index("--source") + 1] if "--source" in sys.argv[:-1] else ""
+    if "--unattended-child" in sys.argv:
+        try:
+            child_dir = Path(sys.argv[sys.argv.index("--unattended-child") + 1])
+            source = json.loads((child_dir / "state.json").read_text(encoding="utf-8")).get("source") or source
+        except (OSError, ValueError):
+            pass
+    if str(source).casefold() == "indeed":
+        browser = dict(config.get("indeed_browser") or {}) or {
+            "profile_dir": "data/browser_profile_indeed", "remote_debugging_port": 9332}
+        config = _deep_merge(config, {"browser": browser})
+        config.setdefault("linkedin", {})["start_url"] = "https://de.indeed.com/"
+        config["_source"] = "indeed"
 
     version_path = ROOT / "VERSION.txt"
     version = version_path.read_text(encoding="utf-8").strip() if version_path.exists() else "3.2.0"
@@ -46,7 +63,7 @@ def main() -> int:
         if foreground_mode():
             enable_foreground_mode()  # mode 4: keep Windows awake in the child too
         return ExternalRunner(config, ROOT).run_unattended_child(run_dir)
-    print(f"LinkedIn Apply Assistant v{version} — EXTERNAL APPLY")
+    print(f"LinkedIn Apply Assistant v{version} — EXTERNAL APPLY" + (" — INDEED" if config.get("_source") == "indeed" else ""))
     print("Easy Apply modülü bu proseste import edilmez.")
     print("External DB: data\\external_apply.db")
     runner = ExternalRunner(config, ROOT)

@@ -168,6 +168,18 @@ ACCOUNT_CAPTCHA_NOTE = "kayıt sayfasında CAPTCHA"
 #: Note of a job whose registration CAPTCHA the person passed; it runs again.
 ACCOUNT_OPENED_NOTE = "hesap açıldı; başvuru yeniden"
 
+def _scanner_tab(url: str) -> bool:
+    """A job source's own search/advert tab (LinkedIn, Indeed): never tidied away.
+
+    Indeed's application form (smartapply) and login are job tabs, not the scanner's.
+    """
+    low = str(url or "").casefold()
+    if "linkedin.com/" in low:
+        return True
+    host = low.split("://", 1)[-1].split("/", 1)[0]
+    return host.endswith("indeed.com") and not host.startswith(("smartapply.", "secure.", "profile."))
+
+
 class LocalFallbackProcessor:
     """Isolated local ATS fallback for jobs Shortlist cannot handle.
 
@@ -2297,6 +2309,14 @@ class LocalFallbackProcessor:
         parts = urlsplit(str(url or ""))
         return f"{parts.netloc.casefold()}{parts.path.rstrip('/')}"
 
+    #: Which source's jobs this process owns (runner sets "indeed"). The LinkedIn
+    #: and Indeed runs share external_apply.db; the Indeed run re-ran a LinkedIn
+    #: job's pending registration (2026-11-28) and closed its own search tab.
+    job_source = "linkedin"
+
+    def _owns_job(self, job_id: str) -> bool:
+        return str(job_id or "").startswith("indeed_") == (self.job_source == "indeed")
+
     def _captcha_pending_urls(self) -> set[str]:
         try:
             rows = self.tracking_db.conn.execute(
@@ -2345,7 +2365,7 @@ class LocalFallbackProcessor:
         for (job_id,) in rows:
             job_id = str(job_id)
             url = str(left_on.get(job_id) or "")
-            if not url or job_id in known:
+            if not url or job_id in known or not self._owns_job(job_id):
                 continue
             for candidate in list(self.context.pages):
                 try:
@@ -2657,6 +2677,8 @@ class LocalFallbackProcessor:
                 obs.swallowed(_obs_exc, "resume_account_captchas.sweep")
                 rows = []
             for (job_id,) in rows:
+                if not self._owns_job(str(job_id)):
+                    continue
                 print(f"[GÖZETİMSİZ] hesabı açılmış, bekleyen başvuru yeniden dolduruluyor: {job_id}")
                 self._rerun_opened_account(str(job_id))
         self._resume_opened_tenants()
@@ -2705,7 +2727,7 @@ class LocalFallbackProcessor:
         try:
             for job_id, final_url, external_url in rows:
                 job_id = str(job_id)
-                if job_id in done:
+                if job_id in done or not self._owns_job(job_id):
                     continue
                 key = ""
                 for url in (left_on.get(job_id), final_url, external_url):
@@ -2789,7 +2811,7 @@ class LocalFallbackProcessor:
         waiting = self._captcha_pending_urls()
         for candidate in [p for p in list(self.context.pages) if not p.is_closed()]:
             try:
-                if id(candidate) in kept or "linkedin.com/" in str(candidate.url or "").casefold():
+                if id(candidate) in kept or _scanner_tab(str(candidate.url or "")):
                     continue
                 if self._url_key(str(candidate.url or "")) in waiting:
                     kept.add(id(candidate))
@@ -2805,7 +2827,7 @@ class LocalFallbackProcessor:
         # tabs to make room for ordinary ones -- silently: every filled form
         # moved to the CAPTCHA window was gone by morning (2026-10-17).
         pages = [p for p in list(self.context.pages) if not p.is_closed() and id(p) not in kept
-                 and "linkedin.com/" not in str(p.url or "").casefold()]
+                 and not _scanner_tab(str(p.url or ""))]
         cap = int(guard.s.get("max_open_tabs") or 0)
         if cap and len(pages) > cap:
             for extra in pages[:len(pages) - cap]:

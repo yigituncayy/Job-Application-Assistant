@@ -57,6 +57,14 @@ class ExternalRunner:
                     enable_foreground_mode()
                     print("[MOD 4] tarayıcı ön planda çalışacak; ekran ve uyku kapanmaz.")
                     source_mode = "unattended"
+                if self.config.get("_source") == "indeed":
+                    if source_mode == "unattended":
+                        return self._hand_off_indeed(session)
+                    if processor is None:
+                        print("Local ATS motoru kapalı; Indeed kaynağı çalışamaz.")
+                        return 2
+                    guard = self._attended_guard(processor, session)
+                    return self._run_indeed(page, db, processor)
                 if source_mode == "unattended":
                     return self._hand_off_unattended(page, db, bridge, session)
 
@@ -230,6 +238,8 @@ class ExternalRunner:
                 unattended.install(guard)
                 processor.unattended = guard
                 guard.start(cancel_event=processor._hot_skip_event)
+                if str(guard.state.get("source") or "") == "indeed":
+                    return self._indeed_child(playwright, session, processor, guard, db)
                 url = str(guard.state.get("resume_url") or guard.state.get("search_url") or "")
                 if not url:
                     print("[GÖZETİMSİZ] kayıtlı LinkedIn araması yok; çalışma başlatılamıyor.")
@@ -318,6 +328,104 @@ class ExternalRunner:
                 session.launched_by_us = False
                 session.close()
             db.close()
+
+    # -- Indeed (second source, user 2026-11-28) ------------------------------
+    def _attended_guard(self, processor, session):
+        from . import unattended
+        guard = unattended.Guard(
+            self.config, unattended.new_run_dir(self.project_root, "indeed_m1"),
+            cdp_endpoint=session.endpoint, attended=True,
+        )
+        unattended.install(guard)
+        processor.unattended = guard
+        guard.start(cancel_event=processor._hot_skip_event)
+        print(f"[RAPOR] ilan kayıtları ve rapor: {guard.run_dir}")
+        return guard
+
+    def _indeed_scanner(self, page, db, processor):
+        from .indeed_scanner import IndeedScanner
+        processor.job_source = "indeed"
+        scanner = IndeedScanner(page, db, self.config, local_handler=processor.process_job)
+        processor.search_location_provider = scanner.search_location
+        scanner.between_jobs_hook = processor.between_jobs
+        return scanner
+
+    def _hand_off_indeed(self, session) -> int:
+        """Mode 3/4 on Indeed: no search to set up; the rotation starts at once."""
+        from . import unattended
+        from .indeed_scanner import IndeedScanner
+
+        url = IndeedScanner(None, None, self.config).search_template_url  # type: ignore[arg-type]
+        run_dir = unattended.new_run_dir(self.project_root, "indeed")
+        state = {"source": "indeed", "search_url": url, "resume_url": url,
+                 "started": time.strftime("%Y-%m-%d %H:%M:%S")}
+        (run_dir / "state.json").write_text(__import__("json").dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+        session.launched_by_us = False
+        self.unattended_run_dir = run_dir
+        return unattended.EXIT_HANDOFF
+
+    def _indeed_rounds(self, scanner, total) -> None:
+        """Every page of every (country, role) search; a full rotation then rests."""
+        rest = max(60, int(dict(self.config.get("indeed", {}) or {}).get("rotation_rest_seconds", 1800) or 1800))
+        while True:
+            page_no = scanner.current_page_number()
+            page_stats = scanner.scan_current_page(); self._merge_stats(total, page_stats)
+            self._print_page_stats(page_no, page_stats)
+            if scanner.advance_to_next_results_page():
+                continue
+            scanner.prefer_newest()
+            if scanner.country_index == 0 and scanner.keyword_index == 0:
+                print(f"\n[INDEED] bütün ülke x rol aramaları bitti; {rest // 60} dk sonra baştan.")
+                self._wait(scanner, rest)
+            else:
+                self._wait(scanner, 5)
+
+    def _run_indeed(self, page, db, processor) -> int:
+        scanner = self._indeed_scanner(page, db, processor)
+        total = ScanStats()
+        try:
+            self._indeed_rounds(scanner, total)
+        finally:
+            self._print_stats(total, db)
+        return 0
+
+    def _indeed_child(self, playwright, session, processor, guard, db) -> int:
+        page = self._live_page(session.context)
+        scanner = self._indeed_scanner(page, db, processor)
+        scanner.resume_from(str(guard.state.get("resume_url") or guard.state.get("search_url") or ""))
+        guard.resume_url_provider = lambda: scanner.search_template_url
+        print(f"[GÖZETİMSİZ/INDEED] başladı: {scanner.search_location()} — {scanner.keyword}. Rapor: {guard.run_dir}")
+        total = ScanStats()
+        recoveries = 0
+        while True:
+            try:
+                self._indeed_rounds(scanner, total)
+                return 0
+            except KeyboardInterrupt:
+                raise
+            except Exception as exc:  # noqa: BLE001 - nobody is there to restart it
+                if type(exc).__name__ == "UnattendedStop":
+                    raise
+                recoveries += 1
+                obs.error("unattended.indeed_scan_error", exc=exc, attempt=recoveries)
+                if recoveries > 30:
+                    raise
+                if re.search(r"ERR_(?:INTERNET_DISCONNECTED|NETWORK_CHANGED|NAME_NOT_RESOLVED|CONNECTION_\w+|ADDRESS_UNREACHABLE)", str(exc)):
+                    self._wait_for_network()
+                if not self._browser_alive(session):
+                    print(f"\n[GÖZETİMSİZ/INDEED] tarayıcı yanıt vermiyor; yeniden açılıyor ({recoveries}).")
+                    session, processor = self._relaunch(playwright, session, processor, db)
+                    processor.unattended = guard
+                    guard.cancel_event = processor._hot_skip_event
+                    guard.cdp_endpoint = session.endpoint.rstrip("/")
+                    guard.captcha_tabs = []
+                    processor.job_source = "indeed"
+                    processor.search_location_provider = scanner.search_location
+                    scanner.between_jobs_hook = processor.between_jobs
+                else:
+                    print(f"\n[GÖZETİMSİZ/INDEED] tarama hatası ({type(exc).__name__}: {exc}); aramaya dönülüyor ({recoveries}).")
+                scanner.reattach(self._live_page(session.context), processor.process_job)
+                time.sleep(5)
 
     def _retry_pass(self, db, scanner) -> int:
         """At the end of the results, run failed jobs the engine may now pass.
