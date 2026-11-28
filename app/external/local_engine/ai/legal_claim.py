@@ -277,6 +277,17 @@ _UI_REQUIRED_MARK_RX = re.compile(
 )
 
 
+_AGE_BRACKET_RX = re.compile(
+    r"\b(?:are you|you are)\s+(?:under|below|above|over|younger than|older than)\s+\d{2}\s*(?:years?|yrs?)?\b.{0,60}\b(?:years? old|of age)\b",
+    re.I,
+)
+
+
+def asks_age_bracket(question: str) -> bool:
+    """ "...can you specify if you are under 30 years or above 30 years old?" """
+    return bool(_AGE_BRACKET_RX.search(str(question or "")))
+
+
 def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     """What this question asks about the applicant's standing, or None.
 
@@ -294,8 +305,7 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
     # AN AGE QUESTION IS NOT A STATUS QUESTION, even led by "If you require a
     # work permit, ...": ASML asks "under 30 years or above 30 years old" (the
     # Dutch HSM age threshold); the gate refused the true "Under 30" (2026-11-28).
-    if re.search(r"(?:are you|you are)\s+(?:under|below|above|over|younger than|older than)\s+\d{2}\s*(?:years?|yrs?)?.{0,60}(?:years? old|of age)",
-                 question, re.I):
+    if asks_age_bracket(question):
         return None
     # A BRACKETED NOTE IS NOT THE QUESTION. LSEG: "Are you legally authorized
     # ... in the country for which you are applying? (Please note: ... you may
