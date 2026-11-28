@@ -133,6 +133,23 @@ def findings(answer: str, question: str, profile_data: Any, *, company: str = ""
             invented = _unrecorded(sentence[claim.start():], company)
             if invented:
                 out.append(("claims_unrecorded", f"{', '.join(invented[:3])}: {sentence.strip()[:110]}"))
+        # A LANGUAGE WORKED IN IS A RECORD. "I am comfortable working in Dutch
+        # and English environments" went to Indeed for a Dutch B2 job with no
+        # Dutch on record (Swiss IT, 2026-11-28). Learning it is not a claim.
+        if not re.search(r"\b(?:learn\w*|studying|course|improv\w*|not|no|willing|plan\w*|beginner|basic)\b", s):
+            spans = [m.group(0) for m in re.finditer(
+                r"\b(?:speak\w*|fluen\w*|proficien\w*|native|bilingual|(?:work\w*|communicat\w*|comfortable|operat\w*|"
+                r"support\w*|write|writing|conduct\w*)\s+(?:\w+\s+){0,2}in)\s+(?:both\s+)?"
+                + _LANGS + r"(?:\s*(?:,|and|or|as well as)\s*" + _LANGS + r")*\b"
+                # "Turkish (Native), German (A2)": a language with its own level is the level check's.
+                + r"(?!\s*(?:[abc][12]|basic|elementary|beginner)\b)", s)]
+            for lang in dict.fromkeys(re.findall(r"\b(" + _LANGS[3:-1] + r")\b", " ".join(spans))):
+                if lang in {"english", "turkish"}:
+                    continue
+                rung = {"A1": 1, "A2": 2, "B1": 3, "B2": 4, "C1": 5, "C2": 6}.get(
+                    str(dict(profile.get("preferences") or {}).get(f"{lang}_cefr") or "").upper(), 0)
+                if rung < 3:
+                    out.append(("invented_language", f"{lang}: {sentence.strip()[:110]}"))
         for lang, _between, level in _CEFR_RX.findall(s):
             own = str(dict(profile.get("preferences") or {}).get(f"{lang}_cefr") or "").upper()
             if own and own != level.upper():
@@ -168,7 +185,7 @@ def findings(answer: str, question: str, profile_data: Any, *, company: str = ""
 
 #: Kinds that make an answer unusable (the route is skipped, the next one asked).
 #: denies_record stays audit-only: "not used KVM on Red Hat Linux" names Linux.
-REJECT = {"cautious", "claims_unrecorded", "wrong_level", "invented_cert", "invented_metric", "invented_degree", "years_inflated", "leak"}
+REJECT = {"cautious", "claims_unrecorded", "wrong_level", "invented_language", "invented_cert", "invented_metric", "invented_degree", "years_inflated", "leak"}
 
 
 def rejection(answer: str, question: str, profile_data: Any, *, company: str = "") -> str:
