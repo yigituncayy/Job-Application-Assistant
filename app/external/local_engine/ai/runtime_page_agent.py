@@ -385,6 +385,17 @@ class PageAgentMixin:
                         if not lie:
                             lie = _contradicts_policy(form, detected, full)
                         break
+                    # THE RECORD IS NOT THE AGENT'S TO CLAIM. Hydro (2026-11-28):
+                    # "Yes (in: Are you fluent in Dutch and in English?)" with no
+                    # Dutch on record. Read from the question text alone: the
+                    # UI5 radio group is not always an extracted field.
+                    if not lie and question and option:
+                        from .answer_truth import expected_yes_no, polarity
+
+                        verdict = expected_yes_no(question, getattr(form, "profile_data", {}) or {})
+                        said = polarity(option)
+                        if verdict and said in {"yes", "no"} and said != verdict[0]:
+                            lie = f"record says {verdict[0]} ({verdict[1]})"
                 except Exception as _obs_exc:  # noqa: BLE001
                     obs.swallowed(_obs_exc, "page_agent.click_legal_gate")
                     lie = ""
@@ -406,6 +417,15 @@ class PageAgentMixin:
                     lie = _false_legal_claim(form, ref.detected, str(raw.get("value") or raw.get("option_text") or ""))
                     if not lie and name == "select_option":
                         lie = _contradicts_policy(form, ref.detected, str(raw.get("value") or raw.get("option_text") or ""))
+                    if not lie and name == "select_option":
+                        # The record, as on the click path (Hydro: Dutch fluency).
+                        from .answer_truth import expected_yes_no, polarity
+
+                        verdict = expected_yes_no(normalize_text(str(ref.detected.label or "")),
+                                                  getattr(form, "profile_data", {}) or {})
+                        said = polarity(str(raw.get("value") or raw.get("option_text") or ""))
+                        if verdict and said in {"yes", "no"} and said != verdict[0]:
+                            lie = f"record says {verdict[0]} ({verdict[1]})"
                     # Zscaler: the agent typed "Maslak Mah. Buyukdere Cad.
                     # No: 255, Sariyer, 34398" -- an address nobody has. A
                     # profile box takes the profile's own value or nothing.
