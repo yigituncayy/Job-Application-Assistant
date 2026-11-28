@@ -93,8 +93,9 @@ class IndeedApplyAdapter(GenericAdapter):
             candidates.append((row, label))
         if not candidates:
             return None, ""
-        if final:
-            own = [c for c in candidates if c[0]["tid"] == "submit-application-button"]
+        own_tid = "submit-application-button" if final else "continue-button"
+        if True:
+            own = [c for c in candidates if c[0]["tid"] == own_tid]
             if own:
                 candidates = own
         wanted = is_submit if final else is_next
@@ -102,8 +103,18 @@ class IndeedApplyAdapter(GenericAdapter):
         # Unknown wording: the screen's lowest remaining button is its way on
         # (Indeed draws exactly one primary button per module).
         row, label = named[0] if named else max(candidates, key=lambda c: c[0]["y"])
-        locator = self.page.locator("button").nth(int(row["i"]))
-        return locator, label
+        # Tagged, not counted: Playwright's button list is not the DOM's
+        # (hidden/shadow buttons shift it) -- nth(i) pressed "Lebenslaufoptionen"
+        # instead of "Weiter" and the CV screen never moved (2026-11-28).
+        try:
+            self.page.evaluate(
+                "i => { document.querySelectorAll('[data-eaa-indeed-forward]').forEach(b => b.removeAttribute('data-eaa-indeed-forward'));"
+                " const b = document.querySelectorAll('button')[i]; if (b) b.setAttribute('data-eaa-indeed-forward', '1'); }",
+                int(row["i"]))
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed._forward_button.tag")
+            return None, ""
+        return self.page.locator('button[data-eaa-indeed-forward="1"]').first, label
 
     def _await_forward_button(self, *, final: bool, seconds: float = 12.0):
         """The module renders after its URL: wait for its forward button."""
