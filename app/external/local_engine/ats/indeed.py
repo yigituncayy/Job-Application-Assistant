@@ -233,6 +233,19 @@ class IndeedApplyAdapter(GenericAdapter):
             self.page.wait_for_timeout(400)
         self.page.wait_for_timeout(1200)
 
+    def _review_checkbox_captcha(self) -> bool:
+        """A visible reCAPTCHA checkbox (anchor size=normal) holds the send;
+        the invisible one is the 256x60 badge (size=invisible) and is not this."""
+        try:
+            return bool(self.page.evaluate(
+                r"""() => [...document.querySelectorAll('[data-testid=captcha] iframe, #captcha-wrapper iframe')].some(f => {
+                  const r = f.getBoundingClientRect();
+                  return /[?&]size=normal\b/.test(f.src || '') && r.width >= 200 && r.height >= 60;
+                })"""))
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed._review_checkbox_captcha")
+            return False
+
     @staticmethod
     def _button_idle(button) -> bool:
         try:
@@ -316,6 +329,14 @@ class IndeedApplyAdapter(GenericAdapter):
                     continue
                 self.form.accept_required_consents()
                 button, label = self._await_forward_button(final=True)
+                if button is None and self._review_checkbox_captcha():
+                    # Indeed's "I'm not a robot" box: the send stays disabled
+                    # until a person ticks it (Lidon, Mitie, Life Credit Union
+                    # 2026-11-28 were dropped as "no send button"). The
+                    # person's step: tab left open as CAPTCHA_PENDING.
+                    obs.event("apply.captcha_before_submit", frame="indeed_review")
+                    raise ManualCheckpoint("Indeed: inceleme ekranında 'I'm not a robot' kutusu; tikle + gönder.",
+                                           code="captcha", recoverable=False)
                 if button is None:
                     raise ManualCheckpoint("Indeed inceleme ekranında gönder düğmesi yok", code="action_not_found")
                 if self.stop_before_final_submit:
