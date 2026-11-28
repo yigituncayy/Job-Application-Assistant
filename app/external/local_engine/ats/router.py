@@ -15,6 +15,7 @@ from .generic import GenericAdapter
 from .greenhouse import GreenhouseAdapter
 from .lever import LeverAdapter
 from .join import JoinAdapter
+from .indeed import IndeedApplyAdapter
 from .linkedin_handoff import LinkedInHandoffAdapter
 from .oracle_cloud import OracleCloudAdapter
 from .siemens import SiemensAdapter
@@ -48,6 +49,8 @@ def adapter_type_for(url: str) -> type[ATSAdapter]:
     adapter_type: type[ATSAdapter]
     if host.endswith("linkedin.com") or host.endswith("lnkd.in"):
         adapter_type = LinkedInHandoffAdapter
+    elif host == "smartapply.indeed.com":
+        adapter_type = IndeedApplyAdapter
     elif host == "join.com" or host.endswith(".join.com"):
         adapter_type = JoinAdapter
     elif host.endswith("jobs.siemens.com"):

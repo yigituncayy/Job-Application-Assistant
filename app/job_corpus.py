@@ -26,6 +26,8 @@ DESCRIPTION_SELECTORS = (
     ".jobs-box__html-content",
     "article.jobs-description__container",
     ".jobs-description-content__text",
+    "#jobDescriptionText",
+    "[data-testid=viewjob-job-content]",
 )
 
 
