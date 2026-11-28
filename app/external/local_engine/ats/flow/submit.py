@@ -687,15 +687,26 @@ def _captcha_widget_on_page(page) -> bool:
             return True
     except Exception:  # noqa: BLE001
         pass
+    # The widget can sit in the application's own frame (iCIMS: the login
+    # step is an in_iframe=1 document holding .h-captcha), not the top page.
+    from ...probe.vendor_frames import app_frames
+
     try:
-        return bool(page.evaluate(
-            r"""() => !!document.querySelector(
-              '.cf-turnstile,[data-sitekey],.g-recaptcha,.h-captcha,iframe[src*="challenges.cloudflare.com"],'
-              + 'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="/captcha"],'
-              + 'input[name="cf-turnstile-response"],[name="g-recaptcha-response"],[name="h-captcha-response"]')"""
-        ))
+        frames = app_frames(page) or [page.main_frame]
     except Exception:  # noqa: BLE001
-        return False
+        frames = [page.main_frame]
+    for frame in frames[:8]:
+        try:
+            if frame.evaluate(
+                r"""() => !!document.querySelector(
+                  '.cf-turnstile,[data-sitekey],.g-recaptcha,.h-captcha,iframe[src*="challenges.cloudflare.com"],'
+                  + 'iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="/captcha"],'
+                  + 'input[name="cf-turnstile-response"],[name="g-recaptcha-response"],[name="h-captcha-response"]')"""
+            ):
+                return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
 
 
 def _visible_captcha_challenge(page) -> str:

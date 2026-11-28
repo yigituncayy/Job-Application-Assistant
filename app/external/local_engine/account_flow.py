@@ -2565,6 +2565,20 @@ class AccountFlowManager:
         proceed = find_clickable(self.page, self.EMAIL_CONTINUE_PATTERNS)
         if proceed is None:
             return False
+        # AN E-MAIL STEP GUARDED BY A CAPTCHA WAITS FOR THE PERSON (user,
+        # 2026-11-28). iCIMS' "Enter Your Information" carries an invisible
+        # hCaptcha: the engine's Next started the challenge, the button spun
+        # forever and the step looped. The e-mail is typed, nothing is pressed;
+        # the tab is left open (CAPTCHA_PENDING) for the person to continue.
+        from .ats.flow.submit import _captcha_widget_on_page
+
+        if _captcha_widget_on_page(self.page):
+            obs.event("account.email_step_captcha_left", url=str(self.page.url)[:200])
+            print("      -> hesap kapısı: e-posta adımı CAPTCHA korumalı; basılmıyor, sende")
+            raise ManualCheckpoint(
+                "E-posta adımı CAPTCHA korumalı; e-posta yazıldı, devam düğmesi sende.",
+                code="captcha", recoverable=False,
+            )
         print("      -> hesap kapısı: e-posta adımı ilerletiliyor")
         pressed_at = time.time()
         safe_click(proceed, timeout=5_000)
