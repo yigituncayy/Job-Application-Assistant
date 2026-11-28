@@ -1247,6 +1247,26 @@ class ChoiceWriterMixin(FormEngineConstants):
             # The country may be on the control already; "Other" would replace it.
             if self._dropdown_choice_committed(target, answer):
                 return
+            # A NATIONALITY LIST NAMES PEOPLE, NOT COUNTRIES. Ørsted's
+            # SuccessFactors lists "Afghan, Albanian, ... Turkish"; "Turkey"
+            # found no row and the page agent looped on it (2026-11-28).
+            from ..utils import canonical_country_option
+
+            if intent != "RESIDENCE_COUNTRY" and canonical_country_option(str(answer)) == "turkiye":
+                for demonym in ("Turkish", "Türk", "Türkisch", "Turc", "Turco", "Turks"):
+                    if self._select_virtualized_dropdown(
+                        target, answer=demonym, known_options=field.options, phone_dial=False
+                    ):
+                        print(f"      [FORM-AGENT] {field.label[:60]}: uyruk listesi -> {demonym}")
+                        self._SUBSTITUTED_ROWS[(normalize_text(field.label), normalize_text(str(answer)))] = demonym
+                        return
+            # "OTHER" ONLY WHEN THE COUNTRY IS REALLY ABSENT. Ørsted's Country
+            # held Turkey on the first pass; a later write failed under a
+            # "Loading..." overlay and Other replaced it, ending the job.
+            if canonical_country_option(str(answer)) == "turkiye" and any(
+                canonical_country_option(str(o)) == "turkiye" for o in (field.options or [])
+            ):
+                return
             if self._select_virtualized_dropdown(
                 target, answer="Other", known_options=field.options, phone_dial=False
             ):

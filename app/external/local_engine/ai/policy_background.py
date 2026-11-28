@@ -334,6 +334,34 @@ def resolve(
                 r"jenkins|gitlab|kafka|spark|hadoop|snowflake|databricks|tableau|power bi)\b", q):
                 yes = False
                 grounding = ["skills_years"]
+            # ANY NAMED SUBJECT THE RECORD DOES NOT HOLD, not only the listed
+            # ones. Ørsted: "a minimum of 3 years' experience working on SCADA
+            # systems?" went Yes on total years (2026-11-28). What the question
+            # names, minus generic role words, must be on record.
+            if yes and not matched:
+                obj = re.search(r"\b(?:experience|erfahrung)\b\s+(?:\w+\s+){0,2}?(?:with|on|in|using|of|as an?|as|mit|im)\s+(.{2,80}?)\s*(?:\?|$)", q)
+                if obj:
+                    generic = {
+                        "it", "ict", "information", "technology", "technologies", "technical", "tech", "system", "systems",
+                        "network", "networks", "networking", "infrastructure", "administration", "administrator",
+                        "admin", "engineering", "engineer", "support", "service", "services", "desk", "help", "helpdesk",
+                        "cloud", "server", "servers", "similar", "role", "roles", "position", "positions", "field",
+                        "environment", "environments", "international", "team", "teams", "company", "companies",
+                        "industry", "industries", "customer", "customers", "end", "user", "users", "the", "a", "an",
+                        "and", "or", "of", "for", "to", "in", "on", "with", "related", "relevant", "professional",
+                        "working", "work", "corporate", "enterprise", "large", "scale", "multinational", "global",
+                        "operations", "operational", "projects", "project", "solutions", "tools", "platforms",
+                        "production", "hands", "this", "such", "as", "area", "areas", "domain", "sector", "level",
+                        "years", "year", "experience", "least", "minimum", "plus", "relevant", "like", "including",
+                    }
+                    rest = obj.group(1)
+                    specific = [w for w in re.findall(r"[a-z0-9+#]{2,}", rest) if w not in generic and not w.isdigit()]
+                    if specific:
+                        from .answer_truth import _skill_hits
+
+                        if not _skill_hits(f" {rest} ", {"skills_years": skills}):
+                            yes = False
+                            grounding = ["skills_years"]
             if options:
                 choice=yes_option(options) if yes else no_option(options)
                 if choice:
