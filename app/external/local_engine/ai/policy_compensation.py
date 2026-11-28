@@ -254,7 +254,11 @@ def resolve(
             formatted = str(amount)
         # A VARIABLE/BONUS COMPONENT IS NOT THE SALARY AGAIN: the same 23500
         # went into "Desired salary (variable) per year". He asks no bonus.
-        if re.search(r"\b(?:variable|bonus|commission|provision)\b", q) and not re.search(r"\b(?:fix|fixed|base|basic|total)\b", q):
+        # "...salary INCL. holiday allowances, 13th month AND variable pay" is
+        # the whole package, not the variable part: ASML (Workday, Ireland,
+        # 2026-11-28) got "0" as its minimum expected salary.
+        if re.search(r"\b(?:variable|bonus|commission|provision)\b", q) and not re.search(r"\b(?:fix|fixed|base|basic|total)\b", q) \
+                and not re.search(r"\b(?:incl\w*|including|inclusive|plus|with)\b[^?]{0,100}\b(?:variable|bonus|commission|provision)\b", q):
             amount, formatted, currency_requested = 0, "0", False
         return {
             "status":"planned", "intent":intent, "action":"fill_number",
