@@ -1,6 +1,6 @@
 {
   "indeed": {
-    "countries": ["ireland", "netherlands", "germany", "belgium", "luxembourg", "austria", "spain", "portugal", "france", "poland", "czechia", "sweden", "denmark", "finland", "italy", "romania", "hungary"],
+    "countries": ["germany", "united kingdom", "netherlands", "ireland", "belgium", "austria", "luxembourg", "france", "spain", "portugal", "italy", "poland", "czechia", "sweden", "denmark", "finland", "romania", "hungary", "canada", "united states", "australia", "united arab emirates"],
     "keywords": ["system administrator", "systems engineer", "network engineer", "network administrator", "infrastructure engineer", "IT support", "IT specialist", "IT administrator", "linux administrator", "cloud engineer", "devops engineer", "azure", "microsoft 365", "help desk", "service desk", "IT operations", "data center"],
     "days": 14,
     "max_pages_per_search": 5,
