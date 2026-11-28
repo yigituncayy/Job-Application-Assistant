@@ -478,6 +478,11 @@ class RepeatableSectionMixin(FormEngineConstants):
         # the label's last word after a date word (2026-11-21: the whole
         # "01/01/2020" was searched in a month list).
         tail = label.split()[-1] if label.split() else ""
+        # A label ending in a WHOLE mask ("From Date MMM d, yyyy", UI5) is a
+        # whole date, not its year half (Hydro wrote "2023" into it).
+        from .common import date_mask
+        if date_mask(str(field.label or "").casefold()):
+            return ""
         if re.search(r"\b(?:date|from|to|start|end|since|until)\b", label):
             for part, words in cls._DATE_SECTION_WORDS.items():
                 if tail in words:
