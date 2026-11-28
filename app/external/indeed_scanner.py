@@ -254,30 +254,56 @@ class IndeedScanner:
             self.page = self.page.context.new_page() if self.page is not None else self.page
             self.search_page = self.page
 
+    #: PACE (2026-11-28): Indeed raised its bot check after ~12 searches and
+    #: ~40 adverts in 30 minutes. Each Indeed page waits for this gap since the
+    #: last one, with jitter, so the run reads like a person.
+    _last_goto = 0.0
+
     def _goto(self, url: str) -> None:
+        import random
+
+        from .unattended import beat
+
         self._ensure_page()
+        gap = float(self.cfg.get("seconds_between_pages", 6) or 0)
+        wait = self._last_goto + gap * random.uniform(0.8, 1.6) - time.monotonic()
+        while wait > 0:
+            time.sleep(min(5.0, wait)); wait -= 5.0
+            beat()
         self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        self._last_goto = time.monotonic()
         self._wait_out_challenge()
 
     def _wait_out_challenge(self) -> None:
-        """Indeed's bot check: wait for a person (or for it to clear); never click it."""
+        """Indeed's bot check: wait for a person (or for it to clear); never click it.
+
+        Reloaded every 10 minutes (a cooled-down check often lets the page
+        through); the run waits as long as it takes instead of failing.
+        """
         from .unattended import beat
 
         waited = 0
-        while waited < 900:
+        while True:
             try:
                 title = self.page.title()
                 head = self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 400)")
             except Exception:  # noqa: BLE001 - navigating
                 title, head = "", ""
             if not CHALLENGE_RX.search(f"{title}\n{head}"):
+                if waited:
+                    print(f"[INDEED] güvenlik doğrulaması geçti ({waited // 60} dk); devam.")
                 return
             if waited == 0:
-                print("[INDEED] Indeed güvenlik doğrulaması açıldı; program tıklamaz. Geçince devam edilecek.")
+                print("[INDEED] Indeed güvenlik doğrulaması açıldı; program tıklamaz. Indeed penceresinde tikleyebilirsin; "
+                      "yoksa 10 dk'da bir yeniden denenir.")
                 obs.event("indeed.challenge", level="WARNING", url=str(self.page.url)[:200])
             time.sleep(5); waited += 5
             beat()
-        raise RuntimeError("Indeed güvenlik doğrulaması 15 dk içinde geçmedi")
+            if waited % 600 == 0:
+                try:
+                    self.page.reload(wait_until="domcontentloaded", timeout=60_000)
+                except Exception as exc:  # noqa: BLE001
+                    obs.swallowed(exc, "indeed.challenge.reload")
 
     def session_ok(self) -> bool:
         try:
