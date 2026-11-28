@@ -214,6 +214,33 @@ class IndeedApplyAdapter(GenericAdapter):
                 except Exception as exc:  # noqa: BLE001
                     obs.swallowed(exc, "indeed._raise_zero_to_minimum.fill")
 
+    def _await_send_ready(self, seconds: float = 12.0) -> None:
+        """The review screen's invisible reCAPTCHA token is in before the send.
+
+        A press before it is ready is swallowed by the page: no request, no
+        error, the screen stays (Ryanair/Ardee, 2026-11-28).
+        """
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                ready = self.page.evaluate(
+                    "() => { const t = document.querySelector('textarea[name=\"g-recaptcha-response\"]');"
+                    " return !t || String(t.value || '').length > 20; }")
+            except Exception:  # noqa: BLE001
+                ready = True
+            if ready:
+                break
+            self.page.wait_for_timeout(400)
+        self.page.wait_for_timeout(1200)
+
+    @staticmethod
+    def _button_idle(button) -> bool:
+        try:
+            return bool(button.is_enabled(timeout=1000)) and not bool(button.evaluate(
+                "b => b.getAttribute('aria-busy') === 'true' || !!b.querySelector('[role=progressbar], [class*=spinner i], [class*=loading i]')"))
+        except Exception:  # noqa: BLE001
+            return False
+
     def _required_empty(self) -> bool:
         try:
             return bool(self.page.evaluate(
@@ -261,10 +288,23 @@ class IndeedApplyAdapter(GenericAdapter):
                     # tab stays open as CAPTCHA_PENDING, the send is not pressed again.
                     from .flow.submit import _visible_captcha_challenge
 
-                    for _wait in range(180):
+                    pressed_again = False
+                    for _wait in range(240):
                         self.page.wait_for_timeout(250)
                         if self.is_success() or not self._module().startswith("review"):
                             break
+                        # A SEND THAT NEVER LEFT (Ryanair, Ardee 2026-11-28: no
+                        # mail, still on review; the same press by hand went
+                        # through). After 25 s with the button idle and
+                        # enabled, it is pressed once more; Indeed itself
+                        # refuses a second application to one job.
+                        if _wait == 100 and not pressed_again:
+                            again, again_label = self._forward_button(final=True)
+                            if again is not None and self._button_idle(again):
+                                pressed_again = True
+                                print("      [INDEED] gönderim 25 sn'de sonuç vermedi; bir kez daha basılıyor")
+                                obs.event("apply.submit_repressed", label=again_label)
+                                self._press(again, again_label)
                         if _visible_captcha_challenge(self.page):
                             obs.event("apply.captcha_after_submit", frame="indeed_review")
                             raise ManualCheckpoint("Indeed: gönderimden sonra CAPTCHA açıldı; çözüp gönder.",
@@ -281,6 +321,7 @@ class IndeedApplyAdapter(GenericAdapter):
                 if self.stop_before_final_submit:
                     raise ManualCheckpoint(f"Live watch stopped before final Submit ({label})",
                                            code="watch_before_submit")
+                self._await_send_ready()
                 self._capture_before_transition(label, 99, final=True)
                 self._submission_attempted = True
                 obs.event("apply.submit_attempted", step=99, label=label)
