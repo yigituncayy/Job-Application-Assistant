@@ -90,6 +90,34 @@ _HEX_RUN = "0123456789abcdef" * 2
 def _decoy_jk(jk: str) -> bool:
     return jk in _HEX_RUN or jk == "0f1e2d3c4b5a6978"
 
+#: A TITLE IN THE LOCAL LANGUAGE IS A LOCAL-LANGUAGE ADVERT. Measured on
+#: de.indeed.com (2026-11-28): every "IT-Systemadministrator (m/w/d)" opened was
+#: a German advert, ~4 s each. Words that only exist in that language; an
+#: English title written in Germany ("Junior IT System Administrator (m/w/d)")
+#: carries none of them and is still opened and read.
+TITLE_LANGUAGE_WORDS: dict[str, re.Pattern[str]] = {
+    "de": re.compile(r"(?<![\w])(?:\w*systemadministrator\w*|\w*mitarbeiter\w*|\w*techniker\w*|fachinformatiker\w*|"
+                     r"sachbearbeiter\w*|für|und|mit|im|standort|schwerpunkt|leiter\w*|betreuer\w*|\w*betreuung|"
+                     r"administrator\*?in|\w+\*in|referent\w*|berater\w*|ingenieur\w*|stellv\.?)(?![\w])", re.I),
+    "nl": re.compile(r"(?<![\w])(?:\w*beheerder\w*|medewerker\w*|\w*specialist\s+ict|ict-?\w*er|en|voor|uur|monteur)(?![\w])", re.I),
+    "fr": re.compile(r"(?<![\w-])(?:administrateur\w*|technicien\w*|ingénieur\w*|réseaux?|systèmes?|chargé\w*|responsable|h/f|f/h)(?![\w])", re.I),
+    "es": re.compile(r"(?<![\w-])(?:administrador\w*|técnico\w*|ingeniero\w*|redes|sistemas|soporte)(?![\w])", re.I),
+    "it": re.compile(r"(?<![\w-])(?:sistemista|tecnico|amministratore|sistemi|reti)(?![\w])", re.I),
+    "pl": re.compile(r"(?<![\w-])(?:specjalista|administrator\w* (?:systemów|sieci)|informatyk\w*|wsparcia|sieci|systemów)(?![\w])", re.I),
+    "pt": re.compile(r"(?<![\w-])(?:técnico\w*|administrador\w*|sistemas|informática)(?![\w])", re.I),
+    "sv": re.compile(r"(?<![\w-])(?:systemadministratör|tekniker|drifttekniker|nätverkstekniker|systemförvaltare)(?![\w])", re.I),
+}
+
+
+def title_language(title: str) -> str:
+    """The local language a job title is written in, or "" (English / unsure)."""
+    text = " ".join(str(title or "").split())
+    for lang, rx in TITLE_LANGUAGE_WORDS.items():
+        if rx.search(text):
+            return lang
+    return ""
+
+
 _CARDS_JS = r"""() => {
   const out = [];
   for (const a of document.querySelectorAll('a[data-jk]')) {
@@ -365,6 +393,9 @@ class IndeedScanner:
                 skip("TITLE_SKIPPED", f"Skipped title word: {word}", "SKIP-TITLE"); continue
             if self._location_is_skipped(location):
                 skip("LOCATION_SKIPPED", f"Skipped location: {location}", "SKIP-LOCATION"); continue
+            local = title_language(title)
+            if local:
+                skip("LANGUAGE_SKIPPED", f"Title language: {local}", "SKIP-LANGUAGE"); continue
             if card.get("applied"):
                 skip("ALREADY_APPLIED", "Indeed card says applied", "SKIP"); stats.already_applied += 1; continue
             twin = self.db.submitted_twin(company, title, key)
