@@ -200,9 +200,19 @@ class IndeedScanner:
     def keyword(self) -> str:
         return self.keywords[self.keyword_index % len(self.keywords)]
 
+    #: ENGLISH ADVERTS ONLY, WHERE INDEED CAN SAY SO (2026-11-28). The first
+    #: real run read 42 German adverts in Germany and applied to none; with
+    #: ``lang=en`` de.indeed.com "IT support" went from 16 mostly German cards
+    #: to the one English advert. nl/pl/it/se answer ``lang=en`` with zero
+    #: cards even where English adverts exist, so an empty first page is read
+    #: again without it (the advert language gate still decides there).
+    lang_en = True
+
     def search_url(self, start: int | None = None) -> str:
         start = self.start if start is None else start
         query = [("q", f"title:({self.keyword})"), ("sort", "date"), ("fromage", str(self.fromage))]
+        if self.lang_en:
+            query.append(("lang", "en"))
         if start:
             query.append(("start", str(start)))
         return f"https://{EU_DOMAINS[self.country]}/jobs?" + urlencode(query, quote_via=quote_plus)
@@ -220,6 +230,7 @@ class IndeedScanner:
         for index, keyword in enumerate(self.keywords):
             if keyword.casefold() == word:
                 self.keyword_index = index
+        self.lang_en = "lang" in query or not query
         try:
             self.start = max(0, int(query.get("start") or 0))
         except ValueError:
@@ -239,6 +250,7 @@ class IndeedScanner:
             self.country_index = (self.country_index + 1) % len(self.countries)
             self.keyword_index = 0
         self.start = 0
+        self.lang_en = True
         self.search_template_url = self.search_url()
         print(f"[INDEED] sıradaki arama: {self.search_location()} — {self.keyword}")
         return True
@@ -345,11 +357,17 @@ class IndeedScanner:
 
     def _load_results(self) -> list[dict[str, Any]]:
         self._goto(self.search_template_url)
+        cards: list[dict[str, Any]] = []
         for _ in range(12):
             cards = self._scan_visible_cards()
             if cards:
                 break
             self.page.wait_for_timeout(700)
+        if not cards and self.lang_en and self.start == 0:
+            self.lang_en = False
+            self.search_template_url = self.search_url()
+            print("[INDEED] lang=en bu sitede sonuç vermedi; dil filtresiz aranıyor (ilan dili tek tek okunur).")
+            return self._load_results()
         for _ in range(4):  # lazy rows below the fold
             self.page.mouse.wheel(0, 2500)
             self.page.wait_for_timeout(500)
@@ -563,4 +581,5 @@ class IndeedScanner:
 
     def reset_to_first_results_page(self) -> None:
         self.start = 0
+        self.lang_en = True
         self.search_template_url = self.search_url()
