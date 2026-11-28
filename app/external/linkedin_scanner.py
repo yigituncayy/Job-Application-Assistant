@@ -772,8 +772,39 @@ class ExternalLinkedInScanner:
             obs.swallowed(_obs_exc, "session_cookie")
             return True
 
+    # LINKEDIN'S "IMPORTANT NOTICE" IS NOT A SIGN-OUT (2026-11-28). On
+    # /login it says the account "accessed a high volume of LinkedIn profile
+    # data" and asks to tick "I've reviewed the policy" + Continue; the run
+    # read the /login URL as a lost session and waited forever. The operator
+    # asked for the run to continue past it.
+    _NOTICE_RX = re.compile(r"(?i)reviewed the policy|important notice from linkedin")
+
+    def _dismiss_policy_notice(self) -> bool:
+        try:
+            text = str(self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 5000)") or "")
+            if not self._NOTICE_RX.search(text):
+                return False
+            box = self.page.locator('input[type="checkbox"]').first
+            if box.count() and not box.is_checked():
+                try:
+                    box.check(timeout=5_000)
+                except Exception:  # noqa: BLE001 - a styled box takes a label click
+                    self.page.get_by_text(re.compile(r"(?i)reviewed the policy")).first.click(timeout=5_000)
+            self.page.get_by_role("button", name=re.compile(r"(?i)^\s*continue\s*$")).first.click(timeout=10_000)
+            self.page.wait_for_load_state("domcontentloaded", timeout=30_000)
+            self.page.wait_for_timeout(2_500)
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "dismiss_policy_notice")
+            return False
+        obs.event("linkedin.policy_notice_dismissed", url=str(self.page.url)[:200])
+        print("[OTURUM] LinkedIn 'Important notice' onaylandı (I've reviewed the policy + Continue); devam.")
+        return True
+
     def session_lost(self) -> bool:
         url = str(self.page.url or "")
+        if "linkedin.com" in url.casefold():
+            self._dismiss_policy_notice()
+            url = str(self.page.url or "")
         if "linkedin.com" not in url.casefold():
             return False
         return bool(self._SESSION_LOST_RX.search(url)) or not self._session_cookie()
@@ -814,8 +845,10 @@ class ExternalLinkedInScanner:
                     print(f"[OTURUM] Google hesap seçicide {rows.count()} hesap var; seçim operatöre bırakıldı.")
                     return False
                 rows.first.click(timeout=10_000)
-            for _ in range(30):
+            for _ in range(45):
                 self.page.wait_for_timeout(1_000)
+                # The notice comes up right after the Google sign-in too.
+                self._dismiss_policy_notice()
                 if self._session_cookie():
                     obs.event("linkedin.google_relogin", ok=True)
                     print("[OTURUM] LinkedIn'e Google ile yeniden girildi.")
