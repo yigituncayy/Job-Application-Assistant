@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import re
+import time
+from urllib.parse import urlsplit
+
+from ..exceptions import ManualCheckpoint
+from ..models import SubmissionResult
+from .generic import GenericAdapter
+from .... import obs
+
+
+class IndeedApplyAdapter(GenericAdapter):
+    """Indeed's own application form (smartapply.indeed.com), screen by screen.
+
+    One module per URL (``/indeedapply/form/<module>``): contact-info,
+    resume-selection, questions/N, work-experience, review, post-apply. A
+    signed-in applicant with a complete profile lands on the review screen
+    at once.
+
+    Measured 2026-11-28 (ie.indeed.com, generic engine): the review screen's
+    send was not recognised, and the page agent pressed "Edit", "Change
+    country" and then "Save and close", which leaves the application. So the
+    forward button is taken structurally per screen, and Indeed's own exits
+    (``ExitLinkWithModalComponent-exitButton``, "Report an issue", Edit/Change
+    links) are never pressed.
+    """
+
+    name = "indeed_apply"
+
+    #: When set (tools/live_form_health.py --watch), stop on the review screen.
+    stop_before_final_submit = False
+
+    _MODULE_RX = re.compile(r"/indeedapply/form/([^?#]+)", re.I)
+    _EXIT_TESTIDS = ("ExitLinkWithModalComponent", "midApplyFeedbackButton", "JobInfoCard",
+                     "email-field-readonly", "resume-", "change", "edit")
+    _NOT_FORWARD = re.compile(
+        r"\b(?:save and close|speichern und schlie|report an issue|problem melden|edit|bearbeiten|ändern|"
+        r"change|wijzig|bewerk|modifier|modifica|editar|edytuj|zmień|upravit|redigera|rediger|muokkaa|"
+        r"view|preview|vorschau|anzeigen|show|expand|cancel|abbrechen|back|zurück|terug|retour|indietro|atrás|wstecz|"
+        r"skip to main|home|messages|notifications|withdraw)\b", re.I)
+    _SUCCESS_RX = re.compile(
+        r"your application has been submitted|application submitted|bewerbung wurde (?:gesendet|versendet|übermittelt)|"
+        r"ihre bewerbung wurde|sollicitatie is verzonden|je sollicitatie is verstuurd|candidature a été envoyée|"
+        r"candidatura è stata inviata|solicitud se ha enviado|candidatura foi enviada|aplikacja została wysłana|"
+        r"ansökan har skickats|ansøgning er sendt|hakemus on lähetetty|žádost byla odeslána|jelentkezés elküldve|"
+        r"candidatura a fost trimisă|başvurunuz gönderildi", re.I)
+
+    def _module(self) -> str:
+        match = self._MODULE_RX.search(urlsplit(str(self.page.url or "")).path)
+        return match.group(1).casefold().strip("/") if match else ""
+
+    def is_success(self) -> bool:
+        module = self._module()
+        if module.startswith("post-apply") or "/post-apply" in str(self.page.url or ""):
+            return True
+        try:
+            text = self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 3000)")
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(self._SUCCESS_RX.search(str(text or "")))
+
+    def _forward_button(self, *, final: bool):
+        """The screen's own forward control: its send on review, Continue elsewhere."""
+        from ..action_words import is_next, is_submit, unecho
+
+        try:
+            rows = self.page.evaluate(
+                r"""() => [...document.querySelectorAll('button')]
+                  .map((b, i) => {
+                    const r = b.getBoundingClientRect();
+                    return {i, label: (b.innerText || b.getAttribute('aria-label') || '').trim(),
+                            tid: b.getAttribute('data-testid') || '', y: r.top + window.scrollY,
+                            vis: r.width > 0 && r.height > 0,
+                            off: b.disabled || b.getAttribute('aria-disabled') === 'true',
+                            header: !!b.closest('header, nav, footer')};
+                  })"""
+            ) or []
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed._forward_button")
+            return None, ""
+        seen, candidates = set(), []
+        for row in rows:
+            if row["i"] in seen or not row["vis"] or row["off"] or row["header"]:
+                continue
+            seen.add(row["i"])
+            label = unecho(str(row["label"] or ""))
+            tid = str(row["tid"] or "")
+            if not label or any(t.casefold() in tid.casefold() for t in self._EXIT_TESTIDS):
+                continue
+            if self._NOT_FORWARD.search(label):
+                continue
+            candidates.append((row, label))
+        if not candidates:
+            return None, ""
+        if final:
+            own = [c for c in candidates if c[0]["tid"] == "submit-application-button"]
+            if own:
+                candidates = own
+        wanted = is_submit if final else is_next
+        named = [c for c in candidates if wanted(c[1])]
+        # Unknown wording: the screen's lowest remaining button is its way on
+        # (Indeed draws exactly one primary button per module).
+        row, label = named[0] if named else max(candidates, key=lambda c: c[0]["y"])
+        locator = self.page.locator("button").nth(int(row["i"]))
+        return locator, label
+
+    def _await_forward_button(self, *, final: bool, seconds: float = 12.0):
+        """The module renders after its URL: wait for its forward button."""
+        deadline = time.monotonic() + seconds
+        while True:
+            button, label = self._forward_button(final=final)
+            if button is not None or time.monotonic() > deadline or self.page.is_closed():
+                return button, label
+            self.page.wait_for_timeout(400)
+
+    def _press(self, button, label: str) -> bool:
+        before = str(self.page.url or "")
+        try:
+            button.scroll_into_view_if_needed(timeout=2000)
+            button.click(timeout=4000)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed._press")
+            return False
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if self.page.is_closed() or str(self.page.url or "") != before:
+                break
+            self.page.wait_for_timeout(150)
+        self.page.wait_for_timeout(900)
+        print(f"      [INDEED] {label} -> {self._module() or self.page.url}")
+        return str(self.page.url or "") != before
+
+    def _choose_uploaded_resume(self) -> None:
+        """Send the PDF CV (the applicant's own layout), not Indeed's generated one."""
+        try:
+            radio = self.page.locator('input[type=radio][name=resume-selection][value=file]').first
+            if radio.count() and not radio.is_checked():
+                rid = radio.get_attribute("id")
+                label = self.page.locator(f'label[for="{rid}"]').first if rid else None
+                if label is not None and label.count():
+                    label.click(timeout=3000)
+                else:
+                    radio.check(timeout=3000, force=True)
+                self.page.wait_for_timeout(500)
+                print("      [INDEED] CV: yüklenmiş PDF seçildi")
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed._choose_uploaded_resume")
+
+    def _required_empty(self) -> bool:
+        try:
+            return bool(self.page.evaluate(
+                r"""() => [...document.querySelectorAll('input, textarea, select')].some(e => {
+                  const r = e.getBoundingClientRect();
+                  return r.width > 0 && (e.required || e.getAttribute('aria-required') === 'true')
+                    && !['radio', 'checkbox', 'hidden', 'file'].includes(e.type) && !String(e.value || '').trim();
+                })"""
+            ))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def run(self) -> SubmissionResult:
+        host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+        if not host.endswith("smartapply.indeed.com"):
+            return super().run()
+        last, repeats = "", 0
+        for _ in range(30):
+            self.check_cancelled()
+            if self.page.is_closed():
+                raise ManualCheckpoint("Indeed başvuru sekmesi kapandı", code="tab_closed", recoverable=False)
+            if self.is_success():
+                return SubmissionResult(
+                    "SUBMITTED", "Indeed Apply: başvuru gönderildi",
+                    confirmation=str(self.page.url or ""),
+                    metadata={"success_reasons": ["indeed_post_apply"]},
+                )
+            module = self._module()
+            host = (urlsplit(str(self.page.url or "")).hostname or "").casefold()
+            if not host.endswith("smartapply.indeed.com"):
+                if getattr(self, "_submission_attempted", False):
+                    return SubmissionResult("UNCONFIRMED", f"Indeed: gönderimden sonra {host} açıldı")
+                raise ManualCheckpoint(f"Indeed başvuru formundan çıkıldı: {self.page.url}", code="left_form",
+                                       recoverable=False)
+            repeats = repeats + 1 if module == last else 0
+            last = module
+            if repeats >= 3:
+                raise ManualCheckpoint(f"Indeed ekranı ilerlemiyor: {module}", code="indeed_stuck")
+            self.page.wait_for_timeout(400)
+            if module.startswith("review"):
+                if getattr(self, "_submission_attempted", False):
+                    for _wait in range(60):
+                        self.page.wait_for_timeout(250)
+                        if self.is_success() or not self._module().startswith("review"):
+                            break
+                    if self.is_success():
+                        continue
+                    if self._module().startswith("review"):
+                        return SubmissionResult("UNCONFIRMED", "Indeed: gönder basıldı, onay ekranı gelmedi")
+                    continue
+                self.form.accept_required_consents()
+                button, label = self._await_forward_button(final=True)
+                if button is None:
+                    raise ManualCheckpoint("Indeed inceleme ekranında gönder düğmesi yok", code="action_not_found")
+                if self.stop_before_final_submit:
+                    raise ManualCheckpoint(f"Live watch stopped before final Submit ({label})",
+                                           code="watch_before_submit")
+                self._capture_before_transition(label, 99, final=True)
+                self._submission_attempted = True
+                obs.event("apply.submit_attempted", step=99, label=label)
+                self._press(button, label)
+                continue
+            if module.startswith("resume-selection"):
+                self._choose_uploaded_resume()
+            elif module.startswith("contact-info"):
+                if self._required_empty():
+                    self.form.fill_visible_form()
+            else:
+                # Employer questions, work experience, documents: the engine.
+                before = str(self.page.url or "")
+                self.form.fill_visible_form()
+                if str(self.page.url or "") != before:
+                    continue
+            button, label = self._await_forward_button(final=False)
+            if button is None:
+                raise ManualCheckpoint(f"Indeed ekranında devam düğmesi yok: {module}", code="action_not_found")
+            self._press(button, label)
+        raise ManualCheckpoint("Indeed başvurusu 30 ekranda bitmedi", code="indeed_stuck")

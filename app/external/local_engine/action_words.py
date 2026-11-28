@@ -24,6 +24,7 @@ import re
 NEXT_WORDS: tuple[str, ...] = (
     # English
     "next", "next step", "continue", "continue application", "save and continue",
+    "folytatás", "folytatas", "tovább", "tovabb",
     "save & continue", "save and next", "proceed", "review", "review application",
     "complete profile", "go to next", "forward",
     # softgarden (EOS): an accordion of three steps; section 2's own button
@@ -160,6 +161,11 @@ SUBMIT_WORDS: tuple[str, ...] = (
     "skicka", "skicka ansökan", "skicka ansokan", "slutför", "slutfor",
     "send søknad", "send soknad", "fullfør", "fullfor",
     "send ansøgning", "send ansogning", "afslut",
+    # Indeed Apply (smartapply) review screens, per EU locale (2026-11-28).
+    "skicka din ansökan", "skicka din ansokan", "indsend ansøgning", "indsend ansogning",
+    "indsend din ansøgning", "indsend din ansogning", "send din ansøgning", "send din ansogning",
+    "jelentkezés elküldése", "jelentkezes elkuldese", "jelentkezés beküldése", "jelentkezes bekuldese",
+    "wyślij zgłoszenie", "wyslij zgloszenie", "wyślij swoją aplikację", "wyslij swoja aplikacje",
     # Finnish "valmis" is "ready/done", not "send": it lives with the weak
     # finals, or a half-filled step could be read as the last click.
     "lähetä", "laheta", "lähetä hakemus", "laheta hakemus",

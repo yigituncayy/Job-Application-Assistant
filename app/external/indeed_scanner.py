@@ -1,0 +1,509 @@
+"""Indeed discovery for External Apply: the second job source (user, 2026-11-28).
+
+The LinkedIn scanner's contract, on Indeed's pages: read the result cards,
+skip what the shared filters skip, open each advert, resolve its Apply, and
+hand the job to the same Local ATS engine (``local_handler``). Both sources
+write one database, so a posting sent from LinkedIn is not sent again from
+Indeed (``submitted_twin`` / ``submitted_elsewhere``).
+
+Measured on the live site (de/ie/nl.indeed.com, 2026-11-28):
+  - a card is ``a[data-jk]`` inside ``.job_seen_beacon``; Indeed also plants
+    invisible decoy ids (``123456789abcdef0``) with no card text -- a bot
+    trap, never opened;
+  - ``q=title:(<role>)`` searches the title only; a bare keyword returned
+    "Analytics Manager" for "IT support";
+  - the advert page names its Apply by test id: ``viewjob-indeed-apply``
+    (Indeed's own form, smartapply.indeed.com) or ``viewjob-apply`` (an
+    ``applystart`` redirect to the employer's site);
+  - the card's location names no country ("28207 Bremen"): the country is the
+    domain's, appended so salary and location rules see it.
+
+Indeed runs in its OWN Brave (port 9332, its own profile): a second CDP client
+on the LinkedIn run's browser freezes its new tabs at about:blank.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from typing import Any, Callable
+from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
+
+from playwright.sync_api import Page
+
+from .ats_router import ATSRouter
+from .database import ExternalDatabase
+from .job_filters import blocked_title_word
+from .language_gate import non_english, text_language
+from .linkedin_scanner import ScanStats
+from .local_engine.exceptions import HotSkip
+from .models import ExternalJob
+from .. import obs
+
+#: EU member states with an Indeed site (Greece and Bulgaria are skip_locations).
+#: Keys are country_pay's table keys, so the salary rule reads them as they are.
+EU_DOMAINS: dict[str, str] = {
+    "germany": "de.indeed.com",
+    "netherlands": "nl.indeed.com",
+    "ireland": "ie.indeed.com",
+    "belgium": "be.indeed.com",
+    "austria": "at.indeed.com",
+    "luxembourg": "lu.indeed.com",
+    "poland": "pl.indeed.com",
+    "czechia": "cz.indeed.com",
+    "portugal": "pt.indeed.com",
+    "spain": "es.indeed.com",
+    "sweden": "se.indeed.com",
+    "denmark": "dk.indeed.com",
+    "finland": "fi.indeed.com",
+    "france": "fr.indeed.com",
+    "italy": "it.indeed.com",
+    "romania": "ro.indeed.com",
+    "hungary": "hu.indeed.com",
+}
+
+#: How a country is written in a location line (country_pay.country_of reads it).
+COUNTRY_LABEL: dict[str, str] = {
+    "czechia": "Czech Republic",
+}
+
+DEFAULT_KEYWORDS: tuple[str, ...] = (
+    "system administrator", "systems engineer", "network engineer", "network administrator",
+    "infrastructure engineer", "IT support", "IT specialist", "IT administrator",
+    "linux administrator", "cloud engineer", "devops engineer", "azure", "microsoft 365",
+    "help desk", "service desk", "IT operations", "data center",
+)
+
+#: The advert says the applicant already applied ("Applied" badge / banner).
+APPLIED_RX = re.compile(
+    r"\b(?:you applied|applied on|already applied|beworben am|sie haben sich beworben|"
+    r"gesolliciteerd op|vous avez postulé|candidatura inviata|başvurdunuz|aplikowano)\b", re.I)
+EXPIRED_RX = re.compile(
+    r"\b(?:this job has expired|job has expired|stellenanzeige ist abgelaufen|"
+    r"vacature is verlopen|cette offre (?:a )?expiré|offerta scaduta)\b", re.I)
+#: Indeed's own bot check (Cloudflare). Never solved by the program.
+CHALLENGE_RX = re.compile(r"just a moment|additional verification required|security check|verify you are human", re.I)
+#: Decoy ids seen on the live pages: runs of consecutive hex digits.
+_HEX_RUN = "0123456789abcdef" * 2
+
+
+def _decoy_jk(jk: str) -> bool:
+    return jk in _HEX_RUN or jk == "0f1e2d3c4b5a6978"
+
+_CARDS_JS = r"""() => {
+  const out = [];
+  for (const a of document.querySelectorAll('a[data-jk]')) {
+    const card = a.closest('.job_seen_beacon') || a.closest('li');
+    if (!card) continue;
+    const r = card.getBoundingClientRect();
+    const text = (card.innerText || '').trim();
+    if (!r.width || !r.height || !text) continue;          // decoy: invisible / empty
+    const pick = s => { const n = card.querySelector(s); return n ? (n.innerText || '').trim() : ''; };
+    out.push({
+      job_id: a.dataset.jk,
+      title: (a.innerText || a.getAttribute('aria-label') || '').trim(),
+      company: pick('[data-testid=company-name]'),
+      location: pick('[data-testid=text-location]'),
+      easy: !!card.querySelector('[data-testid=indeedApply], .iaIcon, [class*=indeedApply]')
+            || /Easily apply|Schnellbewerbung|Eenvoudig solliciteren|Candidature simplifiée|Candidatura semplice|Solicitud sencilla|Szybka aplikacja/i.test(text),
+      applied: /\bApplied\b|Beworben|Gesolliciteerd|Postulé|Candidato|Başvuruldu/.test(text),
+    });
+  }
+  return out;
+}"""
+
+_DETAIL_JS = r"""() => {
+  const t = s => { const n = document.querySelector(s); return n ? (n.innerText || '').trim() : ''; };
+  const ia = document.querySelector('[data-testid=viewjob-indeed-apply]');
+  const ex = document.querySelector('[data-testid=viewjob-apply]');
+  return {
+    title: t('[data-testid=vj-job-title]') || t('h1'),
+    company: t('[data-testid=inlineHeader-companyName]') || t('[data-company-name]') || t('[data-testid=company-info-metadata]'),
+    location: t('[data-testid=inlineHeader-companyLocation]') || t('[data-testid=job-location]'),
+    header: t('[data-testid=company-info-metadata]'),
+    description: t('#jobDescriptionText') || t('[data-testid=viewjob-job-content]'),
+    indeed_apply: ia ? (ia.getAttribute('href') || '') : '',
+    external_apply: ex ? (ex.getAttribute('href') || '') : '',
+    body: (document.body.innerText || '').slice(0, 4000),
+  };
+}"""
+
+
+class IndeedScanner:
+    """Indeed search rotation (EU countries x roles) feeding the Local ATS engine."""
+
+    results_page_size = 10
+
+    def __init__(
+        self,
+        page: Page,
+        db: ExternalDatabase,
+        config: dict[str, Any],
+        local_handler: Callable[[str], bool] | None = None,
+    ) -> None:
+        self.page = page
+        self.search_page: Page | None = page
+        self.db = db
+        self.config = config
+        self.local_handler = local_handler
+        self.external_cfg = dict(config.get("external", {}) or {})
+        cfg = dict(config.get("indeed", {}) or {})
+        self.cfg = cfg
+        wanted = [str(c).casefold() for c in (cfg.get("countries") or list(EU_DOMAINS))]
+        self.countries = [c for c in wanted if c in EU_DOMAINS] or list(EU_DOMAINS)
+        self.keywords = [str(k) for k in (cfg.get("keywords") or DEFAULT_KEYWORDS) if str(k).strip()]
+        self.fromage = int(cfg.get("days", 7) or 7)
+        self.max_pages = max(1, int(cfg.get("max_pages_per_search", 5) or 5))
+        self.max_jobs = int(config.get("linkedin", {}).get("max_jobs_per_run", 100) or 100)
+        self.router = ATSRouter(config)
+        self.processed_ids: set[str] = set()
+        self.between_jobs_hook: Callable[[], None] | None = None
+        self.country_index = 0
+        self.keyword_index = 0
+        self.start = 0
+        self.search_template_url = self.search_url()
+
+    # -- rotation ------------------------------------------------------------
+    @property
+    def country(self) -> str:
+        return self.countries[self.country_index % len(self.countries)]
+
+    @property
+    def keyword(self) -> str:
+        return self.keywords[self.keyword_index % len(self.keywords)]
+
+    def search_url(self, start: int | None = None) -> str:
+        start = self.start if start is None else start
+        query = [("q", f"title:({self.keyword})"), ("sort", "date"), ("fromage", str(self.fromage))]
+        if start:
+            query.append(("start", str(start)))
+        return f"https://{EU_DOMAINS[self.country]}/jobs?" + urlencode(query, quote_via=quote_plus)
+
+    def resume_from(self, url: str) -> None:
+        """Put the rotation where a restarted child's saved search URL was."""
+        parts = urlsplit(str(url or ""))
+        host = (parts.hostname or "").casefold()
+        query = dict(parse_qsl(parts.query))
+        for index, country in enumerate(self.countries):
+            if EU_DOMAINS[country] == host:
+                self.country_index = index
+        m = re.match(r"title:\((.*)\)$", str(query.get("q") or ""))
+        word = (m.group(1) if m else str(query.get("q") or "")).casefold()
+        for index, keyword in enumerate(self.keywords):
+            if keyword.casefold() == word:
+                self.keyword_index = index
+        try:
+            self.start = max(0, int(query.get("start") or 0))
+        except ValueError:
+            self.start = 0
+        self.search_template_url = self.search_url()
+
+    def search_location(self) -> str:
+        return COUNTRY_LABEL.get(self.country, self.country.title())
+
+    def current_page_number(self) -> int:
+        return self.start // self.results_page_size + 1
+
+    def prefer_newest(self) -> bool:
+        """End of one search: the next role (then the next country) at once."""
+        self.keyword_index += 1
+        if self.keyword_index % len(self.keywords) == 0:
+            self.country_index = (self.country_index + 1) % len(self.countries)
+            self.keyword_index = 0
+        self.start = 0
+        self.search_template_url = self.search_url()
+        print(f"[INDEED] sıradaki arama: {self.search_location()} — {self.keyword}")
+        return True
+
+    # -- browser -------------------------------------------------------------
+    def reattach(self, page: Page, local_handler: Callable[[str], bool] | None) -> None:
+        self.page = page
+        self.search_page = page
+        self.local_handler = local_handler
+
+    def _ensure_page(self) -> None:
+        if self.page is None or self.page.is_closed():
+            self.page = self.page.context.new_page() if self.page is not None else self.page
+            self.search_page = self.page
+
+    def _goto(self, url: str) -> None:
+        self._ensure_page()
+        self.page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        self._wait_out_challenge()
+
+    def _wait_out_challenge(self) -> None:
+        """Indeed's bot check: wait for a person (or for it to clear); never click it."""
+        from .unattended import beat
+
+        waited = 0
+        while waited < 900:
+            try:
+                title = self.page.title()
+                head = self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 400)")
+            except Exception:  # noqa: BLE001 - navigating
+                title, head = "", ""
+            if not CHALLENGE_RX.search(f"{title}\n{head}"):
+                return
+            if waited == 0:
+                print("[INDEED] Indeed güvenlik doğrulaması açıldı; program tıklamaz. Geçince devam edilecek.")
+                obs.event("indeed.challenge", level="WARNING", url=str(self.page.url)[:200])
+            time.sleep(5); waited += 5
+            beat()
+        raise RuntimeError("Indeed güvenlik doğrulaması 15 dk içinde geçmedi")
+
+    def session_ok(self) -> bool:
+        try:
+            names = {c["name"] for c in self.page.context.cookies("https://www.indeed.com")}
+        except Exception:  # noqa: BLE001
+            return True
+        return bool(names & {"SHOE", "PPID", "SOCK"})
+
+    def await_session(self, where: str) -> bool:
+        """Signed out of Indeed: wait for the operator to sign in (never types a password)."""
+        from .unattended import beat
+
+        if self.session_ok():
+            return False
+        print(f"[INDEED] Indeed oturumu yok ({where}); bu tarayıcıda Indeed'e giriş yapılması bekleniyor.")
+        obs.event("indeed.session_lost", level="WARNING", where=where)
+        while not self.session_ok():
+            time.sleep(10)
+            beat()
+        print("[INDEED] oturum geri geldi; devam.")
+        return True
+
+    # -- cards ---------------------------------------------------------------
+    def _scan_visible_cards(self) -> list[dict[str, Any]]:
+        try:
+            cards = self.page.evaluate(_CARDS_JS) or []
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed.cards")
+            return []
+        seen: set[str] = set()
+        out = []
+        for card in cards:
+            jk = str(card.get("job_id") or "")
+            if not re.fullmatch(r"[0-9a-f]{16}", jk) or _decoy_jk(jk) or jk in seen:
+                continue
+            seen.add(jk)
+            out.append(card)
+        return out
+
+    def _load_results(self) -> list[dict[str, Any]]:
+        self._goto(self.search_template_url)
+        for _ in range(12):
+            cards = self._scan_visible_cards()
+            if cards:
+                break
+            self.page.wait_for_timeout(700)
+        for _ in range(4):  # lazy rows below the fold
+            self.page.mouse.wheel(0, 2500)
+            self.page.wait_for_timeout(500)
+        return self._scan_visible_cards()
+
+    @staticmethod
+    def job_key(jk: str) -> str:
+        return f"indeed_{jk}"
+
+    def url_for_job(self, jk: str) -> str:
+        return f"https://{EU_DOMAINS[self.country]}/viewjob?jk={jk}"
+
+    def _with_country(self, location: str) -> str:
+        label = self.search_location()
+        location = " ".join(str(location or "").split())
+        if label.casefold() in location.casefold():
+            return location
+        return f"{location}, {label}" if location else label
+
+    def _location_is_skipped(self, location: str) -> bool:
+        words = [str(w).casefold() for w in self.external_cfg.get("skip_locations", ["Greece", "Bulgaria"]) or []]
+        low = str(location or "").casefold()
+        return any(w and re.search(rf"(?<!\w){re.escape(w)}(?!\w)", low) for w in words)
+
+    def _blocked_company(self, company: str) -> str:
+        low = str(company or "").casefold()
+        for word in self.external_cfg.get("skip_companies") or []:
+            if str(word).strip() and str(word).casefold() in low:
+                return str(word)
+        return ""
+
+    # -- one results page ----------------------------------------------------
+    def scan_current_page(self) -> ScanStats:
+        stats = ScanStats()
+        print(f"\nINDEED TARAMA — {self.search_location()} / {self.keyword} / sayfa {self.current_page_number()}")
+        self.await_session("arama")
+        cards = self._load_results()
+        self._last_card_count = len(cards)
+        for card in cards:
+            if stats.processed >= self.max_jobs:
+                break
+            jk = str(card["job_id"])
+            key = self.job_key(jk)
+            if key in self.processed_ids:
+                continue
+            self.processed_ids.add(key)
+            title = str(card.get("title") or "")
+            company = str(card.get("company") or "")
+            location = self._with_country(str(card.get("location") or ""))
+            job = ExternalJob(key, self.url_for_job(jk), title, company, location)
+            if self.db.should_skip(key):
+                row = self.db.get_job(key)
+                print(f"[SKIP-ONCEKI] {row['status']} — {title}")
+                continue
+
+            def skip(status: str, note: str, label: str) -> None:
+                self.db.upsert_job(job)
+                self.db.set_status(key, status, note)
+                stats.processed += 1
+                print(f"[{label}] {note} — {title}")
+
+            blocked = self._blocked_company(company)
+            if blocked:
+                skip("COMPANY_SKIPPED", f"Skipped company: {blocked}", "SKIP-COMPANY"); continue
+            word = blocked_title_word(title, self.config)
+            if word:
+                skip("TITLE_SKIPPED", f"Skipped title word: {word}", "SKIP-TITLE"); continue
+            if self._location_is_skipped(location):
+                skip("LOCATION_SKIPPED", f"Skipped location: {location}", "SKIP-LOCATION"); continue
+            if card.get("applied"):
+                skip("ALREADY_APPLIED", "Indeed card says applied", "SKIP"); stats.already_applied += 1; continue
+            twin = self.db.submitted_twin(company, title, key)
+            if twin:
+                skip("ALREADY_APPLIED", f"Aynı şirket+başlık zaten gönderildi ({twin})", "SKIP-DUPLICATE")
+                stats.already_applied += 1
+                continue
+            hook = self.between_jobs_hook
+            if hook is not None:
+                try:
+                    hook()
+                except Exception as exc:  # noqa: BLE001
+                    if type(exc).__name__ in {"UnattendedStop", "KeyboardInterrupt"}:
+                        raise
+                    obs.swallowed(exc, "indeed.between_jobs_hook")
+            self._process_card(job, jk, stats)
+        return stats
+
+    def _process_card(self, job: ExternalJob, jk: str, stats: ScanStats) -> None:
+        key = job.linkedin_job_id
+        self.db.upsert_job(job)
+        self.db.set_status(key, "URL_RESOLVING")
+        print("\n" + "#" * 72)
+        print(f"[INDEED] {job.title}" + (f" — {job.company}" if job.company else "") + f" ({job.location})")
+        try:
+            self._goto(self.url_for_job(jk))
+            detail: dict[str, Any] = {}
+            for _ in range(16):
+                detail = self.page.evaluate(_DETAIL_JS) or {}
+                if (detail.get("indeed_apply") or detail.get("external_apply")) and len(detail.get("description") or "") > 200:
+                    break
+                self.page.wait_for_timeout(600)
+            job.title = str(detail.get("title") or job.title).split("\n")[0].strip() or job.title
+            job.company = str(detail.get("company") or job.company).split("\n")[0].strip() or job.company
+            self.db.upsert_job(job)
+            body = str(detail.get("body") or "")
+            if EXPIRED_RX.search(body):
+                self.db.set_status(key, "NO_APPLY", "Indeed: ilan süresi dolmuş")
+                stats.processed += 1
+                print("Sonuç: NO_APPLY — ilan süresi dolmuş"); return
+            if APPLIED_RX.search(body):
+                self.db.set_status(key, "ALREADY_APPLIED", "Indeed: daha önce başvurulmuş")
+                stats.already_applied += 1; stats.processed += 1
+                print("Sonuç: ALREADY_APPLIED"); return
+            advert = str(detail.get("description") or "")
+            language = non_english(advert) if text_language(advert)[0] else ""
+            if language:
+                self.db.set_status(key, "LANGUAGE_SKIPPED", f"Advert language: {language}")
+                stats.processed += 1
+                print(f"Sonuç: LANGUAGE_SKIPPED — ilan dili {language}"); return
+            self._capture_job_text(key)
+            url = str(detail.get("indeed_apply") or "")
+            ats = "indeed_apply"
+            if not url and detail.get("external_apply"):
+                url = self._resolve_applystart(str(detail["external_apply"]))
+                ats = self.router.route(url).ats if url else ""
+            if not url:
+                self.db.set_status(key, "NO_APPLY", "Indeed: başvuru düğmesi yok / çözülemedi")
+                stats.processed += 1
+                print("Sonuç: NO_APPLY — başvuru adresi yok"); return
+            job.external_url = job.final_url = url
+            job.ats, job.route = ats, "local_pending"
+            self.db.upsert_job(job)
+            self.db.set_resolution(key, external_url=url, final_url=url, ats=ats, route="local_pending")
+            self.db.set_status(key, "LOCAL_PENDING", "Indeed Apply resolved")
+            print(f"Başvuru adresi ({ats}): {url[:160]}")
+            stats.local_pending += 1; stats.processed += 1
+            self._apply(key)
+        except HotSkip:
+            self.db.set_status(key, "LOCAL_SKIPPED", "user hot-skip (Ctrl+C)")
+            stats.processed += 1
+            print("[HOT-SKIP] Ctrl+C — mevcut ilan atlandı.")
+        except Exception as exc:  # noqa: BLE001
+            if type(exc).__name__ in {"UnattendedStop", "KeyboardInterrupt"}:
+                raise
+            self.db.set_status(key, "FAILED", f"{type(exc).__name__}: {exc}")
+            self.db.log_event("EXTERNAL_JOB_FAILED", str(exc), linkedin_job_id=key, level="ERROR")
+            stats.failed += 1; stats.processed += 1
+            print(f"Hata: {type(exc).__name__}: {exc}")
+
+    def _apply(self, key: str) -> bool:
+        if self.local_handler is None:
+            print("Local ATS kapalı; LOCAL_PENDING bırakıldı.")
+            return False
+        earlier = self.db.submitted_elsewhere(key)
+        if earlier:
+            self.db.set_status(key, "SKIPPED", f"Already applied at this URL (job {earlier})")
+            print(f"Aynı başvuru adresine daha önce gönderildi (ilan {earlier}); atlandı.")
+            return False
+        print("Local ATS -> başvuru hemen başlatılıyor...")
+        try:
+            return bool(self.local_handler(key))
+        except Exception as exc:  # noqa: BLE001
+            if type(exc).__name__ in {"UnattendedStop", "KeyboardInterrupt", "HotSkip"}:
+                raise
+            self.db.set_status(key, "LOCAL_FAILED", f"Immediate local handler: {exc}")
+            print(f"Immediate local hata: {type(exc).__name__}: {exc}")
+            return False
+
+    def _resolve_applystart(self, href: str) -> str:
+        """Follow Indeed's applystart redirect to the employer's page (own tab, then closed)."""
+        if href.startswith("/"):
+            href = f"https://{EU_DOMAINS[self.country]}{href}"
+        tab = self.page.context.new_page()
+        try:
+            try:
+                tab.goto(href, wait_until="domcontentloaded", timeout=45_000)
+            except Exception as exc:  # noqa: BLE001 - a redirect can abort the first load
+                obs.swallowed(exc, "indeed.applystart.goto")
+            for _ in range(30):
+                host = (urlsplit(tab.url).hostname or "").casefold()
+                if host and not host.endswith("indeed.com") and not tab.url.startswith("about:"):
+                    tab.wait_for_timeout(1500)
+                    return str(tab.url)
+                tab.wait_for_timeout(700)
+            obs.event("indeed.applystart_unresolved", level="WARNING", url=str(tab.url)[:200])
+            return ""
+        finally:
+            try:
+                tab.close()
+            except Exception as exc:  # noqa: BLE001
+                obs.swallowed(exc, "indeed.applystart.close")
+
+    def _capture_job_text(self, key: str) -> None:
+        try:
+            from app import job_corpus
+
+            job_corpus.capture_from_page(self.page, key)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed.capture_job_text")
+
+    # -- paging ----------------------------------------------------------------
+    def advance_to_next_results_page(self) -> bool:
+        if getattr(self, "_last_card_count", 0) < 5 or self.current_page_number() >= self.max_pages:
+            return False
+        self.start += self.results_page_size
+        self.search_template_url = self.search_url()
+        return True
+
+    def reset_to_first_results_page(self) -> None:
+        self.start = 0
+        self.search_template_url = self.search_url()
