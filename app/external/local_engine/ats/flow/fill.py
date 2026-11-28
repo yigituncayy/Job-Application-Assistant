@@ -106,6 +106,10 @@ def execute(run: Any) -> PhaseResult:
     consent_count = adapter.form.accept_required_consents()
     if consent_count:
         print(f"      ✓ required consent accepted: {consent_count}")
+        # Ticking a consent can open its policy ("please confirm that you have
+        # read", Ørsted SuccessFactors): answered here, not left to the agent.
+        adapter.page.wait_for_timeout(500)
+        _close_notice_modal(adapter)
     if filled or privacy_dialog or cover_text or future_opt_ins or consent_count:
         adapter.mark_progress()
 

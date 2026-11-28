@@ -463,7 +463,14 @@ _NOTICE_MODAL_JS = r"""() => {
   const confirmSave = (/would you like to save|save (?:these|your|the) changes|are you sure you want to (?:submit|continue|proceed|send)/i.test(ask) || sendAsk)
     && !/discard|delete|remove|withdraw|leave|lose|cancel (?:your|the|this) application/i.test(ask);
   const yesBtn = confirmSave ? buttons.find(el => /^(yes|ja|oui|s[ií]|evet|ok|save|absenden|senden|submit|send|confirm|bestätigen)$/i.test(said(el))) : null;
-  let pick = yesBtn || buttons.find(el => yes.test(said(el)) && !/cancel|abbrechen|vazge/i.test(said(el)))
+  // A POLICY THAT ASKS TO BE CONFIRMED AS READ is answered with its Confirm,
+  // not its X: SuccessFactors (Ørsted, 2026-11-28) "Please confirm that you
+  // have read the policy to continue" was closed, its required "Terms of use"
+  // stayed open, and the dialog came back stacked until the job was dropped.
+  const readAsk = /privacy|data protection|datenschutz|gizlilik|privatliv|confidentialit|policy|richtlinie/i.test(ask)
+    && /(confirm|bestätig|bekræft|bevestig|confirmez|onayla|accept|agree)[^.!?]{0,60}\b(read|gelesen|læst|gelezen|lu|okudu)/i.test(ask);
+  const readBtn = readAsk ? buttons.find(el => /^(confirm|bestätigen|bekræft|bevestigen|confirmer|onayla|accept|i agree|agree|ok)$/i.test(said(el))) : null;
+  let pick = readBtn || yesBtn || buttons.find(el => yes.test(said(el)) && !/cancel|abbrechen|vazge/i.test(said(el)))
     || buttons.find(el => /close/i.test(el.className || '') || /close/i.test(el.getAttribute('aria-label') || ''));
   // A PRIVACY NOTICE WHOSE ONE BUTTON IS THE ACCEPTANCE. eightfold (ST):
   // "By engaging with us (clicking one of the Call-To-Action buttons) you are
@@ -537,7 +544,15 @@ def _close_notice_modal(adapter: Any) -> bool:
         label = str(page.evaluate(_NOTICE_MODAL_JS) or "")
         if not label:
             return False
-        seen.add(url)
+        # A confirmation may be stacked (the same policy dialog opened twice):
+        # up to three per page; a plain notice is closed once.
+        confirms = adapter.__dict__.setdefault("_notice_confirms", {})
+        if re.fullmatch(r"(?i)confirm|bestätigen|bekræft|bevestigen|confirmer|onayla|accept|i agree|agree|ok", label.strip()):
+            confirms[url] = int(confirms.get(url, 0)) + 1
+            if confirms[url] >= 3:
+                seen.add(url)
+        else:
+            seen.add(url)
         page.locator('[data-eaa-notice-close="1"]').first.click(timeout=3_000)
         page.wait_for_timeout(600)
     except Exception as exc:  # noqa: BLE001
