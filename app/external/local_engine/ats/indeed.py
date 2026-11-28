@@ -183,6 +183,37 @@ class IndeedApplyAdapter(GenericAdapter):
         except Exception as exc:  # noqa: BLE001
             obs.swallowed(exc, "indeed._choose_uploaded_resume")
 
+    def _raise_zero_to_minimum(self) -> None:
+        """A true "none" (0) under Indeed's "Answer must be at least 1".
+
+        Uniphar (2026-11-28): "How many months is your notice period? (if less
+        than 1 month, please enter 1)" and "What is your current Annual Salary?"
+        (not employed) were both refused at 0 and the screen never moved. Only a
+        0 is raised, and only to a minimum of 1; any other figure stays the
+        applicant's.
+        """
+        try:
+            boxes = self.page.evaluate(
+                r"""() => [...document.querySelectorAll('input[id^="number-input-"]')].map(e => {
+                  const err = document.getElementById(String(e.getAttribute('aria-describedby') || '')
+                      .split(/\s+/).find(id => id.startsWith('number-question-error-text')) || '');
+                  const m = /\bat least\s+(\d+)|mindestens\s+(\d+)|minimaal\s+(\d+)|au moins\s+(\d+)/i.exec(err ? err.innerText : '');
+                  return {id: e.id, value: String(e.value || '').trim(), min: m ? Number(m[1] || m[2] || m[3] || m[4]) : 0};
+                })"""
+            ) or []
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed._raise_zero_to_minimum")
+            return
+        for box in boxes:
+            if box.get("min") == 1 and str(box.get("value")) in {"0", "00"}:
+                try:
+                    field = self.page.locator(f'input[id="{box["id"]}"]').first
+                    field.fill("1")
+                    field.press("Tab")
+                    print(f"      [INDEED] '0' en az 1 istiyor; 1 yazıldı ({box['id']})")
+                except Exception as exc:  # noqa: BLE001
+                    obs.swallowed(exc, "indeed._raise_zero_to_minimum.fill")
+
     def _required_empty(self) -> bool:
         try:
             return bool(self.page.evaluate(
@@ -266,6 +297,7 @@ class IndeedApplyAdapter(GenericAdapter):
                 self.form.fill_visible_form()
                 if str(self.page.url or "") != before:
                     continue
+                self._raise_zero_to_minimum()
             button, label = self._await_forward_button(final=False)
             if button is None:
                 raise ManualCheckpoint(f"Indeed ekranında devam düğmesi yok: {module}", code="action_not_found")
