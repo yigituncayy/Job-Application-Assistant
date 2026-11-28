@@ -295,7 +295,9 @@ class FormEngineConstants:
           app.querySelectorAll(`[data-eaa-repeat-add="${section}"]`)
             .forEach(el=>el.removeAttribute('data-eaa-repeat-add'));
           const buttons=[...app.querySelectorAll(
-            'button,[role="button"],input[type="button"],a'
+            // SAP UI5 web components (SuccessFactors 2026 portal, Hydro): the
+            // host carries ui5-button / accessible-role, its <button> is shadow.
+            'button,[role="button"],input[type="button"],a,[ui5-button],[accessible-role="Button" i]'
           )].filter(visible);
           for(const button of buttons){
             const own=clean(
@@ -308,7 +310,7 @@ class FormEngineConstants:
               || /(^|[-_ ])add([-_ ]|$)/i.test(button.getAttribute('data-button')||button.getAttribute('data-action')||'');
             if(!addRx.test(own) && !plus) continue;
             // A button that names its own section decides immediately.
-            const ownNorm=norm(own);
+            const ownNorm=norm(own+' '+(button.getAttribute('accessible-name')||''));
             if(wantedRx.test(ownNorm) && !forbiddenRx.test(ownNorm)){
               button.setAttribute('data-eaa-repeat-add',section);
               return true;
