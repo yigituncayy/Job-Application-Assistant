@@ -1884,6 +1884,16 @@ class FieldExtractionMixin(FormEngineConstants):
                 return raw
             hinted = ""
 
+        # A TEL BOX CALLED "CONTACT NUMBER" IS THE PHONE (Axiom, Simple Job
+        # Board, 2026-11-29): kept as its own label, nothing in the profile
+        # answered it and the required box went to the model, which refused.
+        if kind == "tel" and re.fullmatch(
+            r"(?:your |primary |alternate |alternative |secondary )?(?:contact|mobile|cell|whatsapp)"
+            r"(?: phone)? (?:number|no)",
+            normalize_text(raw).strip(),
+        ):
+            return "Phone Number"
+
         # DOM identity (name/id/autocomplete/data-* attributes) beats a generic
         # or contradictory visual label.
         if hinted:
