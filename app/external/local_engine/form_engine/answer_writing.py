@@ -127,6 +127,9 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                     and normalize_text(re.sub(r"\s*\([^)]*\)\s*$", "", str(answer))) != normalize_text(left_on)
                     # SuccessFactors shows its EMPTY list as "No Selection" (RINA).
                     and not re.search(r"(?i)^\s*(?:select|choose|please|seçiniz|--|no selection|none selected|keine auswahl|nessuna selezione|aucune s[ée]lection)", left_on)
+                    # ...and its EMPTY SEARCH as "There were no results" (Elements
+                    # Solutions "Language Variant", 2026-11-28): a message, not a row.
+                    and not re.search(r"(?i)^\s*(?:there (?:were|are) no (?:results|matches)|no (?:results|matches|options)( found)?|keine (?:ergebnisse|treffer)|sonuç (?:yok|bulunamadı))\b", left_on)
                     and not _same_row_in_list_words(field, str(answer), left_on, off_list)
                 ):
                     raise ManualCheckpoint(
