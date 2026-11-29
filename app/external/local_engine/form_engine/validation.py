@@ -1188,8 +1188,16 @@ class ValidationMixin(FormEngineConstants):
                         // read as an empty CV slot, it blocked a form whose CV
                         // was attached (x2, 2026-11-07).
                         if(el.tagName==='LABEL'){
-                          const target=el.control || (el.htmlFor ? document.getElementById(el.htmlFor) : null);
+                          // Simple Job Board (Axiom): for="applicant_resume" names the
+                          // input whose id is "applicant-resume" -- read by name and by
+                          // the id with - and _ swapped, or the attached CV looked empty.
+                          const f=el.htmlFor||'';
+                          const target=el.control || (f ? (document.getElementById(f)
+                            || document.getElementsByName(f)[0]
+                            || document.getElementById(f.replace(/_/g,'-'))
+                            || document.getElementById(f.replace(/-/g,'_'))) : null);
                           if(target && !(target.tagName==='INPUT' && target.type==='file')) continue;
+                          if(target && target.files && target.files.length) continue;
                         }
                         const wrapText=clean(el.parentElement?.innerText||'');
                         const near=own+' '+(wrapText.length<300 ? wrapText : '');
