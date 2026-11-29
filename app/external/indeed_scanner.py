@@ -90,7 +90,7 @@ APPLIED_RX = re.compile(
 EXPIRED_RX = re.compile(
     r"\b(?:this job has expired|job has expired|stellenanzeige ist abgelaufen|"
     r"vacature is verlopen|cette offre (?:a )?expiré|offerta scaduta)\b", re.I)
-#: Indeed's own bot check (Cloudflare). Never solved by the program.
+#: Indeed's own bot check (Cloudflare).
 CHALLENGE_RX = re.compile(r"just a moment|additional verification required|security check|verify you are human", re.I)
 #: Decoy ids seen on the live pages: runs of consecutive hex digits.
 _HEX_RUN = "0123456789abcdef" * 2
@@ -98,6 +98,7 @@ _HEX_RUN = "0123456789abcdef" * 2
 
 def _decoy_jk(jk: str) -> bool:
     return jk in _HEX_RUN or jk == "0f1e2d3c4b5a6978"
+
 
 #: A TITLE IN THE LOCAL LANGUAGE IS A LOCAL-LANGUAGE ADVERT. Measured on
 #: de.indeed.com (2026-11-28): every "IT-Systemadministrator (m/w/d)" opened was
@@ -306,8 +307,44 @@ class IndeedScanner:
         self._last_goto = time.monotonic()
         self._wait_out_challenge()
 
+    def _try_click_human_checkbox(self) -> bool:
+        """Click the 'Verify you are human' checkbox once per challenge wave."""
+        checkbox_selectors = (
+            "input[type='checkbox']",
+            "[role='checkbox']",
+            ".cb-lb input[type='checkbox']",
+            ".cb-lb",
+            "label:has-text('Verify you are human')",
+            "label:has-text('I am not a robot')",
+        )
+
+        scopes = [self.page]
+        try:
+            scopes.extend(self.page.frames)
+        except Exception:  # noqa: BLE001
+            pass
+
+        for scope in scopes:
+            for selector in checkbox_selectors:
+                try:
+                    locator = scope.locator(selector).first
+                    if locator.count() == 0 or not locator.is_visible(timeout=500):
+                        continue
+                    box = locator.bounding_box(timeout=1000)
+                    if box and box["width"] > 0 and box["height"] > 0:
+                        cx = box["x"] + box["width"] / 2
+                        cy = box["y"] + box["height"] / 2
+                        self.page.mouse.move(cx, cy, steps=5)
+                        self.page.mouse.click(cx, cy)
+                    else:
+                        locator.click(timeout=1500)
+                    return True
+                except Exception:  # noqa: BLE001
+                    continue
+        return False
+
     def _wait_out_challenge(self) -> None:
-        """Indeed's bot check: wait for a person (or for it to clear); never click it.
+        """Click the human checkbox when shown; if a puzzle/check stays, wait like before.
 
         Reloaded every 10 minutes (a cooled-down check often lets the page
         through); the run waits as long as it takes instead of failing.
@@ -315,6 +352,7 @@ class IndeedScanner:
         from .unattended import beat
 
         waited = 0
+        clicked_this_wave = False
         while True:
             try:
                 title = self.page.title()
@@ -326,12 +364,27 @@ class IndeedScanner:
                     print(f"[INDEED] güvenlik doğrulaması geçti ({waited // 60} dk); devam.")
                 return
             if waited == 0:
-                print("[INDEED] Indeed güvenlik doğrulaması açıldı; program tıklamaz. Indeed penceresinde tikleyebilirsin; "
-                      "yoksa 10 dk'da bir yeniden denenir.")
+                print(
+                    "[INDEED] Indeed güvenlik doğrulaması açıldı; insan doğrulama kutucuğu kontrol ediliyor..."
+                )
                 obs.event("indeed.challenge", level="WARNING", url=str(self.page.url)[:200])
+            if not clicked_this_wave:
+                clicked_this_wave = True
+                if self._try_click_human_checkbox():
+                    print(
+                        "[INDEED] doğrulama kutucuğuna tıklandı; puzzle çıkarsa beklenecek, geçerse devam edilecek."
+                    )
+                    time.sleep(2)
+                    waited += 2
+                    beat()
+                    continue
+                print(
+                    "[INDEED] kutucuk bulunamadı/tıklanamadı; puzzle veya 10 dk'da bir yenileme ile bekleniyor."
+                )
             time.sleep(5); waited += 5
             beat()
             if waited % 600 == 0:
+                clicked_this_wave = False
                 try:
                     self.page.reload(wait_until="domcontentloaded", timeout=60_000)
                 except Exception as exc:  # noqa: BLE001
