@@ -329,7 +329,6 @@ class IndeedScanner:
                 print("[INDEED] Indeed güvenlik doğrulaması açıldı; program tıklamaz. Indeed penceresinde tikleyebilirsin; "
                       "yoksa 10 dk'da bir yeniden denenir.")
                 obs.event("indeed.challenge", level="WARNING", url=str(self.page.url)[:200])
-                self._call_person()
             time.sleep(5); waited += 5
             beat()
             if waited % 600 == 0:
@@ -337,22 +336,6 @@ class IndeedScanner:
                     self.page.reload(wait_until="domcontentloaded", timeout=60_000)
                 except Exception as exc:  # noqa: BLE001
                     obs.swallowed(exc, "indeed.challenge.reload")
-                self._call_person()
-
-    def _call_person(self) -> None:
-        """The check is the person's: bring the Indeed window forward and ring.
-        Repeated every 10 minutes while it waits (see _wait_out_challenge)."""
-        try:
-            self.page.bring_to_front()
-        except Exception as exc:  # noqa: BLE001
-            obs.swallowed(exc, "indeed.challenge.front")
-        try:
-            import winsound
-            for _ in range(3):
-                winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
-                time.sleep(0.6)
-        except Exception as exc:  # noqa: BLE001
-            obs.swallowed(exc, "indeed.challenge.beep")
 
     def session_ok(self) -> bool:
         try:
