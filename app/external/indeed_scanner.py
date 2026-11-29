@@ -625,6 +625,15 @@ class IndeedScanner:
                     obs.swallowed(exc, "indeed.challenge.reload")
                 self._wait_out_challenge(click_timeout_s=click_timeout_s)
                 return
+
+    def _is_challenge_active(self) -> bool:
+        try:
+            title = self.page.title()
+            head = self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 400)")
+        except Exception:  # noqa: BLE001 - navigating
+            return True
+        return bool(CHALLENGE_RX.search(f"{title}\n{head}"))
+
     def session_ok(self) -> bool:
         try:
             names = {c["name"] for c in self.page.context.cookies("https://www.indeed.com")}
