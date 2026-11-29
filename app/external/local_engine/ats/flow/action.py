@@ -64,6 +64,40 @@ def _close_chat_widget(adapter: Any) -> None:
         obs.swallowed(_obs_exc, "action.close_chat_widget")
 
 
+def _refuse_captcha_guarded_sign_in(adapter: Any) -> None:
+    """A sign-in step guarded by a CAPTCHA is the person's (user, 2026-11-28/29).
+
+    iCIMS' German e-mail step ("Geben Sie Ihre E-Mail-Adresse ein": e-mail +
+    consent box + Weiter, invisible hCaptcha) has two fields, so it was read
+    as an application form, not the account wall's e-mail step; the generic
+    flow pressed Weiter, the challenge started and the button spun forever
+    (Nikkiso). On a sign-in address with no password and no document slot,
+    a mounted CAPTCHA means: leave the typed e-mail, press nothing."""
+    from .state import _AUTH_URL_RX
+    from .submit import _captcha_widget_on_page
+
+    page = adapter.page
+    if not _AUTH_URL_RX.search(str(page.url or "")):
+        return
+    try:
+        shape = page.evaluate(
+            "() => ({pw: document.querySelectorAll('input[type=password]').length,"
+            " files: document.querySelectorAll('input[type=file]').length})"
+        )
+    except Exception:  # noqa: BLE001
+        return
+    if int(shape.get("pw") or 0) or int(shape.get("files") or 0):
+        return
+    if not _captcha_widget_on_page(page):
+        return
+    obs.event("action.sign_in_captcha_left", url=str(page.url)[:200])
+    print("      -> giriş adımı CAPTCHA korumalı; düğmeye basılmıyor, sende")
+    raise ManualCheckpoint(
+        "Giriş/e-posta adımı CAPTCHA korumalı; e-posta yazıldı, devam düğmesi sende.",
+        code="captcha", recoverable=False,
+    )
+
+
 def execute(run: Any) -> PhaseResult | SubmissionResult:
     adapter = run.adapter
 
@@ -83,6 +117,8 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             print(f"[PERF] action find fallback: {action_ms}ms")
     if action is not None and is_non_application(adapter._action_label(action)):
         action = None
+    if action is not None:
+        _refuse_captcha_guarded_sign_in(adapter)
     # AFTER A SUBMIT, ONLY A SUBMIT OR NEXT MOVES ON. ICT Solutions showed no
     # confirmation text after "SUBMIT APPLICATION"; the next step took the
     # site's "TALK TO OUR TEAM" as the form's button, filled the contact page
