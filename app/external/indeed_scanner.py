@@ -329,8 +329,7 @@ class IndeedScanner:
             ]
             other_frames = [f for f in all_frames if f != self.page.main_frame and f not in cf_frames]
             ordered_frames = cf_frames + other_frames + [self.page.main_frame]
-        except Exception as exc:  # noqa: BLE001
-            print(f"[INDEED-DBG] frame listesi alınamadı: {exc}")
+        except Exception:  # noqa: BLE001
             ordered_frames = [self.page.main_frame]
 
         for frame in ordered_frames:
@@ -338,10 +337,9 @@ class IndeedScanner:
             for selector in checkbox_selectors:
                 try:
                     locator = frame.locator(selector).first
-                    cnt = locator.count()
-                    if cnt == 0:
+                    if locator.count() == 0:
                         continue
-                    box = locator.bounding_box(timeout=1000)
+                    box = locator.bounding_box(timeout=800)
                     if box and box["width"] > 0 and box["height"] > 0:
                         cx = box["x"] + min(24.0, box["width"] / 2)
                         cy = box["y"] + box["height"] / 2
@@ -349,12 +347,12 @@ class IndeedScanner:
                         self.page.mouse.down()
                         time.sleep(0.08)
                         self.page.mouse.up()
-                        print(f"[INDEED-DBG] tıklandı ({cx:.0f}, {cy:.0f}) sel={selector} frame={frame_url}")
+                        print(f"[INDEED] doğrulama kutucuğuna tıklandı ({cx:.0f}, {cy:.0f}) [{selector} | {frame_url}]")
                         return True
                 except Exception:  # noqa: BLE001
                     continue
 
-        # Fallback: if a Cloudflare/turnstile iframe exists, click the checkbox area inside its box
+        # Fallback: if a Cloudflare/turnstile iframe is present, click the left checkbox spot
         try:
             for frame in self.page.frames:
                 if frame == self.page.main_frame:
@@ -362,7 +360,7 @@ class IndeedScanner:
                 if not any(k in (frame.url or "").lower() for k in ("cloudflare", "turnstile", "challenge")):
                     continue
                 el = frame.frame_element()
-                box = el.bounding_box(timeout=1000)
+                box = el.bounding_box(timeout=800)
                 if box and box["width"] > 40 and box["height"] > 20:
                     cx = box["x"] + 26.0
                     cy = box["y"] + box["height"] / 2.0
@@ -370,64 +368,76 @@ class IndeedScanner:
                     self.page.mouse.down()
                     time.sleep(0.08)
                     self.page.mouse.up()
-                    print(f"[INDEED-DBG] iframe fallback tıklandı ({cx:.0f}, {cy:.0f}) frame={frame.url[:90]}")
+                    print(f"[INDEED] doğrulama kutucuğuna tıklandı ({cx:.0f}, {cy:.0f}) [iframe | {frame.url[:90]}]")
                     return True
-        except Exception as exc:  # noqa: BLE001
-            print(f"[INDEED-DBG] iframe fallback hata: {exc}")
-
-        try:
-            frame_urls = [((f.url or "about:blank")[:80]) for f in self.page.frames]
-            print(f"[INDEED-DBG] kutucuk bulunamadı; frames={frame_urls}")
         except Exception:  # noqa: BLE001
             pass
+
         return False
 
-    def _wait_out_challenge(self) -> None:
-        """Click the human checkbox when shown; if a puzzle/check stays, wait like before.
+    def _is_challenge_active(self) -> bool:
+        try:
+            title = self.page.title()
+            head = self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 400)")
+        except Exception:  # noqa: BLE001 - navigating
+            return True
+        return bool(CHALLENGE_RX.search(f"{title}\n{head}"))
+
+    def _wait_out_challenge(self, click_timeout_s: float = 30.0) -> None:
+        """Click the human checkbox within a 30s window once challenge is seen; then wait like before.
 
         Reloaded every 10 minutes (a cooled-down check often lets the page
         through); the run waits as long as it takes instead of failing.
         """
         from .unattended import beat
 
-        waited = 0
-        clicked_this_wave = False
-        while True:
-            try:
-                title = self.page.title()
-                head = self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 400)")
-            except Exception:  # noqa: BLE001 - navigating
-                title, head = "", ""
-            if not CHALLENGE_RX.search(f"{title}\n{head}"):
-                if waited:
-                    print(f"[INDEED] güvenlik doğrulaması geçti ({waited // 60} dk); devam.")
+        if not self._is_challenge_active():
+            return
+
+        print("[INDEED] Indeed güvenlik doğrulaması açıldı; kutucuk 30 sn boyunca beklenip tıklanacak...")
+        obs.event("indeed.challenge", level="WARNING", url=str(self.page.url)[:200])
+
+        waited = 0.0
+        clicked = False
+        click_deadline = time.monotonic() + max(1.0, float(click_timeout_s))
+
+        while time.monotonic() < click_deadline:
+            if not self._is_challenge_active():
+                if waited >= 1.0:
+                    print(f"[INDEED] güvenlik doğrulaması geçti ({int(waited)} sn); devam.")
                 return
-            if waited == 0:
-                print(
-                    "[INDEED] Indeed güvenlik doğrulaması açıldı; insan doğrulama kutucuğu kontrol ediliyor..."
-                )
-                obs.event("indeed.challenge", level="WARNING", url=str(self.page.url)[:200])
-            if not clicked_this_wave:
-                clicked_this_wave = True
-                if self._try_click_human_checkbox():
-                    print(
-                        "[INDEED] doğrulama kutucuğuna tıklandı; puzzle çıkarsa beklenecek, geçerse devam edilecek."
-                    )
-                    time.sleep(2)
-                    waited += 2
-                    beat()
-                    continue
-                print(
-                    "[INDEED] kutucuk bulunamadı/tıklanamadı; puzzle veya 10 dk'da bir yenileme ile bekleniyor."
-                )
-            time.sleep(5); waited += 5
+            if self._try_click_human_checkbox():
+                clicked = True
+                time.sleep(2.0)
+                waited += 2.0
+                beat()
+                if not self._is_challenge_active():
+                    print("[INDEED] kutucuk sonrası doğrulama geçti; devam ediliyor.")
+                    return
+                print("[INDEED] doğrulama devam ediyor (puzzle veya kontrol); bekleniyor...")
+                break
+            time.sleep(1.5)
+            waited += 1.5
             beat()
-            if waited % 600 == 0:
-                clicked_this_wave = False
+
+        if not clicked and self._is_challenge_active():
+            print("[INDEED] 30 sn içinde kutucuk tıklanamadı; puzzle veya 10 dk'da bir yenileme ile bekleniyor.")
+
+        while True:
+            if not self._is_challenge_active():
+                if waited >= 1.0:
+                    print(f"[INDEED] güvenlik doğrulaması geçti ({int(waited) // 60} dk); devam.")
+                return
+            time.sleep(5.0)
+            waited += 5.0
+            beat()
+            if int(waited) > 0 and int(waited) % 600 == 0:
                 try:
                     self.page.reload(wait_until="domcontentloaded", timeout=60_000)
                 except Exception as exc:  # noqa: BLE001
                     obs.swallowed(exc, "indeed.challenge.reload")
+                self._wait_out_challenge(click_timeout_s=click_timeout_s)
+                return
 
     def session_ok(self) -> bool:
         try:
