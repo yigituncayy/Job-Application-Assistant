@@ -289,7 +289,15 @@ class IndeedScanner:
         from .unattended import beat
 
         self._ensure_page()
-        gap = float(self.cfg.get("seconds_between_pages", 6) or 0)
+        # A PERSON'S PACE (user, 2026-11-29): at one page per 5-10 s Indeed's
+        # bot check came after ~50 min and then on every load; the night was
+        # lost waiting. Slower pages and a rest every N loads keep it away.
+        gap = float(self.cfg.get("seconds_between_pages", 20) or 0)
+        self._loads = getattr(self, "_loads", 0) + 1
+        every = int(self.cfg.get("rest_every_pages", 25) or 0)
+        if every and self._loads % every == 0:
+            gap = max(gap, float(self.cfg.get("rest_seconds", 300) or 0))
+            print(f"[INDEED] {self._loads} sayfa yüklendi; {int(gap)} sn mola (bot kontrolü açılmasın diye).")
         wait = self._last_goto + gap * random.uniform(0.8, 1.6) - time.monotonic()
         while wait > 0:
             time.sleep(min(5.0, wait)); wait -= 5.0
@@ -321,6 +329,7 @@ class IndeedScanner:
                 print("[INDEED] Indeed güvenlik doğrulaması açıldı; program tıklamaz. Indeed penceresinde tikleyebilirsin; "
                       "yoksa 10 dk'da bir yeniden denenir.")
                 obs.event("indeed.challenge", level="WARNING", url=str(self.page.url)[:200])
+                self._call_person()
             time.sleep(5); waited += 5
             beat()
             if waited % 600 == 0:
@@ -328,6 +337,22 @@ class IndeedScanner:
                     self.page.reload(wait_until="domcontentloaded", timeout=60_000)
                 except Exception as exc:  # noqa: BLE001
                     obs.swallowed(exc, "indeed.challenge.reload")
+                self._call_person()
+
+    def _call_person(self) -> None:
+        """The check is the person's: bring the Indeed window forward and ring.
+        Repeated every 10 minutes while it waits (see _wait_out_challenge)."""
+        try:
+            self.page.bring_to_front()
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed.challenge.front")
+        try:
+            import winsound
+            for _ in range(3):
+                winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+                time.sleep(0.6)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed.challenge.beep")
 
     def session_ok(self) -> bool:
         try:
