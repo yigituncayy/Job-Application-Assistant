@@ -308,39 +308,78 @@ class IndeedScanner:
         self._wait_out_challenge()
 
     def _try_click_human_checkbox(self) -> bool:
-        """Click the 'Verify you are human' checkbox once per challenge wave."""
+        """Click the Cloudflare / 'Verify you are human' checkbox across main page and iframes."""
         checkbox_selectors = (
             "input[type='checkbox']",
             "[role='checkbox']",
             ".cb-lb input[type='checkbox']",
             ".cb-lb",
+            "#challenge-stage input",
             "label:has-text('Verify you are human')",
             "label:has-text('I am not a robot')",
         )
 
-        scopes = [self.page]
+        ordered_frames = []
         try:
-            scopes.extend(self.page.frames)
-        except Exception:  # noqa: BLE001
-            pass
+            all_frames = list(self.page.frames)
+            cf_frames = [
+                f for f in all_frames
+                if f != self.page.main_frame
+                and any(k in (f.url or "").lower() for k in ("cloudflare", "turnstile", "challenge"))
+            ]
+            other_frames = [f for f in all_frames if f != self.page.main_frame and f not in cf_frames]
+            ordered_frames = cf_frames + other_frames + [self.page.main_frame]
+        except Exception as exc:  # noqa: BLE001
+            print(f"[INDEED-DBG] frame listesi alınamadı: {exc}")
+            ordered_frames = [self.page.main_frame]
 
-        for scope in scopes:
+        for frame in ordered_frames:
+            frame_url = (getattr(frame, "url", "") or "")[:90]
             for selector in checkbox_selectors:
                 try:
-                    locator = scope.locator(selector).first
-                    if locator.count() == 0 or not locator.is_visible(timeout=500):
+                    locator = frame.locator(selector).first
+                    cnt = locator.count()
+                    if cnt == 0:
                         continue
                     box = locator.bounding_box(timeout=1000)
                     if box and box["width"] > 0 and box["height"] > 0:
-                        cx = box["x"] + box["width"] / 2
+                        cx = box["x"] + min(24.0, box["width"] / 2)
                         cy = box["y"] + box["height"] / 2
-                        self.page.mouse.move(cx, cy, steps=5)
-                        self.page.mouse.click(cx, cy)
-                    else:
-                        locator.click(timeout=1500)
-                    return True
+                        self.page.mouse.move(cx, cy, steps=6)
+                        self.page.mouse.down()
+                        time.sleep(0.08)
+                        self.page.mouse.up()
+                        print(f"[INDEED-DBG] tıklandı ({cx:.0f}, {cy:.0f}) sel={selector} frame={frame_url}")
+                        return True
                 except Exception:  # noqa: BLE001
                     continue
+
+        # Fallback: if a Cloudflare/turnstile iframe exists, click the checkbox area inside its box
+        try:
+            for frame in self.page.frames:
+                if frame == self.page.main_frame:
+                    continue
+                if not any(k in (frame.url or "").lower() for k in ("cloudflare", "turnstile", "challenge")):
+                    continue
+                el = frame.frame_element()
+                box = el.bounding_box(timeout=1000)
+                if box and box["width"] > 40 and box["height"] > 20:
+                    cx = box["x"] + 26.0
+                    cy = box["y"] + box["height"] / 2.0
+                    self.page.mouse.move(cx, cy, steps=6)
+                    self.page.mouse.down()
+                    time.sleep(0.08)
+                    self.page.mouse.up()
+                    print(f"[INDEED-DBG] iframe fallback tıklandı ({cx:.0f}, {cy:.0f}) frame={frame.url[:90]}")
+                    return True
+        except Exception as exc:  # noqa: BLE001
+            print(f"[INDEED-DBG] iframe fallback hata: {exc}")
+
+        try:
+            frame_urls = [((f.url or "about:blank")[:80]) for f in self.page.frames]
+            print(f"[INDEED-DBG] kutucuk bulunamadı; frames={frame_urls}")
+        except Exception:  # noqa: BLE001
+            pass
         return False
 
     def _wait_out_challenge(self) -> None:
