@@ -246,6 +246,33 @@ class IndeedApplyAdapter(GenericAdapter):
             obs.swallowed(exc, "indeed._review_checkbox_captcha")
             return False
 
+    def _wait_for_person_tick(self):
+        """Hold the review screen until a person ticks "I'm not a robot".
+
+        The program never touches the box; it brings the tab forward, keeps the
+        unattended watchdog and job budget fed, and returns the send button
+        once Indeed enables it. A closed tab ends the wait."""
+        from ...unattended import current
+
+        try:
+            self.page.bring_to_front()
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "indeed.tick_front")
+        print("      [INDEED] 'I'm not a robot' kutusu: tiklemeni bekliyorum (program dokunmaz); tiklenince gönderilir.")
+        started = time.monotonic()
+        while True:
+            guard = current()
+            if guard is not None:
+                guard.touch()
+            self.check_cancelled()
+            if self.page.is_closed():
+                return None, ""
+            button, label = self._forward_button(final=True)
+            if button is not None:
+                print(f"      [INDEED] CAPTCHA geçildi ({int(time.monotonic() - started)} sn); gönderiliyor.")
+                return button, label
+            self.page.wait_for_timeout(3000)
+
     @staticmethod
     def _button_idle(button) -> bool:
         try:
@@ -335,8 +362,12 @@ class IndeedApplyAdapter(GenericAdapter):
                     # 2026-11-28 were dropped as "no send button"). The
                     # person's step: tab left open as CAPTCHA_PENDING.
                     obs.event("apply.captcha_before_submit", frame="indeed_review")
-                    raise ManualCheckpoint("Indeed: inceleme ekranında 'I'm not a robot' kutusu; tikle + gönder.",
-                                           code="captcha", recoverable=False)
+                    # INDEED'S BOX WAITS FOR THE PERSON (user, 2026-11-29): the
+                    # Indeed run holds this tab until it is ticked, then sends.
+                    button, label = self._wait_for_person_tick()
+                    if button is None:
+                        raise ManualCheckpoint("Indeed: inceleme ekranında 'I'm not a robot' kutusu; tikle + gönder.",
+                                               code="captcha", recoverable=False)
                 if button is None:
                     raise ManualCheckpoint("Indeed inceleme ekranında gönder düğmesi yok", code="action_not_found")
                 if self.stop_before_final_submit:
