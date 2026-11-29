@@ -407,6 +407,61 @@ def _wait_for_cdp(port: int, process: subprocess.Popen[Any] | None, timeout: flo
     )
 
 
+_CHECK_TITLE_WORDS = ("just a moment", "bir dakika", "einen moment", "un instant", "un momento",
+                      "security check", "verify you are human", "additional verification",
+                      "attention required")
+
+
+def _await_person_past_check(port: int, start_url: str) -> None:
+    """Indeed's human check is the person's, and it is done BEFORE we connect.
+
+    The user's tick passes in the plain browser and fails while the program is
+    attached (2026-11-29). So the program attaches only after he is through:
+    the tab list is read from the DevTools HTTP endpoint (/json/list), which
+    opens no session in any page; the program connects when an Indeed tab
+    shows a real page title. It never touches the check.
+    """
+    def tabs() -> list[dict[str, Any]]:
+        try:
+            with urllib.request.urlopen(f"{_endpoint_url(port)}/json/list", timeout=5) as resp:
+                return [t for t in json.loads(resp.read().decode("utf-8")) if t.get("type") == "page"]
+        except (OSError, ValueError):
+            return []
+
+    if not any("indeed." in str(t.get("url") or "") for t in tabs()):
+        try:
+            req = urllib.request.Request(f"{_endpoint_url(port)}/json/new?{start_url}", method="PUT")
+            urllib.request.urlopen(req, timeout=5).close()
+        except OSError as exc:
+            obs.swallowed(exc, "indeed_gate.open")
+    told = False
+    clear_since = 0.0
+    while True:
+        indeed = [t for t in tabs() if "indeed." in str(t.get("url") or "")]
+        titles = [str(t.get("title") or "").strip().casefold() for t in indeed]
+        blocked = any(any(w in title for w in _CHECK_TITLE_WORDS) for title in titles)
+        ready = bool(indeed) and not blocked and all(t and "indeed." not in t for t in titles)
+        if ready:
+            clear_since = clear_since or time.monotonic()
+            if time.monotonic() - clear_since >= 3:  # not a page between two checks
+                if told:
+                    print("[INDEED] doğrulama geçti; program şimdi bağlanıyor.")
+                return
+        else:
+            clear_since = 0.0
+        if blocked and not told:
+            told = True
+            print("[INDEED] Indeed doğrulaması açık: Indeed penceresinde kutuyu sen tikle. "
+                  "Program sen geçene kadar tarayıcıya bağlanmaz (bağlıyken tik tutmuyor).")
+            obs.event("indeed.gate_waiting")
+        time.sleep(3)
+        try:
+            from .external.unattended import beat
+            beat()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def launch_browser(
     playwright: Playwright,
     config: dict[str, Any],
@@ -445,6 +500,8 @@ def launch_browser(
     version = _wait_for_cdp(port, process)
     browser_name = str(version.get("Browser") or "Chromium")
     print(f"Debug bağlantısı hazır: {browser_name} @ {endpoint}")
+    if config.get("_source") == "indeed":
+        _await_person_past_check(port, start_url)
 
     slow_mo = float(browser_cfg.get("slow_mo_ms", 80))
     browser = playwright.chromium.connect_over_cdp(
