@@ -358,7 +358,7 @@ class IndeedScanner:
             return False
 
     def _cdp_click(self, cx: float, cy: float) -> bool:
-        """Fallback click via CDP Input.dispatchMouseEvent for cross-origin/OOPIF widgets."""
+        """Fallback click via CDP Input.dispatchMouseEvent."""
         cdp = None
         try:
             cdp = self.page.context.new_cdp_session(self.page)
@@ -384,9 +384,9 @@ class IndeedScanner:
                     pass
 
     def _click_coords(self, cx: float, cy: float, label: str) -> bool:
-        """Scroll into viewport if needed and click at (cx, cy) via Playwright mouse or CDP."""
+        """Scroll into viewport if needed and click at (cx, cy)."""
         try:
-            vp = self.page.viewport_size or {"width": 1280, "height": 800}
+            vp = self.page.viewport_size or {"width": 1366, "height": 768}
             if cy < 0 or cy > vp["height"] or cx < 0 or cx > vp["width"]:
                 self.page.evaluate("(y) => window.scrollBy(0, y)", cy - vp["height"] / 2.0)
                 time.sleep(0.15)
@@ -394,10 +394,10 @@ class IndeedScanner:
             cy = max(4.0, min(float(vp["height"] - 4), float(cy)))
 
             try:
-                self.page.mouse.move(cx, cy, steps=8)
+                self.page.mouse.move(cx, cy, steps=6)
                 time.sleep(0.05)
                 self.page.mouse.down()
-                time.sleep(0.09)
+                time.sleep(0.08)
                 self.page.mouse.up()
                 print(f"[INDEED] doğrulama kutucuğuna tıklandı ({cx:.0f}, {cy:.0f}) [{label}]")
                 return True
@@ -409,138 +409,171 @@ class IndeedScanner:
         except Exception:  # noqa: BLE001
             return False
 
-    def _try_click_human_checkbox(self, attempt: int = 0) -> bool:
-        """Find visible challenge/Turnstile/checkbox elements in main page & frames and click."""
-        # 1) Direct DOM bounding rects on main_frame (works even when child iframe is OOPIF)
-        try:
-            rects = self.page.evaluate(
-                """() => {
-                    const selectors = [
-                        "iframe[src*='turnstile']",
-                        "iframe[src*='challenge']",
-                        "iframe[src*='cloudflare']",
-                        "iframe[id*='cf-']",
-                        ".cf-turnstile",
-                        "[data-sitekey]",
-                        "#cf-turnstile",
-                        "#challenge-stage",
-                        "div[id^='cf-chl-widget']",
-                        "iframe",
-                        "input[type='checkbox']",
-                        "[role='checkbox']",
-                        ".cb-lb",
-                        ".ctp-checkbox-label"
-                    ];
-                    const hits = [];
-                    const seen = new Set();
-                    for (const sel of selectors) {
-                        for (const el of document.querySelectorAll(sel)) {
-                            if (seen.has(el)) continue;
-                            seen.add(el);
-                            const r = el.getBoundingClientRect();
-                            if (r.width >= 20 && r.height >= 16) {
-                                hits.push({
-                                    sel,
-                                    tag: el.tagName.toLowerCase(),
-                                    id: el.id || "",
-                                    src: (el.getAttribute("src") || "").slice(0, 80),
-                                    x: r.left,
-                                    y: r.top,
-                                    w: r.width,
-                                    h: r.height
-                                });
+    def _frame_offset_in_page(self, target_frame: Any) -> tuple[float, float]:
+        """Compute cumulative (x, y) offset of target_frame relative to main_frame."""
+        if target_frame == self.page.main_frame:
+            return (0.0, 0.0)
+
+        chain = []
+        cur = target_frame
+        visited = set()
+        while cur is not None and cur != self.page.main_frame and id(cur) not in visited:
+            visited.add(id(cur))
+            chain.append(cur)
+            cur = getattr(cur, "parent_frame", None)
+
+        ox, oy = 0.0, 0.0
+        for fr in reversed(chain):
+            parent = getattr(fr, "parent_frame", None) or self.page.main_frame
+            try:
+                handle = fr.frame_element()
+                box = handle.bounding_box(timeout=500)
+                if box:
+                    ox += float(box.get("x") or 0.0)
+                    oy += float(box.get("y") or 0.0)
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                pos = parent.evaluate(
+                    """(frameUrl) => {
+                        for (const f of document.querySelectorAll('iframe')) {
+                            const r = f.getBoundingClientRect();
+                            if (r.width > 10 && r.height > 10) {
+                                if (!frameUrl || (f.src && f.src.includes(frameUrl))) {
+                                    return {x: r.left, y: r.top};
+                                }
                             }
                         }
-                    }
-                    return hits;
-                }"""
-            ) or []
-        except Exception:  # noqa: BLE001
-            rects = []
+                        return null;
+                    }""",
+                    (getattr(fr, "url", "") or "")[:60],
+                )
+                if pos:
+                    ox += float(pos.get("x") or 0.0)
+                    oy += float(pos.get("y") or 0.0)
+            except Exception:  # noqa: BLE001
+                pass
+        return (ox, oy)
 
-        # Prioritize challenge/turnstile widgets & compact iframes
-        def _priority(item: dict[str, Any]) -> tuple[int, float]:
-            blob = f"{item.get('sel', '')} {item.get('id', '')} {item.get('src', '')}".lower()
-            is_cf = any(k in blob for k in ("turnstile", "challenge", "cloudflare", "cf-"))
-            w = float(item.get("w") or 0)
-            h = float(item.get("h") or 0)
-            is_widget = w <= 520 and h <= 180
-            if is_cf and is_widget:
+    def _try_click_human_checkbox(self, attempt: int = 0) -> bool:
+        """Scan main_frame and all child frames for visible challenge boxes and click checkbox area."""
+        candidates: list[dict[str, Any]] = []
+
+        frames = []
+        seen_ids = set()
+        for f in [self.page.main_frame] + list(getattr(self.page, "frames", []) or []):
+            if f is not None and id(f) not in seen_ids:
+                seen_ids.add(id(f))
+                frames.append(f)
+
+        js_scan = """() => {
+            const selectors = [
+                "iframe[src*='turnstile']",
+                "iframe[src*='challenge']",
+                "iframe[src*='cloudflare']",
+                "iframe[id*='cf-']",
+                ".cf-turnstile",
+                "[data-sitekey]",
+                "#cf-turnstile",
+                "#challenge-stage",
+                "div[id^='cf-chl-widget']",
+                "input[type='checkbox']",
+                "[role='checkbox']",
+                ".cb-lb",
+                ".ctp-checkbox-label",
+                "label",
+                "iframe"
+            ];
+            const out = [];
+            const seen = new Set();
+            for (const sel of selectors) {
+                for (const el of document.querySelectorAll(sel)) {
+                    if (seen.has(el)) continue;
+                    seen.add(el);
+                    const r = el.getBoundingClientRect();
+                    if (r.width >= 18 && r.height >= 16) {
+                        const txt = (el.innerText || el.textContent || '').trim().slice(0, 50);
+                        out.push({
+                            sel,
+                            tag: el.tagName.toLowerCase(),
+                            id: el.id || "",
+                            src: (el.getAttribute("src") || "").slice(0, 80),
+                            txt,
+                            x: r.left,
+                            y: r.top,
+                            w: r.width,
+                            h: r.height
+                        });
+                    }
+                }
+            }
+            return out;
+        }"""
+
+        for fr in frames:
+            ox, oy = self._frame_offset_in_page(fr)
+            try:
+                items = fr.evaluate(js_scan) or []
+            except Exception:  # noqa: BLE001
+                items = []
+
+            for item in items:
+                w = float(item.get("w") or 0)
+                h = float(item.get("h") or 0)
+                # Skip full-page navigation bars / huge banners unless it's a compact challenge box
+                if w > 650 and h > 220:
+                    continue
+                x = float(item.get("x") or 0) + ox
+                y = float(item.get("y") or 0) + oy
+                candidates.append({
+                    "item": item,
+                    "x": x,
+                    "y": y,
+                    "w": w,
+                    "h": h,
+                    "frame_url": (getattr(fr, "url", "") or "main")[:70],
+                })
+
+        def _score(c: dict[str, Any]) -> tuple[int, float]:
+            it = c["item"]
+            blob = f"{it.get('sel', '')} {it.get('id', '')} {it.get('src', '')} {it.get('txt', '')} {c['frame_url']}".lower()
+            w, h = c["w"], c["h"]
+            is_cf = any(k in blob for k in ("turnstile", "challenge", "cloudflare", "cf-", "human", "robot"))
+            is_box = 180 <= w <= 450 and 40 <= h <= 130
+            if is_cf and is_box:
                 return (0, w * h)
-            if is_cf:
+            if is_box:
                 return (1, w * h)
-            if item.get("tag") == "iframe" and is_widget:
+            if is_cf:
                 return (2, w * h)
             return (3, w * h)
 
-        for item in sorted(rects, key=_priority):
-            w = float(item.get("w") or 0)
-            h = float(item.get("h") or 0)
-            x = float(item.get("x") or 0)
-            y = float(item.get("y") or 0)
-            # Checkbox inside Turnstile / challenge box sits near left side (~26-34px)
-            if w > 120:
-                offset_x = min(28.0 + (attempt % 3) * 4.0, w * 0.30)
+        for c in sorted(candidates, key=_score):
+            w, h, x, y = c["w"], c["h"], c["x"], c["y"]
+            # In Cloudflare Turnstile (~300x65), the checkbox square is near the left (~18-28px from left edge)
+            if w >= 180:
+                offset_x = min(20.0 + (attempt % 4) * 3.0, w * 0.15)
+            elif w <= 45 and h <= 45:
+                offset_x = w / 2.0
             else:
-                offset_x = min(20.0 + (attempt % 3) * 3.0, w * 0.50)
+                offset_x = min(20.0 + (attempt % 4) * 3.0, w * 0.35)
+
             cx = x + offset_x
             cy = y + h / 2.0
-            tag_info = item.get("src") or item.get("id") or item.get("sel")
-            if self._click_coords(cx, cy, f"dom:{tag_info}"):
+            tag_info = c["item"].get("src") or c["item"].get("id") or c["item"].get("sel") or c["frame_url"]
+            if self._click_coords(cx, cy, f"{tag_info} | w={w:.0f}h={h:.0f}"):
                 return True
 
-        # 2) Same-origin / accessible child frames
-        checkbox_selectors = (
-            "input[type='checkbox']",
-            ".cb-lb input[type='checkbox']",
-            ".cb-lb",
-            ".ctp-checkbox-label",
-            "[role='checkbox']",
-            "#challenge-stage input",
-            "label:has-text('Verify you are human')",
-            "label:has-text('Confirm you are human')",
-            "label:has-text('I am not a robot')",
-            "label:has-text('İnsan olduğunuzu doğrulayın')",
-        )
-        for frame in self._collect_frames_dfs():
-            if frame == self.page.main_frame:
-                continue
-            frame_url = (getattr(frame, "url", "") or "blank")[:80]
-            for selector in checkbox_selectors:
-                try:
-                    locator = frame.locator(selector).first
-                    if locator.count() == 0:
-                        continue
-                    box = locator.bounding_box(timeout=800)
-                    if box and box["width"] > 0 and box["height"] > 0:
-                        cx = box["x"] + min(24.0 + (attempt % 3) * 4.0, box["width"] * 0.65)
-                        cy = box["y"] + box["height"] / 2.0
-                        if self._click_coords(cx, cy, f"{selector} | {frame_url}"):
-                            return True
-                except Exception:  # noqa: BLE001
-                    continue
-
-        if attempt in (0, 3, 6):
+        if attempt in (0, 2, 5, 10):
             print(
-                f"[INDEED][DEBUG] uygun kutu bulunamadı (attempt={attempt}, rects={len(rects)}, "
-                f"frames={len(self._collect_frames_dfs())}, url={str(self.page.url)[:90]})"
+                f"[INDEED][DEBUG] uygun kutu bulunamadı (attempt={attempt}, candidates={len(candidates)}, "
+                f"frames={len(frames)}, url={str(self.page.url)[:90]})"
             )
         return False
 
-    def _is_challenge_active(self) -> bool:
-        try:
-            title = self.page.title()
-            head = self.page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 400)")
-        except Exception:  # noqa: BLE001 - navigating
-            return True
-        return bool(CHALLENGE_RX.search(f"{title}\n{head}"))
-
     def _wait_out_challenge(self, click_timeout_s: float = 30.0) -> None:
-        """Click the human checkbox within a 30s window once challenge is seen; then wait like before.
-
-        Reloaded every 10 minutes (a cooled-down check often lets the page
-        through); the run waits as long as it takes instead of failing.
-        """
+        """Click the human checkbox within a 30s window once challenge is seen; then wait like before."""
         from .unattended import beat
 
         if not self._is_challenge_active():
@@ -561,18 +594,18 @@ class IndeedScanner:
                 return
             if self._try_click_human_checkbox(attempt=attempt):
                 clicked = True
-                attempt += 1
                 time.sleep(2.5)
                 waited += 2.5
                 beat()
                 if not self._is_challenge_active():
                     print("[INDEED] kutucuk sonrası doğrulama geçti; devam ediliyor.")
                     return
-                print("[INDEED] doğrulama devam ediyor; yeniden kontrol ediliyor...")
-                continue
-            time.sleep(1.5)
-            waited += 1.5
-            beat()
+                print("[INDEED] doğrulama devam ediyor; yeniden deneniyor...")
+            else:
+                time.sleep(1.5)
+                waited += 1.5
+                beat()
+            attempt += 1
 
         if not clicked and self._is_challenge_active():
             print("[INDEED] 30 sn içinde kutucuk tıklanamadı; puzzle veya 10 dk'da bir yenileme ile bekleniyor.")
@@ -592,7 +625,6 @@ class IndeedScanner:
                     obs.swallowed(exc, "indeed.challenge.reload")
                 self._wait_out_challenge(click_timeout_s=click_timeout_s)
                 return
-
     def session_ok(self) -> bool:
         try:
             names = {c["name"] for c in self.page.context.cookies("https://www.indeed.com")}
