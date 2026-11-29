@@ -357,28 +357,139 @@ class IndeedScanner:
         except Exception:  # noqa: BLE001
             return False
 
+    def _cdp_click(self, cx: float, cy: float) -> bool:
+        """Fallback click via CDP Input.dispatchMouseEvent for cross-origin/OOPIF widgets."""
+        cdp = None
+        try:
+            cdp = self.page.context.new_cdp_session(self.page)
+            cdp.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": cx, "y": cy})
+            time.sleep(0.06)
+            cdp.send(
+                "Input.dispatchMouseEvent",
+                {"type": "mousePressed", "x": cx, "y": cy, "button": "left", "clickCount": 1},
+            )
+            time.sleep(0.09)
+            cdp.send(
+                "Input.dispatchMouseEvent",
+                {"type": "mouseReleased", "x": cx, "y": cy, "button": "left", "clickCount": 1},
+            )
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+        finally:
+            if cdp is not None:
+                try:
+                    cdp.detach()
+                except Exception:  # noqa: BLE001
+                    pass
+
     def _click_coords(self, cx: float, cy: float, label: str) -> bool:
-        """Scroll into viewport if needed and perform a human-like mouse click at (cx, cy)."""
+        """Scroll into viewport if needed and click at (cx, cy) via Playwright mouse or CDP."""
         try:
             vp = self.page.viewport_size or {"width": 1280, "height": 800}
             if cy < 0 or cy > vp["height"] or cx < 0 or cx > vp["width"]:
                 self.page.evaluate("(y) => window.scrollBy(0, y)", cy - vp["height"] / 2.0)
                 time.sleep(0.15)
-                vp = self.page.viewport_size or vp
             cx = max(4.0, min(float(vp["width"] - 4), float(cx)))
             cy = max(4.0, min(float(vp["height"] - 4), float(cy)))
-            self.page.mouse.move(cx, cy, steps=8)
-            time.sleep(0.05)
-            self.page.mouse.down()
-            time.sleep(0.09)
-            self.page.mouse.up()
-            print(f"[INDEED] doğrulama kutucuğuna tıklandı ({cx:.0f}, {cy:.0f}) [{label}]")
-            return True
+
+            try:
+                self.page.mouse.move(cx, cy, steps=8)
+                time.sleep(0.05)
+                self.page.mouse.down()
+                time.sleep(0.09)
+                self.page.mouse.up()
+                print(f"[INDEED] doğrulama kutucuğuna tıklandı ({cx:.0f}, {cy:.0f}) [{label}]")
+                return True
+            except Exception:  # noqa: BLE001
+                if self._cdp_click(cx, cy):
+                    print(f"[INDEED] doğrulama kutucuğuna CDP ile tıklandı ({cx:.0f}, {cy:.0f}) [{label}]")
+                    return True
+                return False
         except Exception:  # noqa: BLE001
             return False
 
     def _try_click_human_checkbox(self, attempt: int = 0) -> bool:
-        """Click the Cloudflare / 'Verify you are human' checkbox across main page, nested iframes, and widgets."""
+        """Find visible challenge/Turnstile/checkbox elements in main page & frames and click."""
+        # 1) Direct DOM bounding rects on main_frame (works even when child iframe is OOPIF)
+        try:
+            rects = self.page.evaluate(
+                """() => {
+                    const selectors = [
+                        "iframe[src*='turnstile']",
+                        "iframe[src*='challenge']",
+                        "iframe[src*='cloudflare']",
+                        "iframe[id*='cf-']",
+                        ".cf-turnstile",
+                        "[data-sitekey]",
+                        "#cf-turnstile",
+                        "#challenge-stage",
+                        "div[id^='cf-chl-widget']",
+                        "iframe",
+                        "input[type='checkbox']",
+                        "[role='checkbox']",
+                        ".cb-lb",
+                        ".ctp-checkbox-label"
+                    ];
+                    const hits = [];
+                    const seen = new Set();
+                    for (const sel of selectors) {
+                        for (const el of document.querySelectorAll(sel)) {
+                            if (seen.has(el)) continue;
+                            seen.add(el);
+                            const r = el.getBoundingClientRect();
+                            if (r.width >= 20 && r.height >= 16) {
+                                hits.push({
+                                    sel,
+                                    tag: el.tagName.toLowerCase(),
+                                    id: el.id || "",
+                                    src: (el.getAttribute("src") || "").slice(0, 80),
+                                    x: r.left,
+                                    y: r.top,
+                                    w: r.width,
+                                    h: r.height
+                                });
+                            }
+                        }
+                    }
+                    return hits;
+                }"""
+            ) or []
+        except Exception:  # noqa: BLE001
+            rects = []
+
+        # Prioritize challenge/turnstile widgets & compact iframes
+        def _priority(item: dict[str, Any]) -> tuple[int, float]:
+            blob = f"{item.get('sel', '')} {item.get('id', '')} {item.get('src', '')}".lower()
+            is_cf = any(k in blob for k in ("turnstile", "challenge", "cloudflare", "cf-"))
+            w = float(item.get("w") or 0)
+            h = float(item.get("h") or 0)
+            is_widget = w <= 520 and h <= 180
+            if is_cf and is_widget:
+                return (0, w * h)
+            if is_cf:
+                return (1, w * h)
+            if item.get("tag") == "iframe" and is_widget:
+                return (2, w * h)
+            return (3, w * h)
+
+        for item in sorted(rects, key=_priority):
+            w = float(item.get("w") or 0)
+            h = float(item.get("h") or 0)
+            x = float(item.get("x") or 0)
+            y = float(item.get("y") or 0)
+            # Checkbox inside Turnstile / challenge box sits near left side (~26-34px)
+            if w > 120:
+                offset_x = min(28.0 + (attempt % 3) * 4.0, w * 0.30)
+            else:
+                offset_x = min(20.0 + (attempt % 3) * 3.0, w * 0.50)
+            cx = x + offset_x
+            cy = y + h / 2.0
+            tag_info = item.get("src") or item.get("id") or item.get("sel")
+            if self._click_coords(cx, cy, f"dom:{tag_info}"):
+                return True
+
+        # 2) Same-origin / accessible child frames
         checkbox_selectors = (
             "input[type='checkbox']",
             ".cb-lb input[type='checkbox']",
@@ -391,79 +502,29 @@ class IndeedScanner:
             "label:has-text('I am not a robot')",
             "label:has-text('İnsan olduğunuzu doğrulayın')",
         )
-
-        all_frames = self._collect_frames_dfs()
-        cf_frames = [f for f in all_frames if self._is_challenge_frame(f)]
-        other_frames = [f for f in all_frames if f != self.page.main_frame and f not in cf_frames]
-        ordered_frames = cf_frames + other_frames + [self.page.main_frame]
-
-        for frame in ordered_frames:
+        for frame in self._collect_frames_dfs():
+            if frame == self.page.main_frame:
+                continue
             frame_url = (getattr(frame, "url", "") or "blank")[:80]
             for selector in checkbox_selectors:
                 try:
                     locator = frame.locator(selector).first
                     if locator.count() == 0:
                         continue
-                    try:
-                        locator.scroll_into_view_if_needed(timeout=500)
-                    except Exception:  # noqa: BLE001
-                        pass
                     box = locator.bounding_box(timeout=800)
                     if box and box["width"] > 0 and box["height"] > 0:
-                        offset_x = min(24.0 + (attempt % 3) * 4.0, box["width"] * 0.65)
-                        cx = box["x"] + offset_x
+                        cx = box["x"] + min(24.0 + (attempt % 3) * 4.0, box["width"] * 0.65)
                         cy = box["y"] + box["height"] / 2.0
                         if self._click_coords(cx, cy, f"{selector} | {frame_url}"):
                             return True
                 except Exception:  # noqa: BLE001
                     continue
 
-        # Target Turnstile / challenge iframe elements directly (clicking left checkbox area)
-        for frame in cf_frames + other_frames:
-            try:
-                el = frame.frame_element()
-                try:
-                    el.scroll_into_view_if_needed(timeout=500)
-                except Exception:  # noqa: BLE001
-                    pass
-                box = el.bounding_box(timeout=800)
-                if box and box["width"] >= 30 and box["height"] >= 20:
-                    # Standard Turnstile widget is ~300x65 with checkbox center around x + 28
-                    if (box["width"] <= 500 and box["height"] <= 160) or frame in cf_frames:
-                        cx = box["x"] + min(28.0 + (attempt % 3) * 5.0, box["width"] * 0.35)
-                        cy = box["y"] + box["height"] / 2.0
-                        frame_url = (getattr(frame, "url", "") or "iframe")[:80]
-                        if self._click_coords(cx, cy, f"iframe-box | {frame_url}"):
-                            return True
-            except Exception:  # noqa: BLE001
-                continue
-
-        # Fallback: Turnstile widget container in main DOM (closed shadow-root host)
-        widget_selectors = (
-            ".cf-turnstile",
-            "[data-sitekey]",
-            "#cf-turnstile",
-            "#challenge-stage",
-            "div[id^='cf-chl-widget']",
-        )
-        for selector in widget_selectors:
-            try:
-                locator = self.page.locator(selector).first
-                if locator.count() == 0:
-                    continue
-                try:
-                    locator.scroll_into_view_if_needed(timeout=500)
-                except Exception:  # noqa: BLE001
-                    pass
-                box = locator.bounding_box(timeout=800)
-                if box and box["width"] >= 40 and box["height"] >= 20:
-                    cx = box["x"] + min(28.0 + (attempt % 3) * 5.0, box["width"] * 0.35)
-                    cy = box["y"] + box["height"] / 2.0
-                    if self._click_coords(cx, cy, f"widget:{selector}"):
-                        return True
-            except Exception:  # noqa: BLE001
-                continue
-
+        if attempt in (0, 3, 6):
+            print(
+                f"[INDEED][DEBUG] uygun kutu bulunamadı (attempt={attempt}, rects={len(rects)}, "
+                f"frames={len(self._collect_frames_dfs())}, url={str(self.page.url)[:90]})"
+            )
         return False
 
     def _is_challenge_active(self) -> bool:
