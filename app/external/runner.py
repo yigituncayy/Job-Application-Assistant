@@ -440,7 +440,17 @@ class ExternalRunner:
                 else:
                     print(f"\n[GÖZETİMSİZ/INDEED] tarama hatası ({type(exc).__name__}: {exc}); aramaya dönülüyor ({recoveries}).")
                 scanner.reattach(self._live_page(session.context), processor.process_job)
-                time.sleep(5)
+                # BACK OFF, DO NOT HAMMER (2026-11-29): a crash in the scan restarted the
+                # Indeed search every ~25 s; each restart is a fresh page load and Indeed's
+                # bot check then came on the first load and stayed. 5 s, 10 s, ... 10 min.
+                from .unattended import beat
+                pause = min(600.0, 5.0 * (2 ** min(recoveries - 1, 8)))
+                if pause > 5:
+                    print(f"[GÖZETİMSİZ/INDEED] {int(pause)} sn bekleniyor (art arda hata; Indeed'e yük bindirilmez).")
+                end = time.monotonic() + pause
+                while time.monotonic() < end:
+                    time.sleep(min(5.0, max(0.0, end - time.monotonic())))
+                    beat()
 
     def _retry_pass(self, db, scanner) -> int:
         """At the end of the results, run failed jobs the engine may now pass.
