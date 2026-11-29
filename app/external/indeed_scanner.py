@@ -110,12 +110,12 @@ TITLE_LANGUAGE_WORDS: dict[str, re.Pattern[str]] = {
                      r"sachbearbeiter\w*|für|und|mit|im|standort|schwerpunkt|leiter\w*|betreuer\w*|\w*betreuung|"
                      r"administrator\*?in|\w+\*in|referent\w*|berater\w*|ingenieur\w*|stellv\.?)(?![\w])", re.I),
     "nl": re.compile(r"(?<![\w])(?:\w*beheerder\w*|medewerker\w*|\w*specialist\s+ict|ict-?\w*er|en|voor|uur|monteur)(?![\w])", re.I),
-    "fr": re.compile(r"(?<![\w-])(?:administrateur\w*|technicien\w*|ingénieur\w*|réseaux?|systèmes?|chargé\w*|responsable|h/f|f/h)(?![\w])", re.I),
-    "es": re.compile(r"(?<![\w-])(?:administrador\w*|técnico\w*|ingeniero\w*|redes|sistemas|soporte)(?![\w])", re.I),
-    "it": re.compile(r"(?<![\w-])(?:sistemista|tecnico|amministratore|sistemi|reti)(?![\w])", re.I),
-    "pl": re.compile(r"(?<![\w-])(?:specjalista|administrator\w* (?:systemów|sieci)|informatyk\w*|wsparcia|sieci|systemów)(?![\w])", re.I),
-    "pt": re.compile(r"(?<![\w-])(?:técnico\w*|administrador\w*|sistemas|informática)(?![\w])", re.I),
-    "sv": re.compile(r"(?<![\w-])(?:systemadministratör|tekniker|drifttekniker|nätverkstekniker|systemförvaltare)(?![\w])", re.I),
+    "fr": re.compile(r"(?<![\w-])(?:administrateur\w*|technicien\w*|ingénieur\w*|réseaux?|systèmes?|chargé\w*|responsable|h/f|f/h)(?![\w-])", re.I),
+    "es": re.compile(r"(?<![\w-])(?:administrador\w*|técnico\w*|ingeniero\w*|redes|sistemas|soporte)(?![\w-])", re.I),
+    "it": re.compile(r"(?<![\w-])(?:sistemista|tecnico|amministratore|sistemi|reti)(?![\w-])", re.I),
+    "pl": re.compile(r"(?<![\w-])(?:specjalista|administrator\w* (?:systemów|sieci)|informatyk\w*|wsparcia|sieci|systemów)(?![\w-])", re.I),
+    "pt": re.compile(r"(?<![\w-])(?:técnico\w*|administrador\w*|sistemas|informática)(?![\w-])", re.I),
+    "sv": re.compile(r"(?<![\w-])(?:systemadministratör|tekniker|drifttekniker|nätverkstekniker|systemförvaltare)(?![\w-])", re.I),
 }
 
 
@@ -307,71 +307,162 @@ class IndeedScanner:
         self._last_goto = time.monotonic()
         self._wait_out_challenge()
 
-    def _try_click_human_checkbox(self) -> bool:
-        """Click the Cloudflare / 'Verify you are human' checkbox across main page and iframes."""
+    def _collect_frames_dfs(self) -> list[Any]:
+        """Collect all frames (including nested child frames) depth-first."""
+        seen: set[int] = set()
+        ordered: list[Any] = []
+
+        def visit(frame: Any) -> None:
+            if frame is None or id(frame) in seen:
+                return
+            seen.add(id(frame))
+            ordered.append(frame)
+            try:
+                for child in frame.child_frames:
+                    visit(child)
+            except Exception:  # noqa: BLE001
+                pass
+
+        try:
+            visit(self.page.main_frame)
+            for f in self.page.frames:
+                visit(f)
+        except Exception:  # noqa: BLE001
+            pass
+        return ordered
+
+    def _is_challenge_frame(self, frame: Any) -> bool:
+        """Identify Cloudflare / Turnstile / verification iframes even when URL is blank."""
+        if frame == self.page.main_frame:
+            return False
+        url = (getattr(frame, "url", "") or "").lower()
+        if any(k in url for k in ("cloudflare", "turnstile", "challenge", "captcha", "hcaptcha", "recaptcha")):
+            return True
+        try:
+            el = frame.frame_element()
+            meta = el.evaluate(
+                """(node) => {
+                    const parent = node.closest('[class*="turnstile"], [id*="turnstile"], [class*="challenge"], [id*="challenge"], [data-sitekey]');
+                    return [
+                        node.id || '',
+                        node.name || '',
+                        node.title || '',
+                        node.className || '',
+                        node.getAttribute('src') || '',
+                        parent ? (parent.id + ' ' + parent.className) : ''
+                    ].join(' ').toLowerCase();
+                }"""
+            )
+            return any(k in meta for k in ("cloudflare", "turnstile", "challenge", "verify", "human", "sitekey", "captcha"))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _click_coords(self, cx: float, cy: float, label: str) -> bool:
+        """Scroll into viewport if needed and perform a human-like mouse click at (cx, cy)."""
+        try:
+            vp = self.page.viewport_size or {"width": 1280, "height": 800}
+            if cy < 0 or cy > vp["height"] or cx < 0 or cx > vp["width"]:
+                self.page.evaluate("(y) => window.scrollBy(0, y)", cy - vp["height"] / 2.0)
+                time.sleep(0.15)
+                vp = self.page.viewport_size or vp
+            cx = max(4.0, min(float(vp["width"] - 4), float(cx)))
+            cy = max(4.0, min(float(vp["height"] - 4), float(cy)))
+            self.page.mouse.move(cx, cy, steps=8)
+            time.sleep(0.05)
+            self.page.mouse.down()
+            time.sleep(0.09)
+            self.page.mouse.up()
+            print(f"[INDEED] doğrulama kutucuğuna tıklandı ({cx:.0f}, {cy:.0f}) [{label}]")
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _try_click_human_checkbox(self, attempt: int = 0) -> bool:
+        """Click the Cloudflare / 'Verify you are human' checkbox across main page, nested iframes, and widgets."""
         checkbox_selectors = (
             "input[type='checkbox']",
-            "[role='checkbox']",
             ".cb-lb input[type='checkbox']",
             ".cb-lb",
+            ".ctp-checkbox-label",
+            "[role='checkbox']",
             "#challenge-stage input",
             "label:has-text('Verify you are human')",
+            "label:has-text('Confirm you are human')",
             "label:has-text('I am not a robot')",
+            "label:has-text('İnsan olduğunuzu doğrulayın')",
         )
 
-        ordered_frames = []
-        try:
-            all_frames = list(self.page.frames)
-            cf_frames = [
-                f for f in all_frames
-                if f != self.page.main_frame
-                and any(k in (f.url or "").lower() for k in ("cloudflare", "turnstile", "challenge"))
-            ]
-            other_frames = [f for f in all_frames if f != self.page.main_frame and f not in cf_frames]
-            ordered_frames = cf_frames + other_frames + [self.page.main_frame]
-        except Exception:  # noqa: BLE001
-            ordered_frames = [self.page.main_frame]
+        all_frames = self._collect_frames_dfs()
+        cf_frames = [f for f in all_frames if self._is_challenge_frame(f)]
+        other_frames = [f for f in all_frames if f != self.page.main_frame and f not in cf_frames]
+        ordered_frames = cf_frames + other_frames + [self.page.main_frame]
 
         for frame in ordered_frames:
-            frame_url = (getattr(frame, "url", "") or "")[:90]
+            frame_url = (getattr(frame, "url", "") or "blank")[:80]
             for selector in checkbox_selectors:
                 try:
                     locator = frame.locator(selector).first
                     if locator.count() == 0:
                         continue
+                    try:
+                        locator.scroll_into_view_if_needed(timeout=500)
+                    except Exception:  # noqa: BLE001
+                        pass
                     box = locator.bounding_box(timeout=800)
                     if box and box["width"] > 0 and box["height"] > 0:
-                        cx = box["x"] + min(24.0, box["width"] / 2)
-                        cy = box["y"] + box["height"] / 2
-                        self.page.mouse.move(cx, cy, steps=6)
-                        self.page.mouse.down()
-                        time.sleep(0.08)
-                        self.page.mouse.up()
-                        print(f"[INDEED] doğrulama kutucuğuna tıklandı ({cx:.0f}, {cy:.0f}) [{selector} | {frame_url}]")
-                        return True
+                        offset_x = min(24.0 + (attempt % 3) * 4.0, box["width"] * 0.65)
+                        cx = box["x"] + offset_x
+                        cy = box["y"] + box["height"] / 2.0
+                        if self._click_coords(cx, cy, f"{selector} | {frame_url}"):
+                            return True
                 except Exception:  # noqa: BLE001
                     continue
 
-        # Fallback: if a Cloudflare/turnstile iframe is present, click the left checkbox spot
-        try:
-            for frame in self.page.frames:
-                if frame == self.page.main_frame:
-                    continue
-                if not any(k in (frame.url or "").lower() for k in ("cloudflare", "turnstile", "challenge")):
-                    continue
+        # Target Turnstile / challenge iframe elements directly (clicking left checkbox area)
+        for frame in cf_frames + other_frames:
+            try:
                 el = frame.frame_element()
+                try:
+                    el.scroll_into_view_if_needed(timeout=500)
+                except Exception:  # noqa: BLE001
+                    pass
                 box = el.bounding_box(timeout=800)
-                if box and box["width"] > 40 and box["height"] > 20:
-                    cx = box["x"] + 26.0
+                if box and box["width"] >= 30 and box["height"] >= 20:
+                    # Standard Turnstile widget is ~300x65 with checkbox center around x + 28
+                    if (box["width"] <= 500 and box["height"] <= 160) or frame in cf_frames:
+                        cx = box["x"] + min(28.0 + (attempt % 3) * 5.0, box["width"] * 0.35)
+                        cy = box["y"] + box["height"] / 2.0
+                        frame_url = (getattr(frame, "url", "") or "iframe")[:80]
+                        if self._click_coords(cx, cy, f"iframe-box | {frame_url}"):
+                            return True
+            except Exception:  # noqa: BLE001
+                continue
+
+        # Fallback: Turnstile widget container in main DOM (closed shadow-root host)
+        widget_selectors = (
+            ".cf-turnstile",
+            "[data-sitekey]",
+            "#cf-turnstile",
+            "#challenge-stage",
+            "div[id^='cf-chl-widget']",
+        )
+        for selector in widget_selectors:
+            try:
+                locator = self.page.locator(selector).first
+                if locator.count() == 0:
+                    continue
+                try:
+                    locator.scroll_into_view_if_needed(timeout=500)
+                except Exception:  # noqa: BLE001
+                    pass
+                box = locator.bounding_box(timeout=800)
+                if box and box["width"] >= 40 and box["height"] >= 20:
+                    cx = box["x"] + min(28.0 + (attempt % 3) * 5.0, box["width"] * 0.35)
                     cy = box["y"] + box["height"] / 2.0
-                    self.page.mouse.move(cx, cy, steps=6)
-                    self.page.mouse.down()
-                    time.sleep(0.08)
-                    self.page.mouse.up()
-                    print(f"[INDEED] doğrulama kutucuğuna tıklandı ({cx:.0f}, {cy:.0f}) [iframe | {frame.url[:90]}]")
-                    return True
-        except Exception:  # noqa: BLE001
-            pass
+                    if self._click_coords(cx, cy, f"widget:{selector}"):
+                        return True
+            except Exception:  # noqa: BLE001
+                continue
 
         return False
 
@@ -399,6 +490,7 @@ class IndeedScanner:
 
         waited = 0.0
         clicked = False
+        attempt = 0
         click_deadline = time.monotonic() + max(1.0, float(click_timeout_s))
 
         while time.monotonic() < click_deadline:
@@ -406,16 +498,17 @@ class IndeedScanner:
                 if waited >= 1.0:
                     print(f"[INDEED] güvenlik doğrulaması geçti ({int(waited)} sn); devam.")
                 return
-            if self._try_click_human_checkbox():
+            if self._try_click_human_checkbox(attempt=attempt):
                 clicked = True
-                time.sleep(2.0)
-                waited += 2.0
+                attempt += 1
+                time.sleep(2.5)
+                waited += 2.5
                 beat()
                 if not self._is_challenge_active():
                     print("[INDEED] kutucuk sonrası doğrulama geçti; devam ediliyor.")
                     return
-                print("[INDEED] doğrulama devam ediyor (puzzle veya kontrol); bekleniyor...")
-                break
+                print("[INDEED] doğrulama devam ediyor; yeniden kontrol ediliyor...")
+                continue
             time.sleep(1.5)
             waited += 1.5
             beat()
