@@ -39,6 +39,9 @@ class ExternalDatabase:
         # LOCAL_PENDING is NOT terminal: a job left pending (a cut-off run, a
         # cool-down skip) was passed over by every later scan as "done".
         "LOCAL_SUBMITTED",
+        # Link taken from LinkedIn, waiting for the applier (linkedin_budget):
+        # opening it again on LinkedIn would spend a second view.
+        "LINK_QUEUED",
         # Three failed tries, or a week since it was found: given up for good
         # (user, 2026-10-27). Kept as a row so a later scan does not re-find it.
         "LOCAL_ABANDONED",
