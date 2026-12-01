@@ -108,6 +108,20 @@ class ExternalLinkedInScanner:
         self.local_handler = local_handler
         self._hot_skip_event = threading.Event()
         self._hot_skip_previous: Any = None
+        # LINKEDIN VIEW BUDGET (user, 2026-11-30): two account restrictions for
+        # reading too much. 120 job views per rolling 24 h, 45-90 s apart; the
+        # link goes to a queue and is applied in the waits, off LinkedIn.
+        from .linkedin_budget import LinkedInBudget
+        budget_cfg = dict(self.external_cfg.get("linkedin_budget") or {})
+        self.budget_enabled = bool(budget_cfg.get("enabled", True))
+        self.budget = LinkedInBudget(
+            project_root / "data" / "external_runtime" / "linkedin_views.json",
+            daily_cap=int(budget_cfg.get("daily_cap", 120)),
+            min_gap=float(budget_cfg.get("min_gap_seconds", 45)),
+            max_gap=float(budget_cfg.get("max_gap_seconds", 90)),
+        )
+        self._in_slot = False
+        self._cap_told = False
 
     def _install_rate_limit_guard(self) -> None:
         """No-op.
@@ -137,7 +151,75 @@ class ExternalLinkedInScanner:
         if current == target and self.is_search_url(current):
             return
 
+        self._linkedin_slot(view=False)
         self.page.goto(url, wait_until=wait_until, timeout=timeout)
+
+    # -- view budget + link queue -------------------------------------------
+    def _queued_links(self) -> list[str]:
+        return [
+            str(r["linkedin_job_id"]) for r in self.db.list_by_status("LINK_QUEUED")
+            if not str(r["linkedin_job_id"]).startswith("indeed_")
+        ]
+
+    def _apply_one_queued(self) -> bool:
+        """The applier: one queued job, on the employer's site (no LinkedIn)."""
+        queued = self._queued_links()
+        if not queued:
+            return False
+        job_id = queued[0]
+        row = self.db.get_job(job_id)
+        print("\n" + "#" * 72)
+        print(f"[KUYRUK] {row['title']} — {row['company']} ({len(queued)} bağlantı kuyrukta)")
+        self.db.set_status(job_id, "LOCAL_PENDING", "applier took the queued link")
+        try:
+            self._apply_local_immediately(job_id)
+        except Exception as exc:  # noqa: BLE001
+            obs.swallowed(exc, "linkedin_queue.apply")
+        finally:
+            self._close_external_pages()
+        return True
+
+    def _idle(self, seconds: float) -> None:
+        from .unattended import beat
+
+        time.sleep(max(0.0, min(5.0, seconds)))
+        beat()
+        hook = getattr(self, "between_jobs_hook", None)
+        if callable(hook):
+            hook()
+
+    def _linkedin_slot(self, *, view: bool) -> None:
+        """Wait until LinkedIn may be read again; apply queued links meanwhile.
+
+        ``view`` = a job detail (counted toward the daily cap); otherwise a
+        results page (paced, not counted)."""
+        if not self.budget_enabled or self._in_slot:
+            return
+        self._in_slot = True
+        applied = False
+        try:
+            while view and self.budget.full():
+                if not self._cap_told:
+                    self._cap_told = True
+                    resume = time.strftime("%H:%M", time.localtime(self.budget.free_at()))
+                    print(f"\n[LINKEDIN-LİMİT] 24 saatte {self.budget.daily_cap} ilan görüntülendi; "
+                          f"LinkedIn {resume}'e kadar açılmaz. Kuyruktaki {len(self._queued_links())} bağlantı uygulanıyor.")
+                    obs.event("linkedin_budget.cap", used=self.budget.used())
+                if self._apply_one_queued():
+                    applied = True
+                else:
+                    self._idle(min(60.0, self.budget.free_at() - time.time()))
+            self._cap_told = False
+            while self.budget.wait_seconds() > 0:
+                if self._apply_one_queued():
+                    applied = True
+                else:
+                    self._idle(self.budget.wait_seconds())
+            self.budget.record(view=view)
+        finally:
+            self._in_slot = False
+        if applied and view:
+            self._ensure_search_page()
 
     @staticmethod
     def is_search_url(url: str) -> bool:
@@ -2153,6 +2235,9 @@ class ExternalLinkedInScanner:
                 company=str(candidate.get("company") or ""),
                 location=str(candidate.get("location") or ""),
             )
+            # One LinkedIn view: wait for the budget's slot (queued links are
+            # applied meanwhile), then open this job's detail.
+            self._linkedin_slot(view=True)
             self.db.upsert_job(job)
             self.db.set_status(job_id,"URL_RESOLVING")
             print("\n"+"#"*72)
@@ -2278,6 +2363,12 @@ class ExternalLinkedInScanner:
                     continue
                 stats.local_pending += 1
                 stats.processed += 1
+                if self.budget_enabled:
+                    # COLLECT NOW, APPLY IN THE WAITS (user, 2026-11-30): the
+                    # link is queued; the applier fills it while LinkedIn rests.
+                    self.db.set_status(job_id,"LINK_QUEUED","LinkedIn link queued for the applier")
+                    print(f"[KUYRUK] bağlantı kuyruğa alındı ({self.budget.used()}/{self.budget.daily_cap} LinkedIn görüntüleme / 24 sa)")
+                    continue
                 submitted=self._apply_local_immediately(job_id)
                 if submitted:
                     self._mark_linkedin_did_apply_yes()
