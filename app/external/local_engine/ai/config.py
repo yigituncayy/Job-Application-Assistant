@@ -339,6 +339,9 @@ class IndependentRoute:
     #: Answers without any key (anonymous, per-IP limits). Bound always; a key
     #: installed under ``key_env`` is still sent when present.
     keyless: bool = False
+    #: The account answers nothing for free today (402 / used-up allowance):
+    #: bound only with ``ENABLE_<PREFIX>=1``, so no start asks it again.
+    opt_in: bool = False
 
     @property
     def key_env(self) -> str:
@@ -394,14 +397,11 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # nemotron-3-super-120b and llama-3.2-11b-vision answer 404 now; the
         # models that answered correctly lead the two routes below.
         fallback_models=(
-            "nvidia/nemotron-3-ultra-550b-a55b",        # ok, 8.4 s
-            "openai/gpt-oss-20b",                       # timed out 2026-11-10
-            "nvidia/nemotron-3.5-lightning-30b-a3b",    # empty at 300 tokens
-            "z-ai/glm-5.3-flash",                       # timed out 2026-11-10
-            "minimaxai/minimax-m3.1-flash",             # timed out 2026-11-10
-            "mistralai/mistral-large-4-1t-a52b",        # timed out 2026-11-10
-            "deepseek-ai/deepseek-v4.1-flash",          # timed out 2026-10-17
-            "google/gemma-4-31b-it",                    # timed out 2026-10-17
+            # 2026-12-02 (five real field probes): super-vl 5/5 at 6 s, ultra
+            # 4/5 at 11 s. gpt-oss-20b, deepseek-v4.1-flash and gemma-4-31b are
+            # gone from the catalogue; kimi-k3.1, glm-5.3-flash, minimax-m3.1,
+            # mistral-large-4 and step-5 never answered within 20 s.
+            "nvidia/nemotron-3-ultra-550b-a55b",
         ),
         max_completion_tokens=1100,
         supports_reasoning=True,
@@ -423,10 +423,7 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # Two probes 2026-11-10: ok 4.6 s / 0.6 s. step-5 answered once
         # (5.1 s) and timed out once, so it is the spare.
         model="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-        fallback_models=(
-            "nvidia/nemotron-3-ultra-550b-a55b",        # ok 8.4 s / 3.5 s
-            "stepfun-ai/step-5-preview",
-        ),
+        fallback_models=("poolside/laguna-xs-2.1",),    # 2026-12-02: 4/5
         max_completion_tokens=1100,
         supports_reasoning=True,
         timeout_seconds=20.0,
@@ -437,11 +434,9 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         env_prefix="NVIDIA_C",
         api_key_env="NVIDIA_API_KEY",
         base_url="https://integrate.api.nvidia.com/v1",
-        model="google/diffusiongemma-26b-a4b-it",       # ok, 1.1 s
-        fallback_models=(
-            "poolside/laguna-xs-2.1",                   # ok, 1.0 s
-            "nvidia/nemotron-3.5-bolt-e4b",             # ok, 0.5 s (small)
-        ),
+        # 2026-12-02: diffusiongemma was withdrawn; bolt-e4b 5/5 at 1.9 s, the
+        # fastest on the key. Small, so it keeps the strict gate (WEAK_ROLES).
+        model="nvidia/nemotron-3.5-bolt-e4b",
         max_completion_tokens=1100,
         timeout_seconds=20.0,
     ),
@@ -478,10 +473,12 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # north-mini 2.8s answered (flint: empty content on the real prompt,
         # gemma: upstream 429). Each model is metered on its own bucket, so
         # the rest are this key's spares.
-        model="nvidia/nemotron-3.5-super-vl:free",
+        # 2026-12-02: nano-omni 5/5 at 5 s, ernie-5.5 4/4 at 3 s, super-vl 5/5
+        # at 7-15 s. north-mini:free withdrawn, both gemmas 429 upstream.
+        model="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
         fallback_models=(
-            "cohere/north-mini-code:free",
-            "google/gemma-4-31b-it:free",
+            "baidu/ernie-5.5-flash-preview:free",
+            "nvidia/nemotron-3.5-super-vl:free",
         ),
         max_completion_tokens=2400,
         timeout_seconds=25.0,
@@ -522,10 +519,12 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         env_prefix="SAMBANOVA",
         # SambaNova Cloud free tier: ~200K tokens/day per model.
         base_url="https://api.sambanova.ai/v1",
-        model="Meta-Llama-3.3-70B-Instruct",
+        # 2026-12-02: 402 on every model ("payment method required").
+        model="gpt-oss-120b",
         max_completion_tokens=900,
         timeout_seconds=20.0,
         read_timeout=25.0,
+        opt_in=True,
     ),
     IndependentRoute(
         role="zai",
@@ -534,8 +533,10 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # Z.ai GLM Flash: free, one concurrent request. Removed once for a
         # 26.9 s p50; kept late and bounded so it can never stall a field.
         base_url="https://api.z.ai/api/paas/v4",
-        model="glm-4.6v-flash",
-        fallback_models=("glm-4.7-flash", "glm-4.5-flash"),
+        # 2026-12-02: 4.5-flash 5/5 at ~5 s; 4.6v-flash "overloaded" (1305);
+        # 4.7-flash picked a permit the applicant does not hold -- not used.
+        model="glm-4.5-flash",
+        fallback_models=("glm-4.6v-flash",),
         max_completion_tokens=900,
         timeout_seconds=20.0,
         read_timeout=25.0,
@@ -550,10 +551,12 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         env_prefix="SILICONFLOW",
         # SiliconFlow: the small Qwen models are billed at zero.
         base_url="https://api.siliconflow.com/v1",
+        # 2026-12-02: 402 on every model.
         model="Qwen/Qwen3-8B",
         max_completion_tokens=900,
         timeout_seconds=20.0,
         read_timeout=25.0,
+        opt_in=True,
     ),
     IndependentRoute(
         role="cohere",
@@ -580,6 +583,9 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         model_key="ovh_endpoints",
         env_prefix="OVH",
         base_url="https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+        # 2026-12-02: anonymous use answers ONE call per model, then 429 until
+        # the month ends. Opt in with a key (OVH_API_KEY + ENABLE_OVH=1).
+        opt_in=True,
         model="gpt-oss-120b",
         fallback_models=(
             "gpt-oss-20b",
@@ -599,10 +605,11 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         env_prefix="KILO",
         base_url="https://api.kilo.ai/api/gateway",
         model="kilo-auto/free",
-        # dots-3-note:free ok 7.6 s (2026-11-11); ernie-5.5:free upstream 429.
+        # 2026-12-02: auto 4/4 at 2-4 s, nano-omni 5/5 at 4-8 s, ultra 5/5 at
+        # 10 s, ernie 3/3 then 429; dots-3 withdrawn.
         fallback_models=(
             "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-            "dots-studio/dots-3-note-preview:free",
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
             "baidu/ernie-5.5-flash-preview:free",
         ),
         max_completion_tokens=1100,
@@ -621,6 +628,7 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         model_key="ovh_endpoints_b",
         env_prefix="OVH_B",
         base_url="https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+        opt_in=True,  # see "ovh"
         model="Mistral-Small-3.2-24B-Instruct-2506",
         fallback_models=("Qwen2.5-VL-72B-Instruct", "Qwen3.6-27B"),
         max_completion_tokens=1100,
@@ -634,9 +642,9 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         env_prefix="MODELSCOPE_B",
         api_key_env="MODELSCOPE_API_KEY",
         base_url="https://api-inference.modelscope.ai/v1",
-        # Probe 2026-11-11: Qwen3.5-27B 4/5 ~4.2 s, Qwen3.8-27B 7.0 s.
-        model="Qwen/Qwen3.5-27B",
-        fallback_models=("Qwen/Qwen3.8-27B",),
+        # 2026-12-02: all 5/5 -- Qwen3.8-27B 3.2 s, 3.5-27B 4.3 s, 397B 4.6 s.
+        model="Qwen/Qwen3.8-27B",
+        fallback_models=("Qwen/Qwen3.5-27B", "Qwen/Qwen3.5-397B-A17B"),
         max_completion_tokens=900,
         supports_reasoning=True,
         reasoning_effort="none",
@@ -649,10 +657,10 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         env_prefix="MODELSCOPE",
         # ModelScope API-Inference: 2000 req/day, <=500 per model, free.
         base_url="https://api-inference.modelscope.ai/v1",
-        model="Qwen/Qwen3.5-122B-A10B",
-        # Probe 2026-11-11: only Qwen ids have a provider on the intl host
-        # (DeepSeek/Kimi/GLM/MiniMax/Step: "has no provider supported").
-        fallback_models=("Qwen/Qwen3.5-35B-A3B",),
+        # 2026-12-02: DeepSeek and GLM now have a provider on the intl host.
+        # All 5/5 at ~2.7 s; Kimi, MiniMax and Step are still refused.
+        model="deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        fallback_models=("zai-org/GLM-5.2", "Qwen/Qwen3.5-122B-A10B", "Qwen/Qwen3.5-35B-A3B"),
         max_completion_tokens=900,
         supports_reasoning=True,
         reasoning_effort="none",
@@ -702,7 +710,8 @@ INDEPENDENT_ROUTES: tuple[IndependentRoute, ...] = (
         # model on a new account.
         base_url="https://ark.ap-southeast.bytepluses.com/api/v3",
         model="deepseek-v4-1-flash-261017",
-        fallback_models=("glm-5-3-flash-260828", "seed-2-0-lite-260428", "seed-2-0-mini-260428"),
+        # 2026-12-02: every model "ModelNotOpen"; activating one wants a card.
+        opt_in=True,
         max_completion_tokens=900,
         supports_reasoning=True,
         reasoning_effort="none",
@@ -772,7 +781,7 @@ def _inject_independent_routes(config: "AIConfig") -> None:
         has_key = bool(os.environ.get(route.key_env, "").strip())
         if not has_key and not route.keyless:
             continue
-        if not _env_enabled(f"ENABLE_{route.env_prefix}", True):
+        if not _env_enabled(f"ENABLE_{route.env_prefix}", not route.opt_in):
             continue
         model_id = str(
             os.environ.get(f"{route.env_prefix}_MODEL") or route.model
@@ -1015,13 +1024,10 @@ def load_ai_config(raw: dict[str, Any] | None) -> AIConfig:
                 read_timeout=25.0,
                 fallback_models=_env_models(
                     "GEMINI_FALLBACK_MODELS",
-                    ("gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-flash-latest",
-                     # Separately metered spares found by tools/ai_discover.py (2026-10-17).
-                     # AI Studio meters each MODEL separately per project, so every
-                     # text model on the key is more daily capacity.
-                     "gemini-3.8-flash", "gemini-omni-flash-preview", "gemini-omni-1.1-flash",
-                     "gemini-4-argon", "gemini-pro-latest", "gemini-3.1-pro-preview",
-                     "gemini-robotics-er-2-preview", "gemma-4-31b-it"),
+                    # AI Studio meters each MODEL separately. 2026-12-02: the
+                    # gemini-4 and pro models answer 429 at once (no free
+                    # allowance) and gemma-4 timed out; only flash is a spare.
+                    ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview"),
                 ),
             )
             config.routing["gemini"] = key
