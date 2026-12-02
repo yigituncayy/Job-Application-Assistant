@@ -1335,7 +1335,9 @@ class ExternalLinkedInScanner:
             # panel ~0.9-1.4s later; reading it before that saw the previous
             # job.  A click landing while the page still hydrates is lost, so
             # an undrawn panel falls through to navigation.
-            clicked = self._wait_detail_ready(job_id, 3.5)
+            # 8 s, not 3.5: 420 of 2,503 openings gave up early and loaded the
+            # whole LinkedIn page again (2026-12-02).
+            clicked = self._wait_detail_ready(job_id, 8.0)
             if clicked:
                 print(f"[PERF-LI] card select fast: {int((time.monotonic()-started)*1000)}ms")
         if not clicked:
