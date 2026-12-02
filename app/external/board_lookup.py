@@ -1,0 +1,193 @@
+"""The employer's own link for a LinkedIn card, found without LinkedIn.
+
+A card names company, title and location but not the application link; opening
+the job for it is what the account was restricted for (2026-11-29..12-02).
+Several applicant systems publish a company's open jobs as a public feed meant
+for job boards; a job found there needs no LinkedIn view. Measured 2026-12-02
+on 40 recent jobs: 5 found.
+
+THE WRONG COMPANY IS WORSE THAN NO LINK. The board name is guessed from the
+company's, and two firms can share one ("Artea"); "Network Engineer" exists at
+both. A row counts only when title AND place agree; a feed without a place is
+trusted only for a board this company has already been applied to on.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Iterable
+from xml.etree import ElementTree
+
+from .. import obs
+
+_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; job-board-reader/1.0)", "Accept": "application/json, text/xml, */*"}
+_LEGAL = re.compile(
+    r"\b(?:gmbh|ag|inc|ltd|limited|llc|plc|bv|b v|nv|n v|sa|s a|se|ab|publ|as|a s|oy|oyj|co|kg|corp|corporation|spa|s p a|srl|the)\b")
+#: A board this company's earlier jobs were on: (system, slug) from the link.
+_KNOWN = (
+    ("greenhouse", r"greenhouse\.io/(?:embed/job_app\?(?:[^#]*&)?for=)?([\w-]+)"),
+    ("lever", r"jobs\.lever\.co/([\w.-]+)"),
+    ("ashby", r"jobs\.ashbyhq\.com/([^/?#]+)"),
+    ("smartrecruiters", r"(?:jobs|careers)\.smartrecruiters\.com/([\w-]+)"),
+    ("recruitee", r"//([\w-]+)\.recruitee\.com"),
+    ("workable", r"apply\.workable\.com/([\w-]+)"),
+    ("teamtailor", r"//([\w-]+)\.teamtailor\.com"),
+    ("personio", r"//([\w-]+\.jobs\.personio\.(?:de|com))"),
+)
+_NOT_SLUGS = {"embed", "boards", "jobs", "job", "api", "www", "j"}
+
+
+def normalize(text: Any) -> str:
+    text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().casefold()
+    text = re.sub(r"\((?:[^)]*[mwfdx]\s*/[^)]*|all genders?|gn|verified job)\)", " ", text)
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+def same_title(a: str, b: str) -> bool:
+    x, y = set(normalize(a).split()), set(normalize(b).split())
+    return bool(x and y) and len(x & y) / len(x | y) >= 0.8
+
+
+def same_place(card: str, posted: str) -> bool:
+    """The card's city (its first part) is named by the posting's place."""
+    city = normalize(re.sub(r"\([^)]*\)", " ", str(card or "")).split(",")[0])
+    return len(city) >= 3 and f" {city} " in f" {normalize(posted)} "
+
+
+def company_slugs(company: str) -> list[str]:
+    full = normalize(company)
+    out: list[str] = []
+    for words in (_LEGAL.sub(" ", full).split(), full.split()):
+        if words:
+            out += ["".join(words), "-".join(words)]
+    return [s for s in dict.fromkeys(out) if len(s) >= 3][:3]
+
+
+def known_boards(urls: Iterable[str]) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for url in urls:
+        for system, rx in _KNOWN:
+            match = re.search(rx, str(url or ""), re.I)
+            if match and match.group(1).casefold() not in _NOT_SLUGS:
+                found.append((system, match.group(1)))
+    return list(dict.fromkeys(found))[:4]
+
+
+def _get(url: str) -> str:
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=_HEADERS), timeout=8) as response:
+            return response.read(8_000_000).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - "no such board" is the usual answer
+        return ""
+
+
+def _json(url: str) -> Any:
+    try:
+        return json.loads(_get(url) or "null")
+    except ValueError:
+        return None
+
+
+def _text(node: Any, *names: str) -> str:
+    """Joined text of the named descendants, whatever their XML namespace."""
+    return ", ".join(
+        (el.text or "").strip() for el in node.iter()
+        if str(el.tag).rsplit("}", 1)[-1] in names and (el.text or "").strip())
+
+
+def board_rows(system: str, slug: str) -> list[tuple[str, str, str]]:
+    """(title, place, link) of every open job on one public board."""
+    rows: list[tuple[str, str, str]] = []
+    if system == "greenhouse":
+        data = _json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs")
+        for job in (data or {}).get("jobs", []) if isinstance(data, dict) else []:
+            rows.append((job.get("title"), (job.get("location") or {}).get("name"), job.get("absolute_url")))
+    elif system == "lever":
+        data = _json(f"https://api.lever.co/v0/postings/{slug}?mode=json")
+        for job in data if isinstance(data, list) else []:
+            place = job.get("categories") or {}
+            rows.append((job.get("text"), ", ".join([str(place.get("location") or ""), *(place.get("allLocations") or [])]),
+                         job.get("hostedUrl")))
+    elif system == "ashby":
+        data = _json(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")
+        for job in data.get("jobs", []) if isinstance(data, dict) else []:
+            extra = [str(x.get("location") or "") for x in job.get("secondaryLocations") or []]
+            rows.append((job.get("title"), ", ".join([str(job.get("location") or ""), *extra]), job.get("jobUrl")))
+    elif system == "smartrecruiters":
+        data = _json(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?limit=100")
+        for job in data.get("content", []) if isinstance(data, dict) else []:
+            place = job.get("location") or {}
+            rows.append((job.get("name"), f"{place.get('city') or ''}, {place.get('country') or ''}",
+                         f"https://jobs.smartrecruiters.com/{slug}/{job.get('id')}"))
+    elif system == "recruitee":
+        data = _json(f"https://{slug}.recruitee.com/api/offers/")
+        for job in data.get("offers", []) if isinstance(data, dict) else []:
+            rows.append((job.get("title"), f"{job.get('city') or ''}, {job.get('location') or ''}", job.get("careers_url")))
+    elif system == "workable":
+        data = _json(f"https://apply.workable.com/api/v1/widget/accounts/{slug}")
+        for job in data.get("jobs", []) if isinstance(data, dict) else []:
+            rows.append((job.get("title"), f"{job.get('city') or ''}, {job.get('country') or ''}", job.get("url")))
+    elif system in {"teamtailor", "personio"}:
+        if system == "personio":
+            host = slug if "." in slug else f"{slug}.jobs.personio.de"
+            source, item = f"https://{host}/xml", "position"
+        else:
+            source, item = f"https://{slug}.teamtailor.com/jobs.rss", "item"
+        text = _get(source)
+        try:
+            root = ElementTree.fromstring(text) if text and "<!ENTITY" not in text else None
+        except ElementTree.ParseError:
+            root = None
+        for node in root.iter(item) if root is not None else []:
+            if system == "personio":
+                number = str(node.findtext("id") or "").strip()
+                rows.append((node.findtext("name"), _text(node, "office"), f"https://{host}/job/{number}" if number else ""))
+            else:
+                rows.append((node.findtext("title"), _text(node, "city", "country"), node.findtext("link")))
+    return [(str(t).strip(), str(p or "").strip(), str(u).strip()) for t, p, u in rows
+            if t and str(u or "").strip().startswith("https://")]
+
+
+def find_link(company: str, title: str, location: str, earlier_urls: Iterable[str] = ()) -> str:
+    """The employer's link for this card, or "" when no public board proves it."""
+    known = known_boards(earlier_urls)
+    guesses = [(system, slug) for slug in company_slugs(company) for system, _ in _KNOWN]
+    for boards, trusted in ((known, True), ([g for g in guesses if g not in known], False)):
+        if not boards:
+            continue
+        with ThreadPoolExecutor(max_workers=8, thread_name_prefix="board") as pool:
+            for rows in pool.map(lambda b: board_rows(*b), boards):
+                hits = [row for row in rows if same_title(row[0], title)]
+                placed = [row for row in hits if same_place(location, row[1])]
+                if placed:
+                    return placed[0][2]
+                if trusted and len(hits) == 1 and not hits[0][1]:
+                    return hits[0][2]
+    return ""
+
+
+def find_links(cards: list[dict[str, Any]], earlier: dict[str, list[str]], beat: Any = None) -> dict[str, str]:
+    """{job_id: link} for the cards a public board proves."""
+    found: dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="lookup") as pool:
+        futures = {
+            str(card["job_id"]): pool.submit(
+                find_link, str(card.get("company") or ""), str(card.get("title") or ""),
+                str(card.get("location") or ""), earlier.get(str(card["job_id"]), ()))
+            for card in cards
+        }
+        for job_id, future in futures.items():
+            try:
+                link = future.result(timeout=90)
+            except Exception as exc:  # noqa: BLE001 - the card is opened instead
+                obs.swallowed(exc, "board_lookup.find")
+                link = ""
+            if link:
+                found[job_id] = link
+            if beat is not None:
+                beat()
+    return found

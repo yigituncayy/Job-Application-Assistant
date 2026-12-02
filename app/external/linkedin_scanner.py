@@ -186,6 +186,47 @@ class ExternalLinkedInScanner:
             if not str(r["linkedin_job_id"]).startswith("indeed_")
         ]
 
+    def _links_off_linkedin(self, cards: list[dict[str, Any]], stats: ScanStats) -> list[dict[str, Any]]:
+        """Queue the cards whose link a public job board gives; return the rest.
+
+        The queue is applied before anything is opened on LinkedIn."""
+        from .board_lookup import find_links
+        from .unattended import beat
+
+        print(f"\n[LİSTE] sayfa okundu, hiçbir ilan açılmadı: {stats.processed} elendi, {len(cards)} uygun aday.")
+        if not cards:
+            return []
+        earlier: dict[str, list[str]] = {}
+        for card in cards:
+            earlier[str(card["job_id"])] = [str(r[0]) for r in self.db.conn.execute(
+                "SELECT DISTINCT external_url FROM external_jobs WHERE company=? COLLATE NOCASE "
+                "AND external_url LIKE 'http%' AND external_url NOT LIKE '%linkedin.com%' LIMIT 12",
+                (str(card.get("company") or "").strip(),))]
+        found = find_links(cards, earlier, beat)
+        rest: list[dict[str, Any]] = []
+        for card in cards:
+            job_id, link = str(card["job_id"]), found.get(str(card["job_id"]), "")
+            if not link or self._url_country_is_skipped(link):
+                rest.append(card)
+                continue
+            decision = self.router.route(link)
+            job = ExternalJob(job_id, self.url_for_job(job_id), str(card.get("title") or ""),
+                              str(card.get("company") or ""), str(card.get("location") or ""))
+            job.external_url = job.final_url = link
+            job.ats, job.route = decision.ats, "local_pending"
+            self.db.upsert_job(job)
+            self.db.set_resolution(job_id, external_url=link, final_url=link, ats=decision.ats, route="local_pending")
+            self.db.set_status(job_id, "LINK_QUEUED", "link from the company's public job board")
+            stats.local_pending += 1
+            stats.processed += 1
+            print(f"[LİSTE] bağlantı LinkedIn açılmadan bulundu: {job.title} — {job.company}: {link}")
+        print(f"[LİSTE] {len(found)} bağlantı şirketlerin kendi sayfasından; {len(rest)} ilan LinkedIn'de tek tek, aralıklı açılacak "
+              f"({self.budget.used()}/{self.budget.daily_cap}).")
+        while self._apply_one_queued():
+            beat()
+        self._ensure_search_page()
+        return rest
+
     def _apply_one_queued(self) -> bool:
         """The applier: one queued job, on the employer's site (no LinkedIn)."""
         queued = self._queued_links()
@@ -2159,6 +2200,13 @@ class ExternalLinkedInScanner:
             raise RuntimeError("wait_for_user_setup önce çağrılmalı")
         stats=ScanStats()
         empty_rounds=0
+        # THE LIST FIRST, THEN THE LINKS (user, 2026-12-02): one page load shows
+        # all its cards. They are read and filtered with nothing opened; what a
+        # company's public job board answers needs no LinkedIn view at all.
+        listing=self.budget_enabled
+        pending: list[dict[str, Any]]=[]
+        if self.budget_enabled:
+            self._queued_links()  # links of a cut-off run are back before any card is read
         print(f"\nEXTERNAL TARAMA — LINKEDIN SAYFA {self.current_page_number()}")
 
         while stats.processed<self.max_jobs:
@@ -2259,14 +2307,25 @@ class ExternalLinkedInScanner:
                     stats.processed+=1
                     print(f"[SKIP-LANGUAGE] başlık dili {language} — {job.title}")
                     continue
+                if listing:
+                    pending.append(card)
+                    continue
                 candidate=card;break
 
-            if candidate is None:
+            if candidate is None and self.budget_enabled and not listing:
+                if not pending:
+                    break
+                candidate=pending.pop(0)
+            elif candidate is None:
                 state=self._scroll_list_once()
                 if state.get("moved"):
                     empty_rounds=0; self.page.wait_for_timeout(350); continue
                 empty_rounds+=1
                 if state.get("at_bottom") or empty_rounds>=3:
+                    if listing:
+                        listing=False
+                        pending=self._links_off_linkedin(pending, stats)
+                        continue
                     break
                 self.page.wait_for_timeout(400);continue
 
