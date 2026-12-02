@@ -174,9 +174,11 @@ class ExternalLinkedInScanner:
         try:
             self._apply_local_immediately(job_id)
         except Exception as exc:  # noqa: BLE001
+            if type(exc).__name__ == "UnattendedStop":
+                raise
             obs.swallowed(exc, "linkedin_queue.apply")
-        finally:
-            self._close_external_pages()
+        # The engine closes its own tab; the tabs still open are the CAPTCHA
+        # ones left for the person and are never closed here.
         return True
 
     def _idle(self, seconds: float) -> None:
@@ -210,6 +212,12 @@ class ExternalLinkedInScanner:
                 else:
                     self._idle(min(60.0, self.budget.free_at() - time.time()))
             self._cap_told = False
+            # Said out loud: a silent 45-90 s wait looked like a dead program
+            # and was closed after a minute (2026-12-02).
+            left = self.budget.wait_seconds()
+            if left > 3:
+                print(f"[LINKEDIN] sıradaki {'ilan' if view else 'sonuç sayfası'} {int(left)} sn sonra açılacak "
+                      f"({self.budget.used()}/{self.budget.daily_cap} görüntüleme / 24 sa, kuyruk {len(self._queued_links())}).")
             while self.budget.wait_seconds() > 0:
                 if self._apply_one_queued():
                     applied = True
@@ -1132,6 +1140,7 @@ class ExternalLinkedInScanner:
             if cards or attempt: break
             if not self.await_session("boş sonraki sayfa"):
                 try:
+                    self._linkedin_slot(view=False)
                     self.page.goto(next_url,wait_until="domcontentloaded",timeout=45_000)
                     self.page.wait_for_timeout(2_000)
                 except Exception as _obs_exc:  # noqa: BLE001 - read below
@@ -2363,7 +2372,12 @@ class ExternalLinkedInScanner:
                     continue
                 stats.local_pending += 1
                 stats.processed += 1
-                if self.budget_enabled:
+                handoff = "linkedin.com/" in str(job.external_url or "").casefold()
+                if self.budget_enabled and handoff:
+                    # No external link: the engine opens the LinkedIn job again.
+                    # That is a second view, paced and counted like any other.
+                    self._linkedin_slot(view=True)
+                if self.budget_enabled and not handoff:
                     # COLLECT NOW, APPLY IN THE WAITS (user, 2026-11-30): the
                     # link is queued; the applier fills it while LinkedIn rests.
                     self.db.set_status(job_id,"LINK_QUEUED","LinkedIn link queued for the applier")
