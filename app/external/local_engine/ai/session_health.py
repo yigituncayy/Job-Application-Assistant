@@ -17,6 +17,7 @@ refuses one too, so a route switched off here is skipped everywhere and the
 next healthy route in the same order answers instead.
 """
 from __future__ import annotations
+import hashlib
 import json
 import time
 import threading
@@ -33,6 +34,41 @@ _resets: dict[str, float] = {}
 _dead: dict[str, str] = {}
 _loaded = False
 _startup_checked = False
+
+
+#: THE CHECK IS REMEMBERED (user, 2026-12-02: "doing it over and over"). It ran
+#: in the parent and in the child of every start, asking providers that had
+#: been dead for weeks. A result is reused until it expires; a changed model
+#: id, endpoint or API key is a new entry and is asked at once.
+_CACHE_FILE = _STATE_FILE.with_name("ai_health_cache.json")
+_CACHE_SECONDS = {"ok": 12 * 3600.0, "transient": 2 * 3600.0, "dead": 72 * 3600.0}
+#: Rotations caused by a remembered result are not news.
+_quiet = False
+
+
+def _cache_id(model) -> str:
+    # A short hash of the key, never the key: a replaced key is a new question.
+    secret = hashlib.sha256(str(getattr(model, "api_key", "") or "").encode("utf-8")).hexdigest()[:10]
+    return f"{_key(model)}|{model.model}|{secret}"
+
+
+def _read_cache() -> dict[str, dict[str, Any]]:
+    try:
+        rows = json.loads(_CACHE_FILE.read_text(encoding="utf-8"))
+        return {k: v for k, v in rows.items() if isinstance(v, dict) and float(v.get("until") or 0) > time.time()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _write_cache(rows: dict[str, dict[str, Any]]) -> None:
+    try:
+        merged = {**_read_cache(), **rows}
+        _CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temp = _CACHE_FILE.with_suffix(".tmp")
+        temp.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
+        temp.replace(_CACHE_FILE)
+    except OSError:
+        pass  # Without the file the next start simply asks again.
 
 
 def _key(model) -> str:
@@ -129,7 +165,8 @@ def _rotate_model(model) -> bool:
         except Exception:  # noqa: BLE001 - an immutable config cannot rotate
             return False
         _rotations.append((current, candidate))
-        print(f"[AI-HEALTH] {current} kotada/kapalı; aynı anahtarla {candidate} modeline geçildi", flush=True)
+        if not _quiet:
+            print(f"[AI-HEALTH] {current} kotada/kapalı; aynı anahtarla {candidate} modeline geçildi", flush=True)
         return True
     return False
 
@@ -269,6 +306,7 @@ def _probe_outcome(model, time_budget: float) -> tuple[str, str, float]:
         OpenAICompatibleProvider,
         ProviderAuthError,
         ProviderError,
+        ProviderInvalidResponse,
         ProviderQuotaUnavailable,
         ProviderRateLimited,
         ProviderUnavailable,
@@ -292,8 +330,13 @@ def _probe_outcome(model, time_budget: float) -> tuple[str, str, float]:
             time_budget_seconds=time_budget,
         )
         return "ok", "", 0.0
+    except ProviderInvalidResponse:
+        # HTTP 200: a reasoning model spent the probe's few tokens thinking.
+        # Real calls have their own budget and their own failure streak.
+        return "ok", "", 0.0
     except ProviderQuotaUnavailable as exc:
-        return "limited", str(exc)[:160], max(3600.0, float(exc.retry_after_seconds or 0))
+        # No credit on the account is not back in an hour.
+        return "limited", str(exc)[:160], max(24 * 3600.0, float(exc.retry_after_seconds or 0))
     except ProviderRateLimited as exc:
         return "limited", str(exc)[:160], float(exc.retry_after_seconds or 0)
     except ProviderAuthError as exc:
@@ -325,7 +368,7 @@ def startup_health_check(
     that share one upstream model (the same key) are asked once. The local
     model is never probed: it has no rate limit and loading it is slow.
     """
-    global _startup_checked
+    global _startup_checked, _quiet
     with _lock:
         if _startup_checked and not force:
             return {}
@@ -336,6 +379,14 @@ def startup_health_check(
     by_key: dict[str, Any] = {}
     roles_for_key: dict[str, list[str]] = {}
     states: dict[str, str] = {}
+    cache = {} if force else _read_cache()
+    fresh: dict[str, dict[str, Any]] = {}
+
+    def remember(model, state: str, detail: str) -> None:
+        if state in _CACHE_SECONDS:
+            fresh[_cache_id(model)] = {"state": state, "detail": detail, "until": time.time() + _CACHE_SECONDS[state]}
+
+    _quiet = True
     for role in role_list:
         try:
             model = config.model_for(role)
@@ -351,13 +402,27 @@ def startup_health_check(
         if getattr(model, "api_key_env", "") and not getattr(model, "api_key", ""):
             states[role] = "no_key"
             continue
-        key = _key(model)
+        # Remembered verdicts first: a dead model hands over to its spare
+        # without a request, and the spare's own verdict is read next.
+        for _ in range(1 + len(getattr(model, "fallback_models", ()) or ())):
+            known = cache.get(_cache_id(model))
+            if known is None or known["state"] != "dead":
+                break
+            disable_for_run(model, str(known.get("detail") or "remembered"))
+            if rate_limited_for_run(model):
+                break
         if rate_limited_for_run(model):
-            states[role] = "limited"
+            states[role] = "dead" if _key(model) in _dead else "limited"
             continue
+        known = cache.get(_cache_id(model))
+        if known is not None:
+            states[role] = str(known["state"])
+            continue
+        key = _key(model)
         by_key.setdefault(key, model)
         roles_for_key.setdefault(key, []).append(role)
 
+    _quiet = False
     outcomes: dict[str, tuple[str, str, float]] = {}
     if by_key:
         pool = ThreadPoolExecutor(max_workers=min(8, len(by_key)), thread_name_prefix="ai-health")
@@ -374,6 +439,7 @@ def startup_health_check(
 
     for key, (state, detail, seconds) in outcomes.items():
         model = by_key[key]
+        remember(model, state, detail)
         if state == "limited":
             remember_rate_limit(model, seconds if seconds > 0 else _DEFAULT_STARTUP_LIMIT_SECONDS)
         elif state == "dead":
@@ -384,6 +450,7 @@ def startup_health_check(
             if state not in {"limited", "dead"} or rate_limited_for_run(model):
                 break
             state, detail, seconds = _probe_outcome(model, time_budget)
+            remember(model, state, detail)
             if state == "limited":
                 remember_rate_limit(model, seconds if seconds > 0 else _DEFAULT_STARTUP_LIMIT_SECONDS)
             elif state == "dead":
@@ -393,10 +460,14 @@ def startup_health_check(
         if state != "ok":
             log(f"[AI-HEALTH] {'/'.join(roles_for_key.get(key, []))} ({model.model}): {state} {detail}".rstrip())
 
+    # EVERY ROUTE TIMING OUT TOGETHER IS THIS MACHINE'S STALL (see the
+    # background wrapper): never remembered as two hours of bad providers.
+    if fresh and not all(row["state"] == "transient" for row in fresh.values()):
+        _write_cache(fresh)
     active = [role for role in role_list if states.get(role) in {"ok", "transient", "local"}]
     off = [f"{role}={states[role]}" for role in role_list if states.get(role) in {"limited", "dead", "no_key"}]
     log(
-        "[AI-HEALTH] bu çalışmada etkin rota: "
+        ("[AI-HEALTH] etkin rota: " if by_key else "[AI-HEALTH] etkin rota (kayıtlı sonuç, istek atılmadı): ")
         + (" -> ".join(dict.fromkeys(active)) or "YOK")
         + (f" | kapalı: {', '.join(off)}" if off else "")
     )

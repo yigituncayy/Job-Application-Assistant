@@ -104,28 +104,28 @@ from .budget import (
 #: OpenRouter, Google.
 TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_FAST,          # Groq qwen3.8-27b
-    ROLE_OVH,           # OVHcloud gpt-oss-120b, no key, 2 rpm per model (2.4 s)
+    ROLE_OVH,           # OVHcloud (opt-in: anonymous allowance gone)
     ROLE_CLOUDFLARE,    # Cloudflare mistral-small-24b -- ~4 s, strict gate (WEAK_ROLES)
     ROLE_HEAVY,         # Groq gpt-oss-120b
-    ROLE_MODELSCOPE,    # ModelScope Qwen3.5-122B -- 5/5 real probes, ~2.8 s
+    ROLE_MODELSCOPE,    # ModelScope DeepSeek-V4.1-Flash -- 5/5 real probes, ~2.8 s
     ROLE_NVIDIA,        # NVIDIA -- nemotron, ~3 s
     ROLE_KILO,          # Kilo gateway free pool, no key
     ROLE_GROQ_SMALL,    # Groq gpt-oss-20b -- its own token bucket
     ROLE_OVH_B,         # OVHcloud Mistral-Small/Qwen -- other per-model meters
-    ROLE_GEMINI,        # Google
+    ROLE_GEMINI_LITE,   # Google flash-lite -- 5/5 at 1.6 s (2026-12-02; flash was 503)
     ROLE_NVIDIA_B,      # NVIDIA nemotron nano-omni -- its own per-model meter
-    ROLE_MODELSCOPE_B,  # ModelScope Qwen3.5-27B -- its own per-model meter
-    ROLE_ZAI,           # Z.ai glm-4.6v-flash -- 5/5, 4-12 s, one request at a time
+    ROLE_MODELSCOPE_B,  # ModelScope Qwen3.8-27B -- its own per-model meter
+    ROLE_ZAI,           # Z.ai glm-4.5-flash -- 5/5, 4-12 s, one request at a time
     ROLE_MISTRAL,       # Mistral (key-gated)
-    ROLE_BYTEPLUS,      # BytePlus (models not activated yet)
+    ROLE_BYTEPLUS,      # BytePlus (opt-in: needs a card)
     ROLE_COHERE,        # Cohere trial -- 1000 calls/month
     ROLE_OPENROUTER,    # OpenRouter -- the same nemotron as NVIDIA, ~9 s
-    ROLE_NVIDIA_C,      # NVIDIA diffusiongemma -- ~1 s
-    ROLE_GEMINI_LITE,   # Google
+    ROLE_NVIDIA_C,      # NVIDIA bolt-e4b -- ~2 s, small, strict gate
+    ROLE_GEMINI,        # Google flash
     ROLE_GITHUB,        # GitHub Models (retired)
     ROLE_QWEN,          # Alibaba DashScope (key-gated)
-    ROLE_SAMBANOVA,     # SambaNova -- 402 since 2026-11
-    ROLE_SILICONFLOW,   # SiliconFlow -- 402 since 2026-11
+    ROLE_SAMBANOVA,     # SambaNova -- opt-in: 402
+    ROLE_SILICONFLOW,   # SiliconFlow -- opt-in: 402
     ROLE_HUNYUAN,       # Tencent hunyuan-lite (key-gated, weak)
     ROLE_QIANFAN,       # Baidu ERNIE Speed (key-gated, weak)
     ROLE_SPARK,         # iFLYTEK Spark Lite (key-gated, weak)
@@ -140,25 +140,25 @@ TEXT_CASCADE_ROLES: tuple[str, ...] = (
 PROFESSIONAL_TEXT_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_HEAVY,         # Groq gpt-oss-120b
     ROLE_GEMINI_LITE,   # Google -- 2-5 s on prose (2026-10-12)
-    ROLE_OVH,           # OVHcloud gpt-oss-120b, no key
-    ROLE_MODELSCOPE,    # ModelScope Qwen3.5-122B -- 5/5, 445-char prose
+    ROLE_OVH,           # OVHcloud (opt-in)
+    ROLE_MODELSCOPE,    # ModelScope DeepSeek-V4.1-Flash -- 5/5, 445-char prose
     ROLE_FAST,          # Groq qwen3.8-27b
     ROLE_NVIDIA,        # NVIDIA -- 7-33 s on prose; behind the quick routes
-    ROLE_ZAI,           # Z.ai glm-4.6v-flash -- 680-char probe answer
+    ROLE_ZAI,           # Z.ai glm-4.5-flash -- 680-char probe answer
     ROLE_OVH_B,         # OVHcloud Mistral-Small/Qwen
     ROLE_GROQ_SMALL,    # Groq gpt-oss-20b
-    ROLE_MODELSCOPE_B,  # ModelScope Qwen3.5-27B
+    ROLE_MODELSCOPE_B,  # ModelScope Qwen3.8-27B
     ROLE_MISTRAL,       # Mistral (key-gated)
-    ROLE_BYTEPLUS,      # BytePlus (models not activated yet)
+    ROLE_BYTEPLUS,      # BytePlus (opt-in: needs a card)
     ROLE_NVIDIA_B,      # NVIDIA nemotron nano-omni
     ROLE_GEMINI,        # Google
     ROLE_COHERE,        # Cohere trial -- small monthly quota
     ROLE_OPENROUTER,    # OpenRouter -- NVIDIA's model, 13-26 s on prose
-    ROLE_NVIDIA_C,      # NVIDIA diffusiongemma
+    ROLE_NVIDIA_C,      # NVIDIA bolt-e4b
     ROLE_KILO,          # Kilo gateway free pool, no key
     ROLE_GITHUB,        # GitHub Models (retired)
     ROLE_QWEN,          # Alibaba (key-gated)
-    ROLE_SAMBANOVA,     # SambaNova -- 402 since 2026-11
+    ROLE_SAMBANOVA,     # SambaNova -- opt-in: 402
     ROLE_CLOUDFLARE,    # Cloudflare -- late on purpose: a paragraph from an 8B reads like one
     ROLE_COMPOUND,      # Groq (opt-in)
     ROLE_LOCAL,         # local
@@ -187,20 +187,20 @@ VISION_CASCADE_ROLES: tuple[str, ...] = (
 #: the same cooldown that just refused it.
 PROFILE_CASCADE_ROLES: tuple[str, ...] = (
     ROLE_PROFILE,       # Groq gpt-oss-120b
-    ROLE_OVH,           # OVHcloud gpt-oss-120b, no key
+    ROLE_OVH,           # OVHcloud (opt-in)
     ROLE_NVIDIA,        # NVIDIA
     ROLE_MODELSCOPE,    # ModelScope Qwen
     ROLE_GEMINI,        # Google
     ROLE_OPENROUTER,    # OpenRouter -- NVIDIA's twin, kept apart from it
-    ROLE_ZAI,           # Z.ai glm-4.6v-flash
+    ROLE_ZAI,           # Z.ai glm-4.5-flash
     ROLE_NVIDIA_B,      # NVIDIA nemotron nano-omni
     ROLE_OVH_B,         # OVHcloud Mistral-Small/Qwen
     ROLE_GEMINI_LITE,   # Google
-    ROLE_MODELSCOPE_B,  # ModelScope Qwen3.5-27B
-    ROLE_NVIDIA_C,      # NVIDIA diffusiongemma
+    ROLE_MODELSCOPE_B,  # ModelScope Qwen3.8-27B
+    ROLE_NVIDIA_C,      # NVIDIA bolt-e4b
     ROLE_KILO,          # Kilo gateway free pool, no key
     ROLE_MISTRAL,       # Mistral (key-gated)
-    ROLE_SAMBANOVA,     # SambaNova (402)
+    ROLE_SAMBANOVA,     # SambaNova (opt-in: 402)
     ROLE_QWEN,          # Alibaba (key-gated)
 )
 
@@ -215,7 +215,7 @@ DIFFICULT_ROLES: frozenset[str] = frozenset(
 #: whatever Ollama the operator has. They are worth asking as a last resort and
 #: are NOT worth trusting on a lower bar, so the relaxed confidence gate that
 #: the strong routes earn deliberately stops before them.
-WEAK_ROLES: frozenset[str] = frozenset({ROLE_CLOUDFLARE, ROLE_LOCAL, ROLE_SILICONFLOW, ROLE_HUNYUAN, ROLE_QIANFAN, ROLE_SPARK})
+WEAK_ROLES: frozenset[str] = frozenset({ROLE_CLOUDFLARE, ROLE_NVIDIA_C, ROLE_LOCAL, ROLE_SILICONFLOW, ROLE_HUNYUAN, ROLE_QIANFAN, ROLE_SPARK})
 
 #: A later route has already watched a cheaper one fail on this field, so its
 #: answer is accepted a little below FAST's bar -- but only if it is a strong
