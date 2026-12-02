@@ -58,6 +58,22 @@ class ScanStats:
     failed: int = 0
 
 
+def card_language(title: str) -> str:
+    """The local language a card's title is written in, "" when English/unsure.
+
+    Only a title with no English half counts: "(EN)", a bare "H/F" and
+    "Administrateur ... / Systems administrator" are opened and read."""
+    from .indeed_scanner import title_language
+
+    text = str(title or "")
+    if re.search(r"\(\s*(?:EN|English)\s*\)|english[- ]speaking", text, re.I):
+        return ""
+    text = re.sub(r"\([^)]*\)|(?<!\w)(?:[HFMWDX]\s*/\s*){1,3}[HFMWDX](?!\w)", " ", text, flags=re.I)
+    parts = [p for p in re.split(r"\s+[-\u2013|]\s+|\s*[/|]\s*", text) if len(p.split()) >= 2] or [text]
+    found = [title_language(p) for p in parts]
+    return found[0] if all(found) else ""
+
+
 class ExternalLinkedInScanner:
     """LinkedIn discovery for External Apply mode only.
 
@@ -155,7 +171,16 @@ class ExternalLinkedInScanner:
         self.page.goto(url, wait_until=wait_until, timeout=timeout)
 
     # -- view budget + link queue -------------------------------------------
+    _requeued = False
+
     def _queued_links(self) -> list[str]:
+        if not self._requeued:
+            # A link taken by a run that was cut off goes back to the queue:
+            # opening the card again would spend a second LinkedIn view.
+            self._requeued = True
+            for r in self.db.list_by_status("LOCAL_PENDING"):
+                if str(r["last_error"] or "") == "applier took the queued link":
+                    self.db.set_status(str(r["linkedin_job_id"]), "LINK_QUEUED", "re-queued after an interrupted run")
         return [
             str(r["linkedin_job_id"]) for r in self.db.list_by_status("LINK_QUEUED")
             if not str(r["linkedin_job_id"]).startswith("indeed_")
@@ -2186,9 +2211,6 @@ class ExternalLinkedInScanner:
                     stats.processed+=1
                     print(f"[SKIP-TITLE] {title_word} — {job.title}")
                     continue
-                # Left-card Easy Apply text is only a hint. LinkedIn DOM can
-                # leak filter/neighbour-card text into card containers, so the
-                # selected right-side detail CTA is authoritative.
                 if self._location_is_skipped(str(card.get("location") or "")):
                     job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
                     self.db.upsert_job(job)
@@ -2207,13 +2229,35 @@ class ExternalLinkedInScanner:
                 # Engineer" (one SmartRecruiters publication) and Sezzle's
                 # "Principal Infrastructure Engineer" (DE/PL/ES cards) were
                 # each applied to 2-3 times on 2026-11-11.
-                twin = self.db.submitted_twin(str(card.get("company") or ""), str(card.get("title") or ""), job_id)
+                twin, twin_status = self.db.settled_twin(str(card.get("company") or ""), str(card.get("title") or ""), job_id)
                 if twin:
                     job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
                     self.db.upsert_job(job)
-                    self.db.set_status(job_id,"ALREADY_APPLIED",f"Aynı şirket+başlık zaten gönderildi ({twin})")
-                    stats.already_applied+=1; stats.processed+=1
-                    print(f"[SKIP-DUPLICATE] aynı ilan {twin} ile gönderilmiş — {card.get('title')}")
+                    if twin_status in {"EASY_APPLY_SKIPPED","LANGUAGE_SKIPPED"}:
+                        self.db.set_status(job_id,twin_status,f"Aynı şirket+başlık: {twin}")
+                    else:
+                        self.db.set_status(job_id,"ALREADY_APPLIED",f"Aynı şirket+başlık: {twin} {twin_status}")
+                        stats.already_applied+=1
+                    stats.processed+=1
+                    print(f"[SKIP-DB] aynı ilan {twin} ({twin_status}) — {card.get('title')}")
+                    continue
+                # THE CARD SAYS EASY APPLY (user, 2026-12-02): skipped on the
+                # list, no view spent. The label was never wrong on 1,320 jobs
+                # that resolved to an external link.
+                if bool(card.get("easy_apply")):
+                    job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
+                    self.db.upsert_job(job)
+                    self.db.set_status(job_id,"EASY_APPLY_SKIPPED","LinkedIn card label")
+                    stats.easy_skipped+=1; stats.processed+=1
+                    print(f"[SKIP-EASY] {job.title}")
+                    continue
+                language = card_language(str(card.get("title") or ""))
+                if language:
+                    job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
+                    self.db.upsert_job(job)
+                    self.db.set_status(job_id,"LANGUAGE_SKIPPED",f"Title language: {language}")
+                    stats.processed+=1
+                    print(f"[SKIP-LANGUAGE] başlık dili {language} — {job.title}")
                     continue
                 candidate=card;break
 
