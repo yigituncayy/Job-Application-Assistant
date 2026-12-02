@@ -42,6 +42,9 @@ class ExternalDatabase:
         # Link taken from LinkedIn, waiting for the applier (linkedin_budget):
         # opening it again on LinkedIn would spend a second view.
         "LINK_QUEUED",
+        # The advert's language does not change: 14,378 such jobs were reopened
+        # on LinkedIn each time their card came back (2026-12-02).
+        "LANGUAGE_SKIPPED",
         # Three failed tries, or a week since it was found: given up for good
         # (user, 2026-10-27). Kept as a row so a later scan does not re-find it.
         "LOCAL_ABANDONED",
@@ -475,6 +478,35 @@ class ExternalDatabase:
             if key(row[1]) == company_key and key(row[2]) == title_key:
                 return str(row[0])
         return ""
+
+    #: What an earlier card of the same company + title already settled.
+    SETTLED_TWIN_STATUSES = (
+        "LOCAL_SUBMITTED", "ALREADY_APPLIED", "SHORTLIST_APPLIED", "LOCAL_UNCONFIRMED", "EMAIL_SENT",
+        "CAPTCHA_PENDING", "LINK_QUEUED", "EASY_APPLY_SKIPPED", "LANGUAGE_SKIPPED",
+    )
+
+    def settled_twin(self, company: str, title: str, linkedin_job_id: str, days: int = 30) -> tuple[str, str]:
+        """(id, status) of the same company + title already settled, else ("", "").
+
+        Read from the LinkedIn card, so a repost under a new id costs no view."""
+        def key(text: str) -> str:
+            text = re.sub(r"\((?:[mwfdx]\s*/\s*){1,3}[mwfdx]\)", " ", str(text or "").casefold())
+            return " ".join(re.sub(r"[\W_]+", " ", text).split())
+        title_key = key(title)
+        if not str(company or "").strip() or not title_key:
+            return "", ""
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+        marks = ",".join("?" for _ in self.SETTLED_TWIN_STATUSES)
+        rows = self.conn.execute(
+            f"SELECT linkedin_job_id, title, status FROM external_jobs WHERE company=? COLLATE NOCASE "
+            f"AND linkedin_job_id<>? AND status IN ({marks}) AND COALESCE(applied_at, updated_at) >= ?",
+            (str(company).strip(), str(linkedin_job_id), *self.SETTLED_TWIN_STATUSES, since),
+        ).fetchall()
+        found = {str(r[2]): str(r[0]) for r in rows if key(r[1]) == title_key}
+        for status in self.SETTLED_TWIN_STATUSES:
+            if status in found:
+                return found[status], status
+        return "", ""
 
     def should_skip(self, linkedin_job_id: str) -> bool:
         row = self.get_job(linkedin_job_id)
