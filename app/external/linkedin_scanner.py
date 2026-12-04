@@ -238,6 +238,24 @@ class ExternalLinkedInScanner:
         self._ensure_search_page()
         return rest
 
+    def _refill_from_boards(self) -> None:
+        """An empty queue is filled from the companies' own job boards (board_source)."""
+        feed_cfg = dict(self.external_cfg.get("company_boards") or {})
+        if not bool(feed_cfg.get("enabled", True)) or self._queued_links():
+            return
+        from .board_source import BoardFeed
+        from .unattended import beat
+
+        feed = BoardFeed(
+            self.project_root / "data" / "external_runtime" / "company_boards.json",
+            hours=float(feed_cfg.get("hours", 8)), per_company=int(feed_cfg.get("per_company", 2)))
+        if not feed.due():
+            return
+        try:
+            feed.refill(self.db, self.config, self.router, skipped_place=self._location_is_skipped, beat=beat)
+        except Exception as exc:  # noqa: BLE001 - LinkedIn goes on without it
+            obs.swallowed(exc, "board_source.refill")
+
     def _apply_one_queued(self) -> bool:
         """The applier: one queued job, on the employer's site (no LinkedIn)."""
         queued = self._queued_links()
@@ -277,6 +295,7 @@ class ExternalLinkedInScanner:
         self._in_slot = True
         applied = False
         try:
+            self._refill_from_boards()
             while view and self.budget.full():
                 if not self._cap_told:
                     self._cap_told = True
@@ -287,7 +306,9 @@ class ExternalLinkedInScanner:
                 if self._apply_one_queued():
                     applied = True
                 else:
-                    self._idle(min(60.0, self.budget.free_at() - time.time()))
+                    self._refill_from_boards()
+                    if not self._queued_links():
+                        self._idle(min(60.0, self.budget.free_at() - time.time()))
             self._cap_told = False
             # Said out loud: a silent 45-90 s wait looked like a dead program
             # and was closed after a minute (2026-12-02).
@@ -2400,13 +2421,21 @@ class ExternalLinkedInScanner:
                 # The description mounts after the panel header (measured:
                 # "card select fast" 1 s, advert still empty): read until the
                 # text is long enough to tell, at most ~3 s.
-                advert_language = ""
+                advert_language = advert = ""
                 for _ in range(8):
                     advert = self._advert_text()
                     if text_language(advert)[0]:
                         advert_language = non_english(advert)
                         break
                     self.page.wait_for_timeout(400)
+                try:
+                    # The corpus' own selectors stopped matching LinkedIn's new
+                    # panel; a skipped advert could not be checked afterwards.
+                    from app import job_corpus
+                    if len(advert) >= 200 and not job_corpus.already_captured(str(job_id)):
+                        job_corpus.save(str(job_id), description=advert, title=job.title, company=job.company, location=job.location)
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "scan.save_advert")
                 if advert_language:
                     self.db.set_status(job_id,"LANGUAGE_SKIPPED",f"Advert language: {advert_language}")
                     stats.processed+=1

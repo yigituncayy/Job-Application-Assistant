@@ -159,11 +159,35 @@ def _skip_non_english_form(adapter: Any) -> None:
         obs.swallowed(_obs_exc, "fill.form_language")
         return
     language = non_english(text)
+    # THE SITE'S HOME PAGE IS NOT THE ADVERT. Lufthansa Systems' English advert
+    # was dropped because its Apply link led to the Hungarian start page, which
+    # holds no form (2026-12-03). Page text counts on the job's own address or
+    # beside a form; the form's questions are read either way.
+    if language and not _job_page_or_form(adapter):
+        obs.event("job.language_not_judged", language=language, url=str(adapter.page.url or "")[:200])
+        language = ""
     if not language:
         language = _form_questions_language(adapter)
     if language:
         obs.event("job.language_skipped", language=language, url=str(adapter.page.url or "")[:200])
         raise SkipCurrentJob(f"Form dili İngilizce değil ({language}); yerel alım, atlandı")
+
+
+def _job_page_or_form(adapter: Any) -> bool:
+    from urllib.parse import urlsplit
+
+    here = urlsplit(str(adapter.page.url or ""))
+    job = getattr(adapter, "job", None)
+    for value in (getattr(job, "external_url", ""), getattr(job, "final_url", ""), getattr(job, "url", "")):
+        target = urlsplit(str(value or ""))
+        if target.netloc and target.netloc == here.netloc and target.path.strip("/") and target.path.rstrip("/") == here.path.rstrip("/"):
+            return True
+    try:
+        return bool(adapter.page.evaluate(
+            "() => document.querySelectorAll('input[type=file]').length > 0 || "
+            "document.querySelectorAll('input:not([type=hidden]):not([type=search]):not([type=checkbox]):not([type=submit]),textarea,select').length >= 3"))
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _form_questions_language(adapter: Any) -> str:
