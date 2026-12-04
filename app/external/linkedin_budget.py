@@ -2,13 +2,15 @@
 
 LinkedIn restricted the account twice (2026-11-29, 2026-11-30) for "an
 unusually high volume of LinkedIn profile data": ~400 job details a day,
-opened back to back. Every job detail the scanner opens is one view. The
-budget allows ``daily_cap`` views in any rolling 24 hours (user: 120) and at
-least ``min_gap``..``max_gap`` seconds (random) between two views. Results
+opened back to back. The day's goal is ``daily_tries`` application tries (user,
+2026-12-04: 120 tries, not 120 openings); an advert that is opened and dropped
+is not a try. Every job detail the scanner opens is one view, and ``daily_cap``
+views in any rolling 24 hours is the safety ceiling (200, half of what got the
+account restricted). Views are at least ``min_gap``..``max_gap`` seconds (random) between two views. Results
 pages are paced by the same gap but not counted.
 
 The record survives restarts (``data/external_runtime/linkedin_views.json``):
-a restarted child must not get a fresh 120.
+a restarted child must not get a fresh day.
 """
 
 from __future__ import annotations
@@ -22,12 +24,15 @@ DAY = 24 * 3600.0
 
 
 class LinkedInBudget:
-    def __init__(self, path: Path, *, daily_cap: int = 120, min_gap: float = 45.0, max_gap: float = 90.0) -> None:
+    def __init__(self, path: Path, *, daily_cap: int = 200, daily_tries: int = 120,
+                 min_gap: float = 45.0, max_gap: float = 90.0) -> None:
         self.path = path
         self.daily_cap = max(1, int(daily_cap))
+        self.daily_tries = max(1, int(daily_tries))
         self.min_gap = float(min_gap)
         self.max_gap = max(self.min_gap, float(max_gap))
         self._views: list[float] = []
+        self._tries: list[float] = []
         self._last_load = 0.0
         self._gap = 0.0
         self._load()
@@ -36,36 +41,51 @@ class LinkedInBudget:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self._views = [float(x) for x in data.get("views", [])]
+            self._tries = [float(x) for x in data.get("tries", [])]
             self._last_load = float(data.get("last_load", 0.0))
         except (OSError, ValueError, TypeError, AttributeError):
-            self._views, self._last_load = [], 0.0
+            self._views, self._tries, self._last_load = [], [], 0.0
         self._prune()
         self._gap = random.uniform(self.min_gap, self.max_gap)
 
     def _save(self) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps({"views": self._views, "last_load": self._last_load}), encoding="utf-8")
+            self.path.write_text(json.dumps({"views": self._views, "tries": self._tries, "last_load": self._last_load}), encoding="utf-8")
         except OSError:
             pass
 
     def _prune(self) -> None:
         cutoff = time.time() - DAY
         self._views = [t for t in self._views if t > cutoff]
+        self._tries = [t for t in self._tries if t > cutoff]
 
     def used(self) -> int:
         self._prune()
         return len(self._views)
 
-    def full(self) -> bool:
-        return self.used() >= self.daily_cap
+    def tries(self) -> int:
+        self._prune()
+        return len(self._tries)
+
+    def record_try(self) -> None:
+        self._tries.append(time.time())
+        self._prune()
+        self._save()
+
+    def full(self, queued: int = 0) -> bool:
+        """No more openings: the ceiling is reached, or the tries made and the
+        links already waiting in the queue cover the day's goal."""
+        return self.used() >= self.daily_cap or self.tries() + queued >= self.daily_tries
 
     def free_at(self) -> float:
-        """Epoch second when the next view is allowed by the daily cap."""
+        """Epoch second when the next view is allowed (empty queue)."""
         self._prune()
-        if len(self._views) < self.daily_cap:
-            return time.time()
-        return sorted(self._views)[len(self._views) - self.daily_cap] + DAY + 1
+        free = time.time()
+        for stamps, limit in ((self._views, self.daily_cap), (self._tries, self.daily_tries)):
+            if len(stamps) >= limit:
+                free = max(free, sorted(stamps)[len(stamps) - limit] + DAY + 1)
+        return free
 
     def wait_seconds(self) -> float:
         """Seconds until the pace allows the next LinkedIn load."""
