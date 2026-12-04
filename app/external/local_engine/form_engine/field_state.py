@@ -384,7 +384,12 @@ class FieldStateMixin(FormEngineConstants):
                     // "reverted" and the group was left for the gate.
                     if(tag==='fieldset' || role==='group'){
                       const ticked=[...node.querySelectorAll('[role="menuitemcheckbox"][aria-checked="true"],[role="checkbox"][aria-checked="true"]')]
-                        .map(el=>clean(el.innerText||el.textContent||'')).filter(Boolean);
+                        .map(el=>{
+                          // The box itself may hold only its tick icon; its words are the label's.
+                          const bare=n=>{ if(!n) return ''; if(!n.querySelector('svg')) return clean(n.innerText||n.textContent||'');
+                            const c=n.cloneNode(true); c.querySelectorAll('svg').forEach(x=>x.remove()); return clean(c.textContent||''); };
+                          return bare(el)||bare(el.closest('label'));
+                        }).filter(Boolean);
                       if(!ticked.length){
                         for(const box of node.querySelectorAll('input[type="checkbox"]:checked')){
                           const lab=box.id ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(box.id)}"]`) : box.closest('label');
@@ -525,7 +530,14 @@ class FieldStateMixin(FormEngineConstants):
                     // aria-labelledby. Only the label[for] lookup was tried.
                     const own=el.closest?.('label');
                     if(own){
-                      const wrapped=clean(own.innerText||own.textContent||'');
+                      // An icon's fallback text is not the option (Workable's
+                      // tick: <svg>SVGs not supported by this browser.</svg>).
+                      let wrapped=clean(own.innerText||own.textContent||'');
+                      if(own.querySelector('svg')){
+                        const bare=own.cloneNode(true);
+                        bare.querySelectorAll('svg').forEach(x=>x.remove());
+                        wrapped=clean(bare.textContent||'')||wrapped;
+                      }
                       if(wrapped) return wrapped;
                     }
                     const by=clean(el.getAttribute?.('aria-labelledby'));

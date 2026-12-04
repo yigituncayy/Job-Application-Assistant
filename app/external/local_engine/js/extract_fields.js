@@ -1755,7 +1755,11 @@
                 }
                 // Named elsewhere: Recruitee's agreement box points at its rich-text
                 // terms with aria-labelledby; read as its value it became 'true'.
-                const byIds = (control.getAttribute('aria-labelledby') || '').split(' ').filter(Boolean)
+                // The GROUP's own name is not the option's: Workable points each
+                // box at "<question> <option>" (VSN, 2026-12-04).
+                const groupIds = new Set((control.parentElement?.closest('[role="radiogroup"],[role="group"],fieldset')
+                  ?.getAttribute('aria-labelledby') || '').split(' ').filter(Boolean));
+                const byIds = (control.getAttribute('aria-labelledby') || '').split(' ').filter(id => id && !groupIds.has(id))
                   .map(id => document.getElementById(id)).filter(Boolean)
                   .map(n => clean(n.innerText || n.textContent)).join(' ');
                 if (byIds) return byIds;
@@ -2866,6 +2870,16 @@
                   let shared = controls[0].parentElement;
                   while (shared && !controls.every(control => shared.contains(control))) shared = shared.parentElement;
                   if (shared) container = shared;
+                }
+                // A HIDDEN COPY INSIDE THE DRAWN BOX IS THE SAME OPTION. Workable nests
+                // an aria-hidden input in its role=checkbox: every row was read
+                // twice, ticked twice (off again), and "None of these" with them.
+                const copies = controls.filter(control => control.matches('input') && control.getAttribute('aria-hidden') === 'true'
+                  && controls.some(other => other !== control && other.contains(control)));
+                if (copies.length) {
+                  copies.forEach(control => handledControls.add(control));
+                  controls = controls.filter(control => !copies.includes(control));
+                  if (controls.length < 2) continue;
                 }
                 const options = controls.map(optionText).filter(Boolean);
                 const groupRequired = controls.some(control => requiredFor(control, optionText(control), container));

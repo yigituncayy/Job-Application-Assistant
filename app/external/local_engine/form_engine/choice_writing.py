@@ -693,7 +693,11 @@ class ChoiceWriterMixin(FormEngineConstants):
                 }
                 // Named elsewhere: Recruitee's agreement box points at its rich-text
                 // terms with aria-labelledby; read as its value it became 'true'.
-                const byIds = (control.getAttribute('aria-labelledby') || '').split(' ').filter(Boolean)
+                // The GROUP's own name is not the option's: Workable points each
+                // box at "<question> <option>" (VSN, 2026-12-04).
+                const groupIds = new Set((control.parentElement?.closest('[role="radiogroup"],[role="group"],fieldset')
+                  ?.getAttribute('aria-labelledby') || '').split(' ').filter(Boolean));
+                const byIds = (control.getAttribute('aria-labelledby') || '').split(' ').filter(id => id && !groupIds.has(id))
                   .map(id => document.getElementById(id)).filter(Boolean)
                   .map(n => clean(n.innerText || n.textContent)).join(' ');
                 if (byIds) return byIds;
