@@ -258,8 +258,62 @@ def _claimed_experience(q: str, prefs: dict) -> tuple[str, str] | None:
     return None
 
 
+#: Asks for a number, a grade or a name, never for Yes/No.
+_OPEN_QUESTION = re.compile(
+    r"^(?:\d+\s+)?(?:please\s+)?(?:how (?:many|much|long|often|would|do|well|good|soon|big|large)|rate|rank|score|"
+    r"what|which|when|where|who|why)\b"
+    r"|\b(?:scale (?:of|from) \d|from \d to \d|\d (?:is|being|=) (?:the )?(?:lowest|worst|highest|best))\b"
+)
+
+
+def is_open_question(label: str) -> bool:
+    return bool(_OPEN_QUESTION.search(_asked(label)) or _OPEN_QUESTION.search(normalize_text(str(label or ""))[:400]))
+
+
+def tenure_years(label: str, profile_data: Any) -> str | None:
+    """Whole years at the latest employer, when the question asks for exactly that.
+
+    Iron Systems' "How many years at most current job?" got 3, the whole
+    career; the record is April 2025 - May 2026 (2026-12-03)."""
+    q = normalize_text(str(label or ""))
+    if not re.search(r"\bhow (?:many years|long)\b|\byears? (?:at|in|with)\b", q) or not re.search(
+            r"\b(?:most )?(?:current|recent|present|last|latest) (?:job|employer|employment|company|position|role)\b", q):
+        return None
+    if re.search(r"\b(?:experience|total|altogether|overall|salary|notice)\b", q):
+        return None
+    from .tenure_check import _employer_years
+    records = [r for r in (_profile(profile_data).get("work_experience") or []) if isinstance(r, dict)]
+    years = _employer_years(records[0]) if records else None
+    return None if years is None else str(max(1, int(years)))
+
+
+def language_rating(label: str, options: list[str], profile_data: Any) -> str | None:
+    """The number a "rate your English 1-5" list gets: the CEFR rung, never rounded up."""
+    q = normalize_text(str(label or ""))
+    names = set(re.findall("(?<![a-z])(?:" + _LANGUAGE_NAMES + ")(?![a-z])", q))
+    if len(names) != 1 or not re.search("rate|rating|scale|score|grade", q):
+        return None
+    numbers = [int(o) for o in (str(x).strip() for x in options) if o.isdigit()]
+    if len(numbers) < 3 or len(numbers) != len([o for o in options if str(o).strip()]) or max(numbers) > 10:
+        return None
+    if re.search("1 (?:is|being|=)? ?(?:the )?(?:highest|best)", q):
+        return None
+    name = names.pop()
+    cefr = str(dict(_profile(profile_data).get("preferences") or {}).get(f"{name}_cefr") or "").upper()
+    rung = {"A1": 1, "A2": 2, "B1": 3, "B2": 4, "C1": 5, "C2": 6}.get(cefr)
+    if rung is None:
+        return None if name in {"english", "turkish"} else str(min(numbers))
+    return str(max(min(numbers), int(rung * max(numbers) / 6)))
+
+
 def expected_yes_no(label: str, profile_data: Any) -> tuple[str, str] | None:
     """("yes"|"no", reason) where the record decides a closed question, else None."""
+    # "HOW MANY" AND "RATE YOURSELF" ARE NOT YES/NO. The owner's "Yes, I have
+    # that experience" was matched to the row "1": one year of systems
+    # administration (Moleculent) and English 1 of 5 for a C1 speaker (Iron
+    # Systems) went out (2026-12-03).
+    if is_open_question(label):
+        return None
     profile = _profile(profile_data)
     personal = dict(profile.get("personal") or {})
     prefs = dict(profile.get("preferences") or {})

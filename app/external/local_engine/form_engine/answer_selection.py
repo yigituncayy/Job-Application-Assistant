@@ -1680,6 +1680,13 @@ def choose_answer(engine: FormEngine, field: DetectedField,
         texted = re.search(r"\bsms\b|text message|phone|telefon|mobil", where, re.I)
         mailed = re.search(r"e-?mail|@|posta|courriel|postfach|inbox", where, re.I)
         print(f"      [FORM-AGENT] tek kullanımlık kod kutusu cevaplanmaz, mailden okunur: {field.label[:80]}")
+        # An authenticator app's code is on the person's phone: no mail brings it
+        # (SuccessFactors "Securing Your Account", Fujitsu 2026-12-03).
+        if re.search(r"(?i)authenticator|\bqr[ -]?code\b|two[- ]?factor|2[- ]?step|two[- ]step|securing your account", where):
+            raise ManualCheckpoint(
+                "Hesap iki adımlı doğrulama (telefon uygulaması) istiyor; kod kullanıcıda.",
+                code="account_two_factor", recoverable=False,
+            )
         raise ManualCheckpoint(
             f"Doğrulama kodu kutusu: {field.label}",
             code="two_factor" if texted and not mailed else "email_verification",
@@ -2228,6 +2235,25 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 f"Askerlik durumu kayıtta yok, zorunlu alan: {field.label}",
                 code="record_missing", recoverable=True,
             )
+
+    # WHEN A LANGUAGE WAS "EVALUATED" IS A RECORD, AND THERE IS NONE. Oracle's
+    # optional date boxes got an invented 1 July 2025 (Grant Thornton).
+    if chosen is None and not field.required and re.match(
+            r"(?i)\s*(?:evaluated on|evaluation date|date evaluated|last evaluated)\b", str(field.label or "")):
+        _skip(ignored_optional, field, "dil değerlendirme tarihi kayıtta yok (opsiyonel)")
+        engine._mark_deliberate_blank(field)
+        return None
+
+    if chosen is None and field.kind in {"text", "number", "textarea", "select", "combobox", "radio", ""}:
+        from ..ai.answer_truth import language_rating, tenure_years
+        facts_ = dict(getattr(engine, "profile_data", {}) or {})
+        stayed = language_rating(str(field.label or ""), list(field.options or []), facts_) or tenure_years(
+            str(field.label or ""), facts_)
+        row = find_option(stayed, list(field.options)) if stayed and field.options else stayed
+        if row:
+            chosen = (field, str(row))
+            chosen_meta = {"source": "TRUTH_RECORD", "intent": "RECORD_NUMBER"}
+            print(f"      [TRUTH-FIRST] {str(field.label or '')[:70]}: {row} (kayıt)")
 
     # A YES/NO THE RECORD SETTLES NEEDS NO MODEL. The same rules the final
     # truth gate enforces (answer_truth.expected_yes_no) answer first: with

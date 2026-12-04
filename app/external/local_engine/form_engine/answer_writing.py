@@ -131,6 +131,13 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
                     # Solutions "Language Variant", 2026-11-28): a message, not a row.
                     and not re.search(r"(?i)^\s*(?:there (?:were|are) no (?:results|matches)|no (?:results|matches|options)( found)?|keine (?:ergebnisse|treffer)|sonuç (?:yok|bulunamadı))\b", left_on)
                     and not _same_row_in_list_words(field, str(answer), left_on, off_list)
+                    # A SCHOOL THE LIST DOES NOT HOLD IS "OTHER". Oracle's 399
+                    # schools have no Anadolu; the list itself fell back to
+                    # "Other", which is the true row (2026-12-04).
+                    and not (
+                        re.search(r"(?i)\b(?:school|university|college|institution|hochschule|universit\w*)\b", str(field.label or ""))
+                        and re.fullmatch(r"(?i)\s*(?:other|others|not listed|andere|sonstige|autre)\b.{0,25}", left_on)
+                    )
                 ):
                     raise ManualCheckpoint(
                         f"Liste yazımı başarısız oldu ve başka bir satırda kaldı: {field.label[:80]} = {left_on[:80]} "

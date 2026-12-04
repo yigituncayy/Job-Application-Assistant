@@ -23,6 +23,27 @@ _STOPWORDS: dict[str, frozenset[str]] = {
     "da": frozenset("og at det som en et for med på er vi du dig vores af til ikke har".split()),
     "tr": frozenset("ve bir bu ile için olarak olan en da de çok gibi biz siz sizin bizim veya".split()),
     "cs": frozenset("a v na se je pro s z do že jako nebo jsme naše náš vaše".split()),
+    # 2026-12-04: a Finnish form (Norlandia) and a Hungarian one (EURO ONE) were
+    # filled and sent in languages he does not speak.
+    "fi": frozenset("ja on että tai sekä kanssa meillä meille sinulla sinun olet olemme ovat myös kun jos joka mitä miksi ei".split()),
+    "hu": frozenset("és az egy hogy nem vagy van meg mint ezt azt csak kell lesz amely valamint számára munkatárs".split()),
+    "no": frozenset("og det som en et for med på er vi du deg vår våre av til ikke har hos".split()),
+    "ro": frozenset("și si în pentru cu din este sunt care să sau noi tău ta nostru noastră prin mai".split()),
+    "sk": frozenset("a v na sa je pre s z do že ako alebo sme naše náš vaše si".split()),
+    "sl": frozenset("in je za na se da smo ki ali ter pri kot naše vaše vaš z v".split()),
+    "hr": frozenset("i je za na se da smo koji ili te kao naš vaše u s od".split()),
+    "lt": frozenset("ir yra kad su į iš už mes jūsų mūsų arba taip kaip bei".split()),
+    "et": frozenset("ja on et või ning meie sinu ei ka kui oma mis kas ole".split()),
+    "lv": frozenset("un ir ar no par mēs mūsu jūsu vai kas uz kā lai".split()),
+}
+
+#: Question words that exist in one language only. A form's labels are short
+#: ("Miksi olisit meille paras vaihtoehto?") and carry almost no function words.
+_LABEL_WORDS: dict[str, re.Pattern[str]] = {
+    "fi": re.compile(r"(?<!\w)(?:vaaditaan|miksi|olisit|meille|kerro|kuvaile|kokemuksesi|kokemustasi|itsestäsi|mikä|palkkatoiveesi|"
+                     r"oletko|olen|lukenut|etunimi|sukunimi|sähköposti|puhelinnumero|saatekirje|hakemus|hyväksyn|kyllä)(?!\w)", re.I),
+    "hu": re.compile(r"(?<!\w)(?:név|neve|vezetéknév|keresztnév|üzenet|tárgy|csatolmány|telefonszám|önéletrajz|jelentkezés|"
+                     r"hozzájárulok|adatkezelési|megismertem|személyes|kötelező|miért|mikor|milyen|fizetési|igény)(?!\w)", re.I),
 }
 
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
@@ -54,6 +75,11 @@ def non_english_labels(text: str) -> str:
     words = [w.casefold() for part in str(text or "").split(" . ")
              for w in _WORD.findall(part)[:40] if len(_WORD.findall(part)) <= 40]
     counts = {lang: sum(1 for w in words if w in stops) for lang, stops in _STOPWORDS.items()}
+    joined = " ".join(words)
+    for lang, rx in _LABEL_WORDS.items():
+        found = {m.group(0) for m in rx.finditer(joined)}
+        if len(found) >= 3 and counts["en"] < 2 * len(found):
+            return lang
     best = max(counts, key=counts.get)
     if counts[best] < 8 or best in {"en", "tr"}:
         return ""
