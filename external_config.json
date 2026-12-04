@@ -22,6 +22,7 @@
     "end_of_results_wait_seconds": 180,
     "shortlist_auto_approve": true,
     "local_apply_immediately": true,
+    "company_boards": {"enabled": true, "hours": 8, "per_company": 2},
     "linkedin_budget": {"enabled": true, "daily_cap": 120, "min_gap_seconds": 45, "max_gap_seconds": 90},
     "retry_manual_local_after_page": false,
     "skip_locations": [
