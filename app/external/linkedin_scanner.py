@@ -138,6 +138,7 @@ class ExternalLinkedInScanner:
         )
         self._in_slot = False
         self._cap_told = False
+        self._language_odds: Any = None
 
     def _install_rate_limit_guard(self) -> None:
         """No-op.
@@ -169,6 +170,16 @@ class ExternalLinkedInScanner:
 
         self._linkedin_slot(view=False)
         self.page.goto(url, wait_until=wait_until, timeout=timeout)
+
+    def _likely_local_language(self, card: dict[str, Any]) -> bool:
+        """Saves the view an advert in a local language would cost (language_predict)."""
+        if not self.budget_enabled:
+            return False
+        from .language_predict import THRESHOLD, load
+        if self._language_odds is None:
+            self._language_odds = load(self.db.conn)
+        return self._language_odds.probability(
+            str(card.get("company") or ""), str(card.get("title") or ""), str(card.get("location") or "")) >= THRESHOLD
 
     # -- view budget + link queue -------------------------------------------
     _requeued = False
@@ -2302,6 +2313,15 @@ class ExternalLinkedInScanner:
                     print(f"[SKIP-EASY] {job.title}")
                     continue
                 language = card_language(str(card.get("title") or ""))
+                if not language and self._likely_local_language(card):
+                    # Not the advert's own verdict: the status stays a guess and
+                    # is asked again if the card's company or title changes.
+                    job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
+                    self.db.upsert_job(job)
+                    self.db.set_status(job_id,"LANGUAGE_PREDICTED","Predicted local-language advert (title, place, company history)")
+                    stats.processed+=1
+                    print(f"[SKIP-LANGUAGE] büyük olasılıkla yerel dilde (geçmişe göre) — {job.title} — {job.company} ({job.location})")
+                    continue
                 if language:
                     job=ExternalJob(job_id,self.url_for_job(job_id),str(card.get('title') or ''),str(card.get('company') or ''),str(card.get('location') or ''))
                     self.db.upsert_job(job)

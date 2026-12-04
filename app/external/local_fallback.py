@@ -4477,6 +4477,7 @@ class LocalFallbackProcessor:
                     # Unattended only; a person watching still gets the prompt.
                     if self._nobody_watching() and checkpoint_code in {
                         "sensitive_fact_manual", "record_missing", "account_password_mismatch",
+                        "account_two_factor",
                     }:
                         capture = self.debug.capture(
                             page, job=job, stage=f"hopeless_{checkpoint_code}", error=exc,

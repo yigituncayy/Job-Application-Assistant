@@ -414,6 +414,16 @@ def answer_claims_unheld_citizenship(
         normalize_text(label),
     ):
         return False
+    # "DO YOU REQUIRE A VISA OR WORK PERMIT?" -> YES SAYS HE NEEDS ONE. Voyado's
+    # label goes on "... you must either be an EU citizen or hold a permanent
+    # work permit"; the true Yes was refused as a citizenship claim and two
+    # jobs stopped (2026-12-03). Only the sentence that asks is read.
+    asked = re.split(r"\?", str(label or ""))[0]
+    if re.search(
+        r"\b(?:do|will|would) you\b.{0,60}\b(?:require|need)\b.{0,60}\b(?:visa|permit|sponsor\w*)\b",
+        normalize_text(asked),
+    ) and not re.search(r"\b(?:citizen\w*|passport|without)\b", normalize_text(asked)):
+        return False
     own_required = required_citizenship_tokens(label)
     if own_required and not citizenship_meets_requirement(own_required, citizenship):
         return True

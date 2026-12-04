@@ -42,7 +42,7 @@ _ONE_TIME_CODE_LABEL = re.compile(
     r"|verificatiecode|beveiligingscode|do[gğ]rulama\s+kodu|onay\s+kodu)\b",
     re.I,
 )
-_BARE_CODE_LABEL = re.compile(r"^\s*(?:enter\s+(?:the\s+)?)?(?:code|kod|kodu|pin)\s*\*?\s*$", re.I)
+_BARE_CODE_LABEL = re.compile(r"^\s*(?:enter\s+(?:the\s+)?)?(?:code|kod|kodu|pin)\s*[:*]*\s*$", re.I)
 _NOT_A_SECRET = re.compile(
     r"postal|post\s*code|zip|country|dial|phone|area|promo|discount|coupon|voucher|referral"
     r"|reference|job|vacancy|tax|sort|invit|posta\s+kodu|postleitzahl|plz",
@@ -51,7 +51,8 @@ _NOT_A_SECRET = re.compile(
 _CODE_SENT_CONTEXT = re.compile(
     r"code.{0,80}(?:sent|gesendet|geschickt|envoy|inviato|enviado|verzonden|g[öo]nder)"
     r"|(?:sent|gesendet|geschickt|envoy|inviato|enviado|verzonden|g[öo]nder).{0,80}code"
-    r"|\*{2,}[^\s@]*@",
+    r"|\*{2,}[^\s@]*@"
+    r"|authenticator|\bqr[ -]?code\b|two[- ]?factor|(?:2|two)[- ]?step|securing your account|remember this device",
     re.I | re.S,
 )
 
