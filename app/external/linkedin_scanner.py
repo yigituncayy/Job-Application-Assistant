@@ -125,14 +125,16 @@ class ExternalLinkedInScanner:
         self._hot_skip_event = threading.Event()
         self._hot_skip_previous: Any = None
         # LINKEDIN VIEW BUDGET (user, 2026-11-30): two account restrictions for
-        # reading too much. 120 job views per rolling 24 h, 45-90 s apart; the
+        # reading too much. Goal 120 application tries per rolling 24 h, ceiling
+        # 200 job views (user, 2026-12-04), 45-90 s apart; the
         # link goes to a queue and is applied in the waits, off LinkedIn.
         from .linkedin_budget import LinkedInBudget
         budget_cfg = dict(self.external_cfg.get("linkedin_budget") or {})
         self.budget_enabled = bool(budget_cfg.get("enabled", True))
         self.budget = LinkedInBudget(
             project_root / "data" / "external_runtime" / "linkedin_views.json",
-            daily_cap=int(budget_cfg.get("daily_cap", 120)),
+            daily_cap=int(budget_cfg.get("daily_cap", 200)),
+            daily_tries=int(budget_cfg.get("daily_tries", 120)),
             min_gap=float(budget_cfg.get("min_gap_seconds", 45)),
             max_gap=float(budget_cfg.get("max_gap_seconds", 90)),
         )
@@ -296,13 +298,14 @@ class ExternalLinkedInScanner:
         applied = False
         try:
             self._refill_from_boards()
-            while view and self.budget.full():
-                if not self._cap_told:
+            while view and self.budget.full(len(self._queued_links())):
+                if not self._cap_told and self.budget.full():
                     self._cap_told = True
                     resume = time.strftime("%H:%M", time.localtime(self.budget.free_at()))
-                    print(f"\n[LINKEDIN-LİMİT] 24 saatte {self.budget.daily_cap} ilan görüntülendi; "
+                    print(f"\n[LINKEDIN-LİMİT] 24 saatte {self.budget.tries()}/{self.budget.daily_tries} başvuru denendi, "
+                          f"{self.budget.used()}/{self.budget.daily_cap} ilan görüntülendi; "
                           f"LinkedIn {resume}'e kadar açılmaz. Kuyruktaki {len(self._queued_links())} bağlantı uygulanıyor.")
-                    obs.event("linkedin_budget.cap", used=self.budget.used())
+                    obs.event("linkedin_budget.cap", used=self.budget.used(), tries=self.budget.tries())
                 if self._apply_one_queued():
                     applied = True
                 else:
@@ -315,7 +318,7 @@ class ExternalLinkedInScanner:
             left = self.budget.wait_seconds()
             if left > 3:
                 print(f"[LINKEDIN] sıradaki {'ilan' if view else 'sonuç sayfası'} {int(left)} sn sonra açılacak "
-                      f"({self.budget.used()}/{self.budget.daily_cap} görüntüleme / 24 sa, kuyruk {len(self._queued_links())}).")
+                      f"({self.budget.used()}/{self.budget.daily_cap} görüntüleme, {self.budget.tries()}/{self.budget.daily_tries} başvuru denemesi / 24 sa, kuyruk {len(self._queued_links())}).")
             while self.budget.wait_seconds() > 0:
                 if self._apply_one_queued():
                     applied = True
@@ -1851,7 +1854,9 @@ class ExternalLinkedInScanner:
             return False
         print("Local ATS -> başvuru hemen başlatılıyor...")
         try:
-            return bool(self.local_handler(job_id))
+            submitted = bool(self.local_handler(job_id))
+            self._count_try(job_id)
+            return submitted
         except Exception as exc:  # noqa: BLE001
             self.db.set_status(
                 job_id,
@@ -1861,6 +1866,16 @@ class ExternalLinkedInScanner:
             print(f"Immediate local hata: {type(exc).__name__}: {exc}")
             return False
 
+
+    def _count_try(self, job_id: str) -> None:
+        """A form that was worked on is a try; a job passed over (language,
+        location, already applied, dead site) is not."""
+        row = self.db.get_job(job_id)
+        if row and str(row["status"] or "") in {
+            "LOCAL_SUBMITTED", "LOCAL_UNCONFIRMED", "LOCAL_MANUAL_REQUIRED", "LOCAL_FAILED",
+            "LOCAL_TIMEOUT", "LOCAL_ABANDONED", "CAPTCHA_PENDING",
+        }:
+            self.budget.record_try()
 
     def _job_is_location_blocked(self, job_id: str) -> bool:
         """Local motor bu ilanı coğrafi ret olarak mı kapattı?
