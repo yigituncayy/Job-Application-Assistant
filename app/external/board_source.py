@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
+import threading
 import re
 import time
 import urllib.error
@@ -215,11 +217,54 @@ class BoardFeed:
         self.state["next"] = start + self.slice if start + self.slice < len(sites) else 0
         return sites[start:start + self.slice]
 
-    def refill(self, db: Any, config: dict[str, Any], router: Any, *, skipped_place=None, beat=None) -> int:
-        from .models import ExternalJob
+    # -- in the background (the run does not wait) ---------------------------
+    # A Workday slice reads 35 sites one after the other: minutes of silence.
+    # Run in the foreground it held LinkedIn back and looked like a dead start;
+    # the program was closed three times before it got past it (2026-12-08).
+    _thread: threading.Thread | None = None
+    _found: list[dict[str, str]] | None = None
 
+    def busy(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self, db_path: Path, config: dict[str, Any], *, skipped_place=None) -> None:
+        """Read the boards on a thread with its own read-only connection."""
+        def work() -> None:
+            found: list[dict[str, str]] = []
+            try:
+                conn = sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True, timeout=30,
+                                       check_same_thread=False)
+                try:
+                    reader = type("Reader", (), {"conn": conn})()
+                    found = new_jobs(reader, config, per_company=self.per_company, pick=self._pick,
+                                     skipped_place=skipped_place)
+                finally:
+                    conn.close()
+            except Exception as exc:  # noqa: BLE001 - LinkedIn goes on without it
+                obs.swallowed(exc, "board_source.background")
+            self._found = found
+
+        print("\n[ŞİRKET-SAYFALARI] şirket ilan sayfaları arka planda okunuyor; LinkedIn beklemeden devam ediyor.")
+        self._found = None
+        self._thread = threading.Thread(target=work, name="company-boards", daemon=True)
+        self._thread.start()
+
+    def collect(self, db: Any, router: Any) -> int | None:
+        """Queue what the background read found; None while it is still reading."""
+        if self._thread is None or self._thread.is_alive():
+            return None
+        self._thread = None
+        return self._store(db, router, self._found or [])
+
+    def refill(self, db: Any, config: dict[str, Any], router: Any, *, skipped_place=None, beat=None) -> int:
+        """The same in the foreground (tools)."""
         print("\n[ŞİRKET-SAYFALARI] şirketlerin herkese açık ilan listeleri okunuyor (LinkedIn'e dokunulmaz)...")
         jobs = new_jobs(db, config, per_company=self.per_company, pick=self._pick, skipped_place=skipped_place, beat=beat)
+        return self._store(db, router, jobs)
+
+    def _store(self, db: Any, router: Any, jobs: list[dict[str, str]]) -> int:
+        from .models import ExternalJob
+
         for item in jobs:
             decision = router.route(item["url"])
             job = ExternalJob(item["job_id"], item["url"], item["title"], item["company"], item["location"])
