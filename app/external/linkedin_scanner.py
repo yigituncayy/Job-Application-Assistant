@@ -243,18 +243,23 @@ class ExternalLinkedInScanner:
     def _refill_from_boards(self) -> None:
         """An empty queue is filled from the companies' own job boards (board_source)."""
         feed_cfg = dict(self.external_cfg.get("company_boards") or {})
-        if not bool(feed_cfg.get("enabled", True)) or self._queued_links():
+        if not bool(feed_cfg.get("enabled", True)):
             return
         from .board_source import BoardFeed
-        from .unattended import beat
 
-        feed = BoardFeed(
-            self.project_root / "data" / "external_runtime" / "company_boards.json",
-            hours=float(feed_cfg.get("hours", 8)), per_company=int(feed_cfg.get("per_company", 2)))
-        if not feed.due():
-            return
+        feed = getattr(self, "_board_feed", None)
         try:
-            feed.refill(self.db, self.config, self.router, skipped_place=self._location_is_skipped, beat=beat)
+            if feed is not None:
+                # Read on a thread (minutes for Workday); queued when it is done.
+                if feed.collect(self.db, self.router) is None:
+                    return
+            if self._queued_links():
+                return
+            feed = self._board_feed = BoardFeed(
+                self.project_root / "data" / "external_runtime" / "company_boards.json",
+                hours=float(feed_cfg.get("hours", 8)), per_company=int(feed_cfg.get("per_company", 2)))
+            if feed.due():
+                feed.start(self.db.path, self.config, skipped_place=self._location_is_skipped)
         except Exception as exc:  # noqa: BLE001 - LinkedIn goes on without it
             obs.swallowed(exc, "board_source.refill")
 
