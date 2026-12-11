@@ -1016,7 +1016,7 @@ class DropdownMixin(FormEngineConstants):
                   const containers=NS.deepQueryAll(
                     '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],'
                     +'[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
-                    +'[class*="menu-list" i],[class*="autocomplete" i],[class*="places__results" i],[class*="suggestions" i]'
+                    +'[class*="menu-list" i],[class*="autocomplete" i],[class*="places__results" i],[class*="suggestions" i],.pac-container'
                   ).filter(visible);
                   const cr=control.getBoundingClientRect();
                   containers.sort((a,b)=>{
@@ -1031,7 +1031,7 @@ class DropdownMixin(FormEngineConstants):
                     +'[class*="option" i],[id*="-select-row-" i],[class*="ListItem"],[class*="dropdown" i] li,[class*="menu" i] li,'
                     +'[class*="dropdown-results" i] > *,[class*="dropdown-item" i],[class*="resultsItem" i],[class*="results__item" i],[class*="result-item" i],'
                     +'[class*="dropdown-location" i],[class*="suggestion" i] li,'
-                    +'[class*="typeahead" i] li,[class*="autocomplete" i] li';
+                    +'[class*="typeahead" i] li,[class*="autocomplete" i] li,.pac-container .pac-item';
                   const isRow=el=>{
                     const tag=el.tagName.toLowerCase();
                     return tag.includes('-') && /-(option|item|row)$/.test(tag);
@@ -1369,8 +1369,12 @@ class DropdownMixin(FormEngineConstants):
                   // found nothing left to prove it, said "not committed", and
                   // the typing path wrote "Social" over "Social Media".
                   const receipt=norm(node.getAttribute?.('data-eaa-selection-receipt')||'');
+                  // A Places box retyped to "Istanbul" after the pick of
+                  // "Istanbul, İstanbul" has lost the place: only the exact
+                  // picked text still proves it.
+                  const placesBox=Boolean(node.classList?.contains('pac-target-input'));
                   if(!clicked && receipt && nowValue && matches(nowValue)
-                     && (nowValue===receipt || receipt.includes(nowValue) || nowValue.includes(receipt))) return true;
+                     && (nowValue===receipt || (!placesBox && (receipt.includes(nowValue) || nowValue.includes(receipt))))) return true;
                   const role=norm(node.getAttribute?.('role'));
                   // A box inside a places/suggestion widget is a search box too,
                   // ARIA or not: cezanneHR's <div class="googlePlaces"><input>
@@ -1378,7 +1382,11 @@ class DropdownMixin(FormEngineConstants):
                   // site kept saying "Location is required" (x3, 2026-11-06).
                   const autocomplete=Boolean(node.getAttribute?.('aria-autocomplete'))
                     || role==='combobox' || Boolean(node.getAttribute?.('aria-haspopup'))
-                    || !!node.closest?.('[class*="places" i],[class*="autocomplete" i],[class*="typeahead" i],[class*="suggest" i],[class*="geosuggest" i]');
+                    // Google adds pac-target-input to every Places box itself;
+                    // cezanne's wrapper lost its "googlePlaces" class
+                    // (now <div google-places-input>) and typed text passed.
+                    || Boolean(node.classList?.contains('pac-target-input'))
+                    || !!node.closest?.('[google-places-input],[class*="places" i],[class*="autocomplete" i],[class*="typeahead" i],[class*="suggest" i],[class*="geosuggest" i]');
                   // A hidden companion named "selected*" IS the widget's
                   // receipt. Lever keeps input#selected-location empty until a
                   // suggestion row is clicked, while the visible box happily

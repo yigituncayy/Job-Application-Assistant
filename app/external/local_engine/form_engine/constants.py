@@ -474,13 +474,15 @@ class FormEngineConstants:
         '[class*="typeahead" i] li,[class*="autocomplete" i] li,'
         # cezanneHR: <div class="googlePlaces__results"><div class="googlePlaces__resultsItem">.
         '[class*="resultsItem" i],[class*="results__item" i],[class*="result-item" i],'
-        '[class*="places" i] [class*="results" i] > *'
+        '[class*="places" i] [class*="results" i] > *,'
+        # Google Places draws its own rows at the end of <body>.
+        '.pac-container .pac-item'
     )
 
     #: Containers an ATS opens a suggestion list in when the control names no
     #: listbox of its own (react-select portals, Radix poppers).
     _OPTION_CONTAINER_SELECTORS = (
-        '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],'
+        '[role="listbox"],[role="menu"],[data-radix-popper-content-wrapper],.pac-container,'
         '[class*="popover" i],[class*="dropdown" i],[class*="select-menu" i],'
         '[class*="menu-list" i],[class*="autocomplete" i],'
         # GWT draws its list in a body-level <div class="gwt-combo-box-popup">.
