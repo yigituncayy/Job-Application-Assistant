@@ -410,6 +410,10 @@
                 // (input#captcha, placeholder "Captcha") took the consent label
                 // beside it and was reported as an unanswered consent (2026-11-17).
                 if (/captcha/i.test([node.id, node.name, node.getAttribute?.('placeholder'), node.getAttribute?.('aria-label')].filter(Boolean).join(' '))) return true;
+                // ...nor when only its label says so: NATEK's "Please enter the
+                // CAPTCHA above:" got "Yes" typed into it (2026-12-11).
+                if (node.matches?.('input[type="text"],input:not([type])')
+                    && [...(node.labels || [])].some(l => /captcha|security code|verification code shown|characters (?:shown|above|in the image)/i.test(l.innerText || ''))) return true;
                 // AN OPEN PICKER'S ROWS ARE NOT QUESTIONS. Workday's
                 // Nationality prompt draws its rows as checkboxes while open;
                 // read mid-pick they became two "Please specify your Gender"

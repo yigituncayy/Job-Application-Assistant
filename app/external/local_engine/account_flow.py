@@ -132,7 +132,7 @@ class AccountFlowManager:
         r"^\s*registration\s*$", r"^\s*registrierung\s*$",
         r"\bnew user\b", r"\bjoin now\b", r"\bget started\b",
         # SAP (Salling): "Not a user? Create here." after "User not found".
-        r"\bnot an? (?:user|member|registered)\b", r"\bcreate here\b",
+        r"\bnot an? (?:user|member|registered)\b", r"\bnot (?:yet )?registered\b", r"\bcreate here\b",
         r"\bdon'?t have an account\b", r"\bno account yet\b", r"\bnoch kein (?:konto|account|profil)\b",
         # Nordic
         r"\bopret\b.{0,24}\b(?:profil|bruger|konto)", r"\bny bruger\b", r"\btilmeld dig\b", r"\bregistrer dig\b", r"\bskapa\b.{0,24}\b(?:konto|profil)",
@@ -2788,6 +2788,9 @@ class AccountFlowManager:
         if (!E.live(el, 0, 0, S)) continue;
         const own = clean(E.actionText(el));
         if (!own || own.length > 40 || login.test(own)) continue;
+        // NATEK: "Need help? Reach out to support@natek.eu" beside
+        // "Not registered yet?" -- a mail link registers nothing.
+        if (/^(?:mailto|tel):/i.test(el.getAttribute('href') || '')) continue;
         let box = el.parentElement;
         for (let d = 0; box && d < 3; d++, box = box.parentElement) {
           const text = clean(box.innerText);
@@ -3369,8 +3372,19 @@ class AccountFlowManager:
             if str(self.page.url or "") != before_url and not self._login_form_visible():
                 break
             self.page.wait_for_timeout(500)
+        # A "you will be redirected" page is the server's answer still on its
+        # way. NATEK's failed sign-in passed through it to login.php?error=1;
+        # read in between it had no login form and became "login_ok"
+        # (2026-12-11).
+        for _ in range(12):
+            if not re.search(r"(?i)not redirected automatically|you will be redirected|redirecting", self._text()[:2000]):
+                break
+            self.page.wait_for_timeout(500)
         post = self._text()
-        if self._auth_failed(post):
+        _query = urlsplit(str(self.page.url or "")).query
+        if self._auth_failed(post) or (
+                str(self.page.url or "") != before_url and re.search(r"(?i)(?:^|&)(?:error|login_?error|failed)=(?!0\b)\w", _query)
+                and self._login_form_visible()):
             self._last_login_rejected = True
             print("      -> kayıtlı parola bu sitede geçmedi; hesap oluşturmaya geçiliyor")
             return False
