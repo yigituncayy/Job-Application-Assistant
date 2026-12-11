@@ -970,6 +970,21 @@
               };
 
               const selectToggleCarrier = new Map();
+              const refereeMemo = new Map();
+              const refereeForm = node => {
+                const root = node.closest?.('form') || document.body;
+                if (refereeMemo.has(root)) return refereeMemo.get(root);
+                const own = clean(root.innerText || '').slice(0, 20000);
+                const page = clean(document.body.innerText || '').slice(0, 20000);
+                const named = /\breferee(?:s)?\b|\breferences?\s+(?:information|details|contact)|\bprovide\s+(?:\w+\s+){0,3}references?\b/i.test(own)
+                  || /\breferee information\b|\breferee details\b/i.test(page);
+                const shaped = [...root.querySelectorAll('select')].some(sel =>
+                    /character reference|line manager|direct report|former supervisor|academic contact/i.test(sel.innerText || ''))
+                  || /\bpermission to contact\b|\byears known\b|\bhow long have you known\b/i.test(own);
+                const verdict = Boolean(named && shaped);
+                refereeMemo.set(root, verdict);
+                return verdict;
+              };
               const popupSelectLabel = new Map();
               const labelFor = (node, container) => {
                 // A UI5 FILE UPLOADER'S INPUT LIVES IN ITS OWN SHADOW ROOT.
@@ -3880,6 +3895,17 @@
                     .map(id => document.getElementById(id)).filter(Boolean) : [];
                   const said = clean(heads.map(h => h.innerText || h.textContent || '').join(' '));
                   if (said) ownLabel = said;
+                }
+                // A REFEREE FORM'S NAME / E-MAIL / PHONE ARE THE REFEREE'S. DCU
+                // (CoreHR) "Referee Information (Must Provide 3)" draws plain
+                // First Name / Surname / Company / Email boxes beside a
+                // "Professional Relationship" list; PROFILE-FIRST wrote his own
+                // name and e-mail there and saved it (2026-12-11). Named by
+                // their owner, every reader's other-owner rule applies.
+                // The whole form is the referee's: relationship, permission,
+                // comments too (a referee form holds no application question).
+                if (ownLabel && !/\breferee\b/i.test(String(ownLabel)) && String(ownLabel).length <= 60 && refereeForm(node)) {
+                  ownLabel = `Referee ${ownLabel}`;
                 }
                 rows.push({
                   key: keyFor(node),

@@ -534,6 +534,12 @@ def _format_history_date_for_field(value: str, field) -> str:
         return f"{day or 1:02d}/{month or 1:02d}/{year:04d}"
     if re.search(r"\bmm\s*[/.\-]\s*dd\s*[/.\-]\s*yyyy\b", hint):
         return f"{month or 1:02d}/{day or 1:02d}/{year:04d}"
+    # Two-digit years: DCU (CoreHR) "Start Date (DD/MM/YY)" got "04/2025" from
+    # the mm/yy rule below (2026-12-11).
+    if re.search(r"\bdd\s*[/.\-]\s*mm\s*[/.\-]\s*yy\b", hint):
+        return f"{day or 1:02d}/{month or 1:02d}/{year % 100:02d}"
+    if re.search(r"\bmm\s*[/.\-]\s*dd\s*[/.\-]\s*yy\b", hint):
+        return f"{month or 1:02d}/{day or 1:02d}/{year % 100:02d}"
     if re.search(r"\bmm\s*[/.\-]\s*yyyy\b", hint) or re.search(r"\bmm\s*[/.\-]\s*yy\b", hint):
         return f"{month or 1:02d}/{year:04d}"
     if re.search(r"\byyyy\s*[/.\-]\s*mm\b", hint):
