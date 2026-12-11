@@ -885,7 +885,7 @@ class RepeatRowsMixin(FormEngineConstants):
         if row >= len(records):
             # Past the last record: a sibling row is surplus (the caller may
             # delete it); an open editor simply has nothing left to enter.
-            return ("blank" if editor else "surplus", "")
+            return ("surplus", "")  # an open editor is closed by its own Cancel (SmartRecruiters), else left blank
         if kind == "language":
             if observe_only:
                 # Reading a language row may open or type into its list. A
@@ -1189,6 +1189,23 @@ el => {
   const DELETE = /^(delete|remove|delete (entry|row|item)|remove (entry|row|item)|sil|kaldir|kaldır|loschen|löschen|entfernen|verwijderen|supprimer|eliminar|borrar|rimuovi|elimina|excluir|remover|usun|usuń|odstranit|poista|slett|ta bort|fjern)$/i;
   const clean = v => String(v || '').replace(/\s+/g, ' ').trim();
   document.querySelectorAll('[data-eaa-row-delete]').forEach(n => n.removeAttribute('data-eaa-row-delete'));
+  // AN OPEN EDITOR FOR A RECORD HE DOES NOT HAVE IS CANCELLED. SmartRecruiters
+  // parsed the CV into a second Education editor (Major "Research Office CRM",
+  // Institution empty, required) under the saved Anadolu card; its own
+  // Cancel closes it (2026-12-11).
+  const CANCEL = /^(cancel|abbrechen|annuleren|annuler|cancelar|annulla|iptal|vazgec|vazgeç|anuluj|zrušit|peruuta|avbryt|fortryd)$/i;
+  const SAVE = /^(save|speichern|opslaan|enregistrer|guardar|salva|kaydet|zapisz|uložit|tallenna|lagre|spara|gem)$/i;
+  for (let box = el.parentElement, depth = 0; box && depth < 10; depth += 1, box = box.parentElement) {
+    if (box.querySelectorAll('[data-eaa-field]').length > 12) break;
+    const buttons = [...box.querySelectorAll('a,button,[role=button]')];
+    const said = b => clean(b.innerText || b.getAttribute('aria-label') || b.getAttribute('title'));
+    const cancels = buttons.filter(b => CANCEL.test(said(b)));
+    if (cancels.length === 1 && buttons.some(b => SAVE.test(said(b)))) {
+      cancels[0].setAttribute('data-eaa-row-delete', '1');
+      return 'marked';
+    }
+    if (cancels.length > 1) break;
+  }
   let node = el;
   for (let depth = 0; depth < 10 && node && node.parentElement; depth += 1) {
     const parent = node.parentElement;
