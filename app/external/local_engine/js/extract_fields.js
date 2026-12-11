@@ -219,7 +219,16 @@
                 const documentWords = documentRx.test(text);
                 const applicationWords = applicationRx.test(text);
                 const submitAction = actions.some(isSubmitText);
-                const sendsApplication = actions.some(sendsApplicationText);
+                // A FORM'S OWN TYPED SUBMIT CAPTIONED "Apply Now" SENDS IT. Michael
+                // Page's step 3 ends in <input type=submit value="Apply Now">
+                // under a "...set up personalized job alerts" note; the alert
+                // words cost it 55, no root won and its three required boxes
+                // were never read (2026-12-11).
+                const sendsApplication = actions.some(sendsApplicationText)
+                  || (root.matches('form') && [...root.querySelectorAll('input[type="submit"],button[type="submit"]')]
+                    .filter(rawVisible)
+                    .some(b => /^\s*(?:apply(?: now)?|submit(?: (?:my )?application)?|send application|jetzt bewerben|bewerben|postuler|solliciteer|candidati|inviare candidatura)\s*$/i
+                      .test(clean(b.value || b.innerText || ''))));
                 let score = Math.min(36, controls.length * 2);
                 score += Math.min(30, controls.filter(node => node.required || node.getAttribute('aria-required') === 'true').length * 4);
                 if (hasUpload) score += 24;
