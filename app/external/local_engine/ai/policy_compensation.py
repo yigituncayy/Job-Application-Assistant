@@ -234,7 +234,10 @@ def resolve(
         # "What are your compensation expectations?" received a bare
         # "430000": no currency, no period, read as a typo in Sweden.
         formatted = f"{amount} {currency}"
-        if re.search(r"\b(?:gross|net|brutto|netto)\b", q):
+        # Only when it asks WHICH: EPAM's "Expected Monthly Compensation
+        # (Gross)" already says gross and refused "3050 EUR gross per month"
+        # as not a number (2026-12-11).
+        if re.search(r"\b(?:gross|brutto)\s*(?:or|/|oder)?\s*(?:net|netto)\b|\b(?:net|netto)\s*(?:or|/|oder)?\s*(?:gross|brutto)\b", q):
             # "(please specify gross or net)": the answer says which.
             currency_requested = True
             per = {"annual": "per year", "monthly": "per month", "hourly": "per hour"}.get(period, "")
