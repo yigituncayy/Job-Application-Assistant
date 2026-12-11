@@ -367,6 +367,8 @@ def resolve(
                 # "Stepstone DE" -- a source the applicant never used.
                 generic = (
                     "Social Network", "Social Media", "Online / Social Media",
+                    # AKESO: "Social networks" / "Job advertisement" (2026-12-11).
+                    "Social networks", "Social media networks", "Job advertisement", "Online job advertisement",
                     # Sanofi lists none by name, only "Social Network > Other
                     # Social Media Tool".
                     "Other Social Media Tool", "Other social media",
