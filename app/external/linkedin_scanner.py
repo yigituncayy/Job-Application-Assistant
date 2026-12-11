@@ -58,6 +58,32 @@ class ScanStats:
     failed: int = 0
 
 
+_DEMANDED_LANGUAGES = {
+    "german": "de", "deutsch": "de", "french": "fr", "français": "fr", "francais": "fr", "dutch": "nl",
+    "flemish": "nl", "polish": "pl", "italian": "it", "spanish": "es", "portuguese": "pt", "czech": "cs",
+    "slovak": "sk", "hungarian": "hu", "romanian": "ro", "swedish": "sv", "danish": "da", "norwegian": "no",
+    "finnish": "fi", "greek": "el", "bulgarian": "bg", "croatian": "hr", "serbian": "sr", "slovenian": "sl",
+    "lithuanian": "lt", "latvian": "lv", "estonian": "et", "russian": "ru", "ukrainian": "uk",
+    "japanese": "ja", "korean": "ko", "mandarin": "zh", "chinese": "zh", "cantonese": "zh", "arabic": "ar",
+    "hebrew": "he", "luxembourgish": "lb",
+}
+
+
+def title_demands_language(title: str) -> str:
+    """A language the title requires that he does not speak, "" otherwise.
+
+    D-ploy's "IT Service Desk Analyst (Remote, German, French)" and "IT
+    Onsite Technician (Warszawa, ... English, Polish)" were opened, filled
+    and failed (2026-12-11): the title already said no. A title naming a
+    language names its requirement; he speaks Turkish and English."""
+    text = str(title or "")
+    for word in re.findall(r"[A-Za-zÀ-ÿ]+", text):
+        code = _DEMANDED_LANGUAGES.get(word.casefold())
+        if code:
+            return code
+    return ""
+
+
 def card_language(title: str) -> str:
     """The local language a card's title is written in, "" when English/unsure.
 
@@ -66,6 +92,9 @@ def card_language(title: str) -> str:
     from .indeed_scanner import title_language
 
     text = str(title or "")
+    demanded = title_demands_language(text)
+    if demanded:
+        return demanded
     if re.search(r"\(\s*(?:EN|English)\s*\)|english[- ]speaking", text, re.I):
         return ""
     text = re.sub(r"\([^)]*\)|(?<!\w)(?:[HFMWDX]\s*/\s*){1,3}[HFMWDX](?!\w)", " ", text, flags=re.I)

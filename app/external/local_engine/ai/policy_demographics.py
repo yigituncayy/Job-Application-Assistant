@@ -245,9 +245,12 @@ def resolve(
         if re.search(
             r"\b(?:indicate your (?:agreement|consent)|do you (?:agree|consent|authori[sz]e|accept)"
             r"|i (?:agree|consent|authori[sz]e|accept)|(?:agree|consent) to|authori[sz]e (?:us|the company|\w+ to)"
-            r"|willing to (?:undergo|complete|submit to|consent))\b",
+            r"|willing to (?:undergo|complete|submit to|consent))\b"
+            # D-ploy: "I understand that part of the evaluation process is a
+            # background check ... criminal record." YES/NO got NO (2026-12-11).
+            r"|^\s*(?:i (?:understand|acknowledge|am aware|confirm that i (?:understand|am aware)))\b",
             q,
-        ):
+        ) and not ("?" in str(question or "") and re.match(r"\s*i (?:understand|acknowledge|am aware|confirm)\b", q)):
             agree = next(
                 (o for o in options if re.match(r"(?i)\s*(?:i\s+)?(?:agree|consent|accept|authori[sz]e|yes)\b", str(o))
                  and not re.search(r"(?i)\b(?:not|don't|do not|disagree|decline)\b", str(o))),

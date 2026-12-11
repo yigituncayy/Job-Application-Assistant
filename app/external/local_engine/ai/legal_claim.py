@@ -387,6 +387,14 @@ def read_legal_claim(question: str, context: str = "") -> LegalClaim | None:
         probe = normalize_text(f"{question} {context}")
     if not probe or _NOT_ABOUT_APPLICANT_RX.search(probe):
         return None
+    # A DATA-PROCESSING CONSENT IS NOT A STATUS QUESTION. D-ploy's "I consent
+    # ... The authorization given by completing this form entitles D-ploy ...
+    # to store and process my data" was read as right to work and got NO
+    # (2026-12-11).
+    if "?" not in question and re.search(
+            r"\b(?:i consent|i agree|consent to|process(?:ing)? (?:of )?my (?:personal )?data|store and process|"
+            r"data (?:privacy|protection)|privacy (?:policy|notice)|personal data)\b", probe):
+        return None
     # "Are you a third-country national (out of the EU)?" asks whether he LACKS
     # the standing; "No" here would be the EU claim. Not a standing question.
     if re.search(r"\b(?:third country national|non eu (?:citizen|national)|non eea (?:citizen|national))", normalize_text(question)):

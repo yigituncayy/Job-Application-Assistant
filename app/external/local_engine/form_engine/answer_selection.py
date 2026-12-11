@@ -1999,6 +1999,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                             visible_profile_choice = str(row)
                             print(f"      [PROFILE-FIRST] {field.label[:60]}: ofis listesi; ilanın şehri seçildi: {row}")
                             break
+                # A REGION LIST WHOSE ONLY ROW IS "OTHER" IS THE COUNTRY'S ANSWER.
+                # SuccessFactors (MIT Lincoln) offered Province/State =
+                # ['Oth - Other'] once Country was Turkey (2026-12-11).
+                if visible_profile_choice is None and len(real_rows) <= 2 and re.search(
+                        r"(?i)\b(?:state|province|region|county|il|eyalet|bundesland)\b", str(field.label or "")):
+                    for row in real_rows:
+                        if re.search(r"(?i)\b(?:other|outside|international|not applicable|n/?a|none)\b", str(row)):
+                            visible_profile_choice = str(row)
+                            print(f"      [PROFILE-FIRST] {field.label[:60]}: bölge listesinin tek satırı '{row}' seçildi")
+                            break
                 if visible_profile_choice is None:
                     if field.required:
                         raise ManualCheckpoint(
@@ -2103,6 +2113,16 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 chosen_meta = {"source": "REPEAT_ROW_PROFILE", "intent": "HISTORY_ROW"}
                 print(f"      [ROW] {field.label[:60]}: {str(row_value)[:100]}")
 
+    # HISTORY "WITHIN COMPANY" IS HIS HISTORY AT THE EMPLOYER: he has none.
+    # MIT Lincoln's "Work Experience Within Company" row got his NORTHWIND title,
+    # "IT" and today's date while "Outside Work Experience" stayed empty
+    # (2026-12-11).
+    if chosen is None and not field.required and re.search(
+            r"(?i)\b(?:within (?:the )?company|internal (?:work )?(?:experience|history)|"
+            r"experience with(?:in)? us|previous employment with us)\b", str(field.context_text or "")):
+        _skip(ignored_optional, field, "işveren içi deneyim satırı (kaydı yok)")
+        engine._mark_deliberate_blank(field)
+        return None
     if chosen is None:
         history_answer = engine._repeatable_work_history_answer(fields, field)
         if history_answer:
@@ -2760,6 +2780,23 @@ def choose_answer(engine: FormEngine, field: DetectedField,
                 print(f"      [FORM-AGENT] planner error: {type(exc).__name__}: {exc}")
                 plan = None
             answer = engine._agent_plan_answer(plan, field)
+            # AN OPTIONAL "DETAILS / DATES OF IT" BOX FOR SOMETHING HE NEVER HAD
+            # STAYS EMPTY. MIT Lincoln: "Details of prior LL employment" got a
+            # paragraph saying there was none, "LL employment from date" got
+            # 04/01/2024 (2026-12-11). A model sentence that only denies is
+            # not an answer; an employment date the record does not hold is
+            # an invented record.
+            if answer and not field.required and str((plan or {}).get("source") or "").casefold() != "policy" and (
+                (field.kind in {"text", "textarea"} and re.match(
+                    r"(?i)\s*(?:n/?a\b|none\b|not applicable|nothing to (?:report|disclose)|"
+                    r"i (?:have|had|did|do) (?:not|no|never)\b|i haven't|i've never|i have never|no(?:,| prior| previous))",
+                    answer))
+                or ((field.kind == "date" or str((plan or {}).get("intent") or "") == "FILL_DATE") and re.search(r"(?i)\bemploy", str(field.label or ""))
+                    and re.search(r"(?i)\b(?:prior|previous|former|from|to)\b", str(field.label or "")))
+            ):
+                _skip(ignored_optional, field, f"opsiyonel ayrıntı kutusu uygulanmıyor ({answer[:40]!r})")
+                engine._mark_deliberate_blank(field)
+                return None
             if answer:
                 chosen = (field, answer)
                 chosen_from_ai = str((plan or {}).get("source") or "").casefold() != "policy"

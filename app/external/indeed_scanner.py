@@ -119,6 +119,11 @@ TITLE_LANGUAGE_WORDS: dict[str, re.Pattern[str]] = {
 }
 
 
+def _title_demands_language(title: str) -> str:
+    from .linkedin_scanner import title_demands_language
+    return title_demands_language(title)
+
+
 def title_language(title: str) -> str:
     """The local language a job title is written in, or "" (English / unsure)."""
     text = " ".join(str(title or "").split())
@@ -754,7 +759,7 @@ class IndeedScanner:
                 skip("TITLE_SKIPPED", f"Skipped title word: {word}", "SKIP-TITLE"); continue
             if self._location_is_skipped(location):
                 skip("LOCATION_SKIPPED", f"Skipped location: {location}", "SKIP-LOCATION"); continue
-            local = title_language(title)
+            local = title_language(title) or _title_demands_language(title)
             if local:
                 skip("LANGUAGE_SKIPPED", f"Title language: {local}", "SKIP-LANGUAGE"); continue
             if card.get("applied"):
