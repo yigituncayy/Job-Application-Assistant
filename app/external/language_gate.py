@@ -95,3 +95,36 @@ def non_english(text: str) -> str:
         return ""
     # Function words overlap ("de", "en", "a", "for"): only a clear margin.
     return best if en_share < 0.6 else ""
+
+
+_REQ_LANGS = (
+    "german|dutch|flemish|french|polish|italian|spanish|portuguese|czech|slovak|hungarian|romanian|swedish|"
+    "danish|norwegian|finnish|greek|bulgarian|croatian|serbian|slovenian|lithuanian|latvian|estonian|"
+    "russian|ukrainian|japanese|korean|mandarin|chinese|cantonese|arabic|hebrew|luxembourgish"
+)
+_REQ_RX = re.compile(
+    rf"(?:(?:fluen(?:t|cy)|proficien(?:t|cy)|native|excellent|good|strong|very good|full|professional|business|working)"
+    rf"(?:\s+(?:command|knowledge|proficiency|skills?|level|written and spoken|spoken and written|verbal and written))?"
+    rf"(?:\s+(?:of|in))?(?:\s+the)?(?:\s+(?:english|turkish)\s+(?:and|&|as well as))?\s+({_REQ_LANGS})\b"
+    rf"|\b({_REQ_LANGS})(?:\s+language)?(?:\s+skills?)?\s*(?:\(|:|-|,)?\s*(?:is\s+|are\s+)?"
+    rf"(?:a must|mandatory|required|essential|minimum|at least|level\s+)?\s*\(?[bc][12]\b"
+    rf"|\b({_REQ_LANGS})(?:\s+language)?(?:\s+skills?)?\s+(?:is|are)\s+(?:a must|mandatory|required|essential|necessary)"
+    rf"|\b({_REQ_LANGS})[- ]speaking\b)",
+    re.I,
+)
+_OPTIONAL_RX = re.compile(r"(?i)\b(?:plus|nice to have|advantage|advantageous|asset|bonus|preferred|desirable|beneficial|would be|ideally|or english|english or)\b")
+
+
+def required_language(text: str) -> str:
+    """A language the advert REQUIRES that he does not speak, '' otherwise.
+
+    Atos' English Network Engineer advert (Eindhoven) said "Good command of
+    the Dutch language (minimum B2 level)"; it was opened and filled
+    (2026-12-11). A language named as a plus/advantage, or as an alternative
+    to English, does not count. He speaks Turkish and English."""
+    for sentence in re.split(r"(?<=[.!?•\n;])\s+|\s+[•·▪]\s+", str(text or "")):
+        match = _REQ_RX.search(sentence)
+        if not match or _OPTIONAL_RX.search(sentence) or sentence.rstrip().endswith("?"):
+            continue
+        return next(g for g in match.groups() if g).casefold()
+    return ""

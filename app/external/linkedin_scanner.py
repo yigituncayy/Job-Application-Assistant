@@ -17,7 +17,7 @@ from playwright.sync_api import BrowserContext, Page
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
 from .job_filters import blocked_title_word
-from .language_gate import non_english, text_language
+from .language_gate import non_english, required_language, text_language
 from .local_engine.exceptions import HotSkip
 from .local_engine.location_block import LOCATION_BLOCK_STATUS
 from .models import ExternalJob
@@ -2476,7 +2476,7 @@ class ExternalLinkedInScanner:
                 for _ in range(8):
                     advert = self._advert_text()
                     if text_language(advert)[0]:
-                        advert_language = non_english(advert)
+                        advert_language = non_english(advert) or required_language(advert)
                         break
                     self.page.wait_for_timeout(400)
                 try:
