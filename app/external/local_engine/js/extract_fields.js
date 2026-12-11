@@ -2328,6 +2328,7 @@
 
               // Radio groups are grouped by native name first, then by nearest fieldset/group.
               const radioGroups = new Map();
+              const modelGroupKeys = new Map();
               // A STYLED ICON IS NOT A SECOND CHOICE.
               //
               // Jobvite writes every option as
@@ -2366,7 +2367,28 @@
                 const sharedGroup = ownGroup
                   && ownGroup.querySelectorAll('input[type="radio"]').length >= 2
                   && new Set([...ownGroup.querySelectorAll('input[type="radio"]')].map(r => r.getAttribute('name') || '')).size > 1;
-                const identity = sharedGroup ? ownGroup : radio.getAttribute('name')
+                // ONE ng-model IS ONE QUESTION, whatever the names say.
+                // Cezanne/Occupop (Angular) names the referral No/Yes pair
+                // name=18 / name=19 with one ng-model; read as two
+                // one-option questions, each answer clicked the other one
+                // off. The group is the smallest ancestor holding a sibling
+                // with the same model, and only if every radio in it shares
+                // that model (an ng-repeat of questions never merges).
+                const ngModel = radio.matches('input[type="radio"]')
+                  ? (radio.getAttribute('ng-model') || radio.getAttribute('data-ng-model') || '') : '';
+                let modelGroup = null;
+                if (!sharedGroup && ngModel) {
+                  for (let up = radio.parentElement; up && up !== document.body && !up.matches('form'); up = up.parentElement) {
+                    const all = [...up.querySelectorAll('input[type="radio"]')];
+                    if (all.length < 2) continue;
+                    const same = all.every(r => (r.getAttribute('ng-model') || r.getAttribute('data-ng-model') || '') === ngModel);
+                    const names = new Set(all.map(r => r.getAttribute('name') || ''));
+                    if (same && names.size > 1) modelGroup = up;
+                    break;
+                  }
+                }
+                if (modelGroup && !modelGroupKeys.has(modelGroup)) modelGroupKeys.set(modelGroup, `ngmodel:${modelGroupKeys.size}:${ngModel}`);
+                const identity = sharedGroup ? ownGroup : modelGroup ? modelGroupKeys.get(modelGroup) : radio.getAttribute('name')
                   ? `name:${radio.getAttribute('name')}`
                   : ownGroup || container;
                 if (!radioGroups.has(identity)) radioGroups.set(identity, {container, controls: []});

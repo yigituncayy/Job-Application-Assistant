@@ -374,6 +374,16 @@
   NS.rowText = (el, limit) => {
     if (!el) return '';
     const label = (el.getAttribute && el.getAttribute('aria-label')) || '';
+    // GOOGLE PLACES GLUES ITS TWO HALVES. A .pac-item is <span query>Istanbul
+    // </span><span>İstanbul</span> with no space: "Istanbulİstanbul" matched
+    // no city on any site using the widget (cezanne, 2026-12-11).
+    if (el.classList && el.classList.contains('pac-item')) {
+      const query = el.querySelector('.pac-item-query');
+      const rest = [...el.children].filter(c => c !== query && !c.classList.contains('pac-icon'))
+        .map(c => clean(c.textContent || '')).filter(Boolean);
+      const head = clean(query ? query.textContent || '' : '');
+      if (head) return [head, ...rest].join(', ').slice(0, limit || 200);
+    }
     let own = NS.inlineText(el, limit || 200);
     // A WEB-COMPONENT ROW SAYS ITS TEXT THROUGH NESTED SLOTS. SmartRecruiters'
     // <spl-select-option label="Turkey" value="TR"> renders "Turkey +90" via
