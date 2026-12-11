@@ -218,6 +218,8 @@ _ROLE_WORDS: dict[str, dict[str, tuple[str, ...]]] = {
             "tatigkeit", "omschrijving", "descripcion", "descricao", "funcoes", "aciklama", "summary",
             # Taleo: "Job Duties" got "Immediately" (Scripps).
             "duties", "job duties", "gorevler",
+            # DCU (CoreHR): "Overview of Role" got the job title (2026-12-11).
+            "overview of role", "role overview", "overview",
         ),
     },
     "work_experience": {
