@@ -124,18 +124,23 @@ def _feed_hidden_resume_input(run: Any) -> bool:
             'form input[type=file][name*="lebenslauf" i], form input[type=file][name="cv" i], '
             'form input[type=file][id="cv" i]'
         )
-        if not resume or hidden.count() != 1:
+        # R&S draws its CV-parse choice in web components with no <form>:
+        # rus-upload > input[type=file] beside "Mein Gerät" (2026-12-11).
+        if resume and hidden.count() != 1:
+            hidden = adapter.page.locator("input[type=file]")
+        if not resume or not hidden.count():
             return False
         if int(hidden.first.evaluate("el => el.files ? el.files.length : 0") or 0):
             return False
         trigger = adapter.page.locator("a, button, [role=button], label").filter(
             has_text=re.compile(
-                r"^\s*(von ger(ä|a)t aus|from (?:your )?(?:device|computer)|vom (?:computer|ger(ä|a)t)"
+                r"^\s*(von ger(ä|a)t aus|mein ger(ä|a)t|my device|from (?:your |my )?(?:device|computer)|vom (?:computer|ger(ä|a)t)"
                 r"|depuis (?:votre )?(?:appareil|ordinateur)|desde (?:tu |su )?(?:dispositivo|ordenador)"
                 r"|dal (?:dispositivo|computer)|van (?:apparaat|computer))\s*\*?\s*$",
                 re.I,
             )
         )
+        trigger = trigger.filter(visible=True)
         if not trigger.count():
             return False
         fed.add(url)
@@ -395,6 +400,10 @@ def require_entry(run: Any) -> PhaseResult:
                 from ...exceptions import SkipCurrentJob
                 mail = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", said)
                 raise SkipCurrentJob(f"Email application only: {mail.group(0) if mail else 'site dialog'}")
+            # R&S: "Bewerbung starten" is the section's own anchor; the way in
+            # is the hidden CV input below it (2026-12-11).
+            if _feed_hidden_resume_input(run):
+                return restart("CV başvuru yöntemi girişine verildi")
             raise ManualCheckpoint(
                 f"Aynı giriş düğmesi sayfayı değiştirmiyor: {label}",
                 code="action_loop", recoverable=False,

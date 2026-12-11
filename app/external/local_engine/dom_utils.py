@@ -126,7 +126,11 @@ def find_clickable(
                   // [data-eaa-click=c31]" for 8 s (Capgemini). Keys are per
                   // call and a node keeps its last few, space separated.
                   const call = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-                  for (let i = 0; i < nodes.length && i < limit; i++) {
+                  // The cap counts LIVE candidates, not nodes: R&S mounts
+                  // hundreds of hidden option buttons (titles, citizenships)
+                  // before the step's Weiter, which fell past node 600 and the
+                  // run pressed a nameless button instead (2026-12-11).
+                  for (let i = 0; i < nodes.length && out.length < limit; i++) {
                     const el = nodes[i];
                     const style = getComputedStyle(el);
                     if (style.display === 'none' || style.visibility === 'hidden'
@@ -169,7 +173,7 @@ def find_clickable(
                   return out;
                 }
                 """,
-                [selector, 600],
+                [selector, 2000],
                 default=[],
             )
         except Exception:
