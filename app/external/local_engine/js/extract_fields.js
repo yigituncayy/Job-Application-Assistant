@@ -87,7 +87,11 @@
                 // hear") were never read and Submit stood blocked.
                 const transparentCombo = style.opacity === '0'
                   && node.getAttribute?.('role') === 'combobox'
-                  && !!node.closest?.('.ant-select,[class*="select__control" i],[class*="select-selector" i]');
+                  && (!!node.closest?.('.ant-select,[class*="select__control" i],[class*="select-selector" i]')
+                    // react-select with isSearchable=false and hashed classes
+                    // (EPAM: "css-1hac4vs-dummyInput"): English level was never
+                    // a field and Next stood blocked (2026-12-11).
+                    || /dummyInput/.test(String(node.className || '')));
                 return style.display !== 'none'
                   && style.visibility !== 'hidden'
                   && (style.opacity !== '0' || transparentCombo)

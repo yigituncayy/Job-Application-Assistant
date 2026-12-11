@@ -482,6 +482,10 @@ class RepeatRowsMixin(FormEngineConstants):
             r"abschlussnote|not ortalamasi|ortalama|moyenne|nota media|voto)\b", label,
         ) and not re.search(r"\bgraduat", label):
             return ""
+        # "Job Title at Recent employer" (EPAM) names the title; the employer
+        # is where it was held. It got "NORTHWIND IT and Software A.Ş." (2026-12-11).
+        if kind == "work_experience" and re.match(r"(?:job )?(?:title|position|role)\b.*\b(?:at|with|for)\b", label):
+            return "job_title"
         for role, words in specific.items():
             if contact_attribute and role in {"company", "school"}:
                 continue
