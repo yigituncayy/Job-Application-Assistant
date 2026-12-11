@@ -168,6 +168,12 @@ def _skip_non_english_form(adapter: Any) -> None:
         language = ""
     if not language:
         language = _form_questions_language(adapter)
+    if not language:
+        from ....language_gate import required_language
+        demanded = required_language(text) if _job_page_or_form(adapter) else ""
+        if demanded:
+            obs.event("job.language_required", language=demanded, url=str(adapter.page.url or "")[:200])
+            raise SkipCurrentJob(f"İlan konuşmadığı bir dili şart koşuyor ({demanded}); atlandı")
     if language:
         obs.event("job.language_skipped", language=language, url=str(adapter.page.url or "")[:200])
         raise SkipCurrentJob(f"Form dili İngilizce değil ({language}); yerel alım, atlandı")

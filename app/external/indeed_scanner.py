@@ -34,7 +34,7 @@ from playwright.sync_api import Page
 from .ats_router import ATSRouter
 from .database import ExternalDatabase
 from .job_filters import blocked_title_word
-from .language_gate import non_english, text_language
+from .language_gate import non_english, required_language, text_language
 from .linkedin_scanner import ScanStats
 from .local_engine.exceptions import HotSkip
 from .models import ExternalJob
@@ -807,7 +807,7 @@ class IndeedScanner:
                 stats.already_applied += 1; stats.processed += 1
                 print("Sonuç: ALREADY_APPLIED"); return
             advert = str(detail.get("description") or "")
-            language = non_english(advert) if text_language(advert)[0] else ""
+            language = (non_english(advert) if text_language(advert)[0] else "") or required_language(advert)
             if language:
                 self.db.set_status(key, "LANGUAGE_SKIPPED", f"Advert language: {language}")
                 stats.processed += 1
