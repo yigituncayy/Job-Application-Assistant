@@ -3898,7 +3898,13 @@
                 // under the group "Phone number"; read as a second Phone Number,
                 // the number went into it ("+90530123456", max 10) and Submit
                 // was pressed three times (JAO, 2026-11-01).
-                const dialCodeBox = /\btel-country-code\b/i.test(node.getAttribute('autocomplete') || '');
+                // vue-phone-number-input (SoftServe): the dial half is a text
+                // input#country-selector-phone showing "+90" beside the tel box;
+                // read as a second Phone Number it took the number and failed
+                // verification three times (2026-12-11).
+                const dialCodeBox = /\btel-country-code\b/i.test(node.getAttribute('autocomplete') || '')
+                  || (/country[-_]?(?:selector|code|dial)/i.test(`${node.id || ''} ${node.name || ''}`)
+                      && /^\s*\+?\d{0,4}\s*$/.test(String(node.value || '')));
                 // "ANSWER" IS NOT A QUESTION. Skeeled labels every question's
                 // box "Answer*" and names the question in its group heading
                 // (role=group aria-labelledby). Read as "Answer", "Are you
