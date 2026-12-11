@@ -117,6 +117,18 @@ def execute(run: Any) -> PhaseResult | SubmissionResult:
             print(f"[PERF] action find fallback: {action_ms}ms")
     if action is not None and is_non_application(adapter._action_label(action)):
         action = None
+    # THE WAY IN IS NOT THE WAY ON. R&S's step list repeats "Bewerbung
+    # starten" beside the filled "Persönliche Daten"; pressed as the form's
+    # action it went back to step 1 and the run looped (2026-12-11). On a
+    # form already being filled, an entry caption is passed over once.
+    if action is not None and run.form_started:
+        from ...action_words import is_apply_entry, is_next, is_submit
+        said = str(adapter._action_label(action) or "")
+        if is_apply_entry(said) and not (is_next(said) or is_submit(said)):
+            other = adapter.find_action(exclude=(said,))
+            if other is not None:
+                print(f"      [ACTION] '{said}' giriş düğmesi; formun düğmesi: {adapter._action_label(other)}")
+                action = other
     if action is not None:
         _refuse_captcha_guarded_sign_in(adapter)
     # AFTER A SUBMIT, ONLY A SUBMIT OR NEXT MOVES ON. ICT Solutions showed no
