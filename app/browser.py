@@ -269,7 +269,42 @@ def background_page(context: BrowserContext) -> Any:
     return context.new_page()
 
 
+#: The context whose CDP events ``idle_sleep`` keeps pumping.
+_LIVE_CONTEXT: BrowserContext | None = None
+
+
+def idle_sleep(seconds: float) -> None:
+    """Wait ``seconds`` while still answering the browser (main thread only).
+
+    Playwright attaches to every new out-of-process frame paused at start and
+    resumes it only while the sync API runs. A bare ``time.sleep`` between jobs
+    (45-90 s LinkedIn gap) froze every CAPTCHA frame that loaded meanwhile in
+    the waiting tabs: reCAPTCHA stayed a blank box, then said "Could not
+    connect" (measured 2026-12-11). Waiting through a page keeps them running.
+    """
+    end = time.monotonic() + max(0.0, float(seconds))
+    while True:
+        left = end - time.monotonic()
+        if left <= 0:
+            return
+        page = None
+        try:
+            if _LIVE_CONTEXT is not None:
+                page = next((x for x in _LIVE_CONTEXT.pages if not x.is_closed()), None)
+        except Exception:  # noqa: BLE001 - a dead context just sleeps
+            page = None
+        try:
+            if page is not None:
+                page.wait_for_timeout(min(1000.0, left * 1000.0))
+                continue
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "idle_sleep")
+        time.sleep(min(1.0, left))
+
+
 def _prepare_context(context: BrowserContext) -> BrowserContext:
+    global _LIVE_CONTEXT
+    _LIVE_CONTEXT = context
     _never_raise_window()
     context.add_init_script(FOCUS_TRACKER)
     context.add_init_script(EXTERNAL_PROTOCOL_GUARD)

@@ -286,7 +286,9 @@ class ExternalLinkedInScanner:
     def _idle(self, seconds: float) -> None:
         from .unattended import beat
 
-        time.sleep(max(0.0, min(5.0, seconds)))
+        from ..browser import idle_sleep
+
+        idle_sleep(max(0.0, min(5.0, seconds)))
         beat()
         hook = getattr(self, "between_jobs_hook", None)
         if callable(hook):

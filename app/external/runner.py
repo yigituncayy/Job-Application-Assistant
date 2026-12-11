@@ -449,7 +449,8 @@ class ExternalRunner:
                     print(f"[GÖZETİMSİZ/INDEED] {int(pause)} sn bekleniyor (art arda hata; Indeed'e yük bindirilmez).")
                 end = time.monotonic() + pause
                 while time.monotonic() < end:
-                    time.sleep(min(5.0, max(0.0, end - time.monotonic())))
+                    from ..browser import idle_sleep
+                    idle_sleep(min(5.0, max(0.0, end - time.monotonic())))
                     beat()
 
     def _retry_pass(self, db, scanner) -> int:
@@ -641,7 +642,8 @@ class ExternalRunner:
         left=seconds
         while left>0:
             if scanner.search_page is None or scanner.search_page.is_closed(): raise KeyboardInterrupt
-            chunk=min(5,left); time.sleep(chunk); left-=chunk
+            from ..browser import idle_sleep
+            chunk=min(5,left); idle_sleep(chunk); left-=chunk
             from .unattended import beat
             beat()
             hook=getattr(scanner,"between_jobs_hook",None)

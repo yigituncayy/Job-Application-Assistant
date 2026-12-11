@@ -27,8 +27,9 @@ class LinkedInBudget:
     def __init__(self, path: Path, *, daily_cap: int = 200, daily_tries: int = 120,
                  min_gap: float = 45.0, max_gap: float = 90.0) -> None:
         self.path = path
-        self.daily_cap = max(1, int(daily_cap))
-        self.daily_tries = max(1, int(daily_tries))
+        # 0 = no daily limit, only the gap between loads (user, 2026-12-11).
+        self.daily_cap = max(0, int(daily_cap))
+        self.daily_tries = max(0, int(daily_tries))
         self.min_gap = float(min_gap)
         self.max_gap = max(self.min_gap, float(max_gap))
         self._views: list[float] = []
@@ -76,14 +77,15 @@ class LinkedInBudget:
     def full(self, queued: int = 0) -> bool:
         """No more openings: the ceiling is reached, or the tries made and the
         links already waiting in the queue cover the day's goal."""
-        return self.used() >= self.daily_cap or self.tries() + queued >= self.daily_tries
+        return bool((self.daily_cap and self.used() >= self.daily_cap)
+                    or (self.daily_tries and self.tries() + queued >= self.daily_tries))
 
     def free_at(self) -> float:
         """Epoch second when the next view is allowed (empty queue)."""
         self._prune()
         free = time.time()
         for stamps, limit in ((self._views, self.daily_cap), (self._tries, self.daily_tries)):
-            if len(stamps) >= limit:
+            if limit and len(stamps) >= limit:
                 free = max(free, sorted(stamps)[len(stamps) - limit] + DAY + 1)
         return free
 
