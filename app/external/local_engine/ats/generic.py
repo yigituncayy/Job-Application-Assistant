@@ -234,6 +234,48 @@ class GenericAdapter(ATSAdapter):
         overlap = len(mine & theirs) / max(1, min(len(mine), len(theirs)))
         return overlap < 0.5 and len(wanted) <= 120
 
+    def _own_card_control(self, wanted: str):
+        """The control labelled ``wanted`` inside the one card naming this job."""
+        title = re.sub(r"\s+", " ", str(getattr(self.job, "title", "") or "")).strip()
+        if len(title) < 6:
+            return None
+        try:
+            found = bool(self.page.evaluate(deep_script(
+                r"""
+                ([wanted, title]) => {
+                  const E = window.__EAA;
+                  const S = E.surface();
+                  const norm = v => String(v || '').normalize('NFKD').replace(/[̀-ͯ]/g, '')
+                    .replace(/\s+/g, ' ').trim().toLowerCase();
+                  const w = norm(wanted), t = norm(title);
+                  document.querySelectorAll('[data-eaa-own-card]').forEach(n => n.removeAttribute('data-eaa-own-card'));
+                  const visible = el => { const r = el.getBoundingClientRect(); return r.width > 4 && r.height > 4; };
+                  const controls = [...document.querySelectorAll('a[href],button,[role="button"],[role="link"]')]
+                    .filter(el => visible(el) && !E.inert(el, S)
+                      && norm([el.innerText, el.getAttribute('aria-label'), el.getAttribute('title')].filter(Boolean).join(' ')) === w);
+                  if (controls.length < 1) return false;
+                  const hits = [];
+                  for (const el of controls) {
+                    // The card: the widest ancestor holding no other such control.
+                    let card = el;
+                    for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+                      if (controls.some(c => c !== el && up.contains(c))) break;
+                      card = up;
+                    }
+                    const text = norm(card.innerText);
+                    if ((' ' + text + ' ').includes(' ' + t + ' ')) hits.push(el);
+                  }
+                  if (hits.length !== 1) return false;
+                  hits[0].setAttribute('data-eaa-own-card', '1');
+                  return true;
+                }
+                """
+            ), [wanted, title]))
+        except Exception as exc:  # noqa: BLE001 - no card, normal veto
+            obs.swallowed(exc, "generic._own_card_control")
+            return None
+        return self.page.locator('[data-eaa-own-card="1"]').first if found else None
+
     def _page_is_account_wall(self) -> bool:
         """Is the live page an authentication wall with no application on it?
 
@@ -333,6 +375,14 @@ class GenericAdapter(ATSAdapter):
         # page a target that is neither an action word nor this job's own
         # title is refused.
         if self._looks_like_other_posting(wanted):
+            # ...UNLESS THE CONTROL SITS IN THIS JOB'S OWN CARD. Proximus links
+            # to its job search; every card says "More details", and the card
+            # titled "System Engineer Virtual Workplace" was the way in. The
+            # label names no job, the card does.
+            own = self._own_card_control(wanted)
+            if own is not None:
+                print(f"      [SUPERVISOR] ilanın kendi kartındaki düğme: {wanted[:60]}")
+                return own
             print(f"      [SUPERVISOR] hedef reddedildi (başka ilan): {wanted[:60]}")
             obs.event("supervisor.target_refused", reason="other_posting", target=wanted[:120], level="WARNING")
             return None

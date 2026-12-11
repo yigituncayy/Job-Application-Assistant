@@ -806,6 +806,11 @@
               const WIDGET_TEXT = 'select, textarea, [role="listbox"], [role="option"],'
                 + '[class*="single-value" i],[class*="singleValue" i],[class*="placeholder" i]';
               const labelOwnText = label => {
+                // A <label> that names itself in aria-label says so; its text is
+                // the <select>'s 194 country names (Proximus "Nationality":
+                // unlabelled, dropped, "Could not insert the application").
+                const named = clean(label?.getAttribute?.('aria-label') || '');
+                if (named) return named;
                 if (!label?.querySelector?.(WIDGET_TEXT)) return label?.innerText;
                 const parts = [];
                 const walk = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
