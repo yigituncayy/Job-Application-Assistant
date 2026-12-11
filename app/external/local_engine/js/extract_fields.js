@@ -1061,11 +1061,13 @@
                   if (said) return said;
                 }
                 if (node.getAttribute?.('data-eaa-select-toggle') === '1') {
+                  const remembered = usableLabelText(node.getAttribute('data-eaa-toggle-label') || '');
                   const carrier = selectToggleCarrier.get(node);
                   const own = carrier?.id
                     ? document.querySelector(`label[for="${(window.__eaaEsc||CSS.escape)(carrier.id)}"]`) : null;
                   const said = usableLabelText(own ? labelOwnText(own) : carrier?.getAttribute('aria-label'));
                   if (said) return said;
+                  if (remembered) return remembered;
                 }
                 // THE ONE LABEL IN A ONE-CONTROL GROUP IS THIS CONTROL'S. cezanneHR
                 // labels every field <label for="name">, and Location's label
@@ -1317,7 +1319,9 @@
                     if (ask) return `${ask.replace(/[?:]+/g, '').trim().slice(0, 300)} - ${lastText}, please specify`;
                   }
                 }
-                if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities|school(?: name)?|institution|university|college|field of study|major|degree|discipline|summary|first name|last name|given name|family name|middle name|surname|vorname|nachname|prénom|prenom|nom|zip(?: code)?|postal code|post ?code|postleitzahl|plz|code postal|city|town|state|province|street(?: address)?)$/i.test(placeholderName)) {
+                if (placeholderName && /^(company(?: name)?|employer(?: name)?|job title|position(?: title)?|title|description|responsibilities|school(?: name)?|institution|university|college|field of study|major|degree|discipline|summary|first name|last name|given name|family name|middle name|surname|vorname|nachname|prénom|prenom|nom|zip(?: code)?|postal code|post ?code|postleitzahl|plz|code postal|city|town|state|province|street(?: address)?|name|full name|e-?mail(?: address)?|phone(?: number)?|mobile(?: (?:phone|number))?|telephone(?: number)?|message|location|address)\s*\*?$/i.test(placeholderName)) {
+                  // AKESO: placeholders "Name*" / "E-mail*" / "Phone number*" under one
+                  // heading "Are you interested in this position?" (2026-12-11).
                   return placeholderName;
                 }
 
@@ -3055,6 +3059,11 @@
                     if (r.width < 3 || r.height < 3 || !visible(selects[0])) {
                       btn.setAttribute('data-eaa-select-toggle', '1');
                       selectToggleCarrier.set(btn, selects[0]);
+                      // The button paints the question until something is
+                      // chosen, then the choice: remember the question.
+                      const picked = selects[0].options[selects[0].selectedIndex];
+                      if (!btn.hasAttribute('data-eaa-toggle-label') && !(picked && clean(picked.value)) && clean(btn.innerText))
+                        btn.setAttribute('data-eaa-toggle-label', clean(btn.innerText));
                     }
                     break;
                   }
@@ -3669,7 +3678,12 @@
 
                 let options = [];
                 let value = '';
-                const pairedNative = (kind === 'combobox' && backingNative
+                // The toggle's own carrier first: AKESO's Bootstrap dropdown sits
+                // in a div beside its hidden <select>, the button painting the
+                // question -- read as its value, the required box counted as
+                // answered and stayed empty (2026-12-11).
+                const pairedNative = (kind === 'combobox' && selectToggleCarrier.get(node)) ? selectToggleCarrier.get(node)
+                  : (kind === 'combobox' && backingNative
                     && backingNative.parentElement === node.parentElement) ? backingNative
                   : (kind === 'combobox' ? [...(node.parentElement?.children || [])].find(el =>
                       el !== node && el.tagName === 'SELECT' && !visible(el) && el.options?.length > 1) || null : null);
@@ -3768,7 +3782,7 @@
                     // hidden <select> sits on its first row "Mr": read as Mr,
                     // the required box was never opened and Send was refused.
                     const radixEmpty = node.hasAttribute('data-placeholder');
-                    value = radixEmpty ? '' : (native || (placeholderShown ? '' : shown));
+                    value = radixEmpty ? '' : (native || (placeholderShown || node.getAttribute('data-eaa-select-toggle') === '1' ? '' : shown));
                     options = [...backingNative.options]
                       .filter(option => clean(option.value) && !option.disabled && !isPlaceholder(option.text))
                       .map(option => clean(option.text));
