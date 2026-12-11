@@ -780,6 +780,18 @@ class RepeatRowsMixin(FormEngineConstants):
             re.sub(r"(?i)framework of reference", " ", str(field.label or "")),
         ) and str(field.kind or "") in {"select", "combobox", "radio", "checkbox", "checkbox_group"}:
             return None
+        # A FLAT QUESTION LIST WITH ONE REFERENCES BOX IS NOT A REFEREE ROW.
+        # D-ploy (Workable): Nationality, Language skills, Reason for leaving
+        # ... sat beside "Please indicate contact details of ... persons for
+        # reference" and were all left blank as "no referee on record"; the
+        # background-check sentence naming "references" too (2026-12-11).
+        if kind == "reference":
+            own = re.sub(r"(?i)framework of reference", " ", str(field.label or ""))
+            names_ref = re.search(r"(?i)\b(?:refer\w*|referenz\w*|r[ée]f[ée]rence\w*|referee\w*|empfehl\w*)\b", own)
+            if (not names_ref and len(list(info.get("row_labels") or [])) > 8) or (
+                    names_ref and len(own.split()) > 14
+                    and str(field.kind or "") in {"select", "combobox", "radio", "checkbox", "checkbox_group"}):
+                return None
         if kind == "reference":
             refs = list((dict(getattr(self, "profile_data", {}) or {})).get("references") or [])
             if not refs:
