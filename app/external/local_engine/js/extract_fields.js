@@ -1608,6 +1608,11 @@
                   const asked = starred ? `${starred[1]} *`
                     : (raw.match(/[^.?!]{12,400}\?/) || [])[0] || '';
                   if (asked && !optionLabels.has(asked)) return asked.slice(0, 1200);
+                  // A paragraph that only TELLS what Yes/No mean is the question
+                  // too: Eurobank's privacy note ("... please click 'Yes' to
+                  // provide your consent ... click 'No' to start") had no "?"
+                  // or "*"; the group was named "No" and never answered.
+                  if (raw.length >= 40 && [...optionLabels].some(o => raw.includes(o))) return raw.slice(-700);
                 }
                 if (preceding) {
                   const lines = preceding
@@ -1635,7 +1640,8 @@
                   }
                 } catch (_) {}
 
-                return usableLabelText(groupLabelFor(fallbackContainer)) || '';
+                const last = usableLabelText(groupLabelFor(fallbackContainer)) || '';
+                return optionLabels.has(last) ? '' : last;
               };
 
               // CONTEXT IS THE FIELD'S OWN SURROUNDINGS, NOT THE WHOLE FORM.
@@ -1762,6 +1768,22 @@
                   'input:not([type="hidden"]), textarea, select, [role="combobox"], [aria-haspopup="listbox"]'
                 )].filter(item => visible(item) || item === node);
                 if (controls.length > 1) return '';
+
+                // THE MESSAGE SITS BESIDE THE BOX'S WRAPPER. Eurobank (Vue):
+                // <div class=form-floating><input class="has-error"></div>
+                // <div><div class=error>Only Latin characters...</div></div>;
+                // the wrapper scan never saw it and Next was pressed three
+                // times on a "clean" form (2026-12-11). Only for a control that
+                // marks itself in error, and only a control-free sibling.
+                if (/(?:^|\s)(?:has-error|is-invalid|invalid|error)(?:\s|$)/i.test(String(node?.className || ''))) {
+                  let sib = container.nextElementSibling;
+                  for (let i = 0; sib && i < 2; i++, sib = sib.nextElementSibling) {
+                    if (sib.querySelector('input,select,textarea')) break;
+                    const err = sib.matches('[class*="error" i],[role="alert"]') ? sib : sib.querySelector('[class*="error" i],[role="alert"]');
+                    const said = err && visible(err) ? clean(err.innerText) : '';
+                    if (said) return said;
+                  }
+                }
 
                 return clean([...container.querySelectorAll(
                   '[role="alert"], [aria-live="assertive"], [class*="error"], [class*="invalid"]'
@@ -3895,6 +3917,26 @@
                     .map(id => document.getElementById(id)).filter(Boolean) : [];
                   const said = clean(heads.map(h => h.innerText || h.textContent || '').join(' '));
                   if (said) ownLabel = said;
+                }
+                // A BARE "MONTH" / "YEAR" BOX IS HALF OF A NAMED DATE. Eurobank
+                // draws "From" / "To" as plain text above MONTH + YEAR pairs;
+                // read bare, every row got the answer bank's "July 2023"
+                // (2026-12-11). The nearest preceding short From/To/Start/End
+                // line names which date it is.
+                if (/^(month|year|day|monat|jahr|tag|mois|annee|année|mes|ano|año|ay|yil|yıl|maand|jaar)\s*\*?$/i.test(String(ownLabel || '').trim())) {
+                  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                  let said = '';
+                  walker.currentNode = node;
+                  for (let hops = 0; hops < 40; hops++) {
+                    const t = walker.previousNode();
+                    if (!t) break;
+                    if (t.parentElement?.closest?.('select,option,script,style')) continue;
+                    const text = clean(t.nodeValue || '');
+                    if (!text) continue;
+                    if (/^(from|to|start(?: date)?|end(?: date)?|von|bis|du|au|desde|hasta|van|tot|baslangic|bitis|since|until)\s*:?\s*\*?$/i.test(text)) { said = text; break; }
+                    if (text.length > 40) break;
+                  }
+                  if (said) ownLabel = `${said.replace(/[:*\s]+$/, '')} ${ownLabel}`;
                 }
                 // A REFEREE FORM'S NAME / E-MAIL / PHONE ARE THE REFEREE'S. DCU
                 // (CoreHR) "Referee Information (Must Provide 3)" draws plain

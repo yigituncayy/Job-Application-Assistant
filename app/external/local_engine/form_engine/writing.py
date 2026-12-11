@@ -35,6 +35,7 @@ class FieldWriterMixin(FormEngineConstants):
             answer = re.sub(r"\s*;\s*", ", ", answer)
         answer = self._plain_prose(answer)
         answer = self._fit_to_pattern(field, answer)
+        answer = self._fit_to_latin(field, answer)
         limit = self._text_length_limit(field)
         if limit <= 0 or len(answer) <= limit:
             return answer
@@ -116,6 +117,32 @@ class FieldWriterMixin(FormEngineConstants):
 
             text = re.sub(r"(?<![\w/])(?:\+|00)?\d[\d ().-]{7,}\d(?![\w/])", maybe, text)
         return text
+
+    _LATIN_ONLY_RX = re.compile(
+        r"(?i)\b(?:only|just)\s+(?:latin|english|ascii|roman)\s+(?:characters|letters)"
+        r"|\b(?:latin|english)\s+(?:characters|letters)\s+only\b"
+        r"|\bspecial characters (?:are )?not allowed\b|\bnur lateinische\b"
+    )
+
+    def _fit_to_latin(self, field: DetectedField, answer: str) -> str:
+        """Plain Latin letters when the box says it takes nothing else.
+
+        Eurobank's work rows refuse "NORTHWIND IT and Software A.Ş." and
+        "System & Network Assistant Specialist" ("Only Latin characters and
+        spaces allowed"); a page agent then invented "Systems Administrator"
+        for every row (2026-12-11). The same words, folded, are the answer.
+        """
+        said = f"{getattr(field, 'error', '') or ''} {getattr(field, 'context_text', '') or ''}"
+        if not answer or not self._LATIN_ONLY_RX.search(said):
+            return answer
+        folded = answer.translate(str.maketrans("ŞşİıĞğÜüÖöÇçÄäßÉéÈèÁáÀàÍíÓóÚúÑñ", "SsIiGgUuOoCcAasEeEeAaAaIiOoUuNn"))
+        folded = re.sub(r"\s*&\s*", " and ", folded)
+        if re.search(r"(?i)\band spaces\b|\bletters and spaces\b", said):
+            folded = re.sub(r"[^A-Za-z ]+", " ", folded.replace(".", ""))
+        folded = re.sub(r"\s{2,}", " ", folded).strip()
+        if folded != answer:
+            print(f"      [LATIN] {str(field.label)[:44]}: {answer!r} -> {folded!r}")
+        return folded
 
     def _fit_to_pattern(self, field: DetectedField, answer: str) -> str:
         """The control's own ``pattern`` decides the answer's shape.

@@ -334,6 +334,24 @@ def _review_step_with_submit(adapter: Any) -> bool:
     return bool(found)
 
 
+def _open_choice_in_form(adapter: Any) -> bool:
+    """A visible radio group inside a <form> with nothing chosen."""
+    try:
+        return bool(adapter.page.evaluate(r"""() => {
+          const groups = new Map();
+          for (const r of document.querySelectorAll('form input[type=radio]')) {
+            const box = r.getBoundingClientRect();
+            const shown = box.width > 0 || r.labels?.[0]?.getBoundingClientRect().width > 0;
+            if (!shown || !r.name) continue;
+            groups.set(r.name, (groups.get(r.name) || false) || r.checked);
+          }
+          return [...groups.values()].some(chosen => !chosen);
+        }"""))
+    except Exception as exc:  # noqa: BLE001
+        obs.swallowed(exc, "entry.open_choice")
+        return False
+
+
 def applies_gate(run: Any) -> bool:
     """Only when nothing on this page is an application, by any reading.
 
@@ -381,6 +399,15 @@ def require_entry(run: Any) -> PhaseResult:
                 f"Aynı giriş düğmesi sayfayı değiştirmiyor: {label}",
                 code="action_loop", recoverable=False,
             )
+        # THE START BUTTON CAN BE THE FORM'S OWN NEXT. Eurobank's first step
+        # is one privacy Yes/No inside the application <form>, then "Start your
+        # application"; pressed with the question empty it did nothing, and the
+        # loop went on to Google's one-tap sign-in (2026-12-11).
+        if re.match(r"(?i)\s*(?:start|begin|continue)\b.*\bappl", str(label or "")) \
+                and _open_choice_in_form(adapter) and not run.supervisor.get("reclassified"):
+            run.classify_as_form("unanswered question before the start button")
+            print(f"      [ENTRY] '{label}' öncesi formda cevapsız soru var; önce form doldurulur")
+            return carry_on()
         print(f"      [ENTRY] başvuru formuna geçiliyor: {label}")
         # A notice layer over the posting swallows the click (eightfold's
         # privacy backdrop): clear it first, once per page.
