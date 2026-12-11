@@ -117,6 +117,10 @@ def _claims_free_movement(option: str) -> bool:
         return False
     if "non eu" in probe or "non eea" in probe or "third country" in probe:
         return False
+    # "Citizen of a country OUTSIDE the EU/EEA and Switzerland" (apotea,
+    # Swedish+English row) names the EU as what he is not (2026-12-11).
+    if re.search(r"\b(?:outside|utanfor|ausserhalb|auserhalb|hors|fuera|buiten|al di fuori|poza|disinda)\b(?: (?:of|de|del|van|the|der|des|la))* (?:the )?(?:eu|eea|ees|ewr|ue|eer|europe\w*|european)", probe):
+        return False
     tokens = probe.split()
     # A ROW THAT OPENS WITH "NO" DENIES; ITS PARENTHESIS IS A NOTE. ABB's
     # "No (Any offer of employment ... conditional upon ...)" was refused as
@@ -400,7 +404,7 @@ def answer_claims_unheld_citizenship(
     # picked "Australian Citizen" and nothing stopped it (2026-10-20).
     said = normalize_text(value)
     if re.search(r"\bcitizen(?:ship)?\b|\bnational\b|\bpassport holder\b", said) and not re.search(
-            r"\b(?:not|non|no|none|neither|other than|without)\b", said):
+            r"\b(?:not|non|no|none|neither|other than|without|outside|utanfor|ausserhalb|hors|fuera|buiten)\b", said):
         named = required_citizenship_tokens(value)
         if named and not citizenship_meets_requirement(named, citizenship):
             return True
