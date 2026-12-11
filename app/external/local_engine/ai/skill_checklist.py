@@ -124,7 +124,13 @@ _RECORD_WORDS = re.compile(
     r"applied|years?|driv\w*|vehicle|security check|background check|reference|"
     # "Have you worked WITH US before?" asks about this employer, not a tool:
     # Paylocity's answered Yes and opened a former-employee block.
-    r"with us|for us|here before|worked here|(this|our) (company|organi[sz]ation|firm|team))\b"
+    r"with us|for us|here before|worked here|(this|our) (company|organi[sz]ation|firm|team)"
+    # AN INDUSTRY IS A RECORD (answer_truth keeps the same list): Eurobank's
+    # "Do you have professional experience in the Banking Sector?" went Yes
+    # (2026-12-11). His employers: IT services, e-commerce, glass.
+    r"|sector|industry|pharma\w*|biotech\w*|life sciences?|medical devices?|clinical|gxp|gmp|hospital|healthcare|"
+    r"banking|bank|financial services|fintech|insurance|aerospace|aviation|defen[cs]e|military|oil (and|&) gas|"
+    r"automotive|maritime|shipping|public sector|government|telecom\w*)\b"
 )
 _YES_ROW = re.compile(r"^(yes|evet|ja|oui|si|sim|tak|da)\b")
 _NO_ROW = re.compile(r"^(no|nein|hayir|non|nee|nie|nu|kaum|keine?|never|not)\b")

@@ -295,4 +295,45 @@ def write_answer(engine: FormEngine, decision: AnswerDecision,
             print(f"      ! {field.label}: alan atlandı ({exc.__cause__ or exc})")
             return None
 
+    # A LATIN-ONLY BOX SAYS SO ONLY AFTER THE WRITE. Eurobank accepts "A.Ş."
+    # into the box, then prints "Only Latin characters and spaces allowed"
+    # beside it; the same words, folded, are written once (2026-12-11).
+    if field.kind == "text" and re.search(r"[^\x00-\x7f]|&", str(answer)):
+        said = _own_message(engine, field)
+        if said and engine._LATIN_ONLY_RX.search(said):
+            folded = engine._fit_to_latin(replace(field, error=said), str(answer))
+            if folded and folded != str(answer):
+                try:
+                    engine._fill_field_with_recovery(field, folded)
+                    answer = folded
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "write_answer.latin")
+
     return AnswerDecision(field, str(answer), chosen_meta, chosen_from_ai)
+
+
+_OWN_MESSAGE_JS = r"""
+n => {
+  const ids = String(n.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+  const said = ids.map(id => document.getElementById(id)?.innerText || '').join(' ').trim();
+  if (said) return said;
+  let box = n.parentElement;
+  for (let i = 0; box && i < 3; i++, box = box.parentElement) {
+    if (box.querySelectorAll('input,select,textarea').length > 1) break;
+    const err = box.querySelector('.error,.invalid-feedback,[class*="error"],[role="alert"]');
+    if (err && err.innerText.trim()) return err.innerText.trim();
+  }
+  return '';
+}
+"""
+
+
+def _own_message(engine: FormEngine, field) -> str:
+    """The validation line the site printed for this control alone."""
+    try:
+        engine.page.wait_for_timeout(250)
+        target = engine._scope.locator(f'[data-eaa-field="{field.key}"]').first
+        return str(target.evaluate(_OWN_MESSAGE_JS) or "") if target.count() else ""
+    except Exception as _obs_exc:  # noqa: BLE001
+        obs.swallowed(_obs_exc, "write_answer.own_message")
+        return ""

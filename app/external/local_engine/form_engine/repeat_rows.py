@@ -1166,7 +1166,20 @@ class RepeatRowsMixin(FormEngineConstants):
             if not choice and role == "degree":
                 choice = degree_option(list(field.options), {"education": [record]}, {}) or None
             return ("answer", choice) if choice else None
+        # THE BOX HOLDS THE RECORD IN PLAIN LATIN LETTERS. Eurobank refuses
+        # "A.Ş." and "&"; the writer folded them, and the record's own spelling
+        # rewrote the box every pass (2026-12-11). Same letters = same record.
+        shown = str(field.value or "").strip()
+        if field.kind in {"text", "textarea"} and self._LATIN_ONLY_RX.search(str(field.error or "")):
+            return ("answer", self._fit_to_latin(field, value))
+        if shown and field.kind in {"text", "textarea"} and _latin_fold(shown) == _latin_fold(value):
+            return ("answer", shown)
         return ("answer", value)
+
+
+def _latin_fold(text: str) -> str:
+    folded = normalize_text(str(text or "")).replace("&", " and ")
+    return re.sub(r"[^a-z0-9]+", "", folded)
 
 
 _RECORD_NAME_ROLES = {"company", "job_title", "school", "major", "programme"}
@@ -1220,13 +1233,17 @@ el => {
       const filled = [...node.querySelectorAll(
         'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]),textarea'
       )].some(i => clean(i.value));
-      if (!filled) return 'empty';
       const controls = [...node.querySelectorAll('a,button,[role=button]')].filter(b => {
         const said = clean(b.innerText || b.getAttribute('aria-label') || b.getAttribute('title'));
         if (said) return DELETE.test(said);
         const look = `${b.className || ''} ${b.querySelector('i,svg,span')?.getAttribute('class') || ''}`;
         return /trash|delete|remove/i.test(look);
       });
+      // A LINE OF THE ROW IS NOT THE ROW. Eurobank's entry holds From/To
+      // lines that are sibling "row" divs; the entry with its own trash icon
+      // is one level up (2026-12-11). Climb past peers with no Delete.
+      if (!controls.length) { node = parent; continue; }
+      if (!filled) return 'empty';
       if (controls.length !== 1) return 'no-delete';
       controls[0].setAttribute('data-eaa-row-delete', '1');
       return 'marked';
