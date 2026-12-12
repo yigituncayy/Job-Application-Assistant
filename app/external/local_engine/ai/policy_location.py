@@ -335,7 +335,11 @@ def resolve(
             return None
         return {
             "status": "planned", "intent": intent, "action": "fill_text",
-            "value": _country_text_value(value), "confidence": 0.96,
+            # "In which CITY and country do you currently live?" got "Turkey"
+            # alone (medmix, 2026-12-12).
+            "value": (f"{_fact(facts, applicant, 'city')}, " if intent == "RESIDENCE_COUNTRY" and _fact(facts, applicant, "city") and re.search(
+                r"(?i)\b(?:city|town|stadt|ville|ciudad|città|plaats)\b", str(question or "")) else "")
+                + _country_text_value(value), "confidence": 0.96,
             "grounding_keys": ["country_residence" if intent == "RESIDENCE_COUNTRY" else "country_citizenship"],
             "short_reason": "profile country text",
         }
