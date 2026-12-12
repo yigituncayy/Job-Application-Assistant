@@ -744,6 +744,9 @@ class AnswerEngine:
             return None
         # A tick box takes a state, never a fact: "Securitas can use my phone
         # number for ... SMS." was offered 5301234566 on every pass.
+        # "Please STATE the date you are available" asks for a date; the verb was
+        # read as the field State and "Istanbul" went into it (H-FARM).
+        q = re.sub(r"\bstate (?=(?:the|your|whether|if|which|why|how|any|what|when|in|on|a|below|here)\b)|\bplease state\b", " ", q)
         choice_control = str(request.field_type or "").casefold() in {"checkbox", "checkbox_group", "radio"}
         for markers, key in profile_aliases:
             if choice_control and key not in {"gender", "title"}:
