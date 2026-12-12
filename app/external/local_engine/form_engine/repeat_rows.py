@@ -1234,8 +1234,14 @@ el => {
         'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]),textarea'
       )].some(i => clean(i.value));
       const controls = [...node.querySelectorAll('a,button,[role=button]')].filter(b => {
-        const said = clean(b.innerText || b.getAttribute('aria-label') || b.getAttribute('title'));
-        if (said) return DELETE.test(said);
+        // Its icon glyph and hidden words come with the text: SuccessFactors'
+        // "\ue03d Remove Job experience 2", title "Delete Row". Unread, a CV
+        // parser's "Master / Research Office CRM" row was sent (Epiroc).
+        const names = [b.innerText, b.getAttribute('aria-label'), b.getAttribute('title')]
+          .map(v => clean(String(v || '').replace(/[\ue000-\uf8ff]/g, ' '))).filter(Boolean);
+        if (names.some(n => DELETE.test(n))) return true;
+        const said = names[0] || '';
+        if (said) return said.length <= 60 && DELETE.test(said.split(' ')[0]) && !/document|file|resume|\bcv\b/i.test(said);
         const look = `${b.className || ''} ${b.querySelector('i,svg,span')?.getAttribute('class') || ''}`;
         return /trash|delete|remove/i.test(look);
       });
@@ -1243,7 +1249,10 @@ el => {
       // lines that are sibling "row" divs; the entry with its own trash icon
       // is one level up (2026-12-11). Climb past peers with no Delete.
       if (!controls.length) { node = parent; continue; }
-      if (!filled) return 'empty';
+      // An empty row that DEMANDS answers blocks the submit (EY: School*,
+      // Degree*, Major* for a second degree he does not have).
+      const demands = !!node.querySelector('[aria-required="true"],[required],.requiredField,[class*="required" i]');
+      if (!filled && !demands) return 'empty';
       if (controls.length !== 1) return 'no-delete';
       controls[0].setAttribute('data-eaa-row-delete', '1');
       return 'marked';

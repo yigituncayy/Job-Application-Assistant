@@ -173,6 +173,13 @@ class PhoneNumberMixin(FormEngineConstants):
 
     def _is_phone_dial_field_runtime(self, field: DetectedField) -> bool:
         """Static semantics + local DOM adjacency for ambiguous ``Code`` fields."""
+        # Yes / No is never a dial list: EY's "Are you an EY alumni?", next to
+        # the phone box, was searched for +90 (2026-12-12).
+        rows = [str(o) for o in (field.options or []) if str(o).strip()]
+        if rows and len(rows) <= 4 and not any(re.search(r"\d", row) for row in rows) and all(
+            normalize_text(row) in {"yes", "no", "n a", "none", "no selection", "not applicable"} for row in rows
+        ):
+            return False
         if self._is_phone_dial_field(field):
             return True
         # THE ROWS SETTLE IT BEFORE ANY LABEL RULE DOES. Rippling's picker is
