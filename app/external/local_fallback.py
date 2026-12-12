@@ -4976,6 +4976,7 @@ class LocalFallbackProcessor:
                             limit = float(self.local_cfg.get("manual_security_wait_seconds", 150) or 150)
                             deadline = time.monotonic() + min(limit, 300.0)
                             cleared = False
+                            obs.event("apply.verification_hold", seconds=min(limit, 300.0))
                             print(f"[GÖZETİMSİZ] doğrulama {int(min(limit, 300))} sn boyunca e-postadan/sayfadan bekleniyor; insan beklenmiyor.")
                             while time.monotonic() < deadline:
                                 self._check_hot_skip()

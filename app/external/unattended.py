@@ -392,6 +392,10 @@ class Guard:
             # completes a SENT application (Praca.pl, onlyfy). The stall clock
             # killed both mid-wait and they ended UNCONFIRMED.
             job.novelty_at = time.monotonic() + 130
+        elif name == "apply.verification_hold":
+            # A bounded wait of the engine's own is not a stall: Wesco's was
+            # cut 34 s into its 150 (2026-12-12).
+            job.novelty_at = time.monotonic() + min(300.0, float(record.get("seconds") or 150))
         elif name.startswith(("file.", "history.", "workday.", "account.", "entry.", "smartrecruiters.")) \
                 or name in {"field.committed_by_advance", "form.lazy_region_loaded", "form.late_mount"}:
             # Workday's row writes carry a selector and a value, no label: keyed
