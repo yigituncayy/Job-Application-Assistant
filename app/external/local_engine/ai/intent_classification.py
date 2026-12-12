@@ -1370,6 +1370,9 @@ def _classify_intent(
     )) or own.strip() == "dob":
         return "DATE_OF_BIRTH"
 
+    # "County" beside "Country of Residence" was filled with "Turkey" (Ryanair).
+    if normalize_text(str(label or "")).strip() in {"county", "state", "province", "region", "state province"}:
+        return "PROFILE_STATE"
     # The neighbour's label is not this question: "Are you an EY alumni?"
     # (Yes / No) stood beside "Phone Number (include country code...)" and was
     # searched for +90 (2026-12-12).
