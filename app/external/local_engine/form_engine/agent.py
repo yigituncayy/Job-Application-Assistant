@@ -424,12 +424,37 @@ class FieldAgentMixin(FormEngineConstants):
                 merged.append(raw)
         if merged and tag != "select":
             merged = self._reveal_applicant_country_rows(field, target, merged)
+            merged = self._reveal_salutation_row(field, target, merged)
         if merged:
             self._agent_live_option_cache[cache_key] = merged
             self._agent_live_option_cache[semantic_key] = merged
             if len(merged) != len(list(field.options or [])):
                 print(f"      [FORM-AGENT] live options discovered: {field.label[:80]} -> {len(merged)}")
         return merged
+
+    def _reveal_salutation_row(self, field: DetectedField, target: Any, merged: list[str]) -> list[str]:
+        """EY's title list opens on 96 rows (Abbot ... Lady) and "Mr" is past them.
+
+        Seven models answered "Mr" and were refused as "not on the list"
+        (45 s). The list is asked for it, as the country lists are.
+        """
+        if field.kind != "combobox" or len(merged) < 50:
+            return merged
+        mister = re.compile(r"(?i)^\s*mr\.?\s*$")
+        if any(mister.match(str(row)) for row in merged) or classify_intent(
+            field.label, field.context_text, kind=field.kind, options=list(merged),
+        ) != "SALUTATION":
+            return merged
+        found: list[str] = []
+        try:
+            if self._type_search_term(target, field, "Mr"):
+                rows = self._wait_for_real_dropdown_options(1800, target)
+                found = [row for row in rows if mister.match(str(row))]
+            self._clear_text_control(field)
+            self._safe_escape()
+        except Exception as _obs_exc:  # noqa: BLE001
+            obs.swallowed(_obs_exc, "_reveal_salutation_row")
+        return [*merged, *found[:1]]
 
     #: Distinct three-letter heads of the applicant country's names in the
     #: languages these lists use: "Tur" finds Turkey/Turquía/Turquie/Turchia,

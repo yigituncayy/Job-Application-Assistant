@@ -159,6 +159,21 @@ class WriteRecoveryMixin(FormEngineConstants):
                 continue
             if self._answer_guard_repairs.get(key, 0) >= 1:
                 continue
+            # A ROW'S BOX BELONGS TO ITS RECORD, NOT TO A RECEIPT. Rows share
+            # their labels, and a row opened or deleted above shifts which box
+            # a receipt points at: NORTHWIND's dates were written back into the
+            # Contoso row (EY, 2026-12-12). The row path corrects rows.
+            if kind not in {"radio", "checkbox", "checkbox_group"}:
+                try:
+                    if self._repeat_row_answer(field, observe_only=True) is not None:
+                        continue
+                except Exception as _obs_exc:  # noqa: BLE001
+                    obs.swallowed(_obs_exc, "_reassert_damaged_answers.row")
+                same = normalize_text(str(field.label or ""))
+                if kind in self._TEXT_LIKE_KINDS and live.strip() and same and sum(
+                    1 for other in fields if normalize_text(str(other.label or "")) == same
+                ) > 1:
+                    continue
             self._answer_guard_repairs[key] = self._answer_guard_repairs.get(key, 0) + 1
             if kind in self._TEXT_LIKE_KINDS:
                 # A text box can be written back deterministically.

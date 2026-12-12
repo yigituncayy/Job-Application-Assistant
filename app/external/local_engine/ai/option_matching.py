@@ -1113,7 +1113,12 @@ _DEGREE_LEVEL_WORDS: tuple[tuple[str, int], ...] = (
 )
 
 
+#: "Bachelor's Degree (±16 years)" (EY): years of schooling decorate a level.
+_SCHOOL_YEARS_RX = re.compile(r"\(\s*(?:[±~+-]|over|under|about|approx\.?|\d)[^()]*\byears?\b[^()]*\)", re.I)
+
+
 def _degree_tokens(text: str) -> list[str]:
+    text = _SCHOOL_YEARS_RX.sub(" ", str(text or ""))
     """The abbreviation tokens inside one option, e.g. "BSc, MSc" -> bsc, msc."""
     normalized = normalize_text(text).replace(".", " ")
     return [token for token in re.split(r"[^a-z0-9]+", normalized) if token]
